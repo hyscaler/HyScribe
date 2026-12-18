@@ -965,3 +965,31 @@ fn media_image_names_an_added_size() {
     let ours = String::from_utf8_lossy(&ours);
     assert!(ours.contains("size-wide"), "{ours}");
 }
+
+/// The core widgets as `WP_Widget::_register()` registers them: each stored
+/// instance numbered in digits, else instance 1; none where `get_settings()`
+/// would store the settings, missing, false, invalid or in the old form.
+#[test]
+fn registered_widgets_are_php_s() {
+    let stored = |archives: &'static [u8]| {
+        move |name: &str| match name {
+            "widget_archives" => Some(archives.to_vec()),
+            _ => Some(b"a:0:{}".to_vec()),
+        }
+    };
+    let ids = |widgets: Vec<crate::RegisteredWidget>| {
+        let ids = widgets
+            .iter()
+            .map(|widget| String::from_utf8_lossy(&widget.id).into_owned());
+        ids.collect::<Vec<_>>()
+    };
+    let numbered = b"a:3:{i:2;a:0:{}s:1:\"x\";a:0:{}s:12:\"_multiwidget\";i:1;}";
+    let widgets = crate::registered_widgets(&stored(numbered)).unwrap();
+    assert_eq!(ids(widgets)[..3], ["pages-1", "calendar-1", "archives-2"]);
+    let scalar = crate::registered_widgets(&stored(b"s:1:\"x\";")).unwrap();
+    assert_eq!(ids(scalar)[2], "archives-1");
+    for refused in [&b"b:0;"[..], b"a:9:{}", b"a:1:{i:2;a:0:{}}"] {
+        assert!(crate::registered_widgets(&stored(refused)).is_none());
+    }
+    assert!(crate::registered_widgets(&|_| None).is_none());
+}

@@ -321,7 +321,7 @@ pub fn privacy_copy(php: &str, ours: &str) -> String {
 /// leaves out: the Customizer, and a classic theme's site editor
 /// (Design or Patterns), in the Appearance menu, its commands, the Themes
 /// screen's buttons, a classic theme's Live Preview, which PHP prints without
-/// its link, and the welcome panel.
+/// its link, the welcome panel, and the Widgets screen's Live Preview.
 pub fn unbuilt_links(page: &str) -> String {
     let mut page = page.to_string();
     for link in [
@@ -342,6 +342,10 @@ pub fn unbuilt_links(page: &str) -> String {
         (
             "<a class=\"load-customize hide-if-no-customize\" href=\"",
             ">Open the Customizer</a>",
+        ),
+        (
+            " <a class=\"page-title-action hide-if-no-customize\" href=\"",
+            ">Manage with Live Preview</a>",
         ),
         (
             "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",

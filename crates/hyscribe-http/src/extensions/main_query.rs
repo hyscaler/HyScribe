@@ -275,6 +275,9 @@ impl Flags {
     }
 }
 
+/// The post types the front end serves that are publicly queryable.
+const QUERYABLE: [&str; 2] = ["post", "attachment"];
+
 /// Runs the main query's hooks over `query`, the request's `asked` vars:
 /// the clauses they added. A refusal leaves the query finding nothing, as
 /// PHP's finds nothing when its SQL fails.
@@ -290,6 +293,9 @@ pub(crate) async fn change(
     let vars: BTreeMap<String, Value> = asked
         .iter()
         .filter(|(name, _)| crate::rewrite::is_query_var(name))
+        // `WP::parse_request()` drops a `post_type` that is not publicly
+        // queryable, as `page` is not.
+        .filter(|(name, value)| name.as_str() != "post_type" || QUERYABLE.contains(&value.as_str()))
         .map(|(name, value)| (name.clone(), Value::String(value.as_bytes().to_vec())))
         .collect();
     let changed = running.request.main_query(vars, flags.names());

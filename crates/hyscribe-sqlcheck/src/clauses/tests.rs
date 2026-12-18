@@ -388,6 +388,11 @@ fn orders_of_two_owners_follow_each_other_and_an_owner_s_own_is_replaced() {
     );
     // Together the orders sort by at most 16 columns.
     let many: Vec<_> = (0..MAX_SORTS).map(|_| (Column::Post("ID"), true)).collect();
-    assert!(spec.order(2, many).is_err());
+    assert!(spec.order(2, many.clone()).is_err());
     assert_eq!(order(&spec).len(), 2);
+    // One column of another owner's leaves room for 15 only.
+    let mut spec = Spec::default();
+    spec.order(0, by("ID", true)).unwrap();
+    assert!(spec.order(1, many.clone()).is_err());
+    assert!(spec.order(1, many[1..].to_vec()).is_ok());
 }

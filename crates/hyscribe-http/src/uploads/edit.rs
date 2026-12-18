@@ -226,7 +226,9 @@ impl Uploads {
         ctx: &Context,
         (prepared, edit): (&Prepared, &Edit),
     ) -> Result<u64, Refused> {
-        let id = self.insert_keeping_file(&mut actions, ctx, prepared).await?;
+        let id = self
+            .insert_keeping_file(&mut actions, ctx, prepared)
+            .await?;
         let generated = self.generate(site, &prepared.handled, id)?;
         let meta = edited_meta(&generated.meta, edit);
         let meta = self.hooks.wp_edited_image_metadata(meta, id, edit.id);

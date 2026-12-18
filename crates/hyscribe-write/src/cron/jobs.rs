@@ -12,11 +12,14 @@ use hyscribe_db::Write;
 use hyscribe_phpser::Value;
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use super::{Result, args, wp_clear_scheduled_hook, wp_schedule_single_event};
+use super::{Files, Result, args, wp_clear_scheduled_hook, wp_schedule_single_event};
 use crate::comments::{self, delete_comment};
 use crate::options::{Meta, delete_metadata};
-use crate::posts::{Context, wp_delete_post, wp_publish_post, wp_update_post};
-use crate::{MYSQL, wp_timezone};
+use crate::posts::{
+    AttachmentDeleted, Context, wp_delete_attachment, wp_delete_post, wp_publish_post,
+    wp_update_post,
+};
+use crate::{Error, MYSQL, wp_timezone};
 
 const DAY: i64 = 86_400;
 
@@ -49,12 +52,28 @@ pub async fn check_and_publish_future_post(
 
 /// `wp_scheduled_delete()`: the posts and comments in the trash for longer
 /// than `EMPTY_TRASH_DAYS` deleted, and the trash meta of those since taken
-/// out of it dropped.
-pub async fn wp_scheduled_delete(write: &mut Write<'_>, ctx: &Context) -> Result<()> {
+/// out of it dropped. An attachment goes to `wp_delete_attachment()`, as
+/// `wp_delete_post()` hands it, and its files to `files` once the action
+/// commits; with no store of files such a job stops and the event stays.
+pub async fn wp_scheduled_delete(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    files: Option<&dyn Files>,
+) -> Result<()> {
     let before = ctx.now - DAY * i64::from(ctx.constants.empty_trash_days);
     let any = Value::String(Vec::new());
     for id in write.posts_trashed_before(before).await? {
         match write.post(id).await? {
+            Some(post) if post.status == "trash" && post.post_type == "attachment" => {
+                let store =
+                    files.ok_or(Error::Unported("deleting files without an uploads folder"))?;
+                // Its status is trash, so this deletes it.
+                if let Some(AttachmentDeleted::Deleted(deleted)) =
+                    wp_delete_attachment(write, ctx, id, false).await?
+                {
+                    store.keep(deleted);
+                }
+            }
             Some(post) if post.status == "trash" => {
                 wp_delete_post(write, ctx, id, false).await?;
             }

@@ -387,3 +387,73 @@ async fn database_errors_stop_a_run() {
     }
     assert_eq!(started, 7);
 }
+
+/// An expired trashed attachment's files go to the store once the run of
+/// `wp_scheduled_delete` commits, and its row with them.
+#[tokio::test]
+async fn an_attachment_s_files_are_given_to_the_store_after_the_commit() {
+    use crate::cron::jobs::tests::Recorded;
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let now = PHP_TIME as i64 + 60;
+    let ctx = crate::tests::admin();
+    let made = std::cell::Cell::new(0);
+    act(&writer, async |w| {
+        let args = crate::posts::PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..crate::posts::PostArgs::default()
+        };
+        let id = crate::posts::wp_insert_attachment(w, &ctx, args, "2026/05/a.png")
+            .await
+            .unwrap();
+        assert!(crate::posts::wp_trash_post(w, &ctx, id).await.unwrap());
+        let (time, any) = (Value::Int(1_000_000_000), Value::String(Vec::new()));
+        let key = "_wp_trash_meta_time";
+        crate::options::update_metadata(w, crate::options::Meta::Post, id, key, &time, &any)
+            .await
+            .unwrap();
+        let none = Value::Array(Vec::new());
+        wp_schedule_single_event(w, (now, FIRST), "wp_scheduled_delete", &none)
+            .await
+            .unwrap();
+        made.set(id);
+    })
+    .await;
+    let files = Recorded::default();
+    let store = crate::cron::Uploads {
+        exports: uploads.as_path(),
+        files: Some(&files),
+    };
+    let settings = (Constants::default(), store, None, None);
+    let ran = wp_cron(
+        &|| begun(writer.begin()),
+        settings,
+        &|| now as f64,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    let (hooks, _) = done(ran);
+    assert!(
+        hooks.contains(&("wp_scheduled_delete".to_string(), true)),
+        "{hooks:?}"
+    );
+    let deleted = files.deleted.lock().unwrap().clone();
+    assert_eq!(
+        deleted.last(),
+        Some(&(b"2026/05/a.png".to_vec(), Vec::new()))
+    );
+    assert!(files.kept.lock().unwrap().is_empty());
+    assert!(
+        writer
+            .begin()
+            .await
+            .unwrap()
+            .post(made.get())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

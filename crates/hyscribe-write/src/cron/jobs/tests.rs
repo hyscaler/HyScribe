@@ -245,7 +245,7 @@ async fn the_trash_is_emptied_as_php_does() {
         async |conn| trash(writer, conn).await,
         async |conn, ()| {
             act(writer, conn, &cron(), async |w, ctx| {
-                wp_scheduled_delete(w, ctx).await
+                wp_scheduled_delete(w, ctx, None).await
             })
             .await
         },
@@ -379,7 +379,7 @@ async fn each_job_stops_at_a_database_error() {
             }
         },
         async |w, ()| {
-            wp_scheduled_delete(w, &ctx).await?;
+            wp_scheduled_delete(w, &ctx, None).await?;
             w.delete_expired_transients(ctx.now).await?;
             wp_delete_auto_drafts(w, &ctx).await?;
             wp_privacy_personal_data_cleanup_requests(w, &ctx).await
@@ -494,7 +494,7 @@ async fn the_jobs_keep_to_php_s_ages() {
             update_metadata(w, Meta::Comment, 1, key, &time, &any)
                 .await
                 .unwrap();
-            wp_scheduled_delete(w, &ctx).await.unwrap();
+            wp_scheduled_delete(w, &ctx, None).await.unwrap();
             assert_eq!(w.comment(1).await.unwrap().is_some(), kept);
         }
         // A request changed two hours ago stays pending; a day and more fails.
@@ -518,6 +518,73 @@ async fn the_jobs_keep_to_php_s_ages() {
             assert!(wp_delete_post(w, &ctx, id, false).await.unwrap());
             assert!(w.post(id).await.unwrap().is_none());
         }
+    })
+    .await;
+}
+
+/// A store of files that records what it is given and what it deletes.
+#[derive(Default)]
+pub(crate) struct Recorded {
+    pub(crate) kept: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+    pub(crate) deleted: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl Files for Recorded {
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.kept.lock().unwrap().extend(files);
+    }
+
+    fn settle(&self, committed: bool) {
+        let kept = std::mem::take(&mut *self.kept.lock().unwrap());
+        if committed {
+            self.deleted.lock().unwrap().extend(kept);
+        }
+    }
+}
+
+/// `wp_delete_post()` hands a trashed attachment to `wp_delete_attachment()`
+/// when the trash is emptied, and a comment in the trash goes as well; the
+/// next run finds nothing, and with no store of files the job stops.
+#[tokio::test]
+async fn an_expired_trashed_attachment_is_deleted_with_its_files() {
+    rolled_back(async |w| {
+        let ctx = cron();
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = crate::posts::wp_insert_attachment(w, &ctx, args, "2026/05/a.png")
+            .await
+            .unwrap();
+        assert!(wp_trash_post(w, &ctx, id).await.unwrap());
+        let (time, any) = (Value::Int(OLD), Value::String(Vec::new()));
+        update_metadata(w, Meta::Post, id, "_wp_trash_meta_time", &time, &any)
+            .await
+            .unwrap();
+        // The fixture's first comment, trashed and expired.
+        let comment = comments::Context {
+            now: ctx.now,
+            home: &ctx.home,
+            empty_trash_days: ctx.constants.empty_trash_days,
+        };
+        comments::trash_comment(w, comment, 1).await.unwrap();
+        update_metadata(w, Meta::Comment, 1, "_wp_trash_meta_time", &time, &any)
+            .await
+            .unwrap();
+        // No store to take the files: the job stops, and its action rolls back.
+        let refused = wp_scheduled_delete(w, &ctx, None).await;
+        assert!(matches!(refused, Err(Error::Unported(_))), "{refused:?}");
+        let files = Recorded::default();
+        wp_scheduled_delete(w, &ctx, Some(&files)).await.unwrap();
+        assert!(w.post(id).await.unwrap().is_none());
+        assert!(w.comment(1).await.unwrap().is_none());
+        let kept = files.kept.lock().unwrap().clone();
+        assert_eq!(kept.last(), Some(&(b"2026/05/a.png".to_vec(), Vec::new())));
+        // Another run has nothing left to delete.
+        files.kept.lock().unwrap().clear();
+        wp_scheduled_delete(w, &ctx, Some(&files)).await.unwrap();
+        assert!(files.kept.lock().unwrap().is_empty());
     })
     .await;
 }

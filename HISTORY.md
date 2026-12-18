@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: The daily trash emptying deletes expired attachments
+
+- With the media trash on, an attachment in the trash for longer than `EMPTY_TRASH_DAYS` made the daily `wp_scheduled_delete` job fail on every run, so the trashed comments after it were never emptied. The job now hands the attachment to the attachment delete, as PHP's `wp_delete_post()` does, and its files are removed from the site's uploads store (the folder or the bucket) once the job's action commits; a job that fails leaves its files in place
+- Cron, in the service and as `hyscribe cron run`, is given the uploads store the site configures
+- Tests: an expired trashed attachment and an expired trashed comment run through the job (row, files and comment gone, the next run clean), the files given to the store only after the commit, and the store's deletes from a folder and a bucket
+
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 
 - Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers

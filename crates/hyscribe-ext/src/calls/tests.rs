@@ -703,6 +703,7 @@ fn role_reads_that_fail_stop_the_calls() {
     assert_eq!(sync_role(state, from), Err(failed()));
     let role = ("ext_fail".to_string(), "mine".to_string());
     assert_eq!(sync_role(state, role), Err(failed()));
+}
 
 /// A plugin adds the image sizes its manifest names, at most 32, each side
 /// at most 4096, and only in `init`.

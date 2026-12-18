@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Image edits and media uploads: negative parent and the edited file's fate
+
+- A media upload naming a negative `post` is refused with 403 `rest_cannot_edit`, as PHP refuses it (no post has a negative ID); it was checked as the post of its absolute value and could be attached to it
+- An image edit whose new attachment cannot be inserted now leaves its `-edited` file in the uploads folder, as PHP does, where it deleted it
+- Tests: the upload with a negative parent, and the edit's failed insert at each statement keeping the file
+
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 
 - Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers

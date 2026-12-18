@@ -430,9 +430,9 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
                 break;
             };
             assert!(matches!(refused, Refused::Failed(_)), "{refused:?}");
-            // The insert stopped: no file stays.
+            // PHP's edit returns the insert's error and leaves its file.
             let left = dir.path().join(&prepared.handled.file).exists();
-            assert_eq!(left, action != 0, "{action} {statements}");
+            assert!(left, "{action} {statements}");
         }
     }
     // The sizes of an attachment cannot be written where the folder locks.

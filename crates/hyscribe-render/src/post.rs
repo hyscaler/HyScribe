@@ -221,8 +221,17 @@ pub(crate) fn post_class_asking(
             });
         }
     }
-    let mut unique: Vec<Vec<u8>> = Vec::with_capacity(classes.len());
-    for class in classes.iter().map(|class| esc_attr(class).into_bytes()) {
+    let escaped: Vec<Vec<u8>> = classes
+        .iter()
+        .map(|class| esc_attr(class).into_bytes())
+        .collect();
+    let given: Vec<Vec<u8>> = class
+        .split_whitespace()
+        .map(|c| c.as_bytes().to_vec())
+        .collect();
+    let filtered = apply_filters("post_class", escaped, &[&given, &id]);
+    let mut unique: Vec<Vec<u8>> = Vec::with_capacity(filtered.len());
+    for class in filtered {
         if !unique.contains(&class) {
             unique.push(class);
         }

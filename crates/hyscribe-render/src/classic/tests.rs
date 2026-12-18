@@ -908,3 +908,57 @@ fn an_extension_s_archives_answer_their_tags() {
     let fields = queried(&custom).unwrap();
     assert!(matches!(&fields, Value::Array(f) if f.len() == 2));
 }
+
+/// A callback of `post_class` that adds a class closing the attribute.
+struct Breakout;
+
+impl hyscribe_model::hooks::Dispatch for Breakout {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_class"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        let mut classes: Vec<Vec<u8>> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, class)| class.to_php_string())
+            .collect();
+        classes.push(b"x\" onmouseover=\"y".to_vec());
+        Value::Array(
+            classes
+                .into_iter()
+                .map(Value::String)
+                .enumerate()
+                .map(|(i, class)| (Key::Int(i as i64), class))
+                .collect(),
+        )
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `post_class()` prints `esc_attr( implode( ' ', get_post_class() ) )`, so
+/// a callback's class cannot leave the attribute.
+#[test]
+fn post_class_is_escaped_after_its_filter() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Breakout);
+    let printed = hyscribe_model::hooks::scoped(&dispatch, || {
+        on_page(
+            &Fixture::default(),
+            vec![post(1, "post")],
+            (&|_| true, false),
+            |page, scope| page.print(scope, ("post_class", &[])),
+        )
+    });
+    let Ok(printed) = printed else {
+        panic!("not served");
+    };
+    let printed = String::from_utf8(printed).unwrap();
+    assert!(
+        printed.ends_with("hentry x&quot; onmouseover=&quot;y\""),
+        "{printed}"
+    );
+    assert_eq!(printed.matches('"').count(), 2, "{printed}");
+}

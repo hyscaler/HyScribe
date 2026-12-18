@@ -960,3 +960,6 @@ fn finish(
         response
     })
 }
+
+#[cfg(test)]
+mod tests;

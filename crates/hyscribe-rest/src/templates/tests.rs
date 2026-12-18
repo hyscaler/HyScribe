@@ -213,7 +213,7 @@ fn a_pattern_resolves_its_theme_urls_under_the_site() {
 
 /// Hooked types of an extension: a filter of `hooked_block_types` adds a
 /// block after the title of a template, and last in a template part.
-struct AfterTitle;
+struct AfterTitle(std::sync::Mutex<Vec<Vec<u8>>>);
 
 impl hyscribe_model::hooks::Dispatch for AfterTitle {
     fn attached(&self, hook: &str) -> bool {
@@ -228,6 +228,14 @@ impl hyscribe_model::hooks::Dispatch for AfterTitle {
     ) -> hyscribe_phpser::Value {
         let anchor = args.get(1).and_then(hyscribe_phpser::Value::as_bytes);
         let mut types = value.as_array().unwrap_or_default().to_vec();
+        // The kinds of template the filter is handed.
+        if let Some(kind) = args
+            .get(2)
+            .and_then(|c| c.get_str("type"))
+            .and_then(hyscribe_phpser::Value::as_bytes)
+        {
+            self.0.lock().unwrap().push(kind.to_vec());
+        }
         // The template the filter is handed is the whole template.
         let whole = args.get(2).is_some_and(|context| {
             let field = |name: &str| {
@@ -283,8 +291,8 @@ fn template_of(kind: super::query::Kind, content: &[u8]) -> super::query::Templa
 fn a_template_is_hooked_by_extensions() {
     use super::content::extension_hooked;
     use super::query::Kind;
-    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
-        std::sync::Arc::new(AfterTitle);
+    let spy = std::sync::Arc::new(AfterTitle(std::sync::Mutex::new(Vec::new())));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = spy.clone();
     let content = b"<!-- wp:post-title /-->";
     let page = template_of(Kind::Template, content);
     let part = template_of(Kind::Part, content);
@@ -298,4 +306,13 @@ fn a_template_is_hooked_by_extensions() {
     let template = String::from_utf8(template.unwrap()).unwrap();
     assert!(template.contains("<!-- wp:ext/late /-->"), "{template}");
     assert!(part.is_some());
+    // A template is handed over as one, and a part as a part.
+    let kinds = spy.0.lock().unwrap();
+    assert!(kinds.iter().any(|kind| kind == b"wp_template"));
+    assert!(kinds.iter().any(|kind| kind == b"wp_template_part"));
+    let (first, last) = (kinds.first().unwrap(), kinds.last().unwrap());
+    assert_eq!(
+        (first.as_slice(), last.as_slice()),
+        (&b"wp_template"[..], &b"wp_template_part"[..])
+    );
 }

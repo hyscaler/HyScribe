@@ -690,17 +690,17 @@ fn role_reads_that_fail_stop_the_calls() {
     };
     let (store, _request, site) = live_store(grants);
     let state = store.data();
-    let failed = SdkError::Failed("the database went away".into());
+    let failed = || SdkError::Failed("the database went away".into());
     let copy = (
         "mine".to_string(),
         "Mine".to_string(),
         "ext_fail".to_string(),
     );
-    assert_eq!(add_role_from(state, copy), Err(failed.clone()));
+    assert_eq!(add_role_from(state, copy), Err(failed()));
     assert_eq!(site.role("mine"), Ok(None));
     site.add_role("mine", "Mine", &[]).unwrap();
     let from = ("mine".to_string(), "ext_fail".to_string());
-    assert_eq!(sync_role(state, from), Err(failed.clone()));
+    assert_eq!(sync_role(state, from), Err(failed()));
     let role = ("ext_fail".to_string(), "mine".to_string());
-    assert_eq!(sync_role(state, role), Err(failed));
+    assert_eq!(sync_role(state, role), Err(failed()));
 }

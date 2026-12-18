@@ -267,7 +267,12 @@ fn read_file(file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>> {
     let mut done = 0;
     while done < bytes.len() {
         let (_, rest) = bytes.split_at_mut(done);
-        let count = super::read_at(file, rest, first + done as u64).unwrap_or(0);
+        let at = first + done as u64;
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(file, rest, at);
+        #[cfg(windows)]
+        let read = std::os::windows::fs::FileExt::seek_read(file, rest, at);
+        let count = read.unwrap_or(0);
         if count == 0 {
             return None;
         }

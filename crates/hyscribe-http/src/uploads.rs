@@ -642,18 +642,6 @@ pub(crate) fn read_plain(path: &Path, limit: u64) -> Option<(Vec<u8>, std::fs::M
     read.ok().map(|_| (bytes, meta))
 }
 
-/// Reads into `bytes` from `file` at `offset`, not moving its position.
-#[cfg(unix)]
-fn read_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    std::os::unix::fs::FileExt::read_at(file, bytes, offset)
-}
-
-/// Reads into `bytes` from `file` at `offset`.
-#[cfg(windows)]
-fn read_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_read(file, bytes, offset)
-}
-
 /// Flags that open a file to read without waiting on a FIFO.
 #[cfg(unix)]
 const NOT_WAITING: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY

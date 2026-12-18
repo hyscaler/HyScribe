@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-18: v0.2.8
 
 - A security release with no new features: a user granted `edit_theme_options` without `switch_themes` (an editor given that capability, for example) could switch the active theme without the activation nonce, and 0.2.8 refuses this as PHP WordPress does
+- The extension runtime's Wasmtime is updated to 50.0.5 for three upstream advisories; none of them applies to HyScribe's configuration (no async support, no Winch, no garbage-collected types)
 - Everything else is as in v0.2.7; upgrading is recommended for every site where such a capability is granted
 
 ## 2026-12-17: Only who may switch themes switches them

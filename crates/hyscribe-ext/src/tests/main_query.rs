@@ -244,3 +244,28 @@ fn a_query_s_budget_is_taken_from_the_request_s() {
     // A refusal takes nothing from the request.
     assert_eq!(request.load(std::sync::atomic::Ordering::Relaxed), 1024);
 }
+
+/// The vars the request gives are held as `WP_Query` holds them: integers
+/// by `absint()`, those that are integers only when given left '' when
+/// empty, lists empty, and `cat` with its digits, commas and minus signs.
+#[test]
+fn the_request_s_vars_are_typed_as_wp_query_holds_them() {
+    use crate::main_query::MainQuery;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let vars = BTreeMap::from([
+        ("year".to_owned(), text("-2024")),
+        ("paged".to_owned(), text("abc")),
+        ("hour".to_owned(), text("")),
+        ("minute".to_owned(), text("7")),
+        ("cat".to_owned(), text("1,x-2")),
+    ]);
+    let query = MainQuery::new(vars, BTreeSet::new(), Default::default());
+    let held = query.current();
+    assert_eq!(held["year"], Value::Int(2024));
+    assert_eq!(held["paged"], Value::Int(0));
+    assert_eq!(held["hour"], text(""));
+    assert_eq!(held["minute"], Value::Int(7));
+    assert_eq!(held["cat"], text("1,-2"));
+    assert_eq!(held["day"], Value::Int(0));
+    assert_eq!(held["post__in"], Value::Array(Vec::new()));
+}

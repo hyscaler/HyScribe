@@ -9,6 +9,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
 - Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
 
+## 2026-12-17: A failed cron job is tried again in the next run
+
+- The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
+- A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
 ## 2026-12-17: Only who may switch themes switches them
 
 - Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes

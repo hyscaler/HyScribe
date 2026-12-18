@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
 ## 2026-12-17: Only who may switch themes switches them
 
 - Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes

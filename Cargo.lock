@@ -1314,6 +1314,7 @@ dependencies = [
 name = "hyscribe-render"
 version = "0.2.7"
 dependencies = [
+ "hyscribe-auth",
  "hyscribe-html",
  "hyscribe-kses",
  "hyscribe-model",

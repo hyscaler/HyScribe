@@ -1150,6 +1150,91 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
     assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
 }
 
+/// The sizes the site registers are the theme's from its setup, then the
+/// plugin's from `init`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme() };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let sizes: Vec<(String, u32, u32)> = site
+        .added_image_sizes()
+        .into_iter()
+        .map(|size| (size.name, size.width, size.height))
+        .collect();
+    let size = |name: &str, width, height| (name.to_string(), width, height);
+    assert_eq!(
+        sizes,
+        [
+            size("theme_wide", 1000, 0),
+            size("ext_wide", 600, 0),
+            size("ext_crop", 200, 200),
+            size("ext_corner", 100, 100),
+        ]
+    );
+    // A theme with 32 sizes leaves the extension's out, each logged once.
+    for n in 1..32 {
+        let call = ThemeCall::ImageSize(format!("t{n}"), 1, 1, Value::Bool(false));
+        assert_eq!(running.theme.answer(&call), Ok(Value::Null));
+    }
+    let mut log = Vec::new();
+    let full = crate::extensions::merged_image_sizes(&running, &mut log);
+    assert_eq!(full.len(), 32);
+    assert!(full.iter().all(|size| !size.name.starts_with("ext_")));
+    let log = String::from_utf8(log).unwrap();
+    let why = "a site adds at most 32 image sizes";
+    for name in ["ext_wide", "ext_crop", "ext_corner"] {
+        let line = format!("image size {name} of an extension left out: {why}\n");
+        assert!(log.contains(&line), "{log}");
+    }
+    let mut again = Vec::new();
+    crate::extensions::merged_image_sizes(&running, &mut again);
+    assert!(again.is_empty());
+    // The admin's and the render side's views of the site answer the same sizes.
+    let names = |sizes: Vec<hyscribe_model::image_sizes::AddedSize>| -> Vec<String> {
+        sizes.into_iter().map(|size| size.name).collect()
+    };
+    let wanted = names(site.added_image_sizes());
+    let seen = Arc::clone(&site);
+    let (from_reads, from_admin) = tokio::task::spawn_blocking(move || {
+        let reads = crate::reads::Reads::new(&seen, tokio::runtime::Handle::current());
+        let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
+        (
+            names(hyscribe_render::site::Site::added_image_sizes(&reads)),
+            names(hyscribe_admin::posts::PostsSite::added_image_sizes(&admin)),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(!wanted.is_empty());
+    assert_eq!(from_reads, wanted);
+    assert_eq!(from_admin, wanted);
+    let none = Site {
+        running: None,
+        ..Arc::try_unwrap(site).ok().unwrap()
+    };
+    assert!(none.added_image_sizes().is_empty());
+}
+
 /// A plugin's `dynamic_sidebar()` and the registered sidebars are the test
 /// theme's as PHP's are Twenty Twenty-One's (`reference/content-reads/golden.sh sidebar`).
 #[tokio::test(flavor = "multi_thread")]
@@ -2144,6 +2229,44 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
     })
     .await
     .unwrap();
+}
+
+/// `add_image_size()` and `set_post_thumbnail_size()` keep each size by
+/// name in the order first added, `post-thumbnail` among them; a size
+/// past the bounds is refused.
+#[test]
+fn image_sizes_are_kept_by_name_in_order() {
+    let theme = Theme::default();
+    let crop = Value::Bool(true);
+    let size =
+        |name: &str, width, height| ThemeCall::ImageSize(name.into(), width, height, crop.clone());
+    let calls = [
+        size("wide", 1200, 0),
+        ThemeCall::ThumbnailSize(800, 600, crop.clone()),
+        size("wide", 900, 0),
+        size("thumbnail", 1, 1),
+    ];
+    for call in calls {
+        assert_eq!(theme.answer(&call), Ok(Value::Null));
+    }
+    let named: Vec<(String, u32, u32)> = theme
+        .image_sizes()
+        .into_iter()
+        .map(|size| (size.name, size.width, size.height))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("wide".into(), 900, 0),
+            ("post-thumbnail".into(), 800, 600),
+            ("thumbnail".into(), 1, 1)
+        ]
+    );
+    let huge = theme.answer(&size("huge", 4097, 1));
+    assert_eq!(
+        huge,
+        Err("an image size's width and height are at most 4096".into())
+    );
 }
 
 /// Hello's setup calls are taken as PHP takes them: `register_nav_menus()`

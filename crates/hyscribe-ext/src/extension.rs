@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
@@ -19,6 +20,7 @@ use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
+use crate::tables::Tables;
 use crate::value::{Lifted, Lowered};
 use crate::{Fault, Grants, Host, Limits, ObjectKind, Site};
 
@@ -300,6 +302,8 @@ pub(crate) struct Registrations {
     pub(crate) templates: Vec<TemplateFile>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) query_vars: Vec<String>,
+    /// The image sizes it added (SDK 0.8).
+    pub(crate) image_sizes: Vec<AddedSize>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
 }
@@ -579,6 +583,11 @@ impl Extension {
         &self.registered.rules
     }
 
+    /// The image sizes it added, in the order added.
+    pub fn image_sizes(&self) -> &[AddedSize] {
+        &self.registered.image_sizes
+    }
+
     /// The query vars it added.
     pub fn query_vars(&self) -> &[String] {
         &self.registered.query_vars
@@ -674,6 +683,9 @@ pub struct Extensions {
     /// `block_hooks` of the blocks: anchor, position, hooked block, in the
     /// order the blocks were registered.
     pub(crate) block_hooks: Vec<(String, String, String)>,
+    /// The tables of the active plugins, whose indexes one that is
+    /// uninstalled leaves.
+    pub(crate) others: Vec<Tables>,
 }
 
 impl Extensions {
@@ -735,6 +747,7 @@ impl Extensions {
             chains,
             block_names,
             block_hooks,
+            others: Vec::new(),
         }
     }
 

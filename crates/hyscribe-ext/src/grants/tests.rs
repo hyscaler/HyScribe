@@ -31,11 +31,13 @@ fn grants() -> Grants {
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
+        image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
             write: set(&["shared_log"]),
             personal: true,
+            indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
         read_options: set(&["blog_public"]),
@@ -660,10 +662,12 @@ fn lists_what_it_asks_for() {
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
+            "Image sizes it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
             "Personal data in the database",
+            "Indexes it adds to WordPress's tables",
         ]
     );
     assert_eq!(listed[1].1, ["blog_public"]);
@@ -684,17 +688,18 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
     assert_eq!(listed[21].1, ["wpcf7_submission"]);
-    assert_eq!(listed[22].1, ["cf7_log"]);
+    assert_eq!(listed[22].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[23].1, ["cf7_log"]);
     assert_eq!(
-        listed[23].1,
+        listed[24].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[24].1, ["shared_log"]);
+    assert_eq!(listed[25].1, ["shared_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[26].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(Grants::default().listed(), []);
@@ -809,6 +814,17 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
     assert_eq!(
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
+    );
+}
+
+/// A plugin adds the image sizes its manifest names.
+#[test]
+fn image_sizes_are_named() {
+    let grants = grants();
+    assert_eq!(grants.image_size("wpcf7_thumb"), Ok(()));
+    assert_eq!(
+        grants.image_size("thumb"),
+        Err("image size thumb is not in the manifest".into())
     );
 }
 

@@ -12,13 +12,13 @@
 
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
-use hyscribe_render::attachment::image_downsize;
+use hyscribe_render::attachment::{image_downsize, is_image, metadata};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::rest::Rendering;
 
 use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
-use crate::request::{Arg, Params};
+use crate::request::{Arg, Invalid, Params};
 use crate::response::{Response, RestError, object, text};
 use crate::templates::Template;
 use crate::{Context, schema};
@@ -105,6 +105,66 @@ pub struct Upload {
     pub post: u64,
 }
 
+/// One modifier of `edit_media_item()`, in the order it applies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Modifier {
+    /// `flip`, with each direction as the request gives it.
+    Flip {
+        /// `args.flip.horizontal`.
+        horizontal: bool,
+        /// `args.flip.vertical`.
+        vertical: bool,
+    },
+    /// `rotate`: the degrees clockwise.
+    Rotate {
+        /// `args.angle`.
+        angle: f64,
+    },
+    /// `crop`: the box's edges, each a percentage of the image.
+    Crop {
+        /// `args.left`.
+        left: f64,
+        /// `args.top`.
+        top: f64,
+        /// `args.width`.
+        width: f64,
+        /// `args.height`.
+        height: f64,
+    },
+}
+
+/// What `POST /wp/v2/media/<id>/edit` asks for: the attachment, its
+/// modifiers in order, the attachment's fields the request gives, and what
+/// the edit reads of the attachment it is made from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    /// The attachment's id.
+    pub id: u64,
+    /// The modifiers, in the order the request gives them.
+    pub modifiers: Vec<Modifier>,
+    /// `post_title`, from `title`.
+    pub title: Option<Vec<u8>>,
+    /// `post_excerpt`, from `caption`.
+    pub caption: Option<Vec<u8>>,
+    /// `post_content`, from `description`.
+    pub description: Option<Vec<u8>>,
+    /// `_wp_attachment_image_alt`, from `alt_text`.
+    pub alt_text: Option<Vec<u8>>,
+    /// `post_parent`, from `post`.
+    pub post: Option<u64>,
+    /// `wp_get_original_image_path()` within the uploads folder.
+    pub file: String,
+    /// The attachment's post, whose title, caption and description the new
+    /// one takes where the request gives none.
+    pub original: Post,
+    /// The attachment's `_wp_attachment_image_alt`.
+    pub alt: Vec<u8>,
+    /// The attachment's `_wp_attachment_metadata`.
+    pub meta: Value,
+    /// `wp_get_edit_root_attachment_id()` of the attachment, 0 for none.
+    pub root: u64,
+}
+
 /// What a write does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Write {
@@ -112,6 +172,9 @@ pub enum Write {
     Save(Box<Save>),
     /// Uploads a file to the media collection.
     Upload(Box<Upload>),
+    /// The edit `POST /wp/v2/media/<id>/edit` asks for, its file written
+    /// first, by `hyscribe-http`.
+    Edit(Box<Edit>),
     /// `wp_trash_post( $id )`.
     Trash(u64),
     /// `wp_delete_post( $id, true )`.
@@ -285,6 +348,10 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
             finish,
         });
     }
+    // The edit route plans its modifiers, which are applied to the file first.
+    if regex == "/wp/v2/media/(?P<id>[\\d]+)/edit" {
+        return Some(Writing::plain(plan_edit, finish));
+    }
     if !kind.writes() || regex != collection && regex != item {
         return None;
     }
@@ -324,6 +391,224 @@ fn checked_parent(context: &Context, params: &Params) -> Result<u64, RestError> 
         return Err(invalid("rest_invalid_param", "Invalid parent type."));
     }
     Ok(post)
+}
+
+/// `edit_media_item()` up to its edit: the file found from the metadata
+/// and checked against `src`, the type the editor takes, and the modifiers
+/// in the order they apply. The file is edited and the attachment written
+/// in `hyscribe-http`.
+fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
+    let id = u64::try_from(params.get("id").map_or(0, Value::to_int)).unwrap_or_default();
+    let meta = metadata(context.site.reads(), id).filter(|meta| !meta.is_empty());
+    let src = params
+        .get("src")
+        .map_or_else(Vec::new, Value::to_php_string);
+    let file = original_image_path(context, id)?;
+    let found = meta.zip(file).filter(|(meta, _)| src_matches(&src, meta));
+    let Some((meta, file)) = found else {
+        return Err(RestError::status(
+            "rest_unknown_attachment",
+            "Unable to get meta information for file.",
+            404,
+        ));
+    };
+    let post = context.site.post(id).unwrap_or_default();
+    let edited = [
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "image/heic",
+    ];
+    if !edited.contains(&post.mime_type.as_str()) {
+        return Err(RestError::status(
+            "rest_cannot_edit_file_type",
+            "This type of file cannot be edited.",
+            400,
+        ));
+    }
+    let modifiers = match params.get("modifiers") {
+        // The `modifiers` param takes precedence over the older format.
+        Some(given) => {
+            too_many(given)?;
+            new_modifiers(given)
+        }
+        None => {
+            let older = older_modifiers(params);
+            if older.is_empty() {
+                return Err(RestError::status(
+                    "rest_image_not_edited",
+                    "The image was not edited. Edit the image before applying the changes.",
+                    400,
+                ));
+            }
+            older
+        }
+    };
+    let alt = context.site.post_meta(id, "_wp_attachment_image_alt");
+    let edit = Edit {
+        id,
+        modifiers,
+        title: raw(params, "title")?,
+        caption: raw(params, "caption")?,
+        description: raw(params, "description")?,
+        alt_text: params.get("alt_text").map(Value::to_php_string),
+        post: params.get("post").map(|post| post.to_int().unsigned_abs()),
+        file,
+        original: post,
+        alt: alt.unwrap_or_default(),
+        meta,
+        root: crate::media::edit_root(context, id),
+    };
+    Ok(Plan::new(context, Write::Edit(Box::new(edit)), Value::Null))
+}
+
+/// An edit with more modifiers than the image pool is asked to work, which
+/// PHP stops at its execution time: refused as a `maxItems` is, before the
+/// file is read.
+fn too_many(given: &Value) -> Result<(), RestError> {
+    let max = hyscribe_image::modifiers::MAX_MODIFIERS;
+    if given.as_array().unwrap_or_default().len() <= max {
+        return Ok(());
+    }
+    let mut invalid = Invalid::default();
+    let message = format!("modifiers must contain at most {max} items.");
+    invalid.refuse(
+        "modifiers",
+        (text("rest_too_many_items"), text(message)),
+        Value::Null,
+    );
+    invalid.check()
+}
+
+/// The `modifiers` param as [`Modifier`]s, in the order given. The
+/// schema's `oneOf` left only entries of the editor's three kinds, each
+/// with the `args` of its own.
+fn new_modifiers(given: &Value) -> Vec<Modifier> {
+    let number = |args: &Value, name: &str| args.get_str(name).map_or(0.0, Value::to_float);
+    let mut modifiers = Vec::new();
+    for (_, entry) in given.as_array().unwrap_or_default() {
+        let kind = entry.get_str("type").map(Value::to_php_string);
+        let args = entry.get_str("args").unwrap_or(&Value::Null);
+        modifiers.push(match kind.as_deref() {
+            Some(b"flip") => {
+                let on = |name| args.get_path(&["flip", name]) == Some(&Value::Bool(true));
+                Modifier::Flip {
+                    horizontal: on("horizontal"),
+                    vertical: on("vertical"),
+                }
+            }
+            Some(b"rotate") => Modifier::Rotate {
+                angle: number(args, "angle"),
+            },
+            _ => Modifier::Crop {
+                left: number(args, "left"),
+                top: number(args, "top"),
+                width: number(args, "width"),
+                height: number(args, "height"),
+            },
+        });
+    }
+    modifiers
+}
+
+/// The older format's modifiers, in PHP's order: the `flip` pair, the
+/// `rotation`, and the `x`, `y`, `width` and `height` crop. `flip` is not
+/// validated and its flags are cast with `(bool)`, so what PHP's `empty()`
+/// takes as empty is off and any other value, a string `"false"` too, is on.
+fn older_modifiers(params: &Params) -> Vec<Modifier> {
+    let mut modifiers = Vec::new();
+    let flag = |name| params.get("flip").and_then(|flip| flip.get_str(name));
+    let given = |name| flag(name).is_some_and(|flag| !matches!(flag, Value::Null));
+    if given("horizontal") || given("vertical") {
+        let on = |name| flag(name).is_some_and(|flag| !flag.is_empty());
+        modifiers.push(Modifier::Flip {
+            horizontal: on("horizontal"),
+            vertical: on("vertical"),
+        });
+    }
+    let rotation = params.get("rotation").filter(|angle| !angle.is_empty());
+    if let Some(angle) = rotation {
+        modifiers.push(Modifier::Rotate {
+            angle: angle.to_float(),
+        });
+    }
+    let number = |name| params.get(name).map(Value::to_float);
+    if let (Some(left), Some(top), Some(width), Some(height)) =
+        (number("x"), number("y"), number("width"), number("height"))
+    {
+        modifiers.push(Modifier::Crop {
+            left,
+            top,
+            width,
+            height,
+        });
+    }
+    modifiers
+}
+
+/// `wp_get_original_image_path()` within the uploads folder: the
+/// metadata's `original_image` beside the attached file where it names
+/// one, else the attached file. `None` for an attachment that is not an
+/// image or has no file; 501 for a path that leaves the uploads folder.
+pub(crate) fn original_image_path(context: &Context, id: u64) -> Result<Option<String>, RestError> {
+    let attached = context.site.post_meta(id, "_wp_attached_file");
+    let attached = attached.unwrap_or_default();
+    let post = context.site.post(id).unwrap_or_default();
+    if attached.is_empty() || !is_image(&attached, &post.mime_type) {
+        return Ok(None);
+    }
+    let attached = String::from_utf8_lossy(&attached).into_owned();
+    let meta = metadata(context.site.reads(), id);
+    let original = meta
+        .as_ref()
+        .and_then(|meta| meta.get_str("original_image"))
+        .filter(|name| !name.is_empty());
+    let Some(original) = original else {
+        return Ok(Some(attached));
+    };
+    let name = String::from_utf8_lossy(&original.to_php_string()).into_owned();
+    crate::media::original_path(&attached, &name)
+        .map(Some)
+        .ok_or_else(RestError::not_ported)
+}
+
+/// `wp_image_file_matches_image_meta()`: the metadata's file, or its
+/// original image, or one of its sizes, is the end of the location, whose
+/// query arguments are left off.
+pub(crate) fn src_matches(src: &[u8], meta: &Value) -> bool {
+    let file = meta.get_str("file").map(Value::to_php_string);
+    let Some(file) = file.filter(|file| file.len() > 4) else {
+        return false;
+    };
+    let file = String::from_utf8_lossy(&file).into_owned();
+    let src = src.split(|byte| *byte == b'?').next().unwrap_or(src);
+    if src.ends_with(file.as_bytes()) {
+        return true;
+    }
+    let dirname = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let prefix = if dirname.is_empty() {
+        String::new()
+    } else {
+        format!("{dirname}/")
+    };
+    let ends = |name: Option<&Value>| {
+        name.filter(|name| !name.is_empty()).is_some_and(|name| {
+            let path = format!("{prefix}{}", String::from_utf8_lossy(&name.to_php_string()));
+            src.ends_with(path.as_bytes())
+        })
+    };
+    if ends(meta.get_str("original_image")) {
+        return true;
+    }
+    let sizes = meta.get_str("sizes").unwrap_or(&Value::Null);
+    for (_, size) in sizes.as_array().unwrap_or_default() {
+        if ends(size.get_str("file")) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `check_status()`: the post's own status is valid whatever the schema
@@ -889,7 +1174,7 @@ fn finish(
                     500,
                 ),
                 // The attachments controller answers 400 for an insert.
-                Write::Upload(_) => (
+                Write::Upload(_) | Write::Edit(_) => (
                     "db_insert_error",
                     "Could not insert attachment into the database.",
                     400,
@@ -927,11 +1212,17 @@ fn finish(
         action("rest_delete", &[&post, &response, params]);
         return Ok(response);
     }
-    params.set("context", text("edit"));
+    // An edit answers in the request's own context, `view` unless it names one,
+    // an upload and a save in `edit`.
+    match plan.write {
+        Write::Edit(_) if params.has("context") => {}
+        Write::Edit(_) => params.set("context", text("view")),
+        _ => params.set("context", text("edit")),
+    }
     let post = context.site.post(id).unwrap_or_default();
     let created = match &plan.write {
         Write::Save(save) => save.id == 0,
-        Write::Upload(_) => true,
+        Write::Upload(_) | Write::Edit(_) => true,
         _ => false,
     };
     // `rest_insert_attachment` fires at the upload's insert, in PHP before its sizes.

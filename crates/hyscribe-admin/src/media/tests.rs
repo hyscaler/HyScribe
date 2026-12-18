@@ -300,3 +300,16 @@ fn crops_are_true_only_when_centred_both_ways() {
         assert_eq!(pair.len(), 2);
     }
 }
+
+/// A crop of other than two positions is shown as registered.
+#[test]
+fn a_crop_list_is_shown_as_given() {
+    let list = hyscribe_phpser::Value::Array(vec![(
+        hyscribe_phpser::Key::Int(0),
+        hyscribe_phpser::Value::String(b"right".to_vec()),
+    )]);
+    assert_eq!(
+        crop_value(hyscribe_image::subsizes::Crop::Other(list.clone())),
+        list
+    );
+}

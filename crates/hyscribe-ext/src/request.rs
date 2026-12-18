@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_model::hooks::ExtBlock;
+use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
@@ -313,6 +314,15 @@ impl Request {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
         running
             .flat_map(|e| e.post_types().iter().cloned())
+            .collect()
+    }
+
+    /// The image sizes the request's extensions added, but a disabled
+    /// one's, in load order.
+    pub fn image_sizes(&self) -> Vec<AddedSize> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| e.image_sizes().iter().cloned())
             .collect()
     }
 
@@ -829,6 +839,7 @@ impl Shared {
             answer.map(|answer| (func, answer))
         });
         store.data_mut().chains.clear();
+        store.data_mut().transaction = None;
         let used = store.data_mut().meter.finish();
         let ledger = self.ledgers.get(ext).into_iter();
         ledger.for_each(|ledger| lock(ledger).spent += used);

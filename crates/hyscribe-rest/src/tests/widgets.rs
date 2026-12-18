@@ -40,8 +40,8 @@ fn stored_widgets_are_not_served() {
     // Only the administrator's four refused requests stay unserved: every
     // other one is answered as PHP answers the refused check.
     assert_eq!((rest_cases(golden).len(), not_served), (6 * 6, 4));
-    // Their `Allow` header runs the read's permission check too, so the
-    // OPTIONS stays 501; a POST from one who fails that check is refused.
+    // A visitor's OPTIONS is described as on a ported state, as PHP
+    // answers anyone; a POST from one who fails the check is refused.
     let served = |method: &str| {
         let case = RestCase {
             who: "visitor".into(),
@@ -55,7 +55,7 @@ fn stored_widgets_are_not_served() {
         };
         serve_over(content::default_install(), &case).status
     };
-    assert_eq!((served("OPTIONS"), served("POST")), (501, 401));
+    assert_eq!((served("OPTIONS"), served("POST")), (200, 401));
 }
 
 /// Where `retrieve_widgets()` would store, a request that fails the
@@ -260,4 +260,40 @@ fn other_widgets_forms_are_not_served() {
         sent: Vec::new(),
     };
     assert_eq!(serve_with(&unsalted, &case).status, 501);
+}
+
+/// `OPTIONS` over the widgets' and sidebars' routes is the route's
+/// description for anyone, so a visitor cannot tell a stored form of the
+/// widgets from a ported one by its status; the administrator, whose
+/// `Allow` header would store them, still gets 501.
+#[test]
+fn options_do_not_tell_visitors_the_stored_form() {
+    let storing = with(&option("sidebars_widgets", r#"s:1:\"x\";"#));
+    let options = |content: &'static Content, who: &str, target: &str| {
+        let case = RestCase {
+            who: who.into(),
+            method: "OPTIONS".into(),
+            target: target.into(),
+            flags: String::new(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: Vec::new(),
+        };
+        serve_over(content, &case)
+    };
+    for route in ["sidebars", "sidebars/x", "widgets", "widgets/x"] {
+        let target = format!("/?rest_route=/wp/v2/{route}");
+        for who in ["visitor", "editor"] {
+            let stored = options(storing, who, &target);
+            let ported = options(retrieved(), who, &target);
+            assert_eq!(stored.status, 200, "{who} {route}");
+            assert_eq!(stored.body, ported.body, "{who} {route}");
+        }
+        assert_eq!(
+            options(storing, "administrator", &target).status,
+            501,
+            "{route}"
+        );
+    }
 }

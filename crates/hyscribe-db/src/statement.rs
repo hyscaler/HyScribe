@@ -56,11 +56,7 @@ async fn run(
     statement: (&str, &[String]),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
-    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
-    let id: u64 = match id
-        .await
-        .and_then(|row| crate::integer(&crate::Record::of(&row), 0))
-    {
+    let id = match connection_id(conn).await {
         Ok(id) => id,
         Err(err) => return Err(unanswered(err)),
     };
@@ -96,9 +92,15 @@ async fn limit(conn: &mut Connection, seconds: f64) {
     let _ = set.execute(conn).await;
 }
 
+/// The connection's id at the server, which [`kill`] takes.
+pub(crate) async fn connection_id(conn: &mut Connection) -> Result<u64, sqlx::Error> {
+    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(conn).await;
+    id.and_then(|row| crate::integer(&crate::Record::of(&row), 0))
+}
+
 /// Stops the statement connection `id` runs, from another connection: as
 /// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
-async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
+pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     let kill = sqlx::AssertSqlSafe(format!("KILL QUERY {id}"));
     if let Err(err) = sqlx::raw_sql(kill).execute(pool).await {
         eprintln!("an extension's statement past its time was not killed: {err}");
@@ -373,4 +375,4 @@ impl Db {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

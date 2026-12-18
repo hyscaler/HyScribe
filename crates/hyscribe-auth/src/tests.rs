@@ -347,3 +347,24 @@ fn missing_salts_names_the_keys_and_salts_with_no_source() {
     assert!(!missing.contains(&"AUTH_SALT"));
     assert_eq!(missing.len(), 7);
 }
+
+/// A byte at or above the largest multiple of 62 below 256 is thrown
+/// away, so no character is likelier than another; a failing source ends
+/// the draw with its error.
+#[test]
+fn generated_characters_reject_biased_bytes() {
+    let chars = &b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[..];
+    let mut calls = 0;
+    let fill = |buf: &mut [u8]| {
+        calls += 1;
+        // 248 and above fall outside the even range; 247 is its last byte.
+        buf.fill(255);
+        buf[0] = 247;
+        buf[1] = 0;
+        Ok(())
+    };
+    assert_eq!(sessions::generated(fill, 2, chars).unwrap(), "9a");
+    assert_eq!(calls, 1);
+    let failing = |_: &mut [u8]| Err(io::Error::other("no source"));
+    assert!(sessions::generated(failing, 2, chars).is_err());
+}

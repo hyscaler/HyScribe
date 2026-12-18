@@ -343,7 +343,7 @@ async fn writes_are_refused_unless_db_version_is_supported() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let result = Write::start(&writer, Ok(Tx::Own(tx))).await;
+        let result = Write::start(Held::Borrowed(&writer), Ok(Tx::Own(tx))).await;
         assert_eq!(result.is_err(), refused, "{value}");
         if let Err(err) = result {
             assert_eq!(
@@ -360,9 +360,12 @@ async fn writes_are_refused_unless_db_version_is_supported() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let err = Write::start(&writer, Ok(Tx::Own(tx))).await.err().unwrap();
+    let err = Write::start(Held::Borrowed(&writer), Ok(Tx::Own(tx)))
+        .await
+        .err()
+        .unwrap();
     assert!(err.to_string().contains("(missing)"), "{err}");
-    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed))
+    let err = Write::start(Held::Borrowed(&writer), Err(sqlx::Error::PoolClosed))
         .await
         .err()
         .unwrap();
@@ -1451,7 +1454,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
     let mut errors = vec![writer.begin().await.err().unwrap()];
     let mut w = Write {
-        writer: &writer,
+        writer: Held::Borrowed(&writer),
+        savepoints: Vec::new(),
         tx: Tx::Own(writer.pool.begin().await.unwrap()),
         budget: None,
         failed: None,
@@ -2261,6 +2265,25 @@ async fn an_unanswered_commit_holds_answers_back_for_a_while() {
         5,
         "told again once it can no longer land"
     );
+}
+
+/// An action on the caller's transaction rolls back to its savepoint and
+/// leaves the caller's transaction open.
+#[tokio::test]
+async fn a_savepoint_action_rolls_back_alone() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let mut outer = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    let mut write = writer.begin_on(&mut outer).await.unwrap();
+    write
+        .add_option("hyscribe_undone", b"1", "off")
+        .await
+        .unwrap();
+    write.rollback().await;
+    let sql = "SELECT COUNT(*) FROM wp_options WHERE option_name = 'hyscribe_undone'";
+    let left: i64 = sqlx::query_scalar(sql).fetch_one(&mut *outer).await.unwrap();
+    assert_eq!(left, 0);
 }
 
 /// A commit's task that is lost answers an error.

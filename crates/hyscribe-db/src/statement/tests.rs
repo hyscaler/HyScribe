@@ -12,7 +12,7 @@ use super::*;
 use crate::tests::fixture_config;
 use crate::write::tests::ONE_AT_A_TIME;
 
-const BOUNDS: Bounds = Bounds {
+pub(crate) const BOUNDS: Bounds = Bounds {
     time: Duration::from_millis(2_000),
     rows: 10,
     bytes: 1 << 20,
@@ -43,7 +43,7 @@ fn text_of(value: &str) -> Php {
     Php::String(value.as_bytes().to_vec())
 }
 
-async fn writer() -> Writer {
+pub(crate) async fn writer() -> Writer {
     Writer::open(&fixture_config(), Mode::Primary)
         .await
         .unwrap()
@@ -61,7 +61,7 @@ macro_rules! numbers {
 }
 
 /// The test's own table, made again empty, with `rows` rows numbered from 1.
-async fn log_table(writer: &Writer, rows: u32) {
+pub(crate) async fn log_table(writer: &Writer, rows: u32) {
     sqlx::raw_sql(
         "DROP TABLE IF EXISTS wp_hss_log; CREATE TABLE wp_hss_log (\
          id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, n int, \
@@ -84,14 +84,14 @@ async fn log_table(writer: &Writer, rows: u32) {
     }
 }
 
-async fn drop_log_table(writer: &Writer) {
+pub(crate) async fn drop_log_table(writer: &Writer) {
     sqlx::raw_sql("DROP TABLE wp_hss_log")
         .execute(&writer.pool)
         .await
         .unwrap();
 }
 
-fn field(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn field(text: &str) -> Option<Vec<u8>> {
     Some(text.as_bytes().to_vec())
 }
 
@@ -459,6 +459,65 @@ async fn failures_before_the_statement() {
     drop_log_table(&writer).await;
 }
 
+/// A corpus line's name and its statement, prepared with its values.
+fn listed(line: &str) -> (&str, Prepared) {
+    let [name, sql, args] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
+        panic!("{line}");
+    };
+    let sql = sql.replace("{prefix}", "wp_");
+    let prepared = match args {
+        "-" => Prepared::raw(&sql).unwrap(),
+        json => {
+            let Some(Php::Array(args)) = hyscribe_phpser::json_decode(json.as_bytes()) else {
+                panic!("{name}: {json}");
+            };
+            let args: Vec<Php> = args.into_iter().map(|(_, arg)| arg).collect();
+            prepare(&sql, &args).unwrap()
+        }
+    };
+    (name, prepared)
+}
+
+/// Asserts that `answer` is what `golden` has for `name`: a read's rows, or
+/// how many a write affected.
+fn as_php(golden: &str, name: &str, checked: &CheckedStatement, answer: &Answer) {
+    let php = golden
+        .lines()
+        .find(|row| row.starts_with(&format!("{name}\t")));
+    let [_, count, hex] = php.unwrap_or_default().split('\t').collect::<Vec<_>>()[..] else {
+        panic!("{name} is not in the golden");
+    };
+    let rows: Vec<Vec<u8>> = answer
+        .rows
+        .iter()
+        .map(|row| {
+            let value = |value: &Option<Vec<u8>>| match value {
+                None => b"N".to_vec(),
+                Some(bytes) => [format!("S{}:", bytes.len()).as_bytes(), bytes].concat(),
+            };
+            row.iter().flat_map(value).collect()
+        })
+        .collect();
+    let (shown, php) = match hex {
+        "-" => (answer.rows_affected.to_string().into_bytes(), count.into()),
+        hex => (rows.join(&b'\n'), hyscribe_testkit::unhex(hex)),
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&shown),
+        String::from_utf8_lossy(&php),
+        "{name}: {}",
+        checked.sql()
+    );
+    if hex != "-" {
+        assert_eq!(rows.len().to_string(), count, "{name}");
+    }
+}
+
+const CORPUS: Bounds = Bounds {
+    rows: 1_000,
+    ..BOUNDS
+};
+
 /// ADR 0025's `db-statements`: each statement of the corpus, as the checker
 /// rebuilt it and run on the read session, gives the rows PHP's `$wpdb`
 /// gives for the plugin's own text (`reference/db/statements-golden.sh`).
@@ -480,62 +539,132 @@ async fn the_statements_corpus_gives_php_s_rows() {
         personal: true,
         scopes: &Scopes::default(),
     };
-    let lines = list
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'));
     let mut ran = 0;
-    for line in lines {
-        let [name, sql, args] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
-            panic!("{line}");
-        };
-        let sql = sql.replace("{prefix}", "wp_");
-        let prepared = match args {
-            "-" => Prepared::raw(&sql).unwrap(),
-            json => {
-                let Some(Php::Array(args)) = hyscribe_phpser::json_decode(json.as_bytes()) else {
-                    panic!("{name}: {json}");
-                };
-                let args: Vec<Php> = args.into_iter().map(|(_, arg)| arg).collect();
-                prepare(&sql, &args).unwrap()
-            }
-        };
+    for line in list
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (name, prepared) = listed(line);
         let checked = check(policy, &prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let bounds = Bounds {
-            rows: 1_000,
-            ..BOUNDS
-        };
-        let answer = db.extension(&checked, bounds).await.unwrap();
-        let rows: Vec<Vec<u8>> = answer
-            .rows
-            .iter()
-            .map(|row| {
-                let value = |value: &Option<Vec<u8>>| match value {
-                    None => b"N".to_vec(),
-                    Some(bytes) => [format!("S{}:", bytes.len()).as_bytes(), bytes].concat(),
-                };
-                row.iter().flat_map(value).collect()
-            })
-            .collect();
-        let shown = rows.join(&b'\n');
-        let php = golden
-            .lines()
-            .find(|row| row.starts_with(&format!("{name}\t")));
-        let [_, count, hex] = php.unwrap_or_default().split('\t').collect::<Vec<_>>()[..] else {
-            panic!("{name} is not in the golden");
-        };
-        let php = hyscribe_testkit::unhex(hex);
-        assert_eq!(
-            (
-                answer.rows.len().to_string(),
-                String::from_utf8_lossy(&shown)
-            ),
-            (count.to_string(), String::from_utf8_lossy(&php)),
-            "{name}: {}",
-            checked.sql()
-        );
+        let answer = db.extension(&checked, CORPUS).await.unwrap();
+        as_php(golden, name, &checked, &answer);
         ran += 1;
     }
     assert_eq!(ran, golden.lines().count());
+}
+
+/// Checks `query` as a shop's extension: its own tables, the posts, and the
+/// meta it counts with.
+pub(crate) fn shop(query: &Prepared) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
+    let own: BTreeSet<String> = include_str!("../../../../reference/db/commerce.sql")
+        .lines()
+        .filter_map(|line| line.strip_prefix("CREATE TABLE wp_"))
+        .filter_map(|rest| rest.split_once(' '))
+        .map(|(name, _)| name.to_string())
+        .chain(["hss_log".to_string()])
+        .collect();
+    let meta: BTreeSet<String> = names(&[
+        "_stock",
+        "total_sales",
+        "usage_count",
+        "_used_by",
+        "_coupon_held_*",
+    ]);
+    let policy = Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &names(&["posts"]),
+        write: &names(&["postmeta"]),
+        personal: false,
+        scopes: &Scopes {
+            meta_read: meta.clone(),
+            meta_write: meta,
+            ..Scopes::default()
+        },
+    };
+    check(policy, query)
+}
+
+/// A shop's statements, its upserts, stock reservations, counters and
+/// reports, run in turn in one action that is rolled back, write and read
+/// as they do through PHP's `$wpdb`.
+#[tokio::test]
+async fn the_commerce_corpus_gives_php_s_rows() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let golden = include_str!("../../tests/golden/commerce.tsv");
+    let state = include_str!("../../../../reference/db/commerce.sql");
+    let tables: Vec<&str> = state
+        .lines()
+        .filter_map(|line| line.strip_prefix("CREATE TABLE "))
+        .filter_map(|rest| rest.split_once(' '))
+        .map(|(name, _)| name)
+        .collect();
+    let dropped = format!("DROP TABLE IF EXISTS {}", tables.join(", "));
+    let drop_tables = || sqlx::raw_sql(sqlx::AssertSqlSafe(dropped.clone())).execute(&writer.pool);
+    drop_tables().await.unwrap();
+    for line in state.lines().filter(|l| l.starts_with("CREATE ")) {
+        sqlx::raw_sql(line).execute(&writer.pool).await.unwrap();
+    }
+    let mut write = writer.begin().await.unwrap();
+    for line in state.lines().filter(|l| l.starts_with("INSERT ")) {
+        sqlx::raw_sql(line).execute(write.tx.conn()).await.unwrap();
+    }
+    let list = include_str!("../../../../reference/db/commerce.list");
+    let mut ran = 0;
+    for line in list.lines().filter(|l| !l.starts_with('#')) {
+        let (name, prepared) = listed(line);
+        let checked = shop(&prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let answer = write.extension(&checked, CORPUS).await;
+        let answer = answer.unwrap_or_else(|e| panic!("{name}: {e:?}: {}", checked.sql()));
+        as_php(golden, name, &checked, &answer);
+        ran += 1;
+    }
+    assert_eq!(ran, golden.lines().count());
+    // The driver asks for the rows matched, where PHP counts those changed.
+    let same = Prepared::raw("UPDATE wp_wc_orders SET id = id WHERE id = 70").unwrap();
+    let same = write.extension(&shop(&same).unwrap(), CORPUS).await;
+    assert_eq!(same.map(|answer| answer.rows_affected), Ok(1));
+    drop(write);
+    drop_tables().await.unwrap();
+}
+
+/// Two orders reserving the last of a product's stock at once: the second
+/// waits for the first one's lock and then sees its reservation.
+#[tokio::test]
+async fn stock_is_never_reserved_twice() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 0).await;
+    let stock =
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1000003, '_stock', '5')";
+    sqlx::raw_sql(stock).execute(&writer.pool).await.unwrap();
+    let reserve = |order: i64| {
+        let sql = "INSERT INTO wp_hss_log (n, message) SELECT %d, %s FROM DUAL WHERE \
+             ( SELECT COALESCE( MAX( meta_value ), 0 ) FROM wp_postmeta AS m \
+             WHERE m.meta_key = '_stock' AND m.post_id = 1000003 FOR UPDATE ) \
+             - ( SELECT COALESCE( SUM( l.n ), 0 ) FROM wp_hss_log l LOCK IN SHARE MODE ) >= 3 \
+             ON DUPLICATE KEY UPDATE n = VALUES( n )";
+        let args = [Php::Int(3), text_of(&order.to_string())];
+        shop(&prepare(sql, &args).unwrap()).unwrap()
+    };
+    let mut first = writer.begin().await.unwrap();
+    let mut second = writer.begin().await.unwrap();
+    let one = first.extension(&reserve(1), BOUNDS).await.unwrap();
+    assert_eq!(one.rows_affected, 1);
+    let wanted = reserve(2);
+    let started = std::time::Instant::now();
+    let (two, ()) = tokio::join!(second.extension(&wanted, BOUNDS), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        first.commit().await.unwrap();
+    });
+    assert_eq!(two.unwrap().rows_affected, 0, "{}", wanted.sql());
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    drop(second);
+    let clean = "DELETE FROM wp_postmeta WHERE post_id = 1000003 AND meta_key = '_stock'";
+    sqlx::raw_sql(clean).execute(&writer.pool).await.unwrap();
+    drop_log_table(&writer).await;
 }
 
 /// WordPress's posts without a meta key, through an outer join of the

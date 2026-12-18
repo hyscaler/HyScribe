@@ -211,7 +211,7 @@ fn admitted(https: bool, use_ssl: bool, here: &[u8], serve: impl FnOnce() -> Res
 }
 
 /// A logged in user in the admin, on a blocking thread.
-struct Admin<'a> {
+pub(crate) struct Admin<'a> {
     reads: &'a LoginReads<'a>,
     site: &'a Site,
     caps: Capabilities,
@@ -252,7 +252,11 @@ struct Admin<'a> {
 }
 
 impl<'a> Admin<'a> {
-    fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn new(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let admin = Admin::reading(reads, site, user);
         if let Some(running) = &site.running {
             let list_users = admin.caps.has_cap(reads, "list_users", &[]);
@@ -790,6 +794,9 @@ impl PostsSite for Admin<'_> {
     }
     fn max_upload_size(&self) -> u64 {
         self.site.install.upload_max_size
+    }
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
     }
     fn post_class(&self, class: &str, post: &Post) -> String {
         let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);

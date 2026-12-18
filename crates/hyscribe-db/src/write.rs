@@ -128,7 +128,13 @@ impl Writer {
     /// Starts an action. Refused when the database's `db_version` is not
     /// one this release supports, newer in particular.
     pub async fn begin(&self) -> Result<Write<'_>, DbError> {
-        Write::start(self, self.pool.begin().await.map(Tx::Own)).await
+        Write::start(Held::Borrowed(self), self.pool.begin().await.map(Tx::Own)).await
+    }
+
+    /// [`Writer::begin`] of an action no caller's frame holds.
+    pub(crate) async fn begin_shared(self: Arc<Self>) -> Result<Write<'static>, DbError> {
+        let tx = self.pool.begin().await.map(Tx::Own);
+        Write::start(Held::Shared(self), tx).await
     }
 
     /// Starts an action on `conn`, as a savepoint when `conn` is in a
@@ -138,7 +144,8 @@ impl Writer {
         &'w self,
         conn: &'w mut crate::Connection,
     ) -> Result<Write<'w>, DbError> {
-        Write::start(self, sqlx::Connection::begin(conn).await.map(Tx::On)).await
+        let tx = sqlx::Connection::begin(conn).await.map(Tx::On);
+        Write::start(Held::Borrowed(self), tx).await
     }
 }
 
@@ -186,12 +193,34 @@ fn marked(table: Table, mut query: Query, prefix: &str) -> Query {
     sqlx::query_with(sql, arguments.unwrap_or_default())
 }
 
+/// The writer an action runs on.
+#[derive(Clone)]
+pub(crate) enum Held<'w> {
+    Borrowed(&'w Writer),
+    /// Of an action kept between calls ([`crate::Open`]).
+    Shared(Arc<Writer>),
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Writer;
+
+    fn deref(&self) -> &Writer {
+        match self {
+            Held::Borrowed(writer) => writer,
+            Held::Shared(writer) => writer,
+        }
+    }
+}
+
+/// Posts as an action's cache holds them, each with its comment count.
+type Cached = std::collections::BTreeMap<u64, (PostFields, u64)>;
+
 /// One action's writes: committed together by [`Write::commit`], rolled
 /// back when dropped. Once a statement fails, none runs after it and the
 /// commit fails: a deadlock has rolled the whole transaction back, and
 /// what ran next would commit on its own.
 pub struct Write<'w> {
-    pub(crate) writer: &'w Writer,
+    pub(crate) writer: Held<'w>,
     pub(crate) tx: Tx<'w>,
     /// The statements left before each next one fails, if limited.
     budget: Option<usize>,
@@ -199,7 +228,10 @@ pub struct Write<'w> {
     pub(crate) failed: Option<DbError>,
     /// The posts PHP's object cache would hold in this action, each with
     /// its comment count, as `clean_post_cache` hands them to extensions.
-    posts: std::collections::BTreeMap<u64, (PostFields, u64)>,
+    posts: Cached,
+    /// The post cache as each open savepoint of an extension's found it,
+    /// the innermost last.
+    pub(crate) savepoints: Vec<Cached>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
 }
@@ -321,7 +353,7 @@ enum Named<'a> {
 
 impl<'w> Write<'w> {
     async fn start(
-        writer: &'w Writer,
+        writer: Held<'w>,
         tx: Result<Tx<'w>, sqlx::Error>,
     ) -> Result<Write<'w>, DbError> {
         let mut tx = tx.map_err(db_error)?;
@@ -340,7 +372,8 @@ impl<'w> Write<'w> {
                 budget: None,
                 failed: None,
                 changes: Changes::default(),
-                posts: std::collections::BTreeMap::new(),
+                posts: Cached::new(),
+                savepoints: Vec::new(),
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} or {}), \
@@ -406,6 +439,50 @@ impl<'w> Write<'w> {
         }
     }
 
+    /// Undoes every write of the action before it returns, so nothing waits
+    /// on its locks; a connection that is gone has undone them.
+    pub(crate) async fn rollback(self) {
+        let _ = match self.tx {
+            Tx::Own(tx) => tx.rollback().await,
+            Tx::On(tx) => tx.rollback().await,
+        };
+    }
+
+    /// Marks a point in the action that [`Write::rollback_to`] returns to:
+    /// the transaction of an extension within the action (ADR 0025).
+    pub async fn savepoint(&mut self) -> Result<(), DbError> {
+        self.savepoints.push(self.posts.clone());
+        self.on_savepoint("SAVEPOINT").await
+    }
+
+    /// Keeps what was written since the innermost savepoint, as part of the
+    /// action. A failure fails the action and leaves the savepoint counted,
+    /// as the server may still hold it.
+    pub async fn release(&mut self) -> Result<(), DbError> {
+        self.on_savepoint("RELEASE SAVEPOINT").await?;
+        self.savepoints.pop();
+        Ok(())
+    }
+
+    /// Undoes what was written since the innermost savepoint. The action
+    /// still announces it, as a reread costs less than a stale read.
+    pub async fn rollback_to(&mut self) -> Result<(), DbError> {
+        self.on_savepoint("ROLLBACK TO SAVEPOINT").await?;
+        self.posts = self.savepoints.pop().unwrap_or_default();
+        Ok(())
+    }
+
+    /// Runs `verb` on the innermost savepoint, named after its depth, as a
+    /// name used again would end the outer one.
+    async fn on_savepoint(&mut self, verb: &str) -> Result<(), DbError> {
+        let name = format!("{verb} hyscribe_{}", self.savepoints.len());
+        self.statement(async |conn| {
+            let ran = sqlx::raw_sql(sqlx::AssertSqlSafe(name)).execute(conn);
+            ran.await.map(drop).map_err(db_error)
+        })
+        .await
+    }
+
     /// The table prefix, which names the user meta keys of the site, as
     /// `{prefix}capabilities` and `{prefix}user_level`.
     pub fn prefix(&self) -> &str {
@@ -414,8 +491,8 @@ impl<'w> Write<'w> {
 
     /// The writer the action runs on, whose own connections run DDL
     /// outside the action (ADR 0025).
-    pub fn writer(&self) -> &'w Writer {
-        self.writer
+    pub fn writer(&self) -> &Writer {
+        &self.writer
     }
 
     /// The configuration's value of the option `name` (`home` or `siteurl`),
@@ -482,7 +559,7 @@ impl<'w> Write<'w> {
         table: Table,
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
-        let writer = self.writer;
+        let writer = self.writer.clone();
         #[cfg(debug_assertions)]
         let query = marked(table, query, writer.prefix.as_str());
         let refused = writer.refused.iter().find(|(t, _)| *t == table);

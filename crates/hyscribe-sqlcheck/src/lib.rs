@@ -10,6 +10,7 @@
 //! No I/O: the host runs a [`CheckedStatement`]'s text with its parameters.
 
 mod check;
+mod index;
 mod lex;
 mod prepare;
 mod scope;
@@ -22,6 +23,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use sqlparser::ast::Statement;
 
 pub use hyscribe_phpser::{Float, Value};
+pub use index::CoreIndex;
 pub use prepare::{Prepared, prepare};
 
 /// The largest statement text, in bytes.
@@ -236,6 +238,7 @@ pub struct CheckedStatement {
     params: Vec<String>,
     kind: Kind,
     scoped: bool,
+    locking: bool,
 }
 
 impl CheckedStatement {
@@ -258,6 +261,12 @@ impl CheckedStatement {
     /// holds to their scope.
     pub fn scoped(&self) -> bool {
         self.scoped
+    }
+
+    /// Whether it locks rows it reads (`FOR UPDATE`, `LOCK IN SHARE MODE`),
+    /// so a `SELECT` runs where writes do.
+    pub fn locking(&self) -> bool {
+        self.locking
     }
 }
 
@@ -363,8 +372,8 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     }
     let mut statement = lex::parse(query, false)?;
     let mut values = Vec::new();
-    let (kind, marked, scoped) = check::walked(policy, &mut statement, Some(&mut values))?;
-    let (sql, order) = unmark(&marked);
+    let walked = check::walked(policy, &mut statement, Some(&mut values))?;
+    let (sql, order) = unmark(&walked.sql);
     let params = order
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
@@ -372,8 +381,9 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     round_trip(policy, &statement, &sql).map(|()| CheckedStatement {
         sql,
         params,
-        kind,
-        scoped,
+        kind: walked.kind,
+        scoped: walked.scoped,
+        locking: walked.locking,
     })
 }
 

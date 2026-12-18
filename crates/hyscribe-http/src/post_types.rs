@@ -274,19 +274,17 @@ fn term_clauses(var: &[u8], by_var: bool) -> Vec<Vec<Vec<u8>>> {
         .collect();
     // `preg_split( '/[x]+/' )`: runs of the separator split, the ends too.
     let parts = |separator: u8| -> Vec<Vec<u8>> {
-        let mut parts = vec![Vec::new()];
-        let mut run = false;
+        let (mut parts, mut part, mut run) = (Vec::new(), Vec::new(), false);
         for byte in &var {
             if *byte != separator {
                 run = false;
-                if let Some(last) = parts.last_mut() {
-                    last.push(*byte);
-                }
+                part.push(*byte);
             } else if !run {
                 run = true;
-                parts.push(Vec::new());
+                parts.push(std::mem::take(&mut part));
             }
         }
+        parts.push(part);
         parts
     };
     if var.contains(&b'+') {

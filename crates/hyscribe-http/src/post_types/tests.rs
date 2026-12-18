@@ -26,6 +26,8 @@ async fn a_failed_read_fails_the_request() {
         ("ext_item", "one"),
         ("post_type", "ext_item"),
         ("ext_group", "red"),
+        // No term to look up: the listing of its posts is what fails.
+        ("ext_group", ","),
     ] {
         let query = HashMap::from([(var.to_string(), value.to_string())]);
         let answered = outcome(&site, (&query, None), None, (None, None), "").await;

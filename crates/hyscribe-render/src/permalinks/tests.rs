@@ -803,7 +803,7 @@ fn an_extension_s_links_follow_the_structure_and_the_registration() {
     );
     assert_eq!(
         feed(&site("/%postname%/", false)),
-        format!("{HOME}/?post_type=ext_item&feed=rss2")
+        format!("{HOME}/items/?feed=rss2")
     );
     // A core taxonomy's feed link is core's, beside the extension's.
     assert_eq!(

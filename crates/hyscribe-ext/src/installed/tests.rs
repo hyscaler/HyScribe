@@ -584,6 +584,105 @@ fn refuses_a_plugin_owning_anothers_table() {
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
 }
 
+/// An index of one name on one table is one index: another installed plugin
+/// may declare the same columns for it, no others.
+#[test]
+fn refuses_a_plugin_taking_anothers_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = renamed("other", "other/other.php").replace("[\"ext_log\"]", "[\"other_log\"]");
+    let declared = "comments.ext_idx_type(comment_type,comment_post_ID)";
+    assert!(other.contains(declared));
+    let with = |index: &str| package(&other.replace(declared, index));
+    let refused = with("comments.ext_idx_type(comment_type)");
+    assert_eq!(
+        install((&plugins, &packages), &refused, Vouch::Unsigned),
+        Err(
+            "comments.ext_idx_type(comment_type) is already hyscribe-test's index, on other columns"
+                .into()
+        )
+    );
+    for shared in [
+        "posts.ext_idx_type(post_type)",
+        "comments.ext_idx_other(comment_type)",
+        "comments.ext_idx_type(comment_type,comment_post_id)",
+    ] {
+        install((&plugins, &packages), &with(shared), Vouch::Unsigned).unwrap();
+    }
+}
+
+/// An options prefix that reaches another installed plugin's option, or
+/// another's prefix, is refused; the same exact name is not.
+#[test]
+fn refuses_an_option_prefix_over_anothers_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    let with = |options: &str| other.replace("options = [\"ext\", ", options);
+    let refused = install(
+        (&plugins, &packages),
+        &package(&with("options = [\"ext_t*\", ")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err("option ext_t* overlaps the options hyscribe-test is granted".into())
+    );
+    let apart = with("options = [\"other_*\", \"ext\", ");
+    install((&plugins, &packages), &package(&apart), Vouch::Unsigned).unwrap();
+    // The first, updated, meets the second's prefix: its names stay apart.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let under = MANIFEST.replace("options = [\"ext\", ", "options = [\"other_x\", \"ext\", ");
+    let refused = install((&plugins, &packages), &package(&under), Vouch::Unsigned);
+    assert_eq!(
+        refused,
+        Err("option other_x overlaps the options other is granted".into())
+    );
+}
+
+/// An option prefix may not cover an option another extension only reads,
+/// nor a read the prefix another writes under.
+#[test]
+fn refuses_an_option_prefix_over_anothers_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let reading = MANIFEST.replace("read = [\"users_can_register\"]", "read = [\"ext_ro\"]");
+    install((&plugins, &packages), &package(&reading), Vouch::Unsigned).unwrap();
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
+        .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
+    let writes = |options: &str| other.replace("options = [\"ext\", ", options);
+    let refused = install(
+        (&plugins, &packages),
+        &package(&writes("options = [\"ext_r*\", ")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err("option ext_r* overlaps the options hyscribe-test is granted".into())
+    );
+    // The other way: the new extension reads what an installed prefix writes.
+    install(
+        (&plugins, &packages),
+        &package(&writes("options = [\"other_*\", \"ext\", ")),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    let reads = reading.replace("ext_ro", "other_ro");
+    let refused = install((&plugins, &packages), &package(&reads), Vouch::Unsigned);
+    assert_eq!(
+        refused,
+        Err("option other_ro overlaps the options other is granted".into())
+    );
+}
+
 /// The test extension as a port renamed `id`, standing in for `file`.
 fn renamed(id: &str, file: &str) -> String {
     MANIFEST
@@ -1403,4 +1502,31 @@ fn revoked_is_what_the_loader_refuses() {
     assert!(super::revoked(installed));
     fs::write(&origin, "nonsense").unwrap();
     assert!(super::revoked(installed));
+}
+
+/// A plugin and a theme granting one option prefix would write the same
+/// rows: neither installs beside the other, in either order. A theme owns no
+/// table, so a table cannot be shared with one.
+#[test]
+fn a_plugin_and_a_theme_do_not_share_options() {
+    let plugin =
+        package(&MANIFEST.replace("options = [\"ext\", ", "options = [\"acme_*\", \"ext\", "));
+    let theme = theme_package(&format!(
+        "{THEME}\n[capabilities]\noptions = [\"acme_x\"]\n"
+    ));
+    for plugin_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plugins, packages) = folders(dir.path());
+        let themes = dir.path().join("themes");
+        let put_plugin = || install((&plugins, &packages), &plugin, Vouch::Unsigned);
+        let put_theme = || install_theme((&themes, &packages), &theme, Vouch::Unsigned, &[]);
+        let refused = if plugin_first {
+            put_plugin().unwrap();
+            put_theme().unwrap_err()
+        } else {
+            put_theme().unwrap();
+            put_plugin().unwrap_err()
+        };
+        assert!(refused.contains(" overlaps the options "), "{refused}");
+    }
 }

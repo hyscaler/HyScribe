@@ -182,6 +182,22 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities] hash_schemes must be a list of names without spaces",
         ),
         (
+            "[capabilities]\noptions = ['woo*']\n",
+            "option prefix woo* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['woocommerce_*', 'blog_*']\n",
+            "option prefix blog_* is under 4 bytes, has a * inside, or reaches an option of WordPress's or HyScribe's own",
+        ),
+        (
+            "[capabilities]\noptions = ['wp_x_*']\n",
+            "option prefix wp_x_* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['a*b']\n",
+            "option a*b: a * ends a prefix",
+        ),
+        (
             "[capabilities]\ndb_tables = []\n",
             "[capabilities] has no key db_tables",
         ),
@@ -426,6 +442,14 @@ fn cookies_and_option_reads_need_sdk_0_8() {
     for (extra, what) in [
         ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
         ("[options]\nread = ['blogname']\n", "[options] read"),
+        (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+        ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+        ),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));

@@ -877,6 +877,7 @@ impl CapabilityData for Role {
             "a5nooptions" | "g9nooptions" => "edit_theme_options",
             "a5noswitch" | "g9noswitch" => "switch_themes",
             "j9noupload" => "upload_files",
+            "j9nodelete" => "delete_users",
             _ => return Some(format!("a:1:{{s:{}:\"{role}\";b:1;}}", role.len()).into_bytes()),
         };
         Some(
@@ -2034,6 +2035,19 @@ impl crate::posts::PostsSite for Role {
             _ => "p",
         };
         format!("{home}/?{query}={}", post.id)
+    }
+    /// A theme's own `thumbnail` and a `medium` with no side, in `sizes`.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        let size = |name: &str, side, crop| hyscribe_model::image_sizes::AddedSize {
+            name: name.into(),
+            width: side,
+            height: side,
+            crop: hyscribe_phpser::Value::Bool(crop),
+        };
+        match self.variant() {
+            "sizes" => vec![size("thumbnail", 5, true), size("medium", 0, false)],
+            _ => Vec::new(),
+        }
     }
     /// The oracle's 2 MB, `UPLOAD_MAX_SIZE`'s default in the `o31` variants.
     fn max_upload_size(&self) -> u64 {

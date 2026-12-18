@@ -5655,3 +5655,22 @@ async fn a_site_names_the_salts_it_cannot_sign_with() {
     );
     assert_eq!(bare.missing_salts_once(|_| None), None);
 }
+
+#[test]
+fn a_day_the_month_does_not_have_is_an_invalid_date() {
+    let invalid = |query: &str| {
+        let query = query
+            .split('&')
+            .map(|pair| pair.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        query::date_query(&query).invalid
+    };
+    assert!(invalid("year=2026&monthnum=2&day=30"));
+    assert!(invalid("year=2026&monthnum=4&day=31"));
+    assert!(invalid("year=1900&monthnum=2&day=29"));
+    assert!(invalid("year=4294967297&monthnum=1&day=1"));
+    assert!(!invalid("year=2024&monthnum=2&day=29"));
+    assert!(!invalid("year=2026&monthnum=12&day=31"));
+    assert!(!invalid("year=2026&day=31"));
+}

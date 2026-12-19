@@ -128,8 +128,17 @@ fn combined(changes: &[Change]) -> Result<Vec<Change>, Stopped> {
 
 /// `_image_get_preview_ratio()`.
 fn preview_ratio(width: u32, height: u32) -> f64 {
-    let max = f64::from(width.max(height));
-    if max > 600.0 { 600.0 / max } else { 1.0 }
+    600.0 / f64::from(width.max(height)).max(600.0)
+}
+
+/// The size `stream_preview_image()` asks to resize a `width` by `height`
+/// image to: `$w * $ratio`, at least 1.
+fn scaled(width: u32, height: u32) -> (f64, f64) {
+    let ratio = preview_ratio(width, height);
+    (
+        (f64::from(width) * ratio).max(1.0),
+        (f64::from(height) * ratio).max(1.0),
+    )
 }
 
 /// `(int) $value` of a float that fits.
@@ -206,12 +215,7 @@ pub fn preview(
     let mut editor = loaded(bytes, limits, hooks)?;
     apply(&mut editor, changes)?;
     let (width, height) = editor.size();
-    let ratio = preview_ratio(width, height);
-    let wanted = (
-        (f64::from(width) * ratio).max(1.0),
-        (f64::from(height) * ratio).max(1.0),
-    );
-    let (w, h) = constrained((width, height), wanted);
+    let (w, h) = constrained((width, height), scaled(width, height));
     // No size to scale to is a resize that fails.
     if !editor.resize(w, h, &Crop::No) {
         return Err(Stopped::Save);

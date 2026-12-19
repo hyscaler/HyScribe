@@ -235,3 +235,69 @@ fn a_box_of_floats_constrains_as_php_does() {
     assert_eq!(constrained((300, 100), (100.0, 100.0)), (100, 33));
     assert_eq!(constrained((1, 1000), (5.0, 5.0)), (1, 5));
 }
+
+/// The numbers a history may hold: a float is whole only below 9e15.
+#[test]
+fn numbers_are_whole_below_the_limit() {
+    let float = |text: &str| json_decode(text.as_bytes()).unwrap();
+    assert_eq!(
+        whole(&float("8000000000000000.0")),
+        Some(8_000_000_000_000_000)
+    );
+    assert_eq!(whole(&float("9000000000000000.0")), None);
+    assert_eq!(whole(&float("1.5")), None);
+}
+
+/// A turn or a flip after one of its kind is merged into it.
+#[test]
+fn turns_and_flips_of_a_kind_are_merged() {
+    use Change::{Flip, None as Nothing, Rotate};
+    assert_eq!(
+        combined(&[Rotate(90), Rotate(90), Rotate(-270)]),
+        Ok(vec![Rotate(-90)])
+    );
+    assert_eq!(combined(&[Flip(1), Flip(3)]), Ok(vec![Flip(2)]));
+    assert_eq!(
+        combined(&[Rotate(90), Flip(1), Rotate(90), Nothing, Flip(1), Flip(2)]),
+        Ok(vec![Rotate(90), Flip(1), Rotate(90), Nothing, Flip(3)])
+    );
+    assert_eq!(
+        combined(&[Rotate(i64::MAX), Rotate(1)]),
+        Err(Stopped::Unported)
+    );
+}
+
+/// `(int)` of a float that fits a size.
+#[test]
+fn a_float_fits_a_size_between_its_limits() {
+    assert_eq!(truncated(-1.0), None);
+    assert_eq!(truncated(-0.5), Some(0));
+    assert_eq!(truncated(7.9), Some(7));
+    assert_eq!(truncated(f64::from(u32::MAX) - 1.0), Some(u32::MAX - 1));
+    assert_eq!(truncated(f64::from(u32::MAX)), None);
+}
+
+/// The size a preview is asked to resize to.
+#[test]
+fn a_preview_is_asked_for_600_pixels_at_most() {
+    let near = |(w, h): (f64, f64), (want_w, want_h): (f64, f64)| {
+        assert!(
+            (w - want_w).abs() < 1e-9 && (h - want_h).abs() < 1e-9,
+            "{w} {h}"
+        );
+    };
+    near(scaled(2600, 260), (600.0, 60.0));
+    near(scaled(260, 2600), (60.0, 600.0));
+    near(scaled(1000, 777), (600.0, 466.2));
+    near(scaled(600, 600), (600.0, 600.0));
+    near(scaled(100, 50), (100.0, 50.0));
+    near(scaled(10_000, 1), (600.0, 1.0));
+    assert_eq!(preview_ratio(600, 10), 1.0);
+}
+
+/// A side one pixel short of its limit after rounding is raised to it.
+#[test]
+fn a_side_a_pixel_short_is_raised() {
+    assert_eq!(constrained((1000, 100), (490.0, 50.0)), (490, 50));
+    assert_eq!(constrained((100, 1000), (50.0, 490.0)), (50, 490));
+}

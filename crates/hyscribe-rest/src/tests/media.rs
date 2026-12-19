@@ -311,3 +311,40 @@ fn missing_sizes_follow_the_original_image() {
     let found = crate::media::original_image_size(&context(&oracle), 9139, &none);
     assert_eq!(found.unwrap(), None);
 }
+
+/// The edit route takes its own arguments, then the attachment's fields it
+/// names, each once and in PHP's order.
+#[test]
+fn the_edit_route_takes_its_arguments_in_order() {
+    let endpoints = crate::media::endpoints("/wp/v2/media/(?P<id>[\\d]+)/edit").unwrap();
+    let names: Vec<_> = endpoints[0].args.iter().map(|arg| arg.name).collect();
+    assert_eq!(
+        names,
+        [
+            "src",
+            "modifiers",
+            "rotation",
+            "x",
+            "y",
+            "width",
+            "height",
+            "caption",
+            "description",
+            "title",
+            "post",
+            "alt_text"
+        ]
+    );
+}
+
+/// An edit starts from the file of an image only: a PDF has a file and no
+/// original image, and a post has neither.
+#[test]
+fn only_an_image_has_an_original_to_edit() {
+    let oracle = oracle(false);
+    let context = context(&oracle);
+    let path = |id| crate::posts::write::original_image_path(&context, id);
+    assert_eq!(path(9131), Ok(Some("2026/10/sunset.jpg".to_string())));
+    assert_eq!(path(9132), Ok(None));
+    assert_eq!(path(1), Ok(None));
+}

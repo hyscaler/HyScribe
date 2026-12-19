@@ -690,4 +690,10 @@ fn appearance_leaves_out_the_screens_answered_501() {
     };
     assert_eq!(titles(Look::Block), ["Themes ", "Editor", "Fonts"]);
     assert_eq!(titles(Look::Classic(false)), ["Themes ", "Fonts"]);
+    // A user that says nothing of widgets has no Widgets screen.
+    let mut menu = Registry::default();
+    let caps = Caps(&["switch_themes", "edit_theme_options"], 0, None);
+    menu.appearance(&caps, Look::Classic(false));
+    let sub = menu.submenu.get("themes.php");
+    assert!(sub.iter().all(|s| s.title != "Widgets"));
 }

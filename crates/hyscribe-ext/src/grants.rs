@@ -71,6 +71,9 @@ pub struct Grants {
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
+    /// `[capabilities] image_sizes`: the image sizes it adds with
+    /// `add_image_size()` (SDK 0.8).
+    pub image_sizes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -454,6 +457,10 @@ impl Grants {
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
             ),
+            (
+                "Image sizes it adds",
+                self.image_sizes.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -780,6 +787,13 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// `add_image_size( $name )`: a size the manifest names.
+    pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
+        allow(self.image_sizes.contains(name), || {
+            format!("image size {name} is not in the manifest")
         })
     }
 

@@ -625,7 +625,27 @@ pub(super) fn reply<'a>(
         let kind = asked
             .post("comment_type")
             .map_or(b"comment".to_vec(), |_| kind);
-        let parent = asked.post("comment_ID").map_or(0, absint);
+        // Notes and reactions are only made through the REST API; the type is
+        // lowercase ASCII (`/^[a-z0-9_-]+\z/`), which also catches spellings
+        // the collation would match (`wp_ajax_replyto_comment()`), `wp_die( -1 )`.
+        let plain = !kind.is_empty()
+            && kind
+                .iter()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'));
+        if !plain || kind == b"note" || kind == b"reaction" {
+            return Ok(Ajax::Text("-1".into()));
+        }
+        let mut parent = asked.post("comment_ID").map_or(0, absint);
+        // A comment on another post cannot be the parent (`$comment_parent`
+        // is reset to 0 when the parent's `comment_post_ID` differs).
+        if parent != 0
+            && write
+                .comment(parent)
+                .await?
+                .is_some_and(|found| found.post_id != post_id)
+        {
+            parent = 0;
+        }
         // A held parent on the post approved with the reply.
         let mut approved_parent = None;
         if asked.post("approve_parent").is_some_and(|a| !a.is_empty())
@@ -657,7 +677,9 @@ pub(super) fn reply<'a>(
         let given = asked.post("_wp_unfiltered_html_comment");
         let given = given.map(Value::to_php_string).unwrap_or_default();
         let commenter = read(|| {
-            let own = site.create_nonce("unfiltered-html-comment").into_bytes() == given;
+            // PHP compares with the current tick's nonce only; `nonce_state`
+            // compares in constant time.
+            let own = site.nonce_state(&given, "unfiltered-html-comment") == 1;
             Commenter {
                 moderate_comments: site.current_user_can("moderate_comments", &[]),
                 manage_options: site.current_user_can("manage_options", &[]),

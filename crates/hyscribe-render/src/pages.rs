@@ -156,7 +156,11 @@ impl Walker<'_> {
         output: &mut Vec<u8>,
     ) {
         self.start_el(page, depth, output);
-        if let Some(at) = children.iter().position(|(parent, _)| *parent == page.id) {
+        if let Some(at) = children
+            .iter()
+            .position(|(parent, _)| *parent == page.id)
+            .filter(|_| depth < MAX_TREE_DEPTH)
+        {
             let (_, below) = children.remove(at);
             let indent = "\t".repeat(depth);
             output.extend(format!("\n{indent}<ul class='children'>\n").into_bytes());
@@ -208,6 +212,11 @@ impl Walker<'_> {
         output.extend_from_slice(b"</a>");
     }
 }
+
+/// How many levels of a tree the walkers nest: what lies deeper is listed flat
+/// after the rest (pages, terms and menu items with no depth limit) or left out
+/// (page lists, menus with a depth), so a stored chain cannot overflow the stack.
+pub(crate) const MAX_TREE_DEPTH: usize = 64;
 
 /// Adds `item` to the children of `parent`, a group made when it is the
 /// first, so the groups keep the order their first child came in.

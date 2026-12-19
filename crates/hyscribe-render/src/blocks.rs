@@ -145,27 +145,33 @@ fn serialize_into(block: &Block, out: &mut Vec<u8>) {
                 .for_each(|child| serialize_into(child, &mut content)),
         }
     }
-    let Some(name) = &block.name else {
-        out.extend_from_slice(&content);
-        return;
+    let attrs = block.attrs.as_deref().unwrap_or_default();
+    out.extend(delimited(block.name.as_deref(), attrs, &content));
+}
+
+/// `get_comment_delimited_block_content()`.
+pub(crate) fn delimited(name: Option<&str>, attrs: &[(Key, Value)], content: &[u8]) -> Vec<u8> {
+    let Some(name) = name else {
+        return content.to_vec();
     };
     let name = name.strip_prefix("core/").unwrap_or(name).as_bytes();
-    out.extend_from_slice(b"<!-- wp:");
+    let mut out = b"<!-- wp:".to_vec();
     out.extend_from_slice(name);
     out.push(b' ');
-    if let Some(attrs) = block.attrs.as_ref().filter(|a| !a.is_empty()) {
+    if !attrs.is_empty() {
         out.extend_from_slice(&serialize_block_attributes(attrs));
         out.push(b' ');
     }
-    if is_empty_string(&content) {
+    if is_empty_string(content) {
         out.extend_from_slice(b"/-->");
-        return;
+        return out;
     }
     out.extend_from_slice(b"-->");
-    out.extend_from_slice(&content);
+    out.extend_from_slice(content);
     out.extend_from_slice(b"<!-- /wp:");
     out.extend_from_slice(name);
     out.extend_from_slice(b" -->");
+    out
 }
 
 /// `serialize_block_attributes()`: JSON that cannot close the comment or

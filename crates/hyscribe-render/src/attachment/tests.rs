@@ -503,6 +503,46 @@ fn sizes_are_constrained_for_the_editor() {
     assert_eq!(constrained("full"), (2000, 1000));
 }
 
+/// A size a theme or an extension added constrains an image by its own
+/// width and height, and a name core registers keeps core's.
+#[test]
+fn added_sizes_are_constrained_for_the_editor() {
+    use hyscribe_model::image_sizes::AddedSize;
+    let added = |name: &str, width, height| AddedSize {
+        name: name.into(),
+        width,
+        height,
+        crop: Value::Bool(true),
+    };
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.sizes = vec![
+        added("wide", 1200, 0),
+        added("post-thumbnail", 800, 600),
+        added("medium", 5, 5),
+        added("1536x1536", 1000, 1000),
+    ];
+    let constrained = |size| image_constrain_size_for_editor(&site, (3000, 2000), size);
+    assert_eq!(constrained("wide"), (1200, 800));
+    assert_eq!(constrained("post-thumbnail"), (800, 533));
+    assert_eq!(constrained("medium"), (300, 200));
+    // Registered again, core's two added names take the added size
+    // (`reference/image-sizes/golden.sh`, case `bigger`).
+    assert_eq!(constrained("1536x1536"), (1000, 667));
+    assert_eq!(constrained("2048x2048"), (2048, 1365));
+    assert_eq!(constrained("unknown"), (3000, 2000));
+    // An image uploaded before the size was registered has no such size
+    // stored: its full file answers at the size's dimensions.
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":3000,"height":2000,"sizes":{}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let (url, width, height, stored) = image_src(&site, 20, Size::Named("wide")).unwrap();
+    assert!(url.ends_with(b"2020/a.jpg"));
+    assert_eq!((width, height, stored), (1200, 800, false));
+}
+
 /// An extension's image tag is the image tag of the loop's defaults, with
 /// the attributes it gives.
 #[test]

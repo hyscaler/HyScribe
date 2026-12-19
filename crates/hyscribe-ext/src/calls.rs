@@ -9,10 +9,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{
+    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
@@ -21,11 +24,11 @@ use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post,
     Removal, Setting, Site, ThemeCall, Unmade, Unread,
 };
@@ -554,9 +557,9 @@ const USER_FIELDS: [&str; 14] = [
 ];
 
 /// The user option `name`, granted as an option: never a field of the
-/// user's row or meta no extension reads.
+/// user's row, WordPress's own user meta or meta no extension reads.
 fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
-    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+    if USER_FIELDS.contains(&name) || CORE_USER_META.contains(&name) || secret_user_meta(name) {
         return Err(denied(format!("{name} is not a user option")));
     }
     state.grants.option(name).map_err(denied)
@@ -637,6 +640,12 @@ fn add_role_from(
 ) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
     let site = state.site()?;
+    // Each capability copied is one the manifest names, as `add_role` checks.
+    if let Some(caps) = site.role(&from).map_err(failed)? {
+        for (cap, _) in &caps {
+            state.grants.capability(cap).map_err(denied)?;
+        }
+    }
     site.add_role_from(&role, &display_name, &from)
         .map_err(failed)
 }
@@ -645,7 +654,22 @@ fn add_role_from(
 /// they share takes `from`'s value.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
-    state.site()?.sync_role(&role, &from).map_err(failed)
+    let site = state.site()?;
+    // Each capability whose value would change is one the manifest names.
+    if let (Some(held), Some(source)) = (
+        site.role(&role).map_err(failed)?,
+        site.role(&from).map_err(failed)?,
+    ) {
+        for (cap, grant) in &held {
+            let changes = source
+                .iter()
+                .any(|(name, value)| name == cap && value != grant);
+            if changes {
+                state.grants.capability(cap).map_err(denied)?;
+            }
+        }
+    }
+    site.sync_role(&role, &from).map_err(failed)
 }
 
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
@@ -743,8 +767,10 @@ fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result
             return Err(denied(format!("{key} is WordPress's own user meta")));
         }
     }
-    // A user's meta reads under `[users] meta` too, as `get_user_meta()`.
+    // A user's meta reads and writes under `[users] meta`, as `get_user_meta()`
+    // reads; `[meta] keys` is for the other kinds.
     match write {
+        true if kind == ObjectKind::User => state.grants.user_meta(key),
         true => state.grants.meta(key),
         false if kind == ObjectKind::User && state.grants.user_meta(key).is_ok() => Ok(()),
         false => state.grants.meta_read(key),
@@ -1283,6 +1309,88 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         .and_then(|site| site.delta(queries, own).map_err(unmade))
 }
 
+/// Refused in a transaction, whose locks DDL on a connection of its own
+/// would wait for.
+fn no_transaction(state: &State) -> Result<(), SdkError> {
+    match state.transaction {
+        None => Ok(()),
+        Some(_) => Err(SdkError::Invalid(
+            "a table is not dropped or emptied in a transaction".into(),
+        )),
+    }
+}
+
+/// `ALTER TABLE` adding an index `[database] indexes` declares, in
+/// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
+/// active plugin declares it too (ADR 0003).
+fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
+    let served = match add {
+        true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
+        false => &[Lifecycle::Uninstall],
+    };
+    if !state.lifecycle.is_some_and(|which| served.contains(&which)) {
+        let why = "an index is added in activate and upgrade, and dropped in uninstall, only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    if state.queried {
+        let why = "an index is added or dropped before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let index = state.grants.database.index(name).map_err(denied);
+    let (index, (site, shared, _)) =
+        index.and_then(|index| state.live().map(|live| (index, live)))?;
+    let mut others = shared.extensions.others.iter();
+    if !add && others.any(|other| other.names_index(&index)) {
+        return Ok(false);
+    }
+    site.core_index(&index, add).map_err(failed)
+}
+
+/// `START TRANSACTION` (SDK 0.9, ADR 0025): one at a time, and none without
+/// a table to write.
+fn begin(state: &mut State) -> Result<Begun, SdkError> {
+    let tables = &state.grants.database;
+    if tables.own.is_empty() && tables.write.is_empty() {
+        let why = "[database] own and write are not in the manifest";
+        return Err(denied(why.into()));
+    }
+    if state.transaction.is_some() {
+        let why = "the extension's transaction is open already";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let opened = state.site().cloned().and_then(|site| {
+        let begun = site.begin(&state.slug).map_err(failed);
+        begun.map(|begun| (site, begun))
+    });
+    let (site, begun) = opened?;
+    state.queried = true;
+    state.transaction = Some(Transaction::new(site, begun));
+    Ok(begun)
+}
+
+/// `COMMIT` or `ROLLBACK` of the extension's transaction.
+fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
+    let Some(open) = state.transaction.take() else {
+        return Err(SdkError::Invalid("no transaction is open".into()));
+    };
+    match commit {
+        true => open.commit().map_err(failed),
+        false => Ok(()),
+    }
+}
+
+/// `work`'s answer, its time counted as the call's, which ends here when that
+/// was the last of it: the epoch ticker may lag (on macOS it does).
+fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    let began = state.meter.wall();
+    let answer = work(state);
+    state.meter.charge(state.meter.wall().saturating_sub(began));
+    match state.time_left().is_zero() {
+        true => Err(Trap::Interrupt.into()),
+        false => Ok(answer),
+    }
+}
+
 /// `DROP TABLE` of an own table, in `uninstall` only.
 fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
     if state.lifecycle != Some(Lifecycle::Uninstall) {
@@ -1291,14 +1399,18 @@ fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
         ));
     }
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.drop_table(name).map_err(failed))
 }
 
 /// `TRUNCATE TABLE` of an own table, which PHP plugins run to empty a cache.
 fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.truncate_table(name).map_err(failed))
 }
 
@@ -1420,7 +1532,11 @@ fn query_db(
         };
         let checked =
             statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        checked.map(|checked| (checked, site))
+        let checked = checked?;
+        if checked.kind() == Kind::Truncate {
+            no_transaction(state)?;
+        }
+        Ok((checked, site))
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -1434,14 +1550,7 @@ fn query_db(
         bytes,
     };
     state.queried = true;
-    let began = state.meter.wall();
-    let answer = site.statement(&state.slug, &checked, bounds);
-    state.meter.charge(state.meter.wall().saturating_sub(began));
-    // The epoch ticker may lag the statement (on macOS it does), so a call
-    // the statement took past its budget ends here, not at the next tick.
-    if state.time_left().is_zero() {
-        return Err(Trap::Interrupt.into());
-    }
+    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -1598,6 +1707,25 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
         registered.query_vars.push(name);
     }
     Ok(())
+}
+
+/// `add_image_size()` of a plugin: a size its manifest names, at most 32
+/// among those the extension adds.
+fn add_image_size(
+    state: &mut State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    state.grants.image_size(&name).map_err(denied)?;
+    let crop = lifted(crop)?;
+    let registered = state.registering()?;
+    let size = AddedSize {
+        name,
+        width,
+        height,
+        crop,
+    };
+    image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
 /// The request an answer goes to, when one of `hooks` is running.
@@ -2118,9 +2246,61 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
             let key = String::from_utf8_lossy(&key);
             state.grants.user_meta(&key).map_err(denied)
         }
-        _ => Ok(()),
+        // Beyond a user id or an email, an avatar's URL carries the hash of
+        // the user's address.
+        "get_avatar_url" => state.grants.users(false).map_err(denied),
+        name if UNGRANTED.contains(&name) => Ok(()),
+        name => Err(denied(format!(
+            "{name} is not a context read an extension may make"
+        ))),
     }
 }
+
+/// The context reads that need no grant of their own: the site's addresses,
+/// its escaping and text helpers, the page being rendered and the posts of
+/// types read by `readable`. Any other name is refused (deny by default).
+const UNGRANTED: [&str; 40] = [
+    "get_permalink",
+    "the_title_attribute",
+    "force_balance_tags",
+    "get_post_field",
+    "get_search_link",
+    "get_the_excerpt",
+    "wp_hash",
+    "get_queried_object",
+    "get_queried_object_id",
+    "get_the_ID",
+    "REQUEST_URI",
+    "get_locale",
+    "determine_locale",
+    "switch_to_locale",
+    "restore_previous_locale",
+    "wp_rand",
+    "get_bloginfo",
+    "is_plugin_active",
+    "is_plugin_inactive",
+    "wp_get_theme",
+    "sanitize_text_field",
+    "sanitize_email",
+    "esc_js",
+    "wp_kses_post",
+    "wp_kses",
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "wp_upload_dir",
+];
 
 /// What a call that reads no post may read.
 fn no_posts(_: &str) -> bool {
@@ -2837,6 +3017,18 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "transactions", 7, {
+            func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
+            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, true)).map(|ended| (ended,)),
+            func_wrap "rollback" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, false)).map(|ended| (ended,)),
+        }),
+        interface!(linker, "core-indexes", 7, {
+            func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
+            func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "image-sizes", 7, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

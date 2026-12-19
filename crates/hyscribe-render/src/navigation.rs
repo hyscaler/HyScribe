@@ -855,7 +855,9 @@ impl Renderer<'_> {
     fn ref_blocks(&self, id: &Value) -> Option<Vec<Block>> {
         match self.menu_post(id) {
             None => Some(Vec::new()),
-            Some(post) => (post.status == "publish").then(|| menu_blocks(&post.content)),
+            Some(post) => {
+                (post.status == "publish").then(|| menu_blocks(&self.hooked_post_content(&post)))
+            }
         }
     }
 
@@ -998,7 +1000,8 @@ impl PageList<'_> {
                 .children
                 .iter()
                 .find(|(parent, _)| *parent == page.id)
-                .map(|(_, pages)| pages);
+                .map(|(_, pages)| pages)
+                .filter(|_| depth < crate::pages::MAX_TREE_DEPTH);
             let mut class = Vec::new();
             if page.is_active {
                 class.extend_from_slice(b" current-menu-item");

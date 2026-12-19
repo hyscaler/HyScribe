@@ -513,3 +513,250 @@ fn init_reads_granted_options_and_keeps_each_read() {
     assert_eq!(get_option(state, "o_fail"), Err(ended));
     assert_eq!(state.init_reads, Vec::new());
 }
+
+/// A store in a request over the test site, with the manifest `grants` and
+/// the request that keeps its phase alive.
+fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
+    let host = crate::Host::new().unwrap();
+    let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    let request = crate::Request::new(&host, &extensions, site.clone());
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&host.engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    store.data_mut().phase = Phase::Live {
+        site: site.clone(),
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    (store, request, site)
+}
+
+fn set<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+/// A `[meta] keys` grant names post meta: it writes no user's meta, which
+/// takes `[users] meta`, as reading it does.
+#[test]
+fn a_post_meta_grant_writes_no_user_meta() {
+    let text = |text: &str| (crate::value::Kind::Text, 0, 0.0, text.to_string());
+    let denied = || SdkError::Denied("user meta x is not in the manifest's [users] meta".into());
+    let post = crate::Grants {
+        meta: set(["x"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(post);
+    let state = store.data();
+    let add = (ObjectKind::User, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Err(denied()));
+    let update = (
+        ObjectKind::User,
+        1,
+        "x".to_string(),
+        text("v"),
+        Some(text("w")),
+    );
+    assert_eq!(update_meta(state, update), Err(denied()));
+    let delete = (ObjectKind::User, 1, "x".to_string(), None);
+    assert_eq!(delete_meta(state, delete), Err(denied()));
+    // The same grant still writes a post's.
+    let add = (ObjectKind::Post, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Ok(Some(1)));
+
+    let users = crate::Grants {
+        user_meta: set(["x"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(users);
+    let state = store.data();
+    let add = (ObjectKind::User, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Ok(Some(1)));
+    let update = (
+        ObjectKind::User,
+        1,
+        "x".to_string(),
+        text("v"),
+        Some(text("w")),
+    );
+    assert_eq!(update_meta(state, update), Ok(false));
+    let delete = (ObjectKind::User, 1, "x".to_string(), None);
+    assert_eq!(delete_meta(state, delete), Ok(true));
+}
+
+fn caps(role: &str, named: &[(&str, bool)]) -> (String, crate::site::Caps) {
+    let caps = named.iter().map(|(cap, on)| (cap.to_string(), *on));
+    (role.to_string(), caps.collect())
+}
+
+/// `roles.add-from` copies a role's capabilities only where the manifest
+/// names each, as `roles.add` does.
+#[test]
+fn add_from_needs_each_capability_it_copies() {
+    let from = || {
+        (
+            "mine".to_string(),
+            "Mine".to_string(),
+            "administrator".to_string(),
+        )
+    };
+    let bare = crate::Grants {
+        roles: set(["mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(bare);
+    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
+    assert_eq!(add_role_from(store.data(), from()), Err(denied));
+    assert_eq!(site.role("mine"), Ok(None));
+    let named = crate::Grants {
+        roles: set(["mine", "other"]),
+        capabilities: set(["manage_options"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(named);
+    assert_eq!(add_role_from(store.data(), from()), Ok(true));
+    let copied = caps("mine", &[("manage_options", true)]);
+    assert_eq!(site.role("mine"), Ok(Some(copied.1)));
+    // A source that is no role copies nothing.
+    let none = (
+        "other".to_string(),
+        "Other".to_string(),
+        "nobody".to_string(),
+    );
+    assert_eq!(add_role_from(store.data(), none), Ok(false));
+}
+
+/// `roles.sync` changes a capability's value only where the manifest names
+/// it; a capability the values agree on needs no grant.
+#[test]
+fn sync_needs_each_capability_it_changes() {
+    let sync = || ("mine".to_string(), "administrator".to_string());
+    let bare = crate::Grants {
+        roles: set(["mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(bare);
+    let mine = caps("mine", &[("manage_options", false), ("read", true)]);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
+    assert_eq!(sync_role(store.data(), sync()), Err(denied));
+    assert_eq!(site.role("mine"), Ok(Some(mine.1.clone())));
+    // A role the source agrees with, and a missing source, change nothing.
+    let agree = ("mine".to_string(), "mine".to_string());
+    assert_eq!(sync_role(store.data(), agree), Ok(true));
+    let missing = ("mine".to_string(), "nobody".to_string());
+    assert_eq!(sync_role(store.data(), missing), Ok(false));
+    let named = crate::Grants {
+        roles: set(["mine"]),
+        capabilities: set(["manage_options"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(named);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync()), Ok(true));
+    let mut synced = site.role("mine").unwrap().unwrap();
+    synced.sort();
+    let want = caps("mine", &[("manage_options", true), ("read", true)]);
+    assert_eq!(synced, want.1);
+}
+
+/// An options grant naming WordPress's own user meta reads and writes none
+/// of it through the user options, before the site is reached.
+#[test]
+fn user_options_refuse_wordpress_own_user_meta() {
+    let grants = crate::Grants {
+        options: set(["show_admin_bar_front", "admin_color", "locale", "mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants);
+    let state = store.data();
+    for name in CORE_USER_META {
+        let refused = || SdkError::Denied(format!("{name} is not a user option"));
+        let value = (crate::value::Kind::Null, 0, 0.0, String::new());
+        assert_eq!(get_user_option(state, name), Err(refused()));
+        let update = (name.to_string(), value, false);
+        assert_eq!(update_user_option(state, update), Err(refused()));
+    }
+    assert_eq!(get_user_option(state, "mine"), Ok(None));
+}
+
+/// A site that fails to read a role stops the copy and the sync before
+/// anything is written.
+#[test]
+fn role_reads_that_fail_stop_the_calls() {
+    let grants = crate::Grants {
+        roles: set(["mine", "ext_fail"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    let state = store.data();
+    let failed = || SdkError::Failed("the database went away".into());
+    let copy = (
+        "mine".to_string(),
+        "Mine".to_string(),
+        "ext_fail".to_string(),
+    );
+    assert_eq!(add_role_from(state, copy), Err(failed()));
+    assert_eq!(site.role("mine"), Ok(None));
+    site.add_role("mine", "Mine", &[]).unwrap();
+    let from = ("mine".to_string(), "ext_fail".to_string());
+    assert_eq!(sync_role(state, from), Err(failed()));
+    let role = ("ext_fail".to_string(), "mine".to_string());
+    assert_eq!(sync_role(state, role), Err(failed()));
+}
+
+/// A plugin adds the image sizes its manifest names, at most 32, each side
+/// at most 4096, and only in `init`.
+#[test]
+fn image_sizes_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let names = (0..40)
+        .map(|n| format!("s{n}"))
+        .chain(["ok".into(), "huge".into()]);
+    let grants = Arc::new(crate::Grants {
+        image_sizes: names.collect(),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
+    let size = |name: &str, side: u32| (name.to_string(), side, side, crop());
+    let denied = add_image_size(state, size("other", 1));
+    assert!(matches!(denied, Err(SdkError::Denied(_))), "{denied:?}");
+    let bad = (crate::value::Kind::Json, 0, 0.0, "{".to_string());
+    let undecoded = add_image_size(state, ("ok".into(), 1, 1, bad));
+    assert!(
+        matches!(undecoded, Err(SdkError::Invalid(_))),
+        "{undecoded:?}"
+    );
+    let huge = add_image_size(state, size("huge", 4097));
+    assert_eq!(
+        huge,
+        Err(SdkError::Invalid(
+            "an image size's width and height are at most 4096".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("ok", 4096)), Ok(()));
+    for n in 1..32 {
+        assert_eq!(
+            add_image_size(state, size(&format!("s{n}"), 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    let full = add_image_size(state, size("s33", 1));
+    assert_eq!(
+        full,
+        Err(SdkError::Invalid(
+            "a site adds at most 32 image sizes".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
+    assert_eq!(state.registered.image_sizes.len(), 32);
+}

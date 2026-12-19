@@ -532,7 +532,8 @@ impl Walker<'_> {
     ) {
         self.start_el(item, depth, out);
         let id = item.id.to_string().into_bytes();
-        let deeper = max_depth == 0 || max_depth > i64::try_from(depth).unwrap_or(i64::MAX) + 1;
+        let deeper = (max_depth == 0 || max_depth > i64::try_from(depth).unwrap_or(i64::MAX) + 1)
+            && depth < crate::pages::MAX_TREE_DEPTH;
         let at = children.iter().position(|(key, _)| *key == id);
         if let Some(at) = at.filter(|_| deeper) {
             let (_, under) = children.remove(at);

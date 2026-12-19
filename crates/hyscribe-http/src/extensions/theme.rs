@@ -18,6 +18,7 @@ use hyscribe_ext::{
     Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
@@ -188,7 +189,7 @@ impl State {
             return None;
         }
         if !has(feature) {
-            return Some(CORE_SUPPORTS.contains(&feature));
+            return Some(self.core_support(feature));
         }
         let Some(kind) = kind else {
             return Some(true);
@@ -207,6 +208,12 @@ impl State {
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
             _ => Some(true),
         }
+    }
+
+    /// Whether core's own support of `feature` stands: not taken off
+    /// since core added it.
+    fn core_support(&self, feature: &str) -> bool {
+        CORE_SUPPORTS.contains(&feature) && !self.removed.iter().any(|known| known == feature)
     }
 }
 
@@ -231,6 +238,8 @@ struct State {
     english: bool,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
+    /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
+    removed: Vec<String>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
     /// `wp_scripts()`: the scripts registered and enqueued.
@@ -241,6 +250,8 @@ struct State {
     menus: Vec<String>,
     /// `register_sidebar()`'s sidebars, by ID in the order first registered.
     sidebars: Vec<Sidebar>,
+    /// `add_image_size()` and `set_post_thumbnail_size()`'s sizes.
+    image_sizes: Vec<AddedSize>,
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
@@ -525,6 +536,30 @@ impl Theme {
         Ok(Value::String(id))
     }
 
+    /// `add_image_size( $name, $width, $height, $crop )`, which
+    /// `set_post_thumbnail_size()` calls with `post-thumbnail`.
+    fn image_size(
+        &self,
+        name: &str,
+        (width, height): (u32, u32),
+        crop: &Value,
+    ) -> Result<Value, String> {
+        let size = AddedSize {
+            name: name.into(),
+            width,
+            height,
+            crop: crop.clone(),
+        };
+        image_sizes::add(&mut lock(&self.0).image_sizes, size)
+            .map_err(|why| why.why().to_string())?;
+        Ok(Value::Null)
+    }
+
+    /// The sizes the theme added, in the order added.
+    pub(crate) fn image_sizes(&self) -> Vec<AddedSize> {
+        lock(&self.0).image_sizes.clone()
+    }
+
     /// `add_theme_support( $feature )`, once.
     fn support(&self, feature: &str) {
         let supports = &mut lock(&self.0).supports;
@@ -552,12 +587,49 @@ impl Theme {
         Ok(Value::Null)
     }
 
+    /// `remove_theme_support( $feature )` of a classic theme: whether it was
+    /// supported. Core keeps `editor-style`, `widgets` and `menus`; the
+    /// custom header and background run more of core, not ported.
+    fn remove_support(&self, feature: &str) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let header = [
+            "custom-header-uploads",
+            "custom-header",
+            "custom-background",
+        ];
+        if state.embedded.is_some() || header.contains(&feature) {
+            return Err(UNSERVED.into());
+        }
+        let added = state.supports.iter().any(|known| known == feature);
+        let kept = ["editor-style", "widgets", "menus"].contains(&feature);
+        if kept || !(added || state.core_support(feature)) {
+            return Ok(Value::Bool(false));
+        }
+        let within = format!("{feature}/");
+        state
+            .supports
+            .retain(|known| known != feature && !known.starts_with(&within));
+        state.support_args.retain(|(known, _)| known != feature);
+        if CORE_SUPPORTS.contains(&feature) {
+            state.removed.push(feature.into());
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// `wp_setup_widgets_block_editor()`, core's `after_setup_theme`
+    /// callback at priority 1: the block widgets editor supported again.
+    pub(crate) fn setup_widgets_block_editor(&self) {
+        lock(&self.0)
+            .removed
+            .retain(|known| known != "widgets-block-editor");
+    }
+
     /// `get_theme_support( $feature )`: false for a feature not supported,
     /// true for one added without arguments, else its last arguments.
     pub(crate) fn theme_support(&self, feature: &str) -> Value {
         let state = lock(&self.0);
         if !state.supports.iter().any(|known| known == feature) {
-            return Value::Bool(false);
+            return Value::Bool(state.classic && state.core_support(feature));
         }
         let added = state
             .support_args
@@ -589,8 +661,15 @@ impl Theme {
         }
         match call {
             ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
+            ThemeCall::RemoveSupport(feature) => self.remove_support(feature),
             ThemeCall::NavMenus(locations) => self.nav_menus(locations),
             ThemeCall::Sidebar(args) => self.sidebar(args),
+            ThemeCall::ImageSize(name, width, height, crop) => {
+                self.image_size(name, (*width, *height), crop)
+            }
+            ThemeCall::ThumbnailSize(width, height, crop) => {
+                self.image_size("post-thumbnail", (*width, *height), crop)
+            }
             ThemeCall::EditorStyle(_) => {
                 self.support("editor-style");
                 Ok(Value::Null)

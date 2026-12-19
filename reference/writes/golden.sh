@@ -41,6 +41,8 @@ done
 # The plugin the test extension stands in for (actions-plugins.php).
 "$DOCKER" exec "$NAME" mkdir -p "$DIR/plugins"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/plugins/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+# Its block types' block.json files (actions-block-hooks.php).
+tar -C "$ROOT/reference/plugins/hyscribe-test" -cf - blocks | "$DOCKER" exec -i "$NAME" tar -C "$DIR/plugins" -xf -
 # The classic themes of reference/writes/themes (actions-themes.php).
 tar -C "$ROOT/reference/writes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" -xf -
 mkdir -p "$OUT"

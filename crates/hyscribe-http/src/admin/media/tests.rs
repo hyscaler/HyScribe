@@ -616,6 +616,59 @@ async fn the_thumbnail_settings_of_the_editor_are_not_ported() {
     assert_eq!(asked.status().as_u16(), 501);
 }
 
+/// A restore answers with its message and the panel over the rows it left;
+/// what it cannot restore is an error with the panel, an image with no size
+/// the page `wp_die()`s with, and the editor's other tasks are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_answers_with_its_message_and_the_panel() {
+    struct Separately;
+    impl hyscribe_model::hooks::Dispatch for Separately {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "image_edit_thumbnails_separately"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            Value::Bool(true)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let backup = r#"a:2:{s:9:"full-orig";a:4:{s:5:"width";i:2560;s:6:"height";i:1280;s:8:"filesize";i:600000;s:4:"file";s:7:"big.jpg";}s:14:"thumbnail-orig";a:5:{s:4:"file";s:20:"big-orig-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:4000;}}"#;
+    let sql = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (812, '_wp_attachment_backup_sizes', '{backup}')"
+    );
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let task = |id: u64, task: &str| {
+        format!("action=image-editor&postid={id}&do={task}&_ajax_nonce=%nonce:image_editor-{id}%")
+    };
+    let restored = page_of(sent(&site, &cookies, &task(812, "restore")).await).await;
+    let head = "{\"success\":true,\"data\":{\"message\":{\"msg\":\"Image restored successfully.\"},\"html\":\"";
+    assert!(restored.starts_with(head), "{restored}");
+    assert!(restored.contains("imgedit-panel-812"), "{restored}");
+    // Nothing left to restore.
+    let again = page_of(sent(&site, &cookies, &task(801, "restore")).await).await;
+    let head = "{\"success\":false,\"data\":{\"message\":{\"error\":\"Cannot load image metadata.\"},\"html\":\"";
+    assert!(again.starts_with(head), "{again}");
+    // An attachment with no size dies with the page's message.
+    let sizeless = sent(&site, &cookies, &task(802, "restore")).await;
+    let said = page_of(sizeless).await;
+    assert_eq!(
+        said,
+        "Image data does not exist. Please re-upload the image."
+    );
+    for other in ["save", "scale"] {
+        let asked = sent(&site, &cookies, &task(812, other)).await;
+        assert_eq!(asked.status().as_u16(), 501, "{other}");
+    }
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
+    let apart = sent(&site, &cookies, &task(812, "restore"));
+    let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
+    assert_eq!(apart.status().as_u16(), 501);
+}
+
 /// The editor's previews answer as PHP's: the type and size of the image,
 /// or what a refusal says, for each role and history of the golden.
 #[tokio::test(flavor = "multi_thread")]

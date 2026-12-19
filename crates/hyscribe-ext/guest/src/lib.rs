@@ -115,6 +115,10 @@ hyscribe_sdk::callbacks! {
         Form => form_route,
         Scripts => scripts,
         Block => block,
+        CardRender => card,
+        BlockContext => block_context,
+        HookedTypes => hooked_types,
+        HookedBlock => hooked_block,
         SiteTitle => site_title,
         PasswordForm => password_form,
         CformAction => cform_action,
@@ -1036,7 +1040,11 @@ fn values_on() -> bool {
 /// The JSON of the first member named `name` in `json`, at any depth.
 fn member<'a>(json: &'a str, name: &str) -> &'a str {
     let key = format!("{}:", json::string(name));
-    let rest = json.find(&key).map_or("", |at| &json[at + key.len()..]);
+    // PHP escapes the slashes of a name such as `ns/name`.
+    let escaped = key.replace('/', "\\/");
+    let found = json.find(&key).map(|at| &json[at + key.len()..]);
+    let found = found.or_else(|| json.find(&escaped).map(|at| &json[at + escaped.len()..]));
+    let rest = found.unwrap_or("");
     let (mut depth, mut quoted, mut escaped) = (0u32, false, false);
     for (at, c) in rest.char_indices() {
         let end = match c {
@@ -1119,6 +1127,152 @@ fn block(args: Vec<Value>) -> Answer {
             Ok(content)
         }
     })
+}
+
+/// The block `render_callback` of the `blocks` state: what the block was
+/// handed, as JSON, before its inner blocks' markup.
+fn card(args: Vec<Value>) -> Answer {
+    let block = json_of(args.get(2));
+    // Plain text, as `key=value;...`: no quote or dash for the texturizing
+    // of the page to change, so PHP's and the extension's agree byte for byte.
+    let raw = |json: &str, name: &str| match member(json, name) {
+        "" => "null".to_string(),
+        found => found.trim_matches('"').replace("\\/", "/"),
+    };
+    let context = member(&block, "context");
+    let query = member(context, "query");
+    let per_page = if query.is_empty() { "null".into() } else { raw(query, "perPage") };
+    let inner = member(member(&block, "parsed_block"), "innerBlocks")
+        .matches("\"blockName\"")
+        .count();
+    let attributes = json_of(args.first());
+    let fields = [
+        ("name", raw(&block, "name")),
+        ("label", raw(&attributes, "label")),
+        ("postId", raw(context, "postId")),
+        ("postType", raw(context, "postType")),
+        ("queryId", raw(context, "queryId")),
+        ("perPage", per_page),
+        ("scope", raw(context, "hyscribe-test/scope")),
+        ("filtered", raw(context, "hyscribe-test/filtered")),
+        ("extra", raw(context, "hyscribe-test/extra")),
+        ("undecl", raw(context, "hyscribe-test/undeclared")),
+        ("keys", members(context).to_string()),
+        ("inner", inner.to_string()),
+    ];
+    let fields: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!("<i class=\"ext-bc\">{}</i>{content}", fields.join(";")))
+}
+
+/// The number of members of the JSON object `json`.
+fn members(json: &str) -> usize {
+    let (mut depth, mut quoted, mut escaped, mut count) = (0u32, false, false, 0);
+    for c in json.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// `json` without its member `name`.
+fn without(json: &str, name: &str) -> String {
+    let found = member(json, name);
+    if found.is_empty() {
+        return json.to_string();
+    }
+    let key = json::string(name);
+    let escaped = key.replace('/', "\\/");
+    let whole = |key: &str| format!("{key}:{found}");
+    for key in [key, escaped] {
+        let own = whole(&key);
+        for pattern in [format!("{own},"), format!(",{own}"), own] {
+            if json.contains(&pattern) {
+                return json.replacen(&pattern, "", 1);
+            }
+        }
+    }
+    json.to_string()
+}
+
+/// `render_block_context`: the card is told the context was filtered, and
+/// by its label has more added, a scope and the post taken out, or the
+/// post's type changed.
+fn block_context(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let context = json_of(args.first());
+    let block = json_of(args.get(1));
+    let named = member(&block, "blockName").replace("\\/", "/") == "\"hyscribe-test/card\"";
+    if !named {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let label = member(member(&block, "attrs"), "label").trim_matches('"').to_string();
+    let mut added = vec!["\"hyscribe-test/filtered\":\"yes\"".to_string()];
+    let mut object = context;
+    match label.as_str() {
+        "add" => {
+            added.push("\"hyscribe-test/extra\":\"added\"".into());
+            added.push("\"hyscribe-test/undeclared\":\"added\"".into());
+        }
+        "drop" => {
+            object = without(&without(&object, "hyscribe-test/scope"), "postId");
+        }
+        "change" => {
+            let own = format!("\"postType\":{}", member(&object, "postType"));
+            if object.contains(&own) {
+                object = object.replacen(&own, "\"postType\":\"changed\"", 1);
+            }
+        }
+        _ => {}
+    }
+    let more = added.join(",");
+    let object = match object.strip_suffix('}') {
+        Some(open) if open.len() > 1 => format!("{open},{more}}}"),
+        _ => format!("{{{more}}}"),
+    };
+    Ok(Value::Json(object))
+}
+
+/// `hooked_block_types`: the hooked block goes before the site title too.
+fn hooked_types(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let types = json_of(args.first());
+    let at = (first_of(&args, 1), first_of(&args, 2));
+    if at != ("before".to_string(), "core/site-title".to_string()) {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let added = "\"hyscribe-test\\/hooked\"";
+    Ok(Value::Json(match types.strip_suffix(']') {
+        Some(open) if open.len() > 1 => format!("{open},{added}]"),
+        _ => format!("[{added}]"),
+    }))
+}
+
+fn first_of(args: &[Value], at: usize) -> String {
+    args.get(at).and_then(Value::text).unwrap_or_default().to_string()
+}
+
+/// `hooked_block_hyscribe-test/hooked`: the block is labeled with where it goes.
+fn hooked_block(args: Vec<Value>) -> Answer {
+    let position = first_of(&args, 2);
+    Ok(Value::Json(format!(
+        "{{\"blockName\":\"hyscribe-test\\/hooked\",\"attrs\":{{\"label\":\"hooked-{position}\"}},\"innerBlocks\":[],\"innerHTML\":\"\",\"innerContent\":[]}}"
+    )))
 }
 
 fn site_title(args: Vec<Value>) -> Answer {
@@ -3737,6 +3891,16 @@ impl Plugin for Guest {
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;
+        // The block types and filters of the `blocks` state: a package
+        // with no `block.json` in these folders has no block types, and the
+        // filters answer only in that state.
+        blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
+        hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
+        hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
+        let name = "hooked_block_hyscribe-test/hooked";
+        hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
         let answered = in_init();
         if answered == IN_INIT {

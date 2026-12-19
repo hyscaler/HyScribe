@@ -933,7 +933,11 @@ fn unported_writes_are_not_planned() {
         "/wp/v2/posts/1",
         r#"{"content":"x"}"#,
     );
-    assert_eq!(on(&site, &asked, Outcome::Written(1)).1.status, 501);
+    // The meta is written again, slashed as `meta_input` takes it.
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert_eq!(served.status, 200);
+    let debug = format!("{:?}", plan.unwrap().write);
+    assert!(debug.contains("_wp_ignored_hooked_blocks"), "{debug}");
 }
 
 /// A delete with `force` answers with the post as it was, prepared before;

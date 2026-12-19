@@ -644,8 +644,46 @@ async fn served_with(
     dir: &Path,
     manifest: &str,
 ) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
+    served_full(database, writer, dir, (manifest, false)).await
+}
+
+/// [`served_with`], with the `block.json` of the `blocks` state's block
+/// types in the extension's folder when `blocks`.
+async fn served_full(
+    database: &str,
+    writer: Option<Writer>,
+    dir: &Path,
+    (manifest, blocks): (&str, bool),
+) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
     let (plugins, folder) = plugins();
     std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    if blocks {
+        let types = [
+            (
+                "ctx",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/ctx/block.json"
+                ),
+            ),
+            (
+                "hooked",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/hooked/block.json"
+                ),
+            ),
+            (
+                "single",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/single/block.json"
+                ),
+            ),
+        ];
+        for (name, json) in types {
+            let at = folder.join("blocks").join(name);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("block.json"), json).unwrap();
+        }
+    }
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     // The oracle's `upload_max_filesize`, for the forms posted.
@@ -3533,4 +3571,110 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
     assert_eq!(response.status(), 200);
     let page = page_of(response).await;
     assert!(page.contains("akismet.php\",\"isInstalled\":true"));
+}
+
+/// The `<i class="ext-bc">` spans of a page, or of the rendered content a
+/// REST answer holds, one a line, as `reference/plugins/blocks-golden.sh`
+/// keeps them.
+fn card_spans(page: &str) -> String {
+    let text = match page.contains("\"content\":{") {
+        true => {
+            let json = hyscribe_phpser::json_decode(page.as_bytes()).unwrap();
+            let rendered = json.get_path(&["content", "rendered"]).unwrap();
+            String::from_utf8(rendered.to_php_string()).unwrap()
+        }
+        false => page.to_string(),
+    };
+    let mut found = Vec::new();
+    for piece in text.split("<i class=\"ext-bc\">").skip(1) {
+        let inside = piece.split("</i>").next().unwrap_or_default();
+        found.push(format!("<i class=\"ext-bc\">{inside}</i>"));
+    }
+    found.join("\n")
+}
+
+/// The test extension's blocks are handed the context, the attributes and
+/// the parsed inner blocks PHP hands the plugin's, inside a query loop, in
+/// post content and in the REST API; its hooked block is put after each post
+/// title, last in post content and before the site title as the Block Hooks
+/// algorithm puts it, and each filter of the algorithm answers
+/// (`reference/plugins/blocks-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
+    use crate::admin::tests::{SAVES, page_of};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/blocks.sql"),
+    )
+    .await;
+    let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    raw_sql(&config, active).await;
+    hyscribe_db::cache::flush(&config);
+    let dir = tempfile::tempdir().unwrap();
+    // The extension reads its options through the writer's database, here
+    // the test's own, which no other test writes.
+    let open = async || {
+        let opened = Writer::open(&config, hyscribe_config::Mode::Primary).await;
+        opened.unwrap().unwrap()
+    };
+    let ours = open().await;
+    // A deadlock with the site's own statements is tried again.
+    let hooks = async |value: Option<&str>| {
+        for attempt in 0..5 {
+            let tried = async {
+                let fail = |error: &dyn std::fmt::Debug| format!("{error:?}");
+                let mut write = ours.begin().await.map_err(|e| fail(&e))?;
+                match value {
+                    Some(value) => {
+                        let value = Value::String(value.as_bytes().to_vec());
+                        update_option(&mut write, "ext_hooks", &value, None)
+                            .await
+                            .map_err(|e| fail(&e))?;
+                    }
+                    None => {
+                        delete_option(&mut write, "ext_hooks")
+                            .await
+                            .map_err(|e| fail(&e))?;
+                    }
+                }
+                write.commit().await.map_err(|e| fail(&e))
+            };
+            match tried.await {
+                Ok(()) => return,
+                Err(error) if attempt == 4 => panic!("{error}"),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+            }
+        }
+    };
+    hooks(Some("blocks")).await;
+    let (site, _, plugins) = served_full(
+        "wordpress_saves",
+        Some(open().await),
+        dir.path(),
+        (MANIFEST, true),
+    )
+    .await;
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let site = std::sync::Arc::new(site.reloaded().await.unwrap());
+    let golden = include_str!("../../../../tests/golden/extension-blocks.tsv");
+    let mut seen = 0;
+    for row in golden.lines().filter_map(|row| row.strip_prefix("cards\t")) {
+        let (path, hex) = row.split_once('\t').unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        let page = page_of(live(&site, path, "").await).await;
+        assert_eq!(card_spans(&page), php, "{path}");
+        seen += 1;
+    }
+    hooks(None).await;
+    assert_eq!(seen, 9);
 }

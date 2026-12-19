@@ -2441,3 +2441,98 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 		99
 	);
 }
+
+// While `ext_hooks` is `blocks`: three block types registered from block.json
+// (a card that provides context, one hooked into `core/post-title` and
+// `core/post-content`, and one that allows a single instance, hooked last in
+// `core/post-content`), and the filters of the Block Hooks algorithm and of
+// `render_block_context`. Each block prints what it was handed.
+if ( 'blocks' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_card = function ( $attributes, $content, $block ) {
+		$context = $block->context;
+		$count   = function ( $blocks ) use ( &$count ) {
+			$n = 0;
+			foreach ( $blocks as $inner ) {
+				$n += 1 + $count( $inner['innerBlocks'] );
+			}
+			return $n;
+		};
+		$query = isset( $context['query'] ) && is_array( $context['query'] ) ? $context['query'] : array();
+		$out   = array(
+			'name'     => $block->name,
+			'label'    => $attributes['label'],
+			'postId'   => $context['postId'] ?? null,
+			'postType' => $context['postType'] ?? null,
+			'queryId'  => $context['queryId'] ?? null,
+			'perPage'  => $query['perPage'] ?? null,
+			'scope'    => $context['hyscribe-test/scope'] ?? null,
+			'filtered' => $context['hyscribe-test/filtered'] ?? null,
+			'extra'    => $context['hyscribe-test/extra'] ?? null,
+			'undecl'   => $context['hyscribe-test/undeclared'] ?? null,
+			'keys'     => count( $context ),
+			'inner'    => $count( $block->parsed_block['innerBlocks'] ),
+		);
+		// Plain `key=value;...` text: nothing for wptexturize to change.
+		$fields = array();
+		foreach ( $out as $name => $value ) {
+			$fields[] = $name . '=' . ( null === $value ? 'null' : $value );
+		}
+		return '<i class="ext-bc">' . implode( ';', $fields ) . '</i>' . $content;
+	};
+
+	$hyscribe_test_register = function () use ( $hyscribe_test_card ) {
+		foreach ( array( 'ctx', 'hooked', 'single' ) as $folder ) {
+			register_block_type( __DIR__ . '/blocks/' . $folder, array( 'render_callback' => $hyscribe_test_card ) );
+		}
+	};
+	// Loaded by the write oracle after `init`, the types are made at once.
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register();
+	} else {
+		add_action( 'init', $hyscribe_test_register );
+	}
+
+	add_filter(
+		'render_block_context',
+		function ( $context, $parsed_block ) {
+			if ( 'hyscribe-test/card' === $parsed_block['blockName'] ) {
+				$context['hyscribe-test/filtered'] = 'yes';
+				// The card's label says what else the filter does to its context.
+				$label = $parsed_block['attrs']['label'] ?? 'plain';
+				if ( 'add' === $label ) {
+					$context['hyscribe-test/extra']      = 'added';
+					$context['hyscribe-test/undeclared'] = 'added';
+				} elseif ( 'drop' === $label ) {
+					unset( $context['hyscribe-test/scope'], $context['postId'] );
+				} elseif ( 'change' === $label ) {
+					$context['postType'] = 'changed';
+				}
+			}
+			return $context;
+		},
+		10,
+		3
+	);
+
+	add_filter(
+		'hooked_block_types',
+		function ( $types, $position, $anchor ) {
+			if ( 'before' === $position && 'core/site-title' === $anchor ) {
+				$types[] = 'hyscribe-test/hooked';
+			}
+			return $types;
+		},
+		10,
+		4
+	);
+
+	add_filter(
+		'hooked_block_hyscribe-test/hooked',
+		function ( $parsed, $type, $position ) {
+			$parsed['attrs'] = array( 'label' => 'hooked-' . $position );
+			return $parsed;
+		},
+		10,
+		5
+	);
+}

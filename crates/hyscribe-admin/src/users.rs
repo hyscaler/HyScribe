@@ -403,10 +403,10 @@ fn columns() -> Vec<Column> {
             })
         })
         .collect();
-    if !columns.iter().any(|column| column.primary) {
-        if let Some(first) = columns.iter_mut().find(|column| column.key != "cb") {
-            first.primary = true;
-        }
+    if !columns.iter().any(|column| column.primary)
+        && let Some(first) = columns.iter_mut().find(|column| column.key != "cb")
+    {
+        first.primary = true;
     }
     columns
 }

@@ -140,7 +140,7 @@ fn what_the_lists_take() {
         ]),
         write: set(&["other_log", "links", "options", "postmeta"]),
         personal: true,
-        ..Tables::default()
+        indexes: set(&[]),
     };
     assert_eq!(tables.check(), Ok(()));
     assert!(!tables.is_empty());
@@ -183,7 +183,8 @@ fn how_the_screen_lists_them() {
             "zz",
         ]),
         write: set(&["w"]),
-        ..Tables::default()
+        personal: false,
+        indexes: set(&[]),
     };
     let listed = tables.listed();
     assert_eq!(
@@ -210,123 +211,56 @@ fn how_the_screen_lists_them() {
         listed[3],
         ("Personal data in the database", Vec::<String>::new())
     );
-    assert_eq!(
-        listed[4],
-        (
-            "Indexes it adds to WordPress's tables",
-            Vec::<String>::new()
-        )
-    );
 }
 
-fn indexes(declared: &[&str]) -> Tables {
+fn indexes(names: &[&str]) -> Tables {
     Tables {
-        core_indexes: set(declared),
+        indexes: set(names),
         ..Tables::default()
     }
 }
 
-/// A declared index of a WordPress table: its table, name and columns.
 #[test]
-fn core_indexes_are_read_from_their_declaration() {
-    let declared = [
-        "comments.shop_idx_comment_type (comment_type)",
-        "comments.shop_idx_comment_date_type(comment_date_gmt, comment_type,comment_approved ,  comment_post_ID)",
-    ];
-    let tables = indexes(&declared);
+fn declared_indexes() {
+    let tables = indexes(&[
+        "comments.shop_a(comment_type)",
+        "posts.shop_a(post_type,ID)",
+    ]);
     assert_eq!(tables.check(), Ok(()));
+    assert!(!tables.is_empty());
+    let index = tables.index("posts.shop_a").unwrap();
+    assert_eq!((index.table(), index.name()), ("posts", "shop_a"));
+    for other in ["posts.shop_b", "shop_a", "terms.shop_a"] {
+        let why = format!("{other} is not in the manifest's [database] indexes");
+        assert_eq!(tables.index(other), Err(why));
+    }
     assert_eq!(
-        tables.core_index("comments", "shop_idx_comment_date_type"),
-        Ok(CoreIndex {
-            table: "comments".into(),
-            name: "shop_idx_comment_date_type".into(),
-            columns: [
-                "comment_date_gmt",
-                "comment_type",
-                "comment_approved",
-                "comment_post_ID"
+        tables.listed()[4],
+        (
+            "Indexes it adds to WordPress's tables",
+            vec![
+                "comments.shop_a(comment_type)".to_string(),
+                "posts.shop_a(post_type,ID)".to_string()
             ]
-            .map(String::from)
-            .into(),
-        })
+        )
     );
-    let read = tables
-        .core_index("comments", "shop_idx_comment_type")
-        .unwrap();
-    assert_eq!(read.columns, ["comment_type"]);
-    for (table, name) in [("posts", "shop_idx_comment_type"), ("comments", "shop_idx")] {
-        assert_eq!(
-            tables.core_index(table, name),
-            Err(format!(
-                "index {name} on {table} is not in the manifest's [database] core_indexes"
-            ))
-        );
+    for refused in ["log.a(b)", "comments.meta_key(comment_type)", "comments.a"] {
+        let why = indexes(&[refused]).check().unwrap_err();
+        let start = format!("[database] indexes {refused} is not table.name(column,column)");
+        assert!(why.starts_with(&start), "{why}");
     }
-    let sixteen = vec!["a"; 16].join(",");
+    let twice = indexes(&["comments.a(comment_type)", "comments.a(user_id)"]);
     assert_eq!(
-        indexes(&[&format!("posts.p_{} ({sixteen})", "x".repeat(60))]).check(),
-        Ok(())
+        twice.check(),
+        Err("[database] indexes names comments.a(user_id) twice".into())
     );
-}
-
-/// Anything but a new index of 1 to 16 named columns on a site's own
-/// WordPress table is refused, before anything loads.
-#[test]
-fn what_core_indexes_refuse() {
-    let shape = "is not table.name (column, ...)";
-    let named = "is not named with lower case letters, digits and _";
-    let core = "names one of WordPress's own indexes";
-    let columns = "does not list 1 to 16 columns by name";
-    let seventeen = vec!["a"; 17].join(",");
-    let long = "x".repeat(65);
-    let cases = [
-        ("comments shop (comment_type)", shape),
-        ("comments.shop comment_type", shape),
-        ("comments.shop (comment_type", shape),
-        ("comments.shop (comment_type) x", shape),
-        (
-            "shop_orders.shop (status)",
-            "is not on a WordPress table of the site",
-        ),
-        (
-            "blogs.shop (domain)",
-            "is not on a WordPress table of the site",
-        ),
-        (
-            "2_comments.shop (comment_type)",
-            "is not on a WordPress table of the site",
-        ),
-        ("comments.Shop (comment_type)", named),
-        ("comments.shop-idx (comment_type)", named),
-        ("comments. (comment_type)", named),
-        (&format!("comments.{long} (comment_type)"), named),
-        ("comments.primary (comment_type)", core),
-        ("comments.comment_post_id (comment_type)", core),
-        ("posts.type_status_date (post_type)", core),
-        ("users.user_email (user_email)", core),
-        ("comments.shop ()", columns),
-        ("comments.shop (comment_type,)", columns),
-        ("comments.shop (comment_type(10))", columns),
-        ("comments.shop (`comment_type`)", columns),
-        (&format!("comments.shop (a{long})"), columns),
-        (&format!("comments.shop ({seventeen})"), columns),
-    ];
-    for (declared, why) in cases {
-        assert_eq!(
-            indexes(&[declared]).check(),
-            Err(format!("[database] core_indexes {declared:?} {why}"))
-        );
-    }
+    let many = |count: usize| {
+        let names: Vec<String> = (0..count).map(|n| format!("posts.i{n}(ID)")).collect();
+        indexes(&names.iter().map(String::as_str).collect::<Vec<_>>()).check()
+    };
+    assert_eq!(many(MAX_INDEXES), Ok(()));
     assert_eq!(
-        indexes(&[
-            "comments.shop (comment_type)",
-            "comments.shop (comment_date_gmt)"
-        ])
-        .check(),
-        Err("[database] core_indexes declares shop on comments twice".into())
-    );
-    assert_eq!(
-        indexes(&["comments.shop (comment_type)", "posts.shop (post_type)"]).check(),
-        Ok(())
+        many(MAX_INDEXES + 1),
+        Err("[database] indexes takes at most 8".into())
     );
 }

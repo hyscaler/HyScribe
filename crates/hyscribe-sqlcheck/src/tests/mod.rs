@@ -6,6 +6,7 @@
 mod attacks;
 mod check;
 mod common;
+mod locks;
 mod prepare;
 mod scopes;
 

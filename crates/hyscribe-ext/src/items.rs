@@ -27,11 +27,12 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 24] = [
+const LISTS: [(&str, List); 23] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -51,7 +52,7 @@ const LISTS: [(&str, List); 24] = [
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
-    ("database.core_indexes", |g| &mut g.database.core_indexes),
+    ("database.indexes", |g| &mut g.database.indexes),
 ];
 
 /// Each flag an item can be.
@@ -201,6 +202,7 @@ fn every_field(grants: Grants, tables: Tables) {
         logins: _,
         user_meta: _,
         hash_schemes: _,
+        image_sizes: _,
         database: _,
         read_options: _,
         cookies: _,
@@ -211,7 +213,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read: _,
         write: _,
         personal: _,
-        core_indexes: _,
+        indexes: _,
     } = tables;
 }
 

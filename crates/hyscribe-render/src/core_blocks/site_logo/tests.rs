@@ -106,6 +106,7 @@ fn no_image_is_no_logo() {
         options: vec![("site_logo", "7")],
         posts: vec![post],
         meta: vec![(7, "_wp_attached_file", b"a.png".to_vec())],
+        sizes: Vec::new(),
     };
     let theme = twentytwentyfive();
     let request = Request::default();

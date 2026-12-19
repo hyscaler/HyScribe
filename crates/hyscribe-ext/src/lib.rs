@@ -52,11 +52,11 @@ pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
-    Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall, CustomizeKind,
+    Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
     Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
-pub use tables::{CoreIndex, Tables};
+pub use tables::Tables;
 
 /// What went wrong in an extension.
 #[derive(Clone, Debug, PartialEq, Eq)]

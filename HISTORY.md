@@ -2,12 +2,73 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: An index change after an extension's write to a core table is refused
+
+- An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement
+- Tests: each kind of write, then an index add, in the test extension's lifecycle
+
+## 2026-12-18: Deep or looping term and page trees render safely
+
+- The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
+- The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
+- Hiding empty terms of a deep tree takes time linear in the terms, not cubic
+
+## 2026-12-18: A loop of comment parents no longer stalls a comment post
+
+- A REST update can set a comment's parent to itself or to one of its replies, as PHP allows. A later comment posted under such a loop made the walk up the thread, which finds the comment's page, read the database until the request's time limit. The walk now stops at the first comment it sees twice and takes the last one before it as the top of the thread.
+- The note thread check already stopped at a repeat. A test inserts two comments that are each other's parent and shows the walk answers at once.
+
+## 2026-12-17: Extensions hold transactions and declare indexes on core tables
+
+- `db::transaction( callback )` (SDK 0.9) makes an extension's statements and writes one unit: committed together, or undone together by an error, a trap, a timeout, or a return that leaves it open, and by the host 2 seconds after it opened whatever the extension does. Within an action or another extension's transaction it is a savepoint, and says so ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amended)
+- The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
+- Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
+
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Uploads of ISO boxes smaller than their headers answer as PHP does
+
+- An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
+- The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
+
+## 2026-12-18: Extensions' option writes are sanitized
+
+- An extension's `update_option` and `add_option` run `sanitize_option()` on the value, as PHP's functions do, so a core option an extension may write (a site address, a posts-per-page count) is stored as PHP would store it; the settings error is dropped, as PHP drops it where no Settings screen collects it, and an extension's own options are stored as given
+- A value PHP cannot sanitize (an array for a text setting) is an error to the extension, and nothing is stored
+
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
+## 2026-12-17: image sizes from extensions and themes
+
+- A theme's `add_image_size()` and `set_post_thumbnail_size()` and a plugin's `add_image_size()` (SDK 0.8, the `image-sizes` interface and the manifest's `[capabilities] image_sizes`) register sizes that uploads, the REST media routes, the media screen and the named size lookups use, in PHP's order; at most 32 added sizes of at most 4096 pixels a side; `intermediate_image_sizes_advanced` reaches extensions; matched against PHP in `reference/image-sizes/golden.sh`
+
+## 2026-12-17: A failed cron job is tried again in the next run
+
+- The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
+- A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
+## 2026-12-17: The secret of a sandboxed embed is drawn from the secure random source
+
+- The ten character secret that ties an untrusted provider's sandboxed embed to its page was made from a hash seeded once per call; it is now ten letters and digits each drawn from the system's secure random source with no bias, as WordPress's password generator draws it. If the source fails, the embed is dropped. Tests cover the alphabet, the length, that two secrets differ, the drop on a failing source, and the rejection of biased bytes
+
+## 2026-12-17: Only who may switch themes switches them
+
+- Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes
+- Tests: an editor and an author are refused as PHP refuses them, one who may only edit theme options is shown the screen with the theme unchanged, an administrator without the nonce or with another action's is refused, and with it the theme switches. The other screen actions the admin saves were checked for the same flaw: each checks the capability its write needs, or its write refuses what it does not handle, before anything is written
+
 ## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
 
 - An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names
 - A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
 - The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
 - A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+- A reply from the comments list refuses a type of note, reaction or anything but lowercase letters, digits, `_` and `-`, drops a parent that belongs to another post, and compares the unfiltered-HTML nonce in constant time, as PHP does
 
 ## 2026-12-17: Page views at once with an extension active no longer hang
 
@@ -82,6 +143,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `wp_site_health_scheduled_check` is now one of the core jobs HyScribe runs: it runs the Status tab's own checks and stores the good, recommended and critical counts in the `health-check-site-status-result` transient, the same form the tab's save writes, so the Dashboard widget answers before anyone opens Site Health
 - The job is answered by the binary itself (the HTTP crate's host, wired through a new `SiteHealth` seam in the cron module); without a host, as under the testkit, the event stays in the `cron` option for PHP WordPress
+
+## 2026-12-17: The REST API edits an image
+
+- `POST /wp/v2/media/<id>/edit`, the block editor's image tools, is answered: the image is read from the uploads (the folder or the bucket, ADR 0029), turned upright by its EXIF orientation, given the modifiers (flip, turn, crop; or the older `x`, `y`, `width`, `height`, `rotation` and `flip` fields, `modifiers` first) and written as `-edited` under the unique-name code, as a new attachment that keeps the original's title, caption, description and alt text unless the request gives its own, with its sizes, a `parent_image` and the `_wp_attachment_edit_root_id` of the chain; the answer is `201` with `Location`
+- `hyscribe-image` gains `trim` (the rectangle `cropImage()` takes with no destination size) and `modifiers::resolve`, which walks the modifiers as `edit_media_item()` does: each crop's percentages of the size the edits before it left, PHP's rounding, a crop of the whole image skipped, the crops PHP refuses refused
+- The golden `media-edit.jsonl` records 103 requests from PHP by `reference/media-edit/golden.php`, all matched
+
+## 2026-12-17: An image turns by any angle
+
+- The editor's turn is `RotateImage()` as the Imagick editor calls it: a multiple of a quarter turn (to within Imagick's epsilon of 1e-12 on its shears) turns the pixels in place, any other angle puts the image on the canvas Imagick makes of it, its corners turned about the centre and spanned from the pixel below the least to the pixel at the most, transparent black around, an alpha channel added (a JPEG is written without it, so its corners are black as PHP's are). The canvas matches PHP's in all 1872 recorded sizes; the pixels are bilinear, close to Imagick's elliptical filter and not equal, within the bounds ADR 0015 sets (PSNR 37 dB and SSIM 0.98 or more over the 13 recorded images)
+- The canvas is checked against the image limits (sides, area, memory with the old image still held) before anything is allocated, and no angle can panic: no finite angle (`1e999`) answers PHP's `rest_image_rotation_failed`, as does a canvas over a limit
+- An edit's work is bounded before any is run: at most 32 modifiers (over that, `rest_invalid_param` with `rest_too_many_items`, as a `maxItems` answers, without reading the file) and the pixels its operations make in all within 16 passes over an image at the area limit, so one request cannot hold a worker of the image pool, which the uploads share, as PHP's `max_execution_time` would stop it
+- An edit reads the EXIF orientation alone, as `maybe_exif_rotate()` does, so a field the metadata reader does not port (the `XPComment` tag Windows writes) no longer stops it with 501
+- A crop that starts before the first pixel or runs past the last is cut to what lies inside, as the PHP oracle answers (640 by 480, `left: -10` and `width: 50` give 256 wide, `left: 90` and `width: 20` give 64); one that ends before the first pixel leaves a single transparent white pixel, and a start at or past the last pixel fails with `rest_image_crop_failed`
 
 ## 2026-12-17: v0.2.7
 
@@ -202,12 +277,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Built: the store clients and their signing in the `hyscribe-storage` crate (S3 API and Azure Blob, tested against MinIO and Azurite pinned by digest, started by `db.sh up` with `HYSCRIBE_MINIO=on`), the uploads over a store trait with the folder and the bucket behind it, public URL mode (a 301 for the old paths, `upload_url_path` for every URL made) and proxy mode (chunked ranges, bounded reads), `storage check`, `push`, `pull` and `verify`, the host's role as credentials, the read only status in Settings, Media, and a page cache flush when the public URL changes
 - Hardened after review: a read from the bucket holds one of 32 permits only while it runs and a client that stops reading is cut off; a size that cannot be put is left out of the metadata and the original and its row stay, as PHP does for a size it cannot write; an image's size is read from the first 64 KiB of the original; `storage check` puts its probe twice and fails when the store ignores `If-None-Match`; personal data exports stay in the uploads folder and are served from it in both modes; `storage pull` makes folders one at a time without following a link and writes to a new file with a name of its own; text a store supplies is written out before it is printed, and a request's debug output holds no credential or signature
 
-## 2026-12-15: Extensions' roles, pages, terms and indexes on core tables
+## 2026-12-15: Extensions' roles, pages and terms
 
 - An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
 - An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
 - An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
-- ADR 0003 amended: an extension may add indexes it declares under `[database] core_indexes` to WordPress's tables, approved before activation, added in `activate` or `upgrade` and dropped in `uninstall`, never a column or any other change; the `core-indexes` interface serves it, checked against PHP's `ALTER TABLE` on MariaDB and MySQL
 
 ## 2026-12-14: Uploads written into the folder that was checked
 

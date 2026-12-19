@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
+use hyscribe_sqlcheck::{CoreIndex, NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
 
 /// `[database]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,103 +22,14 @@ pub struct Tables {
     /// `personal`: the [`hyscribe_sqlcheck::PERSONAL`] columns of the tables
     /// it reads.
     pub personal: bool,
-    /// `core_indexes`: indexes it adds to WordPress's tables, each written
-    /// `table.name (column, ...)` (ADR 0003's amendment).
-    pub core_indexes: BTreeSet<String>,
+    /// `indexes`: the indexes it adds to WordPress's tables, each
+    /// `table.name(column,column)` (SDK 0.9, the exception of ADR 0003).
+    pub indexes: BTreeSet<String>,
 }
 
-/// An index `[database] core_indexes` declares on a WordPress table.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoreIndex {
-    /// The table, without the prefix.
-    pub table: String,
-    /// The index's name.
-    pub name: String,
-    /// Its columns, in order.
-    pub columns: Vec<String>,
-}
-
-/// The indexes WordPress's schema gives its tables, which no extension
-/// adds again or drops.
-const CORE_INDEXES: [(&str, &[&str]); 12] = [
-    ("commentmeta", &["comment_id", "meta_key"]),
-    (
-        "comments",
-        &[
-            "comment_post_id",
-            "comment_approved_date_gmt",
-            "comment_date_gmt",
-            "comment_parent",
-            "comment_author_email",
-        ],
-    ),
-    ("links", &["link_visible"]),
-    ("options", &["option_name", "autoload"]),
-    ("postmeta", &["post_id", "meta_key"]),
-    (
-        "posts",
-        &[
-            "post_name",
-            "type_status_date",
-            "post_parent",
-            "post_author",
-            "type_status_author",
-        ],
-    ),
-    ("term_relationships", &["term_taxonomy_id"]),
-    ("term_taxonomy", &["term_id_taxonomy", "taxonomy"]),
-    ("termmeta", &["term_id", "meta_key"]),
-    ("terms", &["slug", "name"]),
-    ("usermeta", &["user_id", "meta_key"]),
-    ("users", &["user_login_key", "user_nicename", "user_email"]),
-];
-
-/// The most columns an index has (MySQL's limit).
-const MAX_COLUMNS: usize = 16;
-
-/// Whether `name` is an index or column name a declaration takes: ASCII
-/// letters, digits and `_`, at most 64.
-fn identifier(name: &str) -> bool {
-    (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-impl CoreIndex {
-    /// The declaration `table.name (column, ...)`: a WordPress table of a
-    /// single site, a name of lower case letters, digits and `_` that is
-    /// none of the table's own indexes, and 1 to 16 columns.
-    pub fn read(declared: &str) -> Result<CoreIndex, String> {
-        let refused = |why: &str| format!("[database] core_indexes {declared:?} {why}");
-        let (table, rest) = declared
-            .split_once('.')
-            .ok_or_else(|| refused("is not table.name (column, ...)"))?;
-        let (name, columns) = rest
-            .split_once('(')
-            .and_then(|(name, columns)| Some((name.trim_end(), columns.strip_suffix(')')?)))
-            .ok_or_else(|| refused("is not table.name (column, ...)"))?;
-        let core = CORE_INDEXES.iter().find(|(core, _)| *core == table);
-        let Some((_, own)) = core else {
-            return Err(refused("is not on a WordPress table of the site"));
-        };
-        let lower = name.to_ascii_lowercase();
-        if !identifier(name) || lower != name {
-            return Err(refused(
-                "is not named with lower case letters, digits and _",
-            ));
-        }
-        if lower == "primary" || own.contains(&lower.as_str()) {
-            return Err(refused("names one of WordPress's own indexes"));
-        }
-        let columns: Vec<String> = columns.split(',').map(|c| c.trim().to_string()).collect();
-        if columns.len() > MAX_COLUMNS || !columns.iter().all(|column| identifier(column)) {
-            return Err(refused("does not list 1 to 16 columns by name"));
-        }
-        Ok(CoreIndex {
-            table: table.into(),
-            name: name.into(),
-            columns,
-        })
-    }
-}
+/// The most indexes an extension adds to WordPress's tables, each a cost to
+/// every write of its table.
+const MAX_INDEXES: usize = 8;
 
 /// The longest name, so `{prefix}{name}` fits 64 bytes with a prefix of 16.
 const MAX_NAME: usize = 48;
@@ -205,39 +116,35 @@ impl Tables {
                 "{name} is WordPress's: the [users] and meta interfaces write it"
             ));
         }
-        let indexes = self.core_indexes()?;
-        let named = |index: &&CoreIndex| {
-            let same = |other: &&CoreIndex| other.table == index.table && other.name == index.name;
-            indexes.iter().filter(same).count() > 1
-        };
-        if let Some(index) = indexes.iter().find(named) {
-            return Err(format!(
-                "[database] core_indexes declares {} on {} twice",
-                index.name, index.table
-            ));
+        self.check_indexes()
+    }
+
+    /// The checks of `indexes`: each of the form the host takes, on a
+    /// core table and not named as one of WordPress's own, no name twice.
+    fn check_indexes(&self) -> Result<(), String> {
+        let mut names = BTreeSet::new();
+        for declared in &self.indexes {
+            let Some(index) = CoreIndex::read(declared) else {
+                return Err(format!(
+                    "[database] indexes {declared} is not table.name(column,column) of one of WordPress's tables, with a name that is not WordPress's"
+                ));
+            };
+            if !names.insert((index.table().to_owned(), index.name().to_owned())) {
+                return Err(format!("[database] indexes names {declared} twice"));
+            }
         }
-        Ok(())
+        match names.len() > MAX_INDEXES {
+            true => Err(format!("[database] indexes takes at most {MAX_INDEXES}")),
+            false => Ok(()),
+        }
     }
 
-    /// The indexes `core_indexes` declares, each read by [`CoreIndex::read`].
-    pub fn core_indexes(&self) -> Result<Vec<CoreIndex>, String> {
-        self.core_indexes
-            .iter()
-            .map(|declared| CoreIndex::read(declared))
-            .collect()
-    }
-
-    /// The declared index `name` on the WordPress table `table`.
-    pub(crate) fn core_index(&self, table: &str, name: &str) -> Result<CoreIndex, String> {
-        // The declarations were read when the manifest loaded.
-        let mut indexes = self
-            .core_indexes
-            .iter()
-            .flat_map(|declared| CoreIndex::read(declared));
-        let found = indexes.find(|index| index.table == table && index.name == name);
-        found.ok_or(format!(
-            "index {name} on {table} is not in the manifest's [database] core_indexes"
-        ))
+    /// The declared index `name`, as `table.name`.
+    pub(crate) fn index(&self, name: &str) -> Result<CoreIndex, String> {
+        let found = self
+            .core_indexes()
+            .find(|index| format!("{}.{}", index.table(), index.name()) == name);
+        found.ok_or_else(|| format!("{name} is not in the manifest's [database] indexes"))
     }
 
     /// What the Plugins screen lists before activation.
@@ -268,7 +175,7 @@ impl Tables {
             ),
             (
                 "Indexes it adds to WordPress's tables",
-                self.core_indexes.iter().cloned().collect(),
+                self.indexes.iter().cloned().collect(),
             ),
         ]
     }
@@ -281,23 +188,37 @@ impl Tables {
         }
     }
 
-    /// The `table.name` of a core index it declares that `other` declares
-    /// too, whatever its columns: one extension's drop would be the other's.
-    pub fn core_index_clashes(&self, other: &Tables) -> Option<String> {
-        let named = |tables: &Tables| -> Vec<(String, String)> {
-            let indexes = tables.core_indexes().unwrap_or_default();
-            indexes.into_iter().map(|i| (i.table, i.name)).collect()
+    /// The declared indexes, read.
+    fn core_indexes(&self) -> impl Iterator<Item = CoreIndex> {
+        self.indexes
+            .iter()
+            .filter_map(|index| CoreIndex::read(index))
+    }
+
+    /// Whether it declares an index of `index`'s name on its table.
+    pub(crate) fn names_index(&self, index: &CoreIndex) -> bool {
+        self.core_indexes().any(|other| same(index, &other))
+    }
+
+    /// The index it declares under a name `other` gives to other columns.
+    pub(crate) fn index_clash(&self, other: &Tables) -> Option<&String> {
+        let clashes = |mine: &CoreIndex| {
+            let mut theirs = other.core_indexes();
+            theirs.any(|their| same(mine, &their) && !mine.is_on(their.columns()))
         };
-        let theirs = named(other);
-        let ours = named(self);
-        let shared = ours.into_iter().find(|index| theirs.contains(index));
-        shared.map(|(table, name)| format!("{table}.{name}"))
+        let mut declared = self.indexes.iter();
+        declared.find(|index| CoreIndex::read(index).is_some_and(|index| clashes(&index)))
     }
 
     /// The own names it shares with `other`'s.
     pub fn clashes<'a>(&'a self, other: &'a Tables) -> impl Iterator<Item = &'a String> {
         self.own.intersection(&other.own)
     }
+}
+
+/// Whether the two are one index to the server, by table and name.
+fn same(one: &CoreIndex, other: &CoreIndex) -> bool {
+    (one.table(), one.name()) == (other.table(), other.name())
 }
 
 #[cfg(test)]

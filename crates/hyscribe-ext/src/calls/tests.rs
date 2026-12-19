@@ -476,14 +476,12 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }
 
-/// Pages, term writes and core indexes check their grants and arguments
+/// Pages and term writes check their grants and arguments
 /// before they ask the site, and with none to ask fail there.
 #[test]
-fn page_term_and_index_calls_check_before_the_site() {
+fn page_and_term_calls_check_before_the_site() {
     let engine = wasmtime::Engine::default();
     let mut grants = crate::Grants::default();
-    let declared = "comments.ext_a (comment_type)".to_string();
-    grants.database.core_indexes = [declared].into();
     let (ungranted, slug) = (Arc::new(crate::Grants::default()), Arc::from("ext"));
     let clock = crate::clock::machine();
     let store = State::store(&engine, (&ungranted, &slug), Phase::Init, 1 << 20, &clock);
@@ -504,8 +502,6 @@ fn page_term_and_index_calls_check_before_the_site() {
     let not_json = || SdkError::Invalid("not JSON".into());
     assert_eq!(insert_post(state, page).unwrap_err(), none());
     assert_eq!(update_post(state, "{").unwrap_err(), not_json());
-    let index = || ("comments".to_string(), "ext_a".to_string());
-    assert_eq!(core_index(state, index(), true).unwrap_err(), none());
     let term = ("t".to_string(), "A".to_string(), "{".to_string());
     assert_eq!(insert_term(state, term).unwrap_err(), not_json());
     assert_eq!(
@@ -668,4 +664,60 @@ fn tax_input_leaves_out_what_php_leaves_out() {
         left_out(Err(SdkError::Failed("not ported".into()))),
         Err(SdkError::Failed("not ported".into()))
     );
+}
+
+/// A plugin adds the image sizes its manifest names, at most 32, each side
+/// at most 4096, and only in `init`.
+#[test]
+fn image_sizes_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let names = (0..40)
+        .map(|n| format!("s{n}"))
+        .chain(["ok".into(), "huge".into()]);
+    let grants = Arc::new(crate::Grants {
+        image_sizes: names.collect(),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
+    let size = |name: &str, side: u32| (name.to_string(), side, side, crop());
+    let denied = add_image_size(state, size("other", 1));
+    assert!(matches!(denied, Err(SdkError::Denied(_))), "{denied:?}");
+    let bad = (crate::value::Kind::Json, 0, 0.0, "{".to_string());
+    let undecoded = add_image_size(state, ("ok".into(), 1, 1, bad));
+    assert!(
+        matches!(undecoded, Err(SdkError::Invalid(_))),
+        "{undecoded:?}"
+    );
+    let huge = add_image_size(state, size("huge", 4097));
+    assert_eq!(
+        huge,
+        Err(SdkError::Invalid(
+            "an image size's width and height are at most 4096".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("ok", 4096)), Ok(()));
+    for n in 1..32 {
+        assert_eq!(
+            add_image_size(state, size(&format!("s{n}"), 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    let full = add_image_size(state, size("s33", 1));
+    assert_eq!(
+        full,
+        Err(SdkError::Invalid(
+            "a site adds at most 32 image sizes".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
+    assert_eq!(state.registered.image_sizes.len(), 32);
 }

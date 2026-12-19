@@ -427,14 +427,6 @@ fn database_tables_from_sdk_0_7() {
             "[database] personal must be true or false",
         ),
         ("[database]\ntables = []\n", "[database] has no key tables"),
-        (
-            "[database]\ncore_indexes = ['comments.é (comment_type)']\n",
-            "[database] core_indexes must be a list of printable texts",
-        ),
-        (
-            "[database]\ncore_indexes = ['comments.x comment_type']\n",
-            "[database] core_indexes \"comments.x comment_type\" is not table.name (column, ...)",
-        ),
     ];
     for (extra, why) in more {
         let text = sdk(&plugin(extra));
@@ -450,6 +442,14 @@ fn cookies_and_option_reads_need_sdk_0_8() {
     for (extra, what) in [
         ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
         ("[options]\nread = ['blogname']\n", "[options] read"),
+        (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+        ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+        ),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));

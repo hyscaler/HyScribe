@@ -139,3 +139,33 @@ fn reads_a_heic_as_its_editor_does() {
     // Other brands are left to fileinfo, which HyScribe does not port.
     assert_eq!(image_mime(case("hex:heif-mif1")), None);
 }
+
+/// The files that once panicked the reader; also fuzz seeds in `tests/hostile`.
+fn inverted_ranges() -> [Vec<u8>; 2] {
+    let first = b"\0\0\0\x04ftyp\0\0\0\0".to_vec();
+    let mut later = b"\0\0\0\x0Cftypavif".to_vec();
+    later.extend(b"\0\0\0\x04free");
+    [first, later]
+}
+
+#[test]
+fn a_box_smaller_than_its_header_is_not_an_image() {
+    let [first, later] = inverted_ranges();
+    // A first box of 0 to 7 bytes names no brand.
+    for size in 0..8u8 {
+        let mut file = first.clone();
+        file[3] = size;
+        assert!(!isobmff_brand(&file, &[b"avif"]), "{size}");
+        assert_eq!(image_mime(&file), None, "{size}");
+        assert_eq!(getimagesize(&file).map(|s| s.width), None, "{size}");
+    }
+    // A later box of 2 to 7 bytes ends the boxes, as does a 64-bit one
+    // smaller than its own header.
+    assert_eq!(image_type(&later), Some(ImageType::Avif));
+    assert_eq!(getimagesize(&later).map(|s| s.width), None);
+    assert_eq!(boxes(&later).count(), 1);
+    let mut wide = b"\0\0\0\x0Cftypavif\0\0\0\x01free".to_vec();
+    wide.extend(8u64.to_be_bytes());
+    assert_eq!(boxes(&wide).count(), 1);
+    assert_eq!(getimagesize(&wide).map(|s| s.width), None);
+}

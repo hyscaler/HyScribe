@@ -579,16 +579,37 @@ fn refuses_a_plugin_owning_anothers_table() {
         Err("ext_log is already hyscribe-test's own table".into())
     );
     let unowned = other.replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
-    // A core index of another's, of whatever columns, is refused as well.
-    let clashing = unowned.replace("(comment_type)", "(comment_post_ID)");
-    assert_eq!(
-        install((&plugins, &packages), &package(&clashing), Vouch::Unsigned),
-        Err("comments.ext_idx_approved_type is already hyscribe-test's core index".into())
-    );
-    let unowned = unowned.replace("ext_idx_", "other_idx_");
     install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
     // Its own update clashes with nothing.
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+}
+
+/// An index of one name on one table is one index: another installed plugin
+/// may declare the same columns for it, no others.
+#[test]
+fn refuses_a_plugin_taking_anothers_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = renamed("other", "other/other.php").replace("[\"ext_log\"]", "[\"other_log\"]");
+    let declared = "comments.ext_idx_type(comment_type,comment_post_ID)";
+    assert!(other.contains(declared));
+    let with = |index: &str| package(&other.replace(declared, index));
+    let refused = with("comments.ext_idx_type(comment_type)");
+    assert_eq!(
+        install((&plugins, &packages), &refused, Vouch::Unsigned),
+        Err(
+            "comments.ext_idx_type(comment_type) is already hyscribe-test's index, on other columns"
+                .into()
+        )
+    );
+    for shared in [
+        "posts.ext_idx_type(post_type)",
+        "comments.ext_idx_other(comment_type)",
+        "comments.ext_idx_type(comment_type,comment_post_id)",
+    ] {
+        install((&plugins, &packages), &with(shared), Vouch::Unsigned).unwrap();
+    }
 }
 
 /// An options prefix that reaches another installed plugin's option, or
@@ -601,8 +622,7 @@ fn refuses_an_option_prefix_over_anothers_options() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
-        .replace("ext_idx_", "other_idx_");
+        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
     let with = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
         (&plugins, &packages),
@@ -637,7 +657,6 @@ fn refuses_an_option_prefix_over_anothers_reads() {
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
         .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
-        .replace("ext_idx_", "other_idx_")
         .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
     let writes = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
@@ -678,10 +697,6 @@ fn renamed(id: &str, file: &str) -> String {
                 "own = [\"{}_log\"]",
                 id.replace("hyscribe-", "").replace('-', "_")
             ),
-        )
-        .replace(
-            "ext_idx_",
-            &format!("{}_idx_", id.replace("hyscribe-", "").replace('-', "_")),
         )
 }
 

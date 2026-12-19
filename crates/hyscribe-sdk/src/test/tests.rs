@@ -17,7 +17,7 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, core_indexes, cron, dates, db, format, hooks,
+    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks,
     http, i18n, meta, options, post_content, posts, reads, rest, roles, shortcodes, site,
     superglobals, template, terms, transients, urls, user_options, users, widgets,
 };
@@ -525,7 +525,7 @@ fn own_tables_and_the_lifecycle() {
 }
 
 #[test]
-fn term_writes_and_core_indexes_are_kept() {
+fn term_writes_are_kept() {
     let host = host();
     assert_eq!(terms::insert("ext_cat", "Shoes", "{}"), Ok(Ok((1, 1))));
     assert_eq!(terms::update("ext_cat", 4, "{}"), Ok(Ok((4, 4))));
@@ -534,8 +534,6 @@ fn term_writes_and_core_indexes_are_kept() {
         terms::set_object_terms(7, "[1]", "ext_cat", true),
         Ok(Ok(vec![4]))
     );
-    assert_eq!(core_indexes::add("comments", "ext_idx"), Ok(true));
-    assert_eq!(core_indexes::drop("comments", "ext_idx"), Ok(true));
     host.state(|state| {
         let terms = [
             "insert ext_cat Shoes {}",
@@ -544,10 +542,6 @@ fn term_writes_and_core_indexes_are_kept() {
             "set 7 [1] ext_cat true",
         ];
         assert_eq!(state.terms, terms);
-        assert_eq!(
-            state.core_indexes,
-            ["add comments.ext_idx", "drop comments.ext_idx"]
-        );
         state.fails.insert("terms");
     });
     assert_eq!(terms::delete("ext_cat", 4), Err(failed("terms")));
@@ -1922,4 +1916,73 @@ fn an_unheld_answer_is_an_error() {
     assert!(crate::wp::wp_referer_field().is_err());
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
+}
+
+/// `db::transaction()` of `work`.
+fn unit(
+    work: impl FnOnce(db::Begun) -> Result<db::Begun, SdkError> + 'static,
+) -> Result<db::Begun, SdkError> {
+    type Work = Box<dyn FnOnce(db::Begun) -> Result<db::Begun, SdkError>>;
+    db::transaction::<_, _>(Box::new(work) as Work)
+}
+
+/// What `db::transaction()` did: its work kept or undone, refused in
+/// another of the plugin's, and told when it is a savepoint.
+#[test]
+fn transactions() {
+    let host = host();
+    assert_eq!(unit(Ok), Ok(db::Begun::Transaction));
+    host.state(|state| state.nested = true);
+    let undone = unit(|begun| {
+        assert_eq!(begun, db::Begun::Savepoint);
+        unit(Ok)
+    });
+    assert_eq!(
+        undone,
+        Err(SdkError::Invalid("a transaction is open".into()))
+    );
+    host.state(|state| {
+        assert_eq!(state.transactions, ["begin", "commit", "begin", "rollback"]);
+        state.fails.insert("transactions.commit");
+        state.fails.insert("transactions.rollback");
+    });
+    assert_eq!(unit(Ok), Err(failed("transactions.commit")));
+    host.state(|state| state.transactions.clear());
+    let lost = unit(|_| Err(SdkError::Denied("no".into())));
+    assert_eq!(lost, Err(failed("transactions.rollback")));
+    host.state(|state| state.fails.insert("transactions.begin"));
+    assert_eq!(unit(Ok), Err(failed("transactions.begin")));
+}
+
+/// A declared index is there once, until it is dropped.
+#[test]
+fn core_table_indexes() {
+    let host = host();
+    let index = "comments.shop_type";
+    assert_eq!(
+        [db::add_index(index), db::add_index(index)],
+        [Ok(true), Ok(false)]
+    );
+    host.state(|state| assert!(state.indexes.contains(index)));
+    assert_eq!(
+        [db::drop_index(index), db::drop_index(index)],
+        [Ok(true), Ok(false)]
+    );
+}
+
+/// A plugin's image sizes: added in `init` only.
+#[test]
+fn image_sizes_are_added_in_init() {
+    use crate::image_sizes;
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), Ok(()));
+    host.state(|state| {
+        assert_eq!(
+            state.image_sizes,
+            [("wide".into(), 1, 2, Value::Bool(true))]
+        );
+    });
 }

@@ -6,13 +6,17 @@
 //! and everything else in a request only.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{
+    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
@@ -21,11 +25,11 @@ use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy,
     OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
@@ -575,6 +579,7 @@ fn update_user_option(
     user_option_grant(state, &name)?;
     let site = state.site()?;
     let value = lifted(value)?;
+    wrote(state);
     site.update_user_option(&name, value, global)
         .map_err(failed)
 }
@@ -1320,6 +1325,11 @@ const PAGE_STATUSES: [&[u8]; 2] = [b"draft", b"publish"];
 /// too; or of a page, under `[capabilities] core_posts`, in `activate` and
 /// `upgrade` only, a draft or published, with its `post_author`, as a
 /// plugin creates its own pages.
+/// Notes that the extension is about to write to WordPress's tables.
+fn wrote(state: &State) {
+    state.wrote.store(true, Ordering::Relaxed);
+}
+
 fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let postarr = json(postarr)?;
     let post_type = match lookup(postarr.as_array().unwrap_or_default(), "post_type") {
@@ -1335,6 +1345,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         meta_input(state, entries)?;
         let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
         let new = NewPost::Own(own.args, terms);
+        wrote(state);
         return site.insert_post(&postarr, &new).map_err(failed);
     }
     state.grants.core_post(&post_type).map_err(denied)?;
@@ -1357,6 +1368,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     }
     meta_input(state, entries)?;
     let site = state.site()?;
+    wrote(state);
     site.insert_post(&postarr, &NewPost::Page).map_err(failed)
 }
 
@@ -1396,6 +1408,7 @@ fn write_terms(
 ) -> Result<Termed, SdkError> {
     let (site, shared, me) = state.live()?;
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    wrote(state);
     site.write_terms(&call(own)).map_err(failed)
 }
 
@@ -1492,30 +1505,6 @@ fn set_object_terms(
     termed(write_terms(state, &taxonomy, call)?, set)
 }
 
-/// `ALTER TABLE` of an index `[database] core_indexes` declares: added in
-/// `activate` and `upgrade`, dropped in `uninstall`, each before the
-/// extension's first statement, which would hold the table's lock.
-fn core_index(state: &State, (table, name): (String, String), add: bool) -> Result<bool, SdkError> {
-    let when: &[Lifecycle] = match add {
-        true => &[Lifecycle::Activate, Lifecycle::Upgrade],
-        false => &[Lifecycle::Uninstall],
-    };
-    if !state.lifecycle.is_some_and(|which| when.contains(&which)) {
-        let why = match add {
-            true => "an index is added in activate and upgrade only",
-            false => "an index is dropped in uninstall only",
-        };
-        return Err(SdkError::Failed(why.into()));
-    }
-    if state.queried {
-        let why = "an index changes before the extension's first statement";
-        return Err(SdkError::Invalid(why.into()));
-    }
-    let index = state.grants.database.core_index(&table, &name);
-    let index = index.map_err(denied)?;
-    state.site()?.core_index(&index, add).map_err(failed)
-}
-
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
 /// and its manifest grants, never of another type: 0 for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
@@ -1535,6 +1524,7 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         return Err(SdkError::Invalid("post_type is the post's own".into()));
     }
     meta_input(state, entries)?;
+    wrote(state);
     site.update_post(&postarr, &own).map_err(failed)
 }
 
@@ -1546,6 +1536,7 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
         return Ok(false);
     };
     let own = own_type(state, (&shared, me), &post.post_type)?;
+    wrote(state);
     site.remove_post(id, &own, removal).map_err(failed)
 }
 
@@ -1594,6 +1585,92 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         .and_then(|site| site.delta(queries, own).map_err(unmade))
 }
 
+/// Refused in a transaction, whose locks DDL on a connection of its own
+/// would wait for.
+fn no_transaction(state: &State) -> Result<(), SdkError> {
+    match state.transaction {
+        None => Ok(()),
+        Some(_) => Err(SdkError::Invalid(
+            "a table is not dropped or emptied in a transaction".into(),
+        )),
+    }
+}
+
+/// `ALTER TABLE` adding an index `[database] indexes` declares, in
+/// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
+/// active plugin declares it too (ADR 0003).
+fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
+    let served = match add {
+        true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
+        false => &[Lifecycle::Uninstall],
+    };
+    if !state.lifecycle.is_some_and(|which| served.contains(&which)) {
+        let why = "an index is added in activate and upgrade, and dropped in uninstall, only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    if state.queried {
+        let why = "an index is added or dropped before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    if state.wrote.load(Ordering::Relaxed) {
+        let why = "an index is added or dropped before the extension's first write to WordPress's tables";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let index = state.grants.database.index(name).map_err(denied);
+    let (index, (site, shared, _)) =
+        index.and_then(|index| state.live().map(|live| (index, live)))?;
+    let mut others = shared.extensions.others.iter();
+    if !add && others.any(|other| other.names_index(&index)) {
+        return Ok(false);
+    }
+    site.core_index(&index, add).map_err(failed)
+}
+
+/// `START TRANSACTION` (SDK 0.9, ADR 0025): one at a time, and none without
+/// a table to write.
+fn begin(state: &mut State) -> Result<Begun, SdkError> {
+    let tables = &state.grants.database;
+    if tables.own.is_empty() && tables.write.is_empty() {
+        let why = "[database] own and write are not in the manifest";
+        return Err(denied(why.into()));
+    }
+    if state.transaction.is_some() {
+        let why = "the extension's transaction is open already";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let opened = state.site().cloned().and_then(|site| {
+        let begun = site.begin(&state.slug).map_err(failed);
+        begun.map(|begun| (site, begun))
+    });
+    let (site, begun) = opened?;
+    state.queried = true;
+    state.transaction = Some(Transaction::new(site, begun));
+    Ok(begun)
+}
+
+/// `COMMIT` or `ROLLBACK` of the extension's transaction.
+fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
+    let Some(open) = state.transaction.take() else {
+        return Err(SdkError::Invalid("no transaction is open".into()));
+    };
+    match commit {
+        true => open.commit().map_err(failed),
+        false => Ok(()),
+    }
+}
+
+/// `work`'s answer, its time counted as the call's, which ends here when that
+/// was the last of it: the epoch ticker may lag (on macOS it does).
+fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    let began = state.meter.wall();
+    let answer = work(state);
+    state.meter.charge(state.meter.wall().saturating_sub(began));
+    match state.time_left().is_zero() {
+        true => Err(Trap::Interrupt.into()),
+        false => Ok(answer),
+    }
+}
+
 /// `DROP TABLE` of an own table, in `uninstall` only.
 fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
     if state.lifecycle != Some(Lifecycle::Uninstall) {
@@ -1602,14 +1679,18 @@ fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
         ));
     }
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.drop_table(name).map_err(failed))
 }
 
 /// `TRUNCATE TABLE` of an own table, which PHP plugins run to empty a cache.
 fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.truncate_table(name).map_err(failed))
 }
 
@@ -1731,7 +1812,11 @@ fn query_db(
         };
         let checked =
             statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        checked.map(|checked| (checked, site))
+        let checked = checked?;
+        if checked.kind() == Kind::Truncate {
+            no_transaction(state)?;
+        }
+        Ok((checked, site))
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -1745,14 +1830,7 @@ fn query_db(
         bytes,
     };
     state.queried = true;
-    let began = state.meter.wall();
-    let answer = site.statement(&state.slug, &checked, bounds);
-    state.meter.charge(state.meter.wall().saturating_sub(began));
-    // The epoch ticker may lag the statement (on macOS it does), so a call
-    // the statement took past its budget ends here, not at the next tick.
-    if state.time_left().is_zero() {
-        return Err(Trap::Interrupt.into());
-    }
+    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -1909,6 +1987,25 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
         registered.query_vars.push(name);
     }
     Ok(())
+}
+
+/// `add_image_size()` of a plugin: a size its manifest names, at most 32
+/// among those the extension adds.
+fn add_image_size(
+    state: &mut State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    state.grants.image_size(&name).map_err(denied)?;
+    let crop = lifted(crop)?;
+    let registered = state.registering()?;
+    let size = AddedSize {
+        name,
+        width,
+        height,
+        crop,
+    };
+    image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
 /// The request an answer goes to, when one of `hooks` is running.
@@ -3155,9 +3252,17 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
             func_wrap "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
         }),
+        interface!(linker, "transactions", 7, {
+            func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
+            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, true)).map(|ended| (ended,)),
+            func_wrap "rollback" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, false)).map(|ended| (ended,)),
+        }),
         interface!(linker, "core-indexes", 7, {
-            func_wrap "add" => |cx: Cx<'_>, args| answer(core_index(cx.data(), args, true)),
-            func_wrap "drop" => |cx: Cx<'_>, args| answer(core_index(cx.data(), args, false)),
+            func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
+            func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "image-sizes", 7, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

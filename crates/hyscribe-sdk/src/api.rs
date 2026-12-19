@@ -1157,6 +1157,20 @@ pub mod admin {
     }
 }
 
+/// The image sizes a plugin adds in `init`.
+pub mod image_sizes {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::image_sizes as wit;
+
+    /// `add_image_size( $name, $width, $height, $crop )`, a name the
+    /// manifest's `[capabilities] image_sizes` lists; `crop` is a boolean or
+    /// the list of two positions.
+    pub fn add(name: &str, width: u32, height: u32, crop: &Value) -> Result<(), SdkError> {
+        wit::add(name, width, height, &crop.__to_wit())
+    }
+}
+
 /// Front end URLs the WordPress way: rewrite rules and query
 /// vars added in `init`, the request answered from a callback on
 /// `parse_request` or `template_redirect`.
@@ -1610,25 +1624,6 @@ pub mod terms {
         append: bool,
     ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
         wit::set_object_terms(object_id, terms, taxonomy, append)
-    }
-}
-
-/// The indexes the manifest's `[database] core_indexes` declares on
-/// WordPress's tables: added in `activate` or `upgrade` as a plugin's
-/// `ALTER TABLE ... ADD INDEX`, dropped in `uninstall`.
-pub mod core_indexes {
-    use super::SdkError;
-    use crate::sys::core_indexes as wit;
-
-    /// Adds the declared index `name` on `table` (no prefix): false when an
-    /// index of that name is there.
-    pub fn add(table: &str, name: &str) -> Result<bool, SdkError> {
-        wit::add(table, name)
-    }
-
-    /// Drops the declared index, in `uninstall`: false when there is none.
-    pub fn drop(table: &str, name: &str) -> Result<bool, SdkError> {
-        wit::drop(table, name)
     }
 }
 

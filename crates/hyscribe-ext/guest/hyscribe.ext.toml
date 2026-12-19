@@ -20,6 +20,7 @@ plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 [capabilities]
 options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types"]
 hash_schemes = ["ext_scheme"]
+image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored"]
 core_posts = ["page"]
 mail = true
@@ -107,7 +108,4 @@ meta = ["ext_title", "ext_note_*"]
 own = ["ext_log"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
-core_indexes = [
-  "comments.ext_idx_comment_type (comment_type)",
-  "comments.ext_idx_approved_type (comment_approved, comment_type, comment_post_ID)",
-]
+indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

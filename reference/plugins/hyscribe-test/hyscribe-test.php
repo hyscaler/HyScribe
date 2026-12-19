@@ -75,9 +75,6 @@
  *   two pages as a store plugin creates its own, and writes terms, term meta
  *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
  *   keeping what they answered in `ext_locale`
- * - while `ext_hooks` is `indexes`, activation adds two indexes to
- *   `wp_comments` with `ALTER TABLE` when `SHOW INDEX` finds none, as a
- *   store plugin adds its own
  */
 
 add_action(
@@ -183,9 +180,6 @@ register_activation_hook(
 		if ( 'shop' === get_option( 'ext_hooks' ) ) {
 			hyscribe_test_open_shop();
 		}
-		if ( 'indexes' === get_option( 'ext_hooks' ) ) {
-			hyscribe_test_index_comments();
-		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -277,20 +271,6 @@ function hyscribe_test_open_shop() {
 	$deleted = $deleted ? 'true' : 'false';
 	$cart   -= $shop;
 	add_option( 'ext_locale', "$cart {$kept( $renamed, $shirts['term_id'] )} {$kept( $again, $clothing['term_id'] )} $deleted $set" );
-}
-
-// The `indexes` state's indexes on `wp_comments`, each added once.
-function hyscribe_test_index_comments() {
-	global $wpdb;
-	$indexes = array(
-		'ext_idx_comment_type'  => 'comment_type',
-		'ext_idx_approved_type' => 'comment_approved, comment_type, comment_post_ID',
-	);
-	foreach ( $indexes as $name => $columns ) {
-		if ( ! $wpdb->get_var( $wpdb->prepare( "SHOW INDEX FROM {$wpdb->comments} WHERE key_name = %s", $name ) ) ) {
-			$wpdb->query( "ALTER TABLE {$wpdb->comments} ADD INDEX $name ($columns)" );
-		}
-	}
 }
 
 // The posts activation writes and edits in the `edits` state, as the
@@ -1476,6 +1456,16 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+	}
+);
+
+// The image sizes the extension adds (the SDK's image_sizes).
+add_action(
+	'init',
+	function () {
+		add_image_size( 'ext_wide', 600, 0, false );
+		add_image_size( 'ext_crop', 200, 200, true );
+		add_image_size( 'ext_corner', 100, 100, array( 'left', 'top' ) );
 	}
 );
 

@@ -438,6 +438,48 @@ impl Site for Paged {
     }
 }
 
+/// A chain of pages deeper than the walker's cut lists without a stack
+/// overflow, on a thread with a small stack.
+#[test]
+fn page_chain_deeper_than_the_cut() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let site = Paged {
+                install: crate::fixture::DefaultInstall {
+                    home: b"http://127.0.0.1:8081".to_vec(),
+                },
+                posts: (1..=3000)
+                    .map(|id| hyscribe_model::Post {
+                        id,
+                        title: b"p".to_vec(),
+                        parent: id - 1,
+                        date: "2026-01-01 00:00:00".into(),
+                        modified: "2026-01-01 00:00:00".into(),
+                        post_type: "page".into(),
+                        status: "publish".into(),
+                        ..hyscribe_model::Post::default()
+                    })
+                    .collect(),
+                options: hyscribe_phpser::Value::Array(Vec::new()),
+            };
+            let theme = twentytwentyfive();
+            let markup = br#"<!-- wp:legacy-widget {"idBase":"pages","instance":{"encoded":"YTowOnt9","hash":"08e183a043564a1e1d748a0a4d7ae5df"}} /-->"#;
+            let html = Renderer::new(&theme, &site, &Request::default()).render(markup);
+            let _ = sender.send(String::from_utf8(html).unwrap());
+        })
+        .unwrap();
+    let html = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the render did not finish");
+    assert_eq!(html.matches("</li>").count(), 3000);
+    assert_eq!(
+        html.matches("<ul class='children'>").count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
+}
+
 /// Every case of `reference/pages-widget/golden.sh`.
 #[test]
 fn pages_match_php() {
@@ -517,6 +559,8 @@ struct Attached {
     attachments: Vec<(hyscribe_model::Post, hyscribe_phpser::Value)>,
     /// The options the oracle stored, as stored.
     options: Vec<(String, Vec<u8>)>,
+    /// The sizes a theme added.
+    added: Vec<hyscribe_model::image_sizes::AddedSize>,
 }
 
 /// The site a golden's state describes: its attachments, each a row of ID,
@@ -555,6 +599,7 @@ fn attached(state: &hyscribe_phpser::Value) -> Attached {
             home: b"http://127.0.0.1:8081".to_vec(),
         },
         attachments,
+        added: Vec::new(),
         options: options
             .unwrap_or_default()
             .iter()
@@ -567,6 +612,9 @@ fn attached(state: &hyscribe_phpser::Value) -> Attached {
 }
 
 impl Site for Attached {
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.added.clone()
+    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         let stored = self.options.iter().find(|(n, _)| n == name);
         match name {
@@ -934,4 +982,28 @@ fn sidebars_widgets_are_filtered() {
     let wrong = [("sidebars_widgets", Value::Int(1))];
     let (widgets, _) = hyscribe_testkit::hooks::recorded(&wrong, || super::sidebars_widgets(&site));
     assert_eq!(Value::Array(widgets), fired[0].1);
+}
+
+/// A size a theme added is one the media image widget names.
+#[test]
+fn media_image_names_an_added_size() {
+    let golden = include_str!("../../tests/golden/media-image-widget.tsv");
+    let state = golden.lines().next().unwrap().split('\t').nth(2).unwrap();
+    let mut site = attached(&hyscribe_phpser::json_decode(&unhex(state)).unwrap());
+    site.added.push(hyscribe_model::image_sizes::AddedSize {
+        name: "wide".into(),
+        width: 900,
+        height: 0,
+        crop: hyscribe_phpser::Value::Bool(false),
+    });
+    let serialized = br#"a:2:{s:13:"attachment_id";i:24;s:4:"size";s:4:"wide";}"#;
+    let hash = hyscribe_phpser::hash_hmac_md5(serialized, b"test-salt");
+    let markup = format!(
+        r#"<!-- wp:legacy-widget {{"idBase":"media_image","instance":{{"encoded":"{}","hash":"{hash}"}}}} /-->"#,
+        "YToyOntzOjEzOiJhdHRhY2htZW50X2lkIjtpOjI0O3M6NDoic2l6ZSI7czo0OiJ3aWRlIjt9"
+    );
+    let request = Request::default();
+    let ours = Renderer::new(&twentytwentyfive(), &site, &request).render(markup.as_bytes());
+    let ours = String::from_utf8_lossy(&ours);
+    assert!(ours.contains("size-wide"), "{ours}");
 }

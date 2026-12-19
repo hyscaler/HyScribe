@@ -11,10 +11,9 @@ use std::sync::Arc;
 
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, Caps, ContextCall, CoreIndex, DateCall,
-    Extensions, Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind,
-    Outgoing, OwnType, Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed,
-    ThemeCall, Unmade, Unread,
+    Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
+    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
+    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -208,9 +207,6 @@ impl Site for Empty {
     fn write_terms(&self, _: &TermCall) -> Result<Termed, String> {
         Err("read only".into())
     }
-    fn core_index(&self, _: &CoreIndex, _: bool) -> Result<bool, String> {
-        Err("read only".into())
-    }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Err("read only".into())
     }
@@ -234,6 +230,16 @@ impl Site for Empty {
         Err(String::new())
     }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn begin(&self, _: &str) -> Result<Begun, String> {
+        Err(String::new())
+    }
+    fn commit(&self, _: Begun) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn rollback(&self, _: Begun) {}
+    fn core_index(&self, _: &hyscribe_ext::sql::CoreIndex, _: bool) -> Result<bool, String> {
         Err(String::new())
     }
     fn statement(

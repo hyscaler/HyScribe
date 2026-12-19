@@ -985,7 +985,7 @@ pub struct Delta {
 }
 
 /// The text columns of a row of `DESCRIBE` or `SHOW INDEX`, by name.
-fn text(row: &crate::Row, name: &str) -> Option<String> {
+pub(crate) fn text(row: &crate::Row, name: &str) -> Option<String> {
     let bytes = row
         .try_get_unchecked::<Option<Vec<u8>>, _>(name)
         .ok()
@@ -1023,35 +1023,6 @@ pub(crate) async fn ddl<T>(
     let done = work(&mut conn).await;
     let _ = sqlx::Connection::close(conn).await;
     done.map_err(db_error)
-}
-
-/// The `ALTER TABLE` adding the index `name` with `columns` where it is not
-/// `found`, or dropping it with none where it is; none otherwise.
-fn index_change(
-    (table, name): (&str, &str),
-    columns: Option<&[String]>,
-    found: bool,
-) -> Option<String> {
-    match columns {
-        Some(columns) if !found => {
-            let columns: Vec<String> = columns.iter().map(|c| format!("`{c}`")).collect();
-            Some(format!(
-                "ALTER TABLE `{table}` ADD INDEX `{name}` ({})",
-                columns.join(", ")
-            ))
-        }
-        None if found => Some(format!("ALTER TABLE `{table}` DROP INDEX `{name}`")),
-        _ => None,
-    }
-}
-
-/// An index's name, or with `upper` a column's, as a declaration writes
-/// it: 1 to 64 lower case letters, digits and `_`.
-fn index_name(name: &str, upper: bool) -> bool {
-    let allowed = |b: u8| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || upper && b.is_ascii_uppercase()
-    };
-    (1..=64).contains(&name.len()) && name.bytes().all(allowed)
 }
 
 /// `table`, a name the reader or the grant checked, as DDL writes it.
@@ -1115,46 +1086,6 @@ impl Writer {
                 .execute(conn)
                 .await
                 .map(drop)
-        })
-        .await
-    }
-
-    /// `ALTER TABLE {prefix}{table} ADD INDEX name (columns)`, as a plugin
-    /// runs it once `SHOW INDEX` finds no index of that name (ADR 0003's
-    /// amendment), or with no `columns` `DROP INDEX` once it finds one:
-    /// whether the table changed. The names, which the statement carries,
-    /// are checked again here.
-    pub async fn core_index(
-        &self,
-        (table, name): (&str, &str),
-        columns: Option<&[String]>,
-    ) -> Result<bool, DbError> {
-        let columns_named = columns.is_none_or(|columns| {
-            !columns.is_empty() && columns.iter().all(|column| index_name(column, true))
-        });
-        if !(index_name(name, false) && columns_named) {
-            return Err(DbError(format!("{name:?} is not a declared index's name")));
-        }
-        let table = owned(self, table)?;
-        ddl(self, async |conn| {
-            let found = sqlx::query(
-                "SELECT 1 FROM information_schema.STATISTICS \
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1",
-            )
-            .bind(&table)
-            .bind(name)
-            .fetch_optional(&mut *conn)
-            .await;
-            let change = found.map(|found| index_change((&table, name), columns, found.is_some()));
-            match change {
-                Ok(Some(change)) => {
-                    let changed = sqlx::raw_sql(sqlx::AssertSqlSafe(change))
-                        .execute(conn)
-                        .await;
-                    changed.map(|_| true)
-                }
-                unchanged => unchanged.map(|_| false),
-            }
         })
         .await
     }

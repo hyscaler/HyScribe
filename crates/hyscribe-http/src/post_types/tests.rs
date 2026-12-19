@@ -196,3 +196,12 @@ async fn an_empty_archive_s_first_feed_page_is_not_missing() {
     assert!(!feed_of(&[("post_type", "ext_item")]).await);
     assert!(feed_of(&[("post_type", "ext_item"), ("paged", "2")]).await);
 }
+
+/// Only a page past the first with no posts is missing.
+#[test]
+fn a_feed_page_is_missing_only_past_the_first_and_empty() {
+    assert!(past_the_end(true, true));
+    assert!(!past_the_end(true, false));
+    assert!(!past_the_end(false, true));
+    assert!(!past_the_end(false, false));
+}

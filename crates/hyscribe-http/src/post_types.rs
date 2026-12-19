@@ -404,8 +404,14 @@ async fn archive_of(
     };
     let main = (viewer::listing(listed, viewer), resolved);
     let (page, _) = list(site, query, feed, main, None).await?;
-    let missing = page.request.not_found && Paging::of(query).is_paged();
+    let missing = past_the_end(page.request.not_found, Paging::of(query).is_paged());
     Ok(Served::Feed(Box::new(page), None, missing))
+}
+
+/// Whether a feed's page is missing: a page past the first with no posts.
+/// An empty first page is an empty feed.
+fn past_the_end(not_found: bool, paged: bool) -> bool {
+    not_found && paged
 }
 
 #[cfg(test)]

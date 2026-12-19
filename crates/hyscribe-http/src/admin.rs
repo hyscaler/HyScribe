@@ -802,7 +802,11 @@ impl PostsSite for Admin<'_> {
         CapabilityData::option(self.reads, name)
     }
     fn max_upload_size(&self) -> u64 {
-        self.site.install.upload_max_size
+        let configured = self.site.install.upload_max_size;
+        self.site
+            .uploads
+            .as_ref()
+            .map_or(configured, |uploads| uploads.max_size())
     }
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()

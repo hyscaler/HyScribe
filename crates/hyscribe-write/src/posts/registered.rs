@@ -254,6 +254,17 @@ pub async fn wp_insert_post_data(
     prepare(write, ctx, args, None, Some(post_type)).await
 }
 
+/// `wp_insert_post( $postarr )` of a new page an extension inserts, up to its
+/// `wp_insert_post_data` filter; [`wp_insert_registered_post`] stores it.
+pub async fn wp_insert_page_data(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    mut args: PostArgs,
+) -> Result<Prepared> {
+    args.post_type = "page".into();
+    prepare(write, ctx, args, None, None).await
+}
+
 /// `wp_update_post( $postarr )` of post `id` of `post_type`, `change` setting
 /// the fields `$postarr` gives, up to its `wp_insert_post_data` filter.
 pub async fn wp_update_post_data(

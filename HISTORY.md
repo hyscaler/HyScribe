@@ -64,6 +64,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
 
+## 2026-12-18: An index change after an extension's write to a core table is refused
+
+- An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement
+- Tests: each kind of write, then an index add, in the test extension's lifecycle
+
 ## 2026-12-18: Deep or looping term and page trees render safely
 
 - The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
@@ -341,6 +346,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Plugins' and themes' assets stay on the local disk
 - Built: the store clients and their signing in the `hyscribe-storage` crate (S3 API and Azure Blob, tested against MinIO and Azurite pinned by digest, started by `db.sh up` with `HYSCRIBE_MINIO=on`), the uploads over a store trait with the folder and the bucket behind it, public URL mode (a 301 for the old paths, `upload_url_path` for every URL made) and proxy mode (chunked ranges, bounded reads), `storage check`, `push`, `pull` and `verify`, the host's role as credentials, the read only status in Settings, Media, and a page cache flush when the public URL changes
 - Hardened after review: a read from the bucket holds one of 32 permits only while it runs and a client that stops reading is cut off; a size that cannot be put is left out of the metadata and the original and its row stay, as PHP does for a size it cannot write; an image's size is read from the first 64 KiB of the original; `storage check` puts its probe twice and fails when the store ignores `If-None-Match`; personal data exports stay in the uploads folder and are served from it in both modes; `storage pull` makes folders one at a time without following a link and writes to a new file with a name of its own; text a store supplies is written out before it is printed, and a request's debug output holds no credential or signature
+
+## 2026-12-15: Extensions' roles, pages and terms
+
+- An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
+- An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
+- An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
 
 ## 2026-12-14: Uploads written into the folder that was checked
 

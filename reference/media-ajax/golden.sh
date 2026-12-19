@@ -57,9 +57,13 @@ file_put_contents( $argv[1], preg_replace( '/^<\?php/', $define, $config, 1 ) );
 PHP
 # The images the editor's preview reads.
 CORPUS="$ROOT/crates/hyscribe-image/tests/corpus"
-"$DOCKER" exec "$NAME" mkdir -p "$UPLOADS/2026/03" "$UPLOADS/2024/01"
-"$DOCKER" exec -i "$NAME" sh -c "cat > $UPLOADS/2026/03/sunset.jpg" < "$CORPUS/big.jpg"
-"$DOCKER" exec -i "$NAME" sh -c "cat > $UPLOADS/2024/01/dot.png" < "$CORPUS/rgb.png"
+# A delete of an attachment removes its files, and the database put back after
+# it does not bring them back, so each preview starts from fresh copies.
+images() {
+  "$DOCKER" exec "$NAME" mkdir -p "$UPLOADS/2026/03" "$UPLOADS/2024/01"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $UPLOADS/2026/03/sunset.jpg" < "$CORPUS/big.jpg"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $UPLOADS/2024/01/dot.png" < "$CORPUS/rgb.png"
+}
 actions=""
 for id in 1 2 801 802 803 805 807 808 810 811 812 813 815 817 818 819 820 821 822 823 824 825 826 828 829 830 99999; do
   actions="$actions update-post_$id image_editor-$id delete-post_$id"
@@ -75,6 +79,7 @@ while IFS=$'\t' read -r role flags body; do
   cookies="hyscribe_role=$role"
   [[ "$flags" == *trash* ]] && cookies="$cookies; hyscribe_media_trash=1"
   if [[ "$flags" == *get* ]]; then
+    images
     status=$(curl -s -G -o "$TMP" -D "$TMP.head" -w '%{http_code}' -b "$cookies" --data-raw "$sent" "$BASE/wp-admin/admin-ajax.php")
   else
     status=$(curl -s -o "$TMP" -D "$TMP.head" -w '%{http_code}' -b "$cookies" --data "$sent" "$BASE/wp-admin/admin-ajax.php")

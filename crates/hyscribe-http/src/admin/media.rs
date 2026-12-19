@@ -78,6 +78,7 @@ pub(super) fn printed_editor(
         _ => Value::String(backup),
     };
     let ajax = cookie_path(&Urls::admin_url(admin, "admin-ajax.php"));
+    let ajax = ajax.strip_suffix('/').unwrap_or(&ajax);
     let ajax = String::from_utf8_lossy(&hyscribe_kses::esc_url(ajax.as_bytes())).into_owned();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

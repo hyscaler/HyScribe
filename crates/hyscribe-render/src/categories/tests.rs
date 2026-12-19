@@ -270,6 +270,101 @@ fn parents_in_a_loop() {
     assert!(empty.contains("cat-item-none"), "{empty}");
 }
 
+/// Runs `work` on a thread with a small stack and waits for it a while, so
+/// a loop fails the test and a stack overflow aborts it.
+fn bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let _ = sender.send(work());
+        })
+        .unwrap();
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the render did not finish")
+}
+
+fn chain_term(id: u64, parent: u64, count: u64) -> Term {
+    Term {
+        id,
+        name: format!("t{id}").into_bytes(),
+        slug: format!("t{id}").into_bytes(),
+        parent,
+        count,
+        ..Term::default()
+    }
+}
+
+/// `get_ancestors()` stops at a repeat: two terms parented to each other,
+/// with the archive's term under them, still render.
+#[test]
+fn archive_term_under_a_parent_loop() {
+    let html = bounded(|| {
+        let site = Inconsistent {
+            terms: vec![
+                chain_term(20, 21, 1),
+                chain_term(21, 20, 1),
+                chain_term(22, 20, 1),
+                chain_term(23, 0, 1),
+            ],
+            posts: Vec::new(),
+        };
+        let theme = twentytwentyfive();
+        let request = Request {
+            archive: Some(Archive::Term(
+                Taxonomy::Category,
+                Some(chain_term(22, 20, 1)),
+            )),
+            ..Request::default()
+        };
+        let markup = br#"<!-- wp:categories {"showHierarchy":true} /-->"#;
+        String::from_utf8(Renderer::new(&theme, &site, &request).render(markup)).unwrap()
+    });
+    assert!(html.contains("cat-item-22 current-cat"), "{html}");
+    assert!(html.contains("cat-item-20 current-cat-parent"), "{html}");
+    assert!(html.contains("cat-item-21 current-cat-ancestor"), "{html}");
+}
+
+/// A chain of terms deeper than the walk's cut renders without a stack
+/// overflow, nested to the cut and flat below it.
+#[test]
+fn term_chain_deeper_than_the_cut() {
+    let html = bounded(|| {
+        let terms = (1..=3000).map(|id| chain_term(id, id - 1, 1)).collect();
+        let site = Inconsistent {
+            terms,
+            posts: Vec::new(),
+        };
+        render(&site, r#"{"showHierarchy":true,"showEmpty":true}"#)
+    });
+    assert_eq!(html.matches("</li>").count(), 3000);
+    assert_eq!(
+        html.matches("<ul class='children'>").count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
+    assert!(html.contains("cat-item-3000"));
+}
+
+/// A deep tree whose only used term is its leaf keeps every term above it
+/// in time linear in the terms, not cubic.
+#[test]
+fn deep_tree_hides_empty_in_time() {
+    let started = std::time::Instant::now();
+    let html = bounded(|| {
+        let terms = (1..=1500)
+            .map(|id| chain_term(id, id - 1, u64::from(id == 1500)))
+            .collect();
+        let site = Inconsistent {
+            terms,
+            posts: Vec::new(),
+        };
+        render(&site, r#"{"showHierarchy":true}"#)
+    });
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(html.matches("</li>").count(), 1500);
+}
+
 /// A taxonomy that is not registered renders nothing, as in WordPress 7.2.
 #[test]
 fn unregistered_taxonomy_renders_nothing() {

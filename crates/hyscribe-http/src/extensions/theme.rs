@@ -189,7 +189,7 @@ impl State {
             return None;
         }
         if !has(feature) {
-            return Some(CORE_SUPPORTS.contains(&feature));
+            return Some(self.core_support(feature));
         }
         let Some(kind) = kind else {
             return Some(true);
@@ -208,6 +208,12 @@ impl State {
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
             _ => Some(true),
         }
+    }
+
+    /// Whether core's own support of `feature` stands: not taken off
+    /// since core added it.
+    fn core_support(&self, feature: &str) -> bool {
+        CORE_SUPPORTS.contains(&feature) && !self.removed.iter().any(|known| known == feature)
     }
 }
 
@@ -232,6 +238,8 @@ struct State {
     english: bool,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
+    /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
+    removed: Vec<String>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
     /// `wp_scripts()`: the scripts registered and enqueued.
@@ -579,12 +587,49 @@ impl Theme {
         Ok(Value::Null)
     }
 
+    /// `remove_theme_support( $feature )` of a classic theme: whether it was
+    /// supported. Core keeps `editor-style`, `widgets` and `menus`; the
+    /// custom header and background run more of core, not ported.
+    fn remove_support(&self, feature: &str) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let header = [
+            "custom-header-uploads",
+            "custom-header",
+            "custom-background",
+        ];
+        if state.embedded.is_some() || header.contains(&feature) {
+            return Err(UNSERVED.into());
+        }
+        let added = state.supports.iter().any(|known| known == feature);
+        let kept = ["editor-style", "widgets", "menus"].contains(&feature);
+        if kept || !(added || state.core_support(feature)) {
+            return Ok(Value::Bool(false));
+        }
+        let within = format!("{feature}/");
+        state
+            .supports
+            .retain(|known| known != feature && !known.starts_with(&within));
+        state.support_args.retain(|(known, _)| known != feature);
+        if CORE_SUPPORTS.contains(&feature) {
+            state.removed.push(feature.into());
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// `wp_setup_widgets_block_editor()`, core's `after_setup_theme`
+    /// callback at priority 1: the block widgets editor supported again.
+    pub(crate) fn setup_widgets_block_editor(&self) {
+        lock(&self.0)
+            .removed
+            .retain(|known| known != "widgets-block-editor");
+    }
+
     /// `get_theme_support( $feature )`: false for a feature not supported,
     /// true for one added without arguments, else its last arguments.
     pub(crate) fn theme_support(&self, feature: &str) -> Value {
         let state = lock(&self.0);
         if !state.supports.iter().any(|known| known == feature) {
-            return Value::Bool(false);
+            return Value::Bool(state.classic && state.core_support(feature));
         }
         let added = state
             .support_args
@@ -616,6 +661,7 @@ impl Theme {
         }
         match call {
             ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
+            ThemeCall::RemoveSupport(feature) => self.remove_support(feature),
             ThemeCall::NavMenus(locations) => self.nav_menus(locations),
             ThemeCall::Sidebar(args) => self.sidebar(args),
             ThemeCall::ImageSize(name, width, height, crop) => {

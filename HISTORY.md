@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Browser plugin installs never replace a plugin another install just made
+
+- A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
+
 ## 2026-12-18: An index change after an extension's write to a core table is refused
 
 - An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement

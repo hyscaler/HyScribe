@@ -1085,6 +1085,211 @@ async fn post_writes_are_php_s() {
     }
 }
 
+/// The blocks an extension hooks, as the test extension's block types are
+/// in the `blocks` state.
+#[derive(Default)]
+struct HookedBlocks {
+    /// The context each call of `hooked_block_types` was handed.
+    contexts: std::sync::Mutex<Vec<hyscribe_phpser::Value>>,
+}
+
+impl hyscribe_model::hooks::Dispatch for HookedBlocks {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked_block_types"
+    }
+
+    fn filter(
+        &self,
+        hook: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        if let (true, Some(context)) = (hook == "hooked_block_types", args.get(2)) {
+            self.contexts.lock().unwrap().push(context.clone());
+        }
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        let hooked = "hyscribe-test/hooked";
+        [
+            ("core/post-title", "after"),
+            ("core/post-content", "last_child"),
+        ]
+        .into_iter()
+        .map(|(anchor, position)| (anchor.into(), position.into(), hooked.into()))
+        .collect()
+    }
+}
+
+/// A post saved with blocks an extension hooked, or with
+/// `_wp_ignored_hooked_blocks` already in its meta, leaves the rows PHP's
+/// save does: the meta written as PHP writes it (merged with what it held),
+/// and the `ignoredHookedBlocks` of the anchors in the content.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_with_hooked_blocks_are_php_s() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"{"content":"<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->"}"#;
+    // Markup out of canonical form and a template part with no theme: what a
+    // save stores when the algorithm runs with no block hooked.
+    let plain = r#""<!-- wp:paragraph {\"b\":1,\"align\":\"left\"} -->\n<p class=\"has-text-align-left\">Plain</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:template-part {\"slug\":\"x\"} /-->""#;
+    let updated = format!(r#"{{"content":{plain}}}"#);
+    let created = format!(r#"{{"content":{plain},"title":"Canonical","status":"draft"}}"#);
+    let kept = Some(r#"["hyscribe-test\/hooked"]"#);
+    // Lists that repeat a type before another: `array_unique()` keeps the
+    // keys of the first of each, a gap, and JSON writes an object.
+    let repeats = r#"{"content":"<!-- wp:post-title {\"metadata\":{\"ignoredHookedBlocks\":[\"hyscribe-test/hooked\",\"hyscribe-test/hooked\",\"hyscribe-test/other\"]}} /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->"}"#;
+    let repeated =
+        Some(r#"["hyscribe-test\/hooked","hyscribe-test\/hooked","hyscribe-test\/other"]"#);
+    let one = "/?rest_route=/wp/v2/posts/1";
+    let cases = [
+        ("rest-posts-update-hooked", one, body, None, true),
+        (
+            "rest-posts-update-hooked-existing",
+            one,
+            body,
+            Some(r#"["hyscribe-test\/other"]"#),
+            true,
+        ),
+        ("rest-posts-update-ignored-kept", one, body, kept, false),
+        (
+            "rest-posts-update-canonical",
+            one,
+            updated.as_str(),
+            None,
+            false,
+        ),
+        (
+            "rest-posts-update-canonical-kept",
+            one,
+            updated.as_str(),
+            kept,
+            false,
+        ),
+        ("rest-posts-update-ignored-gap", one, repeats, None, true),
+        (
+            "rest-posts-update-ignored-gap-meta",
+            one,
+            body,
+            repeated,
+            true,
+        ),
+        (
+            "rest-posts-create-canonical",
+            "/?rest_route=/wp/v2/posts",
+            created.as_str(),
+            None,
+            false,
+        ),
+    ];
+    for (golden, route, body, meta, hooked) in cases {
+        fresh_with("").await;
+        let insert = |meta: &str| {
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_ignored_hooked_blocks', '{}')",
+                meta.replace('\\', "\\\\")
+            )
+        };
+        if let Some(meta) = meta {
+            let mut conn = saves_conn().await;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(insert(meta)))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+        }
+        hyscribe_db::cache::flush(&saves());
+        let site = saves_site(dir.path()).await;
+        let dispatch: Arc<dyn Dispatch> = Arc::new(HookedBlocks::default());
+        let then = move |rest: &Rest, request: &hyscribe_rest::Request| {
+            let answer = || hyscribe_rest::answer(rest, request);
+            let answer = if hooked {
+                scoped(&dispatch, answer)
+            } else {
+                answer()
+            };
+            match answer {
+                hyscribe_rest::Answer::Write(pending) => *pending,
+                _ => panic!("served at once"),
+            }
+        };
+        let pending = as_admin(&site, ("POST", route, body), (b"", None), then).await;
+        let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+        let setup = async |conn: &mut hyscribe_db::Connection| {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(
+                "DELETE FROM wp_postmeta WHERE meta_key = '_wp_ignored_hooked_blocks'",
+            ))
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+            if let Some(meta) = meta {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(insert(meta)))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>(())
+        };
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let outcome = acted(conn, &pending.plan, &ctx).await;
+            assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
+            Ok(())
+        };
+        check_writes(&fixture_database(), golden, setup, action)
+            .await
+            .unwrap();
+    }
+}
+
+/// `hooked_block_types` of a save is handed the stored post with the update
+/// merged over it, as `update_ignored_hooked_blocks_postmeta()` merges them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_hands_the_hooks_the_merged_post() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    fresh_with("").await;
+    hyscribe_db::cache::flush(&saves());
+    let site = saves_site(dir.path()).await;
+    let hooks = Arc::new(HookedBlocks::default());
+    let dispatch: Arc<dyn Dispatch> = hooks.clone();
+    let body = r#"{"title":"Merged title","status":"draft","author":1,"content":"<!-- wp:post-title /-->"}"#;
+    let then = move |rest: &Rest, request: &hyscribe_rest::Request| match scoped(&dispatch, || {
+        hyscribe_rest::answer(rest, request)
+    }) {
+        hyscribe_rest::Answer::Write(pending) => *pending,
+        _ => panic!("served at once"),
+    };
+    as_admin(
+        &site,
+        ("POST", "/?rest_route=/wp/v2/posts/1", body),
+        (b"", None),
+        then,
+    )
+    .await;
+    let contexts = hooks.contexts.lock().unwrap().clone();
+    assert!(!contexts.is_empty());
+    for context in contexts {
+        let Value::Object { properties, .. } = &context else {
+            panic!("a post object");
+        };
+        let field = |name| hyscribe_phpser::lookup(properties, name).map(Value::to_php_string);
+        assert_eq!(field("post_title"), Some(b"Merged title".to_vec()));
+        assert_eq!(field("post_status"), Some(b"draft".to_vec()));
+        assert_eq!(field("post_author"), Some(b"1".to_vec()));
+        assert_eq!(
+            field("post_content"),
+            Some(b"<!-- wp:post-title /-->".to_vec())
+        );
+        // What the update does not set is the stored post's.
+        assert_eq!(field("ID"), Some(b"1".to_vec()));
+        assert_eq!(field("post_type"), Some(b"post".to_vec()));
+    }
+}
+
 /// The navigation menus' and synced patterns' writes leave the rows PHP's
 /// leave, planned over `wordpress_saves` and written on the fixture, each
 /// with `reference/rest/site-writes.sql`'s posts.

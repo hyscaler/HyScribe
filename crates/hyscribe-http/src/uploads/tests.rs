@@ -1749,3 +1749,43 @@ async fn edited_in_bucket() {
         assert_eq!((size.width, size.height), (480, 640));
     }
 }
+
+/// The scheduled delete's files go from the folder and from the bucket once
+/// its action commits, and stay when it does not.
+#[test]
+fn the_scheduled_delete_removes_its_files_after_the_commit() {
+    use hyscribe_write::cron::Files;
+    let pair = |file: &str, folder: &str| (file.as_bytes().to_vec(), folder.as_bytes().to_vec());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(dir.path().join("2026/05/a.png"), b"abc").unwrap();
+    let folder = CronFiles::new(Arc::new(uploads(dir.path())));
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(false);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    // What a failed action kept is forgotten, not deleted by the next one.
+    folder.settle(true);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(true);
+    assert!(!dir.path().join("2026/05/a.png").exists());
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    store.insert("site/uploads/2026/05/a.png", b"abc");
+    let bucket = CronFiles::new(Arc::new(in_bucket(&store, None)));
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(false);
+    assert_eq!(store.objects().len(), 1);
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(true);
+    assert!(store.objects().is_empty());
+    // A poisoned lock does not stop the files from going.
+    let poisoned = Arc::new(CronFiles::new(Arc::new(uploads(dir.path()))));
+    let held = Arc::clone(&poisoned);
+    let _ = std::thread::spawn(move || {
+        let _guard = held.kept();
+        panic!("poisoned");
+    })
+    .join();
+    poisoned.keep(vec![pair("2026/05/none.png", "2026/05")]);
+    poisoned.settle(true);
+}

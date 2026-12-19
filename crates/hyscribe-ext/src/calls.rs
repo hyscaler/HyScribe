@@ -557,9 +557,9 @@ const USER_FIELDS: [&str; 14] = [
 ];
 
 /// The user option `name`, granted as an option: never a field of the
-/// user's row or meta no extension reads.
+/// user's row, WordPress's own user meta or meta no extension reads.
 fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
-    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+    if USER_FIELDS.contains(&name) || CORE_USER_META.contains(&name) || secret_user_meta(name) {
         return Err(denied(format!("{name} is not a user option")));
     }
     state.grants.option(name).map_err(denied)
@@ -640,6 +640,12 @@ fn add_role_from(
 ) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
     let site = state.site()?;
+    // Each capability copied is one the manifest names, as `add_role` checks.
+    if let Some(caps) = site.role(&from).map_err(failed)? {
+        for (cap, _) in &caps {
+            state.grants.capability(cap).map_err(denied)?;
+        }
+    }
     site.add_role_from(&role, &display_name, &from)
         .map_err(failed)
 }
@@ -648,7 +654,22 @@ fn add_role_from(
 /// they share takes `from`'s value.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
-    state.site()?.sync_role(&role, &from).map_err(failed)
+    let site = state.site()?;
+    // Each capability whose value would change is one the manifest names.
+    if let (Some(held), Some(source)) = (
+        site.role(&role).map_err(failed)?,
+        site.role(&from).map_err(failed)?,
+    ) {
+        for (cap, grant) in &held {
+            let changes = source
+                .iter()
+                .any(|(name, value)| name == cap && value != grant);
+            if changes {
+                state.grants.capability(cap).map_err(denied)?;
+            }
+        }
+    }
+    site.sync_role(&role, &from).map_err(failed)
 }
 
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
@@ -746,8 +767,10 @@ fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result
             return Err(denied(format!("{key} is WordPress's own user meta")));
         }
     }
-    // A user's meta reads under `[users] meta` too, as `get_user_meta()`.
+    // A user's meta reads and writes under `[users] meta`, as `get_user_meta()`
+    // reads; `[meta] keys` is for the other kinds.
     match write {
+        true if kind == ObjectKind::User => state.grants.user_meta(key),
         true => state.grants.meta(key),
         false if kind == ObjectKind::User && state.grants.user_meta(key).is_ok() => Ok(()),
         false => state.grants.meta_read(key),
@@ -2223,9 +2246,61 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
             let key = String::from_utf8_lossy(&key);
             state.grants.user_meta(&key).map_err(denied)
         }
-        _ => Ok(()),
+        // Beyond a user id or an email, an avatar's URL carries the hash of
+        // the user's address.
+        "get_avatar_url" => state.grants.users(false).map_err(denied),
+        name if UNGRANTED.contains(&name) => Ok(()),
+        name => Err(denied(format!(
+            "{name} is not a context read an extension may make"
+        ))),
     }
 }
+
+/// The context reads that need no grant of their own: the site's addresses,
+/// its escaping and text helpers, the page being rendered and the posts of
+/// types read by `readable`. Any other name is refused (deny by default).
+const UNGRANTED: [&str; 40] = [
+    "get_permalink",
+    "the_title_attribute",
+    "force_balance_tags",
+    "get_post_field",
+    "get_search_link",
+    "get_the_excerpt",
+    "wp_hash",
+    "get_queried_object",
+    "get_queried_object_id",
+    "get_the_ID",
+    "REQUEST_URI",
+    "get_locale",
+    "determine_locale",
+    "switch_to_locale",
+    "restore_previous_locale",
+    "wp_rand",
+    "get_bloginfo",
+    "is_plugin_active",
+    "is_plugin_inactive",
+    "wp_get_theme",
+    "sanitize_text_field",
+    "sanitize_email",
+    "esc_js",
+    "wp_kses_post",
+    "wp_kses",
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "wp_upload_dir",
+];
 
 /// What a call that reads no post may read.
 fn no_posts(_: &str) -> bool {

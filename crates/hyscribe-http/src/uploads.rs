@@ -117,6 +117,43 @@ pub struct Uploads {
     exports: Option<Arc<Local>>,
 }
 
+/// The files of the attachments the scheduled delete of the trash removes,
+/// kept until its action commits and then deleted from the uploads store,
+/// the folder or the bucket.
+pub struct CronFiles {
+    uploads: Arc<Uploads>,
+    kept: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl CronFiles {
+    /// Files deleted from `uploads`.
+    pub fn new(uploads: Arc<Uploads>) -> CronFiles {
+        CronFiles {
+            uploads,
+            kept: std::sync::Mutex::default(),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<(Vec<u8>, Vec<u8>)>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl hyscribe_write::cron::Files for CronFiles {
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.kept().extend(files);
+    }
+
+    fn settle(&self, committed: bool) {
+        let files = std::mem::take(&mut *self.kept());
+        if committed {
+            self.uploads.delete(&files);
+        }
+    }
+}
+
 /// Where the files of the uploads are, for what serves them.
 pub(crate) enum Place {
     /// The uploads folder of the installation.

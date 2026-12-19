@@ -84,3 +84,35 @@ async fn an_extension_s_post_is_linked_by_its_query_var() {
     assert_eq!(site.links(vec![post("ext_item")]).await, ["/?ext_item=one"]);
     assert_eq!(site.links(vec![post("post")]).await, ["/?p=7"]);
 }
+
+/// A classic theme's template for an extension's archives: the type's
+/// own, then the taxonomy's, before the general archive.
+#[test]
+fn an_extension_s_archives_try_their_own_templates_first() {
+    let object = PostTypeObject {
+        label: b"Items".to_vec(),
+        has_archive: b"items".to_vec(),
+        hierarchical: false,
+        public: true,
+    };
+    let archive = Archive::PostType("ext_item".into(), object);
+    let templates = crate::list_templates(&[], Some(&archive), false, false, false);
+    assert_eq!(templates, ["archive-ext_item", "archive", "index"]);
+    let term = hyscribe_model::Term {
+        id: 4,
+        slug: b"red".to_vec(),
+        ..hyscribe_model::Term::default()
+    };
+    let custom = Archive::Custom("ext_group".into(), b"Group".to_vec(), Some(term));
+    let templates = crate::list_templates(&[], Some(&custom), false, false, false);
+    assert_eq!(
+        templates,
+        [
+            "taxonomy-ext_group-red",
+            "taxonomy-ext_group",
+            "taxonomy",
+            "archive",
+            "index"
+        ]
+    );
+}

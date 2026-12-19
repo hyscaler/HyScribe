@@ -1729,6 +1729,26 @@ fn the_prefilters_run_over_the_file_array() {
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[], || NoHooks.wp_handle_sideload_prefilter(file()));
     assert_eq!(fired[0].0, "wp_handle_sideload_prefilter");
+    // A file the host refused goes to the filters with the code PHP gives
+    // it, or the message it carries.
+    let error_of = |file: Sent| {
+        let (_, fired) =
+            hyscribe_testkit::hooks::recorded(&[], || NoHooks.wp_handle_upload_prefilter(file));
+        let entries = fired[0].1.as_array().unwrap().to_vec();
+        entries
+            .into_iter()
+            .find(|(key, _)| *key == Key::String(b"error".to_vec()))
+            .unwrap()
+            .1
+    };
+    let nameless = Sent::new(Vec::new(), Vec::new(), bytes.clone(), 1 << 20);
+    assert_eq!(error_of(nameless), Value::Int(4));
+    assert_eq!(error_of(over_again()), Value::Int(1));
+    let custom = Sent {
+        error: Some("Custom.".into()),
+        ..file()
+    };
+    assert_eq!(error_of(custom), Value::String(b"Custom.".to_vec()));
     // A name and a type changed, on either hook.
     for hook in [upload, "wp_handle_sideload_prefilter"] {
         let changed = prefiltered(hook, file_array(b"b.png", b"image/png", ok()), file());

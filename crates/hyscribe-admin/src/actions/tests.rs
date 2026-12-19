@@ -1099,6 +1099,85 @@ fn deleting_a_post_by_ajax_is_checked_as_php_checks_it() {
     assert_eq!(sent(999, "_ajax_nonce=%nonce:delete-post_999%"), Some(200));
 }
 
+/// `wp_ajax_image_editor()`: a post the user may edit, checked before its
+/// nonce, which is the post's own.
+#[test]
+fn the_image_editor_by_ajax_is_checked_as_php_checks_it() {
+    let site = role("administrator");
+    let sent = |post: &str, nonce: &str| {
+        let body = format!("action=image-editor&postid={post}&do=save&{nonce}");
+        outcome(&site, "admin-ajax.php", Some(&body))
+    };
+    assert_eq!(
+        sent("804", "_ajax_nonce=%nonce:image_editor-804%"),
+        Some(501)
+    );
+    assert_eq!(sent("804", "_wpnonce=%nonce:image_editor-804%"), Some(501));
+    assert_eq!(sent("804", "_ajax_nonce=wrong"), Some(403));
+    assert_eq!(
+        sent("804", "_ajax_nonce=%nonce:image_editor-805%"),
+        Some(403)
+    );
+    // A post the user may not edit, or none, is refused before its nonce.
+    assert_eq!(
+        sent("999", "_ajax_nonce=%nonce:image_editor-999%"),
+        Some(200)
+    );
+    assert_eq!(sent("", "_ajax_nonce=wrong"), Some(200));
+    assert_eq!(sent("x", "_ajax_nonce=wrong"), Some(200));
+    let author = role("author");
+    let body = "action=image-editor&postid=801&_ajax_nonce=%nonce:image_editor-801%";
+    assert_eq!(outcome(&author, "admin-ajax.php", Some(body)), Some(200));
+    // Only `$_POST` registers it.
+    let query =
+        "admin-ajax.php?action=image-editor&postid=804&_ajax_nonce=%nonce:image_editor-804%";
+    assert_eq!(outcome(&site, query, None), Some(400));
+}
+
+/// `wp_ajax_imgedit_preview()`: `$_GET` alone, a post the user may edit, then
+/// the post's nonce.
+#[test]
+fn the_image_preview_by_ajax_is_checked_as_php_checks_it() {
+    let site = role("administrator");
+    let sent = |post: &str, nonce: &str| {
+        let query = format!("admin-ajax.php?action=imgedit-preview&postid={post}&{nonce}");
+        outcome(&site, &query, None)
+    };
+    assert_eq!(
+        sent("804", "_ajax_nonce=%nonce:image_editor-804%"),
+        Some(501)
+    );
+    assert_eq!(sent("804", "_wpnonce=%nonce:image_editor-804%"), Some(501));
+    assert_eq!(sent("804", "_ajax_nonce=wrong"), Some(403));
+    assert_eq!(sent("999", "_ajax_nonce=wrong"), Some(200));
+    assert_eq!(sent("", "_ajax_nonce=wrong"), Some(200));
+    let body = "action=imgedit-preview&postid=804&_ajax_nonce=%nonce:image_editor-804%";
+    assert_eq!(outcome(&site, "admin-ajax.php", Some(body)), Some(400));
+}
+
+/// `wp_ajax_crop_image()`: the nonce of `nonce` alone, then a post the user
+/// may edit, which `wp_send_json_error()` refuses.
+#[test]
+fn cropping_an_image_by_ajax_is_checked_as_php_checks_it() {
+    let site = role("administrator");
+    let sent = |id: &str, nonce: &str| {
+        let body = format!("action=crop-image&id={id}&{nonce}");
+        outcome(&site, "admin-ajax.php", Some(&body))
+    };
+    assert_eq!(sent("804", "nonce=%nonce:image_editor-804%"), Some(501));
+    assert_eq!(
+        sent("804", "_ajax_nonce=%nonce:image_editor-804%"),
+        Some(403)
+    );
+    assert_eq!(sent("804", "nonce=wrong"), Some(403));
+    assert_eq!(sent("999", "nonce=%nonce:image_editor-999%"), Some(200));
+    assert_eq!(sent("-804", "nonce=%nonce:image_editor-804%"), Some(501));
+    assert_eq!(sent("0", "nonce=%nonce:image_editor-0%"), Some(200));
+    let author = role("author");
+    let body = "action=crop-image&id=801&nonce=%nonce:image_editor-801%";
+    assert_eq!(outcome(&author, "admin-ajax.php", Some(body)), Some(200));
+}
+
 /// `wp_ajax_wp_remove_post_lock()`: `wp_die( 0 )` without a post or a lock,
 /// its nonce of the post, a post the user may edit, and a list lock, which
 /// PHP's `explode()` cannot take.

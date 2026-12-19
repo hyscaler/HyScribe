@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: The classic image editor opens in the media library
+
+- The Edit Image button of the media library no longer answers 501 with a spinning wheel: the Ajax actions `image-editor`, `imgedit-preview` and `crop-image` run the checks PHP runs before anything else (the post id, `edit_post` on it and the `image_editor-<id>` nonce, `crop-image` reading its nonce from `nonce` alone), and the editor's panel is printed byte for byte as `wp_image_editor()` prints it, matched against PHP over 22 recorded requests
+- `imgedit-preview` streams the image as PHP does: the history of turns, flips and crops applied to the original, then scaled to fit 600 pixels, matched on 16 recorded requests (size and type); a history of another shape, a file outside the uploads and an AVIF or HEIC image still answer 501
+- `Restore original image` (`do=restore`) restores the sizes and the file from the backup sizes as `wp_restore_image()` does, over folder and bucket uploads; its writes match PHP's rows on five recorded cases. Saving an edit (`do=save`), scaling and `crop-image` still answer 501 after their checks
+- The editor's thumbnail settings (`image_edit_thumbnails_separately`) are not ported and answer 501
+
 ## 2026-12-18: Unused code pruned
 
 - Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests

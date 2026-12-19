@@ -8,14 +8,20 @@
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use hyscribe_admin::actions::Asked;
-use hyscribe_admin::assets::Urls;
+use hyscribe_admin::assets::{Urls, cookie_path};
+use hyscribe_admin::media::EDITABLE;
+use hyscribe_admin::media::image_editor::{Note, Panel, image_editor};
 use hyscribe_admin::media::{attachments_query, human_readable_duration, size_format};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_auth::caps::CapabilityData;
+use hyscribe_image::edit::Stopped;
+use hyscribe_image::history::changes;
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
+use hyscribe_phpser::{
+    Key, Maybe, Value, absint, json_decode, json_encode, maybe_unserialize, wp_basename,
+};
 use hyscribe_render::attachment::{
     attachment_link, attachment_url, icon_name, image_constrain_size_for_editor, image_downsize,
     metadata,
@@ -23,7 +29,7 @@ use hyscribe_render::attachment::{
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;
 
-use super::{Admin, JSON, ajax_text, not_ported, object, text};
+use super::{Admin, HTML, JSON, ajax_text, not_ported, object, text};
 
 /// `wp_send_json_error()` without data.
 const ERROR: &[u8] = b"{\"success\":false}";
@@ -35,9 +41,103 @@ pub(super) fn read(admin: &Admin, asked: &Asked) -> Option<Response> {
     let answer = match action.unwrap_or_default() {
         b"query-attachments" => query_attachments(admin, asked),
         b"get-attachment" => get_attachment(admin, asked),
+        b"image-editor" if !edits(asked) => image_editor_panel(admin, asked),
+        b"imgedit-preview" => imgedit_preview(admin, asked),
         _ => return None,
     };
     Some(answer.unwrap_or_else(not_ported))
+}
+
+/// Whether `image-editor` saves, scales or restores: `$_POST['do']`, which
+/// `switch` compares with each case as a string.
+fn edits(asked: &Asked) -> bool {
+    let task = asked.post("do").and_then(Value::as_bytes);
+    matches!(task, Some(b"save" | b"scale" | b"restore"))
+}
+
+/// What `wp_die()` or `die()` says where the editor has no image to open.
+const NO_IMAGE: &str = "Image data does not exist. Please re-upload the image.";
+
+/// `wp_image_editor( $id, $note )` printed: its HTML, or `None` where it
+/// is not ported (the editor's thumbnail settings) and `Some(Err)` where it
+/// `die()`s with its message.
+pub(super) fn printed_editor(
+    admin: &Admin,
+    id: u64,
+    note: Option<Note<'_>>,
+) -> Option<Result<String, &'static str>> {
+    // The thumbnail settings of the editor are not ported.
+    if hyscribe_model::hooks::apply_filters("image_edit_thumbnails_separately", false, &[]) {
+        return None;
+    }
+    let post = admin.full_post(id)?;
+    let meta = metadata(&admin.reads.reads, id).unwrap_or_else(|| Value::Array(Vec::new()));
+    let backup = PostsSite::meta(admin, &post, "_wp_attachment_backup_sizes").unwrap_or_default();
+    let backup = match maybe_unserialize(&backup) {
+        Maybe::Value(backup) => backup,
+        _ => Value::String(backup),
+    };
+    let ajax = cookie_path(&Urls::admin_url(admin, "admin-ajax.php"));
+    let ajax = String::from_utf8_lossy(&hyscribe_kses::esc_url(ajax.as_bytes())).into_owned();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let nonce = PageSite::nonce(admin, &format!("image_editor-{id}"));
+    let panel = Panel {
+        id,
+        nonce: &nonce,
+        ajax: &ajax,
+        meta: &meta,
+        backup_sizes: &backup,
+        rotate: EDITABLE.contains(&post.mime_type.as_str()),
+        note,
+        rand: nanos % 99_999 + 1,
+    };
+    Some(image_editor(&panel).ok_or(NO_IMAGE))
+}
+
+/// `wp_ajax_image_editor()` with no change to make: the panel.
+fn image_editor_panel(admin: &Admin, asked: &Asked) -> Option<Response> {
+    let id = asked.post("postid").map_or(0, Value::to_int).unsigned_abs();
+    Some(match printed_editor(admin, id, None)? {
+        Ok(html) => {
+            let data = object(vec![("message", Value::Bool(false)), ("html", text(html))]);
+            json(success(data)?)
+        }
+        Err(message) => ajax_text(StatusCode::OK, HTML, message.into()),
+    })
+}
+
+/// `wp_ajax_imgedit_preview()`, past its checks: the image with the
+/// editor's history made, at most 600 pixels wide or high. An image PHP
+/// would load from its URL, a history it would make in a way not ported,
+/// and a type the file does not have are not ported; `wp_die( -1 )` where
+/// there is no image to make.
+fn imgedit_preview(admin: &Admin, asked: &Asked) -> Option<Response> {
+    let id = asked.get("postid").map_or(0, Value::to_int).unsigned_abs();
+    let post = admin.full_post(id)?;
+    let file = PostsSite::meta(admin, &post, "_wp_attached_file")?;
+    let file = String::from_utf8(file).ok()?;
+    let uploads = admin.site.uploads.as_ref()?;
+    let changes = match asked
+        .request("history")
+        .filter(|history| !history.is_empty())
+    {
+        None => Vec::new(),
+        Some(Value::String(history)) => match json_decode(history) {
+            Some(history) => changes(&history).ok()?,
+            None => Vec::new(),
+        },
+        // `json_decode()` of a list is a fatal error.
+        Some(_) => return None,
+    };
+    match uploads.previewed(&file, changes) {
+        Ok(edited) if edited.mime == post.mime_type => {
+            Some(ajax_text(StatusCode::OK, edited.mime, edited.bytes))
+        }
+        Ok(_) | Err(Stopped::Unported) => None,
+        Err(_) => Some(ajax_text(StatusCode::OK, HTML, b"-1".to_vec())),
+    }
 }
 
 /// `wp_send_json_success( $data )`.

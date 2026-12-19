@@ -138,6 +138,48 @@ fn edited_meta(meta: &Value, edit: &Edit) -> Value {
 }
 
 impl Uploads {
+    /// The bytes of the original `file`, `_load_image_to_edit_path()`'s.
+    fn original(&self, file: &str) -> Result<Vec<u8>, Stopped> {
+        // A file the uploads do not hold PHP reads by its URL, which is not ported.
+        let read = self.store.read(file, self.limits.bytes.saturating_add(1));
+        let original = read.ok_or(Stopped::Unported)?;
+        // One byte past the limit is read to tell: that image is not loaded, as
+        // an image over a limit is not, whatever its truncated header says.
+        match original.len() as u64 > self.limits.bytes {
+            true => Err(Stopped::Load),
+            false => Ok(original),
+        }
+    }
+
+    /// `job` run on the image pool with the limits and hooks of the
+    /// uploads; a job the pool drops is an editor that cannot load the image.
+    fn worked<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&hyscribe_image::codec::Limits, &dyn Hooks) -> Result<T, Stopped>
+        + Send
+        + 'static,
+    ) -> Result<T, Stopped> {
+        let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
+        let ran = self.pool.run(move || {
+            let hooks: &dyn Hooks = &*hooks;
+            job(&limits, hooks)
+        });
+        ran.unwrap_or(Err(Stopped::Load))
+    }
+
+    /// `stream_preview_image()`: the image `file` with the `changes` of the
+    /// editor's history made, as the preview the editor shows.
+    pub(crate) fn previewed(
+        &self,
+        file: &str,
+        changes: Vec<hyscribe_image::history::Change>,
+    ) -> Result<hyscribe_image::edit::Edited, Stopped> {
+        let original = self.original(file)?;
+        self.worked(move |limits, hooks| {
+            hyscribe_image::history::preview(&original, &changes, limits, hooks)
+        })
+    }
+
     /// `edit_media_item()` up to the insert: the original read, edited and
     /// written as the new file, and the attachment's fields, the original's
     /// where the request gives none.
@@ -147,24 +189,13 @@ impl Uploads {
         edit: &Edit,
         (time, who): (&str, Who),
     ) -> Result<Prepared, Refused> {
-        // A file the uploads do not hold PHP reads by its URL, which is not ported.
-        let read = self
-            .store
-            .read(&edit.file, self.limits.bytes.saturating_add(1));
-        let original = read.ok_or(Refused::Unported)?;
-        // One byte past the limit is read to tell: that image is not loaded, as
-        // an image over a limit is not, whatever its truncated header says.
-        if original.len() as u64 > self.limits.bytes {
-            return Err(refused_by(Stopped::Load));
-        }
-        let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
+        let original = self.original(&edit.file).map_err(refused_by)?;
         let modifiers = modifiers(edit);
-        let ran = self.pool.run(move || {
-            let hooks: &dyn Hooks = &*hooks;
-            hyscribe_image::edit::edit(&original, &modifiers, &limits, hooks)
-        });
-        // A job the pool drops is an editor that cannot load the image.
-        let edited = ran.unwrap_or(Err(Stopped::Load)).map_err(refused_by)?;
+        let edited = self
+            .worked(move |limits, hooks| {
+                hyscribe_image::edit::edit(&original, &modifiers, limits, hooks)
+            })
+            .map_err(refused_by)?;
         let name = edited_name(&edit.file);
         let written = self.write_file(site, time, name.as_bytes(), &edited.bytes, who);
         let (file, url) = written.map_err(|_| refused_by(Stopped::Save))?;

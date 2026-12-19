@@ -26,6 +26,7 @@ use crate::Site;
 
 pub(crate) mod attach;
 mod edit;
+mod prefilter;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;
@@ -54,19 +55,19 @@ const EMPTY: &str = "File is empty. Please upload something more substantial. Th
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
 
 /// WordPress's upload hook points under their names (docs/EXTENSIONS.md);
-/// each default changes nothing, and `add_attachment` reaches the
-/// extensions (`hyscribe_model::hooks`).
+/// each default changes nothing without an extension, and the prefilters and
+/// `add_attachment` reach the extensions (`hyscribe_model::hooks`).
 /// The image hooks are `hyscribe-image`'s.
 pub trait UploadHooks: Hooks + Send + Sync {
     /// `wp_handle_upload_prefilter`: the file as `$_FILES` gives it; an
     /// `error` refuses it.
     fn wp_handle_upload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_upload_prefilter", file)
     }
 
     /// `wp_handle_sideload_prefilter`, for a file sent as the body.
     fn wp_handle_sideload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_sideload_prefilter", file)
     }
 
     /// `wp_handle_upload`: the file written, its URL and type, and the
@@ -231,9 +232,10 @@ impl Uploads {
         self.store.basedir()
     }
 
-    /// `UPLOAD_MAX_SIZE`.
+    /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, lowered by what
+    /// `upload_size_limit` answers and never raised past it.
     pub(crate) fn max_size(&self) -> u64 {
-        self.max_size
+        prefilter::size_limit(self.max_size)
     }
 
     /// `wp_filesize()` of `file` when `is_readable()`, else none; `None`

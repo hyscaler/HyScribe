@@ -100,9 +100,10 @@ impl Mask {
         walk_dirs: false,
         ..Mask::NONE
     };
+    /// `%pagename%` is one folder, so PHP's `walk_dirs` of false and this
+    /// mask's true make the same rules.
     const PAGES: Mask = Mask {
         ep: EP_PAGES,
-        walk_dirs: false,
         ..Mask::NONE
     };
 

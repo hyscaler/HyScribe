@@ -406,7 +406,7 @@ async fn a_profile_save_shows_to_the_next_read() {
 /// `personal_options_update` fires before a save of one's own profile, from
 /// either screen, and `edit_user_profile_update` before another user's, each
 /// with the user's ID, as `user-edit.php` fires them.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_profile_save_hooks_fire_with_the_user() {
     let _turn = turn().await;
     let writer = writer().await;

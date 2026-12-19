@@ -2002,7 +2002,8 @@ fn term_arguments_are_read_as_given() {
     assert_eq!(args.description, Some(&b"Tops"[..]));
     assert_eq!(args.parent, Some(3));
     assert_eq!(args.alias_of, None);
-    let none = term_args(&Value::Array(Vec::new()));
+    let empty = Value::Array(Vec::new());
+    let none = term_args(&empty);
     assert_eq!(
         (none.name, none.slug, none.description, none.parent),
         (None, None, None, None)

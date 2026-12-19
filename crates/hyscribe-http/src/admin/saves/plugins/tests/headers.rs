@@ -370,6 +370,38 @@ async fn each_header_goes_under_its_own_extension_s_grant() {
     }
 }
 
+/// The allowed CORS request headers take the names an extension may read,
+/// the exposed response headers those it may send: a name granted to be
+/// sent only is exposed and not allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn allowed_cors_names_follow_the_read_grant() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, plugins, config) = active(dir.path(), false).await;
+    let manifest = MANIFEST.replace("read = [\"Nonce\", \"Cart-Token\"]", "read = [\"Nonce\"]");
+    assert_ne!(manifest, MANIFEST);
+    let folder = plugins.path().join("hyscribe-test");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    hooks(&config, "headers").await;
+    let (_, headers, _) = asked_with(&site, "GET", "/?rest_route=/", &[]).await;
+    let names = |kind: &str| {
+        let listed = headers.get(format!("access-control-{kind}-headers"));
+        listed
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(", ")
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (allowed, exposed) = (names("allow"), names("expose"));
+    assert!(allowed.contains(&"Nonce".to_owned()), "{allowed:?}");
+    assert!(!allowed.contains(&"Cart-Token".to_owned()), "{allowed:?}");
+    assert!(exposed.contains(&"Cart-Token".to_owned()), "{exposed:?}");
+}
+
 /// An activation and a cron event send no answer of their extension's:
 /// its cookies, headers and `nocache_headers()` are denied there.
 #[tokio::test(flavor = "multi_thread")]

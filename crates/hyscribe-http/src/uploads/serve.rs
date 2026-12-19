@@ -265,8 +265,9 @@ impl Source {
 fn read_file(mut file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut bytes = vec![0; usize::try_from(last - first + 1).unwrap_or_default()];
-    file.seek(SeekFrom::Start(first)).ok()?;
-    file.read_exact(&mut bytes).ok()?;
+    file.seek(SeekFrom::Start(first))
+        .and_then(|_| file.read_exact(&mut bytes))
+        .ok()?;
     Some(bytes)
 }
 

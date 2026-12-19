@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Extension context reads are denied unless listed
+
+- Security fix: a context read an extension made with a name the host does not list needed no grant, so `get_avatar_url` returned any user's avatar URL, which carries the hash of their email address, with an empty `[capabilities]` table. Context reads are now denied by default: an explicit list of the reads that need no grant is allowed, and `get_avatar_url` needs `[users] profiles`
+- Tests: an unlisted read is refused before the site is reached, `get_avatar_url` without the users grant is refused, and with it still answers
+
 ## 2026-12-18: Browser plugin installs never replace a plugin another install just made
 
 - A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched

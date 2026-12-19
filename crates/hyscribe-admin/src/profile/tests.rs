@@ -354,17 +354,11 @@ fn the_profile_hooks_print_after_the_application_passwords() {
         let (plain, quiet) = page(path, user, own, &[]);
         let (shown, fired) = page(path, user, own, &[(hook, "<h2>Ext</h2>")]);
         assert_eq!(shown.replacen("<h2>Ext</h2>", "", 1), plain, "{hook}");
-        let at = shown.find("<h2>Ext</h2>").unwrap();
-        assert!(shown[..at].contains("</table>"), "{hook}");
-        assert!(
-            shown[at..].contains("name=\"action\" value=\"update\""),
-            "{hook}"
-        );
-        assert!(shown[..at].ends_with("\n\t\t\t\t\t"), "{hook}");
-        assert!(
-            shown[at..].starts_with("<h2>Ext</h2>\n\t\t\t\t\t\n\t\t\t\t"),
-            "{hook}"
-        );
+        let (before, after) = shown.split_once("<h2>Ext</h2>").unwrap();
+        assert!(before.contains("</table>"), "{hook}");
+        assert!(after.contains("name=\"action\" value=\"update\""), "{hook}");
+        assert!(before.ends_with("\n\t\t\t\t\t"), "{hook}");
+        assert!(after.starts_with("\n\t\t\t\t\t\n\t\t\t\t"), "{hook}");
         let args = |fired: &[hyscribe_testkit::hooks::Fired]| {
             fired
                 .iter()

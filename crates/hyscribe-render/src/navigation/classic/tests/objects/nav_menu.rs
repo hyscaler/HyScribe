@@ -456,3 +456,37 @@ fn items_are_handed_over_as_their_kind_sets_them_up() {
     assert_eq!(field(handed, "menu"), Value::String(b"Main".to_vec()));
     assert_eq!(field(handed, "container_class"), Value::String(Vec::new()));
 }
+
+/// A chain of menu items deeper than the walker's cut prints nested to the
+/// cut and flat below it, without a stack overflow on a small stack.
+#[test]
+fn menu_chain_deeper_than_the_cut() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let mut site = Menus::default();
+            site.menu(2, "Chain", "chain");
+            for id in 1..=300 {
+                site.link(2, id, id - 1, ("Item", "https://example.test/"));
+            }
+            let args = NavMenuArgs {
+                menu: Value::String(b"Chain".to_vec()),
+                ..NavMenuArgs::default()
+            };
+            let menu = wp_nav_menu(&site, &home(), &args, &mut Printed::default());
+            let NavMenu::Printed(html) = menu else {
+                panic!("{menu:?}")
+            };
+            let _ = sender.send(String::from_utf8(html).unwrap());
+        })
+        .unwrap();
+    let html = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the render did not finish");
+    assert_eq!(
+        html.matches("<ul class=\"sub-menu\">").count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
+    assert_eq!(html.matches("<li id=").count(), 300);
+}

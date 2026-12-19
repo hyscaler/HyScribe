@@ -417,26 +417,30 @@ fn prepared(
         rendering.ask(Passwords::Asked);
     }
     let hooked = edit && has("content.raw") && !text(post.content.clone()).is_empty();
-    // Its block hooks serialize the raw content's blocks again, each
-    // template part named after the theme, as the content renders them.
     let blocks = post.content.windows(8).any(|w| w == b"<!-- wp:");
-    // Content without `<!-- wp:` goes in a freeform block, then out again
-    // where it serializes as it was.
     let theme = context.site.theme().slug().as_bytes();
-    let hooks =
-        |content: &[u8]| crate::templates::content::in_parent(content, b"post-content", theme);
-    let raw = match (hooked, blocks) {
-        (false, _) => post.content.clone(),
-        (true, true) => hooks(&post.content),
-        (true, false) => {
-            let freeform = [
-                &b"<!-- wp:freeform -->"[..],
-                &post.content,
-                b"<!-- /wp:freeform -->",
-            ]
-            .concat();
-            hyscribe_kses::str_replace(&hooks(&freeform), &freeform, &post.content)
-        }
+    // `insert_hooked_blocks_into_rest_response()`: the raw content goes
+    // through the block hooks algorithm, which serializes its blocks again
+    // (each template part named after the theme) whether a block is hooked
+    // or not, and the wrapper's `ignoredHookedBlocks` go in the response's
+    // meta, as JSON.
+    let mut root_ignored: Option<Vec<u8>> = None;
+    let raw = if hooked {
+        let kept = context.site.post_meta(post.id, "_wp_ignored_hooked_blocks");
+        let from = hyscribe_render::block_hooks::from_post_object_always(
+            &post.content,
+            (post.post_type.as_str(), kept.as_deref()),
+            &hyscribe_render::post::wp_post(post),
+            hyscribe_render::block_hooks::Callback::InsertAndSet,
+            theme,
+        );
+        root_ignored = from
+            .root_ignored
+            .as_ref()
+            .map(hyscribe_render::block_hooks::encode_ignored);
+        from.content
+    } else {
+        post.content.clone()
     };
     let rendered = match rendered {
         // The hooks' raw content renders as the content it was serialized from.
@@ -527,7 +531,16 @@ fn prepared(
                 .post_meta(post.id, "footnotes")
                 .unwrap_or_default(),
         );
-        put("meta", object([("footnotes", footnotes)]));
+        put(
+            "meta",
+            match root_ignored {
+                Some(ignored) => object([
+                    ("footnotes", footnotes),
+                    ("_wp_ignored_hooked_blocks", text(ignored)),
+                ]),
+                None => object([("footnotes", footnotes)]),
+            },
+        );
     }
     for (taxonomy, base) in kind.taxonomies() {
         if has(base) {

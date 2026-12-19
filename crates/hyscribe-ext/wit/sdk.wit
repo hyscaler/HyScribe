@@ -120,6 +120,9 @@ interface options {
 interface meta {
     use types.{value, object-kind, sdk-error};
 
+    /// Writes of a user's meta need the manifest's `[users] meta`; the
+    /// other kinds need `[meta] keys`.
+
     get: func(kind: object-kind, id: u64, key: string) -> result<list<value>, sdk-error>;
     add: func(kind: object-kind, id: u64, key: string, value: value, unique: bool) -> result<option<u64>, sdk-error>;
     update: func(kind: object-kind, id: u64, key: string, value: value, previous: option<value>) -> result<bool, sdk-error>;
@@ -335,11 +338,13 @@ interface roles {
     remove-cap: func(role: string, capability: string) -> result<bool, sdk-error>;
     /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
     /// (0.8): the capabilities copied as stored; false when the role exists
-    /// or `from` does not.
+    /// or `from` does not. Each capability copied must be in `[roles]
+    /// capabilities`, as for `add`.
     add-from: func(role: string, display-name: string, %from: string) -> result<bool, sdk-error>;
     /// Each capability a role it adds holds that `from` holds too set to
     /// `from`'s value (0.8), as a plugin brings its role in line; false for
-    /// either missing.
+    /// either missing. Each capability whose value changes must be in
+    /// `[roles] capabilities`.
     sync: func(role: string, %from: string) -> result<bool, sdk-error>;
 }
 

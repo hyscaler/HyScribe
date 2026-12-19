@@ -1188,7 +1188,7 @@ async fn current(
             let served = async move {
                 let site = match setup {
                     Some(running) => {
-                        extensions::after_setup_theme();
+                        extensions::after_setup_theme(&running.theme);
                         switched(site, running).await
                     }
                     None => site,

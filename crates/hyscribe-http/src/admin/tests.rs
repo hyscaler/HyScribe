@@ -1340,6 +1340,7 @@ async fn refusals() {
         ("/hs-admin/import", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/export", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/plugins", false, Some(StatusCode::FORBIDDEN)),
+        ("/hs-admin/widgets", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/site-health", false, Some(StatusCode::FORBIDDEN)),
         (
             "/hs-admin/export-personal-data",

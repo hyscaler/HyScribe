@@ -557,13 +557,19 @@ impl Site for TestSite {
                 fails(name)?;
                 Value::Bool(name == "is_home" && !readable("post"))
             }
-            ContextCall::Get(name, _) if name == "bytes" => Value::String(vec![0xff]),
+            ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))
             }
             ContextCall::Get(name, args) => {
                 fails(name)?;
+                if args
+                    .first()
+                    .is_some_and(|arg| arg.to_php_string() == b"fail")
+                {
+                    return Err(FAIL.into());
+                }
                 let args = args
                     .iter()
                     .map(|arg| String::from_utf8_lossy(&arg.to_php_string()).into_owned());
@@ -987,7 +993,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 114);
+    assert_eq!(extension.hooks().len(), 117);
     assert_eq!(
         extension.hooks().get(76),
         Some(&Hook {
@@ -1080,6 +1086,18 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/static".into(),
                 render: None
             },
+            Block {
+                path: "blocks/ctx".into(),
+                render: Some(80)
+            },
+            Block {
+                path: "blocks/hooked".into(),
+                render: Some(80)
+            },
+            Block {
+                path: "blocks/single".into(),
+                render: Some(80)
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
@@ -1153,6 +1171,8 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
+        // A read that is in no list of the host's is refused before the site.
+        r#"Err(SdkError::Denied("get_fail is not a context read an extension may make"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Ok("[ext]a[gallery] ext") Ok("post:true ext_item:true secret:false")"#,
         r#"Ok("wp_hash(d)") Ok("get_avatar_url(1,Array)")"#,
@@ -1236,14 +1256,18 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
         r#"Err(SdkError::Denied("wp_user_level is user meta no extension reads"))"#,
         "Ok([])",
-        r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
+        // A user's meta writes under `[users] meta`: `[meta]` names none of it.
+        r#"Err(SdkError::Denied("user meta _ext_title is not in the manifest's [users] meta"))"#,
+        "Ok([])",
+        r#"Err(SdkError::Denied("user meta _ext_title is not in the manifest's [users] meta"))"#,
+        "Ok([])",
         failed,
         r#"Ok(true) Ok([Text("p")])"#,
-        // A user's meta reads under `[users] meta` and a profile's under
-        // `profiles`; a post's and every write keep to `[meta]`.
+        // A user's meta reads and writes under `[users] meta` and a profile's
+        // reads under `profiles`; a post's keep to `[meta]`.
         "Ok([]) Ok([])",
         r#"Err(SdkError::Denied("meta key ext_title is not in the manifest"))"#,
-        r#"Err(SdkError::Denied("meta key ext_title is not in the manifest"))"#,
+        "Ok(true)",
     ];
     assert_eq!(round(&request, "ext_meta"), expected.join(" "));
     Ok(())
@@ -1525,7 +1549,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 2, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 5, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(
@@ -2351,14 +2375,16 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
         failed.to_string(),
         failed.to_string(),
         failed.to_string(),
-        "Ok(true)".to_string(),
+        // The administrator's `manage_options` is no capability its manifest
+        // may name, so no role is made from it, and the role it would
+        // have synced, given or removed is not there.
+        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
         no_role("ext_other"),
-        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
         not_own("read", "editor"),
-        r#"Ok(true) Ok(Some([("view_site_health_checks", true), ("manage_options", true)]))"#
-            .to_string(),
+        "Ok(false) Ok(None)".to_string(),
         no_role("ext_other"),
-        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
     Ok(())
@@ -2691,6 +2717,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_author_posts_url(1)")"#,
         not_a_count,
         r#"Ok(Text("get_users(Array)"))"#,
+        r#"Ok("get_avatar_url(1,Array)")"#,
     ];
     let beyond = [
         r#"Ok("get_the_author_meta(user_login,1)")"#,
@@ -2773,7 +2800,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 8],
+        vec![no_profiles.clone(); 9],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
@@ -2841,3 +2868,114 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod theme;
+
+/// A block name is a namespace and a name, each of lowercase letters,
+/// digits and dashes.
+#[test]
+fn block_names_are_two_lowercase_words() {
+    use crate::extension::block_name;
+    assert!(block_name("hyscribe-test/card") && block_name("a1/b-2"));
+    for bad in [
+        "hyscribe-test/",
+        "/card",
+        "ok/BAD",
+        "BAD/ok",
+        "nospace",
+        "a/b/c",
+        "",
+    ] {
+        assert!(!block_name(bad), "{bad}");
+    }
+}
+
+/// The block types an extension registers come from the `block.json` in its
+/// folders: a name that is not one, a file that is not JSON and one over
+/// the cap leave the folder as a block with nothing to render, and the
+/// hooks of `blockHooks` are those of `register_block_type_from_metadata()`.
+#[test]
+fn block_types_come_from_block_json() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
+    let card = format!(
+        r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+    );
+    let files = [
+        ("blocks/card", card.as_str()),
+        ("blocks/static", r#"{"name":"BAD name"}"#),
+        ("blocks/ctx", "not json"),
+        ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
+    ];
+    // A second extension holds the same files: its types are the first's.
+    let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    for (path, json) in files {
+        for root in [&folder, &second] {
+            let at = root.path().join(path);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("block.json"), json).unwrap();
+        }
+    }
+    // A file one byte over the cap is not read as a block type.
+    let padding = " ".repeat(crate::extension::MAX_BLOCK_JSON as usize);
+    std::fs::write(
+        second.path().join("blocks/ctx/block.json"),
+        format!(r#"{{"name":"hyscribe-test/ctx"{padding}}}"#),
+    )
+    .unwrap();
+    let host = Host::new()?;
+    let load = |slug, root: &tempfile::TempDir| {
+        host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.9",
+            slug,
+            wasm: guest::component(),
+            grants: grants(),
+            limits: Limits::default(),
+            folder: root.path(),
+        })
+    };
+    let extension = Arc::new(load("ext", &folder)?);
+    let other = Arc::new(load("other", &second)?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone(), other.clone()]));
+    let site: Arc<dyn Site> = TestSite::new();
+    let request = Request::new(&host, &extensions, site);
+    // A name another folder took, and one that is not a name, are no type.
+    assert_eq!(extension.block_types.len(), 1);
+    assert_eq!(other.block_types.len(), 1);
+    let found = request.block_type("hyscribe-test/card").unwrap();
+    assert!(found.dynamic);
+    assert_eq!(found.name, "hyscribe-test/card");
+    assert!(found.metadata.get_str("usesContext").is_some());
+    for name in ["BAD name", "core/paragraph", ""] {
+        assert!(request.block_type(name).is_none(), "{name}");
+    }
+    // The type of the first folder that names it wins; a self hook, a
+    // position that does not exist and a hook onto a hidden type are left out.
+    let card = "hyscribe-test/card".to_string();
+    assert_eq!(
+        request.block_hooks(),
+        [
+            ("core/post-title".into(), "after".into(), card.clone()),
+            (
+                "core/post-content".into(),
+                "last_child".into(),
+                card.clone()
+            ),
+            ("core/y".into(), "first_child".into(), card.clone()),
+            ("core/z".into(), "before".into(), card),
+        ]
+    );
+    let args = || [Value::Null, text("inner"), Value::Null];
+    let rendered = request.render_block("hyscribe-test/card", args());
+    assert!(rendered.is_some_and(|html| {
+        let html = String::from_utf8_lossy(html.as_bytes().unwrap_or_default()).into_owned();
+        html.starts_with("<div>") && html.contains("inner")
+    }));
+    assert!(request.render_block("core/paragraph", args()).is_none());
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(request.block_type("hyscribe-test/card").is_none());
+    assert!(request.block_hooks().is_empty());
+    Ok(())
+}

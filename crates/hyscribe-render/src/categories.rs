@@ -248,8 +248,9 @@ impl Renderer<'_> {
                         } else if parents.get(&current) == Some(&term.id) {
                             classes.push_str(" current-cat-parent");
                         }
+                        let mut seen = HashSet::new();
                         let mut ancestor = parents.get(&current).copied().unwrap_or_default();
-                        while ancestor != 0 {
+                        while ancestor != 0 && seen.insert(ancestor) {
                             if ancestor == term.id {
                                 classes.push_str(" current-cat-ancestor");
                                 break;
@@ -337,8 +338,12 @@ pub(crate) fn terms(
 /// with a used term of `all` below them.
 pub(crate) fn keep_used(all: &[Term], terms: &mut Vec<Term>) {
     let counts: HashMap<u64, u64> = all.iter().map(|t| (t.id, t.count)).collect();
+    let mut kids: HashMap<u64, Vec<u64>> = HashMap::new();
+    for term in all {
+        kids.entry(term.parent).or_default().push(term.id);
+    }
     let used_below = |id: u64| {
-        descendants(all, id)
+        descendants(&kids, id)
             .iter()
             .any(|d| counts.get(d).is_some_and(|c| *c > 0))
     };
@@ -347,14 +352,15 @@ pub(crate) fn keep_used(all: &[Term], terms: &mut Vec<Term>) {
 
 /// The IDs of every term below `id`, as `get_term_children()` gives them;
 /// in a loop of parents, `id` itself too, which its caller has checked.
-fn descendants(all: &[Term], id: u64) -> Vec<u64> {
+fn descendants(kids: &HashMap<u64, Vec<u64>>, id: u64) -> Vec<u64> {
     let mut found = Vec::new();
+    let mut seen = HashSet::new();
     let mut queue = vec![id];
     while let Some(parent) = queue.pop() {
-        for term in all.iter().filter(|term| term.parent == parent) {
-            if !found.contains(&term.id) {
-                found.push(term.id);
-                queue.push(term.id);
+        for &kid in kids.get(&parent).into_iter().flatten() {
+            if seen.insert(kid) {
+                found.push(kid);
+                queue.push(kid);
             }
         }
     }
@@ -441,7 +447,11 @@ fn display<'a>(
     visit: &mut dyn FnMut(Walk<'a>),
 ) {
     visit(Walk::Start(term));
-    if let Some(at) = children.iter().position(|(parent, _)| *parent == term.id) {
+    if let Some(at) = children
+        .iter()
+        .position(|(parent, _)| *parent == term.id)
+        .filter(|_| depth < crate::pages::MAX_TREE_DEPTH)
+    {
         let (_, list) = children.remove(at);
         visit(Walk::Level(depth, true));
         for child in list {

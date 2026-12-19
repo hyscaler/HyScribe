@@ -213,6 +213,11 @@ const DEFAULT_EDITOR: &str = include_str!("default-editor.html");
 /// [`DEFAULT_EDITOR`] with rich editing.
 const RICH_EDITOR: &str = include_str!("rich-editor.html");
 
+/// The default editor's scripts, with TinyMCE when `rich`.
+pub(crate) fn default_editor(rich: bool) -> &'static str {
+    if rich { RICH_EDITOR } else { DEFAULT_EDITOR }
+}
+
 /// The block editor's page of `editing`, with `preloads`, the memo
 /// [`preloaded`] gives; `None` for a user the menu turns away.
 pub fn editor_page(
@@ -288,8 +293,7 @@ pub fn editor_page(
     };
     let modules = ["@wordpress/latex-to-mathml/loader".to_string()];
     let rich = form::rich_editing(site, request.browser);
-    let editor = if rich { RICH_EDITOR } else { DEFAULT_EDITOR };
-    let editor = editor.replace("%site_url%", &site_url);
+    let editor = default_editor(rich).replace("%site_url%", &site_url);
     let footer = format!("{editor}{}", crate::comments::link_dialog(site));
     let scripts = crate::media::with_frame_upload(request.browser, &form::SCRIPTS);
     let extras = Extras {

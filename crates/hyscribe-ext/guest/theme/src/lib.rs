@@ -150,9 +150,10 @@ fn late(_: Vec<Value>) -> Answer {
 }
 
 /// `after_setup_theme`: feed links outside the admin, as a theme's setup
-/// adds its features.
+/// adds its features, and the classic Widgets screen.
 fn setup(_: Vec<Value>) -> Answer {
     let why = |e: SdkError| format!("{e:?}");
+    theme::remove_support("widgets-block-editor");
     if !template::is("is_admin", &[]).map_err(why)? {
         theme::add_support("automatic-feed-links", &[]).map_err(why)?;
     }

@@ -30,6 +30,12 @@ exclude_re = [
     "hyscribe-http/src/uploads/range\\.rs:.*(in fuzz$|replace fuzz )",
     # hyscribe-http Streamed: the idle cut off compares a clock's elapsed time with the limit, which no input makes equal to the nanosecond.
     "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
+    # render rewrite rules: the pages structure `%pagename%` has one folder, so walking its folders or not makes the same rules.
+    "hyscribe-render/src/rewrite_rules\\.rs:105:9: delete field walk_dirs from struct Mask expression",
+    # render rewrite rules: an extension's post type archive rules are already in the top rules, where the extend of the bottom rules keeps the earlier ones.
+    "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace match guard top with true in rules",
+    # render rewrite rules: the page and permalink endpoint masks name different bits, so `|` and `^` join them alike.
+    "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
 ]

@@ -873,11 +873,34 @@ mod tests {
                 &items,
                 &json(r#"{"rewrite":false}"#),
             )),
+            // A taxonomy a visitor may not query is left out of the random rules.
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_closed",
+                &items,
+                &json(r#"{"publicly_queryable":false}"#),
+            )),
+            // A taxonomy of a type that is not randomable is left out of the random rules.
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_plain",
+                &["ext_hidden".to_string()],
+                &json(r#"{"query_var":false}"#),
+            )),
         ];
         let made = rules(&Settings {
             registered: &registered,
             ..settings(Some("random"))
         });
+        assert!(
+            made.iter()
+                .any(|(r, q)| !r.starts_with("random/") && q.contains("taxonomy=ext_plain"))
+        );
+        for name in ["ext_plain", "ext_closed"] {
+            let var = format!("taxonomy={name}");
+            assert!(
+                made.iter()
+                    .all(|(r, q)| !(r.starts_with("random/") && q.contains(&var)))
+            );
+        }
         assert!(
             made.iter()
                 .any(|(_, q)| q.starts_with("index.php?post_type=ext_item&name="))
@@ -941,6 +964,28 @@ mod tests {
             archive_rules(&fronted, "/blog/", "r/")[0].0,
             "blog/ext_item/?$"
         );
+    }
+
+    /// `exclude_from_search`, `publicly_queryable` and `randomable` follow
+    /// `public` and `has_archive` unless given.
+    #[test]
+    fn a_type_s_visibility_defaults_follow_public_and_its_archive() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let kind = |args: &str| PostType::registered("ext_doc", &json(args));
+        let private = kind(r#"{"public":false}"#);
+        assert!(private.exclude_from_search);
+        assert!(!private.viewable());
+        let public = kind(r#"{"public":true}"#);
+        assert!(!public.exclude_from_search);
+        assert!(public.viewable());
+        let opened = kind(r#"{"public":false,"publicly_queryable":true,"has_archive":true}"#);
+        assert!(opened.viewable());
+        assert!(opened.randomable);
+        // Randomable needs both a queryable type and an archive.
+        assert!(!kind(r#"{"public":true}"#).randomable);
+        assert!(!kind(r#"{"public":false,"has_archive":true}"#).randomable);
+        assert!(!kind(r#"{"publicly_queryable":true}"#).randomable);
+        assert!(kind(r#"{"public":true,"has_archive":true}"#).randomable);
     }
 
     /// A hierarchical type with no labels is named as pages are.

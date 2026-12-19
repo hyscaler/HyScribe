@@ -402,3 +402,65 @@ async fn a_profile_save_shows_to_the_next_read() {
         (&b"admin"[..], &b"Renamed"[..])
     );
 }
+
+/// `personal_options_update` fires before a save of one's own profile, from
+/// either screen, and `edit_user_profile_update` before another user's, each
+/// with the user's ID, as `user-edit.php` fires them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_profile_save_hooks_fire_with_the_user() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    use sqlx::Connection as _;
+    let db = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = Connection::connect_with(&options).await.unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    {
+        let conn = &mut tx;
+        let id = new_user(&writer, conn, "oracle-hooked", "author").await;
+        let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+        let own = "user_id=1&email=not-an-email&nickname=admin&display_name=admin&pass1=&pass2=";
+        let other = format!(
+            "user_id={id}&email=hooked%40example.test&nickname=Nick&display_name=Nick&role=editor&pass1=&pass2="
+        );
+        for (screen, post, hook, user) in [
+            ("profile", own.to_string(), "personal_options_update", 1),
+            ("user-edit", own.to_string(), "personal_options_update", 1),
+            ("user-edit", other, "edit_user_profile_update", id),
+        ] {
+            let before = recorder.fired().len();
+            let request = request(screen, b"update", &post);
+            hyscribe_model::hooks::within(
+                Some(dispatch.clone()),
+                redirected(&writer, conn, &request),
+            )
+            .await;
+            let fired = recorder.fired();
+            // The save may run again with each budget, firing it each time.
+            let ours: Vec<_> = fired[before..]
+                .iter()
+                .filter(|(name, ..)| name == hook)
+                .collect();
+            assert!(!ours.is_empty(), "{screen} {hook}");
+            for (_, _, args) in &ours {
+                assert_eq!(
+                    args,
+                    &[hyscribe_phpser::Value::Int(i64::try_from(user).unwrap())],
+                    "{hook}"
+                );
+            }
+            let other = ["personal_options_update", "edit_user_profile_update"];
+            let others = fired[before..]
+                .iter()
+                .filter(|(name, ..)| other.contains(&name.as_str()) && name != hook);
+            assert_eq!(others.count(), 0, "{screen} {hook}");
+        }
+    }
+    tx.rollback().await.unwrap();
+}

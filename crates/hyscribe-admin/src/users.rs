@@ -5,6 +5,7 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::USER_ORDERBY;
 use hyscribe_model::User;
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, addslashes, is_empty_string, maybe_unserialize, php_trim,
     remove_query_arg, stripslashes, urlencode,
@@ -355,10 +356,65 @@ fn role_list(capabilities: &[u8], roles: &[(String, String)]) -> Vec<(String, St
     list
 }
 
-/// The list's columns.
+/// `get_column_headers()` of the users screen: core's columns as
+/// `manage_users_columns` leaves them, the extensions' callbacks after
+/// core's own. A column an extension adds has no sort, and where the
+/// primary column is gone the first one after the checkbox takes its place.
 fn columns() -> Vec<Column> {
-    let column = |key, label: &str, sort| Column {
-        key,
+    let core = core_columns();
+    let listed = Value::Array(
+        core.iter()
+            .map(|column| {
+                (
+                    Key::String(column.key.clone().into_bytes()),
+                    Value::String(column.label.clone().into_bytes()),
+                )
+            })
+            .collect(),
+    );
+    let Value::Array(answered) =
+        hyscribe_model::hooks::apply_filters_taking_any("manage_users_columns", listed, Vec::new)
+    else {
+        return core;
+    };
+    let mut core: Vec<Option<Column>> = core.into_iter().map(Some).collect();
+    let mut columns: Vec<Column> = answered
+        .into_iter()
+        .filter_map(|(key, label)| {
+            let key = match key {
+                Key::String(key) => String::from_utf8_lossy(&key).into_owned(),
+                Key::Int(key) => key.to_string(),
+            };
+            let Value::String(label) = label else {
+                return None;
+            };
+            let label = String::from_utf8_lossy(&label).into_owned();
+            let known = core
+                .iter_mut()
+                .find_map(|column| column.take_if(|c| c.key == key));
+            Some(match known {
+                Some(column) => Column { label, ..column },
+                None => Column {
+                    key,
+                    label,
+                    sort: None,
+                    primary: false,
+                },
+            })
+        })
+        .collect();
+    if !columns.iter().any(|column| column.primary)
+        && let Some(first) = columns.iter_mut().find(|column| column.key != "cb")
+    {
+        first.primary = true;
+    }
+    columns
+}
+
+/// The columns core lists.
+fn core_columns() -> Vec<Column> {
+    let column = |key: &'static str, label: &str, sort| Column {
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "username",
@@ -468,7 +524,7 @@ impl Listing<'_> {
         let avatar = text(&user_avatar(&|name| site.option(name), user, 32));
         let mut row = format!("<tr id='user-{id}'>");
         for column in self.columns {
-            let key = column.key;
+            let key = column.key.as_str();
             if key == "cb" {
                 row.push_str(&format!(
                     "<td class='check-column'><input type=\"checkbox\" name=\"users[]\" id=\"user_{id}\" class=\"{}\" value=\"{id}\" /><label for=\"user_{id}\"><span class=\"screen-reader-text\">Select {login}</span></label></td>",
@@ -511,7 +567,12 @@ impl Listing<'_> {
                     )
                 }
                 "role" => esc_html(names.join(", ").as_bytes()),
-                _ => posts_cell(id, listed.posts),
+                "posts" => posts_cell(id, listed.posts),
+                _ => apply_filters(
+                    "manage_users_custom_column",
+                    String::new(),
+                    &[&key.to_string(), &id],
+                ),
             });
             row.push_str(&format!("</{tag}>"));
         }
@@ -707,7 +768,7 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
             "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{}\">No users found.</td></tr>",
             columns
                 .iter()
-                .filter(|column| !hidden_keys.contains(&column.key))
+                .filter(|column| !hidden_keys.contains(&column.key.as_str()))
                 .count()
         )
     } else {
@@ -798,14 +859,19 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
             ),
         ],
     );
-    users_page(site, &content, request)
+    users_page(site, &columns, &content, request)
 }
 
 /// The users screen around `content`: its help and screen options, which
 /// the deletion's confirmation page shares.
-fn users_page(site: &dyn UsersSite, content: &str, request: &Request) -> Answer {
+fn users_page(
+    site: &dyn UsersSite,
+    columns: &[Column],
+    content: &str,
+    request: &Request,
+) -> Answer {
     let screen_options = screen_options(
-        &columns(),
+        columns,
         &hidden_columns(site, "users"),
         "users_per_page",
         per_page(site, "users_per_page", 20),
@@ -970,7 +1036,7 @@ pub fn delete_users(site: &dyn UsersSite, args: &DeleteArgs, request: &Request) 
             ("confirm", confirm.into()),
         ],
     );
-    Some(users_page(site, &content, request))
+    Some(users_page(site, &columns(), &content, request))
 }
 
 /// `wp_dropdown_users()` of the users content of user `id` may pass to:

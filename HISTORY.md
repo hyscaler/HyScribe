@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Tools, Export no longer answers 501 for its download
+
+- The Export screen's download, which answered 501, is built from the database as `export_wp()` writes it, for all content, posts, pages, media or one post type, with the author, category, date and status filters; a user without `export` is refused as `wp-admin/export.php` refuses
+- The files and the post IDs of each filtered download are checked against recorded `export_wp()` goldens, the file is streamed a batch at a time and not held whole, and the operators' list of what is not supported no longer names the export (only the hooks plugins attach to `export_wp()` are left out)
+- Checked on a merge of the current development branch: coverage at 100 percent, the workspace tests over MariaDB and MySQL, lints, formatting, the fuzz crates and the mutants of the changed code
+
 ## 2026-12-18: Unused code pruned
 
 - Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests

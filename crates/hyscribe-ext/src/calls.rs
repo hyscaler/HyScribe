@@ -2361,8 +2361,9 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
 /// The context reads that need no grant of their own: the site's addresses,
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
-const UNGRANTED: [&str; 40] = [
+const UNGRANTED: [&str; 41] = [
     "get_permalink",
+    "get_post_type_archive_link",
     "the_title_attribute",
     "force_balance_tags",
     "get_post_field",

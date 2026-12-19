@@ -147,7 +147,7 @@ async fn reading_type(post_type: &str) -> (Theme, Arc<Site>) {
 
 /// [`reading_type`] over a site with the extension's type `ext_item`
 /// registered.
-async fn reading_registered(post_type: &str) -> Theme {
+async fn reading_registered(post_type: &str) -> (Theme, Arc<Site>) {
     let db = crate::extensions::tests::reads_content().await;
     let mut site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
     let json = json_decode(br#"{"public":true}"#).unwrap();
@@ -165,7 +165,7 @@ async fn reading_registered(post_type: &str) -> Theme {
     post.post_type = post_type.into();
     write.update_post(831, &post).await.unwrap();
     write.commit().await.unwrap();
-    theme
+    (theme, site)
 }
 
 /// A post of a type the extension registered is linked, one of another
@@ -173,10 +173,10 @@ async fn reading_registered(post_type: &str) -> Theme {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_extension_s_own_types_are_linked() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let ours = reading_registered("ext_item").await;
+    let (ours, _site) = reading_registered("ext_item").await;
     let link = told(&ours, "get_permalink", "[831]").unwrap();
     assert!(link.contains("ext_item="), "{link}");
-    let other = reading_registered("wp_block").await;
+    let (other, _site) = reading_registered("wp_block").await;
     assert_eq!(told(&other, "get_permalink", "[831]"), unserved());
 }
 

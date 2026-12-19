@@ -168,7 +168,11 @@ pub(crate) fn mime_types(params: &Params, kind: Kind) -> Vec<String> {
 /// `upload_files` is the type's `create_posts` checked already.
 pub(crate) fn create_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let post = params.get("post").filter(|post| !post.is_empty());
-    if post.is_some_and(|post| !context.can_for("edit_post", post.to_int().unsigned_abs())) {
+    // A negative ID is no post: `edit_post` is refused for it, as for any missing one.
+    let can = |post: &Value| {
+        u64::try_from(post.to_int()).is_ok_and(|post| context.can_for("edit_post", post))
+    };
+    if post.is_some_and(|post| !can(post)) {
         let message = "Sorry, you are not allowed to upload media to this post.";
         return Err(context.forbidden("rest_cannot_edit", message));
     }

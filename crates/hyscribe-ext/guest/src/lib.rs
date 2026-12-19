@@ -1744,11 +1744,12 @@ fn context_round(_: Vec<Value>) -> Answer {
         &format::strip_shortcodes("fail"),
         &context::is("is_fail", &[]),
         &context::get("get_fail", &[]),
+        &context::get("is_plugin_active", &[Value::from("fail")]),
         &format::strip_shortcodes("[ext]a[gallery]"),
         &format::get_the_excerpt(1),
         &format::wp_hash("d"),
         &format::get_avatar_url(&Value::Int(1), Some(96)),
-        &context::get("bytes", &[]),
+        &context::get("is_plugin_inactive", &[]),
         &format::wp_hash_scheme("d", "ext_scheme"),
         &format::wp_hash_scheme("d", "other"),
         &format::wp_hash_scheme("d", "nonce"),
@@ -2582,6 +2583,7 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_author_posts_url(1),
         &reads::count_user_posts(1, &["post"]),
         &reads::get_users("{}"),
+        &format::get_avatar_url(&Value::Int(1), Some(96)),
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
@@ -3069,11 +3071,13 @@ fn slow(_: Vec<Value>) -> Answer {
     Ok(Value::Int(sent.count() as i64))
 }
 
-/// Its role made from the author's, given its own capabilities and those
-/// core lets it, then brought in line with the administrator's (SDK 0.8).
+/// Its role made from a base role of its own, given its own capabilities
+/// and those core lets it, then brought in line with the administrator's
+/// (SDK 0.8). A core role's capabilities are not ones a manifest names.
 fn add_roles() -> Result<(), SdkError> {
-    roles::add_from("ext_manager", "Ext Manager", "author")?;
-    roles::add_from("ext_manager", "Again", "author")?;
+    roles::add("ext_base", "Ext Base", &[("read", true), ("ext_cap", true)])?;
+    roles::add_from("ext_manager", "Ext Manager", "ext_base")?;
+    roles::add_from("ext_manager", "Again", "ext_base")?;
     roles::add_cap("administrator", "ext_cap", true)?;
     roles::add_cap("ext_manager", "ext_cap", false)?;
     roles::add_cap("ext_manager", "view_site_health_checks", true)?;

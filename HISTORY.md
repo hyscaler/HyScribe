@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: The daily trash emptying deletes expired attachments
+
+- With the media trash on, an attachment in the trash for longer than `EMPTY_TRASH_DAYS` made the daily `wp_scheduled_delete` job fail on every run, so the trashed comments after it were never emptied. The job now hands the attachment to the attachment delete, as PHP's `wp_delete_post()` does, and its files are removed from the site's uploads store (the folder or the bucket) once the job's action commits; a job that fails leaves its files in place
+- Cron, in the service and as `hyscribe cron run`, is given the uploads store the site configures
+- Tests: an expired trashed attachment and an expired trashed comment run through the job (row, files and comment gone, the next run clean), the files given to the store only after the commit, and the store's deletes from a folder and a bucket
+
 ## 2026-12-17: Blocks of extensions get their context and are hooked
 
 - Extensions' blocks registered with a `block.json` render through their callback with the block's context and parsed inner blocks, as `WP_Block` hands them, and the `render_block_context` filter runs

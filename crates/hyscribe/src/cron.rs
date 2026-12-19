@@ -37,9 +37,17 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
             cache.display()
         )
     });
+    let uploads = uploads.unwrap_or_else(|| home.join("uploads"));
+    // The files of the attachments the trash's emptying deletes are in the
+    // store the site's uploads are: the folder, or the bucket.
+    let files = match crate::storage::uploads(config, uploads.clone()) {
+        Ok(store) => hyscribe_http::CronFiles::new(Arc::new(store)),
+        Err(err) => return (lines, Err(format!("cron: {err}"))),
+    };
     let settings = Settings {
         constants: config.constants,
-        uploads: uploads.unwrap_or_else(|| home.join("uploads")),
+        uploads,
+        files,
         extensions: Arc::new(hyscribe_ext::Runtime::new(
             &home.join("plugins"),
             &home.join("themes"),
@@ -73,6 +81,8 @@ pub(crate) struct Settings {
     constants: hyscribe_config::Constants,
     /// The uploads folder, which holds the personal data exports.
     uploads: PathBuf,
+    /// The store of the files of the attachments a job deletes.
+    files: hyscribe_http::CronFiles,
     /// The installed extensions, whose hooks' events it runs.
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
@@ -100,12 +110,11 @@ async fn once(writer: &Writer, settings: &Settings, clock: &dyn Fn() -> f64, out
     let extensions = active(writer, settings).await;
     let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
     let health: &dyn hyscribe_write::cron::SiteHealth = &settings.health;
-    let run = (
-        settings.constants,
-        settings.uploads.as_path(),
-        extensions,
-        Some(health),
-    );
+    let uploads = hyscribe_write::cron::Uploads {
+        exports: settings.uploads.as_path(),
+        files: Some(&settings.files),
+    };
+    let run = (settings.constants, uploads, extensions, Some(health));
     let ran = wp_cron(&|| begun(writer.begin()), run, clock, &mut failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),

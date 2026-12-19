@@ -79,7 +79,7 @@ mod uploads;
 mod viewer;
 
 pub use page_cache::PageCache;
-pub use uploads::{Uploads, sync as uploads_sync};
+pub use uploads::{CronFiles, Uploads, sync as uploads_sync};
 
 pub use hyscribe_admin::site_health::Install;
 

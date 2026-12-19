@@ -147,3 +147,20 @@ async fn a_post_of_another_type_is_not_found_under_an_extension_s_type() {
         assert_eq!(page.status, axum::http::StatusCode::NOT_FOUND);
     }
 }
+
+/// The types a term archive lists: core's `post` and `page`, an
+/// extension's that is not excluded from search, and no other.
+#[test]
+fn a_term_archive_lists_the_types_searched() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let types = [
+        PostType::registered("ext_open", &json(r#"{"public":true}"#)),
+        PostType::registered("ext_hidden", &json(r#"{"public":false}"#)),
+    ];
+    assert!(searched(&types, "post"));
+    assert!(searched(&types, "page"));
+    assert!(searched(&types, "ext_open"));
+    assert!(!searched(&types, "ext_hidden"));
+    assert!(!searched(&types, "attachment"));
+    assert!(!searched(&[], "unknown"));
+}

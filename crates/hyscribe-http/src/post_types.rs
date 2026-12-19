@@ -296,6 +296,15 @@ fn term_clauses(var: &[u8], by_var: bool) -> Vec<Vec<Vec<u8>>> {
     }
 }
 
+/// Whether `get_posts()` searches the type `name`: an extension's type
+/// unless it is excluded from search, else only `post` and `page`.
+fn searched(types: &[PostType], name: &str) -> bool {
+    let kind = types.iter().find(|kind| kind.name == name);
+    kind.map_or(name == "post" || name == "page", |kind| {
+        !kind.exclude_from_search
+    })
+}
+
 /// The archive of the terms an extension's taxonomy is asked for, their
 /// descendants' posts too where the taxonomy is hierarchical.
 async fn term_archive(
@@ -356,17 +365,10 @@ async fn term_archive(
         })
         .collect();
     // `get_posts()` lists the types searched that have the taxonomy.
-    let searched = |name: &String| {
-        let kind = site
-            .rewriter
-            .post_types
-            .iter()
-            .find(|kind| kind.name == *name);
-        kind.map_or(name == "post" || name == "page", |kind| {
-            !kind.exclude_from_search
-        })
-    };
-    let types = taxonomy.object_types.iter().filter(|name| searched(name));
+    let types = taxonomy
+        .object_types
+        .iter()
+        .filter(|name| searched(&site.rewriter.post_types, name));
     let archive = Archive::Custom(
         taxonomy.name.clone(),
         taxonomy.singular.clone(),

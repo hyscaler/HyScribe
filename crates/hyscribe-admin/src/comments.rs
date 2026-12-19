@@ -872,7 +872,7 @@ fn column_date(row: &RecentComment, zone: Zone) -> String {
 
 /// The list's columns, the post's only when listing every post's comments.
 fn columns(response: bool) -> Vec<Column> {
-    let column = |key, label: &str, sort| Column {
+    let column = |key: &'static str, label: &str, sort| Column {
         key: key.into(),
         label: label.into(),
         sort,

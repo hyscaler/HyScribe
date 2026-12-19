@@ -470,7 +470,7 @@ fn columns(site: &dyn MediaSite, detached: bool) -> Vec<Column> {
             initial,
         })
     };
-    let column = |key, label: &str, sort| Column {
+    let column = |key: &'static str, label: &str, sort| Column {
         key: key.into(),
         label: label.into(),
         sort,

@@ -411,7 +411,7 @@ fn columns() -> Vec<Column> {
 
 /// The columns core lists.
 fn core_columns() -> Vec<Column> {
-    let column = |key, label: &str, sort| Column {
+    let column = |key: &'static str, label: &str, sort| Column {
         key: key.into(),
         label: label.into(),
         sort,

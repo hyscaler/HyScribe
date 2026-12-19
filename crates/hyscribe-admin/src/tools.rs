@@ -333,7 +333,7 @@ fn request_columns(args: &RequestsArgs) -> [Column; 5] {
             initial: None,
         })
     };
-    let column = |key, label: &str, sort| Column {
+    let column = |key: &'static str, label: &str, sort| Column {
         key: key.into(),
         label: label.into(),
         sort,

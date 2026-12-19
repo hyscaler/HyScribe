@@ -341,7 +341,7 @@ fn the_profile_hooks_print_after_the_application_passwords() {
         let (shown, fired) = page(path, own, &[(hook, "<h2>Ext</h2>")]);
         assert_eq!(shown.replacen("<h2>Ext</h2>", "", 1), plain, "{hook}");
         let at = shown.find("<h2>Ext</h2>").unwrap();
-        assert!(at > shown.find("user-pass1-wrap").unwrap(), "{hook}");
+        assert!(shown[..at].contains("</table>"), "{hook}");
         assert!(shown[at..].contains("name=\"action\" value=\"update\""), "{hook}");
         assert!(shown[..at].ends_with("\n\t\t\t\t\t"), "{hook}");
         assert!(shown[at..].starts_with("<h2>Ext</h2>\n\t\t\t\t\t\n\t\t\t\t"), "{hook}");

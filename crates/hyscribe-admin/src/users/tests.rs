@@ -318,7 +318,9 @@ fn extension_columns_are_listed_and_filled() {
     };
     let (plain, fired) = page(&[]);
     // Core's columns go through the filter once each time the screen needs them.
-    let listed = fired.iter().find(|(hook, ..)| hook == "manage_users_columns");
+    let listed = fired
+        .iter()
+        .find(|(hook, ..)| hook == "manage_users_columns");
     let Some((_, Value::Array(columns), _)) = listed else {
         panic!("not filtered: {fired:?}");
     };
@@ -329,8 +331,22 @@ fn extension_columns_are_listed_and_filled() {
             Key::Int(_) => b"",
         })
         .collect();
-    assert_eq!(keys, [&b"cb"[..], b"username", b"name", b"email", b"role", b"posts"]);
-    assert!(fired.iter().all(|(hook, ..)| hook != "manage_users_custom_column"));
+    assert_eq!(
+        keys,
+        [
+            &b"cb"[..],
+            b"username",
+            b"name",
+            b"email",
+            b"role",
+            b"posts"
+        ]
+    );
+    assert!(
+        fired
+            .iter()
+            .all(|(hook, ..)| hook != "manage_users_custom_column")
+    );
     // An answer that is not an array leaves the columns as they were.
     let (kept, _) = page(&[("manage_users_columns", Value::Bool(false))]);
     assert_eq!(kept, plain);
@@ -354,7 +370,8 @@ fn extension_columns_are_listed_and_filled() {
     assert!(!listed.contains("column-email") && !listed.contains("column-skipped"));
     assert!(listed.contains("id='7' class='manage-column column-7'  >Seven</th>"));
     // A cell is what the filter answers, for each user, after the column and user.
-    let cell = "<td class='registered column-registered' data-colname=\"Registered\"><b>when</b></td>";
+    let cell =
+        "<td class='registered column-registered' data-colname=\"Registered\"><b>when</b></td>";
     assert!(listed.contains(cell), "{listed}");
     let cells: Vec<_> = fired
         .iter()
@@ -367,7 +384,13 @@ fn extension_columns_are_listed_and_filled() {
     // Core's own cells are not asked of the filter.
     assert!(cells.iter().all(|(_, _, args)| args[0] != string("role")));
     // The primary column falls to the first one after the checkbox.
-    let without = Value::Array(vec![(key("cb"), string("x")), (key("name"), string("Name"))]);
+    let without = Value::Array(vec![
+        (key("cb"), string("x")),
+        (key("name"), string("Name")),
+    ]);
     let (listed, _) = page(&[("manage_users_columns", without)]);
-    assert!(listed.contains("class='manage-column column-name column-primary'"), "{listed}");
+    assert!(
+        listed.contains("class='manage-column column-name column-primary'"),
+        "{listed}"
+    );
 }

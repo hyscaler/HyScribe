@@ -70,7 +70,12 @@ impl Dispatch for Recorder {
         core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
     ) -> Vec<u8> {
         self.action(hook, args);
-        let mut printed = self.prints.get(hook).cloned().unwrap_or_default().into_bytes();
+        let mut printed = self
+            .prints
+            .get(hook)
+            .cloned()
+            .unwrap_or_default()
+            .into_bytes();
         printed.extend(core(None));
         printed
     }
@@ -113,7 +118,10 @@ mod tests {
         });
         assert_eq!(got.0, b"<p>ext</p><p>core</p>");
         assert_eq!(got.1, b"<p>core</p>");
-        assert_eq!(fired[0], ("shown".to_string(), Value::Null, vec![Value::Int(7)]));
+        assert_eq!(
+            fired[0],
+            ("shown".to_string(), Value::Null, vec![Value::Int(7)])
+        );
         assert_eq!(fired.len(), 2);
     }
 

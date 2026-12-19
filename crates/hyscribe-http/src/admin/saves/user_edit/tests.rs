@@ -449,7 +449,11 @@ async fn the_profile_save_hooks_fire_with_the_user() {
                 .collect();
             assert!(!ours.is_empty(), "{screen} {hook}");
             for (_, _, args) in &ours {
-                assert_eq!(args, &[hyscribe_phpser::Value::Int(i64::try_from(user).unwrap())], "{hook}");
+                assert_eq!(
+                    args,
+                    &[hyscribe_phpser::Value::Int(i64::try_from(user).unwrap())],
+                    "{hook}"
+                );
             }
             let other = ["personal_options_update", "edit_user_profile_update"];
             let others = fired[before..]

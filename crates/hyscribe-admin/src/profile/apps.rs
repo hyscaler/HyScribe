@@ -188,7 +188,10 @@ pub(super) fn section(site: &dyn ProfileSite, id: u64, https: bool) -> Option<(S
         })
         .collect();
     let headers = |with_id| column_headers(&columns, &hidden, &Order::default(), "", 0, with_id);
-    let shown = columns.iter().filter(|c| !hidden.contains(&c.key.as_str())).count();
+    let shown = columns
+        .iter()
+        .filter(|c| !hidden.contains(&c.key.as_str()))
+        .count();
     let rows = if items.is_empty() {
         format!(
             "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{shown}\">No items found.</td></tr>"

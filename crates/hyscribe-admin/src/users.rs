@@ -4,8 +4,8 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::USER_ORDERBY;
-use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::User;
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, addslashes, is_empty_string, maybe_unserialize, php_trim,
     remove_query_arg, stripslashes, urlencode,
@@ -389,7 +389,9 @@ fn columns() -> Vec<Column> {
                 return None;
             };
             let label = String::from_utf8_lossy(&label).into_owned();
-            let known = core.iter_mut().find_map(|column| column.take_if(|c| c.key == key));
+            let known = core
+                .iter_mut()
+                .find_map(|column| column.take_if(|c| c.key == key));
             Some(match known {
                 Some(column) => Column { label, ..column },
                 None => Column {

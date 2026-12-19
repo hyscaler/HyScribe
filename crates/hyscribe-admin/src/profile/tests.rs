@@ -336,17 +336,35 @@ fn the_profile_hooks_print_after_the_application_passwords() {
     };
     for (path, user, own, hook, id) in [
         ("/hs-admin/profile", "1", true, "show_user_profile", 1),
-        ("/hs-admin/user-edit?user_id=1", "1", false, "show_user_profile", 1),
-        ("/hs-admin/user-edit?user_id=601", "601", false, "edit_user_profile", 601),
+        (
+            "/hs-admin/user-edit?user_id=1",
+            "1",
+            false,
+            "show_user_profile",
+            1,
+        ),
+        (
+            "/hs-admin/user-edit?user_id=601",
+            "601",
+            false,
+            "edit_user_profile",
+            601,
+        ),
     ] {
         let (plain, quiet) = page(path, user, own, &[]);
         let (shown, fired) = page(path, user, own, &[(hook, "<h2>Ext</h2>")]);
         assert_eq!(shown.replacen("<h2>Ext</h2>", "", 1), plain, "{hook}");
         let at = shown.find("<h2>Ext</h2>").unwrap();
         assert!(shown[..at].contains("</table>"), "{hook}");
-        assert!(shown[at..].contains("name=\"action\" value=\"update\""), "{hook}");
+        assert!(
+            shown[at..].contains("name=\"action\" value=\"update\""),
+            "{hook}"
+        );
         assert!(shown[..at].ends_with("\n\t\t\t\t\t"), "{hook}");
-        assert!(shown[at..].starts_with("<h2>Ext</h2>\n\t\t\t\t\t\n\t\t\t\t"), "{hook}");
+        assert!(
+            shown[at..].starts_with("<h2>Ext</h2>\n\t\t\t\t\t\n\t\t\t\t"),
+            "{hook}"
+        );
         let args = |fired: &[hyscribe_testkit::hooks::Fired]| {
             fired
                 .iter()
@@ -355,7 +373,11 @@ fn the_profile_hooks_print_after_the_application_passwords() {
         };
         assert_eq!(args(&fired), Some(vec![Value::Int(id)]), "{hook}");
         assert_eq!(args(&quiet), Some(vec![Value::Int(id)]), "{hook}");
-        let other = if hook == "show_user_profile" { "edit_user_profile" } else { "show_user_profile" };
+        let other = if hook == "show_user_profile" {
+            "edit_user_profile"
+        } else {
+            "show_user_profile"
+        };
         assert!(fired.iter().all(|(name, ..)| name != other), "{other}");
     }
 }

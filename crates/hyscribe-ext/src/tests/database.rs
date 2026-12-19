@@ -562,7 +562,10 @@ fn activation_opens_a_shop() -> Result<(), Fault> {
     );
     let logged = site.logged();
     let page = r#"insert page {"post_status":"publish","post_type":"page","post_author":1,"post_name":"shop""#;
-    assert!(logged.iter().any(|call| call.starts_with(page)), "{logged:?}");
+    assert!(
+        logged.iter().any(|call| call.starts_with(page)),
+        "{logged:?}"
+    );
     let site = TestSite::new();
     site.set_option("ext_hooks", "shop");
     let request = loaded.request(&site);
@@ -805,7 +808,8 @@ fn declared_indexes_follow_the_lifecycle() -> Result<(), Fault> {
         let site = TestSite::new();
         site.set_option("ext_hooks", &format!("index-after-{written}"));
         let request = loaded.request(&site);
-        let why = "an index is added or dropped before the extension's first write to WordPress's tables";
+        let why =
+            "an index is added or dropped before the extension's first write to WordPress's tables";
         assert_eq!(
             request.activate(0),
             Err(Fault::Guest(why.into())),

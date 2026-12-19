@@ -1613,7 +1613,8 @@ fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
         return Err(SdkError::Invalid(why.into()));
     }
     if state.wrote.load(Ordering::Relaxed) {
-        let why = "an index is added or dropped before the extension's first write to WordPress's tables";
+        let why =
+            "an index is added or dropped before the extension's first write to WordPress's tables";
         return Err(SdkError::Invalid(why.into()));
     }
     let index = state.grants.database.index(name).map_err(denied);

@@ -1792,7 +1792,6 @@ pub mod terms {
     ) -> Result<Result<Vec<u64>, (String, u64)>, SdkError> {
         let done = format!("set {object} {terms} {taxonomy} {append}");
         kept(done).map(|place| Ok(alloc::vec![place]))
-
     }
 }
 

@@ -684,7 +684,7 @@ fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request,
     (store, request, site)
 }
 
-fn set<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
+fn strings<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
@@ -695,7 +695,7 @@ fn a_post_meta_grant_writes_no_user_meta() {
     let text = |text: &str| (crate::value::Kind::Text, 0, 0.0, text.to_string());
     let denied = || SdkError::Denied("user meta x is not in the manifest's [users] meta".into());
     let post = crate::Grants {
-        meta: set(["x"]),
+        meta: strings(["x"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(post);
@@ -717,7 +717,7 @@ fn a_post_meta_grant_writes_no_user_meta() {
     assert_eq!(add_meta(state, add), Ok(Some(1)));
 
     let users = crate::Grants {
-        user_meta: set(["x"]),
+        user_meta: strings(["x"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(users);
@@ -753,7 +753,7 @@ fn add_from_needs_each_capability_it_copies() {
         )
     };
     let bare = crate::Grants {
-        roles: set(["mine"]),
+        roles: strings(["mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(bare);
@@ -761,8 +761,8 @@ fn add_from_needs_each_capability_it_copies() {
     assert_eq!(add_role_from(store.data(), from()), Err(denied));
     assert_eq!(site.role("mine"), Ok(None));
     let named = crate::Grants {
-        roles: set(["mine", "other"]),
-        capabilities: set(["manage_options"]),
+        roles: strings(["mine", "other"]),
+        capabilities: strings(["manage_options"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(named);
@@ -784,7 +784,7 @@ fn add_from_needs_each_capability_it_copies() {
 fn sync_needs_each_capability_it_changes() {
     let sync = || ("mine".to_string(), "administrator".to_string());
     let bare = crate::Grants {
-        roles: set(["mine"]),
+        roles: strings(["mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(bare);
@@ -799,8 +799,8 @@ fn sync_needs_each_capability_it_changes() {
     let missing = ("mine".to_string(), "nobody".to_string());
     assert_eq!(sync_role(store.data(), missing), Ok(false));
     let named = crate::Grants {
-        roles: set(["mine"]),
-        capabilities: set(["manage_options"]),
+        roles: strings(["mine"]),
+        capabilities: strings(["manage_options"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(named);
@@ -817,7 +817,7 @@ fn sync_needs_each_capability_it_changes() {
 #[test]
 fn user_options_refuse_wordpress_own_user_meta() {
     let grants = crate::Grants {
-        options: set(["show_admin_bar_front", "admin_color", "locale", "mine"]),
+        options: strings(["show_admin_bar_front", "admin_color", "locale", "mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(grants);
@@ -837,7 +837,7 @@ fn user_options_refuse_wordpress_own_user_meta() {
 #[test]
 fn role_reads_that_fail_stop_the_calls() {
     let grants = crate::Grants {
-        roles: set(["mine", "ext_fail"]),
+        roles: strings(["mine", "ext_fail"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(grants);

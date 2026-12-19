@@ -816,6 +816,13 @@ impl Grants {
         })
     }
 
+    /// The capability `name`, to give or take from a role.
+    pub(crate) fn capability(&self, name: &str) -> Result<(), String> {
+        allow(named(&self.capabilities, name), || {
+            format!("capability {name} is not in the manifest")
+        })
+    }
+
     /// A request to, or a redirect through, `host`, its case ignored.
     pub(crate) fn host(&self, host: &str) -> bool {
         self.hosts

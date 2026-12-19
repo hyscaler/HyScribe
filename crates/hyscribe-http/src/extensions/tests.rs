@@ -1983,3 +1983,28 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         .await
         .unwrap();
 }
+
+/// A term write's `$args` reach `wp_insert_term()` and `wp_update_term()`
+/// as the extension gave them: the texts and `parent`, and nothing else.
+#[test]
+fn term_arguments_are_read_as_given() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let given = Value::Array(vec![
+        (key("name"), text("T-shirts")),
+        (key("slug"), text("t-shirts")),
+        (key("description"), text("Tops")),
+        (key("parent"), Value::Int(3)),
+        (key("alias_of"), text("ignored")),
+    ]);
+    let args = term_args(&given);
+    assert_eq!(args.name, Some(&b"T-shirts"[..]));
+    assert_eq!(args.slug, Some(&b"t-shirts"[..]));
+    assert_eq!(args.description, Some(&b"Tops"[..]));
+    assert_eq!(args.parent, Some(3));
+    assert_eq!(args.alias_of, None);
+    let none = term_args(&Value::Array(Vec::new()));
+    assert_eq!(
+        (none.name, none.slug, none.description, none.parent),
+        (None, None, None, None)
+    );
+}

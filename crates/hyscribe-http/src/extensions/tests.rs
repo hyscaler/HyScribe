@@ -1118,7 +1118,8 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
 /// extensions are loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_setup_theme_fires_for_the_extensions() {
-    let ((), fired) = hyscribe_testkit::hooks::recorded(&[], after_setup_theme);
+    let theme = theme::Theme::default();
+    let ((), fired) = hyscribe_testkit::hooks::recorded(&[], || after_setup_theme(&theme));
     let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
     assert_eq!(hooks, ["after_setup_theme", "widgets_init"]);
 }
@@ -1966,9 +1967,14 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         let uploads = dir.path().join("uploads");
         let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
         for event in due.unwrap() {
-            run(&mut write, (&ctx, &uploads), &event, (Some(&cron), None))
-                .await
-                .unwrap();
+            run(
+                &mut write,
+                (&ctx, uploads.as_path().into()),
+                &event,
+                (Some(&cron), None),
+            )
+            .await
+            .unwrap();
         }
         write.commit().await.unwrap();
         Ok(())

@@ -2,12 +2,34 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Deleting an attachment's files cannot be steered out of the uploads
+
+- On Unix, deleting an attachment's files and reading a file's size opened each folder on the way from the one above it without following a link, and unlink the file from its open parent. A folder swapped for a link between the check and the delete used to lead the delete outside the uploads (the check resolved the paths, the delete resolved them again); now the open of that folder fails and the file is left
+- A link to a folder inside the uploads is no longer followed to delete a file, where PHP resolves it, and a link as the file itself is left alone; a file name that is not UTF-8 is left alone. Windows keeps the path-based delete
+- Serving an upload opens the file the same way (no link followed at any step) and reads from the open file, so a file swapped for a link after the checks is not served. The body is no longer read whole into memory: it is streamed in chunks as the client takes them, under the same reading permits and idle cutoff as the bucket's, `Range` and `If-Range` are honoured as for a bucket, and a HEAD is answered from the file's size and time without reading it
+- A served file's bytes are read from its offset with the standard seek and exact read, in place of a loop of positioned reads, and a test serves a local file larger than two chunks whole and by a range from its second chunk into its third, comparing every byte. The mutation settings name the Windows-only way of opening an upload, which no Unix run compiles.
+
+## 2026-12-18: Unused code pruned
+
+- Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests
+
+## 2026-12-18: The daily trash emptying deletes expired attachments
+
+- With the media trash on, an attachment in the trash for longer than `EMPTY_TRASH_DAYS` made the daily `wp_scheduled_delete` job fail on every run, so the trashed comments after it were never emptied. The job now hands the attachment to the attachment delete, as PHP's `wp_delete_post()` does, and its files are removed from the site's uploads store (the folder or the bucket) once the job's action commits; a job that fails leaves its files in place
+- Cron, in the service and as `hyscribe cron run`, is given the uploads store the site configures
+- Tests: an expired trashed attachment and an expired trashed comment run through the job (row, files and comment gone, the next run clean), the files given to the store only after the commit, and the store's deletes from a folder and a bucket
+
 ## 2026-12-17: Blocks of extensions get their context and are hooked
 
 - Extensions' blocks registered with a `block.json` render through their callback with the block's context and parsed inner blocks, as `WP_Block` hands them, and the `render_block_context` filter runs
 - Hooked blocks (`blockHooks`, `hooked_block_types`, `hooked_block` and `hooked_block_{$type}`, `ignoredHookedBlocks`) are applied to templates, template parts, patterns, navigation and post content as WordPress 7.2 applies them; a page with no extension hooked runs as before. No WIT change: the host reads each `block.json` from the package's folder
 - A hook of the Block Hooks algorithm is handed the whole `WP_Block_Template` (title, description, status, source, content) or the registered pattern, a block of `supports.multiple` false is placed once in each run as PHP does (recorded over a home of several posts), and its support is read from the filtered type.
 - A REST save writes `_wp_ignored_hooked_blocks` as PHP 7.2 writes it, and the edit-context read shows it as meta; write goldens compare the rows with PHP's on MariaDB
+
+## 2026-12-19: The classic Widgets screen, read only
+
+- hs-admin serves Appearance > Widgets (`/hs-admin/widgets`) for a classic theme, with its edit and new widget forms, byte for byte with PHP for each role over `reference/widgets/golden.sh`; saves, accessibility mode and every state where PHP would write answer 501
+- A classic theme extension can remove theme features, and core adds the block widgets editor back on `after_setup_theme` as PHP does
 
 ## 2026-12-18: Extension grants for user meta, user options and copied roles
 

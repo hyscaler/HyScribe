@@ -2186,12 +2186,16 @@ pub(crate) fn admin_request(path: &str) -> bool {
 
 /// `after_setup_theme`, fired once the extensions are loaded as
 /// `wp-settings.php` fires it once the theme's `functions.php` is: the
-/// features their callbacks add are the request's (ADR 0023); then
-/// `widgets_init`, which `init` fires next, where the sidebars are
-/// registered.
-pub(crate) fn after_setup_theme() {
+/// features their callbacks add are the request's (ADR 0023), core adding
+/// the block widgets editor at priority 1; then `widgets_init`, which
+/// `init` fires next, where the sidebars are registered.
+pub(crate) fn after_setup_theme(theme: &theme::Theme) {
     tokio::task::block_in_place(|| {
-        hooks::do_action("after_setup_theme", &[]);
+        let setup = hooks::Core::at(1, || {
+            theme.setup_widgets_block_editor();
+            Vec::new()
+        });
+        hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
     });
 }

@@ -79,7 +79,7 @@ mod uploads;
 mod viewer;
 
 pub use page_cache::PageCache;
-pub use uploads::{Uploads, sync as uploads_sync};
+pub use uploads::{CronFiles, Uploads, sync as uploads_sync};
 
 pub use hyscribe_admin::site_health::Install;
 
@@ -1188,7 +1188,7 @@ async fn current(
             let served = async move {
                 let site = match setup {
                     Some(running) => {
-                        extensions::after_setup_theme();
+                        extensions::after_setup_theme(&running.theme);
                         switched(site, running).await
                     }
                     None => site,
@@ -1495,7 +1495,7 @@ async fn page(
     let page_method = method == Method::GET || head || post;
     if !post && page_method {
         let now = now() as u64;
-        let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
+        let upload = uploads::serve::serve(&site, inner.path(), &headers, (now, head)).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
             .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))

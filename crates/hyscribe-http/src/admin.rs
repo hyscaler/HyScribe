@@ -43,6 +43,7 @@ use hyscribe_admin::tools::{self, Requests, RequestsArgs, ToolsSite, privacy_req
 use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
+use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
@@ -470,6 +471,9 @@ impl ActionSite for Admin<'_> {
 impl MenuUser for Admin<'_> {
     fn can(&self, cap: &str) -> bool {
         self.caps.has_cap(self, cap, &[])
+    }
+    fn classic_widgets(&self) -> bool {
+        classic_screen(self)
     }
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
@@ -1200,6 +1204,25 @@ impl TermsSite for Admin<'_> {
     }
 }
 
+impl WidgetsSite for Admin<'_> {
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        saves::Acting::registered_sidebars(self)
+    }
+    /// An extension theme's features or those its setup added; an embedded
+    /// theme's as exported, core's own among them.
+    fn supports(&self, feature: &str) -> bool {
+        let running = self.site.running.as_ref();
+        if running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        {
+            return true;
+        }
+        let theme = &self.site.theme;
+        let mut features = theme.registered("theme_features").iter();
+        self.site.option("stylesheet") == theme.slug()
+            && features.any(|(_, known)| known.as_bytes() == Some(feature.as_bytes()))
+    }
+}
+
 /// The terms list's arguments; `None` for one not ported yet.
 fn term_args(query: &str) -> Option<TermArgs> {
     let (mut taxonomy, mut paged, mut search, mut orderby, mut order, mut message) =
@@ -1896,6 +1919,7 @@ fn screen(
             return boot_with(admin, boot, &request, &preloads).map(|answer| served(admin, answer));
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
+        "/hs-admin/widgets" => widgets(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {
@@ -2092,6 +2116,9 @@ fn isolation_screen(
             let grid = hyscribe_admin::media::library_mode(admin, &args) == "grid";
             Some(Screen::Library { grid })
         }
+        // The block widgets editor's screen is the block editor's; the menu
+        // lists only the classic screen, so `admin.php` lets every user in.
+        "widgets" if hyscribe_admin::widgets::block_editor(admin) => Some(Screen::Editor),
         // `admin.php` turns away a user the menu does not let in before the
         // screen's `load-` action runs.
         "site-editor" if admin.can("edit_theme_options") => Some(Screen::SiteEditor {

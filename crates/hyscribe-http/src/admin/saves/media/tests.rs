@@ -308,6 +308,45 @@ async fn image_restores_write_as_php() {
     }
 }
 
+/// A restore stops where the files are not the uploads' own, or the backup
+/// names no file, as it does not port them.
+#[tokio::test]
+async fn image_restores_stop_where_they_are_not_ported() {
+    let _turn = turn().await;
+    let put = |name: &str, value: &str| {
+        [
+            format!("DELETE FROM wp_postmeta WHERE post_id = 812 AND meta_key = '{name}'"),
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (812, '{name}', '{value}')"
+            ),
+        ]
+    };
+    let empty = "a:0:{}";
+    let named = |file: &str| {
+        format!(
+            r#"a:1:{{s:9:"full-orig";a:1:{{s:4:"file";s:{}:"{file}";}}}}"#,
+            file.len()
+        )
+    };
+    let nameless = r#"a:1:{s:9:"full-orig";a:0:{}}"#;
+    let site = Unread::default();
+    for (file, backup) in [
+        ("/etc/x.jpg", empty.to_string()),
+        ("2026/a.jpg", nameless.to_string()),
+        ("2026/a.jpg", named("/x.jpg")),
+    ] {
+        let sql: Vec<String> = [
+            put("_wp_attached_file", file),
+            put("_wp_attachment_metadata", empty),
+            put("_wp_attachment_backup_sizes", &backup),
+        ]
+        .concat();
+        let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
+        let answer = tried_ajax(&site, &sql, b"image-editor", "postid=812&do=restore").await;
+        assert!(unported(&answer), "{file} {backup}: {answer:?}");
+    }
+}
+
 /// The grid's deletes, the list's bulk actions and `post.php`'s write
 /// PHP's rows.
 #[tokio::test]

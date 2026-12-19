@@ -69,6 +69,8 @@ fn the_history_is_read_as_the_editor_writes_it() {
         r#"[{"f":"1"}]"#,
         r#"[{"c":5}]"#,
         r#"[{"c":{"x":1,"y":2,"w":3}}]"#,
+        r#"[{"c":{"x":1,"w":3,"h":4}}]"#,
+        r#"[{"c":{"x":1,"y":2,"h":4}}]"#,
         r#"[{"c":{"x":"1","y":2,"w":3,"h":4}}]"#,
         r#"[{"c":{"x":1,"y":2,"w":3,"h":4,"r":"2"}}]"#,
     ] {
@@ -107,6 +109,14 @@ fn turns_and_flips_apply_as_the_editor_does() {
     );
     let sum = [Change::Rotate(i64::MAX), Change::Rotate(1)];
     assert_eq!(apply(&mut editor, &sum), Err(Stopped::Unported));
+    // A side that no longer fits a pixel count is not ported, whichever side it is.
+    for area in [
+        r#"{"x":1,"y":1e12,"w":2,"h":2}"#,
+        r#"{"x":1,"y":1,"w":2,"h":1e12}"#,
+    ] {
+        let json = format!(r#"[{{"c":{area}}}]"#);
+        assert_eq!(apply(&mut editor, &history(&json)), Err(Stopped::Unported));
+    }
 }
 
 /// A selection is of the preview unless it says its ratio.

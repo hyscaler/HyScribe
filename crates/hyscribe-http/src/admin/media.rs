@@ -103,7 +103,7 @@ fn image_editor_panel(admin: &Admin, asked: &Asked) -> Option<Response> {
     Some(match printed_editor(admin, id, None)? {
         Ok(html) => {
             let data = object(vec![("message", Value::Bool(false)), ("html", text(html))]);
-            json(success(data)?)
+            json(success(data).unwrap_or_default())
         }
         Err(message) => ajax_text(StatusCode::OK, HTML, message.into()),
     })
@@ -118,7 +118,7 @@ fn imgedit_preview(admin: &Admin, asked: &Asked) -> Option<Response> {
     let id = asked.get("postid").map_or(0, Value::to_int).unsigned_abs();
     let post = admin.full_post(id)?;
     let file = PostsSite::meta(admin, &post, "_wp_attached_file")?;
-    let file = String::from_utf8(file).ok()?;
+    let file = String::from_utf8_lossy(&file).into_owned();
     let uploads = admin.site.uploads.as_ref()?;
     let changes = match asked
         .request("history")

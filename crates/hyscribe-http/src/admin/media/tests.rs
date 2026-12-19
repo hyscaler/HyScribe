@@ -616,6 +616,39 @@ async fn the_thumbnail_settings_of_the_editor_are_not_ported() {
     assert_eq!(asked.status().as_u16(), 501);
 }
 
+/// The editor's panel and preview where the attachment has no metadata, no
+/// file, a file name that is no text, or is no post at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_answers_for_attachments_missing_their_rows() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let panel =
+        |id: u64| format!("action=image-editor&postid={id}&_ajax_nonce=%nonce:image_editor-{id}%");
+    let run = async |sql: &str| {
+        hyscribe_testkit::writes::run_sql(&db, sql.to_string())
+            .await
+            .unwrap()
+    };
+    // A post that does not exist has no panel and no preview.
+    let missing = sent(&site, &cookies, &panel(99999)).await;
+    assert_eq!(missing.status().as_u16(), 200);
+    let missing = previewed(&site, &cookies, 99999, "").await;
+    assert_ne!(missing.status().as_u16(), 500);
+    run("DELETE FROM wp_postmeta WHERE post_id = 801 AND meta_key = '_wp_attachment_metadata'")
+        .await;
+    assert_eq!(
+        sent(&site, &cookies, &panel(801)).await.status().as_u16(),
+        200
+    );
+    run("DELETE FROM wp_postmeta WHERE post_id = 801 AND meta_key = '_wp_attached_file'").await;
+    assert_eq!(
+        previewed(&site, &cookies, 801, "").await.status().as_u16(),
+        501
+    );
+}
+
 /// A restore answers with its message and the panel over the rows it left;
 /// what it cannot restore is an error with the panel, an image with no size
 /// the page `wp_die()`s with, and the editor's other tasks are not ported.

@@ -90,7 +90,7 @@ pub(super) fn printed_editor(
         ajax: &ajax,
         meta: &meta,
         backup_sizes: &backup,
-        rotate: EDITABLE.contains(&post.mime_type.as_str()),
+        rotate: EDITABLE.contains(&post.mime_type.as_str()) || post.mime_type.starts_with("video/"),
         note,
         rand: nanos % 99_999 + 1,
     };

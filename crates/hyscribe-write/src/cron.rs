@@ -133,6 +133,38 @@ pub trait SiteHealth {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 }
 
+/// The files of attachments the jobs delete: the uploads store's side of
+/// `wp_delete_attachment_files()`, which only the host can reach, whether the
+/// uploads are a folder or a bucket.
+pub trait Files: Sync {
+    /// Keeps `files`, each with the folder it must be within, to delete once
+    /// the event's action commits.
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>);
+
+    /// The event's action is over: deletes what `keep` was given when it
+    /// `committed`, forgets it otherwise.
+    fn settle(&self, committed: bool);
+}
+
+/// What the jobs reach of the uploads.
+#[derive(Clone, Copy)]
+pub struct Uploads<'a> {
+    /// The uploads folder's `wp-personal-data-exports` parent, on this machine.
+    pub exports: &'a Path,
+    /// The store the files of deleted attachments are in, `None` for a site
+    /// with no uploads store, where an attachment's delete is not run.
+    pub files: Option<&'a dyn Files>,
+}
+
+impl<'a> From<&'a Path> for Uploads<'a> {
+    fn from(exports: &'a Path) -> Self {
+        Uploads {
+            exports,
+            files: None,
+        }
+    }
+}
+
 /// A recurrence's name and interval in seconds.
 pub type Schedule = (String, i64);
 
@@ -543,12 +575,13 @@ fn runs(
 /// `wp-cron.php`'s run of `event` at `ctx.now`, with no user: rescheduled
 /// when recurring, unscheduled, then its job or `extensions`' callbacks,
 /// all in the one action, so a job that fails leaves its event as it was.
-/// `uploads` is the uploads folder, which holds the personal data exports.
+/// `uploads` is the uploads folder, which holds the personal data exports,
+/// and the store the files of the attachments it deletes are in.
 /// `host` runs the Site Health check, which reads the machine; with none the
 /// job is an error, as [`wp_get_ready_cron_jobs`] never lists it without one.
 pub async fn run(
     write: &mut Write<'_>,
-    (ctx, uploads): (&Context, &Path),
+    (ctx, uploads): (&Context, Uploads<'_>),
     event: &Event,
     (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<()> {
@@ -577,11 +610,11 @@ pub async fn run(
             let post = u64::try_from(post).unwrap_or(0);
             check_and_publish_future_post(write, ctx, post).await
         }
-        Job::ScheduledDelete => wp_scheduled_delete(write, ctx).await,
+        Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files).await,
         Job::DeleteExpiredTransients => Ok(write.delete_expired_transients(ctx.now).await?),
         Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx).await,
         Job::DeleteOldExportFiles => {
-            wp_privacy_delete_old_export_files(uploads, ctx.now);
+            wp_privacy_delete_old_export_files(uploads.exports, ctx.now);
             Ok(())
         }
         Job::CleanupRequests => wp_privacy_personal_data_cleanup_requests(write, ctx).await,

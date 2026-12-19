@@ -353,6 +353,15 @@ async fn a_bucket_that_fails_says_to_come_back_or_stops_the_body() {
 }
 
 /// Every place is free again: other tests that read from a bucket may hold one for a moment.
+/// Every reading permit, waited for while another test holds one.
+async fn all_places() -> tokio::sync::SemaphorePermit<'static> {
+    let all = READS.acquire_many(READERS as u32);
+    tokio::time::timeout(std::time::Duration::from_secs(30), all)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
 async fn settled() {
     for _ in 0..500 {
         if READS.available_permits() == READERS {
@@ -369,7 +378,7 @@ async fn too_many_readers_are_told_to_come_back() {
     let store = Arc::new(Memory::new());
     store.insert("site/uploads/a.mp3", b"0123456789");
     let site = bucketed(&store, None).await;
-    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let held = all_places().await;
     let busy = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
     assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(busy.headers()[header::RETRY_AFTER], "1");
@@ -395,7 +404,7 @@ async fn too_many_readers_are_told_to_come_back() {
     settled().await;
     // No turn comes while every place is taken, and a body then ends in an error.
     let slow = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
-    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let held = all_places().await;
     assert!(
         axum::body::to_bytes(slow.into_body(), usize::MAX)
             .await
@@ -414,15 +423,9 @@ async fn a_client_that_stops_reading_is_cut_off() {
         unreachable!()
     };
     let stalled = std::time::Instant::now().checked_sub(IDLE + std::time::Duration::from_secs(1));
-    let stream = Streamed {
-        remote: Arc::clone(remote),
-        file: "a.mp3".into(),
-        next: 0,
-        last: 9,
-        left: 10,
-        pending: None,
-        taken: stalled.unwrap(),
-    };
+    let source = Source::Bucket(Arc::clone(remote), "a.mp3".into());
+    let mut stream = Streamed::new(source, 0, 10);
+    stream.taken = stalled.unwrap();
     let body = axum::body::to_bytes(Body::new(stream), usize::MAX).await;
     assert!(body.is_err());
 }
@@ -466,6 +469,184 @@ async fn a_public_address_that_is_no_header_is_not_a_redirect() {
     assert_eq!(got.status(), StatusCode::NOT_FOUND);
 }
 
+/// A file swapped for a link to a file outside the uploads after the
+/// request's checks is not served: the file is opened without following it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_swapped_for_a_link_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("hot.png"), b"hot").unwrap();
+    std::fs::write(outside.path().join("secret.png"), b"secret").unwrap();
+    let site = serving(dir.path()).await;
+    let (hot, secret) = (
+        dir.path().join("hot.png"),
+        outside.path().join("secret.png"),
+    );
+    let swap = move |_: &std::path::Path| {
+        std::fs::remove_file(&hot).unwrap();
+        symlink(&secret, &hot).unwrap();
+    };
+    crate::uploads::tests::on_opening(Some(Box::new(swap)));
+    let got = get(&site, "/wp-content/uploads/hot.png", None).await;
+    crate::uploads::tests::on_opening(None);
+    assert_eq!(got.status(), StatusCode::NOT_FOUND);
+}
+
+/// `path` asked of the site as `method`, with `headers`.
+async fn ask_as(
+    site: &Arc<Site>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> axum::response::Response {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(Body::empty()).unwrap();
+    crate::router(Arc::clone(site))
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+/// A HEAD is answered from the file's size and time: its headers as a GET's,
+/// and no body, so nothing is read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_gets_the_headers_and_no_body() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.jpg"), b"0123456789").unwrap();
+    let site = serving(dir.path()).await;
+    let url = "/wp-content/uploads/a.jpg";
+    let got = ask_as(&site, "GET", url, &[]).await;
+    let head = ask_as(&site, "HEAD", url, &[]).await;
+    assert_eq!(head.status(), StatusCode::OK);
+    for name in [header::CONTENT_LENGTH, header::CONTENT_TYPE, header::ETAG] {
+        assert_eq!(head.headers()[&name], got.headers()[&name], "{name}");
+    }
+    assert_eq!(head.headers()[header::CONTENT_LENGTH], "10");
+    assert_eq!(head.headers()[header::ACCEPT_RANGES], "bytes");
+    assert!(text(head).await.is_empty());
+    assert_eq!(text(got).await, b"0123456789");
+    // Asked directly, the body is empty and not just unread.
+    let headers = HeaderMap::new();
+    let direct = serve(&site, url, &headers, (0, true)).await.unwrap();
+    assert!(hyper::body::Body::is_end_stream(direct.body()));
+    assert_eq!(direct.headers()[header::CONTENT_LENGTH], "10");
+}
+
+/// A range of a file in the uploads is sent as a bucket's is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_sent_in_ranges() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ten.mp3"), b"0123456789").unwrap();
+    std::fs::write(dir.path().join("none.mp3"), b"").unwrap();
+    let site = serving(dir.path()).await;
+    let url = "/wp-content/uploads/ten.mp3";
+    let etag = ask(&site, url, &[]).await.headers()[header::ETAG].clone();
+    let part = ask(&site, url, &[("range", "bytes=2-4")]).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+    assert_eq!(part.headers()[header::CONTENT_LENGTH], "3");
+    assert_eq!(text(part).await, b"234");
+    let last = ask(&site, url, &[("range", "bytes=-3")]).await;
+    assert_eq!(text(last).await, b"789");
+    let open = ask(&site, url, &[("range", "bytes=8-")]).await;
+    assert_eq!(text(open).await, b"89");
+    let past = ask(&site, url, &[("range", "bytes=10-")]).await;
+    assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(past.headers()[header::CONTENT_RANGE], "bytes */10");
+    // `If-Range` with another tag gives the whole file, with this one the part.
+    let other = [("range", "bytes=2-4"), ("if-range", "\"x\"")];
+    assert_eq!(text(ask(&site, url, &other).await).await, b"0123456789");
+    let tag = etag.to_str().unwrap();
+    let same = [("range", "bytes=2-4"), ("if-range", tag)];
+    assert_eq!(text(ask(&site, url, &same).await).await, b"234");
+    // A file with nothing in it has no body to send.
+    let empty = ask(&site, "/wp-content/uploads/none.mp3", &[]).await;
+    assert_eq!(empty.headers()[header::CONTENT_LENGTH], "0");
+    assert!(text(empty).await.is_empty());
+    // A matching tag is still a 304.
+    let again = ask(&site, url, &[("if-none-match", tag)]).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+}
+
+/// A large file is read in chunks as the client takes them, never whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_is_streamed_in_chunks() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join("big.mp4")).unwrap();
+    file.set_len(CHUNK * 2 + 10).unwrap();
+    drop(file);
+    let site = serving(dir.path()).await;
+    let whole = ask(&site, "/wp-content/uploads/big.mp4", &[]).await;
+    assert_eq!(
+        hyper::body::Body::size_hint(whole.body()).exact(),
+        Some(CHUNK * 2 + 10)
+    );
+    let mut body = whole.into_body();
+    let mut sizes = Vec::new();
+    while let Some(frame) =
+        std::future::poll_fn(|cx| hyper::body::Body::poll_frame(Pin::new(&mut body), cx)).await
+    {
+        sizes.push(frame.unwrap().into_data().unwrap().len() as u64);
+    }
+    assert_eq!(sizes, [CHUNK, CHUNK, 10]);
+}
+
+/// A local file is sent with its own bytes, whole and by a range that
+/// starts in its second chunk and crosses into its third.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_file_past_its_first_chunk_is_sent_with_its_bytes() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = usize::try_from(CHUNK).unwrap() * 2 + 10;
+    let data: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
+    std::fs::write(dir.path().join("big.mp4"), &data).unwrap();
+    let site = serving(dir.path()).await;
+    let url = "/wp-content/uploads/big.mp4";
+    let whole = ask(&site, url, &[]).await;
+    assert!(text(whole).await == data);
+    let from = size / 2;
+    let range = format!("bytes={from}-{}", size - 3);
+    let part = ask(&site, url, &[("range", &range)]).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(text(part).await == data[from..size - 2]);
+}
+
+/// A file cut short after it was opened ends the body in an error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_cut_short_ends_its_body_in_an_error() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"0123456789").unwrap();
+    let site = serving(dir.path()).await;
+    let got = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    std::fs::write(dir.path().join("a.mp3"), b"01").unwrap();
+    assert!(
+        axum::body::to_bytes(got.into_body(), usize::MAX)
+            .await
+            .is_err()
+    );
+}
+
+/// A client that stops reading a file is cut off, as one reading a bucket.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_stops_reading_a_file_is_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mp3"), b"0123456789").unwrap();
+    let file = std::fs::File::open(dir.path().join("a.mp3")).unwrap();
+    let stalled = std::time::Instant::now().checked_sub(IDLE + std::time::Duration::from_secs(1));
+    let mut stream = Streamed::new(Source::File(Arc::new(file)), 0, 10);
+    stream.taken = stalled.unwrap();
+    let body = axum::body::to_bytes(Body::new(stream), usize::MAX).await;
+    assert!(body.is_err());
+}
+
 /// A FIFO in the uploads is not found, and not waited on.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -478,7 +659,7 @@ async fn a_fifo_is_not_served() {
     let site = serving(dir.path()).await;
     let secs = std::time::Duration::from_secs(5);
     let headers = HeaderMap::new();
-    let asked = serve(&site, "/wp-content/uploads/pipe.txt", &headers, 0);
+    let asked = serve(&site, "/wp-content/uploads/pipe.txt", &headers, (0, false));
     let served = tokio::time::timeout(secs, asked).await;
     assert!(served.unwrap().is_none());
 }

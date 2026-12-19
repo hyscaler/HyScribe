@@ -584,6 +584,34 @@ fn refuses_a_plugin_owning_anothers_table() {
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
 }
 
+/// An index of one name on one table is one index: another installed plugin
+/// may declare the same columns for it, no others.
+#[test]
+fn refuses_a_plugin_taking_anothers_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = renamed("other", "other/other.php").replace("[\"ext_log\"]", "[\"other_log\"]");
+    let declared = "comments.ext_idx_type(comment_type,comment_post_ID)";
+    assert!(other.contains(declared));
+    let with = |index: &str| package(&other.replace(declared, index));
+    let refused = with("comments.ext_idx_type(comment_type)");
+    assert_eq!(
+        install((&plugins, &packages), &refused, Vouch::Unsigned),
+        Err(
+            "comments.ext_idx_type(comment_type) is already hyscribe-test's index, on other columns"
+                .into()
+        )
+    );
+    for shared in [
+        "posts.ext_idx_type(post_type)",
+        "comments.ext_idx_other(comment_type)",
+        "comments.ext_idx_type(comment_type,comment_post_id)",
+    ] {
+        install((&plugins, &packages), &with(shared), Vouch::Unsigned).unwrap();
+    }
+}
+
 /// An options prefix that reaches another installed plugin's option, or
 /// another's prefix, is refused; the same exact name is not.
 #[test]
@@ -942,6 +970,38 @@ fn installs_one_at_a_time() {
     let error = install((&plugins, &packages), &port, Vouch::Unsigned).unwrap_err();
     assert!(error.starts_with("cannot install into"), "{error}");
     assert!(!plugins.join("other").exists());
+}
+
+/// An install that must be new finds, under the lock, the folder another
+/// install made, and replaces nothing; one that need not be new still does.
+#[test]
+fn an_install_that_must_be_new_refuses_a_folder_made_while_it_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = fs::File::create(plugins.join(LOCK)).unwrap();
+    held.lock().unwrap();
+    let waiting = {
+        let (plugins, packages) = (plugins.clone(), packages.clone());
+        std::thread::spawn(move || {
+            install_new((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned)
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let first = plugins.join("hyscribe-test");
+    fs::create_dir(&first).unwrap();
+    fs::write(first.join("first"), "kept").unwrap();
+    held.unlock().unwrap();
+    let refused = waiting.join().unwrap().unwrap_err();
+    assert_eq!(refused, "hyscribe-test is already installed");
+    assert_eq!(entries(&first), ["first"]);
+    assert!(!packages.exists() || entries(&packages).is_empty());
+    // The CLI's install keeps replacing.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    assert!(!first.join("first").exists());
+    // And a new id installs with the flag.
+    let other = package(&renamed("other", "other/other.php"));
+    install_new((&plugins, &packages), &other, Vouch::Unsigned).unwrap();
 }
 
 /// A link planted at the lock's path is not followed: no file is made at its

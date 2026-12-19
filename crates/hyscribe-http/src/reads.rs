@@ -265,6 +265,10 @@ impl RenderSite for Reads<'_> {
         })
     }
 
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
+    }
+
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.styles())

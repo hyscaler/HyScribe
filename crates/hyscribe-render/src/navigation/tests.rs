@@ -406,3 +406,42 @@ fn the_overlay_images_are_fetched_last() {
         b"<p><img fetchpriority=\"low\" src=\"a.png\"><img fetchpriority=\"low\" src=\"b.png\"></p>"
     );
 }
+
+/// A chain of pages deeper than the walker's cut lists nested to the cut,
+/// without a stack overflow on a small stack.
+#[test]
+fn page_list_chain_deeper_than_the_cut() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let base = DefaultInstall {
+                home: b"http://127.0.0.1:8081".to_vec(),
+            };
+            let mut tree = Tree::new(&base);
+            tree.pages = (1..=3000)
+                .map(|id| Post {
+                    id,
+                    parent: id - 1,
+                    title: b"p".to_vec(),
+                    post_type: "page".into(),
+                    status: "publish".into(),
+                    name: format!("page-{id}").into_bytes(),
+                    ..Post::default()
+                })
+                .collect();
+            let theme = twentytwentyfive();
+            let html = crate::template::Renderer::new(&theme, &tree, &Request::default())
+                .render(b"<!-- wp:page-list /-->");
+            let _ = sender.send(String::from_utf8(html).unwrap());
+        })
+        .unwrap();
+    let html = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the render did not finish");
+    assert_eq!(
+        html.matches("<ul class=\"wp-block-navigation__submenu-container\">")
+            .count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
+}

@@ -63,7 +63,7 @@ use response::{Response, RestError, object, text};
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
 pub use plugins::{PluginRoute, settable};
-pub use posts::write::{Outcome, Plan, Save, Upload, Write};
+pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
 pub use request::is_json_media_type;
 pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
@@ -554,7 +554,8 @@ const GLOBAL_PARAMETERS: [&str; 8] = [
 
 /// `serve_request()`, from `rest_api_loaded()`, for a site without a
 /// writer: a write whose checks pass is answered 501.
-pub fn serve(site: &dyn Site, request: &Request) -> Served {
+#[cfg(test)]
+pub(crate) fn serve(site: &dyn Site, request: &Request) -> Served {
     answer(site, request)
         .served()
         .unwrap_or_else(Served::not_ported)

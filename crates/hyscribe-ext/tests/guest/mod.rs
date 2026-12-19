@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message, ObjectKind,
-    Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
+    Asset, AssetKind, Begun, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message,
+    ObjectKind, Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -254,6 +254,16 @@ impl Site for Quiet {
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn begin(&self, _: &str) -> Result<Begun, String> {
+        Err(String::new())
+    }
+    fn commit(&self, _: Begun) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn rollback(&self, _: Begun) {}
+    fn core_index(&self, _: &hyscribe_ext::sql::CoreIndex, _: bool) -> Result<bool, String> {
+        Err(String::new())
+    }
     fn statement(
         &self,
         _: &str,
@@ -276,7 +286,7 @@ impl Site for Quiet {
     }
 }
 
-fn names(names: &str) -> std::collections::BTreeSet<String> {
+pub fn names(names: &str) -> std::collections::BTreeSet<String> {
     names
         .split(' ')
         .filter(|name| !name.is_empty())
@@ -295,6 +305,7 @@ pub fn grants() -> Grants {
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
+             render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
@@ -332,7 +343,7 @@ pub fn grants() -> Grants {
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_manager ext_fail"),
+        roles: names("ext_base ext_manager ext_fail"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
@@ -342,12 +353,14 @@ pub fn grants() -> Grants {
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,
-        user_meta: names("ext_title ext_note_*"),
+        user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         hash_schemes: names("ext_scheme"),
+        image_sizes: names("ext_wide ext_crop ext_corner"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
+            indexes: names("comments.ext_idx_type(comment_type,comment_post_ID)"),
             ..hyscribe_ext::Tables::default()
         },
         plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),

@@ -20,6 +20,7 @@ plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 [capabilities]
 options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
+image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_product", "ext_gadget", "ext_doc"]
 mail = true
 filesystem = ["uploads/ext"]
@@ -46,6 +47,7 @@ filters = [
   "document_title", "wp_robots",
   "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
+  "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
   "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items",
@@ -77,7 +79,7 @@ names = ["ext_cache", "ext_tmp_*"]
 site = ["ext_site*"]
 
 [roles]
-names = ["ext_manager", "ext_fail"]
+names = ["ext_base", "ext_manager", "ext_fail"]
 capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
 
 [http]
@@ -90,9 +92,10 @@ cookies = ["ext_pref", "ext_c_*"]
 [users]
 profiles = true
 logins = true
-meta = ["ext_title", "ext_note_*"]
+meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 
 [database]
 own = ["ext_log"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
+indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

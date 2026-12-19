@@ -423,6 +423,9 @@ impl Role {
 
     /// Every term of `taxonomy` on the variant's site, by name.
     fn all_terms(&self, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        if taxonomy == "nav_menu" {
+            return crate::widgets::tests::nav_menus(self.variant());
+        }
         if self.terms_content() {
             return crate::terms::content::terms(taxonomy);
         }
@@ -513,6 +516,7 @@ impl Role {
                 self.theme_slug().as_bytes()
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
+            (variant, "stylesheet" | "template") if variant.starts_with("w84") => b"twentytwentyone",
             ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait", "template") => {
                 b"hyscribe-classic-fixture"
             }
@@ -858,8 +862,11 @@ impl CapabilityData for WithPost<'_> {
 
 impl CapabilityData for Role {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
-        let set = self.variant_option(name).map(<[u8]>::to_vec);
-        set.or_else(|| options().get(name).cloned())
+        if let Some(set) = self.variant_option(name) {
+            return Some(set.to_vec());
+        }
+        crate::widgets::tests::option(self.variant(), name)
+            .unwrap_or_else(|| options().get(name).cloned())
     }
     /// User 1's role, less the capability a `u3no` variant denies, and the
     /// other users' as `reference/user-edit/variants.php` gives them.
@@ -953,6 +960,9 @@ impl crate::terms::TermsSite for Role {
 impl MenuUser for Role {
     fn can(&self, cap: &str) -> bool {
         Capabilities::load(self, "wp_", 1).has_cap(self, cap, &[])
+    }
+    fn classic_widgets(&self) -> bool {
+        crate::widgets::classic_screen(self)
     }
     fn moderated_comments(&self) -> u64 {
         match self.variant() {
@@ -1100,6 +1110,9 @@ impl PageSite for Role {
         actions.chain(fields).collect()
     }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(set) = crate::widgets::tests::user_option(self.variant(), name) {
+            return Some(set.to_vec());
+        }
         let edit: &[u8] = match (self.variant(), name) {
             ("a8locklayout" | "a8ttdlocklayout", "screen_layout_attachment") => b"1",
             ("a8locklayout" | "a8ttdlocklayout", "metaboxhidden_attachment") => {
@@ -1113,7 +1126,10 @@ impl PageSite for Role {
             }
             ("a8locknorich", "rich_editing") => b"false",
             (variant, "rich_editing")
-                if variant.starts_with("a8") || variant.starts_with("e5") || self.j9_media() =>
+                if variant.starts_with("a8")
+                    || variant.starts_with("e5")
+                    || variant.starts_with("w84")
+                    || self.j9_media() =>
             {
                 b"true"
             }
@@ -2035,6 +2051,19 @@ impl crate::posts::PostsSite for Role {
             _ => "p",
         };
         format!("{home}/?{query}={}", post.id)
+    }
+    /// A theme's own `thumbnail` and a `medium` with no side, in `sizes`.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        let size = |name: &str, side, crop| hyscribe_model::image_sizes::AddedSize {
+            name: name.into(),
+            width: side,
+            height: side,
+            crop: hyscribe_phpser::Value::Bool(crop),
+        };
+        match self.variant() {
+            "sizes" => vec![size("thumbnail", 5, true), size("medium", 0, false)],
+            _ => Vec::new(),
+        }
     }
     /// The oracle's 2 MB, `UPLOAD_MAX_SIZE`'s default in the `o31` variants.
     fn max_upload_size(&self) -> u64 {

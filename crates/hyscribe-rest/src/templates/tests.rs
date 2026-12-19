@@ -210,3 +210,109 @@ fn a_pattern_resolves_its_theme_urls_under_the_site() {
     assert!(resolved.contains(image), "{resolved}");
     assert!(!resolved.contains("127.0.0.1:8081"));
 }
+
+/// Hooked types of an extension: a filter of `hooked_block_types` adds a
+/// block after the title of a template, and last in a template part.
+struct AfterTitle(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl hyscribe_model::hooks::Dispatch for AfterTitle {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked_block_types"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let anchor = args.get(1).and_then(hyscribe_phpser::Value::as_bytes);
+        let mut types = value.as_array().unwrap_or_default().to_vec();
+        // The kinds of template the filter is handed.
+        if let Some(kind) = args
+            .get(2)
+            .and_then(|c| c.get_str("type"))
+            .and_then(hyscribe_phpser::Value::as_bytes)
+        {
+            self.0.lock().unwrap().push(kind.to_vec());
+        }
+        // The template the filter is handed is the whole template.
+        let whole = args.get(2).is_some_and(|context| {
+            let field = |name: &str| {
+                context
+                    .get_str(name)
+                    .and_then(hyscribe_phpser::Value::as_bytes)
+            };
+            field("title") == Some(&b"T"[..])
+                && field("description") == Some(&b"About"[..])
+                && field("status") == Some(&b"publish"[..])
+                && field("source") == Some(&b"theme"[..])
+                && field("content") == Some(&b"<!-- wp:post-title /-->"[..])
+        });
+        let named =
+            anchor == Some(&b"core/post-title"[..]) || anchor == Some(&b"core/template-part"[..]);
+        if whole && named {
+            types.push((
+                hyscribe_phpser::Key::Int(0),
+                hyscribe_phpser::Value::String(b"ext/late".to_vec()),
+            ));
+        }
+        hyscribe_phpser::Value::Array(types)
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// A template to hook: titled `T`, in part or not.
+fn template_of(kind: super::query::Kind, content: &[u8]) -> super::query::Template {
+    super::query::Template {
+        id: b"theme//index".to_vec(),
+        theme: b"theme".to_vec(),
+        content: content.to_vec(),
+        slug: b"index".to_vec(),
+        source: "theme",
+        origin: None,
+        kind,
+        description: b"About".to_vec(),
+        title: b"T".to_vec(),
+        status: "publish".into(),
+        wp_id: 0,
+        has_theme_file: true,
+        is_custom: true,
+        author: 0,
+        post_types: None,
+        area: None,
+        modified: None,
+        date: None,
+    }
+}
+
+#[test]
+fn a_template_is_hooked_by_extensions() {
+    use super::content::extension_hooked;
+    use super::query::Kind;
+    let spy = std::sync::Arc::new(AfterTitle(std::sync::Mutex::new(Vec::new())));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = spy.clone();
+    let content = b"<!-- wp:post-title /-->";
+    let page = template_of(Kind::Template, content);
+    let part = template_of(Kind::Part, content);
+    assert!(extension_hooked(&page, b"theme", None).is_none());
+    let (template, part) = hyscribe_model::hooks::scoped(&dispatch, || {
+        (
+            extension_hooked(&page, b"theme", None),
+            extension_hooked(&part, b"theme", None),
+        )
+    });
+    let template = String::from_utf8(template.unwrap()).unwrap();
+    assert!(template.contains("<!-- wp:ext/late /-->"), "{template}");
+    assert!(part.is_some());
+    // A template is handed over as one, and a part as a part.
+    let kinds = spy.0.lock().unwrap();
+    assert!(kinds.iter().any(|kind| kind == b"wp_template"));
+    assert!(kinds.iter().any(|kind| kind == b"wp_template_part"));
+    let (first, last) = (kinds.first().unwrap(), kinds.last().unwrap());
+    assert_eq!(
+        (first.as_slice(), last.as_slice()),
+        (&b"wp_template"[..], &b"wp_template_part"[..])
+    );
+}

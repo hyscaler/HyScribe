@@ -324,24 +324,13 @@ fn extension_columns_are_listed_and_filled() {
     let Some((_, Value::Array(columns), _)) = listed else {
         panic!("not filtered: {fired:?}");
     };
-    let keys: Vec<&[u8]> = columns
+    let keys: Vec<Key> = columns.iter().map(|(key, _)| key.clone()).collect();
+    let named = ["cb", "username", "name", "email", "role", "posts"];
+    let named: Vec<Key> = named
         .iter()
-        .map(|(key, _)| match key {
-            Key::String(key) => key.as_slice(),
-            Key::Int(_) => b"",
-        })
+        .map(|key| Key::String(key.as_bytes().to_vec()))
         .collect();
-    assert_eq!(
-        keys,
-        [
-            &b"cb"[..],
-            b"username",
-            b"name",
-            b"email",
-            b"role",
-            b"posts"
-        ]
-    );
+    assert_eq!(keys, named);
     assert!(
         fired
             .iter()

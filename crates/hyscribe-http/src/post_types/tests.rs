@@ -116,3 +116,34 @@ fn an_extension_s_archives_try_their_own_templates_first() {
         ]
     );
 }
+
+/// A post of core's type answers to no extension type's name or ID: the
+/// request for it is a 404.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_of_another_type_is_not_found_under_an_extension_s_type() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let types = vec![PostType::registered(
+        "ext_item",
+        &json(r#"{"public":true}"#),
+    )];
+    let site = crate::tests::site_over(
+        Rewriter::of_types(types, Vec::new()),
+        crate::tests::fixture_config(),
+    )
+    .await;
+    // The default install's first post is `hello-world`, ID 1.
+    for pairs in [
+        vec![("ext_item", "hello-world")],
+        vec![("post_type", "ext_item"), ("p", "1")],
+    ] {
+        let query: HashMap<String, String> = pairs
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let answered = outcome(&site, (&query, None), None, (None, None), "").await;
+        let Ok(Some(crate::Outcome::Page(page))) = answered else {
+            panic!("a page");
+        };
+        assert_eq!(page.status, axum::http::StatusCode::NOT_FOUND);
+    }
+}

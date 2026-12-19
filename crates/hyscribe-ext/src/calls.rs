@@ -2223,9 +2223,61 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
             let key = String::from_utf8_lossy(&key);
             state.grants.user_meta(&key).map_err(denied)
         }
-        _ => Ok(()),
+        // Beyond a user id or an email, an avatar's URL carries the hash of
+        // the user's address.
+        "get_avatar_url" => state.grants.users(false).map_err(denied),
+        name if UNGRANTED.contains(&name) => Ok(()),
+        name => Err(denied(format!(
+            "{name} is not a context read an extension may make"
+        ))),
     }
 }
+
+/// The context reads that need no grant of their own: the site's addresses,
+/// its escaping and text helpers, the page being rendered and the posts of
+/// types read by `readable`. Any other name is refused (deny by default).
+const UNGRANTED: [&str; 40] = [
+    "get_permalink",
+    "the_title_attribute",
+    "force_balance_tags",
+    "get_post_field",
+    "get_search_link",
+    "get_the_excerpt",
+    "wp_hash",
+    "get_queried_object",
+    "get_queried_object_id",
+    "get_the_ID",
+    "REQUEST_URI",
+    "get_locale",
+    "determine_locale",
+    "switch_to_locale",
+    "restore_previous_locale",
+    "wp_rand",
+    "get_bloginfo",
+    "is_plugin_active",
+    "is_plugin_inactive",
+    "wp_get_theme",
+    "sanitize_text_field",
+    "sanitize_email",
+    "esc_js",
+    "wp_kses_post",
+    "wp_kses",
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "wp_upload_dir",
+];
 
 /// What a call that reads no post may read.
 fn no_posts(_: &str) -> bool {

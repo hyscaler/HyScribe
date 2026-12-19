@@ -1135,7 +1135,7 @@ pub fn row(
     let class = esc_attr(site.post_class(&class, post).as_bytes());
     let mut out = format!("\t\t<tr id=\"post-{}\" class=\"{class}\">\n\t\t\t", post.id);
     for column in columns {
-        let key = column.key;
+        let key = column.key.as_str();
         let mut classes = format!("{key} column-{key}");
         if key == "title" {
             classes.push_str(" has-row-actions column-primary");
@@ -1230,7 +1230,7 @@ pub fn columns(kind: PostType, filter: &str, ordered: bool) -> Vec<Column> {
         })
     };
     let column = |key, label: &str, sort| Column {
-        key,
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "title",
@@ -1589,7 +1589,7 @@ fn list_content(
     let extended = listing.mode == "excerpt";
     let visible = columns
         .iter()
-        .filter(|column| !hidden.contains(&column.key))
+        .filter(|column| !hidden.contains(&column.key.as_str()))
         .count();
     let links = status_views(listing);
     let order = Order {

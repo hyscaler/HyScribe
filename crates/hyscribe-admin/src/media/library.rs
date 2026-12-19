@@ -471,7 +471,7 @@ fn columns(site: &dyn MediaSite, detached: bool) -> Vec<Column> {
         })
     };
     let column = |key, label: &str, sort| Column {
-        key,
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "title",
@@ -810,7 +810,7 @@ fn row(site: &dyn MediaSite, post: &Post, listing: &Listing) -> String {
         post.id, post.status
     );
     for column in &listing.columns {
-        let key = column.key;
+        let key = column.key.as_str();
         let hidden = if listing.hidden.iter().any(|h| h == key) {
             " hidden"
         } else {
@@ -1043,7 +1043,7 @@ fn list_rows(site: &dyn MediaSite, listing: &Listing) -> String {
         let visible = listing
             .columns
             .iter()
-            .filter(|column| !listing.hidden.iter().any(|h| h == column.key))
+            .filter(|column| !listing.hidden.iter().any(|h| h == column.key.as_str()))
             .count();
         let in_trash = if listing.trash { " in Trash" } else { "" };
         format!(

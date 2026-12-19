@@ -514,7 +514,7 @@ impl Listing<'_> {
         *index += 1;
         let mut out = format!("<tr id='comment-{}' class='{classes}'>", comment.id);
         for column in self.columns {
-            let key = column.key;
+            let key = column.key.as_str();
             let label = hyscribe_kses::wp_strip_all_tags(column.label.as_bytes(), false);
             let hidden = if self.hidden.contains(&key) {
                 " hidden"
@@ -873,7 +873,7 @@ fn column_date(row: &RecentComment, zone: Zone) -> String {
 /// The list's columns, the post's only when listing every post's comments.
 fn columns(response: bool) -> Vec<Column> {
     let column = |key, label: &str, sort| Column {
-        key,
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "comment",
@@ -1004,7 +1004,7 @@ impl Listing<'_> {
     fn column_count(&self) -> usize {
         self.columns
             .iter()
-            .filter(|column| !self.hidden.contains(&column.key))
+            .filter(|column| !self.hidden.contains(&column.key.as_str()))
             .count()
     }
 }

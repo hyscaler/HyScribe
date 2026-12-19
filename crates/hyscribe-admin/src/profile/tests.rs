@@ -306,3 +306,53 @@ fn view_user_needs_author_archives() {
     assert!(page("u3:administrator").contains("View User"));
     assert!(!page("u3noarchives:administrator").contains("View User"));
 }
+
+/// `show_user_profile` and `edit_user_profile` print where `user-edit.php`
+/// fires them, after the application passwords and before the additional
+/// capabilities; the page is otherwise the recorded one.
+#[test]
+fn the_profile_hooks_print_after_the_application_passwords() {
+    let role = Role("administrator");
+    let site = role.site();
+    let page = |path: &str, own: bool, prints: &[(&str, &str)]| {
+        let request = request_at(&site, &format!("{site}{path}"), path, &BROWSER);
+        let args = EditArgs {
+            user_id: Some("1".into()),
+            ..EditArgs::default()
+        };
+        let (answer, fired) = hyscribe_testkit::hooks::recorded_printing(&[], prints, || {
+            if own {
+                profile(&role, &args, &request)
+            } else {
+                user_edit(&role, &args, &request)
+            }
+        });
+        let Some(Answer::Page(page)) = answer else {
+            panic!("no page");
+        };
+        (page, fired)
+    };
+    for (path, own, hook) in [
+        ("/hs-admin/profile", true, "show_user_profile"),
+        ("/hs-admin/user-edit?user_id=1", false, "edit_user_profile"),
+    ] {
+        let (plain, quiet) = page(path, own, &[]);
+        let (shown, fired) = page(path, own, &[(hook, "<h2>Ext</h2>")]);
+        assert_eq!(shown.replacen("<h2>Ext</h2>", "", 1), plain, "{hook}");
+        let at = shown.find("<h2>Ext</h2>").unwrap();
+        assert!(at > shown.find("user-pass1-wrap").unwrap(), "{hook}");
+        assert!(shown[at..].contains("name=\"action\" value=\"update\""), "{hook}");
+        assert!(shown[..at].ends_with("\n\t\t\t\t\t"), "{hook}");
+        assert!(shown[at..].starts_with("<h2>Ext</h2>\n\t\t\t\t\t\n\t\t\t\t"), "{hook}");
+        let args = |fired: &[hyscribe_testkit::hooks::Fired]| {
+            fired
+                .iter()
+                .find(|(name, ..)| name == hook)
+                .map(|(_, _, args)| args.clone())
+        };
+        assert_eq!(args(&fired), Some(vec![Value::Int(1)]), "{hook}");
+        assert_eq!(args(&quiet), Some(vec![Value::Int(1)]), "{hook}");
+        let other = if own { "edit_user_profile" } else { "show_user_profile" };
+        assert!(fired.iter().all(|(name, ..)| name != other), "{other}");
+    }
+}

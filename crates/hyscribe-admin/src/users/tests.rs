@@ -296,3 +296,77 @@ fn view_links_need_author_archives() {
     let hidden = view("noarchives:administrator");
     assert!(!hidden.contains(">View</a>") && hidden.contains(">Edit</a>"));
 }
+
+/// The users list as `manage_users_columns` and `manage_users_custom_column`
+/// leave it: a column an extension adds has its heading from the filter and
+/// its cells from the other, and core's keep their cells and sorts.
+#[test]
+fn extension_columns_are_listed_and_filled() {
+    let role = Role("administrator");
+    let path = "/hs-admin/users";
+    let site = role.site();
+    let request = crate::tests::request(&format!("{site}{path}"), path, &crate::tests::BROWSER);
+    let page = |answers: &[(&str, Value)]| {
+        let (answer, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+            users(&role, &UserArgs::default(), &request)
+        });
+        let Answer::Page(page) = answer else {
+            panic!("no page");
+        };
+        (page, fired)
+    };
+    let (plain, fired) = page(&[]);
+    // Core's columns go through the filter once each time the screen needs them.
+    let listed = fired.iter().find(|(hook, ..)| hook == "manage_users_columns");
+    let Some((_, Value::Array(columns), _)) = listed else {
+        panic!("not filtered: {fired:?}");
+    };
+    let keys: Vec<&[u8]> = columns
+        .iter()
+        .map(|(key, _)| match key {
+            Key::String(key) => key.as_slice(),
+            Key::Int(_) => b"",
+        })
+        .collect();
+    assert_eq!(keys, [&b"cb"[..], b"username", b"name", b"email", b"role", b"posts"]);
+    assert!(fired.iter().all(|(hook, ..)| hook != "manage_users_custom_column"));
+    // An answer that is not an array leaves the columns as they were.
+    let (kept, _) = page(&[("manage_users_columns", Value::Bool(false))]);
+    assert_eq!(kept, plain);
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let key = |text: &str| Key::String(text.as_bytes().to_vec());
+    let answered = Value::Array(vec![
+        (key("cb"), string("<input type=\"checkbox\" />")),
+        (key("username"), string("Username")),
+        (key("registered"), string("<em>Registered</em>")),
+        (key("role"), string("Capacity")),
+        (Key::Int(7), string("Seven")),
+        (key("skipped"), Value::Int(1)),
+    ]);
+    let custom = string("<b>when</b>");
+    let (listed, fired) = page(&[
+        ("manage_users_columns", answered),
+        ("manage_users_custom_column", custom),
+    ]);
+    assert!(listed.contains("<th scope=\"col\" id='registered' class='manage-column column-registered'  ><em>Registered</em></th>"), "{listed}");
+    assert!(listed.contains("Capacity"));
+    assert!(!listed.contains("column-email") && !listed.contains("column-skipped"));
+    assert!(listed.contains("id='7' class='manage-column column-7'  >Seven</th>"));
+    // A cell is what the filter answers, for each user, after the column and user.
+    let cell = "<td class='registered column-registered' data-colname=\"Registered\"><b>when</b></td>";
+    assert!(listed.contains(cell), "{listed}");
+    let cells: Vec<_> = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "manage_users_custom_column")
+        .collect();
+    assert!(!cells.is_empty());
+    assert_eq!(cells[0].1, string(""));
+    assert_eq!(cells[0].2[0], string("registered"));
+    assert!(matches!(cells[0].2[1], Value::Int(_)));
+    // Core's own cells are not asked of the filter.
+    assert!(cells.iter().all(|(_, _, args)| args[0] != string("role")));
+    // The primary column falls to the first one after the checkbox.
+    let without = Value::Array(vec![(key("cb"), string("x")), (key("name"), string("Name"))]);
+    let (listed, _) = page(&[("manage_users_columns", without)]);
+    assert!(listed.contains("class='manage-column column-name column-primary'"), "{listed}");
+}

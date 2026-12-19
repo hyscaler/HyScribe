@@ -1580,3 +1580,95 @@ fn a_folder_names_itself_as_the_base_directory() {
         dir.path().to_string_lossy().as_bytes().to_vec()
     );
 }
+
+/// An edit of an image kept in a real store reads it from there and writes
+/// the edited one beside it, numbered past an earlier edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_bucket_keeps_edited_images() {
+    hyscribe_storage::minio::with_minio(|| {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(edited_in_bucket())
+        });
+    });
+}
+
+async fn edited_in_bucket() {
+    let name = format!(
+        "edit-{}-{}",
+        std::process::id(),
+        std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()
+    );
+    let client = Arc::new(hyscribe_storage::minio::bucket(&name));
+    let mut config = bucket_config(None);
+    config.name = name;
+    let uploads = Uploads::bucket(client, &config, 1 << 20, ImageLimits::default());
+    let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
+    let uploads = site.uploads.clone().unwrap();
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    let edit = hyscribe_rest::Edit {
+        id: 5,
+        modifiers: vec![hyscribe_rest::Modifier::Rotate { angle: 90.0 }],
+        title: None,
+        caption: None,
+        description: None,
+        alt_text: None,
+        post: None,
+        file: handled.file.clone(),
+        original: Default::default(),
+        alt: Vec::new(),
+        meta: Value::Null,
+        root: 0,
+    };
+    let first = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(first.handled.file, "2026/11/photo-edited.jpg");
+    let second = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(second.handled.file, "2026/11/photo-edited-1.jpg");
+    for file in [&first.handled.file, &second.handled.file] {
+        let bytes = uploads.store.read(file, 1 << 20).unwrap();
+        let size = hyscribe_image::header::getimagesize(&bytes).unwrap();
+        assert_eq!((size.width, size.height), (480, 640));
+    }
+}
+
+/// The scheduled delete's files go from the folder and from the bucket once
+/// its action commits, and stay when it does not.
+#[test]
+fn the_scheduled_delete_removes_its_files_after_the_commit() {
+    use hyscribe_write::cron::Files;
+    let pair = |file: &str, folder: &str| (file.as_bytes().to_vec(), folder.as_bytes().to_vec());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(dir.path().join("2026/05/a.png"), b"abc").unwrap();
+    let folder = CronFiles::new(Arc::new(uploads(dir.path())));
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(false);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    // What a failed action kept is forgotten, not deleted by the next one.
+    folder.settle(true);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(true);
+    assert!(!dir.path().join("2026/05/a.png").exists());
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    store.insert("site/uploads/2026/05/a.png", b"abc");
+    let bucket = CronFiles::new(Arc::new(in_bucket(&store, None)));
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(false);
+    assert_eq!(store.objects().len(), 1);
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(true);
+    assert!(store.objects().is_empty());
+    // A poisoned lock does not stop the files from going.
+    let poisoned = Arc::new(CronFiles::new(Arc::new(uploads(dir.path()))));
+    let held = Arc::clone(&poisoned);
+    let _ = std::thread::spawn(move || {
+        let _guard = held.kept();
+        panic!("poisoned");
+    })
+    .join();
+    poisoned.keep(vec![pair("2026/05/none.png", "2026/05")]);
+    poisoned.settle(true);
+}

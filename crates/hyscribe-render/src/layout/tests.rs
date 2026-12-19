@@ -159,6 +159,7 @@ fn group_inner_containers_are_restored() {
         options: Vec::new(),
         posts: Vec::new(),
         meta: Vec::new(),
+        sizes: Vec::new(),
     };
     let (theme, request) = (twentytwentyfive(), crate::site::Request::default());
     let mut renderer = crate::template::Renderer::new(&theme, &site, &request);

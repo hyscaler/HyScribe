@@ -675,6 +675,42 @@ async fn a_comment_without_a_thread_top_has_no_page() {
     assert_eq!(page(id, 0, true).await, Some(1));
 }
 
+/// Comments whose parents form a loop, as a REST update can leave them, end
+/// the walk up the thread at the first comment seen twice instead of running
+/// until the request's time limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loop_of_parents_ends_the_walk() {
+    let _writes = crate::admin::tests::COMMENT_ROWS.lock().await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut conn = connect().await;
+    let mut tx = conn.begin().await.unwrap();
+    let insert = "INSERT INTO wp_comments (comment_post_ID, comment_author, \
+        comment_author_email, comment_author_url, comment_author_IP, comment_content, \
+        comment_agent, comment_date, comment_date_gmt, comment_approved, comment_type, \
+        comment_parent) VALUES (1, '', '', '', '', '', '', '2026-10-27 09:00:00', \
+        '2026-10-27 09:00:00', '1', 'comment', 0)";
+    let first = sqlx::query(insert).execute(&mut *tx).await.unwrap();
+    let first = first.last_insert_id();
+    let second = sqlx::query(insert).execute(&mut *tx).await.unwrap();
+    let second = second.last_insert_id();
+    for (id, parent) in [(first, second), (second, first)] {
+        sqlx::query("UPDATE wp_comments SET comment_parent = ? WHERE comment_ID = ?")
+            .bind(parent)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let mut write = writer.begin_on(&mut tx).await.unwrap();
+    let walk = page_of_comment(&mut write, first, (2, true), None);
+    let page = tokio::time::timeout(std::time::Duration::from_secs(20), walk)
+        .await
+        .expect("the walk ends")
+        .unwrap();
+    assert!(page.is_some());
+}
+
 /// Once saved, a held comment is mailed to its moderator and an approved
 /// one to the post's author (ADR 0016).
 #[tokio::test(flavor = "multi_thread")]

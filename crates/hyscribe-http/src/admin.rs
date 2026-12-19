@@ -43,6 +43,7 @@ use hyscribe_admin::tools::{self, Requests, RequestsArgs, ToolsSite, privacy_req
 use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
+use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
@@ -212,7 +213,7 @@ fn admitted(https: bool, use_ssl: bool, here: &[u8], serve: impl FnOnce() -> Res
 }
 
 /// A logged in user in the admin, on a blocking thread.
-struct Admin<'a> {
+pub(crate) struct Admin<'a> {
     reads: &'a LoginReads<'a>,
     site: &'a Site,
     caps: Capabilities,
@@ -256,7 +257,11 @@ struct Admin<'a> {
 }
 
 impl<'a> Admin<'a> {
-    fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn new(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let admin = Admin::reading(reads, site, user);
         if let Some(running) = &site.running {
             let list_users = admin.caps.has_cap(reads, "list_users", &[]);
@@ -471,6 +476,9 @@ impl ActionSite for Admin<'_> {
 impl MenuUser for Admin<'_> {
     fn can(&self, cap: &str) -> bool {
         self.caps.has_cap(self, cap, &[])
+    }
+    fn classic_widgets(&self) -> bool {
+        classic_screen(self)
     }
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
@@ -795,6 +803,9 @@ impl PostsSite for Admin<'_> {
     }
     fn max_upload_size(&self) -> u64 {
         self.site.install.upload_max_size
+    }
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
     }
     fn post_class(&self, class: &str, post: &Post) -> String {
         let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);
@@ -1195,6 +1206,25 @@ impl TermsSite for Admin<'_> {
     fn term_link(&self, term: &Term, taxonomy: &str) -> String {
         let link = hyscribe_render::permalinks::term_link(&self.reads.reads, taxonomy, term);
         String::from_utf8_lossy(&link).into_owned()
+    }
+}
+
+impl WidgetsSite for Admin<'_> {
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        saves::Acting::registered_sidebars(self)
+    }
+    /// An extension theme's features or those its setup added; an embedded
+    /// theme's as exported, core's own among them.
+    fn supports(&self, feature: &str) -> bool {
+        let running = self.site.running.as_ref();
+        if running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        {
+            return true;
+        }
+        let theme = &self.site.theme;
+        let mut features = theme.registered("theme_features").iter();
+        self.site.option("stylesheet") == theme.slug()
+            && features.any(|(_, known)| known.as_bytes() == Some(feature.as_bytes()))
     }
 }
 
@@ -2014,6 +2044,7 @@ fn screen(
             return boot_with(admin, boot, &request, &preloads).map(|answer| served(admin, answer));
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
+        "/hs-admin/widgets" => widgets(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {
@@ -2216,6 +2247,9 @@ fn isolation_screen(
             let grid = hyscribe_admin::media::library_mode(admin, &args) == "grid";
             Some(Screen::Library { grid })
         }
+        // The block widgets editor's screen is the block editor's; the menu
+        // lists only the classic screen, so `admin.php` lets every user in.
+        "widgets" if hyscribe_admin::widgets::block_editor(admin) => Some(Screen::Editor),
         // `admin.php` turns away a user the menu does not let in before the
         // screen's `load-` action runs.
         "site-editor" if admin.can("edit_theme_options") => Some(Screen::SiteEditor {

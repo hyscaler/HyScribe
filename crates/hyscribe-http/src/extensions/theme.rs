@@ -8,6 +8,7 @@
 //! the page as it was before the tag. A block theme's page is kept too,
 //! for the extensions' `context` calls (SDK 0.6).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use hyscribe_admin::assets::{Assets, without_tags};
@@ -17,6 +18,7 @@ use hyscribe_ext::{
     Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
@@ -187,7 +189,7 @@ impl State {
             return None;
         }
         if !has(feature) {
-            return Some(CORE_SUPPORTS.contains(&feature));
+            return Some(self.core_support(feature));
         }
         let Some(kind) = kind else {
             return Some(true);
@@ -206,6 +208,12 @@ impl State {
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
             _ => Some(true),
         }
+    }
+
+    /// Whether core's own support of `feature` stands: not taken off
+    /// since core added it.
+    fn core_support(&self, feature: &str) -> bool {
+        CORE_SUPPORTS.contains(&feature) && !self.removed.iter().any(|known| known == feature)
     }
 }
 
@@ -230,6 +238,8 @@ struct State {
     english: bool,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
+    /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
+    removed: Vec<String>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
     /// `wp_scripts()`: the scripts registered and enqueued.
@@ -240,6 +250,8 @@ struct State {
     menus: Vec<String>,
     /// `register_sidebar()`'s sidebars, by ID in the order first registered.
     sidebars: Vec<Sidebar>,
+    /// `add_image_size()` and `set_post_thumbnail_size()`'s sizes.
+    image_sizes: Vec<AddedSize>,
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
@@ -524,6 +536,30 @@ impl Theme {
         Ok(Value::String(id))
     }
 
+    /// `add_image_size( $name, $width, $height, $crop )`, which
+    /// `set_post_thumbnail_size()` calls with `post-thumbnail`.
+    fn image_size(
+        &self,
+        name: &str,
+        (width, height): (u32, u32),
+        crop: &Value,
+    ) -> Result<Value, String> {
+        let size = AddedSize {
+            name: name.into(),
+            width,
+            height,
+            crop: crop.clone(),
+        };
+        image_sizes::add(&mut lock(&self.0).image_sizes, size)
+            .map_err(|why| why.why().to_string())?;
+        Ok(Value::Null)
+    }
+
+    /// The sizes the theme added, in the order added.
+    pub(crate) fn image_sizes(&self) -> Vec<AddedSize> {
+        lock(&self.0).image_sizes.clone()
+    }
+
     /// `add_theme_support( $feature )`, once.
     fn support(&self, feature: &str) {
         let supports = &mut lock(&self.0).supports;
@@ -551,12 +587,49 @@ impl Theme {
         Ok(Value::Null)
     }
 
+    /// `remove_theme_support( $feature )` of a classic theme: whether it was
+    /// supported. Core keeps `editor-style`, `widgets` and `menus`; the
+    /// custom header and background run more of core, not ported.
+    fn remove_support(&self, feature: &str) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        let header = [
+            "custom-header-uploads",
+            "custom-header",
+            "custom-background",
+        ];
+        if state.embedded.is_some() || header.contains(&feature) {
+            return Err(UNSERVED.into());
+        }
+        let added = state.supports.iter().any(|known| known == feature);
+        let kept = ["editor-style", "widgets", "menus"].contains(&feature);
+        if kept || !(added || state.core_support(feature)) {
+            return Ok(Value::Bool(false));
+        }
+        let within = format!("{feature}/");
+        state
+            .supports
+            .retain(|known| known != feature && !known.starts_with(&within));
+        state.support_args.retain(|(known, _)| known != feature);
+        if CORE_SUPPORTS.contains(&feature) {
+            state.removed.push(feature.into());
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// `wp_setup_widgets_block_editor()`, core's `after_setup_theme`
+    /// callback at priority 1: the block widgets editor supported again.
+    pub(crate) fn setup_widgets_block_editor(&self) {
+        lock(&self.0)
+            .removed
+            .retain(|known| known != "widgets-block-editor");
+    }
+
     /// `get_theme_support( $feature )`: false for a feature not supported,
     /// true for one added without arguments, else its last arguments.
     pub(crate) fn theme_support(&self, feature: &str) -> Value {
         let state = lock(&self.0);
         if !state.supports.iter().any(|known| known == feature) {
-            return Value::Bool(false);
+            return Value::Bool(state.classic && state.core_support(feature));
         }
         let added = state
             .support_args
@@ -588,8 +661,15 @@ impl Theme {
         }
         match call {
             ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
+            ThemeCall::RemoveSupport(feature) => self.remove_support(feature),
             ThemeCall::NavMenus(locations) => self.nav_menus(locations),
             ThemeCall::Sidebar(args) => self.sidebar(args),
+            ThemeCall::ImageSize(name, width, height, crop) => {
+                self.image_size(name, (*width, *height), crop)
+            }
+            ThemeCall::ThumbnailSize(width, height, crop) => {
+                self.image_size("post-thumbnail", (*width, *height), crop)
+            }
             ThemeCall::EditorStyle(_) => {
                 self.support("editor-style");
                 Ok(Value::Null)
@@ -739,7 +819,11 @@ impl Theme {
             return Ok(());
         }
         if asset.kind == AssetKind::Style {
-            state.assets.push((slug.into(), asset.clone()));
+            // `wp_register_style()` of a handle already registered keeps the
+            // first and answers false, which the SDK call cannot say.
+            if !state.assets.iter().any(|(_, a)| a.handle == asset.handle) {
+                state.assets.push((slug.into(), asset.clone()));
+            }
             return Ok(());
         }
         let footer = match asset.placement.as_str() {
@@ -765,9 +849,9 @@ impl Theme {
         Ok(())
     }
 
-    /// `wp_enqueue_style()` of a style an extension registered that needs
-    /// no other, or `wp_enqueue_script()`; as in PHP, a handle no one
-    /// registered prints nothing.
+    /// `wp_enqueue_style()` of a style an extension registered, the styles
+    /// it needs before it, or `wp_enqueue_script()`; as in PHP, a handle no
+    /// one registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
@@ -782,28 +866,30 @@ impl Theme {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
-        let Some((slug, asset)) = found.cloned() else {
-            return Ok(());
-        };
-        if !asset.deps.is_empty() {
-            return Err(UNSERVED.into());
-        }
-        let after = state.inline.iter().filter(|(h, _)| h == handle);
-        let after = after.map(|(_, css)| css.clone()).collect();
+        let chain = style_chain(&state.assets, handle)?;
         let siteurl = page.site.option("siteurl");
-        let folder = folder(&state.themes, &slug);
+        let links: Vec<Link> = chain
+            .into_iter()
+            .map(|(slug, asset)| {
+                let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
+                let folder = folder(&state.themes, &slug);
+                Link {
+                    after: after.map(|(_, css)| css.clone()).collect(),
+                    href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
+                    handle: asset.handle,
+                    version: asset.version,
+                    // `wp_register_style()`'s default.
+                    media: Some(asset.placement)
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or("all".into()),
+                }
+            })
+            .collect();
         drop(state);
-        lock(&page.enqueued).enqueue_style(Link {
-            handle: handle.into(),
-            href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
-            version: asset.version,
-            // `wp_register_style()`'s default.
-            media: Some(asset.placement)
-                .filter(|m| !m.is_empty())
-                .unwrap_or("all".into()),
-            after,
-        });
+        let mut enqueued = lock(&page.enqueued);
+        links
+            .into_iter()
+            .for_each(|link| enqueued.enqueue_style(link));
         Ok(())
     }
 
@@ -1328,6 +1414,61 @@ impl Theme {
         let state = lock(&self.0);
         (state.menus.clone(), state.sidebars.clone())
     }
+}
+
+/// The styles `handle` brings to the queue, each with the slug of its
+/// extension, as `WP_Dependencies::all_deps()` orders them: what a style
+/// needs before it, depth first, each once, on a stack of its own so a long
+/// chain cannot overflow the thread's. A style that needs a handle no
+/// extension registered (core's included, which are not served) stops the
+/// walk: it and what needs it are left out, but those already placed stay,
+/// as in PHP. A handle registered twice is its first, as `add()` keeps it. A
+/// handle no extension registered brings none, and a style that needs itself
+/// is refused.
+fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, Asset)>, String> {
+    let mut registered: HashMap<&str, &(String, Asset)> = HashMap::new();
+    for entry in assets {
+        registered.entry(&entry.1.handle).or_insert(entry);
+    }
+    let complete = |entry: &(String, Asset)| {
+        entry
+            .1
+            .deps
+            .iter()
+            .all(|dep| registered.contains_key(dep.as_str()))
+    };
+    let mut chain: Vec<(String, Asset)> = Vec::new();
+    let Some(first) = registered.get(handle).filter(|entry| complete(entry)) else {
+        return Ok(chain);
+    };
+    let mut done: HashSet<&str> = HashSet::new();
+    let mut open: HashSet<&str> = HashSet::from([handle]);
+    let mut stack = vec![(*first, 0)];
+    while let Some((entry, next)) = stack.last_mut() {
+        let entry = *entry;
+        let Some(dep) = entry.1.deps.get(*next) else {
+            let (slug, asset) = entry;
+            done.insert(&asset.handle);
+            open.remove(asset.handle.as_str());
+            chain.push((slug.clone(), asset.clone()));
+            stack.pop();
+            continue;
+        };
+        *next += 1;
+        if done.contains(dep.as_str()) {
+            continue;
+        }
+        if open.contains(dep.as_str()) {
+            return Err(format!("{dep} would need itself"));
+        }
+        // A style on the stack has every dependency registered, by `complete`.
+        let Some(needed) = registered.get(dep.as_str()).filter(|n| complete(n)) else {
+            break;
+        };
+        open.insert(dep);
+        stack.push((*needed, 0));
+    }
+    Ok(chain)
 }
 
 #[cfg(test)]

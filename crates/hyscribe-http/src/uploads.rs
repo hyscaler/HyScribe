@@ -25,6 +25,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use crate::Site;
 
 pub(crate) mod attach;
+mod edit;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;
@@ -114,6 +115,43 @@ pub struct Uploads {
     hooks: Arc<dyn UploadHooks>,
     /// With a bucket, the folder the personal data exports are kept in.
     exports: Option<Arc<Local>>,
+}
+
+/// The files of the attachments the scheduled delete of the trash removes,
+/// kept until its action commits and then deleted from the uploads store,
+/// the folder or the bucket.
+pub struct CronFiles {
+    uploads: Arc<Uploads>,
+    kept: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl CronFiles {
+    /// Files deleted from `uploads`.
+    pub fn new(uploads: Arc<Uploads>) -> CronFiles {
+        CronFiles {
+            uploads,
+            kept: std::sync::Mutex::default(),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<(Vec<u8>, Vec<u8>)>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl hyscribe_write::cron::Files for CronFiles {
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.kept().extend(files);
+    }
+
+    fn settle(&self, committed: bool) {
+        let files = std::mem::take(&mut *self.kept());
+        if committed {
+            self.uploads.delete(&files);
+        }
+    }
 }
 
 /// Where the files of the uploads are, for what serves them.
@@ -303,6 +341,8 @@ pub(crate) enum Refused {
     /// An insert `wpdb` refused for text that is not valid UTF-8, with its
     /// `$last_error`: PHP leaves the file it wrote.
     Invalid(String),
+    /// An error PHP gives: its code, message and status.
+    Error(&'static str, &'static str, u16),
 }
 
 impl From<hyscribe_write::Error> for Refused {
@@ -843,9 +883,10 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(&|name| {
-            site.raw_option(name).to_vec()
-        });
+        let sizes = hyscribe_image::subsizes::registered_image_subsizes(
+            &|name| site.raw_option(name).to_vec(),
+            &site.added_image_sizes(),
+        );
         let host = hyscribe_render::link::host(site.raw_option("siteurl"));
         let (bytes, file, mime) = (
             handled.bytes.clone(),

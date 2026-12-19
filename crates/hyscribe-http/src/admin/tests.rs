@@ -1351,6 +1351,7 @@ async fn refusals() {
         ),
         ("/hs-admin/export?x=1", false, None),
         ("/hs-admin/plugins", false, Some(StatusCode::FORBIDDEN)),
+        ("/hs-admin/widgets", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/site-health", false, Some(StatusCode::FORBIDDEN)),
         (
             "/hs-admin/export-personal-data",
@@ -1482,7 +1483,7 @@ async fn the_plugins_screen_is_php_s() {
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
     // The default install's list is empty: PHP's message, once, which
     // hs-admin follows with where extensions come from.
-    let none = hyscribe_admin::plugins::NONE_AVAILABLE;
+    let none = "No plugins are currently available.";
     assert_eq!(php.matches(none).count(), 1);
     let php = php
         .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/")

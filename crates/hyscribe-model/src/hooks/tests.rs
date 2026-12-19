@@ -652,3 +652,84 @@ fn has_action_follows_the_dispatcher() {
         assert!(!has_action("unattached"));
     });
 }
+
+/// A dispatcher that does not run extensions' blocks answers nothing for
+/// them.
+#[test]
+fn a_dispatcher_runs_no_blocks_by_default() {
+    let bare = Fixed {
+        answer: Value::Null,
+        seen: Mutex::new(Vec::new()),
+    };
+    assert!(
+        bare.render_block("ext/card", [Value::Null, Value::Null, Value::Null])
+            .is_none()
+    );
+    assert!(bare.block_type("ext/card").is_none());
+    assert!(bare.block_hooks().is_empty());
+}
+
+/// An extension with one block type, one hooked block and a render
+/// callback, and a filter that answers `null`.
+struct Blocks;
+
+impl Dispatch for Blocks {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("maybe_")
+    }
+
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        if hook == "maybe_null" {
+            Value::Null
+        } else {
+            Value::Int(7)
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn block_type(&self, name: &str) -> Option<ExtBlock> {
+        (name == "ext/card").then(|| ExtBlock {
+            name: name.into(),
+            metadata: Value::Null,
+            dynamic: true,
+        })
+    }
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        vec![("core/post-title".into(), "after".into(), "ext/card".into())]
+    }
+
+    fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
+        (name == "ext/card").then(|| args[1].clone())
+    }
+}
+
+#[test]
+fn the_block_functions_ask_the_dispatcher_of_the_thread() {
+    assert!(!has_dispatch() && !has_block_hooks() && !has_filter("maybe_null"));
+    assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
+    assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
+    scoped(&dispatch, || {
+        assert!(has_dispatch() && has_block_hooks() && has_filter("maybe_null"));
+        assert!(!has_filter("other"));
+        assert_eq!(
+            block_type("ext/card").map(|b| b.name),
+            Some("ext/card".into())
+        );
+        assert!(block_type("ext/other").is_none());
+        assert_eq!(
+            block_hooks(),
+            [("core/post-title".into(), "after".into(), "ext/card".into())]
+        );
+        let args = [Value::Null, Value::Int(5), Value::Null];
+        assert_eq!(render_block("ext/card", args.clone()), Some(Value::Int(5)));
+        assert!(render_block("ext/other", args).is_none());
+        // An answer of `null` is taken, where `apply_filters` keeps the value.
+        let answer = apply_filters_taking_any("maybe_null", Value::Int(1), Vec::new);
+        assert_eq!(answer, Value::Null);
+        let answer = apply_filters_taking_any("maybe_int", Value::Int(1), Vec::new);
+        assert_eq!(answer, Value::Int(7));
+    });
+}

@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
-    hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
+    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls, user_options, widgets,
 };
 
@@ -115,6 +115,10 @@ hyscribe_sdk::callbacks! {
         Form => form_route,
         Scripts => scripts,
         Block => block,
+        CardRender => card,
+        BlockContext => block_context,
+        HookedTypes => hooked_types,
+        HookedBlock => hooked_block,
         SiteTitle => site_title,
         PasswordForm => password_form,
         CformAction => cform_action,
@@ -371,6 +375,9 @@ fn kept(wpdb: &db::Db, returned: &dyn Debug, rows: &[Vec<db::Field>]) -> String 
 fn sql_round(args: Vec<Value>) -> Answer {
     let mut wpdb = db::Db::default();
     let query = first(&args);
+    if query == "transaction" {
+        return transaction_round(args.get(1).and_then(Value::text).unwrap_or_default());
+    }
     if query != "helpers" {
         let statement = match args.get(1..) {
             Some(rest) if !rest.is_empty() => db::prepare(&query, rest),
@@ -407,6 +414,48 @@ fn sql_round(args: Vec<Value>) -> Answer {
     let counted = wpdb.query(format!("SELECT COUNT(*) FROM {table}"));
     steps.push(kept(&wpdb, &counted, &[]));
     text(steps.join("\n"))
+}
+
+/// A row added to the own table in a transaction, which then ends as `how`
+/// says: what the transaction answered.
+fn transaction_round(how: &str) -> Answer {
+    let table = db::table(LOG).map_err(why)?;
+    let add = || {
+        let mut wpdb = db::Db::default();
+        let added = wpdb.insert(&table, &[("message", Value::from(how))], &["%s"]);
+        added.map(drop).ok_or(SdkError::Failed(wpdb.last_error))
+    };
+    let ended = match how {
+        "left" => db::begin().and_then(|begun| add().map(|()| begun)),
+        "twice" => db::transaction(Ok).and_then(|begun| db::commit().map(|()| begun)),
+        "back" => db::rollback().map(|()| db::Begun::Transaction),
+        how => db::transaction(|begun| {
+            add()?;
+            match how {
+                "trap" => trap(Vec::new()).map(|_| begun).map_err(SdkError::Failed),
+                "loop" => spin(Vec::new()).map(|_| begun).map_err(SdkError::Failed),
+                "error" => Err(SdkError::Invalid("undone".into())),
+                "nested" => db::transaction(Ok),
+                "truncate" => db::truncate(LOG).map(|()| begun),
+                "statement" => {
+                    let mut wpdb = db::Db::default();
+                    let emptied = wpdb.query(format!("TRUNCATE TABLE {table}"));
+                    emptied.map(|_| begun).ok_or(SdkError::Invalid(wpdb.last_error))
+                }
+                _ => Ok(begun),
+            }
+        }),
+    };
+    text(format!("{ended:?}"))
+}
+
+/// The index the manifest declares on `wp_comments`.
+const INDEX: &str = "comments.ext_idx_type";
+
+/// Whether `asked` changed the table, kept in the option `ext`.
+fn index_round(asked: Result<bool, SdkError>) -> Result<(), String> {
+    let changed = Value::Bool(asked.map_err(why)?);
+    options::set("ext", &changed, None).map(drop).map_err(why)
 }
 
 /// A helper of `$wpdb` on the table `ext_fields`, as a line of
@@ -882,7 +931,11 @@ fn values_on() -> bool {
 /// The JSON of the first member named `name` in `json`, at any depth.
 fn member<'a>(json: &'a str, name: &str) -> &'a str {
     let key = format!("{}:", json::string(name));
-    let rest = json.find(&key).map_or("", |at| &json[at + key.len()..]);
+    // PHP escapes the slashes of a name such as `ns/name`.
+    let escaped = key.replace('/', "\\/");
+    let found = json.find(&key).map(|at| &json[at + key.len()..]);
+    let found = found.or_else(|| json.find(&escaped).map(|at| &json[at + escaped.len()..]));
+    let rest = found.unwrap_or("");
     let (mut depth, mut quoted, mut escaped) = (0u32, false, false);
     for (at, c) in rest.char_indices() {
         let end = match c {
@@ -965,6 +1018,152 @@ fn block(args: Vec<Value>) -> Answer {
             Ok(content)
         }
     })
+}
+
+/// The block `render_callback` of the `blocks` state: what the block was
+/// handed, as JSON, before its inner blocks' markup.
+fn card(args: Vec<Value>) -> Answer {
+    let block = json_of(args.get(2));
+    // Plain text, as `key=value;...`: no quote or dash for the texturizing
+    // of the page to change, so PHP's and the extension's agree byte for byte.
+    let raw = |json: &str, name: &str| match member(json, name) {
+        "" => "null".to_string(),
+        found => found.trim_matches('"').replace("\\/", "/"),
+    };
+    let context = member(&block, "context");
+    let query = member(context, "query");
+    let per_page = if query.is_empty() { "null".into() } else { raw(query, "perPage") };
+    let inner = member(member(&block, "parsed_block"), "innerBlocks")
+        .matches("\"blockName\"")
+        .count();
+    let attributes = json_of(args.first());
+    let fields = [
+        ("name", raw(&block, "name")),
+        ("label", raw(&attributes, "label")),
+        ("postId", raw(context, "postId")),
+        ("postType", raw(context, "postType")),
+        ("queryId", raw(context, "queryId")),
+        ("perPage", per_page),
+        ("scope", raw(context, "hyscribe-test/scope")),
+        ("filtered", raw(context, "hyscribe-test/filtered")),
+        ("extra", raw(context, "hyscribe-test/extra")),
+        ("undecl", raw(context, "hyscribe-test/undeclared")),
+        ("keys", members(context).to_string()),
+        ("inner", inner.to_string()),
+    ];
+    let fields: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!("<i class=\"ext-bc\">{}</i>{content}", fields.join(";")))
+}
+
+/// The number of members of the JSON object `json`.
+fn members(json: &str) -> usize {
+    let (mut depth, mut quoted, mut escaped, mut count) = (0u32, false, false, 0);
+    for c in json.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// `json` without its member `name`.
+fn without(json: &str, name: &str) -> String {
+    let found = member(json, name);
+    if found.is_empty() {
+        return json.to_string();
+    }
+    let key = json::string(name);
+    let escaped = key.replace('/', "\\/");
+    let whole = |key: &str| format!("{key}:{found}");
+    for key in [key, escaped] {
+        let own = whole(&key);
+        for pattern in [format!("{own},"), format!(",{own}"), own] {
+            if json.contains(&pattern) {
+                return json.replacen(&pattern, "", 1);
+            }
+        }
+    }
+    json.to_string()
+}
+
+/// `render_block_context`: the card is told the context was filtered, and
+/// by its label has more added, a scope and the post taken out, or the
+/// post's type changed.
+fn block_context(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let context = json_of(args.first());
+    let block = json_of(args.get(1));
+    let named = member(&block, "blockName").replace("\\/", "/") == "\"hyscribe-test/card\"";
+    if !named {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let label = member(member(&block, "attrs"), "label").trim_matches('"').to_string();
+    let mut added = vec!["\"hyscribe-test/filtered\":\"yes\"".to_string()];
+    let mut object = context;
+    match label.as_str() {
+        "add" => {
+            added.push("\"hyscribe-test/extra\":\"added\"".into());
+            added.push("\"hyscribe-test/undeclared\":\"added\"".into());
+        }
+        "drop" => {
+            object = without(&without(&object, "hyscribe-test/scope"), "postId");
+        }
+        "change" => {
+            let own = format!("\"postType\":{}", member(&object, "postType"));
+            if object.contains(&own) {
+                object = object.replacen(&own, "\"postType\":\"changed\"", 1);
+            }
+        }
+        _ => {}
+    }
+    let more = added.join(",");
+    let object = match object.strip_suffix('}') {
+        Some(open) if open.len() > 1 => format!("{open},{more}}}"),
+        _ => format!("{{{more}}}"),
+    };
+    Ok(Value::Json(object))
+}
+
+/// `hooked_block_types`: the hooked block goes before the site title too.
+fn hooked_types(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let types = json_of(args.first());
+    let at = (first_of(&args, 1), first_of(&args, 2));
+    if at != ("before".to_string(), "core/site-title".to_string()) {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let added = "\"hyscribe-test\\/hooked\"";
+    Ok(Value::Json(match types.strip_suffix(']') {
+        Some(open) if open.len() > 1 => format!("{open},{added}]"),
+        _ => format!("[{added}]"),
+    }))
+}
+
+fn first_of(args: &[Value], at: usize) -> String {
+    args.get(at).and_then(Value::text).unwrap_or_default().to_string()
+}
+
+/// `hooked_block_hyscribe-test/hooked`: the block is labeled with where it goes.
+fn hooked_block(args: Vec<Value>) -> Answer {
+    let position = first_of(&args, 2);
+    Ok(Value::Json(format!(
+        "{{\"blockName\":\"hyscribe-test\\/hooked\",\"attrs\":{{\"label\":\"hooked-{position}\"}},\"innerBlocks\":[],\"innerHTML\":\"\",\"innerContent\":[]}}"
+    )))
 }
 
 fn site_title(args: Vec<Value>) -> Answer {
@@ -1590,11 +1789,12 @@ fn context_round(_: Vec<Value>) -> Answer {
         &format::strip_shortcodes("fail"),
         &context::is("is_fail", &[]),
         &context::get("get_fail", &[]),
+        &context::get("is_plugin_active", &[Value::from("fail")]),
         &format::strip_shortcodes("[ext]a[gallery]"),
         &format::get_the_excerpt(1),
         &format::wp_hash("d"),
         &format::get_avatar_url(&Value::Int(1), Some(96)),
-        &context::get("bytes", &[]),
+        &context::get("is_plugin_inactive", &[]),
         &format::wp_hash_scheme("d", "ext_scheme"),
         &format::wp_hash_scheme("d", "other"),
         &format::wp_hash_scheme("d", "nonce"),
@@ -2428,6 +2628,7 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_author_posts_url(1),
         &reads::count_user_posts(1, &["post"]),
         &reads::get_users("{}"),
+        &format::get_avatar_url(&Value::Int(1), Some(96)),
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
         &reads::get_the_author_meta("user_url", 1),
@@ -2462,6 +2663,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
     rounds(&[
         &rewrite::add_rule("x$", "index.php?x=1", true),
         &rewrite::add_query_var("x"),
+        &image_sizes::add("ext_wide", 1, 1, &Value::Bool(true)),
         &rewrite::respond(200, &[], b""),
         &rewrite::redirect("/x", 301, "by"),
         &rewrite::set_404(),
@@ -2494,6 +2696,15 @@ fn front_routes() -> Result<(), SdkError> {
         rewrite::add_query_var(name)?;
     }
     Ok(())
+}
+
+/// The image sizes the plugin it stands in for adds: a width with any
+/// height, a square crop and one cropped from a corner.
+fn image_size_list() -> Result<(), SdkError> {
+    let corner = Value::Json(r#"["left","top"]"#.into());
+    image_sizes::add("ext_wide", 600, 0, &Value::Bool(false))?;
+    image_sizes::add("ext_crop", 200, 200, &Value::Bool(true))?;
+    image_sizes::add("ext_corner", 100, 100, &corner)
 }
 
 /// Its callbacks on `parse_request` and `template_redirect`, which a
@@ -2905,11 +3116,13 @@ fn slow(_: Vec<Value>) -> Answer {
     Ok(Value::Int(sent.count() as i64))
 }
 
-/// Its role made from the author's, given its own capabilities and those
-/// core lets it, then brought in line with the administrator's (SDK 0.8).
+/// Its role made from a base role of its own, given its own capabilities
+/// and those core lets it, then brought in line with the administrator's
+/// (SDK 0.8). A core role's capabilities are not ones a manifest names.
 fn add_roles() -> Result<(), SdkError> {
-    roles::add_from("ext_manager", "Ext Manager", "author")?;
-    roles::add_from("ext_manager", "Again", "author")?;
+    roles::add("ext_base", "Ext Base", &[("read", true), ("ext_cap", true)])?;
+    roles::add_from("ext_manager", "Ext Manager", "ext_base")?;
+    roles::add_from("ext_manager", "Again", "ext_base")?;
     roles::add_cap("administrator", "ext_cap", true)?;
     roles::add_cap("ext_manager", "ext_cap", false)?;
     roles::add_cap("ext_manager", "view_site_health_checks", true)?;
@@ -3554,6 +3767,7 @@ impl Plugin for Guest {
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;
+        image_size_list().map_err(why)?;
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),
@@ -3562,6 +3776,16 @@ impl Plugin for Guest {
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;
+        // The block types and filters of the `blocks` state: a package
+        // with no `block.json` in these folders has no block types, and the
+        // filters answer only in that state.
+        blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
+        hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
+        hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
+        let name = "hooked_block_hyscribe-test/hooked";
+        hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
         let answered = in_init();
         if answered == IN_INIT {
@@ -3579,6 +3803,17 @@ impl Plugin for Guest {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
                     Some("posts") => insert_posts().map_err(why),
+                    Some("index") => index_round(db::add_index(INDEX)),
+                    Some("index-other") => index_round(db::add_index("comments.other")),
+                    Some("index-late") => {
+                        db::begin().and_then(|_| db::rollback()).map_err(why)?;
+                        index_round(db::add_index(INDEX))
+                    }
+                    Some("index-unopened") => {
+                        let _ = db::begin();
+                        index_round(db::add_index(INDEX))
+                    }
+                    Some("index-early") => index_round(db::drop_index(INDEX)),
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),
                     Some("dates") => record_dates().map_err(why),
@@ -3628,6 +3863,7 @@ impl Plugin for Guest {
             Some("table") => log_table()
                 .and_then(|_| db::truncate(LOG))
                 .map_err(why),
+            Some("index") => index_round(db::add_index(INDEX)),
             Some("refuse") => Err("refused".into()),
             _ => Ok(()),
         }
@@ -3637,6 +3873,8 @@ impl Plugin for Guest {
     fn uninstall() -> Result<(), String> {
         match switched().as_deref() {
             Some("table") => db::drop(LOG).map_err(why),
+            Some("index") => index_round(db::drop_index(INDEX)),
+            Some("held") => db::transaction(|_| db::drop(LOG)).map_err(why),
             Some("refuse") => Err("refused".into()),
             Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
             _ => Ok(()),

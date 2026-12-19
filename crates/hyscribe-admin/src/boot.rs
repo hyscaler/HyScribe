@@ -29,7 +29,7 @@ const BUILD_URL: &str = "/wp-includes/build/";
 const CRITICAL: &str = include_str!("boot/critical.html");
 
 /// The paths a boot screen preloads, as `wp_*_preload_data()` lists them.
-pub const PRELOADS: [(&str, &str); 2] = [
+const PRELOADS: [(&str, &str); 2] = [
     (
         "GET",
         "/?_fields=description,generate_animated_image_subsizes,gmt_offset,home,image_max_bit_depth,image_sizes,image_size_threshold,image_strip_meta,name,site_icon,site_icon_url,site_logo,timezone_string,url,page_for_posts,page_on_front,show_on_front",

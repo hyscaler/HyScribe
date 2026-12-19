@@ -3021,9 +3021,11 @@ mod tests;
 
 mod accounts;
 pub mod cache;
+mod core_index;
 pub mod delta;
 mod dialect;
 mod install;
+mod open;
 mod people;
 mod record;
 mod statement;
@@ -3031,6 +3033,7 @@ mod write;
 
 pub use accounts::{Accounts, Granted};
 pub use install::{Installer, Rows};
+pub use open::Open;
 pub use statement::Column;
 pub use write::{
     CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,

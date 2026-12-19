@@ -37,9 +37,6 @@ const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\
 /// HyScribe folder, in place of PHP's `WP_PLUGIN_DIR`.
 const PLUGIN_DIR: &str = "hyscribe/plugins/";
 
-/// PHP's message for a site without plugins.
-pub const NONE_AVAILABLE: &str = "No plugins are currently available.";
-
 /// The empty list's message: PHP's, then where extensions come from, as
 /// the screen has no Add Plugin button (they are installed on the server).
 pub const NONE_INSTALLED: &str = "No plugins are currently available. Extensions are installed on the server with <code>hyscribe plugin install</code>; see <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/service.md\">HyScribe&#8217;s commands</a>.";

@@ -687,6 +687,44 @@ impl Site for TestSite {
         Ok(())
     }
 
+    /// Keeps each call in the log; `ext_sql` names what fails (`begin`,
+    /// `commit`) or takes long (`slow-begin`), or a transaction open already.
+    fn begin(&self, slug: &str) -> Result<Begun, String> {
+        let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
+        self.note(format!("begin {slug}"));
+        match asked.as_deref() {
+            Some(b"begin") => Err(FAIL.into()),
+            Some(b"savepoint") => Ok(Begun::Savepoint),
+            Some(b"slow-begin") => {
+                std::thread::sleep(Duration::from_millis(80));
+                Ok(Begun::Transaction)
+            }
+            _ => Ok(Begun::Transaction),
+        }
+    }
+
+    fn commit(&self, begun: Begun) -> Result<(), String> {
+        self.note(format!("commit {begun:?}"));
+        match self.option("ext_sql") {
+            Some(asked) if asked == text("commit") => Err(FAIL.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn rollback(&self, begun: Begun) {
+        self.note(format!("rollback {begun:?}"));
+    }
+
+    /// Keeps the call in the log; fails while `ext_fail` is set.
+    fn core_index(&self, index: &sql::CoreIndex, add: bool) -> Result<bool, String> {
+        if self.option("ext_fail").is_some() {
+            return Err(FAIL.into());
+        }
+        let (table, name) = (index.table(), index.name());
+        self.note(format!("index {table} {name} {:?} {add}", index.columns()));
+        Ok(true)
+    }
+
     /// Keeps the statement and its bounds in the log; answers two rows, or
     /// what the option `ext_sql` names: `server`, `large`, `cut` or `fail`,
     /// or `slow`, two rows after 80 ms (`prefix` fails the prefix instead).

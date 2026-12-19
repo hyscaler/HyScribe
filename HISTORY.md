@@ -6,6 +6,23 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
 
+## 2026-12-18: Deep or looping term and page trees render safely
+
+- The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
+- The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
+- Hiding empty terms of a deep tree takes time linear in the terms, not cubic
+
+## 2026-12-18: A loop of comment parents no longer stalls a comment post
+
+- A REST update can set a comment's parent to itself or to one of its replies, as PHP allows. A later comment posted under such a loop made the walk up the thread, which finds the comment's page, read the database until the request's time limit. The walk now stops at the first comment it sees twice and takes the last one before it as the top of the thread.
+- The note thread check already stopped at a repeat. A test inserts two comments that are each other's parent and shows the walk answers at once.
+
+## 2026-12-17: Extensions hold transactions and declare indexes on core tables
+
+- `db::transaction( callback )` (SDK 0.9) makes an extension's statements and writes one unit: committed together, or undone together by an error, a trap, a timeout, or a return that leaves it open, and by the host 2 seconds after it opened whatever the extension does. Within an action or another extension's transaction it is a savepoint, and says so ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amended)
+- The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
+- Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
+
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 
 - Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-19: Upload hooks reach extensions
+
+- `wp_handle_upload_prefilter` and `wp_handle_sideload_prefilter` now run extensions' filters over the file array as `$_FILES` gives it; a changed name or type is taken, and a message or a code above 0 in `error` stops the upload with that message, as WordPress does
+- `upload_size_limit` runs over the upload size limit, so an extension can lower it; it can never raise it past `UPLOAD_MAX_SIZE`. The filtered limit is what hs-admin prints and what the upload handler holds a file to
+- A site without extensions answers every upload as before; the recorded upload answers are unchanged
+
 ## 2026-12-18: Unused code pruned
 
 - Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests

@@ -223,9 +223,6 @@ async fn media_writes_match_php() {
     let mut compared = 0;
     let mut db = loaded().await;
     for case in writes {
-        if case.flags.contains("restore") {
-            db = loaded().await;
-        }
         as_role(&db, case.role).await;
         let (site, cookies) = site(&db, dir.path(), case.flags.contains("trash")).await;
         let response = sent(&site, &cookies, case.body).await;
@@ -234,6 +231,10 @@ async fn media_writes_match_php() {
         let ours = rand_masked(&now_masked(&page_of(response).await));
         settled(&case.answer, &ours, &what);
         compared += 1;
+        // As the golden does, a write is undone after its case.
+        if case.flags.contains("restore") {
+            db = loaded().await;
+        }
     }
     assert_eq!(compared, 63);
     let kept: Vec<_> = names

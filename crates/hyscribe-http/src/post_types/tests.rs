@@ -59,3 +59,28 @@ async fn a_failed_listing_of_a_term_archive_fails_the_request() {
     }
     assert!(answered.is_err());
 }
+
+/// A post of an extension's type is linked by its query var under plain
+/// permalinks, which takes the reads, and a post of core's type is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_post_is_linked_by_its_query_var() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let types = vec![PostType::registered(
+        "ext_item",
+        &json(r#"{"public":true}"#),
+    )];
+    let site = crate::tests::site_over(
+        Rewriter::of_types(types, Vec::new()),
+        crate::tests::fixture_config(),
+    )
+    .await;
+    let post = |post_type: &str| hyscribe_model::Post {
+        id: 7,
+        post_type: post_type.into(),
+        status: "publish".into(),
+        name: b"one".to_vec(),
+        ..hyscribe_model::Post::default()
+    };
+    assert_eq!(site.links(vec![post("ext_item")]).await, ["/?ext_item=one"]);
+    assert_eq!(site.links(vec![post("post")]).await, ["/?p=7"]);
+}

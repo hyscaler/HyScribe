@@ -2047,7 +2047,8 @@ fn headers_sent(
     ends: bool,
 ) {
     let attached = |r: &&extensions::Running| {
-        r.request.attached("wp_headers") || r.request.attached("send_headers")
+        let hooks = ["wp_headers", "send_headers"];
+        hooks.iter().any(|hook| r.request.attached(hook))
     };
     let Some(running) = site.running.as_ref().filter(attached) else {
         return;

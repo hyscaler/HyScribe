@@ -416,3 +416,27 @@ async fn actions_and_events_send_nothing() {
         "a cron event"
     );
 }
+
+/// A feed the client has ends at `send_headers`, as in PHP: the
+/// extensions' `template_redirect` callbacks never run, so a request that
+/// one of them would answer is a 304 all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_the_client_has_ends_before_template_redirect() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _config) = active(dir.path(), false).await;
+    let (status, headers, _) = asked_with(&site, "GET", "/?feed=rss2", &[]).await;
+    assert_eq!(status, 200);
+    let etag = headers[header::ETAG].to_str().unwrap().to_string();
+    let sent = [("If-None-Match", etag.as_str())];
+    for late in ["1", "99", "100", "101"] {
+        let uri = format!("/?feed=rss2&ext_late={late}");
+        let (status, headers, body) = asked_with(&site, "GET", &uri, &[]).await;
+        assert_eq!(status, 200, "{late}");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=UTF-8");
+        assert_eq!(body, if late == "1" { "late" } else { late }, "{late}");
+        let (status, _, body) = asked_with(&site, "GET", &uri, &sent).await;
+        assert_eq!(status, 304, "{late}");
+        assert_eq!(body, "", "{late}");
+    }
+}

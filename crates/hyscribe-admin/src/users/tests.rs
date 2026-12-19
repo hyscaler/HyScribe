@@ -305,7 +305,8 @@ fn extension_columns_are_listed_and_filled() {
     let role = Role("administrator");
     let path = "/hs-admin/users";
     let site = role.site();
-    let request = crate::tests::request(&format!("{site}{path}"), path, &crate::tests::BROWSER);
+    let canonical = format!("{site}{path}");
+    let request = crate::tests::request(&canonical, path, &crate::tests::BROWSER);
     let page = |answers: &[(&str, Value)]| {
         let (answer, fired) = hyscribe_testkit::hooks::recorded(answers, || {
             users(&role, &UserArgs::default(), &request)

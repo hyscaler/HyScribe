@@ -315,7 +315,8 @@ fn the_profile_hooks_print_after_the_application_passwords() {
     let role = Role("administrator");
     let site = role.site();
     let page = |path: &str, own: bool, prints: &[(&str, &str)]| {
-        let request = request_at(&site, &format!("{site}{path}"), path, &BROWSER);
+        let canonical = format!("{site}{path}");
+        let request = request_at(&site, &canonical, path, &BROWSER);
         let args = EditArgs {
             user_id: Some("1".into()),
             ..EditArgs::default()

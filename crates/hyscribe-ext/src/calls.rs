@@ -1252,7 +1252,9 @@ fn ported(taxonomy: &Taxonomy, types: &[&str]) -> Result<(OwnTaxonomy, String), 
 /// A taxonomy of `tax_input` that is left out, as PHP leaves out one it does
 /// not know, when the extension may not write it or did not register it; one
 /// whose term writes are not ported stays a failure.
-fn left_out<T>(found: Result<T, SdkError>) -> Result<Option<T>, SdkError> {
+fn left_out(
+    found: Result<(OwnTaxonomy, String), SdkError>,
+) -> Result<Option<(OwnTaxonomy, String)>, SdkError> {
     match found {
         Ok(taxonomy) => Ok(Some(taxonomy)),
         Err(SdkError::Failed(why)) => Err(SdkError::Failed(why)),

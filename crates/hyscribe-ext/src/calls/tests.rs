@@ -655,14 +655,17 @@ fn a_term_answer_of_another_kind_is_a_failure() {
 /// is left out; one that is not ported fails the insert.
 #[test]
 fn tax_input_leaves_out_what_php_leaves_out() {
-    assert_eq!(left_out(Ok(1)), Ok(Some(1)));
-    assert_eq!(left_out::<u8>(Err(SdkError::Denied("no".into()))), Ok(None));
+    let own = || OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical: false,
+        object_types: vec![],
+    };
+    let found = (own(), "edit_posts".to_string());
+    assert_eq!(left_out(Ok(found.clone())), Ok(Some(found)));
+    assert_eq!(left_out(Err(SdkError::Denied("no".into()))), Ok(None));
+    assert_eq!(left_out(Err(SdkError::Invalid("no".into()))), Ok(None));
     assert_eq!(
-        left_out::<u8>(Err(SdkError::Invalid("no".into()))),
-        Ok(None)
-    );
-    assert_eq!(
-        left_out::<u8>(Err(SdkError::Failed("not ported".into()))),
+        left_out(Err(SdkError::Failed("not ported".into()))),
         Err(SdkError::Failed("not ported".into()))
     );
 }

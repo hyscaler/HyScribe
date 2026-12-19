@@ -344,6 +344,10 @@ fn log_table() -> Result<Vec<String>, SdkError> {
 fn db_round(args: Vec<Value>) -> Answer {
     let name = match args.first() {
         Some(Value::Text(name)) if name == "shop" => return shop_round(),
+        Some(Value::Text(name)) if name == "unported" => {
+            let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
+            return rounds(&[&posts::insert(input)]);
+        }
         Some(Value::Text(name)) => name.clone(),
         _ => LOG.into(),
     };
@@ -3675,6 +3679,9 @@ impl Plugin for Guest {
         // A store's own categories, which its term writes reach.
         let hierarchical = r#"{"hierarchical":true}"#;
         content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical).map_err(why)?;
+        // One whose term writes are not ported, for its `tax_input`.
+        let odd = r#"{"default_term":"none"}"#;
+        content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;

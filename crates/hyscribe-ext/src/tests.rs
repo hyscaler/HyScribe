@@ -1042,6 +1042,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
                     Key::String("hierarchical".into()),
                     Value::Bool(true)
                 )]),
+            },
+            Taxonomy {
+                name: "ext_odd".into(),
+                object_types: vec!["ext_item".into()],
+                args: Value::Array(vec![(Key::String("default_term".into()), text("none"))]),
             }
         ]
     );
@@ -2315,7 +2320,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     let logged = site.logged();
     let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true} []"#;
     assert!(logged.contains(&inserted.to_string()));
-    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind", "ext_cat"]"#;
+    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind", "ext_cat", "ext_odd"]"#;
     assert!(logged.contains(&updated.to_string()), "{logged:?}");
     assert!(logged.contains(&"user option ext global false".to_string()));
     for removed in ["Trash 70", "Untrash 70", "Delete(true) 70"] {

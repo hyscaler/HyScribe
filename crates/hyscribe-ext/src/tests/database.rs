@@ -531,6 +531,23 @@ fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A `tax_input` taxonomy whose term writes are not ported fails the insert,
+/// where an unknown one is left out.
+#[test]
+fn tax_input_of_an_unported_taxonomy_fails_the_insert() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let answered = loaded
+        .request(&site)
+        .filter("ext_db", text("unported"), &[]);
+    let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+    assert_eq!(
+        answered,
+        r#"Err(SdkError::Failed("a taxonomy with a default term is not ported"))"#
+    );
+    Ok(())
+}
+
 /// Activation adds its role with the WordPress capabilities the manifest
 /// declares, creates pages and writes its terms; in the `indexes` state it
 /// adds the declared core indexes, which upgrade adds again and uninstall

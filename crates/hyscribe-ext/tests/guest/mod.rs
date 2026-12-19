@@ -328,7 +328,7 @@ pub fn grants() -> Grants {
         read_meta: names("_ext _thumbnail_id"),
         post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
         core_posts: names("page"),
-        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp ext_cat"),
+        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp ext_cat ext_odd"),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,

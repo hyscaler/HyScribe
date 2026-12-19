@@ -7,6 +7,19 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - hs-admin serves Appearance > Widgets (`/hs-admin/widgets`) for a classic theme, with its edit and new widget forms, byte for byte with PHP for each role over `reference/widgets/golden.sh`; saves, accessibility mode and every state where PHP would write answer 501
 - A classic theme extension can remove theme features, and core adds the block widgets editor back on `after_setup_theme` as PHP does
 
+## 2026-12-18: Extension grants for user meta, user options and copied roles
+
+- Security fix: an extension granted post meta keys under `[meta]` could add, update and delete the same key on any user. A user meta write now needs `[users] meta`, as a read does; a `[meta]` grant still writes post, term and comment meta.
+- Security fix: `roles.add-from` copied every capability of the source role, so an extension allowed one role of its own could make a copy of the administrator role, and `roles.sync` could turn a held capability on. Each capability copied, and each one `sync` would change, now has to be in `[roles] capabilities`, as `roles.add` already requires. A manifest cannot name WordPress's own capabilities beyond `read` and `view_site_health_checks`, so a core role such as `author` is no longer a source for a copy; the role of the test extension is made from a base role of its own.
+- Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
+- Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
+
+## 2026-12-18: Image edits and media uploads: negative parent and the edited file's fate
+
+- A media upload naming a negative `post` is refused with 403 `rest_cannot_edit`, as PHP refuses it (no post has a negative ID); it was checked as the post of its absolute value and could be attached to it
+- An image edit whose new attachment cannot be inserted now leaves its `-edited` file in the uploads folder, as PHP does, where it deleted it
+- Tests: the upload with a negative parent, and the edit's failed insert at each statement keeping the file
+
 ## 2026-12-18: Extension context reads are denied unless listed
 
 - Security fix: a context read an extension made with a name the host does not list needed no grant, so `get_avatar_url` returned any user's avatar URL, which carries the hash of their email address, with an empty `[capabilities]` table. Context reads are now denied by default: an explicit list of the reads that need no grant is allowed, and `get_avatar_url` needs `[users] profiles`

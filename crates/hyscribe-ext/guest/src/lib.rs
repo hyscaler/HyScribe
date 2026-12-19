@@ -2962,11 +2962,13 @@ fn slow(_: Vec<Value>) -> Answer {
     Ok(Value::Int(sent.count() as i64))
 }
 
-/// Its role made from the author's, given its own capabilities and those
-/// core lets it, then brought in line with the administrator's (SDK 0.8).
+/// Its role made from a base role of its own, given its own capabilities
+/// and those core lets it, then brought in line with the administrator's
+/// (SDK 0.8). A core role's capabilities are not ones a manifest names.
 fn add_roles() -> Result<(), SdkError> {
-    roles::add_from("ext_manager", "Ext Manager", "author")?;
-    roles::add_from("ext_manager", "Again", "author")?;
+    roles::add("ext_base", "Ext Base", &[("read", true), ("ext_cap", true)])?;
+    roles::add_from("ext_manager", "Ext Manager", "ext_base")?;
+    roles::add_from("ext_manager", "Again", "ext_base")?;
     roles::add_cap("administrator", "ext_cap", true)?;
     roles::add_cap("ext_manager", "ext_cap", false)?;
     roles::add_cap("ext_manager", "view_site_health_checks", true)?;

@@ -22,6 +22,11 @@ pub struct BlockType {
     pub supports: Value,
     /// `view_script_module_ids`, which `WP_Block::render()` enqueues.
     pub view_script_modules: Vec<String>,
+    /// `uses_context`: the context a block reads.
+    pub uses_context: Vec<String>,
+    /// `provides_context`: each context name and the attribute it takes
+    /// its value from.
+    pub provides_context: Vec<(String, String)>,
 }
 
 /// The core block types.
@@ -50,19 +55,63 @@ pub(crate) fn load(json: &[u8]) -> HashMap<Vec<u8>, BlockType> {
                 .iter()
                 .map(|(_, id)| String::from_utf8_lossy(&id.to_php_string()).into_owned())
                 .collect();
+            let uses_context = strings(fields.get_str("uses_context"));
+            let provides_context = pairs(fields.get_str("provides_context"));
             Some((
                 name,
                 BlockType {
                     attributes,
                     supports,
                     view_script_modules,
+                    uses_context,
+                    provides_context,
                 },
             ))
         })
         .collect()
 }
 
+/// The strings of a list, as PHP's `array` of names.
+fn strings(value: Option<&Value>) -> Vec<String> {
+    let items = value.and_then(Value::as_array).unwrap_or_default();
+    let text = |(_, item): &(Key, Value)| {
+        item.as_bytes()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    };
+    items.iter().filter_map(text).collect()
+}
+
+/// The names and string values of an array, as `provides_context` has them.
+fn pairs(value: Option<&Value>) -> Vec<(String, String)> {
+    let items = value.and_then(Value::as_array).unwrap_or_default();
+    let named = |(key, item): &(Key, Value)| match (key, item.as_bytes()) {
+        (Key::String(key), Some(item)) => Some((
+            String::from_utf8_lossy(key).into_owned(),
+            String::from_utf8_lossy(item).into_owned(),
+        )),
+        _ => None,
+    };
+    items.iter().filter_map(named).collect()
+}
+
 impl BlockType {
+    /// The block type of a `block.json`, as `register_block_type_from_metadata()`
+    /// registers it: its `attributes`, `supports`, `usesContext` and
+    /// `providesContext`.
+    pub fn from_metadata(metadata: &Value) -> BlockType {
+        let attributes = match metadata.get_str("attributes") {
+            Some(Value::Array(attributes)) => attributes.clone(),
+            _ => Vec::new(),
+        };
+        BlockType {
+            attributes,
+            supports: metadata.get_str("supports").cloned().unwrap_or(Value::Null),
+            view_script_modules: Vec::new(),
+            uses_context: strings(metadata.get_str("usesContext")),
+            provides_context: pairs(metadata.get_str("providesContext")),
+        }
+    }
+
     /// The block type as a theme's `block_type_metadata` filter leaves it:
     /// `fields` holds the `attributes` and `supports` it ends with, as
     /// `reference/rest/registered.php` exports them.
@@ -78,6 +127,8 @@ impl BlockType {
                 .cloned()
                 .unwrap_or_else(|| self.supports.clone()),
             view_script_modules: self.view_script_modules.clone(),
+            uses_context: self.uses_context.clone(),
+            provides_context: self.provides_context.clone(),
         }
     }
 

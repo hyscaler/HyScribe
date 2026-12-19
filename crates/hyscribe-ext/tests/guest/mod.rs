@@ -305,6 +305,7 @@ pub fn grants() -> Grants {
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
+             render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \

@@ -632,16 +632,6 @@ fn field(kind: Kind, name: &str) -> bool {
     super::args::save(kind).iter().any(|arg| arg.name == name)
 }
 
-/// The block `update_ignored_hooked_blocks_postmeta()` wraps the type's
-/// content in.
-fn wrapper(kind: Kind) -> &'static [u8] {
-    match kind {
-        Kind::Navigation => b"navigation",
-        Kind::Block => b"block",
-        _ => b"post-content",
-    }
-}
-
 /// `WP_Error( $code, $message, array( 'status' => 400 ) )`.
 pub(crate) fn invalid(code: &'static str, message: &str) -> RestError {
     RestError::status(code, message, 400)
@@ -795,17 +785,25 @@ pub(crate) fn planned_save(
     save.ping_status = status_of("ping_status");
     if let (Some(post), Some(content), false) = (&existing, &save.content, kind == Kind::Attachment)
     {
-        // `update_ignored_hooked_blocks_postmeta()`, where no block is hooked.
+        // `update_ignored_hooked_blocks_postmeta()`: its algorithm runs with
+        // no block hooked as well, and is handed the stored post with this
+        // update merged over it.
         let ignored = context.site.post_meta(post.id, "_wp_ignored_hooked_blocks");
-        if ignored.is_some_and(|ignored| !is_empty_string(&ignored)) {
-            return Err(RestError::not_ported());
-        }
         let theme = context.site.theme().slug().as_bytes();
-        save.content = Some(crate::templates::content::in_parent(
+        let merged = merged_post(post, &save);
+        let saved = hyscribe_render::block_hooks::for_save(
             content,
-            wrapper(kind),
+            (kind.name(), ignored.as_deref()),
+            &hyscribe_render::post::wp_post(&merged),
             theme,
-        ));
+        );
+        if let Some(list) = &saved.ignored {
+            // `meta_input` is slashed, as `wp_update_post()` takes it.
+            let json = hyscribe_render::block_hooks::encode_ignored(list);
+            let slashed = hyscribe_phpser::wp_slash(Value::String(json));
+            save.meta_input.push(("_wp_ignored_hooked_blocks", slashed));
+        }
+        save.content = Some(saved.content);
     }
     let slugged = current.map_or(save.status.as_deref(), |current| {
         Some(save.status.as_deref().unwrap_or(current))
@@ -838,6 +836,46 @@ pub(crate) fn planned_save(
         deleted: None,
         template: None,
     })
+}
+
+/// The stored post with what `save` sets over it, as
+/// `update_ignored_hooked_blocks_postmeta()` merges the prepared post with
+/// `get_post()`.
+fn merged_post(post: &Post, save: &Save) -> Post {
+    let mut merged = post.clone();
+    let set = |field: &mut Vec<u8>, value: &Option<Vec<u8>>| {
+        if let Some(value) = value {
+            field.clone_from(value);
+        }
+    };
+    set(&mut merged.title, &save.title);
+    set(&mut merged.content, &save.content);
+    set(&mut merged.excerpt, &save.excerpt);
+    set(&mut merged.name, &save.slug);
+    set(&mut merged.password, &save.password);
+    if let Some(status) = &save.status {
+        merged.status.clone_from(status);
+    }
+    if let Some((date, gmt)) = &save.date {
+        merged.date.clone_from(date);
+        merged.date_gmt.clone_from(gmt);
+    }
+    if let Some(author) = save.author {
+        merged.author = author;
+    }
+    if let Some(parent) = save.parent {
+        merged.parent = parent;
+    }
+    if let Some(order) = save.menu_order {
+        merged.menu_order = order;
+    }
+    if let Some(status) = &save.comment_status {
+        merged.comment_status.clone_from(status);
+    }
+    if let Some(status) = &save.ping_status {
+        merged.ping_status.clone_from(status);
+    }
+    merged
 }
 
 /// The dates of `prepare_item_for_database()`: `date`, else `date_gmt`,
@@ -1213,3 +1251,6 @@ fn finish(
         response
     })
 }
+
+#[cfg(test)]
+mod tests;

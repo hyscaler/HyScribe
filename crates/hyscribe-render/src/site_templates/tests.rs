@@ -300,3 +300,77 @@ fn privacy_policy_pages_match_php() {
     assert_eq!(count, 3);
     assert!(!class(b"3").contains("privacy-policy"));
 }
+
+/// Records the template each `hooked_block_types` call is handed.
+struct Spy(std::sync::Mutex<Vec<Value>>);
+
+impl hyscribe_model::hooks::Dispatch for Spy {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked_block_types"
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        if let Some(context) = args.get(2) {
+            self.0.lock().unwrap().push(context.clone());
+        }
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A hook is handed the `WP_Block_Template` of a template as PHP builds it:
+/// a saved one with its post's title, excerpt and status, a file with the
+/// title and description of its default type, a part with its area.
+#[test]
+fn hooks_are_handed_the_whole_template() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let theme = twentytwentyfive();
+    let mut post = saved(1, "wp_template", "index", "<!-- wp:post-title /-->");
+    post.title = b"Mine".to_vec();
+    post.excerpt = b"About mine".to_vec();
+    let mut part = saved(2, "wp_template_part", "mine", "<!-- wp:post-title /-->");
+    part.title = b"Part".to_vec();
+    let site = Saved(vec![
+        (post, "twentytwentyfive", None),
+        (part, "twentytwentyfive", Some("footer")),
+    ]);
+    let spy = std::sync::Arc::new(Spy(std::sync::Mutex::new(Vec::new())));
+    let dispatch: std::sync::Arc<dyn Dispatch> = spy.clone();
+    let text = |value: &str| Some(Value::String(value.as_bytes().to_vec()));
+    let first = |spy: &Spy| spy.0.lock().unwrap().remove(0);
+    scoped(&dispatch, || {
+        block_template(&theme, &site, &candidates(&["index"]));
+        let context = first(&spy);
+        assert_eq!(context.get_str("title").cloned(), text("Mine"));
+        assert_eq!(context.get_str("description").cloned(), text("About mine"));
+        assert_eq!(context.get_str("status").cloned(), text("publish"));
+        assert_eq!(context.get_str("source").cloned(), text("custom"));
+        assert_eq!(
+            context.get_str("content").cloned(),
+            text("<!-- wp:post-title /-->")
+        );
+        spy.0.lock().unwrap().clear();
+        block_template(&theme, &site, &candidates(&["404"]));
+        let context = first(&spy);
+        assert_eq!(context.get_str("title").cloned(), text("Page: 404"));
+        assert_eq!(context.get_str("source").cloned(), text("theme"));
+        assert_eq!(context.get_str("status").cloned(), text("publish"));
+        spy.0.lock().unwrap().clear();
+        block_template(&theme, &site, &candidates(&["page-no-title"]));
+        let context = first(&spy);
+        assert_eq!(context.get_str("title").cloned(), text("Page No Title"));
+        spy.0.lock().unwrap().clear();
+        template_part(&theme, &site, b"mine");
+        let context = first(&spy);
+        assert_eq!(context.get_str("title").cloned(), text("Part"));
+        assert_eq!(context.get_str("area").cloned(), text("footer"));
+        assert_eq!(context.get_str("type").cloned(), text("wp_template_part"));
+        spy.0.lock().unwrap().clear();
+        template_part(&theme, &site, b"header");
+        let context = first(&spy);
+        assert_eq!(context.get_str("title").cloned(), text("Header"));
+        assert_eq!(context.get_str("source").cloned(), text("theme"));
+        assert!(context.get_str("area").is_some());
+    });
+}

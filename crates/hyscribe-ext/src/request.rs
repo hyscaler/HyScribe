@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use hyscribe_model::hooks::ExtBlock;
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Store;
@@ -501,6 +502,41 @@ impl hyscribe_model::hooks::Dispatch for Request {
         core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
     ) -> Vec<u8> {
         Request::printing(self, hook, args, core)
+    }
+
+    fn block_type(&self, name: &str) -> Option<ExtBlock> {
+        let &(ext, n) = self.0.extensions.block_names.get(name)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
+        let block = extension.and_then(|e| e.block_types.get(n));
+        let render = extension
+            .zip(block)
+            .and_then(|(e, block)| e.registered.blocks.get(block.index))
+            .map(|registered| registered.render);
+        block.zip(render).map(|(block, render)| ExtBlock {
+            name: block.name.clone(),
+            metadata: block.metadata.clone(),
+            dynamic: render.is_some(),
+        })
+    }
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        let hooks = &self.0.extensions.block_hooks;
+        let shown = |hooked: &str| self.block_type(hooked).is_some();
+        hooks
+            .iter()
+            .filter(|(_, _, hooked)| shown(hooked))
+            .cloned()
+            .collect()
+    }
+
+    fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
+        let extensions = &self.0.extensions;
+        let (ext, index) = extensions.block_names.get(name).and_then(|&(ext, n)| {
+            let extension = extensions.list.get(ext);
+            let block = extension.and_then(|e| e.block_types.get(n));
+            block.map(|block| (ext, block.index))
+        })?;
+        Request::block(self, ext, index, args)
     }
 }
 

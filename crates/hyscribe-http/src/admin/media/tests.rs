@@ -664,7 +664,8 @@ async fn a_restore_answers_with_its_message_and_the_panel() {
         assert_eq!(asked.status().as_u16(), 501, "{other}");
     }
     let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
-    let apart = sent(&site, &cookies, &task(812, "restore"));
+    let body = task(812, "restore");
+    let apart = sent(&site, &cookies, &body);
     let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
     assert_eq!(apart.status().as_u16(), 501);
 }

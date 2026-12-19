@@ -164,3 +164,35 @@ fn a_term_archive_lists_the_types_searched() {
     assert!(!searched(&types, "attachment"));
     assert!(!searched(&[], "unknown"));
 }
+
+/// The feed of an extension's archive with no posts on its first page is
+/// an empty feed, not a 404's: only a page past the first is missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_archive_s_first_feed_page_is_not_missing() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let types = vec![PostType::registered(
+        "ext_item",
+        &json(r#"{"public":true,"has_archive":true}"#),
+    )];
+    let site = crate::tests::site_over(
+        Rewriter::of_types(types, Vec::new()),
+        crate::tests::fixture_config(),
+    )
+    .await;
+    let feed_of = |pairs: &[(&str, &str)]| {
+        let query: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let site = site.clone();
+        async move {
+            let format = Some(crate::feed::Format::Rss2);
+            match outcome(&site, (&query, None), None, (format, None), "").await {
+                Ok(Some(crate::Outcome::Feed(_, feed))) => feed.not_found,
+                _ => panic!("a feed"),
+            }
+        }
+    };
+    assert!(!feed_of(&[("post_type", "ext_item")]).await);
+    assert!(feed_of(&[("post_type", "ext_item"), ("paged", "2")]).await);
+}

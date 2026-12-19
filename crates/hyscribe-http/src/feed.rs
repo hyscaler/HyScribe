@@ -35,7 +35,7 @@ pub(crate) struct Feed {
     pub(crate) redirect: Option<String>,
     /// The query found nothing past its first page: an empty feed of the
     /// 404 page, sent as a 404.
-    not_found: bool,
+    pub(crate) not_found: bool,
 }
 
 impl Feed {

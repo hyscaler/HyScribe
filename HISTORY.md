@@ -9,6 +9,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A hook of the Block Hooks algorithm is handed the whole `WP_Block_Template` (title, description, status, source, content) or the registered pattern, a block of `supports.multiple` false is placed once in each run as PHP does (recorded over a home of several posts), and its support is read from the filtered type.
 - A REST save writes `_wp_ignored_hooked_blocks` as PHP 7.2 writes it, and the edit-context read shows it as meta; write goldens compare the rows with PHP's on MariaDB
 
+## 2026-12-19: The classic Widgets screen, read only
+
+- hs-admin serves Appearance > Widgets (`/hs-admin/widgets`) for a classic theme, with its edit and new widget forms, byte for byte with PHP for each role over `reference/widgets/golden.sh`; saves, accessibility mode and every state where PHP would write answer 501
+- A classic theme extension can remove theme features, and core adds the block widgets editor back on `after_setup_theme` as PHP does
+
 ## 2026-12-18: Extension grants for user meta, user options and copied roles
 
 - Security fix: an extension granted post meta keys under `[meta]` could add, update and delete the same key on any user. A user meta write now needs `[users] meta`, as a read does; a `[meta]` grant still writes post, term and comment meta.

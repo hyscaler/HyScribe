@@ -49,7 +49,7 @@ fn agent(browser: &str) -> &'static str {
     }
 }
 
-/// The site editor, block widgets and block editor rows HyScribe leaves to
+/// The site editor and block editor rows HyScribe leaves to
 /// PHP at least; a post it has not been asked to view is left to PHP too.
 const UNPORTED: usize = 9;
 
@@ -119,7 +119,7 @@ async fn the_isolation_header_is_php_s() {
             // the header.
             if response.status().as_u16() == 501 {
                 assert!(
-                    ["site-editor.php", "widgets.php", "post.php", "post-new.php"]
+                    ["site-editor.php", "post.php", "post-new.php"]
                         .iter()
                         .any(|screen| f[0].starts_with(screen)),
                     "{role} {line}"

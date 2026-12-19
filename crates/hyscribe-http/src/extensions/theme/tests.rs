@@ -1173,7 +1173,7 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
         ..site
     });
     running.theme.read_from(&site);
-    let setup = async { crate::extensions::after_setup_theme() };
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
     hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
     let sizes: Vec<(String, u32, u32)> = site
         .added_image_sizes()
@@ -3416,6 +3416,68 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `remove_theme_support()` of a classic theme: a feature it added, with
+/// what its arguments added, or one core added, until core adds the block
+/// widgets editor again on `after_setup_theme`; never one core keeps, nor
+/// the header's and background's, nor of an embedded theme.
+#[test]
+fn a_classic_theme_takes_features_off() {
+    let theme = Theme::new(false);
+    theme.classic();
+    let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+    let remove = |feature: &str| theme.answer(&ThemeCall::RemoveSupport(feature.into()));
+    let script = Value::Array(vec![(Key::Int(0), text("script"))]);
+    let added = ThemeCall::AddSupport("html5".into(), vec![script]);
+    assert_eq!(theme.answer(&added), Ok(Value::Null));
+    let logo = Value::Array(vec![(Key::String(b"width".to_vec()), Value::Int(100))]);
+    let logo_added = ThemeCall::AddSupport("custom-logo".into(), vec![logo.clone()]);
+    assert_eq!(theme.answer(&logo_added), Ok(Value::Null));
+    assert_eq!(
+        theme.answer(&ThemeCall::Sidebar(array(&[]))),
+        Ok(text("sidebar-1"))
+    );
+    assert_eq!(remove("html5"), yes);
+    assert_eq!(supports(&theme, &["html5"]), no);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    assert_eq!(theme.theme_support("html5"), Value::Bool(false));
+    // Another feature keeps its arguments.
+    assert_eq!(
+        theme.theme_support("custom-logo"),
+        Value::Array(vec![(Key::Int(0), logo)])
+    );
+    assert_eq!(remove("html5"), no);
+    assert_eq!(remove("widgets"), no);
+    assert_eq!(supports(&theme, &["widgets"]), yes);
+    for unserved in [
+        "custom-header",
+        "custom-header-uploads",
+        "custom-background",
+    ] {
+        assert_eq!(remove(unserved), Err(UNSERVED.to_string()), "{unserved}");
+    }
+    assert_eq!(remove("core-block-patterns"), yes);
+    assert_eq!(remove("widgets-block-editor"), yes);
+    assert_eq!(remove("widgets-block-editor"), no);
+    assert_eq!(supports(&theme, &["widgets-block-editor"]), no);
+    assert_eq!(
+        theme.theme_support("widgets-block-editor"),
+        Value::Bool(false)
+    );
+    theme.setup_widgets_block_editor();
+    assert_eq!(supports(&theme, &["widgets-block-editor"]), yes);
+    assert_eq!(
+        theme.theme_support("widgets-block-editor"),
+        Value::Bool(true)
+    );
+    assert_eq!(supports(&theme, &["core-block-patterns"]), no);
+    lock(&theme.0).embedded = Some(Embedded {
+        features: Vec::new(),
+        html5: Vec::new(),
+        formats: Vec::new(),
+    });
+    assert_eq!(remove("align-wide"), Err(UNSERVED.to_string()));
 }
 
 /// A request reads its features from the site's theme only when that

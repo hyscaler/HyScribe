@@ -456,6 +456,42 @@ async fn an_installed_theme_is_switched_to_and_from() {
     let again = page_of(live("/").await).await;
     assert_eq!(option("sidebars_widgets").await, carried);
     assert_eq!(first, again);
+    // Its sidebar on the classic Widgets screen, which its setup turns on.
+    let widgets = page_of(live("/hs-admin/widgets").await).await;
+    let footer = "<div id=\"sidebar-1\" class=\"widgets-sortables\">\t\t<div class=\"sidebar-name\" data-add-to=\"Add to: Footer\">";
+    assert!(widgets.contains(footer), "{widgets}");
+    assert!(
+        widgets.contains("<a href='widgets' class=\"current\" aria-current=\"page\">Widgets</a>")
+    );
+    // The classic screen is not the block editor's, so it is not isolated.
+    let chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+    let request = axum::http::Request::get("/hs-admin/widgets")
+        .header(axum::http::header::HOST, "localhost:8081")
+        .header(axum::http::header::USER_AGENT, chrome)
+        .header(axum::http::header::COOKIE, &cookies)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let classic = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), request)
+        .await
+        .unwrap();
+    assert_eq!(classic.status(), axum::http::StatusCode::OK);
+    assert!(!classic.headers().contains_key("document-isolation-policy"));
+    // Its saves and an argument not ported answer 501.
+    let unported = live("/hs-admin/widgets?x=1").await.status();
+    assert_eq!(unported, axum::http::StatusCode::NOT_IMPLEMENTED);
+    let save = axum::http::Request::post("/hs-admin/widgets")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, &cookies)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(axum::body::Body::from("savewidget=1"))
+        .unwrap();
+    let saved = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), save)
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), axum::http::StatusCode::NOT_IMPLEMENTED);
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;

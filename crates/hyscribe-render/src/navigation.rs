@@ -1000,7 +1000,8 @@ impl PageList<'_> {
                 .children
                 .iter()
                 .find(|(parent, _)| *parent == page.id)
-                .map(|(_, pages)| pages);
+                .map(|(_, pages)| pages)
+                .filter(|_| depth < crate::pages::MAX_TREE_DEPTH);
             let mut class = Vec::new();
             if page.is_active {
                 class.extend_from_slice(b" current-menu-item");

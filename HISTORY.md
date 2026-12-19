@@ -9,6 +9,39 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A hook of the Block Hooks algorithm is handed the whole `WP_Block_Template` (title, description, status, source, content) or the registered pattern, a block of `supports.multiple` false is placed once in each run as PHP does (recorded over a home of several posts), and its support is read from the filtered type.
 - A REST save writes `_wp_ignored_hooked_blocks` as PHP 7.2 writes it, and the edit-context read shows it as meta; write goldens compare the rows with PHP's on MariaDB
 
+## 2026-12-18: Extension grants for user meta, user options and copied roles
+
+- Security fix: an extension granted post meta keys under `[meta]` could add, update and delete the same key on any user. A user meta write now needs `[users] meta`, as a read does; a `[meta]` grant still writes post, term and comment meta.
+- Security fix: `roles.add-from` copied every capability of the source role, so an extension allowed one role of its own could make a copy of the administrator role, and `roles.sync` could turn a held capability on. Each capability copied, and each one `sync` would change, now has to be in `[roles] capabilities`, as `roles.add` already requires. A manifest cannot name WordPress's own capabilities beyond `read` and `view_site_health_checks`, so a core role such as `author` is no longer a source for a copy; the role of the test extension is made from a base role of its own.
+- Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
+- Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
+
+## 2026-12-18: Image edits and media uploads: negative parent and the edited file's fate
+
+- A media upload naming a negative `post` is refused with 403 `rest_cannot_edit`, as PHP refuses it (no post has a negative ID); it was checked as the post of its absolute value and could be attached to it
+- An image edit whose new attachment cannot be inserted now leaves its `-edited` file in the uploads folder, as PHP does, where it deleted it
+- Tests: the upload with a negative parent, and the edit's failed insert at each statement keeping the file
+
+## 2026-12-18: Extension context reads are denied unless listed
+
+- Security fix: a context read an extension made with a name the host does not list needed no grant, so `get_avatar_url` returned any user's avatar URL, which carries the hash of their email address, with an empty `[capabilities]` table. Context reads are now denied by default: an explicit list of the reads that need no grant is allowed, and `get_avatar_url` needs `[users] profiles`
+- Tests: an unlisted read is refused before the site is reached, `get_avatar_url` without the users grant is refused, and with it still answers
+
+## 2026-12-18: Browser plugin installs never replace a plugin another install just made
+
+- A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
+
+## 2026-12-18: Deep or looping term and page trees render safely
+
+- The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
+- The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
+- Hiding empty terms of a deep tree takes time linear in the terms, not cubic
+
+## 2026-12-18: A loop of comment parents no longer stalls a comment post
+
+- A REST update can set a comment's parent to itself or to one of its replies, as PHP allows. A later comment posted under such a loop made the walk up the thread, which finds the comment's page, read the database until the request's time limit. The walk now stops at the first comment it sees twice and takes the last one before it as the top of the thread.
+- The note thread check already stopped at a repeat. A test inserts two comments that are each other's parent and shows the walk answers at once.
+
 ## 2026-12-17: Extensions hold transactions and declare indexes on core tables
 
 - `db::transaction( callback )` (SDK 0.9) makes an extension's statements and writes one unit: committed together, or undone together by an error, a trap, a timeout, or a return that leaves it open, and by the host 2 seconds after it opened whatever the extension does. Within an action or another extension's transaction it is a savepoint, and says so ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amended)
@@ -18,6 +51,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-18: The block context and hooked-block code is covered in full
 
 - The paths of the block context and Block Hooks code that no test reached are tested: a core block of one instance a filter adds, a hooked block a filter answers with something that is no block, a query without a layout, an answer key that is no name, and a provided attribute the block lacks
+
+## 2026-12-18: The extension runtime is updated to Wasmtime 50.0.5
+
+- Wasmtime moves from 50.0.4 to 50.0.5 (with Cranelift and the other crates of its family) for three upstream security advisories. None of them applies to HyScribe's configuration, which uses no async support, no Winch and no garbage-collected types, but the dependency audit stays clean and the fix comes with the update
 
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 

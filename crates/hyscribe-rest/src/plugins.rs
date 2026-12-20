@@ -33,6 +33,9 @@ pub struct PluginRoute {
     /// `args`: each argument's schema by its name, a `validate_callback`
     /// or `sanitize_callback` by number.
     pub args: Value,
+    /// The headers its extension's manifest lets it send beside those every
+    /// extension may ([`settable`]).
+    pub headers: Vec<String>,
 }
 
 /// A route as `WP_REST_Server` keeps it: the endpoints of every
@@ -560,7 +563,8 @@ fn header_name(name: &[u8]) -> String {
 /// `rest_ensure_response()` of a callback's answer: a `WP_Error`, a
 /// response of its `status`, `headers` and `data`, or else data sent 200.
 /// A status HTTP cannot send, or headers not an object, is a fatal error.
-fn response(answer: Value) -> Result<Response, Halt> {
+/// A header neither [`settable`] nor one of `granted` is left out.
+fn response(answer: Value, granted: &[String]) -> Result<Response, Halt> {
     if let Some(error) = wp_error(&answer) {
         return Ok(error_response(error));
     }
@@ -589,7 +593,8 @@ fn response(answer: Value) -> Result<Response, Halt> {
             }
             _ => continue,
         };
-        if settable(&name) {
+        let granted = || granted.iter().any(|own| own.eq_ignore_ascii_case(&name));
+        if settable(&name) || granted() {
             response.header(&name, &value);
         }
     }
@@ -717,12 +722,9 @@ fn answer(
                 std::slice::from_ref(&asked),
             )?;
             if permission == Value::Bool(true) {
-                response(call(
-                    context,
-                    endpoint,
-                    endpoint.callback,
-                    std::slice::from_ref(&asked),
-                )?)?
+                let asked = std::slice::from_ref(&asked);
+                let answer = call(context, endpoint, endpoint.callback, asked)?;
+                response(answer, &endpoint.headers)?
             } else if let Some(error) = wp_error(&permission) {
                 error_response(error)
             } else {

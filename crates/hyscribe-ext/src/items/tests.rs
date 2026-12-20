@@ -49,6 +49,10 @@ fn every_grant_is_an_item() {
         "http.hosts:api.test",
         "request.client",
         "request.cookies:ext_pref",
+        "request.set_cookies:ext_pref",
+        "request.script_cookies:ext_c_*",
+        "headers.read:Nonce",
+        "headers.send:X-Ext-Page",
         "options.read:users_can_register",
         "users.profiles",
         "users.logins",
@@ -200,6 +204,10 @@ fn marked() -> Grants {
         },
         read_options: one(),
         cookies: one(),
+        set_cookies: one(),
+        script_cookies: one(),
+        read_headers: one(),
+        send_headers: one(),
         plugin_file: None,
     }
 }
@@ -289,6 +297,27 @@ fn a_required_read_of_users_needs_the_profiles() {
             "database.read:users is required but needs users.profiles, which is not approved"
                 .into()
         )
+    );
+}
+
+#[test]
+fn a_script_cookie_goes_with_the_cookie_set() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("request.set_cookies:ext_c_*");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.script_cookies.is_empty());
+    assert_eq!(grants.set_cookies, set(&["ext_pref"]));
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err("request.script_cookies:ext_c_* is required but needs request.set_cookies, which is not approved".into())
     );
 }
 

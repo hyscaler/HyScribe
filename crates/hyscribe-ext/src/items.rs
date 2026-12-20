@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 25] = [
+const LISTS: [(&str, List); 29] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -47,6 +47,10 @@ const LISTS: [(&str, List); 25] = [
     ("capabilities.core_posts", |g| &mut g.core_posts),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
+    ("request.set_cookies", |g| &mut g.set_cookies),
+    ("request.script_cookies", |g| &mut g.script_cookies),
+    ("headers.read", |g| &mut g.read_headers),
+    ("headers.send", |g| &mut g.send_headers),
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
     ("database.own", |g| &mut g.database.own),
@@ -153,6 +157,21 @@ pub fn granted(
         }
         grants.database.read.remove("users");
     }
+    // A cookie scripts may read is one it sets, so it goes with its
+    // `request.set_cookies` item.
+    let unset = grants
+        .script_cookies
+        .iter()
+        .filter(|name| !grants.sets(name));
+    for name in unset.cloned().collect::<Vec<_>>() {
+        let item = format!("request.script_cookies:{name}");
+        if mandatory(manifest).contains(&item) {
+            return Err(format!(
+                "{item} is required but needs request.set_cookies, which is not approved"
+            ));
+        }
+        grants.script_cookies.remove(&name);
+    }
     // Likewise `[roles] core_capabilities` needs `[roles] names`, which
     // `Grants::check` refuses without: the capabilities go with the roles.
     if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
@@ -206,6 +225,10 @@ fn every_field(grants: Grants, tables: Tables) {
         database: _,
         read_options: _,
         cookies: _,
+        set_cookies: _,
+        script_cookies: _,
+        read_headers: _,
+        send_headers: _,
         plugin_file: _,
     } = grants;
     let Tables {

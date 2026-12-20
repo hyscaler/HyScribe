@@ -27,7 +27,7 @@ use crate::extension::{
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
-use crate::request::{Answer as Reply, Fired, Shared};
+use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
@@ -3024,11 +3024,14 @@ const SERVER: [&str; 7] = [
     "HTTPS",
 ];
 
+/// Those of them that are the client's, not the site's.
+const CLIENT: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
 /// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     if !SERVER.contains(&name) {
         return Err(SdkError::Invalid(format!(
             "$_SERVER['{name}'] is not served"
@@ -3036,6 +3039,9 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     }
     if name != "REQUEST_URI" {
         state.grants.client().map_err(denied)?;
+    }
+    if CLIENT.contains(&name) {
+        shared.personal();
     }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
@@ -3067,14 +3073,77 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
 /// it is not set.
 fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     state.grants.cookie(name).map_err(denied)?;
+    shared.personal();
     let superglobals = site.superglobals();
     let set = superglobals
         .cookies
         .iter()
         .find(|(key, _)| key == name.as_bytes());
     Ok(set.map(|(_, value)| value.clone()))
+}
+
+/// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
+/// (SDK 0.9), one the manifest names: none when it is not sent.
+fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+    let (site, shared, _) = state.live()?;
+    state.grants.read_header(name).map_err(denied)?;
+    let superglobals = site.superglobals();
+    let why = "request headers are read in REST requests only";
+    let headers = superglobals.headers.as_ref();
+    let headers = headers.ok_or(SdkError::Denied(why.into()))?;
+    shared.personal();
+    let mut sent = headers.iter();
+    let sent = sent.find(|(key, _)| key.eq_ignore_ascii_case(name));
+    Ok(sent.map(|(_, value)| value.clone()))
+}
+
+/// The request whose answer the extension's cookies and headers go with.
+fn sending(state: &State) -> Result<(Arc<Shared>, usize), SdkError> {
+    let (site, shared, me) = state.live()?;
+    if site.answers() {
+        Ok((shared, me))
+    } else {
+        Err(SdkError::Denied("no answer is sent from here".into()))
+    }
+}
+
+/// `setcookie( $name, $value, $expires )` on the site's path (SDK 0.9).
+fn set_cookie(
+    state: &State,
+    (name, value, expires): (String, Vec<u8>, i64),
+) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    let scripts = state.grants.set_cookie(&name).map_err(denied)?;
+    // PHP's: a year of more than four digits is no cookie date.
+    if !(0..253_402_300_800).contains(&expires) {
+        return Err(SdkError::Invalid("a time from 0 to the year 9999".into()));
+    }
+    let cookie = Cookie {
+        name,
+        value,
+        expires,
+        scripts,
+    };
+    shared.set_cookie(me, cookie).map_err(SdkError::Invalid)
+}
+
+/// `header( "$name: $value" )` of a header the manifest names (SDK 0.9).
+fn send_header(state: &State, name: &str, value: &str) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    if !state.grants.sends(name) {
+        let why = format!("header {name:?} is not in the manifest's [headers] send");
+        return Err(denied(why));
+    }
+    shared.send(me, name, value).map_err(SdkError::Invalid)
+}
+
+/// `nocache_headers()` (SDK 0.9), which needs no grant: it only keeps the
+/// answer out of caches.
+fn nocache_headers(state: &State) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    shared.nocache(me).map_err(SdkError::Invalid)
 }
 
 /// A host function timed as the host's: `dynamic` times its own.
@@ -3424,6 +3493,12 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "headers", 7, {
+            func_wrap "set-cookie" => |cx: Cx<'_>, args| answer(set_cookie(cx.data(), args)),
+            func_wrap "request" => |cx: Cx<'_>, (name,): (String,)| answer(request_header(cx.data(), &name)),
+            func_wrap "send" => |cx: Cx<'_>, (name, value): (String, String)| answer(send_header(cx.data(), &name, &value)),
+            func_wrap "nocache" => |cx: Cx<'_>, (): ()| answer(nocache_headers(cx.data())),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

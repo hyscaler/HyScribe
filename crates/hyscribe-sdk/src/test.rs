@@ -270,6 +270,15 @@ pub struct State {
     pub request: String,
     /// `$_COOKIE`, by name.
     pub cookies: BTreeMap<String, Vec<u8>>,
+    /// The cookies set: name, value and when it expires; an empty value
+    /// clears one.
+    pub set_cookies: Vec<(String, Vec<u8>, i64)>,
+    /// A REST request's headers.
+    pub request_headers: Vec<(String, Vec<u8>)>,
+    /// The headers sent with the answer.
+    pub sent_headers: Vec<(String, String)>,
+    /// Whether `nocache_headers()` ran.
+    pub nocache: bool,
     /// `$_FILES` as JSON.
     pub files: String,
     /// The bytes of each file that arrived, by its `tmp_name`.

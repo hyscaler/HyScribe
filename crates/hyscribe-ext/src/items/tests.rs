@@ -450,3 +450,24 @@ fn the_cautious_items() {
         assert!(cautious("roles.copy_from:custom", &holds), "{cap}");
     }
 }
+
+/// `named` accepts the items `of` names and nothing else: a list's key with a
+/// printable name of 1 to 255 bytes, a flag, hooks or limits.
+#[test]
+fn named_items_are_those_of_names() {
+    assert!(named("capabilities.options:blogname"));
+    assert!(named(&format!("capabilities.options:{}", "a".repeat(255))));
+    assert!(!named(&format!("capabilities.options:{}", "a".repeat(256))));
+    assert!(!named("capabilities.options:"));
+    assert!(!named("capabilities.options:has space"));
+    assert!(!named("capabilities.options:tab\t"));
+    assert!(!named("capabilities.options:caf\u{e9}"));
+    assert!(!named("unknown.list:name"));
+    assert!(!named("capabilities.mail:name"));
+    assert!(named("capabilities.mail"));
+    assert!(named("users.logins"));
+    assert!(named(HOOKS));
+    assert!(named(LIMITS));
+    assert!(!named("capabilities.options"));
+    assert!(!named("nothing"));
+}

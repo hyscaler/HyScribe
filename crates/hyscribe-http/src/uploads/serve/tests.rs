@@ -824,6 +824,7 @@ fn the_walk_for_a_denied_folder_ends_at_the_first_missing_one() {
     // A name that is a file is no folder.
     std::fs::write(dir.path().join("a/file"), b"x").unwrap();
     assert!(!denied(dir.path(), "a/file/b/x.png"));
+}
 
 fn heads(store: &Memory) -> usize {
     let calls = store.calls();

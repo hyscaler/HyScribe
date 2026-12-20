@@ -2057,6 +2057,7 @@ async fn an_action_s_uploads_are_its_site_s() {
     for answer in unserved.await {
         assert_eq!(answer, Err(UNSERVED.into()));
     }
+}
 
 /// A request header sent twice is listed once, its values joined as PHP's
 /// server interface joins them.

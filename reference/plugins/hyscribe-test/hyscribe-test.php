@@ -65,9 +65,15 @@
  * - while `ext_hooks` is `saves` as it loads, each save action of posts,
  *   terms, users, comments, meta and options with its arguments, as a row of
  *   its own table (reference/save-hooks)
+ * - while `ext_hooks` is `headers`, `nocache`, `cookies`, `visit`, `public`
+ *   or `vary`, `wp_headers` and `send_headers` send headers and cookies of
+ *   its own, and `headers` adds names to the REST API's CORS headers
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
+ * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
+ *   into the uploads folder with its attachment, marks `ext_locale`, and
+ *   keeps two folders from the web, as WooCommerce's installer does
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores; while the option `ext_catalog` is set,
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
@@ -268,6 +274,40 @@ register_activation_hook(
 			}
 			get_role( 'editor' )->add_cap( 'ext_cap' );
 			get_role( 'editor' )->remove_cap( 'ext_cap' );
+		}
+		// A placeholder image copied from the package and its attachment, and
+		// two folders kept from the web, as WC_Install's
+		// create_placeholder_image() and create_files() make them (SDK 0.8).
+		if ( 'uploads' === get_option( 'ext_hooks' ) ) {
+			$upload_dir = wp_upload_dir();
+			$filename   = $upload_dir['basedir'] . '/ext-placeholder.png';
+			if ( ! file_exists( $filename ) ) {
+				copy( __DIR__ . '/assets/placeholder.png', $filename );
+			}
+			$filetype   = wp_check_filetype( basename( $filename ), null );
+			$attachment = array(
+				'guid'           => $upload_dir['url'] . '/' . basename( $filename ),
+				'post_mime_type' => $filetype['type'],
+				'post_title'     => preg_replace( '/\.[^.]+$/', '', basename( $filename ) ),
+				'post_content'   => '',
+				'post_status'    => 'inherit',
+			);
+			$attach_id  = wp_insert_attachment( $attachment, $filename );
+			update_option( 'ext_locale', $attach_id > 0 ? 'placed' : 'failed' );
+			require_once ABSPATH . 'wp-admin/includes/image.php';
+			wp_update_attachment_metadata( $attach_id, wp_generate_attachment_metadata( $attach_id, $filename ) );
+			$folders = array(
+				'ext_uploads' => 'deny from all',
+				'ext-logs'    => 'Options -Indexes',
+			);
+			foreach ( $folders as $folder => $htaccess ) {
+				$base = $upload_dir['basedir'] . '/' . $folder;
+				foreach ( array( 'index.html' => '', '.htaccess' => $htaccess ) as $file => $content ) {
+					if ( wp_mkdir_p( $base ) && ! file_exists( trailingslashit( $base ) . $file ) ) {
+						file_put_contents( trailingslashit( $base ) . $file, $content );
+					}
+				}
+			}
 		}
 		if ( 'cron' === get_option( 'ext_hooks' ) ) {
 			wp_schedule_event( 4102444800, 'daily', 'ext_event', array( 'x' ) );
@@ -806,6 +846,9 @@ add_filter(
 	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context, &$hyscribe_test_parsed ) {
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
+		}
+		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
+			return $classes;
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
 			$classes[] = 'ext-bios-' . hyscribe_test_bios();
@@ -1742,18 +1785,23 @@ function hyscribe_test_types() {
 	return implode( "\n", $lines ) . "\n";
 }
 
-// After redirect_canonical(): ext_late.
-add_action(
-	'template_redirect',
-	function () {
-		if ( get_query_var( 'ext_late' ) ) {
-			header( 'Content-Type: text/plain; charset=UTF-8' );
-			echo 'late';
-			exit;
-		}
-	},
-	20
-);
+// After redirect_canonical(): ext_late, but for the values answered at 99,
+// at 100, before core's random redirect WP::main() adds at 100, and at 101.
+foreach ( array( 20 => 'late', 99 => '99', 100 => '100', 101 => '101' ) as $priority => $body ) {
+	add_action(
+		'template_redirect',
+		function () use ( $priority, $body ) {
+			$late = (string) get_query_var( 'ext_late' );
+			$at   = in_array( $late, array( '99', '100', '101' ), true ) ? $late === $body : 20 === $priority;
+			if ( $late && $at ) {
+				header( 'Content-Type: text/plain; charset=UTF-8' );
+				echo $body;
+				exit;
+			}
+		},
+		$priority
+	);
+}
 
 // The links and the reads of posts, terms and users the extension answers
 // (SDK 0.6), a line each, over reference/reads/content.sql: `ext_reads`
@@ -2491,9 +2539,117 @@ function hyscribe_test_basics( $part ) {
 			);
 		case 'uploads':
 			return array( 'month' => wp_upload_dir( '2026/05' ) );
+		case 'headers':
+			return hyscribe_test_headers_route();
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
 }
+
+// Cookies and headers (the SDK's headers). A cookie as the host sends an
+// extension's: on the site's path, SameSite, and HttpOnly unless scripts read it.
+function hyscribe_test_cookie( $name, $value, $expires, $http_only ) {
+	setcookie(
+		$name,
+		$value,
+		array(
+			'expires'  => $expires,
+			'path'     => COOKIEPATH ? COOKIEPATH : '/',
+			'secure'   => is_ssl(),
+			'httponly' => $http_only,
+			'samesite' => 'Lax',
+		)
+	);
+}
+
+// The basics route's part `headers`: two request headers read and sent back.
+function hyscribe_test_headers_route() {
+	$token = $_SERVER['HTTP_CART_TOKEN'] ?? null;
+	$nonce = $_SERVER['HTTP_NONCE'] ?? null;
+	hyscribe_test_cookie( 'ext_c_1', $token ?? 'none', 0, false );
+	header( 'X-Ext-Sent: rest' );
+	return new WP_REST_Response(
+		array(
+			'nonce' => $nonce,
+			'token' => $token,
+		),
+		201,
+		array(
+			'Cart-Token'  => $token ?? 'none',
+			'Nonce'       => 'n2',
+			'X-Ext-Route' => '1',
+		)
+	);
+}
+
+// While `ext_hooks` is `headers`: headers of its own on a page and names of
+// its own in the REST API's CORS headers.
+add_filter(
+	'wp_headers',
+	function ( $headers ) {
+		if ( 'headers' === get_option( 'ext_hooks' ) ) {
+			// The names core gives, but `X-Pingback`, which HyScribe never sends.
+			$given = array( 'Cache-Control', 'Content-Type', 'ETag', 'Expires', 'Last-Modified' );
+			$given = array_filter( $given, fn( $name ) => isset( $headers[ $name ] ) );
+
+			$headers['X-Ext-Given']  = implode( ' ', $given );
+			$headers['X-Robots-Tag'] = 'noindex, nofollow';
+			$headers['X-Ext-Count']  = 7;
+			$headers['X-Ext-Page']   = is_singular() ? 'singular' : 'list';
+		}
+		return $headers;
+	}
+);
+foreach ( array( 'rest_exposed_cors_headers', 'rest_allowed_cors_headers' ) as $hyscribe_test_hook ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $names ) {
+			$own = 'headers' === get_option( 'ext_hooks' ) ? array( 'Cart-Token', 'Nonce' ) : array();
+			return array_merge( $names, $own );
+		}
+	);
+}
+
+// What it sends once WordPress sent its headers, as `ext_hooks` says.
+add_action(
+	'send_headers',
+	function () {
+		switch ( get_option( 'ext_hooks' ) ) {
+			case 'headers':
+				header( 'X-Ext-Sent: yes' );
+				break;
+			case 'nocache':
+				nocache_headers();
+				break;
+			case 'cookies':
+				hyscribe_test_cookie( 'ext_pref', 'dark blue;=é', 2000000000, true );
+				hyscribe_test_cookie( 'ext_c_1', '1', 0, false );
+				hyscribe_test_cookie( 'ext_c_2', '', 0, false );
+				break;
+			case 'visit':
+				if ( isset( $_COOKIE['ext_pref'] ) ) {
+					header( 'X-Ext-Visit: ' . wp_unslash( $_COOKIE['ext_pref'] ) );
+				} else {
+					hyscribe_test_cookie( 'ext_pref', 'new', 0, true );
+				}
+				break;
+			case 'public':
+				header( 'Cache-Control: public, max-age=600' );
+				break;
+			case 'vary':
+				header( 'Vary: Cookie' );
+				break;
+		}
+	}
+);
+
+// An Ajax answer with a cookie and a header.
+$hyscribe_test_cookie_ajax = function () {
+	hyscribe_test_cookie( 'ext_c_1', 'ajax', 0, false );
+	header( 'X-Ext-Sent: ajax' );
+	wp_send_json( array( 'ok' => 1 ) );
+};
+add_action( 'wp_ajax_ext_cookie', $hyscribe_test_cookie_ajax );
+add_action( 'wp_ajax_nopriv_ext_cookie', $hyscribe_test_cookie_ajax );
 
 // The save actions of posts, terms, users, comments, meta and options, with
 // the post types, statuses and taxonomies their dynamic names take.

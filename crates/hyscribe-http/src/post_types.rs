@@ -142,7 +142,7 @@ pub(crate) async fn outcome(
             feed::outcome(site, page, comments, format, redirect, missing).await?
         }
         (Served::Feed(page, ..), None) => Outcome::Page(page),
-        (Served::Done(outcome), _) => outcome,
+        (Served::Done(outcome), _) => *outcome,
     }))
 }
 
@@ -150,7 +150,7 @@ pub(crate) async fn outcome(
 /// is its feed when one was asked for, with the comments it lists and
 /// whether it is a 404's.
 enum Served {
-    Done(Outcome),
+    Done(Box<Outcome>),
     Feed(Box<Page>, Option<feed::CommentsOf>, bool),
 }
 
@@ -207,13 +207,13 @@ async fn single(
                 false,
             ));
         }
-        return Ok(Served::Done(
+        return Ok(Served::Done(Box::new(
             match guess(site, kind, &guessed, raw_query).await {
                 // Where the request already is, there is nowhere to go.
                 Some(location) if location != current => Outcome::Redirect(location),
                 _ => Outcome::Page(Box::new(not_found(site, false))),
             },
-        ));
+        )));
     };
     let id = post.id;
     let mut page = single_page(site, post, Paging::of(query));
@@ -378,9 +378,9 @@ async fn term_archive(
     let served = archive_of(site, query, viewer, listing, feed).await?;
     // With no queried object, a page with no posts is a 404.
     match served {
-        Served::Feed(page, ..) if object.is_none() && page.request.posts.is_empty() => {
-            Ok(Served::Done(Outcome::Page(Box::new(not_found(site, feed)))))
-        }
+        Served::Feed(page, ..) if object.is_none() && page.request.posts.is_empty() => Ok(
+            Served::Done(Box::new(Outcome::Page(Box::new(not_found(site, feed))))),
+        ),
         served => Ok(served),
     }
 }

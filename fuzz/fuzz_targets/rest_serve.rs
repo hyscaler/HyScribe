@@ -38,6 +38,7 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             permission: 1,
             callback: 2,
             args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap_or_default(),
+            headers: vec!["Nonce".into()],
         };
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
         vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
@@ -48,6 +49,9 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             1 => Some(Value::Bool(self.content.len() % 3 != 0)),
             _ => answer,
         }
+    }
+    fn cors(&self, _: &str, core: &[&str]) -> Vec<String> {
+        core.iter().map(|name| name.to_string()).collect()
     }
 }
 

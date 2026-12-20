@@ -31,6 +31,8 @@ pub(crate) struct TestSite {
     pub(crate) now: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
+    /// An action, whose cookies and headers go nowhere.
+    pub(crate) unanswered: AtomicBool,
 }
 
 fn text(s: &str) -> Value {
@@ -662,6 +664,10 @@ impl Site for TestSite {
         Ok(text(&format!("{kind} {gmt}")))
     }
 
+    fn answers(&self) -> bool {
+        !self.unanswered.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn superglobals(&self) -> Arc<Superglobals> {
         held(&self.superglobals).clone()
     }
@@ -845,6 +851,31 @@ impl Site for TestSite {
             AttachmentCall::Image(id, size, attr) => text(&format!("{id} {size:?} {attr:?}")),
             _ => Value::Bool(false),
         })
+    }
+
+    /// Each uploads call kept in the log.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
+        let bytes = String::from_utf8_lossy(bytes);
+        held(&self.log).push(format!("place {target} {bytes}"));
+        Ok(true)
+    }
+
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
+        held(&self.log).push(format!("insert {file} {attachment:?}"));
+        Ok(7)
+    }
+
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
+        held(&self.log).push(format!("generate {id} {file}"));
+        if self.option("ext_generate_fails").is_some() {
+            return Err(FAIL.into());
+        }
+        Ok(Value::Int(1))
+    }
+
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
+        held(&self.log).push(format!("protect {folder} {htaccess}"));
+        Ok(())
     }
 
     /// The URL's length, or a failure for one ending in `fail`.
@@ -1036,9 +1067,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 117);
+    assert_eq!(extension.hooks().len(), 129);
     assert_eq!(
-        extension.hooks().get(76),
+        extension.hooks().get(82),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -2525,6 +2556,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
             (b"wp-settings-1".to_vec(), b"x".to_vec()),
         ],
         files: Value::Array(vec![(key("f"), file)]),
+        headers: None,
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
     let expected = [
@@ -2602,6 +2634,145 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     ];
     assert_eq!(classes, Value::Array(shown.to_vec()));
     assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// Cookies and headers go out within the manifest's names and the bounds,
+/// and mark the answer as one visitor's.
+#[test]
+fn cookies_and_headers_are_bounded() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert_eq!(request.sending(), Sending::default());
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        headers: Some(vec![
+            ("nonce".into(), b"n1".to_vec()),
+            ("authorization".into(), b"Basic x".to_vec()),
+        ]),
+        ..Superglobals::default()
+    });
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let ok = || "Ok(())".to_string();
+    let not_set = |name: &str| {
+        denied(&format!(
+            "cookie {name:?} is not in the manifest's [request] set_cookies"
+        ))
+    };
+    let not_sent = |name: &str| {
+        denied(&format!(
+            "header {name:?} is not in the manifest's [headers] send"
+        ))
+    };
+    let not_read = |name: &str| {
+        denied(&format!(
+            "header {name:?} is not in the manifest's [headers] read"
+        ))
+    };
+    let time = invalid("a time from 0 to the year 9999");
+    let unprintable = invalid("a header is printable ASCII of at most 1024 bytes");
+    let mut steps = vec![
+        ok(),
+        ok(),
+        ok(),
+        not_set("other"),
+        not_set("wordpress_x"),
+        not_set("ext_c_1; path=/"),
+        time.clone(),
+        time,
+        invalid("a cookie is at most 4096 bytes as sent"),
+        ok(),
+        ok(),
+        invalid("an extension sets at most 16 cookies of 8192 bytes"),
+        ok(),
+        not_sent("Set-Cookie"),
+        not_sent("X-Other"),
+        unprintable.clone(),
+        unprintable,
+        ok(),
+        ok(),
+    ];
+    steps.extend((0..29).map(|_| ok()));
+    steps.push(invalid("an extension sends at most 32 headers"));
+    let read = [
+        format!("Ok(Some({:?}))", b"n1"),
+        "Ok(None)".into(),
+        not_read("Authorization"),
+        not_read("X-Other"),
+    ];
+    let expected = format!("[{}] [{}]", steps.join(", "), read.join(", "));
+    assert_eq!(round(&request, "ext_headers"), expected);
+    let sending = request.sending();
+    let cookie = |name: &str, value: &[u8], scripts| Cookie {
+        name: name.into(),
+        value: value.to_vec(),
+        expires: 0,
+        scripts,
+    };
+    let long = [b'x'; 4088];
+    let cookies = [
+        cookie("ext_pref", b"c", false),
+        cookie("ext_c_9", b"", true),
+        cookie("ext_c_1", &long, true),
+        cookie("ext_c_2", &long[..4070], true),
+    ];
+    assert_eq!(sending.cookies, cookies);
+    assert_eq!(sending.headers.len(), 32);
+    let named = Header::Named("x-ext-sent".into(), "a".into());
+    assert_eq!(sending.headers.first(), Some(&named));
+    assert_eq!(sending.headers.get(2), Some(&Header::Nocache));
+    assert!(sending.personal);
+    // An extension's count, not its bytes, over another request.
+    let request = loaded.request(&site);
+    let many = request.filter("ext_headers", text("many"), &[]);
+    let full = invalid("an extension sets at most 16 cookies of 8192 bytes");
+    let all = [vec![ok(); 16], vec![full]].concat();
+    assert_eq!(many, text(&format!("[{}]", all.join(", "))));
+    // Nowhere to send them in an action, and no header read off REST.
+    site.unanswered
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    *held(&site.superglobals) = Arc::default();
+    let request = loaded.request(&site);
+    let unsent = denied("no answer is sent from here");
+    let off = denied("request headers are read in REST requests only");
+    let read = [
+        off.clone(),
+        off,
+        not_read("Authorization"),
+        not_read("X-Other"),
+    ];
+    let expected = format!("[{}] [{}]", vec![unsent; 49].join(", "), read.join(", "));
+    assert_eq!(round(&request, "ext_headers"), expected);
+    assert_eq!(request.sending(), Sending::default());
+    Ok(())
+}
+
+/// Reading a cookie, a request header or the client marks the answer as
+/// one visitor's; the site's own address and `$_GET` do not. A filter's
+/// header goes out for an extension on the filter that may send it.
+#[test]
+fn reads_mark_the_answer_personal() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    request.filter("body_class", Value::Array(Vec::new()), &[]);
+    assert!(!request.sending().personal);
+    request.send_filtered(0, "x-ext-page", "list");
+    request.send_filtered(0, "X-Other", "1");
+    request.send_filtered(1, "X-Ext-Page", "1");
+    request.send_filtered(0, "X-Ext-Page", "a\nb");
+    let sent = Header::Named("x-ext-page".into(), "list".into());
+    let sending = request.sending();
+    assert_eq!((sending.headers, sending.personal), (vec![sent], false));
+    assert!(request.grants(0).is_some_and(|grants| grants.sends("Vary")));
+    assert!(request.grants(1).is_none());
+    site.set_option("ext_hooks", "visit");
+    request.action("send_headers", &[]);
+    assert!(request.sending().personal);
+    let request = loaded.request(&site);
+    round(&request, "ext_superglobals");
+    assert!(request.sending().personal);
     Ok(())
 }
 
@@ -2941,6 +3112,147 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod theme;
+
+/// The random values and the clock through the extension: the shapes PHP
+/// draws, the bounds refused, and `init` drawing its own seed.
+#[test]
+fn random_values_cross() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let over = r#"Err(SdkError::Invalid("at most 65536 at once"))"#;
+    let expected = [
+        "Ok(32)",
+        over,
+        r#"Ok((200, ""))"#,
+        "Ok((200, true))",
+        "Ok((200, true))",
+        over,
+        "Ok((Some(0), Some(3)))",
+        "Ok(4)",
+        r#"Ok((36, Some("4"), true))"#,
+        "(true, true)",
+        "(true, 0)",
+    ];
+    assert_eq!(round(&request, "ext_random"), expected.join(" "));
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// The constants the manifest names, as configured, and one it does not.
+#[test]
+fn constants_cross_as_php_holds_them() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "TRUE"),
+        ("EXT_LIMIT", "41"),
+        ("AUTH_KEY", "secret"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let expected = [
+        "Ok(Some(Bool(true)))",
+        "Ok(Some(Int(41)))",
+        "Ok(None)",
+        r#"Err(SdkError::Denied("constant AUTH_KEY is not in the manifest's [constants] read"))"#,
+    ];
+    assert_eq!(round(&request, "ext_constants"), expected.join(" "));
+    let types = request.0.extensions.list[0].post_types().iter();
+    assert!(!types.clone().any(|(name, _)| name == "ext_limited"));
+    Ok(())
+}
+
+/// A configured value with a login in it is never given, whatever its name.
+#[test]
+fn a_constant_with_a_login_is_not_given() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "redis://u:p@cache/0"),
+        ("EXT_LIMIT", "41"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert!(round(&request, "ext_constants").starts_with("Ok(None) Ok(Some(Int(41)))"));
+    Ok(())
+}
+
+/// A constant's text as `wp-config.php` would define it.
+#[test]
+fn constants_take_php_types() {
+    let cases = [
+        ("true", Value::Bool(true)),
+        ("FaLsE", Value::Bool(false)),
+        ("-7", Value::Int(-7)),
+        ("0", Value::Int(0)),
+        ("042", text("042")),
+        ("+7", text("+7")),
+        ("1.5", text("1.5")),
+        ("9223372036854775808", text("9223372036854775808")),
+        ("yes", text("yes")),
+    ];
+    for (given, value) in cases {
+        assert_eq!(crate::calls::constant_value(given.into()), value, "{given}");
+    }
+}
+
+/// An activation whose attachment's metadata the site cannot make fails.
+#[test]
+fn an_activation_stops_where_the_metadata_fails() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    site.set_option("ext_generate_fails", "1");
+    let request = loaded.request(&site);
+    assert!(request.activate(0).is_err());
+    let log = held(&site.log).clone();
+    assert!(
+        !log.iter().any(|line| line.starts_with("protect ")),
+        "{log:?}"
+    );
+    Ok(())
+}
+
+/// An activation places its package's picture, its attachment and its
+/// folders through the site, each path one its manifest grants.
+#[test]
+fn an_activation_places_uploads_through_the_site() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let log = held(&site.log).clone();
+    let calls = ["place ", "insert ", "generate ", "protect "];
+    let uploads = |line: &&String| calls.iter().any(|call| line.starts_with(call));
+    let placed: Vec<&String> = log.iter().filter(uploads).collect();
+    assert_eq!(placed.len(), 5, "{log:?}");
+    assert_eq!(placed[0], "place ext-placeholder.png PNG");
+    assert!(
+        placed[1].starts_with("insert ext-placeholder.png "),
+        "{log:?}"
+    );
+    assert_eq!(placed[2], "generate 7 ext-placeholder.png");
+    assert_eq!(placed[3], "protect ext_uploads deny from all");
+    assert_eq!(placed[4], "protect ext-logs Options -Indexes");
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(Value::String(b"placed".to_vec()))
+    );
+    Ok(())
+}
 
 /// A block name is a namespace and a name, each of lowercase letters,
 /// digits and dashes.

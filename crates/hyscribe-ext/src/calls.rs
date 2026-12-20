@@ -27,7 +27,8 @@ use crate::extension::{
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
-use crate::request::{Answer as Reply, Fired, Shared};
+use crate::random;
+use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
@@ -1669,6 +1670,125 @@ fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, Sd
     crossed(&value)
 }
 
+/// The most a file copied from the package into the uploads folder holds.
+const MAX_COPY: u64 = 16 << 20;
+
+/// The fields an extension's attachment takes, as WooCommerce gives its
+/// placeholder image's.
+const ATTACHMENT: [&str; 6] = [
+    "guid",
+    "post_mime_type",
+    "post_title",
+    "post_content",
+    "post_excerpt",
+    "post_status",
+];
+
+/// `copy()` of the package's `public/<source>` to `target` within the
+/// uploads folder, where no file is there yet: whether it was written.
+fn copy_file(state: &State, source: &str, target: &str) -> Result<bool, SdkError> {
+    state.grants.upload(target).map_err(denied)?;
+    let bytes = package_file(&state.folder.join("public"), source)?;
+    state.site()?.place_upload(target, &bytes).map_err(failed)
+}
+
+/// The plain file `source` within the package's `public` folder, no link
+/// leading out of it, of at most [`MAX_COPY`] bytes.
+fn package_file(public: &std::path::Path, source: &str) -> Result<Vec<u8>, SdkError> {
+    use std::io::Read as _;
+    let unread = || SdkError::Invalid(format!("{source} is not a file of the package"));
+    if !crate::grants::relative(source) {
+        return Err(unread());
+    }
+    let path = public.join(source).canonicalize().map_err(|_| unread())?;
+    let within = public
+        .canonicalize()
+        .is_ok_and(|public| path.starts_with(public));
+    let file = std::fs::File::open(&path).ok().filter(|_| within);
+    let file = file.filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()));
+    let mut bytes = Vec::new();
+    let read = file.map(|file| file.take(MAX_COPY + 1).read_to_end(&mut bytes));
+    read.and_then(Result::ok).ok_or_else(unread)?;
+    if bytes.len() as u64 > MAX_COPY {
+        return Err(SdkError::Invalid(format!("{source} is larger than 16 MiB")));
+    }
+    Ok(bytes)
+}
+
+/// `wp_insert_attachment( $attachment, $file )` of a file the manifest
+/// grants, `$attachment` of the fields an extension's attachment takes.
+fn insert_attachment(state: &State, attachment: &str, file: &str) -> Result<u64, SdkError> {
+    state.grants.upload(file).map_err(denied)?;
+    let attachment = json(attachment)?;
+    let Value::Array(entries) = &attachment else {
+        return Err(SdkError::Invalid("$attachment is an object".into()));
+    };
+    for (key, value) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        if !ATTACHMENT.contains(&key.as_str()) {
+            return Err(SdkError::Invalid(format!("{key} is not served")));
+        }
+        if matches!(value, Value::Array(_)) {
+            return Err(SdkError::Invalid(format!("{key} is a string or a number")));
+        }
+    }
+    state
+        .site()?
+        .insert_attachment(&attachment, file)
+        .map_err(failed)
+}
+
+/// `wp_generate_attachment_metadata()` of attachment `id` of a file the
+/// manifest grants, saved: the metadata.
+fn generate_metadata(state: &State, id: u64, file: &str) -> Result<Lifted, SdkError> {
+    state.grants.upload(file).map_err(denied)?;
+    let meta = state
+        .site()?
+        .attachment_metadata(id, file)
+        .map_err(failed)?;
+    crossed(&meta)
+}
+
+/// A folder of the extension's own made and kept from the web as
+/// WooCommerce keeps its uploads and logs.
+fn protect_folder(state: &State, folder: &str, htaccess: &str) -> Result<(), SdkError> {
+    state.grants.upload_folder(folder).map_err(denied)?;
+    if !matches!(htaccess, "deny from all" | "Options -Indexes") {
+        let why = ".htaccess is deny from all or Options -Indexes";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    state
+        .site()?
+        .protect_folder(folder, htaccess)
+        .map_err(failed)
+}
+
+/// `constant( $name )` of a constant the manifest names, as configured.
+fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
+    state.grants.constant(name).map_err(denied)?;
+    // A value with a login is never given, whatever its name. The loader
+    // keeps such values out already; this guards a `Runtime::with_constants`
+    // caller that passes a map it has not filtered.
+    let text = state
+        .constants
+        .get(name)
+        .filter(|text| !hyscribe_config::secret_value(text))
+        .cloned();
+    text.map(|text| crossed(&constant_value(text))).transpose()
+}
+
+/// A configured constant's text as PHP would hold it written in
+/// `wp-config.php`: `true` and `false` as booleans, an integer as a number.
+pub(crate) fn constant_value(text: String) -> Value {
+    let number = text.parse::<i64>().ok().filter(|n| n.to_string() == text);
+    match (text.to_ascii_lowercase().as_str(), number) {
+        ("true", _) => Value::Bool(true),
+        ("false", _) => Value::Bool(false),
+        (_, Some(n)) => Value::Int(n),
+        _ => Value::String(text.into_bytes()),
+    }
+}
+
 /// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
 fn database(state: &State) -> Result<(String, String), SdkError> {
     state
@@ -3024,11 +3144,14 @@ const SERVER: [&str; 7] = [
     "HTTPS",
 ];
 
+/// Those of them that are the client's, not the site's.
+const CLIENT: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
 /// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     if !SERVER.contains(&name) {
         return Err(SdkError::Invalid(format!(
             "$_SERVER['{name}'] is not served"
@@ -3036,6 +3159,9 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     }
     if name != "REQUEST_URI" {
         state.grants.client().map_err(denied)?;
+    }
+    if CLIENT.contains(&name) {
+        shared.personal();
     }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
@@ -3067,14 +3193,77 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
 /// it is not set.
 fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     state.grants.cookie(name).map_err(denied)?;
+    shared.personal();
     let superglobals = site.superglobals();
     let set = superglobals
         .cookies
         .iter()
         .find(|(key, _)| key == name.as_bytes());
     Ok(set.map(|(_, value)| value.clone()))
+}
+
+/// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
+/// (SDK 0.9), one the manifest names: none when it is not sent.
+fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+    let (site, shared, _) = state.live()?;
+    state.grants.read_header(name).map_err(denied)?;
+    let superglobals = site.superglobals();
+    let why = "request headers are read in REST requests only";
+    let headers = superglobals.headers.as_ref();
+    let headers = headers.ok_or(SdkError::Denied(why.into()))?;
+    shared.personal();
+    let mut sent = headers.iter();
+    let sent = sent.find(|(key, _)| key.eq_ignore_ascii_case(name));
+    Ok(sent.map(|(_, value)| value.clone()))
+}
+
+/// The request whose answer the extension's cookies and headers go with.
+fn sending(state: &State) -> Result<(Arc<Shared>, usize), SdkError> {
+    let (site, shared, me) = state.live()?;
+    if site.answers() {
+        Ok((shared, me))
+    } else {
+        Err(SdkError::Denied("no answer is sent from here".into()))
+    }
+}
+
+/// `setcookie( $name, $value, $expires )` on the site's path (SDK 0.9).
+fn set_cookie(
+    state: &State,
+    (name, value, expires): (String, Vec<u8>, i64),
+) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    let scripts = state.grants.set_cookie(&name).map_err(denied)?;
+    // PHP's: a year of more than four digits is no cookie date.
+    if !(0..253_402_300_800).contains(&expires) {
+        return Err(SdkError::Invalid("a time from 0 to the year 9999".into()));
+    }
+    let cookie = Cookie {
+        name,
+        value,
+        expires,
+        scripts,
+    };
+    shared.set_cookie(me, cookie).map_err(SdkError::Invalid)
+}
+
+/// `header( "$name: $value" )` of a header the manifest names (SDK 0.9).
+fn send_header(state: &State, name: &str, value: &str) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    if !state.grants.sends(name) {
+        let why = format!("header {name:?} is not in the manifest's [headers] send");
+        return Err(denied(why));
+    }
+    shared.send(me, name, value).map_err(SdkError::Invalid)
+}
+
+/// `nocache_headers()` (SDK 0.9), which needs no grant: it only keeps the
+/// answer out of caches.
+fn nocache_headers(state: &State) -> Result<(), SdkError> {
+    let (shared, me) = sending(state)?;
+    shared.nocache(me).map_err(SdkError::Invalid)
 }
 
 /// A host function timed as the host's: `dynamic` times its own.
@@ -3424,6 +3613,39 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "random", 7, {
+            func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),
+            func_wrap "wp-rand" => |_: Cx<'_>, (min, max): (i64, i64)| answer(random::wp_rand(min, max)),
+            func_wrap "wp-generate-password" => |_: Cx<'_>, (length, special, extra): (u32, bool, bool)| {
+                answer(random::wp_generate_password(length, special, extra))
+            },
+            func_wrap "wp-generate-uuid4" => |_: Cx<'_>, (): ()| answer(random::wp_generate_uuid4()),
+            func_wrap "microtime" => |_: Cx<'_>, (): ()| Ok((random::microtime(std::time::SystemTime::now()),)),
+            func_wrap "hrtime" => |cx: Cx<'_>, (): ()| Ok((random::hrtime(cx.data().meter.wall()),)),
+        }),
+        interface!(linker, "uploads", 7, {
+            func_wrap "copy-file" => |cx: Cx<'_>, (source, target): (String, String)| {
+                answer(copy_file(cx.data(), &source, &target))
+            },
+            func_wrap "insert-attachment" => |cx: Cx<'_>, (attachment, file): (String, String)| {
+                answer(insert_attachment(cx.data(), &attachment, &file))
+            },
+            func_wrap "generate-attachment-metadata" => |cx: Cx<'_>, (id, file): (u64, String)| {
+                answer(generate_metadata(cx.data(), id, &file))
+            },
+            func_wrap "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
+                answer(protect_folder(cx.data(), &folder, &htaccess))
+            },
+        }),
+        interface!(linker, "constants", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(constant(cx.data(), &name)),
+        }),
+        interface!(linker, "headers", 7, {
+            func_wrap "set-cookie" => |cx: Cx<'_>, args| answer(set_cookie(cx.data(), args)),
+            func_wrap "request" => |cx: Cx<'_>, (name,): (String,)| answer(request_header(cx.data(), &name)),
+            func_wrap "send" => |cx: Cx<'_>, (name, value): (String, String)| answer(send_header(cx.data(), &name, &value)),
+            func_wrap "nocache" => |cx: Cx<'_>, (): ()| answer(nocache_headers(cx.data())),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

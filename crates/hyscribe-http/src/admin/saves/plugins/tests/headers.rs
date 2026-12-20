@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The cookies and headers the test extension sends (the SDK's `headers`)
+//! against PHP's (`reference/headers/golden.sh`), and two visitors behind
+//! the page cache and a shared cache, neither of which is sent the other's.
+
+use std::sync::Arc;
+
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use hyscribe_config::{Database, Mode, PageCache};
+use tower::ServiceExt;
+
+use super::*;
+use crate::Site;
+use crate::admin::tests::{SAVES, page_of, session_nonce};
+
+/// What an answer made for one visitor carries, as `nocache_headers()`.
+pub(super) const NOCACHE: [&str; 2] = [
+    "cache-control: no-cache, must-revalidate, max-age=0, no-store, private",
+    "expires: Wed, 11 Jan 1984 05:00:00 GMT",
+];
+
+/// The install with the test extension active, with the page cache and
+/// `CDN_CACHE_TTL` when `cached`, and user 1's cookies.
+async fn active(dir: &Path, cached: bool) -> (Arc<Site>, String, tempfile::TempDir, Database) {
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        include_str!("../../../../../../../reference/headers/content.sql"),
+    )
+    .await;
+    hyscribe_db::cache::flush(&config);
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", writer, dir).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let on = PageCache {
+        on: cached,
+        ttl: 600,
+        max_size: 1 << 30,
+        cdn_ttl: cached.then_some(300),
+    };
+    let site = site.with_page_cache_in(&dir.join("cache"), on).unwrap();
+    (Arc::new(site), cookies, plugins, config)
+}
+
+/// `ext_hooks` set to `state`, or taken away for `-`.
+async fn hooks(config: &Database, state: &str) {
+    let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    if state == "-" {
+        delete_option(&mut write, "ext_hooks").await.unwrap();
+    } else {
+        let state = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &state, None)
+            .await
+            .unwrap();
+    }
+    write.commit().await.unwrap();
+}
+
+/// `method` of `uri` with `sent` headers, as `serve` answers it: the
+/// status, the headers and the body.
+async fn asked_with(
+    site: &Arc<Site>,
+    method: &str,
+    uri: &str,
+    sent: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, String) {
+    let mut request = Request::builder()
+        .method(Method::from_bytes(method.as_bytes()).unwrap())
+        .uri(uri)
+        .header(header::HOST, "127.0.0.1:8081");
+    for (name, value) in sent {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(axum::body::Body::empty()).unwrap();
+    let response = crate::live(Arc::clone(site)).oneshot(request).await;
+    let response = response.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    (status, headers, page_of(response).await)
+}
+
+/// The headers of `headers` the oracle keeps, as it writes them, without
+/// the encoding Apache varies on and HyScribe adds elsewhere.
+fn shown(headers: &HeaderMap) -> Vec<String> {
+    const KEPT: [&str; 10] = [
+        "set-cookie",
+        "cache-control",
+        "expires",
+        "pragma",
+        "vary",
+        "allow",
+        "location",
+        "nonce",
+        "cart-token",
+        "x-robots-tag",
+    ];
+    let mut lines: Vec<String> = Vec::new();
+    for (name, value) in headers {
+        let name = name.as_str();
+        let kept = KEPT.contains(&name)
+            || name.starts_with("x-ext-")
+            || name.starts_with("access-control-");
+        if kept {
+            lines.push(format!(
+                "{name}: {}",
+                String::from_utf8_lossy(value.as_bytes())
+            ));
+        }
+    }
+    settled(lines)
+}
+
+/// `lines` by name, a cookie's `Max-Age` masked as the oracle masks it and
+/// `Vary` without the encoding.
+fn settled(lines: Vec<String>) -> Vec<String> {
+    let mut lines: Vec<String> = lines
+        .into_iter()
+        .filter_map(|line| match line.strip_prefix("vary: ") {
+            Some(names) => {
+                let names = names.split(',').map(str::trim);
+                let names: Vec<&str> = names.filter(|name| *name != "Accept-Encoding").collect();
+                (!names.is_empty()).then(|| format!("vary: {}", names.join(", ")))
+            }
+            None => Some(line),
+        })
+        .map(|line| match line.split_once("Max-Age=") {
+            Some((before, after)) if !after.starts_with('0') => {
+                let after = after.trim_start_matches(|c: char| c.is_ascii_digit());
+                let after = after.trim_start_matches("%left%");
+                format!("{before}Max-Age=%left%{after}")
+            }
+            _ => line,
+        })
+        .collect();
+    lines.sort_by(|a, b| a.split(':').next().cmp(&b.split(':').next()));
+    lines
+}
+
+/// Every request of `reference/headers/requests.list` answers with PHP's
+/// status, cookies and headers. Where the extension set a cookie or read
+/// one or a request header, HyScribe adds `nocache_headers()`, which PHP
+/// leaves to the plugin.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cookies_and_headers_are_php_s() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, config) = active(dir.path(), false).await;
+    let golden = include_str!("../../../../../tests/golden/extension-headers.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [state, method, path, sent, status, php] =
+            line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        hooks(&config, state).await;
+        let sent: Vec<(&str, &str)> = sent.split('|').filter_map(|h| h.split_once(": ")).collect();
+        let uri = path.replace("/wp-admin/admin-ajax.php", "/hs-admin/admin-ajax");
+        let (ours, headers, _) = asked_with(&site, method, &uri, &sent).await;
+        assert_eq!(ours.as_str(), status, "{line}");
+        let mut php: Vec<String> = php.split(" | ").map(String::from).collect();
+        let route = path.ends_with("basics/headers") && method != "OPTIONS";
+        // A 304 and an `error` end before `send_headers`.
+        let ends = status == "304" || path.contains("error=403");
+        let personal = route || ["cookies", "visit"].contains(&state) && !ends;
+        if personal && !php.iter().any(|line| line.starts_with("cache-control")) {
+            php.extend(NOCACHE.map(String::from));
+        }
+        php.retain(|line| !line.is_empty());
+        let mut ours = shown(&headers);
+        // PHP's built-in server, which recorded the conditional requests,
+        // leaves out a header with an empty value; Apache sends it.
+        if sent.iter().any(|(name, _)| name.starts_with("If-")) {
+            ours.retain(|line| !line.ends_with(": "));
+        }
+        assert_eq!(ours, settled(php), "{line}");
+        // Named by neither grant, from `wp_headers` and from a route.
+        let framed = headers.get(header::X_FRAME_OPTIONS);
+        assert!(framed.is_none_or(|value| value != "ALLOWALL"), "{line}");
+        let cookies = headers.get_all(header::SET_COOKIE);
+        let core = |value: &axum::http::HeaderValue| value.as_bytes().starts_with(b"wordpress");
+        assert!(!cookies.iter().any(core), "{line}");
+        seen += 1;
+    }
+    assert_eq!(seen, 69);
+}
+
+/// Whether `headers` let a shared cache keep the answer.
+fn public(headers: &HeaderMap) -> bool {
+    let control = headers.get_all(header::CACHE_CONTROL).iter();
+    let control: Vec<&str> = control.map(|value| value.to_str().unwrap()).collect();
+    let control = control.join(", ");
+    let told = control.contains("public") || control.contains("s-maxage");
+    told || headers.contains_key("cdn-cache-control")
+}
+
+/// Two visitors with a cookie of the extension's each, and one without: no
+/// answer made from a cookie, or setting one, is kept or told to a shared
+/// cache, on any route, one after another and at once. What is the same
+/// for everyone is kept, with the headers the extension sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_visitor_is_sent_another_s_answer() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, _plugins, config) = active(dir.path(), true).await;
+    let cache = site.page_cache().unwrap();
+    let ann = [("cookie", "ext_pref=ann")];
+    let bob = [("cookie", "ext_pref=bob")];
+    let visit = |headers: &HeaderMap| {
+        let visit = headers.get("x-ext-visit");
+        visit.map(|value| value.to_str().unwrap().to_string())
+    };
+    hooks(&config, "visit").await;
+    for uri in [
+        "/",
+        "/?p=1",
+        "/?page_id=2",
+        "/?feed=rss2",
+        "/?p=999999",
+        "/?ext_map=list&ext_n=1",
+        "/?ext_map=list&ext_n=2",
+    ] {
+        for method in ["HEAD", "GET"] {
+            for (sent, name) in [(&ann, "ann"), (&bob, "bob")] {
+                let (_, headers, _) = asked_with(&site, method, uri, sent).await;
+                assert_eq!(visit(&headers).as_deref(), Some(name), "{method} {uri}");
+                assert!(!headers.contains_key(header::SET_COOKIE), "{method} {uri}");
+                assert!(!public(&headers), "{method} {uri}");
+            }
+            let (_, headers, _) = asked_with(&site, method, uri, &[]).await;
+            assert_eq!(visit(&headers), None, "{method} {uri}");
+            assert!(headers.contains_key(header::SET_COOKIE), "{method} {uri}");
+            assert!(!public(&headers), "{method} {uri}");
+        }
+    }
+    // Requests for one page at once, which wait on one another's.
+    let at_once = |sent: &'static [(&str, &str)]| {
+        let site = Arc::clone(&site);
+        tokio::spawn(async move { asked_with(&site, "GET", "/?cat=1", sent).await.1 })
+    };
+    let (first, second, third) = tokio::join!(
+        at_once(&[("cookie", "ext_pref=ann")]),
+        at_once(&[("cookie", "ext_pref=bob")]),
+        at_once(&[]),
+    );
+    assert_eq!(visit(&first.unwrap()).as_deref(), Some("ann"));
+    assert_eq!(visit(&second.unwrap()).as_deref(), Some("bob"));
+    assert_eq!(visit(&third.unwrap()), None);
+    // A REST answer from two visitors' request headers, and an Ajax one.
+    for token in ["t1", "t2"] {
+        let uri = "/?rest_route=/ext/v1/basics/headers";
+        let (_, headers, body) = asked_with(&site, "GET", uri, &[("cart-token", token)]).await;
+        assert_eq!(headers.get("cart-token").unwrap(), token);
+        assert!(body.contains(token) && !public(&headers), "{body}");
+    }
+    let ajax = "/hs-admin/admin-ajax?action=ext_cookie";
+    let (_, headers, _) = asked_with(&site, "GET", ajax, &[]).await;
+    assert!(headers.contains_key(header::SET_COOKIE) && !public(&headers));
+    assert_eq!(cache.held().0, 0, "nothing of a visitor's was kept");
+    for state in ["cookies", "nocache", "vary", "public-read"] {
+        hooks(&config, state).await;
+        for uri in ["/", "/?feed=rss2"] {
+            let (_, headers, _) = asked_with(&site, "GET", uri, &[]).await;
+            assert!(!public(&headers), "{state} {uri}");
+            assert_eq!(cache.held().0, 0, "{state} {uri}");
+        }
+    }
+    // An answer the extension calls public goes out so to a visitor, and is
+    // left to the caches in front; a user's own, and a commenter's, never.
+    hooks(&config, "public").await;
+    let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
+    assert_eq!(
+        headers.get(header::CACHE_CONTROL).unwrap(),
+        "public, max-age=600"
+    );
+    for cookie in [admin.as_str(), "comment_author_x=Ann"] {
+        let (_, headers, _) = asked_with(&site, "GET", "/", &[("cookie", cookie)]).await;
+        assert!(!public(&headers), "{cookie}");
+    }
+    let (_, headers, _) = asked_with(&site, "GET", "/?p=7501", &[]).await;
+    assert!(!public(&headers), "a post behind a password");
+    assert_eq!(cache.held().0, 0);
+    // The same for everyone: kept, and the hit carries the miss's headers.
+    hooks(&config, "headers").await;
+    for (held, uri) in [(1, "/"), (2, "/?p=1"), (3, "/?feed=rss2")] {
+        let (_, miss, page) = asked_with(&site, "GET", uri, &ann).await;
+        assert_eq!(cache.held().0, held, "{uri}");
+        let (_, hit, same) = asked_with(&site, "GET", uri, &bob).await;
+        assert_eq!((&hit, &same), (&miss, &page), "{uri}");
+        assert_eq!(hit.get("x-ext-sent").unwrap(), "yes");
+        assert_eq!(hit.get("x-robots-tag").unwrap(), "noindex, nofollow");
+        assert!(public(&hit), "{uri}");
+    }
+}
+
+/// A second extension beside the first, the same but for its grants, which
+/// name neither `X-Ext-Page` nor `Nonce`: active in the order `first`
+/// says, the one with the grants first or last.
+async fn beside(plugins: &Path, config: &Database, first: bool) {
+    let folder = plugins.join("hyscribe-second");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"hyscribe-second\"")
+        .replace(
+            &format!("replaces = \"{FILE}\""),
+            &format!("replaces = \"{SECOND}\""),
+        )
+        .replace("\"X-Ext-Page\", ", "")
+        .replace("\"Nonce\", ", "");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    let component = plugins.join("hyscribe-test/extension.wasm");
+    std::fs::copy(component, folder.join("extension.wasm")).unwrap();
+    let found = hyscribe_ext::installed::find(plugins, SECOND).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let order = if first {
+        [FILE, SECOND]
+    } else {
+        [SECOND, FILE]
+    };
+    let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "active_plugins", &list(&order), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+}
+
+const SECOND: &str = "hyscribe-second/hyscribe-second.php";
+
+/// A header or a CORS name goes out under the grant of the extension that
+/// set it last, never another's on the same filter, in either order and
+/// when the one with the grant only passes the other's on.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_header_goes_under_its_own_extension_s_grant() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, plugins, config) = active(dir.path(), false).await;
+    for (state, first, page, exposed) in [
+        // Each sets it over the other's: the last one's grant counts.
+        ("by-each", true, None, 1),
+        ("by-each", false, Some(FILE), 1),
+        // The first sets it, and the second passes it on.
+        ("by-first", true, Some(FILE), 1),
+        ("by-first", false, None, 0),
+        // 1 KiB of names the one with the grant added, none of the other's.
+        ("by-long", false, None, 204),
+    ] {
+        beside(plugins.path(), &config, first).await;
+        hooks(&config, state).await;
+        let what = format!("{state}, the grant first: {first}");
+        let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
+        let sent = headers.get("x-ext-page").map(|v| v.to_str().unwrap());
+        assert_eq!(sent, page, "{what}");
+        let (_, headers, _) = asked_with(&site, "GET", "/?rest_route=/", &[]).await;
+        for name in ["expose", "allow"] {
+            let listed = headers.get(format!("access-control-{name}-headers"));
+            let listed = listed.unwrap().to_str().unwrap().split(", ");
+            let nonces = listed.filter(|name| *name == "Nonce").count();
+            assert_eq!(nonces, exposed, "{name}, {what}");
+        }
+    }
+}
+
+/// The allowed CORS request headers take the names an extension may read,
+/// the exposed response headers those it may send: a name granted to be
+/// sent only is exposed and not allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn allowed_cors_names_follow_the_read_grant() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, plugins, config) = active(dir.path(), false).await;
+    let manifest = MANIFEST.replace("read = [\"Nonce\", \"Cart-Token\"]", "read = [\"Nonce\"]");
+    assert_ne!(manifest, MANIFEST);
+    let folder = plugins.path().join("hyscribe-test");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    hooks(&config, "headers").await;
+    let (_, headers, _) = asked_with(&site, "GET", "/?rest_route=/", &[]).await;
+    let names = |kind: &str| {
+        let listed = headers.get(format!("access-control-{kind}-headers"));
+        listed
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(", ")
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (allowed, exposed) = (names("allow"), names("expose"));
+    assert!(allowed.contains(&"Nonce".to_owned()), "{allowed:?}");
+    assert!(!allowed.contains(&"Cart-Token".to_owned()), "{allowed:?}");
+    assert!(exposed.contains(&"Cart-Token".to_owned()), "{exposed:?}");
+}
+
+/// An activation and a cron event send no answer of their extension's:
+/// its cookies, headers and `nocache_headers()` are denied there.
+#[tokio::test(flavor = "multi_thread")]
+async fn actions_and_events_send_nothing() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins, config) = active(dir.path(), false).await;
+    hooks(&config, "unsent").await;
+    let denied = "Err(SdkError::Denied(\"no answer is sent from here\"))\n".repeat(3);
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let ran = async || {
+        let mut write = writer.begin().await.unwrap();
+        let ran = write.option_value("ext_ran").await.unwrap();
+        delete_option(&mut write, "ext_ran").await.unwrap();
+        write.commit().await.unwrap();
+        ran.map(|ran| String::from_utf8(ran).unwrap())
+    };
+    for action in ["deactivate", "activate"] {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        let (status, headers, _) = asked_with(&site, "GET", &uri, &[("cookie", &cookies)]).await;
+        assert_eq!(status, 302, "{action}");
+        assert!(!headers.contains_key("x-ext-sent"), "{action}");
+        let set = headers.get_all(header::SET_COOKIE).iter();
+        assert!(!set.into_iter().any(|v| v.as_bytes().starts_with(b"ext_")));
+    }
+    assert_eq!(ran().await.as_deref(), Some(denied.as_str()), "activation");
+    let folder = plugins.path();
+    let runtime = Arc::new(Runtime::new(folder, folder));
+    let mut write = writer.begin().await.unwrap();
+    let given = (hyscribe_config::Constants::default(), None);
+    let cron = crate::extensions::cron_extensions(&mut write, runtime, given);
+    let cron = cron.await.unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(
+        ran().await.as_deref(),
+        Some(denied.as_str()),
+        "a cron event"
+    );
+}
+
+/// A feed the client has ends at `send_headers`, as in PHP: the
+/// extensions' `template_redirect` callbacks never run, so a request that
+/// one of them would answer is a 304 all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_the_client_has_ends_before_template_redirect() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _config) = active(dir.path(), false).await;
+    let (status, headers, _) = asked_with(&site, "GET", "/?feed=rss2", &[]).await;
+    assert_eq!(status, 200);
+    let etag = headers[header::ETAG].to_str().unwrap().to_string();
+    let sent = [("If-None-Match", etag.as_str())];
+    for late in ["1", "99", "100", "101"] {
+        let uri = format!("/?feed=rss2&ext_late={late}");
+        let (status, headers, body) = asked_with(&site, "GET", &uri, &[]).await;
+        assert_eq!(status, 200, "{late}");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=UTF-8");
+        assert_eq!(body, if late == "1" { "late" } else { late }, "{late}");
+        let (status, _, body) = asked_with(&site, "GET", &uri, &sent).await;
+        assert_eq!(status, 304, "{late}");
+        assert_eq!(body, "", "{late}");
+    }
+}

@@ -2,6 +2,27 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
+
+- A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once
+- Finding an upload's description has its own time limit, well below the request's, and the bucket's read place is kept until the bucket answers
+- A body streamed from the bucket stops its pending read when the client leaves
+- The marker of the address uploads are served from is written inside a folder only the service can enter, and the file is readable by the service alone
+
+## 2026-12-18: Feed headers of extensions are checked against PHP's order
+
+- Tests: a feed with an `error` of 0 is answered as one without it, with its type, `Last-Modified` and `ETag` and a 304 for the `ETag` it sent, as `empty()` decides in PHP; a feed the client already has ends at `send_headers`, before any extension's `template_redirect` callback runs
+- The extension headers hooks are looked up as one list, which the tests cover for each hook
+
+## 2026-12-17: Extensions set cookies and send headers
+
+- SDK 0.9 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
+- `wp_headers` and `send_headers` fire on page views, feeds, random content redirects and `wp-trackback.php`, and extensions add names to the REST API's CORS headers; a header or a name goes out by the grant of the extension that set it, never another's on the same filter
+- All the extensions of a request send at most 12 KiB of cookies and headers together
+- An extension's cookie replaces only its own of that name, so two extensions with overlapping grants each send theirs, as PHP sends each `setcookie()`; a random content redirect goes out after the extensions' `template_redirect` callbacks up to priority 100, as core adds its own at 100 after them
+- An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
+- A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
+
 ## 2026-12-18: A GET of xmlrpc.php is refused as PHP refuses it
 
 - A GET or HEAD of `/xmlrpc.php` now answers `405` with `Allow: POST` and the text "XML-RPC server accepts POST requests only." (no body for a HEAD), as WordPress's XML-RPC server does, where pretty permalinks used to send it to `/xmlrpc.php/` and on to a 404. The answer comes before any canonical redirect, also under a folder; `?rsd` and a POST are answered as before
@@ -150,6 +171,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes
 - Tests: an editor and an author are refused as PHP refuses them, one who may only edit theme options is shown the screen with the theme unchanged, an administrator without the nonce or with another action's is refused, and with it the theme switches. The other screen actions the admin saves were checked for the same flaw: each checks the capability its write needs, or its write refuses what it does not handle, before anything is written
+
+## 2026-12-17: Random values, constants and uploads for extensions
+
+- Extensions draw random bytes, `wp_rand()`, `wp_generate_password()` and `wp_generate_uuid4()` from the host's random source, which HyScribe's own keys use, and read the machine clock (`microtime()`) and a monotonic timer, also in `init`, so a component never makes up its own randomness or time; the password alphabets, `wp_rand()` ranges and UUID form are checked against PHP
+- An extension reads the `wp-config.php` constants its manifest names under `[constants] read`, from the site's `.env` file alone (never the process environment), typed as PHP holds them, an empty value as a defined empty string; a manifest naming a secret or the address of a service (by name: keys, salts, passwords, tokens, authentication, database, DSN, access keys, and the settings HyScribe reads for them) is refused, and a value with a login in it is never given, also at the read
+- An extension places files in the uploads folder under `[uploads]`: a file of its package copied in, its attachment with the site's image sizes, and folders of its own with `index.html` and `.htaccess`, as WooCommerce's installer makes them, through the uploads folder's checked writes; the rows and sizes are checked against PHP
+- A file in a folder of the uploads, the uploads folder itself included, whose `.htaccess` denies every request (`deny from all`, `Require` but `all granted`, also inside the sections that apply to every request) is no longer served, a deny for some files alone keeps nothing else back; a file an extension reads for its metadata is read whole or refused
 
 ## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
 

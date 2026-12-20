@@ -18,7 +18,7 @@ use axum::body::Bytes;
 use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
-use hyscribe_image::subsizes::{Generated, Upload, wp_generate_attachment_metadata};
+use hyscribe_image::subsizes::{Generated, SubSize, Upload, wp_generate_attachment_metadata};
 use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
@@ -26,6 +26,7 @@ use crate::Site;
 
 pub(crate) mod attach;
 mod edit;
+pub(crate) mod htaccess;
 mod prefilter;
 pub(crate) mod range;
 mod remote;
@@ -561,6 +562,13 @@ impl Folder {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
     }
 
+    /// The file `name` open to read, never through a link.
+    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
+        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
+        let file = rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty());
+        file.map(std::fs::File::from).map_err(std::io::Error::from)
+    }
+
     /// `_wp_handle_upload()`'s mode for `file`: the folder's own without
     /// execute bits, whatever the umask.
     fn give_mode(&self, file: &std::fs::File) -> std::io::Result<()> {
@@ -602,6 +610,10 @@ impl ByPath {
         let _ = std::fs::remove_file(self.0.join(name));
     }
 
+    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
+        std::fs::File::open(self.0.join(name))
+    }
+
     /// Windows keeps the folder's permissions.
     fn give_mode(&self, _: &std::fs::File) -> std::io::Result<()> {
         Ok(())
@@ -614,6 +626,21 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
     if !stays(name) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
+    placed(folder, name, bytes, replace)
+}
+
+/// `folder/name` with `bytes` where no file is there: whether it was
+/// written. `name` may be the host's own hidden one, `.htaccess`.
+fn place_new(folder: &Folder, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
+    match placed(folder, name, bytes, false) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// [`place`] of any name.
+fn placed(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::Result<()> {
     // Random, so no other writer of the folder picks it, not even one with
     // the same process id in another container.
     let made = hyscribe_auth::generate_password(16, false).and_then(|random| {
@@ -631,6 +658,11 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
     // Renamed, the temporary name is gone, or another file's by now.
     folder.remove(&temporary, &file);
     placed
+}
+
+/// The error of a folder `folder()` refuses or cannot make.
+fn not_a_folder() -> std::io::Error {
+    std::io::Error::other("the folder is not one in the uploads folder")
 }
 
 /// `wp_upload_dir()`'s folder for `subdir`, made if missing and opened for
@@ -929,11 +961,21 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        let sizes = hyscribe_image::subsizes::registered_image_subsizes(
+        let sized = sized(
             &|name| site.raw_option(name).to_vec(),
             &site.added_image_sizes(),
         );
-        let host = hyscribe_render::link::host(site.raw_option("siteurl"));
+        self.generate_with(sized, handled, id)
+    }
+
+    /// [`Uploads::generate`] with the registered `sizes` and the uploads
+    /// URL's `host`, as [`sized`] reads them.
+    pub(crate) fn generate_with(
+        &self,
+        (sizes, host): (Vec<SubSize>, Vec<u8>),
+        handled: &Handled,
+        id: u64,
+    ) -> Result<Generated, Refused> {
         let (bytes, file, mime) = (
             handled.bytes.clone(),
             handled.file.clone(),
@@ -1008,10 +1050,83 @@ impl Uploads {
         }
     }
 
+    /// The folder of `file`, a path within the uploads folder of the
+    /// installation, walked and checked as when the file was written, and
+    /// the file's name. Uploads kept in a bucket have no such folder.
+    fn upload_folder<'a>(&self, file: &'a str) -> Option<(Folder, &'a str)> {
+        let Place::Folder(local) = &self.place else {
+            return None;
+        };
+        let (subdir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        folder(local.dir(), subdir).map(|folder| (folder, name))
+    }
+
+    /// `copy()` of `bytes` to `file`, a path within the uploads folder,
+    /// where no file is there yet: whether it was written. Its folder is
+    /// made as `wp_mkdir_p()` makes it, never through a link.
+    pub(crate) fn copy_new(&self, file: &str, bytes: &[u8]) -> std::io::Result<bool> {
+        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
+        if !stays(name) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        place_new(&folder, name, bytes)
+    }
+
+    /// The upload `file` as `wp_generate_attachment_metadata()` reads it:
+    /// all its bytes and its type by its name. A file over the size an
+    /// upload may have is refused, as an upload of it is, never read cut.
+    pub(crate) fn read_upload(&self, file: &str) -> std::io::Result<Handled> {
+        use std::io::Read as _;
+        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
+        let opened = folder.open(name)?;
+        // A folder, or what cannot be told one, is not read.
+        let meta = opened.metadata().ok().filter(std::fs::Metadata::is_file);
+        let Some(meta) = meta else {
+            return Err(std::io::Error::other(format!("{file} is not a file")));
+        };
+        if meta.len() > self.max_size {
+            return Err(std::io::Error::other(format!(
+                "{file} is larger than an upload may be"
+            )));
+        }
+        let mut bytes = Vec::new();
+        let read = opened.take(self.max_size).read_to_end(&mut bytes);
+        let mime = hyscribe_image::upload::wp_check_filetype(name, false);
+        read.map(|_| Handled {
+            file: file.to_string(),
+            url: Vec::new(),
+            mime: mime.map(|(_, kind)| kind.to_string()).unwrap_or_default(),
+            name: name.as_bytes().to_vec(),
+            bytes: bytes.into(),
+        })
+    }
+
+    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
+    /// `index.html`, empty, and `.htaccess` of `htaccess`, each where
+    /// missing, as WooCommerce keeps its uploads and logs from the web.
+    pub(crate) fn protect(&self, folder: &str, htaccess: &[u8]) -> std::io::Result<()> {
+        let Place::Folder(local) = &self.place else {
+            return Err(not_a_folder());
+        };
+        let made = self::folder(local.dir(), folder).ok_or_else(not_a_folder)?;
+        place_new(&made, "index.html", b"")?;
+        place_new(&made, ".htaccess", htaccess).map(drop)
+    }
+
     /// `add_attachment`, once the attachment's action is committed.
     pub(crate) fn added(&self, id: u64) {
         self.hooks.add_attachment(id);
     }
+}
+
+/// The registered image sizes, with the `added` ones, and the uploads URL's
+/// host, from the options `option` reads.
+pub(crate) fn sized(
+    option: &dyn Fn(&str) -> Vec<u8>,
+    added: &[hyscribe_model::image_sizes::AddedSize],
+) -> (Vec<SubSize>, Vec<u8>) {
+    let sizes = hyscribe_image::subsizes::registered_image_subsizes(option, added);
+    (sizes, hyscribe_render::link::host(&option("siteurl")))
 }
 
 /// `meta` without the size whose file is `name`.

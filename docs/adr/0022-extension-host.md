@@ -491,6 +491,19 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - A read that fails (a read only site in shadow mode, a database error) is the extension's to handle, as any other call's error; it is not kept, so it does not load the extension again
 - The cost limits are those of any `init`: the call limit bounds it, and a reload is one `init` on the next request after the change
 
+## Amendment: cookies and headers (2026-12-17)
+
+- Shop plugins keep a visitor's cart under a cookie, answer their REST routes with a token in a header and mark pages with `X-Robots-Tag`. SDK 0.9 gains the interface `headers` (`set-cookie`, `request`, `send`, `nocache`), at the end of the WIT package
+- **Four grants**, each a list of names the Plugins screen shows: `[request] set_cookies`, `[request] script_cookies`, `[headers] read` and `[headers] send`. Cookies take a prefix ending in `*`, as a plugin's cookie names often end in a hash; headers are named whole. The manifest is refused when it names one no extension may have, and the call is checked against the same rule again
+- **The host writes the cookie.** An extension gives a name, a value and a time. Path, host, `SameSite=Lax`, `Secure` and `HttpOnly` are the host's, so no extension widens a cookie to other sites or drops a flag unseen: a cookie the page's scripts read is a grant of its own
+- **Never granted.** To read: credentials, cookies, the `wp_rest` nonce, the host and the client's address in any proxy's spelling. To send: `Set-Cookie`, redirects, the body's type and length, CORS, framing, transport and content policies, and the headers a server or CDN in front obeys (`X-Accel-*`, `X-Sendfile`, `Surrogate-*`, `*CDN-Cache-Control`)
+- **CORS stays core's.** PHP's REST API answers any `Origin` with that origin and credentials, the nonce protecting what a user may do, and HyScribe answers the same. An extension adds names to the exposed and allowed lists through core's two filters. `rest_pre_serve_request`, where a plugin may replace the origin answered, stays unserved
+- **Whose grant.** A filter over headers or CORS names runs callback by callback, and each entry is credited to the extension whose callback set that value. It goes out only by that extension's own grant and within its limits, so one the administrator did not approve for a header cannot send it through another's. A value set again unchanged stays credited to the first
+- **A bound on the whole answer.** Each extension has its own limits, and together they send at most 12 KiB, as a server in front answers 502 to headers past its buffer
+- **Where they go.** In an activation, a deactivation or a cron job there is no answer, so the calls are `denied`. `[headers] read` answers in REST requests only
+- **Differences from PHP**, all documented in docs/EXTENSIONS.md: `nocache_headers()` on an answer made for one visitor (ADR 0027's amendment of this date), one `Set-Cookie` a name where PHP sends each, and headers `wp_headers` takes away stay
+- Checked against PHP through the plugin the test extension stands in for (`reference/headers/golden.sh`, 69 requests)
+
 ## Amendment: WordPress capabilities for its roles, pages and terms (2026-12-15)
 
 - Found porting a shop plugin: its manager role holds most of an editor's capabilities, it creates its pages when it activates, and it writes the terms of its own categories. SDK 0.8 allowed an extension's roles `read` and `view_site_health_checks` alone, and inserted posts of its own types only

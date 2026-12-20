@@ -408,12 +408,20 @@ async fn a_hit_is_the_miss() {
     };
     let shared = super::tests::app(&cache, public, &renders);
     let first = get(&shared, "GET", "/?p=9", &[]).await;
-    same(&first, &get(&shared, "GET", "/?p=9", &[]).await);
-    assert_eq!(renders.load(Ordering::SeqCst), 3, "a public answer is kept");
+    assert_eq!(first.headers["cache-control"], "public, max-age=60");
+    get(&shared, "GET", "/?p=9", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 4, "its own caching stands");
+    let varied = Answer {
+        headers: vec![("vary", "accept-encoding")],
+        ..Answer::default()
+    };
+    let kept = super::tests::app(&cache, varied, &Arc::default());
+    get(&kept, "GET", "/?p=8", &[]).await;
+    assert_eq!(cache.held().0, 2, "varies as the cache's own answers");
     let other = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     let again = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     same(&other, &again);
-    assert_eq!(renders.load(Ordering::SeqCst), 4);
+    assert_eq!(renders.load(Ordering::SeqCst), 5);
 }
 
 /// What the route did not mark, or answered other than a plain 200 without
@@ -450,6 +458,26 @@ async fn unmarked_and_private_answers_are_not_stored() {
         },
         Answer {
             headers: vec![("cache-control", "no-store")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("cache-control", "max-age=60")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("expires", "Wed, 11 Jan 1984 05:00:00 GMT")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("pragma", "public")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("vary", "Cookie")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("vary", "Accept-Encoding"), ("vary", "Cookie")],
             ..plain.clone()
         },
         Answer {
@@ -1383,4 +1411,24 @@ async fn a_hit_tells_what_its_miss_told() {
     assert_eq!(cache.held().0, 1);
     let cookie = [("cookie", "wordpress_logged_in_abc=x")];
     assert!(!told(&get(&app, "GET", "/?p=1", &cookie).await));
+}
+
+/// The mark [`shared`] leaves lets only its own `Cache-Control` by: an
+/// answer that gained a cookie or a `Vary` since is not kept.
+#[test]
+fn a_told_answer_is_still_checked() {
+    let told = |pairs: &[(&str, &str)]| {
+        let mut response = Response::new(Body::empty());
+        *response.headers_mut() = headers(pairs);
+        response.extensions_mut().insert(Cacheable);
+        response.extensions_mut().insert(Told);
+        response
+    };
+    let control = ("cache-control", "public, max-age=0, s-maxage=300");
+    assert!(keepable(&told(&[control])));
+    assert!(!keepable(&told(&[control, ("set-cookie", "a=b")])));
+    assert!(!keepable(&told(&[control, ("vary", "Cookie")])));
+    let mut missing = told(&[control]);
+    *missing.status_mut() = StatusCode::NOT_FOUND;
+    assert!(!keepable(&missing));
 }

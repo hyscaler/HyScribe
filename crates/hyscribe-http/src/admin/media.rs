@@ -58,6 +58,11 @@ fn edits(asked: &Asked) -> bool {
 /// What `wp_die()` or `die()` says where the editor has no image to open.
 const NO_IMAGE: &str = "Image data does not exist. Please re-upload the image.";
 
+/// `wp_rand( 1, 99999 )`'s stand-in: a number of 1 to 99999 from the clock.
+fn cache_buster(nanos: u32) -> u32 {
+    nanos % 99_999 + 1
+}
+
 /// `wp_image_editor( $id, $note )` printed: its HTML, or `None` where it
 /// is not ported (the editor's thumbnail settings) and `Some(Err)` where it
 /// `die()`s with its message.
@@ -92,7 +97,7 @@ pub(super) fn printed_editor(
         backup_sizes: &backup,
         rotate: EDITABLE.contains(&post.mime_type.as_str()) || post.mime_type.starts_with("video/"),
         note,
-        rand: nanos % 99_999 + 1,
+        rand: cache_buster(nanos),
     };
     Some(image_editor(&panel).ok_or(NO_IMAGE))
 }

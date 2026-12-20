@@ -69,7 +69,7 @@ pub(super) type Saving<'a, T = Answer> = Pin<Box<dyn Future<Output = Result<T, S
 
 /// What a handler reads of the site and the current user as the checks
 /// read them, not seeing the action's writes; each call goes through [`read`].
-pub(super) trait Acting: ActionSite {
+pub(crate) trait Acting: ActionSite {
     /// `admin_url( $path )`.
     fn admin_url(&self, path: &str) -> String;
     /// `get_comment_link()` of the comment `id`.
@@ -106,9 +106,7 @@ pub(super) trait Acting: ActionSite {
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
     /// The names of the image sizes themes and extensions added.
-    fn added_image_names(&self) -> Vec<String> {
-        Vec::new()
-    }
+    fn added_image_names(&self) -> Vec<String>;
     /// The sidebars the request's active theme registered.
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()

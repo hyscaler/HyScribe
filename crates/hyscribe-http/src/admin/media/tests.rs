@@ -592,6 +592,38 @@ async fn the_image_preview_is_streamed_as_php_streams_it() {
     assert_eq!(refused.status().as_u16(), 403);
 }
 
+/// The cache buster is a number of 1 to 99999.
+#[test]
+fn the_cache_buster_is_one_to_99999() {
+    use super::cache_buster;
+    assert_eq!(cache_buster(0), 1);
+    assert_eq!(cache_buster(98_998), 98_999);
+    assert_eq!(cache_buster(99_998), 99_999);
+    assert_eq!(cache_buster(99_999), 1);
+    assert_eq!(cache_buster(250_000), 50_003);
+}
+
+/// The panel offers a restore only where the backup holds an original file
+/// the attachment does not show.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_panel_offers_a_restore_where_the_original_differs() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let body = "action=image-editor&postid=801&_ajax_nonce=%nonce:image_editor-801%";
+    let plain = page_of(sent(&site, &cookies, body).await).await;
+    assert!(!plain.contains("Restore image"), "{plain}");
+    let backup = r#"a:1:{s:9:"full-orig";a:1:{s:4:"file";s:9:"other.jpg";}}"#;
+    let sql = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (801, '_wp_attachment_backup_sizes', '{backup}')"
+    );
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let offered = page_of(sent(&site, &cookies, body).await).await;
+    assert!(offered.contains("Restore image"), "{offered}");
+}
+
 /// The editor's thumbnail settings, which a filter turns on, are not ported.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_thumbnail_settings_of_the_editor_are_not_ported() {

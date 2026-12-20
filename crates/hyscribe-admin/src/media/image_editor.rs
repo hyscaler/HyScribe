@@ -87,11 +87,7 @@ pub fn image_editor(panel: &Panel<'_>) -> Option<String> {
     };
     let (width, height) = (set("width")?, set("height")?);
     let big = width.to_float().max(height.to_float());
-    let sizer = if big > 600.0 {
-        float_to_string(600.0 / big)
-    } else {
-        "1".into()
-    };
+    let sizer = float_to_string(600.0 / big.max(600.0));
     let note = match panel.note {
         Some(Note::Error(error)) => {
             format!("<div class='notice notice-error' role='alert'><p>{error}</p></div>")

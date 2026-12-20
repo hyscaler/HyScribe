@@ -26,6 +26,8 @@ exclude_re = [
     "getid3/mp3\\.rs:.*replace < with <= in within_a_percent",
     # render Site: the default user is a visitor, which is Viewer's default.
     "hyscribe-render/src/site\\.rs:.*replace Site::viewer -> Viewer with Default::default",
+    # render Site: a site without extensions registers no type or taxonomy, an empty list.
+    "hyscribe-render/src/site\\.rs:.*replace Site::(post_types|taxonomies) -> &\\[crate::types::(PostType|Taxonomy)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
     # render Site: a site without extensions prints no script, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::extension_scripts -> Vec<u8> with vec!\\[\\]",
     # model Dispatch: a dispatcher whose extensions add no shortcode lists none.
@@ -40,6 +42,10 @@ exclude_re = [
     "hyscribe-http/src/uploads/range\\.rs:.*(in fuzz$|replace fuzz )",
     # hyscribe-http Streamed: the idle cut off compares a clock's elapsed time with the limit, which no input makes equal to the nanosecond.
     "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
+    # render rewrite rules: an extension's post type archive rules are already in the top rules, where the extend of the bottom rules keeps the earlier ones.
+    "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace match guard top with true in rules",
+    # render rewrite rules: the page and permalink endpoint masks name different bits, so `|` and `^` join them alike.
+    "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
     # hyscribe-http Local::open: the non-Unix body is not compiled on the machines that run the mutants (the Windows runner builds and tests it).
     "hyscribe-http/src/uploads/store\\.rs:.*replace Local::open -> Option<Opened> with",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.

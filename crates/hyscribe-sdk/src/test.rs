@@ -294,6 +294,8 @@ pub struct State {
     pub dropped: Vec<String>,
     /// The own tables emptied, in order.
     pub truncated: Vec<String>,
+    /// Each term write, as text (SDK 0.8): an insert's IDs are its place.
+    pub terms: Vec<String>,
     /// Each statement `$wpdb` ran: its pieces, each a query and its
     /// `prepare()` arguments, or text given as it is.
     pub statements: Vec<Vec<crate::sys::db::Piece>>,

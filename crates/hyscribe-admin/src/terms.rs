@@ -185,7 +185,7 @@ impl Listing<'_> {
             ancestors(&self.by_id, term).len()
         );
         for column in self.columns {
-            let key = column.key;
+            let key = column.key.as_str();
             if key == "cb" {
                 out.push_str(&format!(
                     "<td class=\"check-column\">{}</td>",
@@ -515,8 +515,8 @@ fn columns(tree: bool) -> Vec<Column> {
             initial,
         })
     };
-    let column = |key, label: &str, sort| Column {
-        key,
+    let column = |key: &'static str, label: &str, sort| Column {
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "name",
@@ -781,7 +781,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     // `get_column_count()`: the columns not hidden.
     let visible = columns
         .iter()
-        .filter(|column| !hidden_keys.contains(&column.key))
+        .filter(|column| !hidden_keys.contains(&column.key.as_str()))
         .count();
     let total = site.count_terms(taxonomy.name, search.as_deref());
     let pages = total.div_ceil(per_page);

@@ -8,6 +8,7 @@ use hyscribe_model::Post;
 
 use crate::formatting::sanitize_title_for_query;
 use crate::permalinks::{Permalinks, tokens};
+use crate::types::{EP_PAGES, EP_PERMALINK, EP_ROOT, Permastruct, PostType, Taxonomy};
 use hyscribe_phpser::{rawurlencode, urldecode};
 
 /// The options the rules depend on.
@@ -24,15 +25,27 @@ pub struct Settings<'a> {
     /// The path of the home URL, which keeps the robots, favicon and
     /// sitemap rules out when it is not the root.
     pub home_path: &'a str,
-    /// The extensions' rules, `add_rewrite_rule()`'s, which a plugin adds
-    /// on `init` after core's.
-    pub added: &'a [AddedRule],
+    /// What the extensions registered on `init`, after core's, in order:
+    /// their rules, and their post types and taxonomies, whose archive
+    /// rules, rewrite tags and permastructs follow.
+    pub registered: &'a [Registered],
     /// The random content base (`WP_Rewrite::get_random_base()`), or
     /// `None` when `wp_enable_random_content_redirect` turns the rules off.
     pub random_base: Option<&'a str>,
     /// The randomable post types an extension registered with a rewrite, as
     /// their name and archive slug: each has a rule under the random base.
     pub random_types: &'a [(String, String)],
+}
+
+/// What an extension registered that makes rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Registered {
+    /// `add_rewrite_rule()`.
+    Rule(AddedRule),
+    /// `register_post_type()`.
+    PostType(PostType),
+    /// `register_taxonomy()`.
+    Taxonomy(Taxonomy),
 }
 
 /// A rule an extension added with `add_rewrite_rule()`.
@@ -53,15 +66,57 @@ const PAGE_REGEX: &str = "page/?([0-9]{1,})/?$";
 const COMMENT_REGEX: &str = "comment-page-([0-9]{1,})/?$";
 const EMBED_REGEX: &str = "embed/?$";
 
-/// Endpoint masks, which decide which comment page rules a structure gets,
-/// and whether it walks its folders, is paged and has comment feeds.
+/// `generate_rewrite_rules()`'s arguments: the endpoint mask, which
+/// decides which comment page rules a structure gets, and whether it is
+/// paged, has feeds, has comment feeds and walks its folders.
 #[derive(Clone, Copy, PartialEq)]
-enum Mask {
-    None,
-    Permalink,
-    Root,
-    Comments,
-    Pages,
+struct Mask {
+    ep: i64,
+    paged: bool,
+    feed: bool,
+    forcomments: bool,
+    walk_dirs: bool,
+}
+
+impl Mask {
+    const NONE: Mask = Mask {
+        ep: 0,
+        paged: true,
+        feed: true,
+        forcomments: false,
+        walk_dirs: true,
+    };
+    const PERMALINK: Mask = Mask {
+        ep: EP_PERMALINK,
+        ..Mask::NONE
+    };
+    const ROOT: Mask = Mask {
+        ep: EP_ROOT,
+        ..Mask::NONE
+    };
+    const COMMENTS: Mask = Mask {
+        paged: false,
+        forcomments: true,
+        walk_dirs: false,
+        ..Mask::NONE
+    };
+    /// `%pagename%` is one folder, so PHP's `walk_dirs` of false and this
+    /// mask's true make the same rules.
+    const PAGES: Mask = Mask {
+        ep: EP_PAGES,
+        ..Mask::NONE
+    };
+
+    /// An extension's permastruct.
+    fn of(permastruct: &Permastruct) -> Mask {
+        Mask {
+            ep: permastruct.ep_mask,
+            paged: permastruct.paged,
+            feed: permastruct.feed,
+            forcomments: permastruct.forcomments,
+            walk_dirs: permastruct.walk_dirs,
+        }
+    }
 }
 
 /// Rules in PHP array order: setting a regex already there keeps its place.
@@ -101,11 +156,13 @@ impl<const N: usize> From<[(String, String); N]> for Rules {
     }
 }
 
-/// `WP_Rewrite`: the rewrite tags with their regexes and query vars, and
-/// the page on the front, which gets the root's comment page rule.
+/// `WP_Rewrite`: the rewrite tags with their regexes and query vars, the
+/// page on the front, which gets the root's comment page rule, and the
+/// extensions' post types, whose tags make a structure a permalink's.
 struct Rewrite<'a> {
-    tags: Vec<(&'static str, &'static str, &'static str)>,
+    tags: Vec<(String, String, String)>,
     page_on_front: &'a str,
+    types: Vec<(String, bool)>,
 }
 
 /// The rules, in order.
@@ -117,7 +174,7 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     let links = Permalinks::new(structure, settings.category_base, settings.tag_base);
     let (front, root) = (links.front(), links.root());
     let mut rewrite = Rewrite {
-        tags: vec![
+        tags: [
             ("%year%", "([0-9]{4})", "year="),
             ("%monthnum%", "([0-9]{1,2})", "monthnum="),
             ("%day%", "([0-9]{1,2})", "day="),
@@ -132,13 +189,55 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
             ("%category%", "(.+?)", "category_name="),
             ("%post_tag%", "([^/]+)", "tag="),
             ("%post_format%", "([^/]+)", "post_format="),
-        ],
+        ]
+        .map(|(tag, regex, query)| (tag.into(), regex.into(), query.into()))
+        .into(),
         page_on_front: settings.page_on_front,
+        types: Vec::new(),
     };
-    let extra = ["category", "post_tag", "post_format"]
+    // The extensions' rewrite tags and permastructs, in the order registered.
+    let mut permastructs = Vec::new();
+    for registered in settings.registered {
+        let (name, regex, query, permastruct) = match registered {
+            Registered::Rule(_) => continue,
+            Registered::PostType(kind) => {
+                rewrite.types.push((kind.name.clone(), kind.hierarchical));
+                let (regex, var) = if kind.hierarchical {
+                    ("(.+?)", "pagename")
+                } else {
+                    ("([^/]+)", "name")
+                };
+                let query = kind.query_var.as_ref().map_or_else(
+                    || format!("post_type={}&{var}=", kind.name),
+                    |var| format!("{var}="),
+                );
+                (&kind.name, regex, query, &kind.rewrite)
+            }
+            Registered::Taxonomy(taxonomy) => {
+                let query = taxonomy.query_var.as_ref().map_or_else(
+                    || format!("taxonomy={}&term=", taxonomy.name),
+                    |var| format!("{var}="),
+                );
+                let regex = taxonomy.tag_regex();
+                (&taxonomy.name, regex, query, &taxonomy.rewrite)
+            }
+        };
+        let Some(permastruct) = permastruct else {
+            continue;
+        };
+        rewrite
+            .tags
+            .push((format!("%{name}%"), regex.to_string(), query));
+        let structure = permastruct.structure(name, front, root);
+        permastructs.push((structure, Mask::of(permastruct)));
+    }
+    let extra: Vec<Rules> = ["category", "post_tag", "post_format"]
         .iter()
         .filter_map(|taxonomy| links.term_structure(taxonomy))
-        .map(|structure| rewrite.generate(&structure, Mask::None));
+        .map(|structure| (structure, Mask::NONE))
+        .chain(permastructs)
+        .map(|(structure, mask)| rewrite.generate(&structure, mask))
+        .collect();
 
     let mut top = Rules::from(
         [
@@ -164,9 +263,21 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     // A plugin's rules from `init` follow core's top rules; a regex of
     // core's keeps core's query.
     let added = |top: bool| {
-        let each = settings.added.iter().filter(move |rule| rule.top == top);
-        let rules = each.map(|rule| (rule.regex.clone(), rule.query.clone()));
-        Rules::default().merge(Rules(rules.collect()))
+        let mut rules = Rules::default();
+        for registered in settings.registered {
+            match registered {
+                Registered::Rule(rule) if rule.top == top => {
+                    rules.set(rule.regex.clone(), rule.query.clone());
+                }
+                Registered::PostType(kind) if top => {
+                    for (regex, query) in archive_rules(kind, front, root) {
+                        rules.set(regex, query);
+                    }
+                }
+                _ => {}
+            }
+        }
+        rules
     };
     top = top.extend(added(true));
     for rules in extra {
@@ -195,20 +306,20 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         .map(|(r, q)| (r.to_string(), q.to_string())),
     ));
 
-    let post = rewrite.generate(structure, Mask::Permalink);
-    let date = rewrite.generate(&links.date_structure(), Mask::None);
-    let root_rules = rewrite.generate(&format!("{root}/"), Mask::Root);
-    let comments = rewrite.generate(&format!("{root}comments"), Mask::Comments);
-    let search = rewrite.generate(&format!("{root}search/%search%"), Mask::None);
-    let author = rewrite.generate(&format!("{front}author/%author%"), Mask::None);
+    let post = rewrite.generate(structure, Mask::PERMALINK);
+    let date = rewrite.generate(&links.date_structure(), Mask::NONE);
+    let root_rules = rewrite.generate(&format!("{root}/"), Mask::ROOT);
+    let comments = rewrite.generate(&format!("{root}comments"), Mask::COMMENTS);
+    let search = rewrite.generate(&format!("{root}search/%search%"), Mask::NONE);
+    let author = rewrite.generate(&format!("{front}author/%author%"), Mask::NONE);
     // `page_rewrite_rules()` widens the page name tag once the post rules
     // are built.
     for tag in &mut rewrite.tags {
         if tag.0 == "%pagename%" {
-            tag.1 = "(.?.+?)";
+            tag.1 = "(.?.+?)".into();
         }
     }
-    let page = rewrite.generate(&format!("{root}%pagename%"), Mask::Pages);
+    let page = rewrite.generate(&format!("{root}%pagename%"), Mask::PAGES);
     let verbose = verbose_page_rules(structure);
     let (first, second) = if verbose { (page, post) } else { (post, page) };
     [
@@ -240,14 +351,13 @@ impl Rewrite<'_> {
         self.tags
             .iter()
             .fold(subject.to_string(), |s, (code, regex, var)| {
-                s.replace(code, if query { var } else { regex })
+                s.replace(code.as_str(), if query { var } else { regex })
             })
     }
 
     /// `generate_rewrite_rules()`, without endpoints (none are registered).
     fn generate(&self, structure: &str, mask: Mask) -> Rules {
-        let (paged, for_comments) = (mask != Mask::Comments, mask == Mask::Comments);
-        let walk_dirs = !matches!(mask, Mask::Comments | Mask::Pages);
+        let (paged, for_comments, walk_dirs) = (mask.paged, mask.forcomments, mask.walk_dirs);
         let feed_regex = format!("feed/{FEED_REGEX2}");
         let front = structure
             .get(..structure.find('%').unwrap_or(0))
@@ -292,23 +402,27 @@ impl Rewrite<'_> {
                 format!("{regex}{EMBED_REGEX}"),
                 format!("{INDEX}?{query}&embed=true"),
             );
-            let mut rewrite = Rules::from([
-                (format!("{regex}{feed_regex}"), feed_query.clone()),
-                (format!("{regex}{FEED_REGEX2}"), feed_query),
-                embed.clone(),
-            ]);
+            let mut rewrite = if mask.feed {
+                Rules::from([
+                    (format!("{regex}{feed_regex}"), feed_query.clone()),
+                    (format!("{regex}{FEED_REGEX2}"), feed_query),
+                    embed.clone(),
+                ])
+            } else {
+                Rules::default()
+            };
             if paged {
                 rewrite.set(
                     format!("{regex}{PAGE_REGEX}"),
                     format!("{INDEX}?{query}&paged={next}"),
                 );
             }
-            if matches!(mask, Mask::Pages | Mask::Permalink) {
+            if mask.ep & (EP_PAGES | EP_PERMALINK) != 0 {
                 rewrite.set(
                     format!("{regex}{COMMENT_REGEX}"),
                     format!("{INDEX}?{query}&cpage={next}"),
                 );
-            } else if mask == Mask::Root && !matches!(self.page_on_front, "" | "0") {
+            } else if mask.ep & EP_ROOT != 0 && !matches!(self.page_on_front, "" | "0") {
                 rewrite.set(
                     format!("{regex}{COMMENT_REGEX}"),
                     format!(
@@ -330,7 +444,18 @@ impl Rewrite<'_> {
                     .iter()
                     .any(|t| path.contains(t))
                     || time.iter().all(|t| path.contains(t));
-                let page = path.contains("%pagename%");
+                // Else the first of the extensions' post types it has.
+                let custom = (!post)
+                    .then(|| {
+                        let mut types = self.types.iter();
+                        types.find(|(name, _)| path.contains(&format!("%{name}%")))
+                    })
+                    .flatten();
+                let page = match custom {
+                    Some((_, hierarchical)) => *hierarchical,
+                    None => path.contains("%pagename%"),
+                };
+                let post = post || custom.is_some();
                 if post {
                     let trackback = (
                         format!("{regex}{TRACKBACK_REGEX}"),
@@ -380,6 +505,31 @@ impl Rewrite<'_> {
     }
 }
 
+/// `WP_Post_Type::add_rewrite_rules()`'s rules of a post type's archive,
+/// which `add_rewrite_rule()` puts at the top as the type registers.
+fn archive_rules(kind: &PostType, front: &str, root: &str) -> Vec<(String, String)> {
+    let (Some(rewrite), Some(slug)) = (&kind.rewrite, &kind.archive) else {
+        return Vec::new();
+    };
+    let base = if rewrite.with_front {
+        format!("{}{slug}", front.get(1..).unwrap_or_default())
+    } else {
+        format!("{root}{slug}")
+    };
+    let query = format!("{INDEX}?post_type={}", kind.name);
+    let mut rules = vec![(format!("{base}/?$"), query.clone())];
+    if kind.archive_feeds {
+        let feed = format!("{query}&feed=$matches[1]");
+        rules.push((format!("{base}/feed/{FEED_REGEX2}"), feed.clone()));
+        rules.push((format!("{base}/{FEED_REGEX2}"), feed));
+    }
+    if kind.archive_pages {
+        let paged = format!("{query}&paged=$matches[1]");
+        rules.push((format!("{base}/page/([0-9]{{1,}})/?$"), paged));
+    }
+    rules
+}
+
 /// `WP_Rewrite::random_rewrite_rules()` without the check for a page or
 /// post at the base, which a request makes (see [`taken`]), and
 /// `rewrite_rules()`'s steps on them: the rules `top` already has go, then
@@ -393,21 +543,50 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
     // The author archive, then the taxonomies' in registration order, each
     // through `generate_rewrite_rules()` with no feeds, paging or endpoints:
     // one rule, `/?$` after the tag's regex and the query var of the tag.
-    let terms = [
-        ("category", "category_name", "(.+?)", links.category_slug()),
-        ("post_tag", "tag", "([^/]+)", links.tag_slug()),
-        ("post_format", "post_format", "([^/]+)", "type"),
+    let core = [
+        ("author_name=", "([^/]+)", "author"),
+        ("category_name=", "(.+?)", links.category_slug()),
+        ("tag=", "([^/]+)", links.tag_slug()),
+        ("post_format=", "([^/]+)", "type"),
     ];
-    let author = ("author_name", "([^/]+)", "author");
-    let archives = std::iter::once(author).chain(
-        terms
-            .into_iter()
-            .map(|(_, var, regex, slug)| (var, regex, slug)),
-    );
+    let mut archives: Vec<(String, &str, &str)> = core
+        .into_iter()
+        .map(|(var, regex, slug)| (var.to_string(), regex, slug))
+        .collect();
+    // An extension's taxonomy with a permastruct, of a randomable post type.
+    let randomable: Vec<&str> = settings
+        .registered
+        .iter()
+        .filter_map(|registered| match registered {
+            Registered::PostType(kind) if kind.randomable => Some(kind.name.as_str()),
+            _ => None,
+        })
+        .chain(["post"])
+        .collect();
+    for registered in settings.registered {
+        let Registered::Taxonomy(taxonomy) = registered else {
+            continue;
+        };
+        let of_random = taxonomy
+            .object_types
+            .iter()
+            .any(|t| randomable.contains(&t.as_str()));
+        if let Some(rewrite) = taxonomy
+            .rewrite
+            .as_ref()
+            .filter(|_| taxonomy.queryable && of_random)
+        {
+            let var = taxonomy.query_var.as_ref().map_or_else(
+                || format!("taxonomy={}&term=", taxonomy.name),
+                |var| format!("{var}="),
+            );
+            archives.push((var, taxonomy.tag_regex(), &rewrite.slug));
+        }
+    }
     for (var, regex, slug) in archives {
         rules.set(
             format!("{base}/{slug}/{regex}/?$"),
-            format!("{INDEX}?{var}=$matches[1]&random=1"),
+            format!("{INDEX}?{var}$matches[1]&random=1"),
         );
     }
     for (name, slug) in settings.random_types {
@@ -669,6 +848,156 @@ mod tests {
         assert!(query(&made, "random/category/(.+?)/?$").is_some());
     }
 
+    /// A type or taxonomy with no query var queries by name, one with no
+    /// rewrite makes no rules, and a random archive of a taxonomy with no
+    /// query var does the same.
+    #[test]
+    fn types_without_a_query_var_or_a_rewrite_query_by_name() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let items = ["ext_item".to_string()];
+        let registered = [
+            Registered::PostType(PostType::registered(
+                "ext_item",
+                &json(r#"{"public":true,"has_archive":true,"query_var":false,"randomable":true}"#),
+            )),
+            Registered::PostType(PostType::registered(
+                "ext_hidden",
+                &json(r#"{"public":true,"rewrite":false}"#),
+            )),
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_group",
+                &items,
+                &json(r#"{"query_var":false}"#),
+            )),
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_off",
+                &items,
+                &json(r#"{"rewrite":false}"#),
+            )),
+            // A taxonomy a visitor may not query is left out of the random rules.
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_closed",
+                &items,
+                &json(r#"{"publicly_queryable":false}"#),
+            )),
+            // A taxonomy of a type that is not randomable is left out of the random rules.
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_plain",
+                &["ext_hidden".to_string()],
+                &json(r#"{"query_var":false}"#),
+            )),
+        ];
+        let made = rules(&Settings {
+            registered: &registered,
+            ..settings(Some("random"))
+        });
+        assert!(
+            made.iter()
+                .any(|(r, q)| !r.starts_with("random/") && q.contains("taxonomy=ext_plain"))
+        );
+        for name in ["ext_plain", "ext_closed"] {
+            let var = format!("taxonomy={name}");
+            assert!(
+                made.iter()
+                    .all(|(r, q)| !(r.starts_with("random/") && q.contains(&var)))
+            );
+        }
+        assert!(
+            made.iter()
+                .any(|(_, q)| q.starts_with("index.php?post_type=ext_item&name="))
+        );
+        assert!(
+            made.iter()
+                .any(|(_, q)| q.starts_with("index.php?taxonomy=ext_group&term="))
+        );
+        assert!(made.iter().any(|(r, q)| r.starts_with("random/")
+            && q.starts_with("index.php?taxonomy=ext_group&term=")));
+        assert!(made.iter().all(|(_, q)| !q.contains("ext_hidden")));
+        assert!(made.iter().all(|(_, q)| !q.contains("ext_off")));
+    }
+
+    /// A query var core owns is left to core, one of its own kept.
+    #[test]
+    fn a_core_query_var_is_not_an_extension_s() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let object = ["ext_item".to_string()];
+        for var in [
+            "name", "pagename", "p", "page_id", "cat", "tag", "feed", "paged", "s",
+        ] {
+            let args = json(&format!(r#"{{"public":true,"query_var":"{var}"}}"#));
+            assert_eq!(
+                PostType::registered("ext_item", &args).query_var,
+                None,
+                "{var}"
+            );
+            let taxonomy = Taxonomy::registered("ext_group", &object, &args);
+            assert_eq!(taxonomy.query_var, None, "{var}");
+        }
+        let args = json(r#"{"public":true,"query_var":"item"}"#);
+        let kept = PostType::registered("ext_item", &args).query_var;
+        assert_eq!(kept.as_deref(), Some("item"));
+    }
+
+    /// An archive's feed and page rules follow its `feeds` and `pages`.
+    #[test]
+    fn an_archive_without_feeds_or_pages_has_the_one_rule() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let archive = |rewrite: &str| {
+            let args = format!(r#"{{"public":true,"has_archive":true,"rewrite":{rewrite}}}"#);
+            PostType::registered("ext_item", &json(&args))
+        };
+        let count = |rewrite: &str| {
+            let kind = archive(rewrite);
+            archive_rules(&kind, "", "").len()
+        };
+        assert_eq!(count(r#"{"feeds":false,"pages":false}"#), 1);
+        assert_eq!(count(r#"{"feeds":true,"pages":false}"#), 3);
+        assert_eq!(count(r#"{"feeds":false,"pages":true}"#), 2);
+        assert_eq!(count(r#"{"feeds":true,"pages":true}"#), 4);
+        // Without the front the archive's rules go from the root.
+        let rootless = archive(r#"{"with_front":false}"#);
+        assert_eq!(
+            archive_rules(&rootless, "/blog/", "r/")[0].0,
+            "r/ext_item/?$"
+        );
+        let fronted = archive(r#"{"with_front":true}"#);
+        assert_eq!(
+            archive_rules(&fronted, "/blog/", "r/")[0].0,
+            "blog/ext_item/?$"
+        );
+    }
+
+    /// `exclude_from_search`, `publicly_queryable` and `randomable` follow
+    /// `public` and `has_archive` unless given.
+    #[test]
+    fn a_type_s_visibility_defaults_follow_public_and_its_archive() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let kind = |args: &str| PostType::registered("ext_doc", &json(args));
+        let private = kind(r#"{"public":false}"#);
+        assert!(private.exclude_from_search);
+        assert!(!private.viewable());
+        let public = kind(r#"{"public":true}"#);
+        assert!(!public.exclude_from_search);
+        assert!(public.viewable());
+        let opened = kind(r#"{"public":false,"publicly_queryable":true,"has_archive":true}"#);
+        assert!(opened.viewable());
+        assert!(opened.randomable);
+        // Randomable needs both a queryable type and an archive.
+        assert!(!kind(r#"{"public":true}"#).randomable);
+        assert!(!kind(r#"{"public":false,"has_archive":true}"#).randomable);
+        assert!(!kind(r#"{"publicly_queryable":true}"#).randomable);
+        assert!(kind(r#"{"public":true,"has_archive":true}"#).randomable);
+    }
+
+    /// A hierarchical type with no labels is named as pages are.
+    #[test]
+    fn a_hierarchical_post_type_is_labelled_as_pages() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let label = |args: &str| PostType::registered("ext_doc", &json(args)).label;
+        assert_eq!(label(r#"{"hierarchical":true}"#), b"Pages");
+        assert_eq!(label(r#"{"hierarchical":false}"#), b"Posts");
+    }
+
     #[test]
     fn a_randomable_post_type_has_a_rule_under_the_base() {
         let types = [("rnd_note".to_string(), "notes".to_string())];
@@ -684,13 +1013,13 @@ mod tests {
 
     #[test]
     fn a_rule_added_on_top_keeps_its_place() {
-        let added = [AddedRule {
+        let added = [Registered::Rule(AddedRule {
             regex: "random/?$".into(),
             query: "index.php?mine=1".into(),
             top: true,
-        }];
+        })];
         let made = rules(&Settings {
-            added: &added,
+            registered: &added,
             ..settings(Some("random"))
         });
         assert_eq!(query(&made, "random/?$"), Some("index.php?mine=1"));

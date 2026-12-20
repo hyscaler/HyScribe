@@ -205,6 +205,19 @@ pub(crate) async fn pretty(
             .next();
         strip.extend(["term", "taxonomy"]);
         strip.extend(vars);
+    } else if let Some(Archive::Custom(name, _, Some(term))) = &request.archive
+        && parsed.is_empty()
+        && !raw.is_empty()
+    {
+        // An extension's term archive whose vars all come from the query.
+        let taxonomy = site.rewriter.taxonomy(name);
+        target = site
+            .term_links(name, vec![term.clone()])
+            .await
+            .into_iter()
+            .next();
+        strip.extend(["term", "taxonomy"]);
+        strip.extend(taxonomy.and_then(|t| t.query_var.as_deref()));
     }
     // `remove_query_arg()` rebuilds a query, so only when it removes.
     let query = if strip.is_empty() {

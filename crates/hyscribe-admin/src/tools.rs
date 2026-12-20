@@ -333,8 +333,8 @@ fn request_columns(args: &RequestsArgs) -> [Column; 5] {
             initial: None,
         })
     };
-    let column = |key, label: &str, sort| Column {
-        key,
+    let column = |key: &'static str, label: &str, sort| Column {
+        key: key.into(),
         label: label.into(),
         sort,
         primary: false,
@@ -371,7 +371,7 @@ impl RequestsForm<'_> {
         let shown = self
             .columns
             .iter()
-            .filter(|c| !self.hidden.contains(&c.key))
+            .filter(|c| !self.hidden.contains(&c.key.as_str()))
             .count();
         let rows = if has_items {
             rows

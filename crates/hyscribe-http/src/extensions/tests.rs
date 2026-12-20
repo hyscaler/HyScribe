@@ -2057,6 +2057,19 @@ async fn an_action_s_uploads_are_its_site_s() {
     for answer in unserved.await {
         assert_eq!(answer, Err(UNSERVED.into()));
     }
+
+/// A request header sent twice is listed once, its values joined as PHP's
+/// server interface joins them.
+#[test]
+fn a_header_sent_twice_is_listed_once() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [("nonce", "a"), ("cart-token", "t"), ("nonce", "b")] {
+        headers.append(name, HeaderValue::from_static(value));
+    }
+    let mut sent = sent_headers(&headers);
+    sent.sort();
+    let nonce = ("nonce".to_string(), b"a, b".to_vec());
+    assert_eq!(sent, [("cart-token".to_string(), b"t".to_vec()), nonce]);
 }
 
 /// A term write's `$args` reach `wp_insert_term()` and `wp_update_term()`

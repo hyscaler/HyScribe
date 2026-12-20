@@ -4,7 +4,9 @@
 //! relative path of each file, the one a local upload would have in the
 //! uploads folder, under the configured prefix, as S3 Uploads keeps them.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use hyscribe_image::upload::wp_check_filetype;
 use hyscribe_storage::{Condition, Error, Key, Meta, Objects, Prefix, PutOptions, Stored};
@@ -15,6 +17,53 @@ use super::store::{Fault, Store, plain};
 /// The most files one folder lists, which a month of uploads stays far from.
 const LISTED: usize = 100_000;
 
+/// How many missing names are remembered at once.
+const MISSES: usize = 4096;
+
+/// How long a missing name is remembered.
+const MISS_TTL: Duration = Duration::from_secs(30);
+
+/// The names a description was asked of and not found, so that requests
+/// for names that are not there do not each reach the bucket.
+#[derive(Default)]
+struct Misses {
+    names: HashMap<String, Instant>,
+    /// Counts the uploads, so a miss read before one is never kept after it.
+    puts: u64,
+}
+
+impl Misses {
+    /// Whether `file` was found missing within the last `MISS_TTL` before `now`.
+    fn has(&self, file: &str, now: Instant) -> bool {
+        self.names
+            .get(file)
+            .is_some_and(|at| now.duration_since(*at) < MISS_TTL)
+    }
+
+    /// Remembers `file` as missing at `now`, when no upload came since
+    /// `puts` was read; a full map drops its stale names first and, still
+    /// full, takes no more.
+    fn add(&mut self, file: &str, now: Instant, puts: u64) {
+        if puts != self.puts {
+            return;
+        }
+        if self.names.len() >= MISSES && !self.names.contains_key(file) {
+            self.names
+                .retain(|_, at| now.duration_since(*at) < MISS_TTL);
+            if self.names.len() >= MISSES {
+                return;
+            }
+        }
+        self.names.insert(file.to_string(), now);
+    }
+
+    /// An upload of `file`: it is no longer missing.
+    fn put(&mut self, file: &str) {
+        self.puts += 1;
+        self.names.remove(file);
+    }
+}
+
 /// A bucket's uploads and how they are put.
 pub(crate) struct Remote {
     objects: Arc<dyn Objects>,
@@ -23,6 +72,7 @@ pub(crate) struct Remote {
     acl: Option<String>,
     public: Option<String>,
     label: String,
+    misses: Mutex<Misses>,
 }
 
 impl Remote {
@@ -42,7 +92,17 @@ impl Remote {
             cache_control,
             acl,
             public,
+            misses: Mutex::default(),
         }
+    }
+
+    fn misses(&self) -> std::sync::MutexGuard<'_, Misses> {
+        self.misses.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `file` was found missing a moment ago, without asking the bucket.
+    pub(crate) fn known_missing(&self, file: &str) -> bool {
+        self.misses().has(file, Instant::now())
     }
 
     /// The key of `file`, a path within the uploads; `None` for one that is
@@ -64,9 +124,14 @@ impl Remote {
         let Some(key) = self.key(file) else {
             return Ok(None);
         };
-        refused_is_missing(self.objects.head(&key).inspect_err(|error| {
+        let puts = self.misses().puts;
+        let head = refused_is_missing(self.objects.head(&key).inspect_err(|error| {
             eprintln!("storage: the description of an upload was not read: {error:?}");
-        }))
+        }));
+        if matches!(head, Ok(None)) {
+            self.misses().add(file, Instant::now(), puts);
+        }
+        head
     }
 
     /// The bytes of `file` from `first` to `last`, both included, `None`
@@ -121,8 +186,9 @@ impl Store for Remote {
     fn put(&self, subdir: &str, name: &str, bytes: &[u8], replace: bool) -> Result<(), Fault> {
         Key::folder(&self.prefix, subdir).ok_or(Fault::Folder)?;
         let relative = format!("{}/{name}", subdir.trim_matches('/'));
+        let relative = relative.trim_start_matches('/');
         let key = self
-            .key(relative.trim_start_matches('/'))
+            .key(relative)
             .filter(|_| stays(name))
             .ok_or(Fault::File)?;
         let condition = if replace {
@@ -130,10 +196,11 @@ impl Store for Remote {
         } else {
             Condition::Absent
         };
-        match self
+        let stored = self
             .objects
-            .put(&key, bytes, &self.options(name), condition)
-        {
+            .put(&key, bytes, &self.options(name), condition);
+        self.misses().put(relative);
+        match stored {
             Ok(Stored::Done) => Ok(()),
             Ok(Stored::Taken) => Err(Fault::Taken),
             Err(_) => Err(Fault::File),

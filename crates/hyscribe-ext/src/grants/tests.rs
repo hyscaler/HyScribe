@@ -45,6 +45,10 @@ fn grants() -> Grants {
         constants: set(&["WC_REMOVE_ALL_DATA"]),
         upload_files: set(&[]),
         upload_folders: set(&[]),
+        set_cookies: set(&["wpcf7_*"]),
+        script_cookies: set(&["wpcf7_seen"]),
+        read_headers: set(&["Nonce"]),
+        send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
         read_options: set(&["blog_public"]),
         plugin_file: None,
     }
@@ -747,6 +751,10 @@ fn lists_what_it_asks_for() {
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
+            "Cookies it sets",
+            "Cookies it lets scripts read",
+            "Request headers it reads",
+            "Response headers it sends",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
@@ -768,27 +776,31 @@ fn lists_what_it_asks_for() {
         ["the client's address, user agent and referer"]
     );
     assert_eq!(listed[22].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[23].1, ["wpcf7_*"]);
+    assert_eq!(listed[24].1, ["wpcf7_seen"]);
+    assert_eq!(listed[25].1, ["Nonce"]);
+    assert_eq!(listed[26].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[23].1,
+        listed[27].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[24].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[25].1, ["wpcf7_submission"]);
-    assert_eq!(listed[26].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[27].1, ["cf7_log"]);
+    assert_eq!(listed[28].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[29].1, ["wpcf7_submission"]);
+    assert_eq!(listed[30].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[31].1, ["cf7_log"]);
     assert_eq!(
-        listed[28].1,
+        listed[32].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[29].1, ["shared_log"]);
+    assert_eq!(listed[33].1, ["shared_log"]);
     assert_eq!(
-        listed[30].1,
+        listed[34].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -797,7 +809,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[19].1, ["page"]);
-    assert_eq!(listed[31].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[35].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -972,6 +984,141 @@ fn uploads_are_placed_as_granted() {
             vec!["logs".to_string()]
         )
     );
+}
+
+/// The cookies it sets are its own, spelled in letters, digits, `_` and
+/// `-`, and those scripts read are among them.
+#[test]
+fn own_cookies_only() {
+    let check = |set_cookies: &[&str], script_cookies: &[&str]| {
+        let grants = Grants {
+            set_cookies: set(set_cookies),
+            script_cookies: set(script_cookies),
+            ..Grants::default()
+        };
+        grants.check()
+    };
+    assert_eq!(
+        check(&["wp_shop_*", "cart"], &["cart", "wp_shop_*"]),
+        Ok(())
+    );
+    assert_eq!(check(&["wp_shop_*"], &["wp_shop_hash"]), Ok(()));
+    for own in [
+        "wordpress_logged_in_x",
+        "Hyscribe_x",
+        "hyscribe-resetpass-1",
+        "wp-resetpass-1",
+        "wp-settings-1",
+        "wp-saving-post",
+        "comment_author_x",
+        "wp_lang",
+        "wp*",
+        "*",
+    ] {
+        let why = format!("{own} is WordPress's or HyScribe's own cookie: no extension sets it");
+        assert_eq!(check(&[own], &[]), Err(why.clone()));
+        assert_eq!(check(&["cart"], &[own]), Err(why));
+    }
+    let long = "c".repeat(129);
+    for name in [
+        "a b",
+        "a;b",
+        "a=b",
+        "%77ordpress",
+        "a.b",
+        "a*b",
+        long.as_str(),
+    ] {
+        let why =
+            format!("cookie {name:?} is not letters, digits, _ and -, or their beginning and *");
+        assert_eq!(check(&[name], &[]), Err(why));
+    }
+    for (sets, scripts) in [(&["cart"][..], "other"), (&["ca_x_*"], "ca_*")] {
+        let why =
+            format!("{scripts} is under [request] script_cookies: name it under set_cookies too");
+        assert_eq!(check(sets, &[scripts]), Err(why));
+    }
+    let grants = Grants {
+        set_cookies: set(&["cart", "shop_*", "wordpress_x"]),
+        script_cookies: set(&["shop_hash"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.set_cookie("cart"), Ok(false));
+    assert_eq!(grants.set_cookie("shop_1"), Ok(false));
+    assert_eq!(grants.set_cookie("shop_hash"), Ok(true));
+    for name in ["other", "wordpress_x", "shop_1; path=/", ""] {
+        assert!(grants.set_cookie(name).is_err(), "{name}");
+    }
+}
+
+/// No grant names a credential, a cookie or the client among the request's
+/// headers, nor a cookie, a policy or framing among the answer's.
+#[test]
+fn headers_kept_from_extensions() {
+    let read = |name: &str| {
+        let read_headers = set(&[name]);
+        Grants {
+            read_headers,
+            ..Grants::default()
+        }
+    };
+    let send = |name: &str| {
+        let send_headers = set(&[name]);
+        Grants {
+            send_headers,
+            ..Grants::default()
+        }
+    };
+    for name in ["Nonce", "Cart-Token", "X-WC-Store-API-Nonce", "Accept"] {
+        assert_eq!(read(name).check(), Ok(()));
+        assert_eq!(read(name).read_header(&name.to_lowercase()), Ok(()));
+        assert!(read(name).read_header("other").is_err());
+    }
+    for name in HIDDEN.into_iter().chain([
+        "Authorization",
+        "Proxy-Authorization",
+        "X-Authorization",
+        "Cookie",
+        "Cookie2",
+        "Forwarded",
+        "X-Forwarded-For",
+        "X-Real-IP",
+        "True-Client-IP",
+        "CF-Connecting-IP",
+        "Remote-Addr",
+    ]) {
+        let why = format!("{name} is a request header no extension reads");
+        assert_eq!(read(name).check(), Err(why));
+        assert!(!read(name).reads(name), "{name}");
+    }
+    for name in ["Nonce", "User-ID", "Cache-Control", "Vary", "X-Robots-Tag"] {
+        assert_eq!(send(name).check(), Ok(()));
+        assert!(send(name).sends(&name.to_lowercase()));
+        assert!(!send(name).sends("X-Other"));
+    }
+    for name in KEPT.into_iter().chain([
+        "Set-Cookie",
+        "Set-Cookie2",
+        "Access-Control-Allow-Origin",
+        "Content-Security-Policy-Report-Only",
+        "Cross-Origin-Opener-Policy",
+        "CDN-Cache-Control",
+        "Cloudflare-CDN-Cache-Control",
+        "Surrogate-Control",
+        "X-Accel-Redirect",
+        "X-Sendfile",
+        "X-LiteSpeed-Cache-Control",
+    ]) {
+        let why = format!("{name} is a response header no extension sends");
+        assert_eq!(send(name).check(), Err(why));
+        assert!(!send(name).sends(name), "{name}");
+    }
+    let long = "x".repeat(65);
+    for name in ["", "X Y", "X_Y", "X:Y", "X\r\nY", "X-*", long.as_str()] {
+        let why = format!("header {name:?} is not letters, digits and -");
+        assert_eq!(read(name).check(), Err(why.clone()));
+        assert_eq!(send(name).check(), Err(why));
+    }
 }
 
 /// A capability that reaches past content is named on the Plugins screen

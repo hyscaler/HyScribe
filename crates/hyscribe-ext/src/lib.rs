@@ -58,7 +58,7 @@ pub use host::{Host, TICK};
 pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
 pub use manifest::Manifest;
-pub use request::{Answer, Report, Request};
+pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,

@@ -2,6 +2,31 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
+
+- A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once
+- Finding an upload's description has its own time limit, well below the request's, and the bucket's read place is kept until the bucket answers
+- A body streamed from the bucket stops its pending read when the client leaves
+- The marker of the address uploads are served from is written inside a folder only the service can enter, and the file is readable by the service alone
+
+## 2026-12-18: Feed headers of extensions are checked against PHP's order
+
+- Tests: a feed with an `error` of 0 is answered as one without it, with its type, `Last-Modified` and `ETag` and a 304 for the `ETag` it sent, as `empty()` decides in PHP; a feed the client already has ends at `send_headers`, before any extension's `template_redirect` callback runs
+- The extension headers hooks are looked up as one list, which the tests cover for each hook
+
+## 2026-12-17: Extensions set cookies and send headers
+
+- SDK 0.9 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
+- `wp_headers` and `send_headers` fire on page views, feeds, random content redirects and `wp-trackback.php`, and extensions add names to the REST API's CORS headers; a header or a name goes out by the grant of the extension that set it, never another's on the same filter
+- All the extensions of a request send at most 12 KiB of cookies and headers together
+- An extension's cookie replaces only its own of that name, so two extensions with overlapping grants each send theirs, as PHP sends each `setcookie()`; a random content redirect goes out after the extensions' `template_redirect` callbacks up to priority 100, as core adds its own at 100 after them
+- An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
+- A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
+
+## 2026-12-18: A GET of xmlrpc.php is refused as PHP refuses it
+
+- A GET or HEAD of `/xmlrpc.php` now answers `405` with `Allow: POST` and the text "XML-RPC server accepts POST requests only." (no body for a HEAD), as WordPress's XML-RPC server does, where pretty permalinks used to send it to `/xmlrpc.php/` and on to a 404. The answer comes before any canonical redirect, also under a folder; `?rsd` and a POST are answered as before
+
 ## 2026-12-19: Extensions reach the profile forms and the users list
 
 - The Profile and Edit User forms fire `show_user_profile` and `edit_user_profile` where WordPress does, after the application passwords section, and print what extensions add there; the user crosses as its ID, as no `WP_User` object crosses to an extension yet
@@ -19,6 +44,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A link to a folder inside the uploads is no longer followed to delete a file, where PHP resolves it, and a link as the file itself is left alone; a file name that is not UTF-8 is left alone. Windows keeps the path-based delete
 - Serving an upload opens the file the same way (no link followed at any step) and reads from the open file, so a file swapped for a link after the checks is not served. The body is no longer read whole into memory: it is streamed in chunks as the client takes them, under the same reading permits and idle cutoff as the bucket's, `Range` and `If-Range` are honoured as for a bucket, and a HEAD is answered from the file's size and time without reading it
 - A served file's bytes are read from its offset with the standard seek and exact read, in place of a loop of positioned reads, and a test serves a local file larger than two chunks whole and by a range from its second chunk into its third, comparing every byte. The mutation settings name the Windows-only way of opening an upload, which no Unix run compiles.
+
+## 2026-12-18: HTML and Node.js script uploads where unfiltered HTML is allowed
+
+- With `DISALLOW_UNFILTERED_HTML` false, a user who holds `unfiltered_html` (an administrator or an editor) can upload `.html`, `.htm` and `.js` files as WordPress allows, through the media library, Add New Media and the REST media route; the file is stored and its attachment written as PHP writes them. Every other user is refused with the same message as before
+- The upload's type check now recognises HTML the way WordPress's file type detection does (a document that opens with a doctype, `<html>`, `<head>`, `<title>`, `<script>`, `<style>`, `<table>` or a link) and a script whose first line names Node.js. A script WordPress's detection takes for plain text is refused, as it refuses it. A file of either kind that something else in it could make another type to the detection still answers 501 rather than being guessed
+- Plain text that the detection takes for JavaScript (a `"use strict"` line, `import` or `export` statements, `require(` calls) is no longer taken for plain text, so a `.txt` file holding one answers 501 where it was stored, as WordPress refuses such a file
+- Stored HTML and scripts are served as downloads with `X-Content-Type-Options: nosniff`, never shown as a page, as before
+- The detection was checked against about 1,900 new sample files of the HTML and script shapes, and the upload routes against WordPress's answers with unfiltered HTML allowed (`reference/upload-routes/cases-unfiltered.list`)
 
 ## 2026-12-18: Unused code pruned
 

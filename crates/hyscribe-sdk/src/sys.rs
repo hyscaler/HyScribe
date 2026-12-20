@@ -1864,6 +1864,41 @@ pub mod uploads {
     }
 }
 
+pub mod headers {
+    //! `headers`: what is sent is kept in `set_cookies` and `sent_headers`.
+
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn set_cookie(name: &str, value: &[u8], expires: i64) -> Result<(), SdkError> {
+        live("headers.set-cookie", |state| {
+            let cookie = (name.into(), value.to_vec(), expires);
+            state.set_cookies.push(cookie);
+        })
+    }
+
+    /// The header `request_headers` holds, its case ignored.
+    pub fn request(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        live("headers.request", |state| {
+            let mut sent = state.request_headers.iter();
+            let sent = sent.find(|(key, _)| key.eq_ignore_ascii_case(name));
+            sent.map(|(_, value)| value.clone())
+        })
+    }
+
+    pub fn send(name: &str, value: &str) -> Result<(), SdkError> {
+        live("headers.send", |state| {
+            state.sent_headers.push((name.into(), value.into()));
+        })
+    }
+
+    pub fn nocache() -> Result<(), SdkError> {
+        live("headers.nocache", |state| state.nocache = true)
+    }
+}
+
 pub mod terms {
     //! `terms`: each call kept in `terms`, answering its place there.
 

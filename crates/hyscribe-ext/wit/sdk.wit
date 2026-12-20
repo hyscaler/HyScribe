@@ -14,9 +14,10 @@
 /// plugins call most (the site's URLs and the plugin's own by name in
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
-/// (`transactions`) and declared indexes on core tables (`core-indexes`),
-/// and 0.9 no interface: its manifest names the grant items it cannot run
-/// without, `[extension] requires` (ADR 0032).
+/// (`transactions`), declared indexes on core tables (`core-indexes`) and
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// manifest's grant items it cannot run without, `[extension] requires`
+/// (ADR 0032).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -688,6 +689,7 @@ world plugin {
     import random;
     import constants;
     import uploads;
+    import headers;
     import terms;
     import transactions;
     import core-indexes;
@@ -956,6 +958,35 @@ interface uploads {
     /// and its `.htaccess` of `htaccess` (`deny from all` or `Options
     /// -Indexes`), each where missing.
     protect-folder: func(folder: string, htaccess: string) -> result<_, sdk-error>;
+}
+
+/// The cookies and headers of the request and of its answer (0.9), behind
+/// the manifest's `[request] set_cookies` and `[headers]`. What is set goes
+/// with the answer whatever it is, a page, a redirect, a REST or an Ajax
+/// answer; `denied` in an action or a cron event, which send none. An
+/// answer with a cookie, or made after a cookie, a request header or the
+/// client's address was read, is sent `private, no-store` and never cached.
+interface headers {
+    use types.{sdk-error};
+
+    /// `setcookie( $name, $value, $expires )` of a cookie `[request]
+    /// set_cookies` names, never WordPress's or HyScribe's own: `expires`
+    /// in Unix time, 0 for the browser's session; an empty value clears it.
+    /// The host sets the site's path, `SameSite=Lax`, `Secure` on an HTTPS
+    /// site and `HttpOnly` unless `script_cookies` names it. At most 16
+    /// cookies of 4096 bytes each as sent, 8192 together, and 12288 bytes
+    /// of cookies and headers from all the extensions of the request.
+    set-cookie: func(name: string, value: list<u8>, expires: s64) -> result<_, sdk-error>;
+    /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
+    /// a REST request only: none when it is not sent. Never a credential,
+    /// a cookie or the client's address.
+    request: func(name: string) -> result<option<list<u8>>, sdk-error>;
+    /// `header( "$name: $value" )` of a header `[headers] send` names,
+    /// replacing one of its name: at most 32 of 1024 bytes of printable
+    /// ASCII. A private answer stays private whatever it says.
+    send: func(name: string, value: string) -> result<_, sdk-error>;
+    /// `nocache_headers()`.
+    nocache: func() -> result<_, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

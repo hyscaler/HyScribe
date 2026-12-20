@@ -579,10 +579,27 @@ fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
-    let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
-    let constants =
-        "[constants]\nread = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]\n\n";
-    let uploads = "[uploads]\nfiles = [\"ext-placeholder.png\"]\nfolders = [\"ext_uploads\", \"ext-logs\"]\n\n";
+    let (before, after) = earlier.split_once("cookies = [").unwrap();
+    let after = after
+        .split_once(
+            "
+[users]",
+        )
+        .unwrap()
+        .1;
+    let earlier = format!(
+        "{before}
+[users]{after}"
+    );
+    let constants = "[constants]
+read = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]
+
+";
+    let uploads = "[uploads]
+files = [\"ext-placeholder.png\"]
+folders = [\"ext_uploads\", \"ext-logs\"]
+
+";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",

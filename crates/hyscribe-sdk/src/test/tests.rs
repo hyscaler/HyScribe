@@ -13,6 +13,7 @@ use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
 use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
+use crate::headers;
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
@@ -1651,6 +1652,24 @@ fn basics_are_the_host_s() {
     assert_eq!(superglobals::request(), Ok("{\"a\":\"2\"}".into()));
     assert_eq!(superglobals::cookie("ext_pref"), Ok(Some(b"dark".to_vec())));
     assert_eq!(superglobals::cookie("other"), Ok(None));
+    let nonce = ("Nonce".to_string(), b"n1".to_vec());
+    host.state(|state| state.request_headers.push(nonce));
+    assert_eq!(headers::get_header("nonce"), Ok(Some(b"n1".to_vec())));
+    assert_eq!(headers::get_header("other"), Ok(None));
+    assert_eq!(headers::set_cookie("ext_pref", b"dark", 9), Ok(()));
+    assert_eq!(headers::clear_cookie("ext_c_1"), Ok(()));
+    assert_eq!(headers::header("Vary", "Cookie"), Ok(()));
+    assert!(!host.state(|state| state.nocache));
+    assert_eq!(headers::nocache_headers(), Ok(()));
+    host.state(|state| {
+        let set = [
+            ("ext_pref".into(), b"dark".to_vec(), 9),
+            ("ext_c_1".into(), Vec::new(), 0),
+        ];
+        assert_eq!(state.set_cookies, set);
+        assert_eq!(state.sent_headers, [("Vary".into(), "Cookie".into())]);
+        assert!(state.nocache);
+    });
     let values = [
         ("get_bloginfo[Text(\"name\")]", text("Site")),
         (

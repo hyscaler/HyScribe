@@ -24,6 +24,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Serving an upload opens the file the same way (no link followed at any step) and reads from the open file, so a file swapped for a link after the checks is not served. The body is no longer read whole into memory: it is streamed in chunks as the client takes them, under the same reading permits and idle cutoff as the bucket's, `Range` and `If-Range` are honoured as for a bucket, and a HEAD is answered from the file's size and time without reading it
 - A served file's bytes are read from its offset with the standard seek and exact read, in place of a loop of positioned reads, and a test serves a local file larger than two chunks whole and by a range from its second chunk into its third, comparing every byte. The mutation settings name the Windows-only way of opening an upload, which no Unix run compiles.
 
+## 2026-12-18: HTML and Node.js script uploads where unfiltered HTML is allowed
+
+- With `DISALLOW_UNFILTERED_HTML` false, a user who holds `unfiltered_html` (an administrator or an editor) can upload `.html`, `.htm` and `.js` files as WordPress allows, through the media library, Add New Media and the REST media route; the file is stored and its attachment written as PHP writes them. Every other user is refused with the same message as before
+- The upload's type check now recognises HTML the way WordPress's file type detection does (a document that opens with a doctype, `<html>`, `<head>`, `<title>`, `<script>`, `<style>`, `<table>` or a link) and a script whose first line names Node.js. A script WordPress's detection takes for plain text is refused, as it refuses it. A file of either kind that something else in it could make another type to the detection still answers 501 rather than being guessed
+- Plain text that the detection takes for JavaScript (a `"use strict"` line, `import` or `export` statements, `require(` calls) is no longer taken for plain text, so a `.txt` file holding one answers 501 where it was stored, as WordPress refuses such a file
+- Stored HTML and scripts are served as downloads with `X-Content-Type-Options: nosniff`, never shown as a page, as before
+- The detection was checked against about 1,900 new sample files of the HTML and script shapes, and the upload routes against WordPress's answers with unfiltered HTML allowed (`reference/upload-routes/cases-unfiltered.list`)
+
 ## 2026-12-18: Unused code pruned
 
 - Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests

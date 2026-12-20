@@ -19,7 +19,7 @@ use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
     meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals,
-    template, transients, urls, user_options, users, widgets,
+    template, terms, transients, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -522,6 +522,29 @@ fn own_tables_and_the_lifecycle() {
     let plain = Host::<Plain>::new();
     assert_eq!(plain.upgrade("0.1.0"), Ok(()));
     assert_eq!(plain.uninstall(), Ok(()));
+}
+
+#[test]
+fn term_writes_are_kept() {
+    let host = host();
+    assert_eq!(terms::insert("ext_cat", "Shoes", "{}"), Ok(Ok((1, 1))));
+    assert_eq!(terms::update("ext_cat", 4, "{}"), Ok(Ok((4, 4))));
+    assert_eq!(terms::delete("ext_cat", 4), Ok(true));
+    assert_eq!(
+        terms::set_object_terms(7, "[1]", "ext_cat", true),
+        Ok(Ok(vec![4]))
+    );
+    host.state(|state| {
+        let terms = [
+            "insert ext_cat Shoes {}",
+            "update ext_cat 4 {}",
+            "delete ext_cat 4",
+            "set 7 [1] ext_cat true",
+        ];
+        assert_eq!(state.terms, terms);
+        state.fails.insert("terms");
+    });
+    assert_eq!(terms::delete("ext_cat", 4), Err(failed("terms")));
 }
 
 /// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.

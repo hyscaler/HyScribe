@@ -44,7 +44,7 @@ pub async fn flush_rewrite_rules(write: &mut Write<'_>) -> Result<(), Error> {
         tag_base: &tag_base,
         page_on_front: &page_on_front,
         home_path: home_path(&home),
-        added: &[],
+        registered: &[],
         random_base: random,
         random_types: &[],
     };

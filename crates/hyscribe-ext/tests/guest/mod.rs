@@ -211,7 +211,7 @@ impl Site for Quiet {
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
-    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+    fn insert_post(&self, _: &Value, _: &hyscribe_ext::NewPost) -> Result<u64, String> {
         Ok(0)
     }
     fn date(&self, _: &DateCall) -> Result<Value, String> {
@@ -252,6 +252,9 @@ impl Site for Quiet {
         Err(String::new())
     }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
         Err(String::new())
     }
     fn begin(&self, _: &str) -> Result<Begun, String> {
@@ -327,22 +330,31 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
-        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
+        post_types: names(
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
+        ),
+        core_posts: names("page"),
+        taxonomies: names(
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
+        ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_base ext_manager ext_fail"),
+        roles: names("ext_base ext_manager ext_fail ext_shop"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
+        core_capabilities: hyscribe_ext::ROLE_CEILING
+            .iter()
+            .map(|cap| cap.to_string())
+            .collect(),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),

@@ -306,3 +306,72 @@ fn view_user_needs_author_archives() {
     assert!(page("u3:administrator").contains("View User"));
     assert!(!page("u3noarchives:administrator").contains("View User"));
 }
+
+/// `show_user_profile` and `edit_user_profile` print where `user-edit.php`
+/// fires them, after the application passwords and before the additional
+/// capabilities; the page is otherwise the recorded one. One's own profile
+/// is `show_user_profile` from either screen.
+#[test]
+fn the_profile_hooks_print_after_the_application_passwords() {
+    let role = Role("u3:administrator");
+    let site = role.site();
+    let page = |path: &str, user: &str, own: bool, prints: &[(&str, &str)]| {
+        let canonical = format!("{site}{path}");
+        let request = request_at(&site, &canonical, path, &BROWSER);
+        let args = EditArgs {
+            user_id: Some(user.into()),
+            ..EditArgs::default()
+        };
+        let (answer, fired) = hyscribe_testkit::hooks::recorded_printing(&[], prints, || {
+            if own {
+                profile(&role, &args, &request)
+            } else {
+                user_edit(&role, &args, &request)
+            }
+        });
+        let Some(Answer::Page(page)) = answer else {
+            panic!("no page");
+        };
+        (page, fired)
+    };
+    for (path, user, own, hook, id) in [
+        ("/hs-admin/profile", "1", true, "show_user_profile", 1),
+        (
+            "/hs-admin/user-edit?user_id=1",
+            "1",
+            false,
+            "show_user_profile",
+            1,
+        ),
+        (
+            "/hs-admin/user-edit?user_id=601",
+            "601",
+            false,
+            "edit_user_profile",
+            601,
+        ),
+    ] {
+        let (plain, quiet) = page(path, user, own, &[]);
+        let (shown, fired) = page(path, user, own, &[(hook, "<h2>Ext</h2>")]);
+        assert_eq!(shown.replacen("<h2>Ext</h2>", "", 1), plain, "{hook}");
+        let (before, after) = shown.split_once("<h2>Ext</h2>").unwrap();
+        assert!(before.contains("</table>"), "{hook}");
+        assert!(after.contains("name=\"action\" value=\"update\""), "{hook}");
+        assert!(before.ends_with("\n\t\t\t\t\t"), "{hook}");
+        assert!(after.starts_with("\n\t\t\t\t\t\n\t\t\t\t"), "{hook}");
+        let args = |fired: &[hyscribe_testkit::hooks::Fired]| {
+            fired
+                .iter()
+                .find(|(name, ..)| name == hook)
+                .map(|(_, _, args)| args.clone())
+        };
+        assert_eq!(args(&fired), Some(vec![Value::Int(id)]), "{hook}");
+        assert_eq!(args(&quiet), Some(vec![Value::Int(id)]), "{hook}");
+        let other = if hook == "show_user_profile" {
+            "edit_user_profile"
+        } else {
+            "show_user_profile"
+        };
+        assert!(fired.iter().all(|(name, ..)| name != other), "{other}");
+    }
+}

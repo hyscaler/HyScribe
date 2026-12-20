@@ -200,13 +200,17 @@ pub(crate) fn post_class_asking(
         _ => {}
     }
     classes.push(b"hentry".to_vec());
-    for taxonomy in taxonomies(&post.post_type) {
+    // `get_object_taxonomies()`: core's, then the extensions' in the order registered.
+    let registered = site.taxonomies().iter();
+    let registered = registered.filter(|t| t.object_types.contains(&post.post_type));
+    let names = taxonomies(&post.post_type).iter().copied();
+    for taxonomy in names.chain(registered.map(|t| t.name.as_str())) {
         for term in site.post_terms(id, taxonomy) {
             if term.slug.is_empty() {
                 continue;
             }
             let term_class = term_class(&term.slug, term.id);
-            classes.push(if *taxonomy == "post_tag" {
+            classes.push(if taxonomy == "post_tag" {
                 [b"tag-", &term_class[..]].concat()
             } else {
                 let fallback = format!("{taxonomy}-{}", term.id);
@@ -414,6 +418,19 @@ pub fn body_classes(
             );
             push(format!("author-{id}").as_bytes());
         }
+    } else if let Some(Archive::PostType(kind, _)) = &request.archive {
+        push(b"post-type-archive");
+        push(
+            &[
+                &b"post-type-archive-"[..],
+                &sanitize_html_class(kind.as_bytes(), b""),
+            ]
+            .concat(),
+        );
+    } else if let Some(Archive::Custom(taxonomy, _, Some(term))) = &request.archive {
+        push(&[&b"tax-"[..], &sanitize_html_class(taxonomy.as_bytes(), b"")].concat());
+        push(&[&b"term-"[..], &term_class(&term.slug, term.id)].concat());
+        push(format!("term-{}", term.id).as_bytes());
     }
     let viewer = site.viewer();
     if viewer.user != 0 {
@@ -444,6 +461,7 @@ pub fn body_classes(
                 archive_class(*taxonomy)
             }
             _ if request.date => "date",
+            (None, Some(Archive::PostType(..))) => "post-type",
             (None, Some(Archive::Author(..))) => "author",
             _ if request.search.is_some() => "search",
             _ => "",

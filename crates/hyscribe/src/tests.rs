@@ -1816,7 +1816,7 @@ fn plugin_install() {
     assert_eq!((output.code, output.err.as_str()), (0, ""));
     assert!(
         output.out.starts_with(&format!(
-            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.filesystem:uploads/ext: Mail attachments from, uploads/ext\n"
+            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.core_posts:page: WordPress posts it creates on activation and upgrade, page\n"
         )),
         "{}",
         output.out

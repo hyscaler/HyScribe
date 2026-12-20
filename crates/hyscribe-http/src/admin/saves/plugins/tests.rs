@@ -3104,7 +3104,8 @@ async fn a_declared_index_is_added_at_activation() {
     let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
     let (site, cookies, plugins) =
         served_with("wordpress_saves", writer, dir.path(), &manifest).await;
-    let screen = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
+    let asks = "/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php";
+    let screen = page_of(live(&site, asks, &cookies).await).await;
     assert!(screen.contains("Indexes it adds to WordPress"), "{screen}");
     assert!(screen.contains("comments.ext_idx_type(comment_type,comment_post_ID)"));
     let act = async |action: &str| {

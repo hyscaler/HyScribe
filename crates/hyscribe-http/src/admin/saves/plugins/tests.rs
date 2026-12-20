@@ -937,6 +937,47 @@ async fn a_refused_activation_shows_its_reason() {
     assert!(!plugins.path().join("hyscribe-test").join(APPROVED).exists());
 }
 
+/// An activation through the screen places the files its extension asks
+/// for in the site's uploads folder, as the site's own uploads settings
+/// give it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screen_activation_places_uploads() {
+    use crate::admin::tests::{SAVES, location, send, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Value::String(b"uploads".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let public = plugins.path().join("hyscribe-test/public/assets");
+    std::fs::create_dir_all(&public).unwrap();
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
+    std::fs::write(public.join("placeholder.png"), picture).unwrap();
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    let response = send(&site, "GET", &uri, &cookies, None).await;
+    assert_eq!(response.status(), 302);
+    assert!(location(&response).contains("activate=true"));
+    let placed = dir.path().join("uploads/ext-placeholder.png");
+    assert_eq!(std::fs::read(placed).unwrap(), picture);
+}
+
 /// An activation whose export fails writes nothing of its own (PHP's
 /// writes nothing, as the write oracle says of it), and answers PHP's
 /// redirect to the screen's error.

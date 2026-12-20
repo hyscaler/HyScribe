@@ -330,20 +330,58 @@ async fn image_restores_stop_where_they_are_not_ported() {
     };
     let nameless = r#"a:1:{s:9:"full-orig";a:0:{}}"#;
     let site = Unread::default();
-    for (file, backup) in [
-        ("/etc/x.jpg", empty.to_string()),
-        ("2026/a.jpg", nameless.to_string()),
-        ("2026/a.jpg", named("/x.jpg")),
+    let sizeless = r#"a:1:{s:5:"sizes";s:1:"x";}"#;
+    let listless = r#"a:1:{s:14:"thumbnail-orig";s:1:"x";}"#;
+    for (file, meta, backup) in [
+        ("/etc/x.jpg", empty, empty.to_string()),
+        ("a:0:{}", empty, empty.to_string()),
+        ("2026/a.jpg", empty, nameless.to_string()),
+        ("2026/a.jpg", empty, named("/x.jpg")),
+        ("2026/a.jpg", sizeless, empty.to_string()),
+        ("2026/a.jpg", empty, listless.to_string()),
     ] {
         let sql: Vec<String> = [
             put("_wp_attached_file", file),
-            put("_wp_attachment_metadata", empty),
+            put("_wp_attachment_metadata", meta),
             put("_wp_attachment_backup_sizes", &backup),
         ]
         .concat();
         let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
         let answer = tried_ajax(&site, &sql, b"image-editor", "postid=812&do=restore").await;
         assert!(unported(&answer), "{file} {backup}: {answer:?}");
+    }
+}
+
+/// A restore of a file in the uploads' top folder, and of a size the
+/// attachment no longer has, runs to its message.
+#[tokio::test]
+async fn image_restores_of_a_bare_file_and_a_gone_size_answer() {
+    let _turn = turn().await;
+    let put = |name: &str, value: &str| {
+        [
+            format!("DELETE FROM wp_postmeta WHERE post_id = 812 AND meta_key = '{name}'"),
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (812, '{name}', '{value}')"
+            ),
+        ]
+    };
+    let site = Unread::default();
+    let full = r#"a:1:{s:9:"full-orig";a:1:{s:4:"file";s:5:"b.jpg";}}"#;
+    let gone = r#"a:1:{s:11:"medium-orig";a:1:{s:4:"file";s:5:"m.jpg";}}"#;
+    for (file, backup, said) in [
+        ("a.jpg", full, "Image restored successfully."),
+        ("2026/a.jpg", gone, "Image metadata is inconsistent."),
+    ] {
+        let sql: Vec<String> = [
+            put("_wp_attached_file", file),
+            put("_wp_attachment_metadata", "a:0:{}"),
+            put("_wp_attachment_backup_sizes", backup),
+        ]
+        .concat();
+        let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
+        let answer = tried_ajax(&site, &sql, b"image-editor", "postid=812&do=restore").await;
+        let answer = format!("{answer:?}");
+        assert!(answer.contains(said), "{file}: {answer}");
     }
 }
 

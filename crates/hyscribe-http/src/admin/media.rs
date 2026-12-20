@@ -75,9 +75,20 @@ pub(super) fn printed_editor(
     if hyscribe_model::hooks::apply_filters("image_edit_thumbnails_separately", false, &[]) {
         return None;
     }
-    let post = admin.full_post(id)?;
+    admin
+        .full_post(id)
+        .map(|post| editor_of(admin, id, &post, note))
+}
+
+/// `printed_editor()` of the attachment `post`.
+fn editor_of(
+    admin: &Admin,
+    id: u64,
+    post: &hyscribe_model::Post,
+    note: Option<Note<'_>>,
+) -> Result<String, &'static str> {
     let meta = metadata(&admin.reads.reads, id).unwrap_or_else(|| Value::Array(Vec::new()));
-    let backup = PostsSite::meta(admin, &post, "_wp_attachment_backup_sizes").unwrap_or_default();
+    let backup = PostsSite::meta(admin, post, "_wp_attachment_backup_sizes").unwrap_or_default();
     let backup = match maybe_unserialize(&backup) {
         Maybe::Value(backup) => backup,
         _ => Value::String(backup),
@@ -99,7 +110,7 @@ pub(super) fn printed_editor(
         note,
         rand: cache_buster(nanos),
     };
-    Some(image_editor(&panel).ok_or(NO_IMAGE))
+    image_editor(&panel).ok_or(NO_IMAGE)
 }
 
 /// `wp_ajax_image_editor()` with no change to make: the panel.
@@ -121,8 +132,14 @@ fn image_editor_panel(admin: &Admin, asked: &Asked) -> Option<Response> {
 /// there is no image to make.
 fn imgedit_preview(admin: &Admin, asked: &Asked) -> Option<Response> {
     let id = asked.get("postid").map_or(0, Value::to_int).unsigned_abs();
-    let post = admin.full_post(id)?;
-    let file = PostsSite::meta(admin, &post, "_wp_attached_file")?;
+    admin
+        .full_post(id)
+        .and_then(|post| preview_of(admin, asked, &post))
+}
+
+/// `imgedit_preview()` of the attachment `post`.
+fn preview_of(admin: &Admin, asked: &Asked, post: &hyscribe_model::Post) -> Option<Response> {
+    let file = PostsSite::meta(admin, post, "_wp_attached_file")?;
     let file = String::from_utf8_lossy(&file).into_owned();
     let uploads = admin.site.uploads.as_ref()?;
     let changes = match asked

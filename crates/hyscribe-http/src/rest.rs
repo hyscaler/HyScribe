@@ -95,6 +95,12 @@ impl hyscribe_rest::Plugins for Routes<'_> {
             permission: route.permission,
             callback: route.callback,
             args: route.args,
+            headers: self
+                .running
+                .request
+                .grants(place.0)
+                .map(|grants| grants.send_headers.iter().cloned().collect())
+                .unwrap_or_default(),
         });
         routes.collect()
     }
@@ -114,6 +120,14 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         let token = if user == 0 { &[][..] } else { &self.token[..] };
         self.running.viewer.session(token);
         self.running.request.route(route.place, callback, args)
+    }
+
+    fn cors(&self, hook: &str, core: &[&str]) -> Vec<String> {
+        let granted = |grants: &hyscribe_ext::Grants, name: &str| match hook {
+            "rest_allowed_cors_headers" => grants.reads(name),
+            _ => grants.sends(name) || hyscribe_rest::settable(name),
+        };
+        crate::sending::cors_names(self.running, hook, core, &granted)
     }
 }
 
@@ -372,7 +386,8 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         .flatten();
     let read = (&asked.headers, &asked.body, asked.peer);
     let uri = asked.uri.path_and_query().map_or("", |uri| uri.as_str());
-    let superglobals = crate::extensions::superglobals(site, read, (uri, post));
+    let mut superglobals = crate::extensions::superglobals(site, read, (uri, post));
+    superglobals.0.headers = Some(crate::extensions::sent_headers(&asked.headers));
     let (form, files) = match upload {
         Some((form, files)) => (entries(form), files),
         None => (entries(superglobals.0.post.clone()), Vec::new()),
@@ -440,6 +455,11 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
                     incoming,
                     unfiltered_upload,
                 )
+            }
+            hyscribe_rest::Write::Edit(edit) => {
+                let edit = edit.as_ref().clone();
+                let asker = (user, token, now, handle);
+                uploads::edit_answer(site, &request, (*pending, &edit), asker)
             }
             _ => writes::answer(site, &request, *pending, (user, token, now, handle)),
         },

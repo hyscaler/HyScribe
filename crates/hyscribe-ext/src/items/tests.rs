@@ -31,6 +31,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_types:ext_item",
         "capabilities.filesystem:uploads/ext",
         "capabilities.hash_schemes:ext_scheme",
+        "capabilities.image_sizes:ext_wide",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -43,9 +44,15 @@ fn every_grant_is_an_item() {
         "transients.site:ext_site*",
         "roles.names:ext_manager",
         "roles.capabilities:read",
+        "roles.core_capabilities:level_9",
+        "capabilities.core_posts:page",
         "http.hosts:api.test",
         "request.client",
         "request.cookies:ext_pref",
+        "request.set_cookies:ext_pref",
+        "request.script_cookies:ext_c_*",
+        "headers.read:Nonce",
+        "headers.send:X-Ext-Page",
         "options.read:users_can_register",
         "users.profiles",
         "users.logins",
@@ -54,6 +61,7 @@ fn every_grant_is_an_item() {
         "database.read:users",
         "database.write:postmeta",
         "database.personal",
+        "database.indexes:comments.ext_idx_type(comment_type,comment_post_ID)",
         "limits",
     ] {
         assert!(items.contains(item), "{item}");
@@ -178,20 +186,28 @@ fn marked() -> Grants {
         site_transients: one(),
         roles: one(),
         capabilities: one(),
+        core_capabilities: one(),
+        core_posts: one(),
         hosts: one(),
         client: true,
         profiles: true,
         logins: true,
         user_meta: one(),
         hash_schemes: one(),
+        image_sizes: one(),
         database: Tables {
             own: one(),
             read: one(),
             write: one(),
             personal: true,
+            indexes: one(),
         },
         read_options: one(),
         cookies: one(),
+        set_cookies: one(),
+        script_cookies: one(),
+        read_headers: one(),
+        send_headers: one(),
         plugin_file: None,
     }
 }
@@ -279,6 +295,51 @@ fn a_required_read_of_users_needs_the_profiles() {
         granted(&manifest, &items),
         Err(
             "database.read:users is required but needs users.profiles, which is not approved"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn a_script_cookie_goes_with_the_cookie_set() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("request.set_cookies:ext_c_*");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.script_cookies.is_empty());
+    assert_eq!(grants.set_cookies, set(&["ext_pref"]));
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err("request.script_cookies:ext_c_* is required but needs request.set_cookies, which is not approved".into())
+    );
+}
+
+#[test]
+fn core_capabilities_go_with_the_roles() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.retain(|item| !item.starts_with("roles.names:"));
+    assert!(items.contains("roles.core_capabilities:read"));
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "roles.core_capabilities:read is required but needs a roles.names item, which is not approved"
                 .into()
         )
     );

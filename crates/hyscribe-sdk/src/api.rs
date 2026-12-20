@@ -745,6 +745,44 @@ pub mod superglobals {
     }
 }
 
+/// The cookies and headers sent with the request's answer, and the request
+/// headers of a REST request (SDK 0.9).
+pub mod headers {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::headers as wit;
+
+    /// `setcookie( $name, $value, $expires )` of a cookie the manifest's
+    /// `[request] set_cookies` names, `expires` 0 for the browser's
+    /// session. The host decides its path, `Secure`, `SameSite` and, by
+    /// `script_cookies`, `HttpOnly`.
+    pub fn set_cookie(name: &str, value: &[u8], expires: i64) -> Result<(), SdkError> {
+        wit::set_cookie(name, value, expires)
+    }
+
+    /// `setcookie( $name, '' )`, which clears the cookie.
+    pub fn clear_cookie(name: &str) -> Result<(), SdkError> {
+        wit::set_cookie(name, b"", 0)
+    }
+
+    /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
+    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::request(name)
+    }
+
+    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
+        wit::send(name, value)
+    }
+
+    /// `nocache_headers()`.
+    pub fn nocache_headers() -> Result<(), SdkError> {
+        wit::nocache()
+    }
+}
+
 /// The loop and the template tags a classic theme's templates call (SDK
 /// 0.3, ADR 0023), by WordPress's names.
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]
@@ -1157,6 +1195,20 @@ pub mod admin {
     }
 }
 
+/// The image sizes a plugin adds in `init`.
+pub mod image_sizes {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::image_sizes as wit;
+
+    /// `add_image_size( $name, $width, $height, $crop )`, a name the
+    /// manifest's `[capabilities] image_sizes` lists; `crop` is a boolean or
+    /// the list of two positions.
+    pub fn add(name: &str, width: u32, height: u32, crop: &Value) -> Result<(), SdkError> {
+        wit::add(name, width, height, &crop.__to_wit())
+    }
+}
+
 /// Front end URLs the WordPress way: rewrite rules and query
 /// vars added in `init`, the request answered from a callback on
 /// `parse_request` or `template_redirect`.
@@ -1556,6 +1608,60 @@ pub mod widgets {
     /// name, ID, class and wrappers; `[]` for none.
     pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
         wit::registered_sidebars()
+    }
+}
+
+/// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
+/// `wp_set_object_terms()` of the taxonomies the plugin registered and its
+/// manifest's `[taxonomies] write` grants, where a post insert is served.
+/// Each answers PHP's `WP_Error` as its code and the ID of the term it
+/// names (`term_exists`), else 0.
+pub mod terms {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::terms as wit;
+
+    /// PHP's `WP_Error`: its code, and the ID of the term it names, else 0.
+    pub type TermError = (String, u64);
+
+    /// `wp_insert_term( $term, $taxonomy, $args )`, the term slashed and
+    /// `args` JSON of `slug`, `description` and `parent`: its `term_id` and
+    /// `term_taxonomy_id`.
+    pub fn insert(
+        taxonomy: &str,
+        term: &str,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::insert(taxonomy, term, args)
+    }
+
+    /// `wp_update_term( $term_id, $taxonomy, $args )`, `args` JSON of
+    /// `name`, `slug`, `description` and `parent`, slashed.
+    pub fn update(
+        taxonomy: &str,
+        term_id: u64,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::update(taxonomy, term_id, args)
+    }
+
+    /// `wp_delete_term( $term_id, $taxonomy )`: false for no such term.
+    pub fn delete(taxonomy: &str, term_id: u64) -> Result<bool, SdkError> {
+        wit::delete(taxonomy, term_id)
+    }
+
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
+    /// post of a type the plugin registered, `terms` JSON of an ID, a text
+    /// or a list of them: the term taxonomy IDs.
+    pub fn set_object_terms(
+        object_id: u64,
+        terms: &str,
+        taxonomy: &str,
+        append: bool,
+    ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
+        wit::set_object_terms(object_id, terms, taxonomy, append)
     }
 }
 

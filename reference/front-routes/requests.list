@@ -7,7 +7,8 @@
 # robots.txt with sitemaps off, the request's own query winning over a
 # rule's, a REST request parse_request never sees, core's sitemap rule
 # winning over the plugin's, random content, which the plugin's rules and
-# post types leave to core, and the request's context on template_redirect
+# post types leave to core, and which callbacks at 99 and 100 answer
+# before and one at 101 does not, and the request's context on template_redirect
 # (ext_ctx): as text over the main query of each kind, a maintenance page
 # and a sitemap.
 plain	/?ext_map=list
@@ -58,5 +59,9 @@ pretty	/hello-world/
 pretty	/hello-world/?ext_ctx=show
 pretty	/sample-page/?ext_ctx=maint
 plain	/?random=1
+plain	/?random=1&ext_late=1
+plain	/?random=1&ext_late=99
+plain	/?random=1&ext_late=100
+plain	/?random=1&ext_late=101
 pretty	/random/
 pretty	/random/category/uncategorized/

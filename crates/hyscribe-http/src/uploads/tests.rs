@@ -222,7 +222,7 @@ fn no_folder_is_made_outside_the_uploads() {
 
 /// What a test does to the uploads at a point of `folder()` or of a write.
 #[cfg(unix)]
-type Hook = Box<dyn Fn(&Path)>;
+pub(crate) type Hook = Box<dyn Fn(&Path)>;
 
 #[cfg(unix)]
 type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
@@ -231,6 +231,8 @@ type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
 thread_local! {
     static BEFORE_MAKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static BEFORE_WRITING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_UNLINKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_OPENING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static AFTER_PLACING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -255,6 +257,26 @@ pub(super) fn before_making(path: &Path) {
 #[cfg(unix)]
 pub(super) fn before_writing(path: &Path) {
     run(&BEFORE_WRITING, path);
+}
+
+/// Runs the hook a test set, if any, once a delete checked the names of a
+/// file in the folder `path` and before it opens that folder.
+#[cfg(unix)]
+pub(super) fn before_unlinking(path: &Path) {
+    run(&BEFORE_UNLINKING, path);
+}
+
+/// Runs the hook a test set, if any, once a request's file `path` was
+/// checked and before it is opened.
+#[cfg(unix)]
+pub(super) fn before_opening(path: &Path) {
+    run(&BEFORE_OPENING, path);
+}
+
+/// Sets the hook of [`before_opening`], or takes it off.
+#[cfg(unix)]
+pub(crate) fn on_opening(hook: Option<Hook>) {
+    BEFORE_OPENING.set(hook);
 }
 
 /// Runs the hook a test set, if any, once `place()` put its file in place,
@@ -901,7 +923,7 @@ async fn an_upload_waits_for_its_turn_within_the_time_limit() {
 
 /// An attachment's files are read and deleted only inside the uploads
 /// folder, each below its own folder, as `wp_delete_file_from_directory()`
-/// resolves them; a link is deleted, not what it points to.
+/// resolves them; a link is left, and so is what it points to.
 #[cfg(unix)]
 #[test]
 fn files_stay_inside_the_folder() {
@@ -933,6 +955,101 @@ fn files_stay_inside_the_folder() {
     assert!(!exists("2026/05/a.png") && exists("2026/05/b.png") && exists("c.png"));
     assert!(exists("2026/05") && link.symlink_metadata().is_ok());
     assert!(outside.path().join("d.png").exists());
+}
+
+/// A folder swapped for a link after the names were checked is not followed:
+/// nothing outside the uploads is deleted, and the moved folder keeps its file.
+#[cfg(unix)]
+#[test]
+fn no_file_is_deleted_through_a_link_put_in_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(dir.path().join("2026/05/a.png"), b"a").unwrap();
+    std::fs::write(outside.path().join("a.png"), b"o").unwrap();
+    let (base, away) = (dir.path().to_path_buf(), outside.path().to_path_buf());
+    let put = move |path: &Path| swap(path, &base.join("moved"), &away);
+    BEFORE_UNLINKING.set(Some(Box::new(put)));
+    let pair = (b"2026/05/a.png".to_vec(), b"2026/05".to_vec());
+    uploads.delete(&[pair]);
+    BEFORE_UNLINKING.set(None);
+    assert!(outside.path().join("a.png").exists());
+    assert!(dir.path().join("moved/a.png").exists());
+}
+
+/// A link to a folder inside the uploads is not followed to delete a file.
+/// A deliberate divergence from `wp_delete_file_from_directory()`, which
+/// resolves such a link and deletes the file.
+#[cfg(unix)]
+#[test]
+fn a_folder_link_inside_the_uploads_is_not_deleted_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2025")).unwrap();
+    std::fs::write(dir.path().join("2025/a.png"), b"a").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("2025"), dir.path().join("legacy")).unwrap();
+    let pair = (b"legacy/a.png".to_vec(), b"legacy".to_vec());
+    uploads.delete(&[pair]);
+    assert!(dir.path().join("2025/a.png").exists());
+    let pair = (b"2025/a.png".to_vec(), b"2025".to_vec());
+    uploads.delete(&[pair]);
+    assert!(!dir.path().join("2025/a.png").exists());
+}
+
+/// A name that is not UTF-8 is left alone, and so is its size.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_is_neither_sized_nor_deleted() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let name = std::ffi::OsStr::from_bytes(b"\xff.png");
+    std::fs::write(dir.path().join(name), b"abc").unwrap();
+    assert_eq!(uploads.file_size(b"\xff.png"), Some(None));
+    uploads.delete(&[(b"\xff.png".to_vec(), b"".to_vec())]);
+    assert!(dir.path().join(name).exists());
+}
+
+/// A size is read only inside the uploads: a folder swapped for a link
+/// after the names were checked, or a link as the file, gives none.
+#[cfg(unix)]
+#[test]
+fn no_size_is_read_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(outside.path().join("a.png"), b"outside").unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("a.png"),
+        dir.path().join("2026/05/a.png"),
+    )
+    .unwrap();
+    assert_eq!(uploads.file_size(b"linked/a.png"), Some(None));
+    assert_eq!(uploads.file_size(b"2026/05/a.png"), Some(None));
+}
+
+/// A path that leaves the uploads, or a name that does not stay in its
+/// folder, is not opened, sized or deleted; a folder is no file.
+#[cfg(unix)]
+#[test]
+fn only_a_plain_file_inside_the_uploads_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026")).unwrap();
+    std::fs::write(dir.path().join("2026/a.png"), b"abc").unwrap();
+    std::fs::write(dir.path().join("2026/.x.png"), b"abc").unwrap();
+    let local = Local::new(dir.path().to_path_buf());
+    for file in ["../a.png", "/a.png", "2026", "2026/none.png", "2026/.x.png"] {
+        assert!(local.open(file).is_none(), "{file}");
+    }
+    assert_eq!(local.open("2026/a.png").map(|opened| opened.size), Some(3));
+    assert_eq!(uploads.file_size(b"2026/.x.png"), Some(None));
+    let pair = (b"2026/.x.png".to_vec(), b"2026".to_vec());
+    uploads.delete(&[pair]);
+    assert!(dir.path().join("2026/.x.png").exists());
 }
 
 /// Without month folders an attachment's `dirname()` is `.`, the uploads
@@ -1579,4 +1696,298 @@ fn a_folder_names_itself_as_the_base_directory() {
         uploads.basedir(),
         dir.path().to_string_lossy().as_bytes().to_vec()
     );
+}
+
+/// An edit of an image kept in a real store reads it from there and writes
+/// the edited one beside it, numbered past an earlier edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_bucket_keeps_edited_images() {
+    hyscribe_storage::minio::with_minio(|| {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(edited_in_bucket())
+        });
+    });
+}
+
+async fn edited_in_bucket() {
+    let name = format!(
+        "edit-{}-{}",
+        std::process::id(),
+        std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()
+    );
+    let client = Arc::new(hyscribe_storage::minio::bucket(&name));
+    let mut config = bucket_config(None);
+    config.name = name;
+    let uploads = Uploads::bucket(client, &config, 1 << 20, ImageLimits::default());
+    let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
+    let uploads = site.uploads.clone().unwrap();
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    let edit = hyscribe_rest::Edit {
+        id: 5,
+        modifiers: vec![hyscribe_rest::Modifier::Rotate { angle: 90.0 }],
+        title: None,
+        caption: None,
+        description: None,
+        alt_text: None,
+        post: None,
+        file: handled.file.clone(),
+        original: Default::default(),
+        alt: Vec::new(),
+        meta: Value::Null,
+        root: 0,
+    };
+    let first = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(first.handled.file, "2026/11/photo-edited.jpg");
+    let second = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(second.handled.file, "2026/11/photo-edited-1.jpg");
+    for file in [&first.handled.file, &second.handled.file] {
+        let bytes = uploads.store.read(file, 1 << 20).unwrap();
+        let size = hyscribe_image::header::getimagesize(&bytes).unwrap();
+        assert_eq!((size.width, size.height), (480, 640));
+    }
+}
+
+/// The scheduled delete's files go from the folder and from the bucket once
+/// its action commits, and stay when it does not.
+#[test]
+fn the_scheduled_delete_removes_its_files_after_the_commit() {
+    use hyscribe_write::cron::Files;
+    let pair = |file: &str, folder: &str| (file.as_bytes().to_vec(), folder.as_bytes().to_vec());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(dir.path().join("2026/05/a.png"), b"abc").unwrap();
+    let folder = CronFiles::new(Arc::new(uploads(dir.path())));
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(false);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    // What a failed action kept is forgotten, not deleted by the next one.
+    folder.settle(true);
+    assert!(dir.path().join("2026/05/a.png").exists());
+    folder.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    folder.settle(true);
+    assert!(!dir.path().join("2026/05/a.png").exists());
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    store.insert("site/uploads/2026/05/a.png", b"abc");
+    let bucket = CronFiles::new(Arc::new(in_bucket(&store, None)));
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(false);
+    assert_eq!(store.objects().len(), 1);
+    bucket.keep(vec![pair("2026/05/a.png", "2026/05")]);
+    bucket.settle(true);
+    assert!(store.objects().is_empty());
+    // A poisoned lock does not stop the files from going.
+    let poisoned = Arc::new(CronFiles::new(Arc::new(uploads(dir.path()))));
+    let held = Arc::clone(&poisoned);
+    let _ = std::thread::spawn(move || {
+        let _guard = held.kept();
+        panic!("poisoned");
+    })
+    .join();
+    poisoned.keep(vec![pair("2026/05/none.png", "2026/05")]);
+    poisoned.settle(true);
+}
+
+/// `$_FILES`' array of a file as a filter answers it.
+fn file_array(name: &[u8], kind: &[u8], error: Value) -> Value {
+    let text = |key: &str, value: &[u8]| (Key::String(key.into()), Value::String(value.to_vec()));
+    Value::Array(vec![
+        text("name", name),
+        text("type", kind),
+        text("tmp_name", b""),
+        (Key::String(b"error".to_vec()), error),
+        (Key::String(b"size".to_vec()), Value::Int(3)),
+    ])
+}
+
+/// A prefilter run with `answer` for `hook` over `file`: what it left.
+fn prefiltered(hook: &str, answer: Value, file: Sent) -> Sent {
+    let answers = [(hook, answer)];
+    let run = || match hook {
+        "wp_handle_upload_prefilter" => NoHooks.wp_handle_upload_prefilter(file),
+        _ => NoHooks.wp_handle_sideload_prefilter(file),
+    };
+    hyscribe_testkit::hooks::recorded(&answers, run).0
+}
+
+/// `wp_handle_upload_prefilter` and `wp_handle_sideload_prefilter` run
+/// over `$_FILES`' array of the file, and what the filters answer is
+/// taken as `_wp_handle_upload()` takes it: a name and type changed, a
+/// message in `error` or a code above 0 refusing the file.
+#[test]
+fn the_prefilters_run_over_the_file_array() {
+    let bytes = corpus("small.jpg");
+    let file = || {
+        Sent::new(
+            b"a.jpg".to_vec(),
+            b"image/jpeg".to_vec(),
+            bytes.clone(),
+            1 << 20,
+        )
+    };
+    let ok = || Value::Int(0);
+    let over_again = || Sent::new(b"a.jpg".to_vec(), Vec::new(), corpus("small.jpg"), 4);
+    let upload = "wp_handle_upload_prefilter";
+    // Nothing attached, or an answer unchanged: the file as it was.
+    let (kept, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || NoHooks.wp_handle_upload_prefilter(file()));
+    assert_eq!(kept.name, b"a.jpg");
+    assert!(kept.error.is_none());
+    assert_eq!(kept.bytes, bytes);
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].0, upload);
+    let Value::Array(mut given) = file_array(b"a.jpg", b"image/jpeg", ok()) else {
+        unreachable!()
+    };
+    given[4].1 = Value::Int(i64::try_from(bytes.len()).unwrap());
+    assert_eq!(fired[0].1, Value::Array(given));
+    let (_, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || NoHooks.wp_handle_sideload_prefilter(file()));
+    assert_eq!(fired[0].0, "wp_handle_sideload_prefilter");
+    // A file the host refused goes to the filters with the code PHP gives
+    // it, or the message it carries.
+    let error_of = |file: Sent| {
+        let (_, fired) =
+            hyscribe_testkit::hooks::recorded(&[], || NoHooks.wp_handle_upload_prefilter(file));
+        let entries = fired[0].1.as_array().unwrap().to_vec();
+        entries
+            .into_iter()
+            .find(|(key, _)| *key == Key::String(b"error".to_vec()))
+            .unwrap()
+            .1
+    };
+    let nameless = Sent::new(Vec::new(), Vec::new(), bytes.clone(), 1 << 20);
+    assert_eq!(error_of(nameless), Value::Int(4));
+    assert_eq!(error_of(over_again()), Value::Int(1));
+    let custom = Sent {
+        error: Some("Custom.".into()),
+        ..file()
+    };
+    assert_eq!(error_of(custom), Value::String(b"Custom.".to_vec()));
+    // A name and a type changed, on either hook.
+    for hook in [upload, "wp_handle_sideload_prefilter"] {
+        let changed = prefiltered(hook, file_array(b"b.png", b"image/png", ok()), file());
+        assert_eq!(changed.name, b"b.png", "{hook}");
+        assert_eq!(changed.kind, b"image/png", "{hook}");
+        assert!(changed.error.is_none());
+        assert_eq!(changed.bytes, bytes);
+    }
+    // An error: a message, a code of PHP's list, a numeric string for a
+    // code, the empty ones that let it through, and what is not taken.
+    let message = |error: Value| {
+        prefiltered(upload, file_array(b"a.jpg", b"image/jpeg", error), file()).error
+    };
+    let text = |text: &str| Value::String(text.into());
+    assert_eq!(
+        message(text("Not for this role.")).as_deref(),
+        Some("Not for this role.")
+    );
+    assert_eq!(message(Value::Int(1)).as_deref(), Some(TOO_LARGE));
+    assert_eq!(message(text("4")).as_deref(), Some(NO_FILE));
+    let codes = [
+        (
+            2,
+            "The uploaded file exceeds the MAX_FILE_SIZE directive that was specified in the HTML form.",
+        ),
+        (3, "The uploaded file was only partially uploaded."),
+        (5, ""),
+        (6, "Missing a temporary folder."),
+        (7, "Failed to write file to disk."),
+        (8, "File upload stopped by extension."),
+        (9, ""),
+    ];
+    for (code, expected) in codes {
+        assert_eq!(
+            message(Value::Int(code)).as_deref(),
+            Some(expected),
+            "{code}"
+        );
+    }
+    for none in [
+        Value::Int(0),
+        Value::Int(-1),
+        text(""),
+        text("0"),
+        Value::Bool(false),
+        Value::Null,
+    ] {
+        assert_eq!(message(none.clone()), None, "{none:?}");
+    }
+    // A file the host refused stays refused when the filter leaves it be.
+    let over = Sent::new(b"a.jpg".to_vec(), Vec::new(), bytes.clone(), 4);
+    let left = prefiltered(upload, file_array(b"a.jpg", b"", Value::Int(1)), over);
+    assert_eq!(left.error.as_deref(), Some(TOO_LARGE));
+    // A filter that clears the error lets the file through; one that
+    // answers what means nothing leaves the host's error be, as does an
+    // answer without the entry.
+    for clear in [Value::Int(0), Value::Bool(false), Value::Null, text("")] {
+        let left = prefiltered(upload, file_array(b"a.jpg", b"", clear), over_again());
+        assert_eq!(left.error, None);
+    }
+    let left = prefiltered(
+        upload,
+        file_array(b"a.jpg", b"", Value::Bool(true)),
+        over_again(),
+    );
+    assert_eq!(left.error.as_deref(), Some(TOO_LARGE));
+    let bare = Value::Array(vec![(Key::String(b"size".to_vec()), Value::Int(0))]);
+    let left = prefiltered(upload, bare, over_again());
+    assert_eq!(
+        (left.name.as_slice(), left.error.as_deref()),
+        (&b"a.jpg"[..], Some(TOO_LARGE))
+    );
+    // An answer that is not an array is not taken.
+    let left = prefiltered(upload, Value::Int(1), file());
+    assert_eq!(left.name, b"a.jpg");
+    assert!(left.error.is_none());
+}
+
+/// A filter that stops the upload stops it through `handle()`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prefilter_error_refuses_the_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let answer = file_array(
+        b"a.jpg",
+        b"image/jpeg",
+        Value::String(b"Not today.".to_vec()),
+    );
+    let file = sent("a.jpg", corpus("small.jpg"));
+    let time = ("2026-11-17 00:00:00", WHO);
+    let answers = [("wp_handle_upload_prefilter", answer)];
+    let (refused, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || uploads.handle(&site, file, time, false));
+    assert_eq!(refused.unwrap_err(), Refused::Message("Not today.".into()));
+    assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+}
+
+/// `upload_size_limit` over `wp_max_upload_size()`'s three numbers, and an
+/// extension can lower the limit but never raise it past `UPLOAD_MAX_SIZE`.
+#[test]
+fn upload_size_limit_lowers_the_limit_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let max = 1_i64 << 20;
+    let (kept, fired) = hyscribe_testkit::hooks::recorded(&[], || uploads.max_size());
+    assert_eq!(kept, 1 << 20);
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].0, "upload_size_limit");
+    assert_eq!(fired[0].1, Value::Int(max));
+    assert_eq!(fired[0].2, vec![Value::Int(max), Value::Int(max)]);
+    let answered = |answer: Value| {
+        hyscribe_testkit::hooks::recorded(&[("upload_size_limit", answer)], || uploads.max_size()).0
+    };
+    assert_eq!(answered(Value::Int(1000)), 1000);
+    assert_eq!(answered(Value::Int(0)), 0);
+    assert_eq!(answered(Value::Int(max)), 1 << 20);
+    assert_eq!(answered(Value::Int(max + 1)), 1 << 20);
+    assert_eq!(answered(Value::Int(i64::MAX)), 1 << 20);
+    assert_eq!(answered(Value::Int(-5)), 0);
+    assert_eq!(answered(Value::String(b"5".to_vec())), 1 << 20);
+    // Nothing attached: the number as configured.
+    assert_eq!(uploads.max_size(), 1 << 20);
 }

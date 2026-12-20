@@ -94,10 +94,10 @@ fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Set
     });
 }
 
-/// The log of one run at `time` with `failed` hooks.
+/// The log of one run at `time`.
 async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
     let mut out = Vec::new();
-    once(writer, settings, &|| time, &mut Vec::new(), &mut out).await;
+    once(writer, settings, &|| time, &mut out).await;
     String::from_utf8(out).unwrap()
 }
 
@@ -178,7 +178,7 @@ fn each_run_is_logged() {
         let log = logged(writer, settings, PHP_LOCK + 61.0).await;
         assert!(
             log.starts_with(
-                "cron: publish_future_post failed and waits for a restart; its events stay: \
+                "cron: publish_future_post failed and is tried again in the next run; its events stay: \
                  Unported(\"a post type other than post and page\")\n\
                  cron: delete_expired_transients ran\n\
                  cron: another process took the lock; stopped\n"
@@ -218,6 +218,48 @@ fn the_task_runs_until_it_is_stopped() {
     });
 }
 
+/// A hook whose job fails is run again by the next run, as PHP's
+/// `wp-cron.php` does; only the run it failed in leaves it.
+#[test]
+fn a_hook_that_failed_runs_again_in_a_later_run() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let failing = [
+        "UPDATE wp_posts SET post_type = 'product', post_status = 'future' WHERE ID = 1",
+        "DELETE FROM wp_options WHERE option_name = '_transient_doing_cron'",
+    ];
+    with_saves(&failing, async |writer, settings| {
+        let mut write = writer.begin().await.unwrap();
+        let post = hyscribe_phpser::Value::Array(vec![(
+            hyscribe_phpser::Key::Int(0),
+            hyscribe_phpser::Value::Int(1),
+        )]);
+        let schedule = hyscribe_write::cron::wp_schedule_event;
+        schedule(
+            &mut write,
+            1_793_088_000,
+            "weekly",
+            "publish_future_post",
+            &post,
+        )
+        .await
+        .unwrap();
+        write.commit().await.unwrap();
+        let stop = tokio::sync::Notify::new();
+        let mut out = Vec::new();
+        let stopping = async {
+            tokio::time::sleep(Duration::from_millis(1_000)).await;
+            stop.notify_one();
+        };
+        let period = Duration::from_millis(10);
+        tokio::join!(task(writer, settings, (period, &stop), &mut out), stopping);
+        let out = String::from_utf8(out).unwrap();
+        let failures = out.matches("cron: publish_future_post failed").count();
+        assert!(failures >= 2, "{failures} in {out}");
+    });
+}
+
 /// A run fires the due events of an active, approved extension's hooks.
 #[test]
 fn a_run_fires_the_active_extensions_events() {
@@ -254,5 +296,89 @@ fn a_run_fires_the_active_extensions_events() {
         let mut write = writer.begin().await.unwrap();
         let ran = write.option_value("ext_ran").await.unwrap();
         assert_eq!(ran.as_deref(), Some(&b"none"[..]));
+    });
+}
+
+/// A bucket's configuration over the database of `primary`.
+fn in_a_bucket(endpoint: Option<&str>) -> Config {
+    let mut config = primary(&[
+        ("STORAGE", "s3"),
+        ("STORAGE_BUCKET", "cron-bucket"),
+        ("STORAGE_REGION", "us-east-1"),
+        ("STORAGE_ACCESS_KEY_ID", "id"),
+        ("STORAGE_SECRET_ACCESS_KEY", "secret"),
+    ]);
+    if let (Some(endpoint), hyscribe_config::storage::Storage::S3(bucket)) =
+        (endpoint, &mut config.storage)
+    {
+        bucket.endpoint = Some(endpoint.into());
+    }
+    config
+}
+
+/// The jobs reach the site's uploads store, which a bucket makes as well as
+/// the folder; one that cannot be made is reported as the run's error.
+#[test]
+fn the_jobs_get_the_uploads_store_the_site_has() {
+    let home = Path::new("/srv/hyscribe");
+    assert!(settings(&in_a_bucket(None), home).1.is_ok());
+    hyscribe_storage::minio::with_minio(|| {
+        let refused = settings(&in_a_bucket(Some("http://8.8.8.8")), home).1;
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("cron: STORAGE_ENDPOINT cannot be used")
+        );
+    });
+}
+
+/// An expired attachment in the trash is deleted by the daily job with its
+/// files, and a comment in the trash with it; the next run finds nothing.
+#[test]
+fn the_trash_is_emptied_with_an_attachment_s_files() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = tempfile::tempdir().unwrap();
+    let month = home.path().join("uploads/2026/05");
+    std::fs::create_dir_all(&month).unwrap();
+    std::fs::write(month.join("a.png"), b"abc").unwrap();
+    let sql = [
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, post_name, to_ping, pinged, post_modified, \
+         post_modified_gmt, post_content_filtered, post_parent, guid, post_type, \
+         post_mime_type) VALUES (9001, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', \
+         'A file', '', 'trash', 'a-file', '', '', '2026-01-01 00:00:00', \
+         '2026-01-01 00:00:00', '', 0, 'http://127.0.0.1:8081/a.png', 'attachment', \
+         'image/png')",
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (9001, '_wp_attached_file', '2026/05/a.png'), \
+         (9001, '_wp_trash_meta_status', 'inherit'), \
+         (9001, '_wp_trash_meta_time', '1000000000')",
+        "INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_date, \
+         comment_date_gmt, comment_content, comment_approved) VALUES (9002, 1, 'A reader', \
+         '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'A comment.', 'trash')",
+        "INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES \
+         (9002, '_wp_trash_meta_status', '1'), (9002, '_wp_trash_meta_time', '1000000000')",
+    ];
+    with_saves_in(home.path(), &sql, async |writer, settings| {
+        let mut write = writer.begin().await.unwrap();
+        let none = hyscribe_phpser::Value::Array(Vec::new());
+        let first = 1_793_088_000;
+        let schedule = hyscribe_write::cron::wp_schedule_event;
+        schedule(&mut write, first, "daily", "wp_scheduled_delete", &none)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let log = logged(writer, settings, PHP_LOCK + 61.0).await;
+        assert!(log.contains("cron: wp_scheduled_delete ran\n"), "{log}");
+        assert!(!month.join("a.png").exists());
+        let mut write = writer.begin().await.unwrap();
+        assert!(write.post(9001).await.unwrap().is_none());
+        assert!(write.comment(9002).await.unwrap().is_none());
+        // Run again a day on: the job has nothing to delete and is clean.
+        drop(write);
+        let again = logged(writer, settings, PHP_LOCK + 61.0 + 86_400.0).await;
+        assert!(again.contains("cron: wp_scheduled_delete ran\n"), "{again}");
+        assert!(!again.contains("failed"), "{again}");
     });
 }

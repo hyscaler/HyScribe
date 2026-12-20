@@ -27,11 +27,12 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 21] = [
+const LISTS: [(&str, List); 29] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -42,13 +43,20 @@ const LISTS: [(&str, List); 21] = [
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
     ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.core_capabilities", |g| &mut g.core_capabilities),
+    ("capabilities.core_posts", |g| &mut g.core_posts),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
+    ("request.set_cookies", |g| &mut g.set_cookies),
+    ("request.script_cookies", |g| &mut g.script_cookies),
+    ("headers.read", |g| &mut g.read_headers),
+    ("headers.send", |g| &mut g.send_headers),
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
+    ("database.indexes", |g| &mut g.database.indexes),
 ];
 
 /// Each flag an item can be.
@@ -149,6 +157,35 @@ pub fn granted(
         }
         grants.database.read.remove("users");
     }
+    // A cookie scripts may read is one it sets, so it goes with its
+    // `request.set_cookies` item.
+    let unset = grants
+        .script_cookies
+        .iter()
+        .filter(|name| !grants.sets(name));
+    for name in unset.cloned().collect::<Vec<_>>() {
+        let item = format!("request.script_cookies:{name}");
+        if mandatory(manifest).contains(&item) {
+            return Err(format!(
+                "{item} is required but needs request.set_cookies, which is not approved"
+            ));
+        }
+        grants.script_cookies.remove(&name);
+    }
+    // Likewise `[roles] core_capabilities` needs `[roles] names`, which
+    // `Grants::check` refuses without: the capabilities go with the roles.
+    if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
+        let required = mandatory(manifest);
+        if let Some(item) = required
+            .iter()
+            .find(|item| item.starts_with("roles.core_capabilities:"))
+        {
+            return Err(format!(
+                "{item} is required but needs a roles.names item, which is not approved"
+            ));
+        }
+        grants.core_capabilities.clear();
+    }
     Ok((grants, manifest.limits))
 }
 
@@ -176,15 +213,22 @@ fn every_field(grants: Grants, tables: Tables) {
         site_transients: _,
         roles: _,
         capabilities: _,
+        core_capabilities: _,
+        core_posts: _,
         hosts: _,
         client: _,
         profiles: _,
         logins: _,
         user_meta: _,
         hash_schemes: _,
+        image_sizes: _,
         database: _,
         read_options: _,
         cookies: _,
+        set_cookies: _,
+        script_cookies: _,
+        read_headers: _,
+        send_headers: _,
         plugin_file: _,
     } = grants;
     let Tables {
@@ -192,6 +236,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read: _,
         write: _,
         personal: _,
+        indexes: _,
     } = tables;
 }
 

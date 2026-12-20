@@ -10,6 +10,7 @@ use crate::cron::{
 use crate::tests::SAVES;
 use hyscribe_config::{Database, Mode};
 use hyscribe_db::{Write, Writer};
+use std::path::Path;
 
 /// The lock PHP left in the default install fixture, and its time.
 const PHP_LOCK: &str = "1793088495.5163140296936035156250";
@@ -69,7 +70,7 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
 async fn at(writer: &Writer, time: f64, uploads: &Path) -> Ran {
     wp_cron(
         &|| begun(writer.begin()),
-        (Constants::default(), uploads, None, None),
+        (Constants::default(), uploads.into(), None, None),
         &|| time,
         &mut Vec::new(),
     )
@@ -264,7 +265,7 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     })
     .await;
     let mut failed = Vec::new();
-    let settings = (Constants::default(), uploads.as_path(), None, None);
+    let settings = (Constants::default(), uploads.as_path().into(), None, None);
     let clock = || now as f64;
     let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
         .await
@@ -327,7 +328,7 @@ async fn a_lock_taken_at_the_end_is_left() {
             writer.begin().await
         })
     };
-    let settings = (Constants::default(), uploads.as_path(), None, None);
+    let settings = (Constants::default(), uploads.as_path().into(), None, None);
     let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
     assert!(!done(ran.unwrap()).1);
     assert_eq!(count.get(), 7);
@@ -373,7 +374,7 @@ async fn database_errors_stop_a_run() {
                     }
                 })
             };
-            let settings = (Constants::default(), uploads.as_path(), None, None);
+            let settings = (Constants::default(), uploads.as_path().into(), None, None);
             let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
             started = count.get();
             if let Err(err) = ran {
@@ -386,4 +387,74 @@ async fn database_errors_stop_a_run() {
         assert!(worked, "action {action}");
     }
     assert_eq!(started, 7);
+}
+
+/// An expired trashed attachment's files go to the store once the run of
+/// `wp_scheduled_delete` commits, and its row with them.
+#[tokio::test]
+async fn an_attachment_s_files_are_given_to_the_store_after_the_commit() {
+    use crate::cron::jobs::tests::Recorded;
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let now = PHP_TIME as i64 + 61;
+    let ctx = crate::tests::admin();
+    let made = std::cell::Cell::new(0);
+    act(&writer, async |w| {
+        let args = crate::posts::PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..crate::posts::PostArgs::default()
+        };
+        let id = crate::posts::wp_insert_attachment(w, &ctx, args, "2026/05/a.png")
+            .await
+            .unwrap();
+        assert!(crate::posts::wp_trash_post(w, &ctx, id).await.unwrap());
+        let (time, any) = (Value::Int(1_000_000_000), Value::String(Vec::new()));
+        let key = "_wp_trash_meta_time";
+        crate::options::update_metadata(w, crate::options::Meta::Post, id, key, &time, &any)
+            .await
+            .unwrap();
+        let none = Value::Array(Vec::new());
+        wp_schedule_single_event(w, (now, FIRST), "wp_scheduled_delete", &none)
+            .await
+            .unwrap();
+        made.set(id);
+    })
+    .await;
+    let files = Recorded::default();
+    let store = crate::cron::Uploads {
+        exports: uploads.as_path(),
+        files: Some(&files),
+    };
+    let settings = (Constants::default(), store, None, None);
+    let ran = wp_cron(
+        &|| begun(writer.begin()),
+        settings,
+        &|| now as f64,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    let (hooks, _) = done(ran);
+    assert!(
+        hooks.contains(&("wp_scheduled_delete".to_string(), true)),
+        "{hooks:?}"
+    );
+    let deleted = files.deleted.lock().unwrap().clone();
+    assert_eq!(
+        deleted.last(),
+        Some(&(b"2026/05/a.png".to_vec(), Vec::new()))
+    );
+    assert!(files.kept.lock().unwrap().is_empty());
+    assert!(
+        writer
+            .begin()
+            .await
+            .unwrap()
+            .post(made.get())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

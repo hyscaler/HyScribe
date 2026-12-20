@@ -621,9 +621,14 @@ pub(crate) struct Fake {
     pub(crate) options: Vec<(&'static str, &'static str)>,
     pub(crate) posts: Vec<hyscribe_model::Post>,
     pub(crate) meta: Vec<(u64, &'static str, Vec<u8>)>,
+    pub(crate) sizes: Vec<hyscribe_model::image_sizes::AddedSize>,
 }
 
 impl Site for Fake {
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.sizes.clone()
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.options
             .iter()
@@ -677,5 +682,6 @@ pub(crate) fn site(options: Vec<(&'static str, &'static str)>) -> Fake {
         options,
         posts: Vec::new(),
         meta: Vec::new(),
+        sizes: Vec::new(),
     }
 }

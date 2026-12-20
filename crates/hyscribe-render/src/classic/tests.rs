@@ -9,6 +9,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
+use crate::site::PostTypeObject;
 
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
@@ -403,7 +404,7 @@ fn the_page_context_answers_its_values() {
     );
     let is =
         |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
-    for name in ["is_single", "is_page", "is_category", "is_tag", "is_tax"] {
+    for name in ["is_single", "is_page", "is_category", "is_tag"] {
         assert_eq!(is(&single, name, &[text("about")]), Err(Unserved), "{name}");
         assert_eq!(
             is(&single, name, &[text("")]),
@@ -412,6 +413,8 @@ fn the_page_context_answers_its_values() {
         );
     }
     assert_eq!(is(&single, "is_singular", &[text("page")]), Ok(true));
+    // Away from a term archive, `is_tax()` of any taxonomy is false.
+    assert_eq!(is(&single, "is_tax", &[text("about")]), Ok(false));
     let paged = |not_found| Request {
         paged: 2,
         not_found,
@@ -811,6 +814,99 @@ fn a_sidebar_keeps_its_arguments_as_php() {
     assert_eq!(keys, expected);
     assert_eq!(sidebar.args[10].1, Value::Bool(true));
     assert_eq!(Sidebar::registered(&text("x"), 1), None);
+}
+
+/// `is_tax()`, `is_post_type_archive()` and the queried object of an
+/// extension's archives.
+#[test]
+fn an_extension_s_archives_answer_their_tags() {
+    let site = Fixture::default();
+    let archive = |archive| Request {
+        archive: Some(archive),
+        ..Request::default()
+    };
+    let term = Term {
+        id: 3,
+        ..Term::default()
+    };
+    let custom = archive(Archive::Custom(
+        "ext_cat".into(),
+        b"Cat".to_vec(),
+        Some(term),
+    ));
+    let kind = archive(Archive::PostType(
+        "ext_product".into(),
+        PostTypeObject {
+            label: b"Products".to_vec(),
+            has_archive: b"shop".to_vec(),
+            hierarchical: false,
+            public: true,
+        },
+    ));
+    let format = archive(Archive::Term(Taxonomy::Format, None));
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    assert_eq!(is(&custom, "is_tax", &[]), Ok(true));
+    assert_eq!(is(&custom, "is_tax", &[text("ext_cat")]), Ok(true));
+    assert_eq!(is(&custom, "is_tax", &[text("other")]), Ok(false));
+    assert_eq!(
+        is(&custom, "is_tax", &[text("ext_cat"), text("red")]),
+        Err(Unserved)
+    );
+    assert_eq!(is(&format, "is_tax", &[]), Ok(true));
+    // As PHP answers on `?post_format=post-format-aside` (catalog golden).
+    let aside = archive(Archive::Term(
+        Taxonomy::Format,
+        Some(Term {
+            slug: b"post-format-aside".to_vec(),
+            ..Term::default()
+        }),
+    ));
+    assert_eq!(is(&aside, "is_tax", &[]), Ok(true));
+    assert_eq!(is(&aside, "is_tax", &[text("post_format")]), Ok(true));
+    assert_eq!(is(&aside, "is_tax", &[text("category")]), Ok(false));
+    let both = |term: &str| is(&aside, "is_tax", &[text("post_format"), text(term)]);
+    assert_eq!(both("post-format-aside"), Ok(true));
+    assert_eq!(both("post-format-gallery"), Ok(false));
+    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Ok(true));
+    assert_eq!(
+        is(&format, "is_tax", &[text("post_format"), text("x")]),
+        Ok(false)
+    );
+    assert_eq!(is(&kind, "is_tax", &[]), Ok(false));
+    assert_eq!(is(&kind, "is_post_type_archive", &[]), Ok(true));
+    assert_eq!(
+        is(&kind, "is_post_type_archive", &[text("ext_product")]),
+        Ok(true)
+    );
+    assert_eq!(
+        is(&kind, "is_post_type_archive", &[text("other")]),
+        Ok(false)
+    );
+    assert_eq!(is(&custom, "is_post_type_archive", &[]), Ok(false));
+    let queried = |request: &Request| queried_object(request);
+    let unnamed = archive(Archive::Custom("ext_cat".into(), b"Cat".to_vec(), None));
+    assert_eq!(queried(&unnamed), Ok(Value::Null));
+    assert_eq!(is(&unnamed, "is_tax", &[]), Ok(true));
+    let object = queried(&kind).unwrap();
+    let Value::Array(fields) = &object else {
+        panic!("{object:?}")
+    };
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| *k == Key::String(key.as_bytes().to_vec()))
+    };
+    assert_eq!(field("name").map(|f| &f.1), Some(&text("ext_product")));
+    assert_eq!(field("label").map(|f| &f.1), Some(&text("Products")));
+    assert_eq!(field("has_archive").map(|f| &f.1), Some(&text("shop")));
+    assert_eq!(
+        field("hierarchical").map(|f| &f.1),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(field("public").map(|f| &f.1), Some(&Value::Bool(true)));
+    let fields = queried(&custom).unwrap();
+    assert!(matches!(&fields, Value::Array(f) if f.len() == 2));
 }
 
 /// A callback of `post_class` that adds a class closing the attribute.

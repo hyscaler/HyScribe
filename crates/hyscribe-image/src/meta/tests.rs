@@ -251,3 +251,25 @@ fn reads_exif_only_within_its_segment() {
         Err(Unported)
     );
 }
+
+#[test]
+fn a_segment_shorter_than_its_length_field_holds_no_exif() {
+    // The header reader sees `FF 02` past the first marker as its own
+    // segment; this reader pairs `FF FF` and finds a length of 0 or 1.
+    for length in [0u8, 1] {
+        let mut file = b"\xFF\xD8\xFF\xFF\x00".to_vec();
+        file.push(length);
+        file.extend([2; 8]);
+        assert_eq!(exif_segment(&file), None, "{length}");
+        assert!(read_exif(&file).is_ok(), "{length}");
+    }
+    let mut jpeg = b"\xFF\xD8\xFF\xFF\x00\x00\x02".to_vec();
+    jpeg.resize(197, 0);
+    jpeg.extend(b"\xFF\xC0\x00\x11\x08\x00\x08\x00\x08\x01\x01\x11\x00");
+    assert_eq!(
+        getimagesize(&jpeg).map(|s| (s.width, s.height)),
+        Some((8, 8))
+    );
+    assert_eq!(exif_segment(&jpeg), None);
+    assert!(read_exif(&jpeg).is_ok());
+}

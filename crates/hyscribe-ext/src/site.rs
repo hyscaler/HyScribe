@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use hyscribe_phpser::Value;
-use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Shown, Unanswered};
-use wasmtime::component::{ComponentType, Lift};
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
+use wasmtime::component::{ComponentType, Lift, Lower};
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
 #[derive(ComponentType, Lift, Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +54,56 @@ pub struct OwnType {
     pub args: Value,
     /// The taxonomies whose `$object_type` names it.
     pub taxonomies: Vec<String>,
+}
+
+/// A taxonomy the calling extension registered, as its term writes read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnTaxonomy {
+    /// `$taxonomy`.
+    pub name: String,
+    /// Its `hierarchical` argument.
+    pub hierarchical: bool,
+    /// `$object_type`: post types the extension registered.
+    pub object_types: Vec<String>,
+}
+
+/// The new post a `posts.insert` writes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NewPost {
+    /// Of a type the extension registered, with `$args`, and the terms of
+    /// its own taxonomies `tax_input` gives that the user may assign.
+    Own(Value, Vec<(OwnTaxonomy, Value)>),
+    /// A page, under `[capabilities] core_posts`.
+    Page,
+}
+
+/// A `terms` call, its taxonomy the extension's and its arguments checked:
+/// texts slashed, as PHP takes them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TermCall {
+    /// `wp_insert_term( $term, $taxonomy, $args )`, `args` of `slug`,
+    /// `description` and `parent`.
+    Insert(OwnTaxonomy, Vec<u8>, Value),
+    /// `wp_update_term( $term_id, $taxonomy, $args )`.
+    Update(OwnTaxonomy, u64, Value),
+    /// `wp_delete_term( $term_id, $taxonomy )`.
+    Delete(OwnTaxonomy, u64),
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )`,
+    /// each term an ID or a text.
+    SetObject(OwnTaxonomy, u64, Vec<Value>, bool),
+}
+
+/// What a term write answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Termed {
+    /// A term's `term_id` and `term_taxonomy_id`.
+    Ids(u64, u64),
+    /// Whether a delete deleted.
+    Deleted(bool),
+    /// The term taxonomy IDs an object has of those given.
+    Set(Vec<u64>),
+    /// PHP's `WP_Error`: its code, and the ID of the term it names.
+    Error(String, u64),
 }
 
 /// What becomes of a post of an [`OwnType`] beside an update.
@@ -205,6 +255,9 @@ pub struct Superglobals {
     pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
+    /// A REST request's headers (SDK 0.9), names in lower case; none for
+    /// any other request.
+    pub headers: Option<Vec<(String, Vec<u8>)>>,
 }
 
 /// The template part functions (`template.part-kind`, SDK 0.3).
@@ -224,6 +277,20 @@ pub enum Part {
     /// `get_template_part()`.
     #[component(name = "template-part")]
     TemplatePart,
+}
+
+/// What an extension's transaction is (`transactions.begun`, SDK 0.9).
+#[derive(ComponentType, Lower, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
+pub enum Begun {
+    /// A transaction of its own: committed, its writes are kept.
+    #[component(name = "transaction")]
+    Transaction,
+    /// A savepoint in the action's or another extension's transaction,
+    /// which may still undo what it keeps.
+    #[component(name = "savepoint")]
+    Savepoint,
 }
 
 /// What `$wp_customize` adds (`customize.customize-kind`, SDK 0.3).
@@ -495,10 +562,9 @@ pub trait Site: Send + Sync {
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
-    /// `wp_insert_post( $postarr )` of a new post of a type the extension
-    /// registered with `registered` as its arguments, its keys, values and
-    /// grants checked: the post's ID.
-    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
+    /// `wp_insert_post( $postarr )` of `new`, its keys, values and grants
+    /// checked: the post's ID.
+    fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String>;
     /// `wp_update_post( $postarr )` of a post of `own`, its keys, values and
     /// grants checked: the post's ID.
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String>;
@@ -513,6 +579,9 @@ pub trait Site: Send + Sync {
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
+    /// Whether a request's answer is still to be sent, so the cookies and
+    /// headers set go with it: not in an action or a cron event.
+    fn answers(&self) -> bool;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file
@@ -527,6 +596,8 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
+    /// A term write of the extension's own taxonomy, in an action.
+    fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
     /// The extension `slug`'s statement, checked against its grants, within
     /// `bounds` (ADR 0025): in an action on the action's connection, else on
     /// the extension's own database account where it has one, or a `SELECT`
@@ -537,6 +608,16 @@ pub trait Site: Send + Sync {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered>;
+    /// Opens a transaction of the extension `slug`'s, which every database
+    /// call runs in until it is committed or rolled back.
+    fn begin(&self, slug: &str) -> Result<Begun, String>;
+    /// `COMMIT` of what [`Site::begin`] opened.
+    fn commit(&self, begun: Begun) -> Result<(), String>;
+    /// `ROLLBACK` of what [`Site::begin`] opened.
+    fn rollback(&self, begun: Begun);
+    /// Adds the declared index to its core table, or drops it: false when
+    /// it is there already, or is not there to drop (ADR 0003).
+    fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, String>;
     /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
     /// them: name, type and collation; the server's error for a table that
     /// is not there.

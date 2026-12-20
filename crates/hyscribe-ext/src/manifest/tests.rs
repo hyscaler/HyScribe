@@ -435,17 +435,56 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
-/// `[request] cookies` and `[options] read` are of SDK 0.8 or later.
+/// `[request] cookies` and `[options] read` are of SDK 0.8 or later, the
+/// cookies it sets and `[headers]` of 0.9 or later.
 #[test]
-fn cookies_and_option_reads_need_sdk_0_8() {
+fn the_basics_and_headers_need_their_sdk() {
     let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
-    for (extra, what) in [
-        ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
-        ("[options]\nread = ['blogname']\n", "[options] read"),
+    for (extra, what, (before, since)) in [
+        (
+            "[request]\ncookies = ['a_cookie']\n",
+            "[request] cookies",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[options]\nread = ['blogname']\n",
+            "[options] read",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[headers]\nread = ['Nonce']\n",
+            "[headers] read",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[headers]\nsend = ['Nonce']\n",
+            "[headers] send",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[request]\nset_cookies = ['cart']\n",
+            "[request] set_cookies",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[request]\nset_cookies = ['cart']\nscript_cookies = ['cart']\n",
+            "[request] set_cookies",
+            ("0.8", "0.9"),
+        ),
     ] {
-        let old = sdk(&plugin(extra), "sdk = \"0.7\"");
-        assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));
-        let new = sdk(&plugin(extra), "sdk = \"0.8\"");
+        let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
+        assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));
+        let new = sdk(&plugin(extra), &format!("sdk = \"{since}\""));
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");

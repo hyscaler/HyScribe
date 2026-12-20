@@ -985,7 +985,7 @@ pub struct Delta {
 }
 
 /// The text columns of a row of `DESCRIBE` or `SHOW INDEX`, by name.
-fn text(row: &crate::Row, name: &str) -> Option<String> {
+pub(crate) fn text(row: &crate::Row, name: &str) -> Option<String> {
     let bytes = row
         .try_get_unchecked::<Option<Vec<u8>>, _>(name)
         .ok()

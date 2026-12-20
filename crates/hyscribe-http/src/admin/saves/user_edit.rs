@@ -9,6 +9,7 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_db::{Meta, Write};
 use hyscribe_kses::{ALLOWED_PROTOCOLS, esc_url_raw, sanitize_key};
+use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup,
     maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
@@ -272,6 +273,16 @@ async fn updated(
         .filter(|id| !id.is_empty())
         .map_or(0, absint);
     let id = if given == 0 { asked.user } else { given };
+    // Before the update, as `user-edit.php` fires them: one's own save
+    // (`IS_PROFILE_PAGE`) or another user's, with the user's ID.
+    do_action(
+        if id == asked.user {
+            "personal_options_update"
+        } else {
+            "edit_user_profile_update"
+        },
+        &[&id],
+    );
     let referer = match asked.request("wp_http_referer").filter(|r| !r.is_empty()) {
         Some(Value::Array(_)) => return Err(unported("an array as wp_http_referer")),
         referer => referer.map(|r| esc_url_raw(&addslashes(&r.to_php_string()))),

@@ -204,7 +204,9 @@ fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::S
         host: case.flag("localhost").then_some(b"localhost:8081"),
         now: now(),
     };
-    hyscribe_rest::serve(&as_role, &request)
+    hyscribe_rest::answer(&as_role, &request)
+        .served()
+        .unwrap_or_else(hyscribe_rest::Served::not_ported)
 }
 
 /// Every case of `golden` over `database`, its bodies compared whole or by

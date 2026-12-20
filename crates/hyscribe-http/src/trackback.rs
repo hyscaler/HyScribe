@@ -4,7 +4,7 @@
 //! loader's `tb` var. Trackbacks are closed (docs/SECURITY_MODEL.md), so a
 //! POST that carries one is told so and nothing is stored.
 
-use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode, Uri, header};
@@ -15,7 +15,9 @@ use hyscribe_phpser::{Value, is_empty_string, parse_str};
 use hyscribe_render::formatting::sanitize_text_field;
 
 use crate::query::date_query;
-use crate::{Outcome, Site, bad_p, database_error, html, request_uri, route, viewable};
+use crate::{
+    Asked, Outcome, Site, bad_p, begun, database_error, html, request_uri, route, viewable,
+};
 
 /// Whether the path is `wp-trackback.php`'s, path info included.
 pub(crate) fn is_file(path: &str) -> bool {
@@ -27,13 +29,21 @@ pub(crate) fn is_file(path: &str) -> bool {
 /// loader, so no redirect, favicon, robots.txt, feed or sitemap, and the
 /// status of the query's 404. Every redirect the query would get comes
 /// from a 404, which the query's own (a negative or array `p`, or an
-/// invalid date) sends with a 200.
+/// invalid date) sends with a 200. The hooks of `WP::send_headers()` fire
+/// as on a page ([`begun`]), and whether the answer carries its
+/// `nocache_headers()`.
 pub(crate) async fn outcome(
     site: &Arc<Site>,
-    uri: &Uri,
-    query: &HashMap<String, String>,
-) -> Result<Outcome, DbError> {
-    let (singular, status) = match route(site, "/", uri.query(), query, None).await? {
+    asked: &Asked<'_>,
+    headers: &HeaderMap,
+) -> Result<(Outcome, bool), DbError> {
+    let (uri, query) = (asked.uri.0, asked.query);
+    let found = route(site, "/", uri.query(), query, None).await?;
+    let (found, closed) = match begun(site, found, asked, headers) {
+        ControlFlow::Break(ended) => return Ok(ended),
+        ControlFlow::Continue(begun) => begun,
+    };
+    let (singular, status) = match found {
         Outcome::Page(page) | Outcome::Feed(page, _) => (singular(&page.request), page.status),
         _ => (None, StatusCode::NOT_FOUND),
     };
@@ -42,7 +52,7 @@ pub(crate) async fn outcome(
     } else {
         status
     };
-    Ok(Outcome::Trackback(post_id(uri, singular), status))
+    Ok((Outcome::Trackback(post_id(uri, singular), status), closed))
 }
 
 /// The post of a singular query, 0 for none found.

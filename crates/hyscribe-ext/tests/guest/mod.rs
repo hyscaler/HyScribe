@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message, ObjectKind,
-    Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
+    Asset, AssetKind, Begun, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message,
+    ObjectKind, Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -211,7 +211,7 @@ impl Site for Quiet {
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
-    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+    fn insert_post(&self, _: &Value, _: &hyscribe_ext::NewPost) -> Result<u64, String> {
         Ok(0)
     }
     fn date(&self, _: &DateCall) -> Result<Value, String> {
@@ -231,6 +231,9 @@ impl Site for Quiet {
     }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
+    }
+    fn answers(&self) -> bool {
+        true
     }
     fn superglobals(&self) -> std::sync::Arc<Superglobals> {
         std::sync::Arc::default()
@@ -252,6 +255,19 @@ impl Site for Quiet {
         Err(String::new())
     }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
+        Err(String::new())
+    }
+    fn begin(&self, _: &str) -> Result<Begun, String> {
+        Err(String::new())
+    }
+    fn commit(&self, _: Begun) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn rollback(&self, _: Begun) {}
+    fn core_index(&self, _: &hyscribe_ext::sql::CoreIndex, _: bool) -> Result<bool, String> {
         Err(String::new())
     }
     fn statement(
@@ -276,7 +292,7 @@ impl Site for Quiet {
     }
 }
 
-fn names(names: &str) -> std::collections::BTreeSet<String> {
+pub fn names(names: &str) -> std::collections::BTreeSet<String> {
     names
         .split(' ')
         .filter(|name| !name.is_empty())
@@ -295,6 +311,7 @@ pub fn grants() -> Grants {
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
+             render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
@@ -302,7 +319,7 @@ pub fn grants() -> Grants {
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link",
+             cancel_comment_reply_link ext_headers wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
@@ -311,39 +328,56 @@ pub fn grants() -> Grants {
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after",
+             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
-        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
+        post_types: names(
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
+        ),
+        core_posts: names("page"),
+        taxonomies: names(
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
+        ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_manager ext_fail"),
+        roles: names("ext_base ext_manager ext_fail ext_shop"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
+        core_capabilities: hyscribe_ext::ROLE_CEILING
+            .iter()
+            .map(|cap| cap.to_string())
+            .collect(),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
+        set_cookies: names("ext_pref ext_c_*"),
+        script_cookies: names("ext_c_*"),
+        read_headers: names("Nonce Cart-Token"),
+        send_headers: names(
+            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
+        ),
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,
-        user_meta: names("ext_title ext_note_*"),
+        user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         hash_schemes: names("ext_scheme"),
+        image_sizes: names("ext_wide ext_crop ext_corner"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
+            indexes: names("comments.ext_idx_type(comment_type,comment_post_ID)"),
             ..hyscribe_ext::Tables::default()
         },
         plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),

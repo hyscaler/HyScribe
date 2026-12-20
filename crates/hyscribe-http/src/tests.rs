@@ -3453,6 +3453,45 @@ async fn pretty_permalinks_under_a_folder() {
     assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
 }
 
+/// `xmlrpc.php` answers a GET or a HEAD as `IXR_Server::serve()` does, before
+/// any canonical redirect: `405`, `Allow: POST`, a plain text body (PHP sends
+/// no body to a HEAD), whether or not the permalinks are pretty and under a
+/// folder or not. A POST and the `rsd` description are not this answer (a POST keeps its
+/// own, empty one).
+#[tokio::test]
+async fn xmlrpc_refuses_a_get_as_php_does() {
+    let blog = Some("http://example.test/blog");
+    let mut site = Arc::into_inner(site_at(blog, blog).await).unwrap();
+    Arc::make_mut(&mut site.options).insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    site.build_rewriter();
+    let site = Arc::new(site);
+    for (method, uri) in [("GET", "/blog/xmlrpc.php"), ("HEAD", "/blog/xmlrpc.php")] {
+        let reply = request(&site, method, uri).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        assert_eq!(reply.headers[header::ALLOW], "POST");
+        assert_eq!(
+            reply.headers[header::CONTENT_TYPE],
+            "text/plain;charset=UTF-8"
+        );
+        let body = if method == "GET" {
+            "XML-RPC server accepts POST requests only."
+        } else {
+            ""
+        };
+        assert_eq!(reply.body, body, "{method}");
+    }
+    let site = pretty_site("/%postname%/", None).await;
+    let reply = request(&site, "GET", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "XML-RPC server accepts POST requests only.");
+    let reply = request(&site, "GET", "/xmlrpc.php?rsd").await;
+    assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    // A POST keeps its own answer, with no body.
+    let reply = request(&site, "POST", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "");
+}
+
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
 /// redirects under pretty permalinks. A row's fifth column is the SHA-256
 /// of the page PHP sent (empty where it sent no body), or, on a row whose

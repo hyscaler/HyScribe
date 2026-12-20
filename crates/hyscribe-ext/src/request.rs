@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use hyscribe_model::hooks::ExtBlock;
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -401,20 +402,22 @@ impl Request {
         routes.collect()
     }
 
-    /// The rewrite rules of the request's extensions, but a disabled
-    /// one's, in load order, then in the order added.
-    pub fn rules(&self) -> Vec<Rule> {
+    /// The rules, post types and taxonomies of the request's extensions,
+    /// but a disabled one's, in load order, then in the order registered.
+    pub fn rewritten(&self) -> Vec<crate::Rewritten> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running.flat_map(|e| e.rules().iter().cloned()).collect()
+        merged(running.flat_map(|e| e.rewritten()).collect())
     }
 
     /// The post types the request's extensions registered, with their
     /// arguments, but a disabled one's.
     pub fn post_types(&self) -> Vec<(String, Value)> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running
-            .flat_map(|e| e.post_types().iter().cloned())
-            .collect()
+        merged_types(
+            running
+                .flat_map(|e| e.post_types().iter().cloned())
+                .collect(),
+        )
     }
 
     /// The image sizes the request's extensions added, but a disabled
@@ -660,6 +663,41 @@ impl hyscribe_model::hooks::Dispatch for Request {
         core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
     ) -> Vec<u8> {
         Request::printing(self, hook, args, core)
+    }
+
+    fn block_type(&self, name: &str) -> Option<ExtBlock> {
+        let &(ext, n) = self.0.extensions.block_names.get(name)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
+        let block = extension.and_then(|e| e.block_types.get(n));
+        let render = extension
+            .zip(block)
+            .and_then(|(e, block)| e.registered.blocks.get(block.index))
+            .map(|registered| registered.render);
+        block.zip(render).map(|(block, render)| ExtBlock {
+            name: block.name.clone(),
+            metadata: block.metadata.clone(),
+            dynamic: render.is_some(),
+        })
+    }
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        let hooks = &self.0.extensions.block_hooks;
+        let shown = |hooked: &str| self.block_type(hooked).is_some();
+        hooks
+            .iter()
+            .filter(|(_, _, hooked)| shown(hooked))
+            .cloned()
+            .collect()
+    }
+
+    fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
+        let extensions = &self.0.extensions;
+        let (ext, index) = extensions.block_names.get(name).and_then(|&(ext, n)| {
+            let extension = extensions.list.get(ext);
+            let block = extension.and_then(|e| e.block_types.get(n));
+            block.map(|block| (ext, block.index))
+        })?;
+        Request::block(self, ext, index, args)
     }
 }
 
@@ -1161,6 +1199,38 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
         Registered::Shortcode(tag) => state.removed_shortcodes.contains(tag),
         Registered::Other => false,
     }
+}
+
+/// `registered` with each post type and taxonomy name once: a later
+/// registration replaces the earlier in its place, as PHP keeps the last
+/// object of a name.
+fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
+    use crate::Rewritten;
+    let mut kept: Vec<Rewritten> = Vec::new();
+    for next in registered {
+        let same = |old: &Rewritten| match (old, &next) {
+            (Rewritten::PostType(a, _), Rewritten::PostType(b, _)) => a == b,
+            (Rewritten::Taxonomy(a), Rewritten::Taxonomy(b)) => a.name == b.name,
+            _ => false,
+        };
+        match kept.iter_mut().find(|old| same(old)) {
+            Some(old) => *old = next,
+            None => kept.push(next),
+        }
+    }
+    kept
+}
+
+/// `types` with each name once, the last arguments in the first's place.
+fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    let mut kept: Vec<(String, Value)> = Vec::new();
+    for next in types {
+        match kept.iter_mut().find(|(name, _)| *name == next.0) {
+            Some(old) => *old = next,
+            None => kept.push(next),
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

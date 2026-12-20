@@ -73,8 +73,12 @@ fn unnamed_box(b: &[u8]) -> bool {
     size.is_some_and(|size| size < 8) && b.get(4..12) == Some(b"ftyp\0\0\0\0")
 }
 
-/// `%PDF-` starting within the first 1,025 bytes, behind nothing but text.
+/// `%PDF-` starting within the first 1,025 bytes, behind nothing but text,
+/// in a file that does not open as HTML.
 fn pdf(bytes: &[u8]) -> bool {
+    if text::opens_html(bytes) {
+        return false;
+    }
     let head = bytes.get(..bytes.len().min(1029)).unwrap_or_default();
     let Some(at) = head.windows(5).position(|w| w == b"%PDF-") else {
         return false;

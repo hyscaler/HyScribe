@@ -72,6 +72,34 @@ pub trait Dispatch: Send + Sync {
     fn shortcode(&self, _tag: &str, _attr: Value, _content: Value) -> Option<Value> {
         None
     }
+    /// The block type an extension registered as `name`, from its
+    /// `block.json`: none for any other.
+    fn block_type(&self, _name: &str) -> Option<ExtBlock> {
+        None
+    }
+    /// The `block_hooks` of the extensions' blocks, as `get_hooked_blocks()`
+    /// groups them: each anchor, relative position and hooked block type,
+    /// in the order the blocks were registered.
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+    /// `( $block->render_callback )( $attributes, $content, $block )` of an
+    /// extension's block: its answer, `None` when its callback was not run
+    /// or did not answer.
+    fn render_block(&self, _name: &str, _args: [Value; 3]) -> Option<Value> {
+        None
+    }
+}
+
+/// A block type an extension registered with `register_block_type()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtBlock {
+    /// `namespace/name`.
+    pub name: String,
+    /// The `block.json` as decoded, an array.
+    pub metadata: Value,
+    /// Whether it has a render callback.
+    pub dynamic: bool,
 }
 
 /// A callback core adds to an action that prints, at its priority, before
@@ -353,6 +381,51 @@ pub fn shortcode_tags() -> Vec<String> {
 /// [`Dispatch::shortcode`] says.
 pub fn shortcode(tag: &str, attr: Value, content: Value) -> Option<Value> {
     current().and_then(|dispatch| dispatch.shortcode(tag, attr, content))
+}
+
+/// Whether extensions are answering the hooks on this thread.
+pub fn has_dispatch() -> bool {
+    DISPATCH.with(|dispatch| dispatch.borrow().is_some())
+}
+
+/// The block type an extension registered as `name`.
+pub fn block_type(name: &str) -> Option<ExtBlock> {
+    current().and_then(|dispatch| dispatch.block_type(name))
+}
+
+/// Whether any extension's block hooks name a block: the hooked blocks
+/// algorithm has nothing to do on a thread with no dispatcher.
+pub fn has_block_hooks() -> bool {
+    current().is_some_and(|dispatch| !dispatch.block_hooks().is_empty())
+}
+
+/// The hooked blocks the extensions' `block_hooks` name, as
+/// [`Dispatch::block_hooks`] says.
+pub fn block_hooks() -> Vec<(String, String, String)> {
+    current()
+        .map(|dispatch| dispatch.block_hooks())
+        .unwrap_or_default()
+}
+
+/// What an extension's render callback of block `name` answers.
+pub fn render_block(name: &str, args: [Value; 3]) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.render_block(name, args))
+}
+
+/// `has_filter( $hook )` of the extensions' callbacks.
+pub fn has_filter(hook: &str) -> bool {
+    attached(hook).is_some()
+}
+
+/// `apply_filters( $hook, $value, ...$args )` where an answer of any type
+/// is taken, a `null` among them: a filter that may suppress what it is
+/// handed. The arguments are made only when an extension has a callback.
+pub fn apply_filters_taking_any(
+    hook: &str,
+    value: Value,
+    args: impl FnOnce() -> Vec<Value>,
+) -> Value {
+    filters_among(hook, value, || Some(args()), Vec::new(), false)
 }
 
 /// `has_action( $hook )` of the extensions' callbacks.

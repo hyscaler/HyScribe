@@ -163,7 +163,7 @@ fn reads_images_that_have_a_size() {
 
 /// How many golden files are answered, of how many: every family the
 /// reader knows, so a rule that stops answering shows here.
-const ANSWERED: (usize, usize) = (1513, 2504);
+const ANSWERED: (usize, usize) = (2630, 4668);
 
 /// Text is read up to the limit libmagic reads, and no further.
 #[test]
@@ -171,6 +171,100 @@ fn reads_text_up_to_the_limit() {
     let words = b"Plain words. ".repeat(LIMIT / 13 + 1);
     assert_eq!(finfo_candidates(&words[..LIMIT]), Ok(vec!["text/plain"]));
     assert_eq!(finfo_candidates(&words[..LIMIT + 1]), Err(Unported));
+}
+
+/// HTML a file opens with, as libmagic's tests take it, is `text/html`, and
+/// a script naming Node.js on its first line `application/javascript`;
+/// what another test of libmagic would take first, or its tests would not
+/// take, is left. The golden holds each of these shapes.
+#[test]
+fn reads_html_and_node_scripts() {
+    let types = |bytes: &[u8]| finfo_candidates(bytes);
+    for html in [
+        &b"<!DOCTYPE html>\n<p>x</p>\n"[..],
+        b"<!doctype\thtml5>",
+        b"\xEF\xBB\xBF\r\n <HTML lang=en>\n",
+        b"<HEAD>\n",
+        b"<Title\t>",
+        b"<script\r>",
+        b"<style >\n",
+        b"<table>",
+        b"<a href=\"x\">y</a>\n",
+        b"<A\n HREF=x>",
+        b"<ahref=x>",
+    ] {
+        let found = types(html);
+        assert_eq!(
+            found,
+            Ok(vec!["text/html"]),
+            "{}",
+            String::from_utf8_lossy(html)
+        );
+    }
+    for other in [
+        &b"<html/>\n"[..],
+        b"<html",
+        b"<htmlx>",
+        b"<body>\n",
+        b"<!doctypehtml>",
+        b"<! doctype html>",
+        b"<!doctype xhtml>",
+        b"<a href>",
+        b"<a class=c href=x>",
+        b"<a\r\nhref=x>",
+        b"<a",
+        // Some openers win over the PDF test, others lose to it.
+        b"<html>\n%PDF-1.4\n",
+        b"x <html>\n",
+        b"<html>\n<svg></svg>\n",
+        b"<html>\n<!DOCTYPE SVG>\n",
+        b"<head>\n%PDF-1.4\n",
+        b"<script>\nmodule.exports = {};\n</script>\n",
+        b"<script>\nvar a = require(\"x\");\n</script>\n",
+        b"<html>\n  import x from \"y\";\n",
+        b"<html>\n#!/bin/sh\n",
+        b"<html>\xFF",
+        b"<html>\x01",
+    ] {
+        assert_eq!(
+            types(other),
+            Err(Unported),
+            "{}",
+            String::from_utf8_lossy(other)
+        );
+    }
+    // libmagic searches the first 4,096 bytes for an opener; one that
+    // would not fit whole is left.
+    let gap = |blanks: usize| [&b"\n".repeat(blanks)[..], b"<html>\n"].concat();
+    assert_eq!(types(&gap(4000)), Ok(vec!["text/html"]));
+    assert_eq!(types(&gap(4090)), Err(Unported));
+    for node in [
+        &b"#!/usr/bin/env node\nconsole.log( 1 );\n"[..],
+        b"#!/usr/bin/node\n",
+        b"#!/usr/bin/nodejs\nx\n",
+        b"#!/usr/bin/env nodejs\nx\n",
+    ] {
+        assert_eq!(types(node), Ok(vec!["application/javascript"]));
+    }
+    for other in [
+        &b"#!/usr/bin/env deno\nx\n"[..],
+        b"#!/usr/bin/env node\r\nx\n",
+        b"#!/usr/bin/env node",
+        b"#!/usr/bin/env node\n\x01",
+        b"\"use strict\";\n",
+        b"'use strict';\n",
+        b"Notes.\nimport x from \"y\";\n",
+        b"export default 1;\n",
+        b"x = require(\"x\");\n",
+        b"x = jQuery(a);\n",
+    ] {
+        assert_eq!(
+            types(other),
+            Err(Unported),
+            "{}",
+            String::from_utf8_lossy(other)
+        );
+    }
 }
 
 /// What the golden holds that this reads, by file, for the types the

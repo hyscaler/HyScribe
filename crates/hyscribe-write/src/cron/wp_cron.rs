@@ -5,14 +5,13 @@
 //! PHP WordPress on the same database never runs the list at the same time.
 
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Extensions, Hook, Result, SiteHealth, run, wp_get_ready_cron_jobs};
+use super::{Extensions, Hook, Result, SiteHealth, Uploads, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -104,12 +103,12 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 /// action `begin` starts: the due events of HyScribe's hooks and of those
 /// `extensions` answer, behind the lock. A job that fails keeps its event
 /// and joins `failed`, whose hooks are not run again; `uploads` holds the
-/// personal data exports; `host` runs the Site Health check.
+/// personal data exports and the store of an attachment's files; `host` runs the Site Health check.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
     (constants, uploads, extensions, host): (
         Constants,
-        &Path,
+        Uploads<'a>,
         Option<&dyn Extensions>,
         Option<&dyn SiteHealth>,
     ),
@@ -142,6 +141,10 @@ pub async fn wp_cron<'a, 'w>(
             Ok(()) => write.commit().await.map_err(Into::into),
             Err(err) => Err(err),
         };
+        // A file goes only with a row that is gone.
+        if let Some(files) = uploads.files {
+            files.settle(result.is_ok());
+        }
         if result.is_err() {
             failed.push(event.hook.clone());
         }

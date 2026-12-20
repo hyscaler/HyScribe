@@ -871,6 +871,7 @@ async fn canonical_redirects_match_wordpress() {
         ("/?year=2026&monthnum=13&day=5", "/?m=202613"),
         ("/?year=2026&monthnum=4&day=31", "/?m=202604"),
         ("/?year=40000&monthnum=1&day=1", "/?m=4000001"),
+        ("/?year=4294967297&monthnum=1&day=1", "/?m=429496729701"),
         ("/?year=2026&monthnum=2&day=29", "/?m=202602"),
         ("/?year=1900&monthnum=2&day=29", "/?m=190002"),
         // A `name` or `pagename` that finds nothing goes where
@@ -1396,14 +1397,17 @@ async fn reads_give_every_post_meta_value() {
     .unwrap();
 }
 
-/// A read that fails answers its type's default and keeps the error; the
-/// site's global styles fail to load.
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_reads_answer_defaults() {
-    use hyscribe_render::site::Site as _;
+/// A site whose tables do not exist, so each of its reads fails, with
+/// `rewriter` as its rewriter.
+pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
-    let site = Arc::new(Site {
+    site_over(rewriter, config).await
+}
+
+/// A bare site over `config`, with `rewriter` as its rewriter.
+pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Database) -> Arc<Site> {
+    Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),
         home: String::new(),
@@ -1414,7 +1418,7 @@ async fn failed_reads_answer_defaults() {
             None,
             Arc::new(hyscribe_render::theme::twentytwentyfive()),
         ))),
-        rewriter: Arc::default(),
+        rewriter: Arc::new(rewriter),
         compiled: Arc::default(),
         salts: Vec::new(),
         salt_warning: Arc::default(),
@@ -1445,7 +1449,15 @@ async fn failed_reads_answer_defaults() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-    });
+    })
+}
+
+/// A read that fails answers its type's default and keeps the error; the
+/// site's global styles fail to load.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reads_answer_defaults() {
+    use hyscribe_render::site::Site as _;
+    let site = missing_tables(Default::default()).await;
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
     let handle = tokio::runtime::Handle::current();
@@ -3441,6 +3453,45 @@ async fn pretty_permalinks_under_a_folder() {
     // a post name and a 404.
     let reply = request(&site, "GET", "/blog/wp-cron.php").await;
     assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
+}
+
+/// `xmlrpc.php` answers a GET or a HEAD as `IXR_Server::serve()` does, before
+/// any canonical redirect: `405`, `Allow: POST`, a plain text body (PHP sends
+/// no body to a HEAD), whether or not the permalinks are pretty and under a
+/// folder or not. A POST and the `rsd` description are not this answer (a POST keeps its
+/// own, empty one).
+#[tokio::test]
+async fn xmlrpc_refuses_a_get_as_php_does() {
+    let blog = Some("http://example.test/blog");
+    let mut site = Arc::into_inner(site_at(blog, blog).await).unwrap();
+    Arc::make_mut(&mut site.options).insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    site.build_rewriter();
+    let site = Arc::new(site);
+    for (method, uri) in [("GET", "/blog/xmlrpc.php"), ("HEAD", "/blog/xmlrpc.php")] {
+        let reply = request(&site, method, uri).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        assert_eq!(reply.headers[header::ALLOW], "POST");
+        assert_eq!(
+            reply.headers[header::CONTENT_TYPE],
+            "text/plain;charset=UTF-8"
+        );
+        let body = if method == "GET" {
+            "XML-RPC server accepts POST requests only."
+        } else {
+            ""
+        };
+        assert_eq!(reply.body, body, "{method}");
+    }
+    let site = pretty_site("/%postname%/", None).await;
+    let reply = request(&site, "GET", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "XML-RPC server accepts POST requests only.");
+    let reply = request(&site, "GET", "/xmlrpc.php?rsd").await;
+    assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    // A POST keeps its own answer, with no body.
+    let reply = request(&site, "POST", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "");
 }
 
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
@@ -5687,4 +5738,23 @@ async fn an_error_of_zero_is_no_error_for_a_feed() {
         .await
         .unwrap();
     assert_eq!(again.status(), StatusCode::OK);
+}
+
+#[test]
+fn a_day_the_month_does_not_have_is_an_invalid_date() {
+    let invalid = |query: &str| {
+        let query = query
+            .split('&')
+            .map(|pair| pair.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        query::date_query(&query).invalid
+    };
+    assert!(invalid("year=2026&monthnum=2&day=30"));
+    assert!(invalid("year=2026&monthnum=4&day=31"));
+    assert!(invalid("year=1900&monthnum=2&day=29"));
+    assert!(invalid("year=4294967297&monthnum=1&day=1"));
+    assert!(!invalid("year=2024&monthnum=2&day=29"));
+    assert!(!invalid("year=2026&monthnum=12&day=31"));
+    assert!(!invalid("year=2026&day=31"));
 }

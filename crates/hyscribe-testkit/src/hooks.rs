@@ -13,10 +13,38 @@ use hyscribe_phpser::Value;
 /// A hook fired: its name, its value (null for an action) and arguments.
 pub type Fired = (String, Value, Vec<Value>);
 
-/// Records the hooks fired and answers filters from its table.
-struct Recorder {
+/// Records the hooks fired, answers filters from its table and prints
+/// what it was given for an action that prints.
+pub struct Recorder {
     answers: BTreeMap<String, Value>,
+    prints: BTreeMap<String, String>,
     fired: Mutex<Vec<Fired>>,
+}
+
+impl Recorder {
+    /// A recorder answering the filters of `answers` and printing, for each
+    /// hook of `prints`, its text before core's.
+    pub fn new(answers: &[(&str, Value)], prints: &[(&str, &str)]) -> Arc<Recorder> {
+        Arc::new(Recorder {
+            answers: answers
+                .iter()
+                .map(|(hook, value)| ((*hook).into(), value.clone()))
+                .collect(),
+            prints: prints
+                .iter()
+                .map(|(hook, text)| ((*hook).into(), (*text).into()))
+                .collect(),
+            fired: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// The hooks fired so far, in order.
+    pub fn fired(&self) -> Vec<Fired> {
+        self.fired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl Dispatch for Recorder {
@@ -34,26 +62,41 @@ impl Dispatch for Recorder {
     fn action(&self, hook: &str, args: &[Value]) {
         self.filter(hook, Value::Null, args);
     }
+
+    fn printing(
+        &self,
+        hook: &str,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        self.action(hook, args);
+        let mut printed = self
+            .prints
+            .get(hook)
+            .cloned()
+            .unwrap_or_default()
+            .into_bytes();
+        printed.extend(core(None));
+        printed
+    }
 }
 
 /// Runs `run` with every hook attached, filters answered from `answers`,
 /// and gives back what it returned and the hooks it fired, in order.
 pub fn recorded<R>(answers: &[(&str, Value)], run: impl FnOnce() -> R) -> (R, Vec<Fired>) {
-    let recorder = Arc::new(Recorder {
-        answers: answers
-            .iter()
-            .map(|(hook, value)| ((*hook).into(), value.clone()))
-            .collect(),
-        fired: Mutex::new(Vec::new()),
-    });
+    recorded_printing(answers, &[], run)
+}
+
+/// [`recorded`] with the text of `prints` printed by the actions that print.
+pub fn recorded_printing<R>(
+    answers: &[(&str, Value)],
+    prints: &[(&str, &str)],
+    run: impl FnOnce() -> R,
+) -> (R, Vec<Fired>) {
+    let recorder = Recorder::new(answers, prints);
     let dispatch: Arc<dyn Dispatch> = recorder.clone();
     let ran = scoped(&dispatch, run);
-    let fired = recorder
-        .fired
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    (ran, fired)
+    (ran, recorder.fired())
 }
 
 #[cfg(test)]
@@ -61,6 +104,26 @@ mod tests {
     use hyscribe_model::hooks::{apply_filters, do_action};
 
     use super::*;
+
+    #[test]
+    fn prints_for_the_actions_that_print() {
+        use hyscribe_model::hooks::{Core, do_action_printing};
+        let prints = [("shown", "<p>ext</p>")];
+        let (got, fired) = recorded_printing(&[], &prints, || {
+            let core = || vec![Core::at(10, || b"<p>core</p>".to_vec())];
+            (
+                do_action_printing("shown", &[&7_u64], core()),
+                do_action_printing("quiet", &[], core()),
+            )
+        });
+        assert_eq!(got.0, b"<p>ext</p><p>core</p>");
+        assert_eq!(got.1, b"<p>core</p>");
+        assert_eq!(
+            fired[0],
+            ("shown".to_string(), Value::Null, vec![Value::Int(7)])
+        );
+        assert_eq!(fired.len(), 2);
+    }
 
     #[test]
     fn records_and_answers_every_hook() {

@@ -4,8 +4,9 @@
 //!
 //! Each function writes inside the caller's [`Write`], so an action is one
 //! transaction (ADR 0012); an action whose function fails must not be
-//! committed. Texts are taken slashed, as the PHP functions take them. Only
-//! the core taxonomies of [`Taxonomy`] are ported.
+//! committed. Texts are taken slashed, as the PHP functions take them. The
+//! core taxonomies of [`Taxonomy`] are ported, and the taxonomies an
+//! extension registers ([`Registered`]).
 
 use hyscribe_db::{DbError, TermRow};
 use hyscribe_phpser::{Key, Value, encode, php_trim, stripslashes};
@@ -84,6 +85,67 @@ impl Taxonomy {
 
     fn hierarchical(self) -> bool {
         self == Taxonomy::Category
+    }
+}
+
+/// A taxonomy an extension registered, as its terms' writes read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registered {
+    /// `$taxonomy`.
+    pub name: String,
+    /// Its `hierarchical` argument.
+    pub hierarchical: bool,
+    /// `$object_type`: post types the extension registered, whose published
+    /// posts `_update_post_term_count()` counts.
+    pub object_types: Vec<String>,
+}
+
+/// The taxonomy a term write is of: a core one, or one an extension
+/// registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaxonomyRef<'a> {
+    /// A core taxonomy.
+    Core(Taxonomy),
+    /// An extension's.
+    Registered(&'a Registered),
+}
+
+impl From<Taxonomy> for TaxonomyRef<'_> {
+    fn from(taxonomy: Taxonomy) -> Self {
+        TaxonomyRef::Core(taxonomy)
+    }
+}
+
+impl<'a> From<&'a Registered> for TaxonomyRef<'a> {
+    fn from(taxonomy: &'a Registered) -> Self {
+        TaxonomyRef::Registered(taxonomy)
+    }
+}
+
+impl<'a> TaxonomyRef<'a> {
+    /// The taxonomy's name.
+    pub fn name(self) -> &'a str {
+        match self {
+            TaxonomyRef::Core(taxonomy) => taxonomy.name(),
+            TaxonomyRef::Registered(taxonomy) => &taxonomy.name,
+        }
+    }
+
+    fn hierarchical(self) -> bool {
+        match self {
+            TaxonomyRef::Core(taxonomy) => taxonomy.hierarchical(),
+            TaxonomyRef::Registered(taxonomy) => taxonomy.hierarchical,
+        }
+    }
+
+    /// The post types its counts count.
+    fn counted(self) -> Vec<&'a str> {
+        match self {
+            TaxonomyRef::Core(taxonomy) => Taxonomy::counted(taxonomy.name()).to_vec(),
+            TaxonomyRef::Registered(taxonomy) => {
+                taxonomy.object_types.iter().map(String::as_str).collect()
+            }
+        }
     }
 }
 
@@ -175,7 +237,7 @@ fn exists_slug(text: &[u8]) -> Option<String> {
 /// `term_exists( $term, $taxonomy )`: the term `term` names in `taxonomy`.
 async fn existing(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     term: TermRef<'_>,
 ) -> Option<TermRow> {
     let text = match term {
@@ -198,7 +260,7 @@ async fn existing(
 /// `get_term_by( 'slug', $slug, $taxonomy )`.
 async fn term_by_slug(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     slug: &[u8],
 ) -> Option<TermRow> {
     if slug.is_empty() {
@@ -212,7 +274,7 @@ async fn term_by_slug(
 /// in term ID order.
 async fn hierarchy(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
 ) -> Vec<(u64, Vec<u64>)> {
     let mut children: Vec<(u64, Vec<u64>)> = Vec::new();
     for (term, parent) in step!(steps, term_parents(taxonomy.name())) {
@@ -229,7 +291,7 @@ async fn hierarchy(
 /// parent with children (the `{$taxonomy}_children` option it keeps).
 async fn in_hierarchy(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     parent: u64,
 ) -> bool {
     parent == 0
@@ -242,7 +304,7 @@ async fn in_hierarchy(
 
 /// `clean_taxonomy_cache()`'s writes: a hierarchical taxonomy's
 /// `{$taxonomy}_children` option deleted and added again.
-async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy) {
+async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: TaxonomyRef<'_>) {
     if !taxonomy.hierarchical() {
         return;
     }

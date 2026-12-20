@@ -35,7 +35,7 @@ pub(crate) struct Feed {
     pub(crate) redirect: Option<String>,
     /// The query found nothing past its first page: an empty feed of the
     /// 404 page, sent as a 404.
-    not_found: bool,
+    pub(crate) not_found: bool,
     /// What `WP::send_headers()` says of it: its type, its `Last-Modified`
     /// and its `ETag`.
     pub(crate) sent: [(&'static str, String); 3],
@@ -123,8 +123,18 @@ pub(crate) async fn outcome(
     redirect: Option<String>,
     not_found: bool,
 ) -> Result<Outcome, DbError> {
-    let (page, last_post, comments) =
-        tokio::join!(page, site.db.last_post_modified(), listed(site, comments));
+    let public: Vec<&str> = site
+        .rewriter
+        .post_types
+        .iter()
+        .filter(|kind| kind.public)
+        .map(|kind| kind.name.as_str())
+        .collect();
+    let (page, last_post, comments) = tokio::join!(
+        page,
+        site.db.last_post_modified(&public),
+        listed(site, comments)
+    );
     // Each read's error, if any, as `?` would give it.
     page.and_then(|page| {
         last_post.and_then(|last_post| {

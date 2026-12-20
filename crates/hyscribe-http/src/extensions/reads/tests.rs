@@ -145,6 +145,41 @@ async fn reading_type(post_type: &str) -> (Theme, Arc<Site>) {
     (theme, site)
 }
 
+/// [`reading_type`] over a site with the extension's type `ext_item`
+/// registered.
+async fn reading_registered(post_type: &str) -> (Theme, Arc<Site>) {
+    let db = crate::extensions::tests::reads_content().await;
+    let mut site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let json = json_decode(br#"{"public":true}"#).unwrap();
+    let types = vec![hyscribe_render::types::PostType::registered(
+        "ext_item", &json,
+    )];
+    site.rewriter = Arc::new(crate::rewrite::Rewriter::of_types(types, Vec::new()));
+    let site = Arc::new(site);
+    let theme = Theme::default();
+    theme.read_from(&site);
+    let writer = hyscribe_db::Writer::open(&saves(), hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let mut post = write.post(831).await.unwrap().unwrap();
+    post.post_type = post_type.into();
+    write.update_post(831, &post).await.unwrap();
+    write.commit().await.unwrap();
+    (theme, site)
+}
+
+/// A post of a type the extension registered is linked, one of another
+/// type is not, though types are registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_own_types_are_linked() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (ours, _site) = reading_registered("ext_item").await;
+    let link = told(&ours, "get_permalink", "[831]").unwrap();
+    assert!(link.contains("ext_item="), "{link}");
+    let (other, _site) = reading_registered("wp_block").await;
+    assert_eq!(told(&other, "get_permalink", "[831]"), unserved());
+}
+
 fn saves() -> hyscribe_config::Database {
     hyscribe_config::Database {
         name: "wordpress_saves".into(),

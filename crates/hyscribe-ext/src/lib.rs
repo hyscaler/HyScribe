@@ -39,10 +39,17 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Route, Rule, Setting,
-    Taxonomy, TemplateFile,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
+    Setting, Taxonomy, TemplateFile,
 };
-pub use grants::Grants;
+pub use grants::{Grants, ROLE_CEILING};
+
+/// Whether `args` of a post type or taxonomy hold only slugs a registration
+/// takes (the fuzz target's way to the check).
+#[doc(hidden)]
+pub fn slugs_valid(args: &hyscribe_phpser::Value) -> bool {
+    calls::slugs_checked(args).is_ok()
+}
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
 /// The SQL checker whose statements [`Site::statement`] runs (ADR 0025).
@@ -53,8 +60,8 @@ pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post, Removal, Site,
-    Superglobals, ThemeCall, Unmade, Unread,
+    DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
+    Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 pub use tables::Tables;
 

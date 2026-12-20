@@ -55,6 +55,12 @@ pub struct Grants {
     /// `[roles] capabilities`: the capabilities it gives or takes from any
     /// role, its own included.
     pub capabilities: BTreeSet<String>,
+    /// `[roles] core_capabilities`: WordPress's own capabilities its roles
+    /// may hold, each one of [`ROLE_CEILING`].
+    pub core_capabilities: BTreeSet<String>,
+    /// `[capabilities] core_posts`: the WordPress post types it inserts in
+    /// `activate` and `upgrade`, `page` alone.
+    pub core_posts: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
@@ -302,6 +308,79 @@ const CORE_CAPABILITIES: [&str; 57] = [
 /// only read, and write or manage nothing.
 pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
 
+/// The most of WordPress's capabilities `[roles] core_capabilities` may
+/// give the roles an extension adds: the editor's without `unfiltered_html`,
+/// with `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import`
+/// and `export`. Three reach past content. `edit_theme_options` changes
+/// menus and widgets, and in a block theme opens the Site Editor, which
+/// writes the templates every page shows. `level_8` and `level_9` rank a role
+/// above an editor for plugins that test user levels. `list_users` only
+/// reads the users list. None creates, edits or promotes a user, installs or
+/// edits plugins or themes, reaches options or code, or lets markup past
+/// kses.
+pub const ROLE_CEILING: [&str; 39] = [
+    "read",
+    "moderate_comments",
+    "manage_categories",
+    "manage_links",
+    "upload_files",
+    "edit_posts",
+    "edit_others_posts",
+    "edit_published_posts",
+    "publish_posts",
+    "delete_posts",
+    "delete_others_posts",
+    "delete_published_posts",
+    "delete_private_posts",
+    "edit_private_posts",
+    "read_private_posts",
+    "edit_pages",
+    "edit_others_pages",
+    "edit_published_pages",
+    "publish_pages",
+    "delete_pages",
+    "delete_others_pages",
+    "delete_published_pages",
+    "delete_private_pages",
+    "edit_private_pages",
+    "read_private_pages",
+    "list_users",
+    "edit_theme_options",
+    "import",
+    "export",
+    "level_0",
+    "level_1",
+    "level_2",
+    "level_3",
+    "level_4",
+    "level_5",
+    "level_6",
+    "level_7",
+    "level_8",
+    "level_9",
+];
+
+/// What a few of [`ROLE_CEILING`]'s capabilities reach beyond content, as
+/// the Plugins screen says it.
+const REACHING: [(&str, &str); 4] = [
+    (
+        "edit_theme_options",
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor, which writes the templates every page shows",
+    ),
+    (
+        "level_8",
+        "level_8: ranks the role above an editor for plugins that test user levels",
+    ),
+    (
+        "level_9",
+        "level_9: ranks the role above an editor for plugins that test user levels",
+    ),
+    ("list_users", "list_users: reads the list of users"),
+];
+
+/// The WordPress post types `[capabilities] core_posts` may name.
+const CORE_POSTS: [&str; 1] = ["page"];
+
 /// Whether `cap` is one of WordPress's own capabilities.
 pub(crate) fn core_capability(cap: &str) -> bool {
     CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
@@ -539,6 +618,22 @@ impl Grants {
                 "Capabilities it gives roles",
                 self.capabilities.iter().cloned().collect(),
             ),
+            (
+                "WordPress capabilities its roles hold",
+                self.core_capabilities.iter().cloned().collect(),
+            ),
+            (
+                "Capabilities of its roles that reach past content",
+                REACHING
+                    .iter()
+                    .filter(|(cap, _)| self.core_capabilities.contains(*cap))
+                    .map(|(_, what)| (*what).to_string())
+                    .collect(),
+            ),
+            (
+                "WordPress posts it creates on activation and upgrade",
+                self.core_posts.iter().cloned().collect(),
+            ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
@@ -635,6 +730,27 @@ impl Grants {
         if let Some(cap) = self.capabilities.iter().find(core) {
             return Err(format!(
                 "{cap} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ));
+        }
+        if let Some(cap) = self
+            .core_capabilities
+            .iter()
+            .find(|cap| !ROLE_CEILING.contains(&cap.as_str()))
+        {
+            return Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ));
+        }
+        if !self.core_capabilities.is_empty() && self.roles.is_empty() {
+            return Err("[roles] core_capabilities needs [roles] names".into());
+        }
+        if let Some(post_type) = self
+            .core_posts
+            .iter()
+            .find(|post_type| !CORE_POSTS.contains(&post_type.as_str()))
+        {
+            return Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
             ));
         }
         // The option names' collation ignores case, accents, control
@@ -831,17 +947,26 @@ impl Grants {
     }
 
     /// `cap` given to or taken from `role`: its own capabilities on any
-    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names.
+    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names
+    /// and those `[roles] core_capabilities` names.
     pub(crate) fn role_capability(&self, role: &str, cap: &str) -> Result<(), String> {
-        let allowed = ROLE_ALLOWLIST.contains(&cap) && self.roles.contains(role);
+        let named = ROLE_ALLOWLIST.contains(&cap) && self.capabilities.contains(cap)
+            || ROLE_CEILING.contains(&cap) && self.core_capabilities.contains(cap);
         allow(
-            self.own_capability(cap) || allowed && self.capabilities.contains(cap),
+            self.own_capability(cap) || named && self.roles.contains(role),
             || {
                 format!(
                     "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
                 )
             },
         )
+    }
+
+    /// A post of the WordPress type `name` inserted, `page` alone.
+    pub(crate) fn core_post(&self, name: &str) -> Result<(), String> {
+        allow(self.core_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] core_posts")
+        })
     }
 
     /// The capability `name`, to give or take from a role.

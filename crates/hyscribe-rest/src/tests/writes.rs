@@ -933,7 +933,11 @@ fn unported_writes_are_not_planned() {
         "/wp/v2/posts/1",
         r#"{"content":"x"}"#,
     );
-    assert_eq!(on(&site, &asked, Outcome::Written(1)).1.status, 501);
+    // The meta is written again, slashed as `meta_input` takes it.
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert_eq!(served.status, 200);
+    let debug = format!("{:?}", plan.unwrap().write);
+    assert!(debug.contains("_wp_ignored_hooked_blocks"), "{debug}");
 }
 
 /// A delete with `force` answers with the post as it was, prepared before;
@@ -1381,6 +1385,11 @@ fn uploads_plan_their_fields() {
     assert_eq!(served.status, 400);
     let expected = r#"{"code":"db_insert_error","message":"Could not insert attachment into the database.","data":{"status":400},"additional_data":["wpdb's"]}"#;
     assert_eq!(text_of(&served), expected);
+    // A negative parent is no post, not the post of its absolute value:
+    // `current_user_can( 'edit_post', -1 )` is false for everyone.
+    let served = answered("administrator", "POST", "/wp/v2/media", r#"{"post":-1}"#);
+    assert_eq!(served.status, 403, "{served:?}");
+    assert!(text_of(&served).contains("rest_cannot_edit"));
     // The draft's image 97 and post 1's revision 99 are no parents.
     for parent in [97, 99] {
         let body = format!(r#"{{"post":{parent}}}"#);

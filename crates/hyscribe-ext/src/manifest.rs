@@ -176,6 +176,8 @@ impl Manifest {
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
+                core_capabilities: roles.names("core_capabilities"),
+                core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),

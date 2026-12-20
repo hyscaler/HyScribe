@@ -582,6 +582,15 @@ async fn the_image_preview_is_streamed_as_php_streams_it() {
     let response = previewed(&held, &held_cookies, 801, "").await;
     let (status, _, body) = streamed(response).await;
     assert_eq!((status, body), (200, b"-1".to_vec()));
+    // A file exactly at the limit loads.
+    let exact = hyscribe_config::ImageLimits {
+        bytes: jpeg.len() as u64,
+        ..Default::default()
+    };
+    let (at, at_cookies) = site_within(&db, dir.path(), false, exact).await;
+    let (status, _, body) = streamed(previewed(&at, &at_cookies, 801, "").await).await;
+    assert_eq!(status, 200);
+    assert_ne!(body, b"-1".to_vec());
     // Without an uploads folder there is no file to read.
     let (bare, bare_cookies) = logged_in("wordpress_saves", dir.path()).await;
     let response = previewed(&bare, &bare_cookies, 801, "").await;

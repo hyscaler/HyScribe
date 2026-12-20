@@ -313,3 +313,11 @@ fn a_side_a_pixel_short_is_raised() {
     assert_eq!(constrained((1000, 100), (490.0, 50.0)), (490, 50));
     assert_eq!(constrained((100, 1000), (50.0, 490.0)), (50, 490));
 }
+
+/// A side exactly at its limit did not overflow, so the other side's shrink
+/// that leaves it one short is not raised.
+#[test]
+fn a_side_at_its_limit_is_not_raised() {
+    assert_eq!(constrained((100, 10_000), (100.0, 9900.0)), (99, 9900));
+    assert_eq!(constrained((10_000, 100), (9900.0, 100.0)), (9900, 99));
+}

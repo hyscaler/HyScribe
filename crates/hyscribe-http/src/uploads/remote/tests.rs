@@ -305,6 +305,11 @@ fn a_missing_name_is_remembered_within_its_bound_and_time() {
     misses.add("c.jpg", now, 0);
     assert!(!misses.has("c.jpg", now));
     // The map stays at its bound: stale names go first, then new names are not kept.
+    // Stale names are dropped only when the map is full.
+    let mut few = Misses::default();
+    few.add("old.jpg", now, 0);
+    few.add("new.jpg", now + MISS_TTL, 0);
+    assert_eq!(few.names.len(), 2);
     let mut full = Misses::default();
     for n in 0..MISSES + 100 {
         full.add(&format!("{n}.jpg"), now, 0);

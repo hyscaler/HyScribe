@@ -24,7 +24,7 @@ use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, Taxonomy,
+    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Setting, Site, Taxonomy,
     TemplateFile,
 };
 

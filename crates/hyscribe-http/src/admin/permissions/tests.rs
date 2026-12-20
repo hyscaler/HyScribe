@@ -279,6 +279,35 @@ async fn the_screen_decides_and_activates() {
     );
 }
 
+/// A required item the form posts too stays approved: what the form checks
+/// and what the manifest requires are joined, not told apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_required_item_posted_stays_approved() {
+    let _saves = SAVES.lock().await;
+    let (site, cookies, plugins, _dir) = served().await;
+    let manifest = plugins
+        .path()
+        .join("hyscribe-test")
+        .join(hyscribe_ext::manifest::FILE);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let requiring = text.replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        1,
+    );
+    assert_ne!(requiring, text);
+    std::fs::write(&manifest, requiring).unwrap();
+    let site = Arc::new(site.reloaded().await.unwrap());
+    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let all = items::of(&found(&plugins).manifest);
+    let approve: Vec<&str> = all.iter().map(String::as_str).collect();
+    let right = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &right))).await;
+    assert_eq!(response.status(), 302);
+    let (states, _) = decisions::states(&found(&plugins));
+    assert!(states.values().all(|state| *state == State::Approved));
+}
+
 /// Each save is logged with who decided what.
 #[test]
 fn a_save_is_logged() {

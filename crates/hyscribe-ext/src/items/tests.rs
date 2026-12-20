@@ -402,6 +402,14 @@ fn every_item_is_described() {
         said("http.hosts:api.test"),
         ("Sends requests to", "api.test".into())
     );
+    // A capability that reaches past content says so; any other is its name.
+    let (heading, words) = said("roles.core_capabilities:level_9");
+    assert_eq!(heading, "WordPress capabilities its roles hold");
+    assert!(words.starts_with("level_9: ranks the role above an editor"));
+    assert_eq!(
+        said("roles.core_capabilities:edit_pages"),
+        (heading, "edit_pages".into())
+    );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
 }

@@ -50,6 +50,13 @@ fn made(name: &str) -> Option<Vec<u8>> {
     Some(match name {
         "evil.php" => b"<?php echo \"ran\";\n".to_vec(),
         "page.html" => b"<html><body><script>alert(1)</script></body></html>\n".to_vec(),
+        "doctype.html" => {
+            b"<!DOCTYPE html>\n<html lang=\"en\"><head><title>t</title></head><body><p>hi</p></body></html>\n"
+                .to_vec()
+        }
+        "lead.html" => b"\n  <HTML><BODY>Upper</BODY></HTML>\n".to_vec(),
+        "app.js" => b"console.log( 1 );\n".to_vec(),
+        "node.js" => b"#!/usr/bin/env node\nconsole.log( 1 );\n".to_vec(),
         "notes.txt" => b"Plain notes.\n".to_vec(),
         "fake.jpg" => b"Not a picture at all.\n".to_vec(),
         "empty.jpg" => Vec::new(),
@@ -365,10 +372,16 @@ fn request(line: &str, login: Option<&Login>) -> axum::http::Request<Body> {
     request.uri(uri).body(Body::from(body)).unwrap()
 }
 
+/// The lines of a cases list.
+fn cases_of(list: &'static str) -> Vec<&'static str> {
+    list.lines().filter(|line| !line.starts_with('#')).collect()
+}
+
 /// The cases of `cases.list`.
 fn cases() -> Vec<&'static str> {
-    let list = include_str!("../../../../../reference/upload-routes/cases.list");
-    list.lines().filter(|line| !line.starts_with('#')).collect()
+    cases_of(include_str!(
+        "../../../../../reference/upload-routes/cases.list"
+    ))
 }
 
 /// The users of the golden logged in, by who they are.
@@ -410,16 +423,42 @@ async fn added(month: &str) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_routes_match_php() {
+    let golden = include_str!("../../../tests/golden/uploads.tsv");
+    let counts = routes_match_php(golden, cases(), true).await;
+    assert_eq!(counts, (6 * 195 - 27, 27));
+}
+
+/// `uploads-unfiltered.tsv`: the same routes where PHP ran with
+/// `DISALLOW_UNFILTERED_HTML` false, so the administrator and the editor
+/// may upload HTML.
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_routes_match_php_with_unfiltered_html_allowed() {
+    let golden = include_str!("../../../tests/golden/uploads-unfiltered.tsv");
+    let list = include_str!("../../../../../reference/upload-routes/cases-unfiltered.list");
+    let cases = cases_of(list);
+    let total = 6 * cases.len();
+    assert_eq!(routes_match_php(golden, cases, false).await, (total, 0));
+}
+
+/// Sends each case of `golden` as its identity, `(matched, unported)`.
+async fn routes_match_php(
+    golden: &str,
+    cases: Vec<&'static str>,
+    disallow_unfiltered_html: bool,
+) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     reset().await;
+    let configured = |site: Arc<Site>| {
+        let mut site = Arc::into_inner(site).unwrap();
+        site.constants.disallow_unfiltered_html = disallow_unfiltered_html;
+        Arc::new(site)
+    };
     // The uploads folder two levels down, so a file written above it shows.
     let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let uploads = above.path().join("content/uploads");
     std::fs::create_dir_all(&uploads).unwrap();
-    let mut site = uploading(sessions.path(), &uploads).await;
+    let mut site = configured(uploading(sessions.path(), &uploads).await);
     let logins = logins(&site).await;
-    let cases = cases();
-    let golden = include_str!("../../../tests/golden/uploads.tsv");
     let (mut matched, mut unported) = (0, 0);
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -509,10 +548,10 @@ async fn upload_routes_match_php() {
         if writes && sent != "-" || !php_files.is_empty() {
             reset().await;
             emptied(&uploads);
-            site = uploading(sessions.path(), &uploads).await;
+            site = configured(uploading(sessions.path(), &uploads).await);
         }
     }
-    assert_eq!((matched, unported), (6 * 195 - 27, 27));
+    (matched, unported)
 }
 
 /// An upload's plan is written by `rest::uploads`, never by `act()`.

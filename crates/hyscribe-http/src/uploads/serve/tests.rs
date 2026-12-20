@@ -41,6 +41,8 @@ async fn uploads_are_served_never_run() {
     for (name, bytes) in [
         ("2026/11/a b+c.jpg", &b"JPEG"[..]),
         ("2026/11/page.html", b"<script>x()</script>"),
+        ("2026/11/old.htm", b"<script>x()</script>"),
+        ("2026/11/app.js", b"x();"),
         ("2026/11/notes.txt", b"notes"),
         ("2026/11/doc.pdf", b"%PDF-"),
         ("2026/11/archive.zip", b"PK"),
@@ -84,8 +86,12 @@ async fn uploads_are_served_never_run() {
         assert_eq!(response.headers()[header::CONTENT_TYPE], kind, "{shown}");
         assert!(!response.headers().contains_key(header::CONTENT_DISPOSITION));
     }
+    // HTML and scripts an unfiltered uploader stored are never shown as
+    // such, and never sniffed into something that runs.
     for download in [
         "page.html",
+        "old.htm",
+        "app.js",
         "run.php",
         "image.svg",
         "archive.zip",
@@ -99,6 +105,7 @@ async fn uploads_are_served_never_run() {
         let headers = response.headers();
         assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
         assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{download}");
     }
     for missing in [
         "/wp-content/uploads/2026/11/.hidden.jpg",

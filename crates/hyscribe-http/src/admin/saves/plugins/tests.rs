@@ -347,6 +347,18 @@ async fn an_activation_adds_roles_as_php() {
     case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
 }
 
+/// An activation adding its role with WordPress capabilities, creating
+/// pages and writing terms of its own taxonomy (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_opens_a_shop_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let shop = (&[][..], None, Some("shop"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-shop", shop, activate, Some(dir.path())).await;
+}
+
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
 async fn answer(
     (writer, conn): (&Writer, &mut Connection),

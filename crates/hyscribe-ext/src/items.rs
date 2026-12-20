@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 23] = [
+const LISTS: [(&str, List); 25] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -43,6 +43,8 @@ const LISTS: [(&str, List); 23] = [
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
     ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.core_capabilities", |g| &mut g.core_capabilities),
+    ("capabilities.core_posts", |g| &mut g.core_posts),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
     ("options.read", |g| &mut g.read_options),
@@ -151,6 +153,20 @@ pub fn granted(
         }
         grants.database.read.remove("users");
     }
+    // Likewise `[roles] core_capabilities` needs `[roles] names`, which
+    // `Grants::check` refuses without: the capabilities go with the roles.
+    if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
+        let required = mandatory(manifest);
+        if let Some(item) = required
+            .iter()
+            .find(|item| item.starts_with("roles.core_capabilities:"))
+        {
+            return Err(format!(
+                "{item} is required but needs a roles.names item, which is not approved"
+            ));
+        }
+        grants.core_capabilities.clear();
+    }
     Ok((grants, manifest.limits))
 }
 
@@ -178,6 +194,8 @@ fn every_field(grants: Grants, tables: Tables) {
         site_transients: _,
         roles: _,
         capabilities: _,
+        core_capabilities: _,
+        core_posts: _,
         hosts: _,
         client: _,
         profiles: _,

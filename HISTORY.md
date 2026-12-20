@@ -2,6 +2,17 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-19: Extensions reach the profile forms and the users list
+
+- The Profile and Edit User forms fire `show_user_profile` and `edit_user_profile` where WordPress does, after the application passwords section, and print what extensions add there; the user crosses as its ID, as no `WP_User` object crosses to an extension yet
+- Saving either form fires `personal_options_update` (one's own profile) or `edit_user_profile_update` (another user) with the user's ID before the update
+- The Users list passes its column headers through `manage_users_columns` and the cells of a column an extension adds through `manage_users_custom_column`; a site without extensions prints the same pages as before
+## 2026-12-19: Upload hooks reach extensions
+
+- `wp_handle_upload_prefilter` and `wp_handle_sideload_prefilter` now run extensions' filters over the file array as `$_FILES` gives it; a changed name or type is taken, and a message or a code above 0 in `error` stops the upload with that message, as WordPress does
+- `upload_size_limit` runs over the upload size limit, so an extension can lower it; it can never raise it past `UPLOAD_MAX_SIZE`. The filtered limit is what hs-admin prints and what the upload handler holds a file to
+- A site without extensions answers every upload as before; the recorded upload answers are unchanged
+
 ## 2026-12-17: Deleting an attachment's files cannot be steered out of the uploads
 
 - On Unix, deleting an attachment's files and reading a file's size opened each folder on the way from the one above it without following a link, and unlink the file from its open parent. A folder swapped for a link between the check and the delete used to lead the delete outside the uploads (the check resolved the paths, the delete resolved them again); now the open of that folder fails and the file is left
@@ -52,6 +63,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-18: Browser plugin installs never replace a plugin another install just made
 
 - A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
+
+## 2026-12-18: An index change after an extension's write to a core table is refused
+
+- An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement
+- Tests: each kind of write, then an index add, in the test extension's lifecycle
 
 ## 2026-12-18: Deep or looping term and page trees render safely
 
@@ -341,6 +357,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A publicly queryable type without `has_archive` lists its posts for `post_type` as the blog does, not as an archive; a query var that is one of core's own is left to core; a feed's last build date covers the public types of extensions; a single asked by ID sends `feed=rss` to `feed=rss2` as PHP does; a term's path by its query var is taken by the rewrite's own `hierarchical` flag; and the queried object of a post type archive carries its label, `has_archive`, `hierarchical` and `public`
 - A taxonomy's query var holding a list is parsed as `WP_Query` parses it: `a+b` is one clause for each term (all of them), `a,b` one clause of the terms, sorted, so a term that is not found only drops out of it (the queried object is the first term, and a request with no object and no posts is a 404), a hierarchical taxonomy adds the children, and `is_tax( 'post_format', 'post-format-aside' )` on a format archive answers as PHP does. A post type or taxonomy registered by two extensions keeps the later registration in the first one's place
 - Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
+## 2026-12-15: Extensions' roles, pages and terms
+
+- An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
+- An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
+- An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
 
 ## 2026-12-14: Uploads written into the folder that was checked
 

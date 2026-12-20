@@ -381,7 +381,7 @@ pub(super) fn rows(
             esc_attr(item.status.as_bytes())
         ));
         for column in columns {
-            let key = column.key;
+            let key = column.key.as_str();
             if key == "cb" {
                 out.push_str(&format!(
                     "<td class=\"check-column\"><input type=\"checkbox\" name=\"request_id[]\" id=\"requester_{id}\" value=\"{id}\" /><label for=\"requester_{id}\"><span class=\"screen-reader-text\">Select {email}</span></label><span class=\"spinner\"></span></td>"

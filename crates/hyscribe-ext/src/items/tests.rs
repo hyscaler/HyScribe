@@ -44,6 +44,8 @@ fn every_grant_is_an_item() {
         "transients.site:ext_site*",
         "roles.names:ext_manager",
         "roles.capabilities:read",
+        "roles.core_capabilities:level_9",
+        "capabilities.core_posts:page",
         "http.hosts:api.test",
         "request.client",
         "request.cookies:ext_pref",
@@ -180,6 +182,8 @@ fn marked() -> Grants {
         site_transients: one(),
         roles: one(),
         capabilities: one(),
+        core_capabilities: one(),
+        core_posts: one(),
         hosts: one(),
         client: true,
         profiles: true,
@@ -283,6 +287,30 @@ fn a_required_read_of_users_needs_the_profiles() {
         granted(&manifest, &items),
         Err(
             "database.read:users is required but needs users.profiles, which is not approved"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn core_capabilities_go_with_the_roles() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.retain(|item| !item.starts_with("roles.names:"));
+    assert!(items.contains("roles.core_capabilities:read"));
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "roles.core_capabilities:read is required but needs a roles.names item, which is not approved"
                 .into()
         )
     );

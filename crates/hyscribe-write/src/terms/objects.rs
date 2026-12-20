@@ -8,7 +8,7 @@ use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
-use super::{Taxonomy, TermArgs, TermError, TermIds, existing};
+use super::{Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
 use crate::actions::{do_action, fired};
 use crate::steps::{Steps, step};
 
@@ -46,8 +46,12 @@ pub(crate) async fn update_term_count(
     tt_ids: &[u64],
     taxonomy: &str,
 ) -> Result<(), DbError> {
+    count(write, tt_ids, Taxonomy::counted(taxonomy)).await
+}
+
+/// `_update_post_term_count()` of `tt_ids`: the published posts of `types`.
+async fn count(write: &mut Write<'_>, tt_ids: &[u64], types: &[&str]) -> Result<(), DbError> {
     for &tt_id in tt_ids {
-        let types = Taxonomy::counted(taxonomy);
         let count = write.term_post_count(tt_id, &["publish"], types).await?;
         write.set_term_count(tt_id, count).await?;
     }
@@ -61,9 +65,10 @@ pub async fn wp_set_object_terms(
     write: &mut Write<'_>,
     object: u64,
     terms: &[TermRef<'_>],
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
     append: bool,
 ) -> Result<Vec<u64>, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let set = set_object_terms(&mut steps, object, terms, taxonomy, append).await;
     steps.finish(set)
@@ -73,7 +78,7 @@ pub(super) async fn set_object_terms(
     steps: &mut Steps<'_, '_, TermError>,
     object: u64,
     terms: &[TermRef<'_>],
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     append: bool,
 ) -> Result<Vec<u64>, TermError> {
     let old = if append {
@@ -105,7 +110,7 @@ pub(super) async fn set_object_terms(
         }
     }
     steps
-        .run(async |w| update_term_count(w, &added, taxonomy.name()).await)
+        .run(async |w| count(w, &added, &taxonomy.counted()).await)
         .await;
     let old_tt_ids: Vec<Value> = old.iter().map(|&(_, tt_id)| id_value(tt_id)).collect();
     let gone = old.into_iter().filter(|(_, tt_id)| !tt_ids.contains(tt_id));
@@ -148,8 +153,9 @@ pub async fn wp_remove_object_terms(
     write: &mut Write<'_>,
     object: u64,
     terms: &[TermRef<'_>],
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
 ) -> Result<bool, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let removed = remove_object_terms(&mut steps, object, terms, taxonomy).await;
     steps.finish(Ok(removed))
@@ -159,7 +165,7 @@ pub(super) async fn remove_object_terms(
     steps: &mut Steps<'_, '_, TermError>,
     object: u64,
     terms: &[TermRef<'_>],
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
 ) -> bool {
     let mut tt_ids = Vec::new();
     // A text naming no term gives PHP a null ID, which matches nothing.
@@ -173,7 +179,7 @@ pub(super) async fn remove_object_terms(
     }
     let deleted = step!(steps, remove_relationships(object, &tt_ids));
     steps
-        .run(async |w| update_term_count(w, &tt_ids, taxonomy.name()).await)
+        .run(async |w| count(w, &tt_ids, &taxonomy.counted()).await)
         .await;
     deleted > 0
 }
@@ -184,9 +190,10 @@ pub async fn wp_set_post_terms(
     write: &mut Write<'_>,
     post: u64,
     terms: TermList<'_>,
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
     append: bool,
 ) -> Result<Option<Vec<u64>>, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let set = set_post_terms(&mut steps, post, terms, taxonomy, append).await;
     steps.finish(set)
@@ -196,7 +203,7 @@ async fn set_post_terms(
     steps: &mut Steps<'_, '_, TermError>,
     post: u64,
     terms: TermList<'_>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     append: bool,
 ) -> Result<Option<Vec<u64>>, TermError> {
     if post == 0 {
@@ -263,6 +270,6 @@ pub async fn wp_set_post_categories(
         _ => (categories.to_vec(), append),
     };
     let list = TermList::List(&list);
-    let set = set_post_terms(&mut steps, post, list, Taxonomy::Category, append).await;
+    let set = set_post_terms(&mut steps, post, list, Taxonomy::Category.into(), append).await;
     steps.finish(set)
 }

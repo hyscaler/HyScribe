@@ -123,10 +123,10 @@ fn select_posts(rest: &'static str) -> Sql {
 
 /// The posts of `types` named one of `names`, in `get_page_by_path()`'s
 /// order: published first, then any but a draft, a pending or an auto draft.
-fn named_sql(names: &[Vec<u8>], types: &'static str) -> Sql {
+fn named_sql(names: &[Vec<u8>], types: &[&str]) -> Sql {
     let mut sql = select_posts(" FROM {prefix}posts WHERE post_type IN (");
-    sql.push(types);
-    sql.push(") AND post_name IN (");
+    list(&mut sql, types.iter().map(|t| Bind::Text((*t).to_string())));
+    sql.push(" AND post_name IN (");
     list(
         &mut sql,
         std::iter::once(Bind::Text(String::new())).chain(
@@ -471,13 +471,21 @@ impl Db {
     /// `get_page_by_path()`'s candidates: the pages and attachments of any
     /// status named one of `names`, a published one first.
     pub async fn named_pages(&self, names: &[Vec<u8>]) -> Result<Vec<Post>, DbError> {
-        self.select(named_sql(names, "'page', 'attachment'")).await
+        self.select(named_sql(names, &["page", "attachment"])).await
+    }
+
+    /// `get_page_by_path( $name, OBJECT, $post_type )`'s candidates: the
+    /// posts of `post_type` and the attachments named one of `names`, in
+    /// the same order.
+    pub async fn named_of(&self, names: &[Vec<u8>], post_type: &str) -> Result<Vec<Post>, DbError> {
+        self.select(named_sql(names, &[post_type, "attachment"]))
+            .await
     }
 
     /// `get_page_by_path( $name, OBJECT, 'post' )`'s candidates: the posts
     /// and attachments named one of `names`, in the same order.
     pub async fn named_posts(&self, names: &[Vec<u8>]) -> Result<Vec<Post>, DbError> {
-        self.select(named_sql(names, "'post', 'attachment'")).await
+        self.select(named_sql(names, &["post", "attachment"])).await
     }
 
     /// `redirect_guess_404_permalink()`'s guess: the first published post
@@ -1819,8 +1827,9 @@ impl Db {
     }
 
     /// `get_lastpostmodified( 'GMT' )`: the latest modified or published
-    /// time of a published post of a public type, `None` without one.
-    pub async fn last_post_modified(&self) -> Result<Option<String>, DbError> {
+    /// time of a published post of a public type, the core ones and the
+    /// `extra` ones extensions registered, `None` without one.
+    pub async fn last_post_modified(&self, extra: &[&str]) -> Result<Option<String>, DbError> {
         let mut sql = Sql::new("SELECT ");
         Engine::date_text(
             &mut sql,
@@ -1829,8 +1838,12 @@ impl Db {
         );
         sql.push(
             " AS latest FROM {prefix}posts WHERE post_status = 'publish' \
-             AND post_type IN ('post', 'page', 'attachment')",
+             AND post_type IN (",
         );
+        let types = ["post", "page", "attachment"]
+            .into_iter()
+            .chain(extra.iter().copied());
+        list(&mut sql, types.map(|t| Bind::Text(t.to_string())));
         self.latest(sql).await
     }
 
@@ -2690,9 +2703,11 @@ mod tests;
 
 mod accounts;
 pub mod cache;
+mod core_index;
 pub mod delta;
 mod dialect;
 mod install;
+mod open;
 mod people;
 mod record;
 mod statement;
@@ -2700,6 +2715,7 @@ mod write;
 
 pub use accounts::{Accounts, Granted};
 pub use install::{Installer, Rows};
+pub use open::Open;
 pub use statement::Column;
 pub use write::{
     CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,

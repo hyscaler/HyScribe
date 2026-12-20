@@ -27,11 +27,12 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 22] = [
+const LISTS: [(&str, List); 26] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -42,7 +43,9 @@ const LISTS: [(&str, List); 22] = [
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
     ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.core_capabilities", |g| &mut g.core_capabilities),
     ("roles.copy_from", |g| &mut g.copy_from),
+    ("capabilities.core_posts", |g| &mut g.core_posts),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
     ("options.read", |g| &mut g.read_options),
@@ -50,6 +53,7 @@ const LISTS: [(&str, List); 22] = [
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
+    ("database.indexes", |g| &mut g.database.indexes),
 ];
 
 /// Each flag an item can be.
@@ -101,7 +105,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 29] = [
+pub const HEADINGS: [(&str, &str); 33] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -118,7 +122,15 @@ pub const HEADINGS: [(&str, &str); 29] = [
     ("transients.site", "Site transients"),
     ("roles.names", "Roles it adds"),
     ("roles.capabilities", "Capabilities it gives roles"),
+    (
+        "roles.core_capabilities",
+        "WordPress capabilities its roles hold",
+    ),
     ("roles.copy_from", "Roles it copies"),
+    (
+        "capabilities.core_posts",
+        "WordPress posts it creates on activation and upgrade",
+    ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
     ("request.cookies", "Cookies it reads"),
@@ -126,10 +138,12 @@ pub const HEADINGS: [(&str, &str); 29] = [
     ("users.logins", "Reads of users"),
     ("users.meta", "User meta it reads"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
+    ("capabilities.image_sizes", "Image sizes it adds"),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
     ("database.personal", "Personal data in the database"),
+    ("database.indexes", "Indexes it adds to WordPress's tables"),
     (LIMITS, "Limits"),
 ];
 
@@ -160,6 +174,10 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
         "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
+        "roles.core_capabilities" => match crate::grants::reaching(name) {
+            Some(what) => what.into(),
+            None => name.into(),
+        },
         "database.read" => match crate::tables::shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.into(),
@@ -225,7 +243,7 @@ pub fn granted(
             "{item} is required: the extension does not run without it"
         ));
     }
-    let grants = effective(manifest, approved);
+    let mut grants = effective(manifest, approved);
     // The one grant that needs another: a required read of `users` is
     // refused with the reason when its profiles are not approved.
     let item = "database.read:users";
@@ -236,6 +254,20 @@ pub fn granted(
         return Err(format!(
             "{item} is required but needs users.profiles, which is not approved"
         ));
+    }
+    // Likewise `[roles] core_capabilities` needs `[roles] names`, which
+    // `Grants::check` refuses without: the capabilities go with the roles.
+    if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
+        let required = mandatory(manifest);
+        if let Some(item) = required
+            .iter()
+            .find(|item| item.starts_with("roles.core_capabilities:"))
+        {
+            return Err(format!(
+                "{item} is required but needs a roles.names item, which is not approved"
+            ));
+        }
+        grants.core_capabilities.clear();
     }
     Ok((grants, manifest.limits))
 }
@@ -304,13 +336,16 @@ fn every_field(grants: Grants, tables: Tables) {
         site_transients: _,
         roles: _,
         capabilities: _,
+        core_capabilities: _,
         copy_from: _,
+        core_posts: _,
         hosts: _,
         client: _,
         profiles: _,
         logins: _,
         user_meta: _,
         hash_schemes: _,
+        image_sizes: _,
         database: _,
         read_options: _,
         cookies: _,
@@ -321,6 +356,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read: _,
         write: _,
         personal: _,
+        indexes: _,
     } = tables;
 }
 

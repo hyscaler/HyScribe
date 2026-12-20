@@ -17,8 +17,8 @@ use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
 use crate::manifest::Kind;
 use crate::{
-    Extension, Extensions, Fault, Grants, Host, Limits, Package, Report, Request, Site, decisions,
-    items, manifest, origin,
+    Extension, Extensions, Fault, Grants, Host, Limits, Package, Report, Request, Site, Tables,
+    decisions, items, manifest, origin,
 };
 
 /// The files an extension loads from; a change to any is a new version, so
@@ -499,35 +499,46 @@ impl Runtime {
             Err(why) => return Err(Fault::Refused(format!("{why}; {DECIDE}"))),
         };
         let (set, _) = self.set(files, None, &site);
-        self.with(set.list.clone(), installed, granted, site)
+        self.with(set.list.clone(), Vec::new(), installed, granted, site)
     }
 
     /// The request running the `uninstall` export of `installed`, which is
     /// inactive, alone, with the grants its approved items give, whatever
     /// its mandatory ones: the tables and roles its manifest declares it
-    /// may drop and remove all the same (ADR 0032).
+    /// may drop and remove all the same (ADR 0032). The plugins active for
+    /// `files` keep the indexes they declare too.
     pub fn uninstalling(
         &self,
+        files: &[String],
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let approved = decisions::approved(installed).ok().flatten();
         let manifest = &installed.manifest;
         let grants = items::effective(manifest, &approved.unwrap_or_default());
-        self.with(Vec::new(), installed, (grants, manifest.limits), site)
+        let others = installed::list(&self.plugins).into_iter();
+        let active = |file: &String| files.contains(file);
+        let others = others.filter(|other| other.manifest.replaces.as_ref().is_some_and(active));
+        let others = others.map(|other| other.manifest.grants.database);
+        let granted = (grants, manifest.limits);
+        self.with(Vec::new(), others.collect(), installed, granted, site)
     }
 
-    /// A request over `list` and, last, `installed` loaded anew with `granted`.
+    /// A request over `list` and, last, `installed` loaded anew with
+    /// `granted`, beside the tables of `others`.
     fn with(
         &self,
         mut list: Vec<Arc<Extension>>,
+        others: Vec<Tables>,
         installed: &Installed,
         granted: (Grants, Limits),
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let (prepared, host) = self.prepare(installed, granted)?;
         list.push(Arc::new(prepared.start(Some(&site))?));
-        let set = Arc::new(Extensions::new(list));
+        let mut set = Extensions::new(list);
+        set.others = others;
+        let set = Arc::new(set);
         Ok(Request::new(host, &set, site))
     }
 

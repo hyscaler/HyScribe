@@ -15,6 +15,7 @@ use tower::ServiceExt;
 use super::*;
 
 mod golden;
+mod media_edit;
 mod uploads;
 pub(crate) mod url_details;
 mod writes;

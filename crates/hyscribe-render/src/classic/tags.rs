@@ -183,7 +183,7 @@ impl Classic {
                         .filter(|c| *c != b"has-post-thumbnail");
                     classes = kept.collect::<Vec<_>>().join(&b' ');
                 }
-                [&b"class=\""[..], &classes, b"\""].concat()
+                [&b"class=\""[..], esc_attr(&classes).as_bytes(), b"\""].concat()
             }
             ("the_content", 0) => {
                 let post = self.needs_post(request)?;

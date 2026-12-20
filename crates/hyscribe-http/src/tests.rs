@@ -869,6 +869,7 @@ async fn canonical_redirects_match_wordpress() {
         ("/?year=2026&monthnum=13&day=5", "/?m=202613"),
         ("/?year=2026&monthnum=4&day=31", "/?m=202604"),
         ("/?year=40000&monthnum=1&day=1", "/?m=4000001"),
+        ("/?year=4294967297&monthnum=1&day=1", "/?m=429496729701"),
         ("/?year=2026&monthnum=2&day=29", "/?m=202602"),
         ("/?year=1900&monthnum=2&day=29", "/?m=190002"),
         // A `name` or `pagename` that finds nothing goes where
@@ -1394,14 +1395,17 @@ async fn reads_give_every_post_meta_value() {
     .unwrap();
 }
 
-/// A read that fails answers its type's default and keeps the error; the
-/// site's global styles fail to load.
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_reads_answer_defaults() {
-    use hyscribe_render::site::Site as _;
+/// A site whose tables do not exist, so each of its reads fails, with
+/// `rewriter` as its rewriter.
+pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
-    let site = Arc::new(Site {
+    site_over(rewriter, config).await
+}
+
+/// A bare site over `config`, with `rewriter` as its rewriter.
+pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Database) -> Arc<Site> {
+    Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),
         home: String::new(),
@@ -1412,7 +1416,7 @@ async fn failed_reads_answer_defaults() {
             None,
             Arc::new(hyscribe_render::theme::twentytwentyfive()),
         ))),
-        rewriter: Arc::default(),
+        rewriter: Arc::new(rewriter),
         compiled: Arc::default(),
         salts: Vec::new(),
         salt_warning: Arc::default(),
@@ -1443,7 +1447,15 @@ async fn failed_reads_answer_defaults() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-    });
+    })
+}
+
+/// A read that fails answers its type's default and keeps the error; the
+/// site's global styles fail to load.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reads_answer_defaults() {
+    use hyscribe_render::site::Site as _;
+    let site = missing_tables(Default::default()).await;
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
     let handle = tokio::runtime::Handle::current();
@@ -5653,4 +5665,23 @@ async fn a_site_names_the_salts_it_cannot_sign_with() {
         missing_salts_warning(&all)
     );
     assert_eq!(bare.missing_salts_once(|_| None), None);
+}
+
+#[test]
+fn a_day_the_month_does_not_have_is_an_invalid_date() {
+    let invalid = |query: &str| {
+        let query = query
+            .split('&')
+            .map(|pair| pair.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        query::date_query(&query).invalid
+    };
+    assert!(invalid("year=2026&monthnum=2&day=30"));
+    assert!(invalid("year=2026&monthnum=4&day=31"));
+    assert!(invalid("year=1900&monthnum=2&day=29"));
+    assert!(invalid("year=4294967297&monthnum=1&day=1"));
+    assert!(!invalid("year=2024&monthnum=2&day=29"));
+    assert!(!invalid("year=2026&monthnum=12&day=31"));
+    assert!(!invalid("year=2026&day=31"));
 }

@@ -12,7 +12,9 @@ use hyscribe_phpser::{Key, Maybe, Value, is_empty_string, lookup, maybe_unserial
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::balance::force_balance_tags;
 use hyscribe_render::formatting::sanitize_user;
-use hyscribe_render::permalinks::{author_posts_url, permalink, search_link, term_link};
+use hyscribe_render::permalinks::{
+    author_posts_url, permalink, post_type_archive_link, search_link, term_link,
+};
 use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms};
@@ -23,8 +25,9 @@ use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 15] = [
+pub(super) const NAMES: [&str; 16] = [
     "get_permalink",
+    "get_post_type_archive_link",
     "the_title_attribute",
     "force_balance_tags",
     "get_post_field",
@@ -67,12 +70,19 @@ pub(super) fn answer(
 ) -> Result<Value, &'static str> {
     Ok(match (name, args) {
         ("get_permalink", [id]) => match post(reads, id, readable)? {
-            Some(post) if LINKED.contains(&post.post_type.as_str()) => {
+            Some(post)
+                if LINKED.contains(&post.post_type.as_str())
+                    || reads.post_types().iter().any(|k| k.name == post.post_type) =>
+            {
                 Value::String(permalink(reads, &post))
             }
             Some(_) => return Err(UNSERVED),
             None => Value::Bool(false),
         },
+        ("get_post_type_archive_link", [Value::String(name)]) => {
+            let link = post_type_archive_link(reads, &String::from_utf8_lossy(name));
+            link.map_or(Value::Bool(false), Value::String)
+        }
         ("get_post_field", [Value::String(field), id]) => {
             let post = post(reads, id, readable)?;
             let value = match &field[..] {

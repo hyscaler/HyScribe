@@ -55,9 +55,15 @@ pub struct Grants {
     /// `[roles] capabilities`: the capabilities it gives or takes from any
     /// role, its own included.
     pub capabilities: BTreeSet<String>,
+    /// `[roles] core_capabilities`: WordPress's own capabilities its roles
+    /// may hold, each one of [`ROLE_CEILING`].
+    pub core_capabilities: BTreeSet<String>,
     /// `[roles] copy_from`: the roles whose capabilities its roles copy or
     /// are brought in line with (SDK 0.9).
     pub copy_from: BTreeSet<String>,
+    /// `[capabilities] core_posts`: the WordPress post types it inserts in
+    /// `activate` and `upgrade`, `page` alone.
+    pub core_posts: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
@@ -74,6 +80,9 @@ pub struct Grants {
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
+    /// `[capabilities] image_sizes`: the image sizes it adds with
+    /// `add_image_size()` (SDK 0.8).
+    pub image_sizes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -205,6 +214,88 @@ const CORE_CAPABILITIES: [&str; 57] = [
 /// only read, and write or manage nothing.
 pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
 
+/// The most of WordPress's capabilities `[roles] core_capabilities` may
+/// give the roles an extension adds: the editor's without `unfiltered_html`,
+/// with `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import`
+/// and `export`. Three reach past content. `edit_theme_options` changes
+/// menus and widgets, and in a block theme opens the Site Editor, which
+/// writes the templates every page shows. `level_8` and `level_9` rank a role
+/// above an editor for plugins that test user levels. `list_users` only
+/// reads the users list. None creates, edits or promotes a user, installs or
+/// edits plugins or themes, reaches options or code, or lets markup past
+/// kses.
+pub const ROLE_CEILING: [&str; 39] = [
+    "read",
+    "moderate_comments",
+    "manage_categories",
+    "manage_links",
+    "upload_files",
+    "edit_posts",
+    "edit_others_posts",
+    "edit_published_posts",
+    "publish_posts",
+    "delete_posts",
+    "delete_others_posts",
+    "delete_published_posts",
+    "delete_private_posts",
+    "edit_private_posts",
+    "read_private_posts",
+    "edit_pages",
+    "edit_others_pages",
+    "edit_published_pages",
+    "publish_pages",
+    "delete_pages",
+    "delete_others_pages",
+    "delete_published_pages",
+    "delete_private_pages",
+    "edit_private_pages",
+    "read_private_pages",
+    "list_users",
+    "edit_theme_options",
+    "import",
+    "export",
+    "level_0",
+    "level_1",
+    "level_2",
+    "level_3",
+    "level_4",
+    "level_5",
+    "level_6",
+    "level_7",
+    "level_8",
+    "level_9",
+];
+
+/// What a few of [`ROLE_CEILING`]'s capabilities reach beyond content, as
+/// the Plugins screen says it.
+const REACHING: [(&str, &str); 4] = [
+    (
+        "edit_theme_options",
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor, which writes the templates every page shows",
+    ),
+    (
+        "level_8",
+        "level_8: ranks the role above an editor for plugins that test user levels",
+    ),
+    (
+        "level_9",
+        "level_9: ranks the role above an editor for plugins that test user levels",
+    ),
+    ("list_users", "list_users: reads the list of users"),
+];
+
+/// What `cap` of [`ROLE_CEILING`] reaches beyond content, in words that
+/// begin with its name; none for one that stays within content.
+pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
+    REACHING
+        .iter()
+        .find(|(name, _)| *name == cap)
+        .map(|(_, what)| *what)
+}
+
+/// The WordPress post types `[capabilities] core_posts` may name.
+const CORE_POSTS: [&str; 1] = ["page"];
+
 /// Whether `cap` is one of WordPress's own capabilities.
 pub(crate) fn core_capability(cap: &str) -> bool {
     CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
@@ -283,6 +374,101 @@ const PROFILE_META: [&str; 11] = [
     "youtube",
 ];
 
+/// The option names WordPress reads or writes by a literal name
+/// (`reference/options/core-names.sh`), one per line.
+const CORE_OPTIONS: &str = include_str!("grants/core-options.txt");
+
+/// The names core builds for what it registers (`reference/options/built-names.php`).
+const BUILT_OPTIONS: &str = include_str!("grants/built-options.txt");
+
+/// Every option name of WordPress's own that is fixed, in lines.
+fn core_names() -> impl Iterator<Item = &'static str> {
+    CORE_OPTIONS.lines().chain(BUILT_OPTIONS.lines())
+}
+
+/// Families no prefix may reach: core builds their names from a key, an ID,
+/// a theme or a taxonomy at run time, and `wp_` and HyScribe's own are reserved.
+const RESERVED_OPTIONS: [&str; 12] = [
+    "_transient_",
+    "_site_transient_",
+    "theme_mods_",
+    "mods_",
+    "default_term_",
+    "new_user_",
+    "plugins_delete_result_",
+    "revision-upgrade-",
+    "connectors_",
+    "wp_",
+    "hyscribe_",
+    "_hyscribe",
+];
+
+/// The shortest prefix an options grant may end in `*`.
+const SHORTEST_PREFIX: usize = 4;
+
+/// Whether `name` is an option of WordPress's or HyScribe's own, compared
+/// without case, as the option names' collation compares them.
+fn core_option(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    RESERVED_OPTIONS
+        .iter()
+        .any(|family| name.starts_with(family))
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| name.ends_with(tail))
+        || core_names().any(|core| core == name)
+}
+
+/// Why the options entry `grant` may not stand: a `*` only ends a prefix, and
+/// a prefix is long enough and reaches no secret, core option or reserved family.
+fn option_prefix_refusal(grant: &str) -> Option<String> {
+    let Some(prefix) = grant.strip_suffix('*') else {
+        return grant
+            .contains('*')
+            .then(|| format!("option {grant}: a * ends a prefix"));
+    };
+    let lower = prefix.to_ascii_lowercase();
+    let covers = |name: &str| name.starts_with(&lower);
+    let reaches = lower.len() < SHORTEST_PREFIX
+        || prefix.contains('*')
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| lower.contains(tail))
+        || RESERVED_OPTIONS
+            .iter()
+            .any(|family| covers(family) || lower.starts_with(family))
+        || core_names().any(covers)
+        || sqlcheck_secrets().any(covers);
+    reaches.then(|| {
+        format!(
+            "option prefix {grant} is under {SHORTEST_PREFIX} bytes, has a * inside, or reaches an option of WordPress's or HyScribe's own"
+        )
+    })
+}
+
+/// An entry of `ours` that a prefix of `theirs` reaches, or that is a prefix
+/// reaching a name or prefix of `theirs`, compared without case. Two exact
+/// names alone are no clash: extensions have always shared an option.
+pub(crate) fn option_clash(ours: &BTreeSet<String>, theirs: &BTreeSet<String>) -> Option<String> {
+    let overlap = |mine: &str, other: &str| {
+        let (a, b) = (mine.trim_end_matches('*'), other.trim_end_matches('*'));
+        let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+        let (mine_prefix, other_prefix) = (mine.ends_with('*'), other.ends_with('*'));
+        other_prefix && a.starts_with(&b) || mine_prefix && b.starts_with(&a)
+    };
+    ours.iter()
+        .find(|mine| theirs.iter().any(|other| overlap(mine, other)))
+        .cloned()
+}
+
+/// The names [`secret_option`] refuses outright and the tails it refuses
+/// after any prefix.
+fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
+    hyscribe_sqlcheck::SECRET_OPTIONS
+        .into_iter()
+        .chain(hyscribe_sqlcheck::SECRET_TAILS)
+}
+
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
 const REFUSED: [&str; 1] = ["phpmailer_init"];
@@ -293,7 +479,7 @@ impl Grants {
         SENSITIVE.contains(&hook)
             || PREFIXED.iter().any(|(prefix, own)| {
                 hook.strip_prefix(prefix)
-                    .is_some_and(|name| !(*own && self.options.contains(name)))
+                    .is_some_and(|name| !(*own && self.option_granted(name)))
             })
     }
 
@@ -347,7 +533,23 @@ impl Grants {
                 "Capabilities it gives roles",
                 self.capabilities.iter().cloned().collect(),
             ),
+            (
+                "WordPress capabilities its roles hold",
+                self.core_capabilities.iter().cloned().collect(),
+            ),
+            (
+                "Capabilities of its roles that reach past content",
+                REACHING
+                    .iter()
+                    .filter(|(cap, _)| self.core_capabilities.contains(*cap))
+                    .map(|(_, what)| (*what).to_string())
+                    .collect(),
+            ),
             ("Roles it copies", self.copy_from.iter().cloned().collect()),
+            (
+                "WordPress posts it creates on activation and upgrade",
+                self.core_posts.iter().cloned().collect(),
+            ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
@@ -362,6 +564,10 @@ impl Grants {
             (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
+            ),
+            (
+                "Image sizes it adds",
+                self.image_sizes.iter().cloned().collect(),
             ),
         ];
         lists
@@ -425,11 +631,45 @@ impl Grants {
                 "{cap} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
             ));
         }
+        if let Some(cap) = self
+            .core_capabilities
+            .iter()
+            .find(|cap| !ROLE_CEILING.contains(&cap.as_str()))
+        {
+            return Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ));
+        }
+        if !self.core_capabilities.is_empty() && self.roles.is_empty() {
+            return Err("[roles] core_capabilities needs [roles] names".into());
+        }
+        if let Some(post_type) = self
+            .core_posts
+            .iter()
+            .find(|post_type| !CORE_POSTS.contains(&post_type.as_str()))
+        {
+            return Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
+            ));
+        }
         // The option names' collation ignores case, accents, control
         // characters and trailing spaces: only case is left to compare.
         let plain = |name: &&String| {
             name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
         };
+        if let Some(prefix) = self
+            .options
+            .iter()
+            .map(String::as_str)
+            .find_map(option_prefix_refusal)
+        {
+            return Err(prefix);
+        }
+        if let Some(option) = self.read_options.iter().find(|option| option.contains('*')) {
+            return Err(format!(
+                "option {option} under [options] read: a read names an option, a prefix is granted to write in [capabilities] options"
+            ));
+        }
         let options = self.options.iter().chain(&self.read_options);
         if let Some(option) = options.clone().find(|option| !plain(option)) {
             return Err(format!(
@@ -508,9 +748,19 @@ impl Grants {
 
     /// The option `name`, to read or write.
     pub(crate) fn option(&self, name: &str) -> Result<(), String> {
-        allow(self.options.contains(name), || {
+        allow(self.option_granted(name), || {
             format!("option {name} is not in the manifest")
         })
+    }
+
+    /// Whether `[capabilities] options` names `name`: exactly, as the
+    /// administrator approves it by name even when it is WordPress's own, or
+    /// under a prefix ending in `*`, which never reaches a secret or an option
+    /// of WordPress's or HyScribe's own, whatever the manifest says.
+    fn option_granted(&self, name: &str) -> bool {
+        // The exact name alone is what lets a manifest name a core option.
+        self.options.contains(name)
+            || named(&self.options, name) && !secret_option(name) && !core_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.
@@ -565,17 +815,26 @@ impl Grants {
     }
 
     /// `cap` given to or taken from `role`: its own capabilities on any
-    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names.
+    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names
+    /// and those `[roles] core_capabilities` names.
     pub(crate) fn role_capability(&self, role: &str, cap: &str) -> Result<(), String> {
-        let allowed = ROLE_ALLOWLIST.contains(&cap) && self.roles.contains(role);
+        let named = ROLE_ALLOWLIST.contains(&cap) && self.capabilities.contains(cap)
+            || ROLE_CEILING.contains(&cap) && self.core_capabilities.contains(cap);
         allow(
-            self.own_capability(cap) || allowed && self.capabilities.contains(cap),
+            self.own_capability(cap) || named && self.roles.contains(role),
             || {
                 format!(
                     "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
                 )
             },
         )
+    }
+
+    /// A post of the WordPress type `name` inserted, `page` alone.
+    pub(crate) fn core_post(&self, name: &str) -> Result<(), String> {
+        allow(self.core_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] core_posts")
+        })
     }
 
     /// The capability `name`, to give or take from a role.
@@ -674,6 +933,13 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// `add_image_size( $name )`: a size the manifest names.
+    pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
+        allow(self.image_sizes.contains(name), || {
+            format!("image size {name} is not in the manifest")
         })
     }
 

@@ -23,6 +23,10 @@ fn with(users: Shown, logins: bool, sql: &str) -> Result<(String, Vec<String>), 
     Ok((checked.1, checked.2))
 }
 
+fn names_of(list: &[&str]) -> std::collections::BTreeSet<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
+}
+
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
@@ -93,6 +97,62 @@ fn options_read_as_the_names_granted() {
         accepted("WITH c AS (SELECT option_name FROM wp_options) SELECT * FROM c").0,
         format!("WITH `c` AS (SELECT `option_name` FROM {scope}) SELECT * FROM `c`")
     );
+}
+
+#[test]
+fn option_prefixes_read_and_write_less_the_secrets() {
+    let granted = names_of(&["woocommerce_*", "ext"]);
+    let prefixed = crate::Scopes {
+        options_read: granted.clone(),
+        options_write: granted,
+        ..scopes()
+    };
+    let read = run_scoped(
+        &Prepared::raw("SELECT option_name FROM wp_options").unwrap(),
+        false,
+        &prefixed,
+    )
+    .unwrap();
+    // The exact name, then the prefix (its text and its bytes), then the
+    // secrets a prefix could reach: the keys and salts, and any user_roles.
+    let hexes = crate::SECRET_OPTIONS.map(|name| {
+        name.bytes()
+            .fold(String::new(), |all, b| format!("{all}{b:02X}"))
+    });
+    let mut expected = strings(&[
+        "ext",
+        "657874",
+        "woocommerce\\_%",
+        "776F6F636F6D6D657263655F%",
+    ]);
+    expected.extend(hexes);
+    expected.push("%757365725F726F6C6573".into());
+    expected.push("%5F7061757365645F657874656E73696F6E73".into());
+    assert_eq!(read.2, expected);
+    assert!(read.1.contains("(HEX(`option_name`) LIKE ?)"), "{}", read.1);
+    // Only a prefix brings the secrets' condition.
+    let exact = run_scoped(
+        &Prepared::raw("SELECT option_name FROM wp_options").unwrap(),
+        false,
+        &crate::Scopes {
+            options_read: names_of(&["ext"]),
+            ..scopes()
+        },
+    )
+    .unwrap();
+    assert!(!exact.1.contains("HEX(`option_name`) LIKE"), "{}", exact.1);
+    // A write by a literal under the prefix, but not of a secret or outside.
+    let write = |name: &str| {
+        let sql = format!("INSERT INTO wp_options (option_name) VALUES ('{name}')");
+        run_scoped(&Prepared::raw(&sql).unwrap(), false, &prefixed).is_ok()
+    };
+    assert!(write("woocommerce_flat_rate_3_settings"));
+    assert!(write("woocommerce_"));
+    assert!(!write("woocommerce_wp_user_roles"));
+    assert!(!write("woocommerce_abc123_paused_extensions"));
+    assert!(!write("woocomme"));
+    assert!(!write("blogname"));
+    assert!(!write("WOOCOMMERCE_x"));
 }
 
 #[test]
@@ -575,6 +635,13 @@ fn writes_choose_their_rows_from_the_scope_first() {
         strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"])
     );
     assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    // Also when it has the written table's own name.
+    let sql = "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id IN (SELECT post_id FROM wp_postmeta)";
+    let (sql, values) = accepted(sql);
+    let scoped =
+        "IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM";
+    assert!(sql.contains(scoped), "{sql}");
+    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
     // A table that is not scoped is written as it was.
     assert_eq!(
         accepted("DELETE FROM wp_log WHERE a = 1").0,
@@ -700,16 +767,41 @@ fn inserts_take_rows_of_granted_keys() {
         assert_eq!(run(sql, false), Err(replaced.clone()), "{sql}");
     }
     assert_eq!(
+        accepted("INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' AS k FROM wp_posts"),
+        (
+            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`) SELECT `ID`, ? AS `k` FROM `wp_posts`".into(),
+            strings(&["_ext"]),
+        )
+    );
+    for sql in [
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_seen' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT '_ext', post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT *, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT p.*, '_ext' FROM wp_posts p",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext', 1 FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_value) SELECT ID, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta SELECT 1, ID, '_ext', 'x' FROM wp_posts",
+    ] {
+        assert_eq!(run(sql, false), Err(ungranted.clone()), "{sql}");
+    }
+    assert_eq!(
         run(
-            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
+            "INSERT INTO wp_postmeta (meta_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
             false
         ),
-        Err(not_allowed("INSERT ... SELECT into a row scoped table"))
+        Err(id)
+    );
+    assert_eq!(
+        run(
+            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT 1, '_ext' UNION SELECT 2, '_seen'",
+            false
+        ),
+        Err(not_allowed("INSERT ... UNION into a row scoped table"))
     );
 }
 
-/// A checked statement says whether it names a row scoped table, at any
-/// depth, so the host keeps it off an extension's own database account.
 #[test]
 fn statements_tell_whether_they_name_a_row_scoped_table() {
     let none = std::collections::BTreeSet::new();

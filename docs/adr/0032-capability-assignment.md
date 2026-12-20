@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17
+- Status: Accepted (2026-12-15), amended 2026-12-17 and 2026-12-20
 - Date: 2026-12-15
 
 ## Context
@@ -69,9 +69,11 @@ Each item, refused:
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
+| `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
 | `database.personal` | the personal columns are left out of the derived tables, as without the grant today |
+| `database.indexes:<table>.<name>(<columns>)` | `db::add_index` of it answers `denied` and nothing is added to the core table; the plugin's statements run without the index, slower, as PHP's run when its `ALTER TABLE` failed |
 
 The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
 
@@ -128,7 +130,7 @@ Following ADR 0008: wp-admin's markup and classes, under `/hs-admin/`, URLs with
 
 - **Plugins screen.** Each extension's row gets the row actions `Permissions` and `Roles` (through `plugin_action_links`, as a PHP plugin adds its `Settings` link). HyScribe's part of the row says how many items are refused and how many are pending, instead of today's whole list, which moves to the permissions screen
 - **Permissions** (`/hs-admin/plugin-permissions?plugin=<file>`): `div.wrap`, `h1` "Permissions for <name>", then one `table.form-table` section per kind, the headings as `Grants::listed` names them ("Options", "Sends requests to", "Tables it writes"). Each row is a `fieldset` of checkboxes, one an item, each with its description and a `p.description` for core tables and personal data in words, as ADR 0025 words them. Mandatory items are checked and `disabled`, with "Required by this plugin". Sensitive hooks are in their own section inside `div.notice.notice-warning.inline` with ADR 0022's warning. Pending items carry `span.update-plugins`' count style beside the section heading. The form ends with `submit_button()`'s markup: "Save Changes", or "Activate with these permissions" when reached from Activate
-- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
+- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
 - **Roles** (`/hs-admin/plugin-roles?plugin=<file>`): `div.wrap`, `h1` "Roles for <name>", a short paragraph saying the choice is saved in the site's roles and kept by PHP WordPress, then a `table.wp-list-table.widefat.fixed.striped` with one row per capability and one column per role, as `WP_Roles` names them, with a checkbox in each cell (`th.check-column`'s markup). Each capability row says what it opens: the admin pages added with it, by title, and settings pages. Below, read only, the capabilities its pages need that it cannot assign (see below), each with the reason
 - The two screens share a `nav-tab-wrapper` (`Permissions | Roles`), as Site Health's tabs do
 - Every string the screens print from a manifest, a page title or a role name goes through `esc_html` or `esc_attr`
@@ -236,6 +238,8 @@ Decided 2026-12-17: refusing `database.own:<table>` or `roles.names:<role>` is a
 ### Copying roles: the source is a grant
 
 `roles::add_from` and `roles::sync` (SDK 0.8) checked only that the role written was declared, then took every capability of the source role, so a manifest with one role and no capabilities could copy the administrator's `manage_options`, `edit_users` and `unfiltered_html`, which approval never showed. Since SDK 0.9 the source is part of the grant: `[roles] copy_from` lists the roles a plugin copies from or brings its roles in line with, one item each, `roles.copy_from:<role>`, shown as "creates roles with the capabilities of <role>". A source not declared is denied; one refused or pending answers false and changes nothing, as a withheld role does; an approved one is copied as stored, as PHP's `add_role( $role, $name, get_role( $from )->capabilities )` copies it, so a port such as WooCommerce, whose `shop_manager` is built from core capabilities, keeps working once its owner approves the copy. A copy of the administrator, or of any role holding one of the capabilities listed under the defaults above, is cautious and shown unchecked.
+
+Decided 2026-12-20 (the owner's option B for the question of core roles as sources): consent per source is the rule for core roles. A source the manifest lists under `copy_from` and the owner approved is copied as stored; a declared source the owner refused or left pending answers false and changes nothing. A source the manifest does not list is not denied outright: each capability that `add_from` copies, and each that `sync` would change, must be one `[roles] capabilities` names, as `roles::add` requires, so a role of its own, or a role made only of capabilities the manifest names, stays a source without a declaration, and `author`, `editor` or `administrator` without one is refused. The two checks never widen each other: the strict check applies exactly where no consent was asked.
 
 ### Updates: renewed items
 

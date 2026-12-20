@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The site editor's `wp_template` and `wp_template_part` posts, used in
-//! place of the theme's files, their content as saved (no hooked blocks).
+//! place of the theme's files, their content as saved, with the blocks
+//! extensions hooked into them.
 
 use hyscribe_model::{Post, PostQuery, Term};
-use hyscribe_phpser::is_empty_string;
+use hyscribe_phpser::{Value, is_empty_string};
+
+use crate::block_hooks::{
+    Callback, TemplateFields, apply_block_hooks_to_content, ignored_meta, in_template_part,
+    template_context,
+};
+use crate::template_types::theme_default_type;
 
 use crate::formatting::sanitize_title_for_query;
 use crate::post::page_template_slug;
@@ -58,10 +65,13 @@ pub fn block_template(
         .filter(|slug| !posts.iter().any(|post| post.name == slug.as_bytes()))
         .filter_map(|slug| theme.template(std::slice::from_ref(slug)))
         .map(|(slug, content)| {
+            let (title, description) = file_text(theme, slug.as_bytes(), false);
+            let text = Text::new(title, description, "publish", "theme");
             (
                 priority(slug.as_bytes()),
                 slug.into_bytes(),
                 content.to_vec(),
+                text,
             )
         })
         .collect::<Vec<_>>();
@@ -71,11 +81,86 @@ pub fn block_template(
             Some((_, file)) if is_empty_string(&post.content) => file.to_vec(),
             _ => post.content,
         };
-        (priority(&post.name), post.name, content)
+        let text = Text::new(post.title, post.excerpt, &post.status, "custom");
+        (priority(&post.name), post.name, content, text)
     });
     // The first of those of the highest priority, as PHP's sort is stable.
     let first = customised.chain(files).min_by_key(|(at, ..)| *at);
-    first.map(|(_, slug, content)| (slug, content))
+    first.map(|(_, slug, content, text)| {
+        let context = template_context(&text.fields(theme, &slug, &content, None));
+        let hooked = apply_block_hooks_to_content(
+            &content,
+            &context,
+            Callback::InsertAndSet,
+            theme.slug().as_bytes(),
+        );
+        (slug, hooked)
+    })
+}
+
+/// What a template's title, description, status and source are.
+struct Text {
+    title: Vec<u8>,
+    description: Vec<u8>,
+    status: String,
+    source: &'static str,
+}
+
+impl Text {
+    fn new(title: Vec<u8>, description: Vec<u8>, status: &str, source: &'static str) -> Self {
+        Self {
+            title,
+            description,
+            status: status.to_string(),
+            source,
+        }
+    }
+
+    /// The `WP_Block_Template` fields of `slug` hooks are handed.
+    fn fields<'a>(
+        &'a self,
+        theme: &'a Theme,
+        slug: &'a [u8],
+        content: &'a [u8],
+        area: Option<&'a [u8]>,
+    ) -> TemplateFields<'a> {
+        TemplateFields {
+            theme: theme.slug().as_bytes(),
+            slug,
+            kind: if area.is_some() {
+                "wp_template_part"
+            } else {
+                "wp_template"
+            },
+            area,
+            title: &self.title,
+            description: &self.description,
+            status: &self.status,
+            source: self.source,
+            content,
+        }
+    }
+}
+
+/// The title and description of a theme's template file, as
+/// `_build_block_template_result_from_file()` has them: a default type's
+/// own, else the `title` of `theme.json`'s entry, else the slug.
+fn file_text(theme: &Theme, slug: &[u8], part: bool) -> (Vec<u8>, Vec<u8>) {
+    if !part && let Some(found) = theme_default_type(theme, slug) {
+        return found;
+    }
+    let list = theme.theme_json_list(if part {
+        "templateParts"
+    } else {
+        "customTemplates"
+    });
+    let title = list
+        .iter()
+        .rfind(|entry| entry.get_str("name").map(Value::to_php_string).as_deref() == Some(slug))
+        .and_then(|entry| entry.get_str("title"))
+        .map(Value::to_php_string)
+        .filter(|title| !is_empty_string(title));
+    (title.unwrap_or_else(|| slug.to_vec()), Vec::new())
 }
 
 /// The template part `slug` the site has: its published post for the
@@ -88,16 +173,37 @@ pub(crate) fn template_part(
     let post = theme_posts(site, theme, "wp_template_part", &[slug])
         .into_iter()
         .next();
+    let stylesheet = theme.slug().as_bytes();
     let Some(post) = post else {
         let (content, area) = theme.part(slug)?;
-        return Some((content.to_vec(), area.to_vec()));
+        let (title, description) = file_text(theme, slug, true);
+        let text = Text::new(title, description, "publish", "theme");
+        let context = template_context(&text.fields(theme, slug, content, Some(area)));
+        let hooked = in_template_part(content, None, &context, Callback::InsertAndSet, stylesheet);
+        return Some((hooked, area.to_vec()));
     };
     let areas = site.post_terms(post.id, "wp_template_part_area");
     let area = areas
         .into_iter()
         .next()
         .map_or_else(|| b"uncategorized".to_vec(), |term| term.name);
-    Some((post.content, area))
+    let meta = site.post_meta(post.id, "_wp_ignored_hooked_blocks");
+    let ignored = ignored_meta(meta.as_deref());
+    let text = Text::new(
+        post.title.clone(),
+        post.excerpt.clone(),
+        &post.status,
+        "custom",
+    );
+    let context = template_context(&text.fields(theme, slug, &post.content, Some(&area)));
+    let content = in_template_part(
+        &post.content,
+        ignored.as_ref(),
+        &context,
+        Callback::InsertAndSet,
+        stylesheet,
+    );
+    Some((content, area))
 }
 
 /// `candidates` with the `_wp_page_template` template first of its type's

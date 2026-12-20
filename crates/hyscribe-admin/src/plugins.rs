@@ -37,9 +37,6 @@ const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\
 /// HyScribe folder, in place of PHP's `WP_PLUGIN_DIR`.
 const PLUGIN_DIR: &str = "hyscribe/plugins/";
 
-/// PHP's message for a site without plugins.
-pub const NONE_AVAILABLE: &str = "No plugins are currently available.";
-
 /// The empty list's message: PHP's, then where extensions come from, as
 /// the screen has no Add Plugin button (they are installed on the server).
 pub const NONE_INSTALLED: &str = "No plugins are currently available. Extensions are installed on the server with <code>hyscribe plugin install</code>; see <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/service.md\">HyScribe&#8217;s commands</a>.";
@@ -330,19 +327,19 @@ fn plugin_counts(lists: &Lists<'_>) -> String {
 fn plugin_columns() -> [Column; 3] {
     [
         Column {
-            key: "cb",
+            key: "cb".into(),
             label: String::new(),
             sort: None,
             primary: false,
         },
         Column {
-            key: "name",
+            key: "name".into(),
             label: "Plugin".into(),
             sort: None,
             primary: true,
         },
         Column {
-            key: "description",
+            key: "description".into(),
             label: "Description".into(),
             sort: None,
             primary: false,
@@ -417,7 +414,7 @@ impl Listing<'_> {
         };
         let shown = columns
             .iter()
-            .filter(|c| !self.hidden.contains(&c.key))
+            .filter(|c| !self.hidden.contains(&c.key.as_str()))
             .count();
         let total = u64::try_from(self.items.len()).unwrap_or_default();
         let mut actions = Vec::new();

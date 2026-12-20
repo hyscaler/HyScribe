@@ -16,7 +16,7 @@ use crate::clock::{self, Clock, Meter, Times};
 use crate::extension::Registrations;
 use crate::faults::Kind;
 use crate::request::Shared;
-use crate::{DEFAULT, Fault, Grants, Site};
+use crate::{Begun, DEFAULT, Fault, Grants, Site};
 
 /// How often the epoch advances: a call is looked at again after as many
 /// of these as it has milliseconds left.
@@ -124,6 +124,35 @@ pub(crate) struct Chain {
     pub(crate) steps: Vec<Vec<(usize, usize)>>,
 }
 
+/// The transaction a call holds open, rolled back when dropped: by an error,
+/// a fault, a timeout or a return without its commit.
+pub(crate) struct Transaction {
+    site: Arc<dyn Site>,
+    begun: Option<Begun>,
+}
+
+impl Transaction {
+    pub(crate) fn new(site: Arc<dyn Site>, begun: Begun) -> Transaction {
+        Transaction {
+            site,
+            begun: Some(begun),
+        }
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(), String> {
+        let begun = self.begun.take();
+        begun.map_or(Ok(()), |begun| self.site.commit(begun))
+    }
+}
+
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        if let Some(begun) = self.begun.take() {
+            self.site.rollback(begun);
+        }
+    }
+}
+
 /// What each store carries: the extension's grants, its phase, its memory
 /// limit and what its calls left for the rest of the request.
 pub(crate) struct State {
@@ -161,6 +190,12 @@ pub(crate) struct State {
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
+    /// Whether the extension wrote to WordPress's tables (a post, a term, a
+    /// user option) in this action, whose open transaction holds locks an
+    /// index build would wait on.
+    pub(crate) wrote: AtomicBool,
+    /// The transaction the current call holds open.
+    pub(crate) transaction: Option<Transaction>,
     /// Stopped at a wall time ceiling with time of its own left.
     stalled: bool,
     /// The site `init` reads options from, if any.
@@ -198,6 +233,8 @@ impl State {
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             queried: false,
+            wrote: AtomicBool::new(false),
+            transaction: None,
             stalled: false,
             init_site: None,
             init_reads: Vec::new(),

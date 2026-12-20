@@ -6,28 +6,34 @@
 //! and everything else in a request only.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{
+    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
+    Block, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Taxonomy,
+    TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing, OwnType, Part,
-    Post, Removal, Setting, Site, ThemeCall, Unmade, Unread,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
+    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
+    Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -574,9 +580,9 @@ const USER_FIELDS: [&str; 14] = [
 ];
 
 /// The user option `name`, granted as an option: never a field of the
-/// user's row or meta no extension reads.
+/// user's row, WordPress's own user meta or meta no extension reads.
 fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
-    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+    if USER_FIELDS.contains(&name) || CORE_USER_META.contains(&name) || secret_user_meta(name) {
         return Err(denied(format!("{name} is not a user option")));
     }
     state.grants.option(name).map_err(denied)
@@ -595,6 +601,7 @@ fn update_user_option(
     user_option_grant(state, &name)?;
     let site = state.site()?;
     let value = lifted(value)?;
+    wrote(state);
     site.update_user_option(&name, value, global)
         .map_err(failed)
 }
@@ -650,7 +657,7 @@ fn add_role(
     // A capability withheld is left out of the role, as no role holds it.
     let mut kept = Caps::new();
     for (cap, grant) in caps {
-        if state.admit(|grants| grants.capability(&cap))? {
+        if state.admit(|grants| grants.role_capability(&role, &cap))? {
             kept.push((cap, grant));
         }
     }
@@ -658,39 +665,81 @@ fn add_role(
     site.add_role(&role, &display_name, &kept).map_err(failed)
 }
 
-/// Whether a role of its own, `role`, may take the capabilities of `from`:
-/// both are declared, `from` under `[roles] copy_from`, and approved; a
-/// withheld one answers false, an undeclared one is denied.
-fn copies(state: &State, role: &str, from: &str) -> Result<bool, SdkError> {
-    let role = state.admit(|grants| grants.role(role))?;
-    let from = state.admit(|grants| grants.copy_from(from))?;
-    Ok(role && from)
+/// How a role of its own, `role`, may take the capabilities of `from`: not
+/// at all while `role`'s item or a declared source's is withheld (the call
+/// answers false); outright from a source declared under `[roles]
+/// copy_from` and approved, the copy the owner consented to; and from any
+/// other source only when each capability that would change is one the
+/// manifest names. A role the manifest does not declare is denied.
+enum Source {
+    Withheld,
+    Consented,
+    Checked,
+}
+
+fn copies(state: &State, role: &str, from: &str) -> Result<Source, SdkError> {
+    if !state.admit(|grants| grants.role(role))? {
+        return Ok(Source::Withheld);
+    }
+    Ok(if state.grants.copy_from(from).is_ok() {
+        Source::Consented
+    } else if state.declared.copy_from(from).is_ok() {
+        Source::Withheld
+    } else {
+        Source::Checked
+    })
 }
 
 /// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
-/// role it adds, from a role it declares it copies (SDK 0.8, `copy_from`
-/// since SDK 0.9): the capabilities copied as stored, which approving the
-/// copy showed.
+/// role it adds (SDK 0.8): the capabilities copied as stored from a role
+/// `[roles] copy_from` names and the owner approved (SDK 0.9, ADR 0032),
+/// else each of them one the manifest names.
 fn add_role_from(
     state: &State,
     (role, display_name, from): (String, String, String),
 ) -> Result<bool, SdkError> {
-    if !copies(state, &role, &from)? {
+    let copy = copies(state, &role, &from)?;
+    if let Source::Withheld = copy {
         return Ok(false);
     }
     let site = state.site()?;
+    if let Source::Checked = copy
+        && let Some(caps) = site.role(&from).map_err(failed)?
+    {
+        for (cap, _) in &caps {
+            state.grants.capability(cap).map_err(denied)?;
+        }
+    }
     site.add_role_from(&role, &display_name, &from)
         .map_err(failed)
 }
 
-/// A role it adds brought in line with `from`, a role it declares it
-/// copies (SDK 0.8, `copy_from` since SDK 0.9): each capability they share
-/// takes `from`'s value.
+/// A role it adds brought in line with `from` (SDK 0.8): each capability
+/// they share takes `from`'s value, from a role `[roles] copy_from` names
+/// and the owner approved (SDK 0.9), else each one that would change is one
+/// the manifest names.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
-    if !copies(state, &role, &from)? {
+    let copy = copies(state, &role, &from)?;
+    if let Source::Withheld = copy {
         return Ok(false);
     }
-    state.site()?.sync_role(&role, &from).map_err(failed)
+    let site = state.site()?;
+    if let Source::Checked = copy
+        && let (Some(held), Some(source)) = (
+            site.role(&role).map_err(failed)?,
+            site.role(&from).map_err(failed)?,
+        )
+    {
+        for (cap, grant) in &held {
+            let changes = source
+                .iter()
+                .any(|(name, value)| name == cap && value != grant);
+            if changes {
+                state.grants.capability(cap).map_err(denied)?;
+            }
+        }
+    }
+    site.sync_role(&role, &from).map_err(failed)
 }
 
 /// `remove_role()`: in `uninstall`, of any role the manifest declares,
@@ -796,8 +845,10 @@ fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result
             return Err(denied(format!("{key} is WordPress's own user meta")));
         }
     }
-    // A user's meta reads under `[users] meta` too, as `get_user_meta()`.
+    // A user's meta reads and writes under `[users] meta`, as `get_user_meta()`
+    // reads; `[meta] keys` is for the other kinds.
     match write {
+        true if kind == ObjectKind::User => state.grants.user_meta(key),
         true => state.grants.meta(key),
         false if kind == ObjectKind::User && state.grants.user_meta(key).is_ok() => Ok(()),
         false => state.grants.meta_read(key),
@@ -879,13 +930,96 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
+/// The most post types, and the most taxonomies, an extension registers.
+const MAX_TYPES: usize = 64;
+
+/// The longest rewrite slug or archive slug of a post type or taxonomy.
+const MAX_SLUG: usize = 128;
+
+/// A slug as plugins write them: letters of any script, digits, `_`, `-`
+/// and `/` between names, and `%tag%` rewrite tags, so it holds no regex
+/// syntax that would widen the rules made of it.
+fn slug_ok(slug: &str) -> bool {
+    let tag_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+    let mut chars = slug.chars();
+    let mut after_slash = true;
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => {
+                let mut named = false;
+                loop {
+                    match chars.next() {
+                        Some('%') => break,
+                        Some(t) if tag_char(t) => named = true,
+                        _ => return false,
+                    }
+                }
+                if !named {
+                    return false;
+                }
+                after_slash = false;
+            }
+            '/' => {
+                if after_slash {
+                    return false;
+                }
+                after_slash = true;
+            }
+            c if c.is_alphanumeric() || c == '_' || c == '-' => after_slash = false,
+            _ => return false,
+        }
+    }
+    !after_slash
+}
+
+/// The slugs a post type's or taxonomy's arguments give: the rewrite's
+/// `slug`, and a string `has_archive`.
+pub(crate) fn slugs_checked(args: &Value) -> Result<(), SdkError> {
+    let entries = args.as_array().unwrap_or_default();
+    let rewrite = lookup(entries, "rewrite").and_then(Value::as_array);
+    let given = [
+        rewrite.and_then(|rewrite| lookup(rewrite, "slug")),
+        lookup(entries, "has_archive"),
+    ];
+    for slug in given.into_iter().flatten() {
+        if matches!(slug, Value::Bool(_) | Value::Null) {
+            continue;
+        }
+        let slug = String::from_utf8_lossy(&slug.to_php_string()).into_owned();
+        if !slug.is_empty() && (slug.len() > MAX_SLUG || !slug_ok(&slug)) {
+            return Err(SdkError::Invalid(
+                "a slug is at most 128 letters, digits, _, - and /, with %tags%".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A name registered again takes the first one's place, as a PHP array's
+/// key does, with the later arguments.
 fn register_post_type(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
     if !state.admit(|grants| grants.post_type(&name))? {
         return state.dropped();
     }
     named(&name, "Post type", 20)?;
     let args = json(&args)?;
-    state.registering()?.post_types.push((name, args));
+    slugs_checked(&args)?;
+    let registered = state.registering()?;
+    if let Some(kept) = registered
+        .post_types
+        .iter_mut()
+        .find(|(kept, _)| *kept == name)
+    {
+        kept.1 = args;
+        return Ok(());
+    }
+    if registered.post_types.len() >= MAX_TYPES {
+        return Err(SdkError::Invalid(
+            "an extension registers at most 64 post types".into(),
+        ));
+    }
+    registered.post_types.push((name, args));
+    registered.order.push(Registered::PostType);
     Ok(())
 }
 
@@ -906,11 +1040,28 @@ fn register_taxonomy(
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
     let args = json(&args)?;
-    state.registering()?.taxonomies.push(Taxonomy {
+    slugs_checked(&args)?;
+    let registered = state.registering()?;
+    let taxonomy = Taxonomy {
         name,
         object_types,
         args,
-    });
+    };
+    if let Some(kept) = registered
+        .taxonomies
+        .iter_mut()
+        .find(|kept| kept.name == taxonomy.name)
+    {
+        *kept = taxonomy;
+        return Ok(());
+    }
+    if registered.taxonomies.len() >= MAX_TYPES {
+        return Err(SdkError::Invalid(
+            "an extension registers at most 64 taxonomies".into(),
+        ));
+    }
+    registered.taxonomies.push(taxonomy);
+    registered.order.push(Registered::Taxonomy);
     Ok(())
 }
 
@@ -1189,20 +1340,20 @@ const POSTARR: [&str; 15] = [
     "meta_input",
 ];
 
-/// `$postarr` decoded, each of its keys one served (`ID` too for an
-/// update) and each value but its meta a string or a number.
-fn postarr(postarr: &str, update: bool) -> Result<Value, SdkError> {
-    let postarr = json(postarr)?;
+/// `$postarr` checked: each of its keys one served or one of `more`, and
+/// each value but its meta and terms a string or a number.
+fn postarr(postarr: Value, more: &[&str]) -> Result<Value, SdkError> {
     let invalid = |why: String| Err(SdkError::Invalid(why));
     let Value::Array(entries) = &postarr else {
         return invalid("$postarr is an object".into());
     };
     for (key, value) in entries {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-        if !(POSTARR.contains(&key.as_str()) || update && key == "ID") {
+        if !(POSTARR.contains(&key.as_str()) || more.contains(&key.as_str())) {
             return invalid(format!("{key} is not served"));
         }
-        if key != "meta_input" && matches!(value, Value::Array(_)) {
+        if !["meta_input", "tax_input"].contains(&key.as_str()) && matches!(value, Value::Array(_))
+        {
             return invalid(format!("{key} is a string or a number"));
         }
     }
@@ -1223,6 +1374,15 @@ fn meta_input(state: &State, entries: &[(Key, Value)]) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// What the extension registered in its `init`.
+fn registered(shared: &Shared, me: usize) -> Option<&Registrations> {
+    shared
+        .extensions
+        .list
+        .get(me)
+        .map(|extension| &extension.registered)
+}
+
 /// The post type `name`, which the manifest grants and the extension
 /// registered, with the taxonomies it registered for it.
 fn own_type(
@@ -1231,11 +1391,7 @@ fn own_type(
     name: &str,
 ) -> Result<OwnType, SdkError> {
     state.grants.post_type(name).map_err(denied)?;
-    let registered = shared
-        .extensions
-        .list
-        .get(me)
-        .map(|extension| &extension.registered);
+    let registered = registered(shared, me);
     let args = registered.and_then(|registered| {
         let types = registered.post_types.iter();
         types.into_iter().find(|(registered, _)| registered == name)
@@ -1254,27 +1410,317 @@ fn own_type(
     })
 }
 
+/// The taxonomy `name`, which the manifest grants and the extension
+/// registered, with the capability that assigns its terms.
+fn own_taxonomy(
+    state: &State,
+    (shared, me): (&Shared, usize),
+    name: &str,
+) -> Result<(OwnTaxonomy, String), SdkError> {
+    state.grants.taxonomy(name).map_err(denied)?;
+    let registered = registered(shared, me);
+    let taxonomy = registered
+        .into_iter()
+        .flat_map(|registered| &registered.taxonomies)
+        .find(|taxonomy| taxonomy.name == name);
+    let taxonomy = taxonomy.ok_or(SdkError::Invalid(
+        "a taxonomy the extension registered".into(),
+    ))?;
+    let types = registered
+        .into_iter()
+        .flat_map(|registered| &registered.post_types);
+    let types: Vec<&str> = types.map(|(name, _)| name.as_str()).collect();
+    ported(taxonomy, &types)
+}
+
+/// A registered taxonomy as the term writes take it, and the capability
+/// that assigns its terms: one over post types the extension registered
+/// (`types`), its terms counted as core counts them, and without a default
+/// term, as only those are ported.
+fn ported(taxonomy: &Taxonomy, types: &[&str]) -> Result<(OwnTaxonomy, String), SdkError> {
+    let args = taxonomy.args.as_array().unwrap_or_default();
+    let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
+    if lookup(args, "default_term").is_some_and(|term| !term.is_empty()) {
+        return unported("a taxonomy with a default term");
+    }
+    let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
+    if counter.is_some_and(|counter| counter.to_php_string() != b"_update_post_term_count") {
+        return unported("a count callback of its own");
+    }
+    if !taxonomy
+        .object_types
+        .iter()
+        .all(|t| types.contains(&t.as_str()))
+    {
+        return unported("a taxonomy of post types the extension did not register");
+    }
+    let caps = lookup(args, "capabilities").and_then(Value::as_array);
+    let assign = caps.and_then(|caps| lookup(caps, "assign_terms"));
+    let assign = assign.map_or(b"edit_posts".to_vec(), Value::to_php_string);
+    let own = OwnTaxonomy {
+        name: taxonomy.name.clone(),
+        hierarchical: lookup(args, "hierarchical").is_some_and(|value| !value.is_empty()),
+        object_types: taxonomy.object_types.clone(),
+    };
+    Ok((own, String::from_utf8_lossy(&assign).into_owned()))
+}
+
+/// A taxonomy of `tax_input` that is left out, as PHP leaves out one it does
+/// not know, when the extension may not write it or did not register it; one
+/// whose term writes are not ported stays a failure.
+fn left_out(
+    found: Result<(OwnTaxonomy, String), SdkError>,
+) -> Result<Option<(OwnTaxonomy, String)>, SdkError> {
+    match found {
+        Ok(taxonomy) => Ok(Some(taxonomy)),
+        Err(SdkError::Failed(why)) => Err(SdkError::Failed(why)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A term `wp_set_object_terms()` takes: a text, or an ID; a negative ID
+/// names no term, as PHP finds none.
+fn term_given(term: &Value) -> Result<Option<Value>, SdkError> {
+    match term {
+        Value::Int(id) if *id < 0 => Ok(None),
+        Value::Int(_) | Value::String(_) => Ok(Some(term.clone())),
+        _ => Err(SdkError::Invalid("a term is an ID or a text".into())),
+    }
+}
+
+/// `$postarr`'s `tax_input`: each taxonomy the extension's, its terms a
+/// text, an ID or a list of them, kept where the user may assign them as
+/// PHP keeps them, `array_filter()`ed when a list.
+fn tax_input(
+    state: &State,
+    (site, shared, me): (&dyn Site, &Shared, usize),
+    entries: &[(Key, Value)],
+) -> Result<Vec<(OwnTaxonomy, Value)>, SdkError> {
+    let given = match lookup(entries, "tax_input") {
+        None => &[][..],
+        Some(Value::Array(given)) => given,
+        Some(_) => return Err(SdkError::Invalid("tax_input is an object".into())),
+    };
+    let mut kept = Vec::new();
+    for (name, terms) in given {
+        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        // PHP leaves out a taxonomy it does not know and saves the post; so
+        // does an entry the extension may not write or did not register.
+        let found = left_out(own_taxonomy(state, (shared, me), &name))?;
+        let Some((own, assign)) = found else { continue };
+        let terms = match terms {
+            Value::Array(list) => {
+                let mut filtered = Vec::new();
+                for (key, term) in list {
+                    let term = term_given(term)?.filter(|term| !term.is_empty());
+                    filtered.extend(term.map(|term| (key.clone(), term)));
+                }
+                Value::Array(filtered)
+            }
+            term => term_given(term)?.ok_or(SdkError::Invalid(
+                "a term of tax_input is an ID or a text".into(),
+            ))?,
+        };
+        if site.user_can(&assign, &[]) {
+            kept.push((own, terms));
+        }
+    }
+    Ok(kept)
+}
+
+/// The statuses an extension's page is inserted with.
+const PAGE_STATUSES: [&[u8]; 2] = [b"draft", b"publish"];
+
 /// `wp_insert_post( $postarr )` of a new post of a type the extension
-/// registered and its manifest grants, each meta key granted too.
+/// registered and its manifest grants, each meta key and taxonomy granted
+/// too; or of a page, under `[capabilities] core_posts`, in `activate` and
+/// `upgrade` only, a draft or published, with its `post_author`, as a
+/// plugin creates its own pages.
+/// Notes that the extension is about to write to WordPress's tables.
+fn wrote(state: &State) {
+    state.wrote.store(true, Ordering::Relaxed);
+}
+
 fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
-    let postarr = self::postarr(postarr, false)?;
-    let entries = postarr.as_array().unwrap_or_default();
-    let post_type = match lookup(entries, "post_type") {
+    let postarr = json(postarr)?;
+    let post_type = match lookup(postarr.as_array().unwrap_or_default(), "post_type") {
         None => "post".into(),
         Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
         Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
     };
-    let own = own_type(state, (&shared, me), &post_type)?;
+    if post_type != "page" {
+        let (site, shared, me) = state.live()?;
+        let postarr = self::postarr(postarr, &["tax_input"])?;
+        let entries = postarr.as_array().unwrap_or_default();
+        let own = own_type(state, (&shared, me), &post_type)?;
+        meta_input(state, entries)?;
+        let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
+        let new = NewPost::Own(own.args, terms);
+        wrote(state);
+        return site.insert_post(&postarr, &new).map_err(failed);
+    }
+    state.grants.core_post(&post_type).map_err(denied)?;
+    let creating = [Lifecycle::Activate, Lifecycle::Upgrade];
+    if !state
+        .lifecycle
+        .is_some_and(|which| creating.contains(&which))
+    {
+        let why = "a page is inserted in activate and upgrade only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    let postarr = self::postarr(postarr, &["post_author"])?;
+    let entries = postarr.as_array().unwrap_or_default();
+    let status = lookup(entries, "post_status").map(Value::to_php_string);
+    if status.is_some_and(|status| !PAGE_STATUSES.contains(&status.as_slice())) {
+        return Err(SdkError::Invalid("a page is a draft or published".into()));
+    }
+    if lookup(entries, "post_author").is_some_and(|author| !matches!(author, Value::Int(0..))) {
+        return Err(SdkError::Invalid("post_author is a user's ID".into()));
+    }
     meta_input(state, entries)?;
-    site.insert_post(&postarr, &own.args).map_err(failed)
+    let site = state.site()?;
+    wrote(state);
+    site.insert_post(&postarr, &NewPost::Page).map_err(failed)
+}
+
+/// A JSON object of the term arguments `keys` names: texts, and `parent`
+/// an ID.
+fn term_args(args: &str, keys: &[&str]) -> Result<Value, SdkError> {
+    let args = json(args)?;
+    let Value::Array(entries) = &args else {
+        return Err(SdkError::Invalid("the arguments are an object".into()));
+    };
+    for (key, value) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        let typed = match key.as_str() {
+            "parent" => matches!(value, Value::Int(_)),
+            _ => matches!(value, Value::String(_)),
+        };
+        if !keys.contains(&key.as_str()) {
+            return Err(SdkError::Invalid(format!("{key} is not served")));
+        }
+        if !typed {
+            return Err(SdkError::Invalid(format!("{key} is of another type")));
+        }
+    }
+    Ok(args)
+}
+
+/// What a term write answers the guest: its IDs, deletion or list, or PHP's
+/// `WP_Error`.
+type TermAnswer<T> = Result<T, (String, u64)>;
+
+/// A term write of the taxonomy `taxonomy`, which the extension registered
+/// and its manifest grants, made by `call`.
+fn write_terms(
+    state: &State,
+    taxonomy: &str,
+    call: Box<dyn FnOnce(OwnTaxonomy) -> TermCall + '_>,
+) -> Result<Termed, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    wrote(state);
+    site.write_terms(&call(own)).map_err(failed)
+}
+
+/// A term write's answer as the guest takes it.
+fn termed<T>(
+    termed: Termed,
+    answer: impl FnOnce(Termed) -> Option<T>,
+) -> Result<TermAnswer<T>, SdkError> {
+    match termed {
+        Termed::Error(code, term) => Ok(Err((code, term))),
+        termed => answer(termed.clone())
+            .map(Ok)
+            .ok_or(SdkError::Failed(format!(
+                "{termed:?} does not answer the call"
+            ))),
+    }
+}
+
+fn ids(termed: Termed) -> Option<(u64, u64)> {
+    match termed {
+        Termed::Ids(term_id, tt_id) => Some((term_id, tt_id)),
+        _ => None,
+    }
+}
+
+fn deleted(termed: Termed) -> Option<bool> {
+    match termed {
+        Termed::Deleted(deleted) => Some(deleted),
+        _ => None,
+    }
+}
+
+fn set(termed: Termed) -> Option<Vec<u64>> {
+    match termed {
+        Termed::Set(tt_ids) => Some(tt_ids),
+        _ => None,
+    }
+}
+
+/// `wp_insert_term( $term, $taxonomy, $args )`.
+fn insert_term(
+    state: &State,
+    (taxonomy, term, args): (String, String, String),
+) -> Result<TermAnswer<(u64, u64)>, SdkError> {
+    let args = term_args(&args, &["slug", "description", "parent"])?;
+    let call = Box::new(|own| TermCall::Insert(own, term.into_bytes(), args));
+    termed(write_terms(state, &taxonomy, call)?, ids)
+}
+
+/// `wp_update_term( $term_id, $taxonomy, $args )`.
+fn update_term(
+    state: &State,
+    (taxonomy, id, args): (String, u64, String),
+) -> Result<TermAnswer<(u64, u64)>, SdkError> {
+    let args = term_args(&args, &["name", "slug", "description", "parent"])?;
+    termed(
+        write_terms(
+            state,
+            &taxonomy,
+            Box::new(|own| TermCall::Update(own, id, args)),
+        )?,
+        ids,
+    )
+}
+
+/// `wp_delete_term( $term_id, $taxonomy )`.
+fn delete_term(state: &State, (taxonomy, id): (String, u64)) -> Result<bool, SdkError> {
+    let deleted = write_terms(state, &taxonomy, Box::new(|own| TermCall::Delete(own, id)))?;
+    termed(deleted, self::deleted)?.map_err(|(code, _)| SdkError::Failed(code))
+}
+
+/// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
+/// post of a type the extension registered.
+fn set_object_terms(
+    state: &State,
+    (object, terms, taxonomy, append): (u64, String, String, bool),
+) -> Result<TermAnswer<Vec<u64>>, SdkError> {
+    let (site, shared, me) = state.live()?;
+    own_taxonomy(state, (&shared, me), &taxonomy)?;
+    let terms = match json(&terms)? {
+        Value::Array(list) => list.into_iter().map(|(_, term)| term).collect(),
+        term => vec![term],
+    };
+    let mut given = Vec::new();
+    for term in &terms {
+        given.extend(term_given(term)?);
+    }
+    let post = site.post(object).map_err(failed)?;
+    let post = post.ok_or(SdkError::Invalid(
+        "a post of a type the extension registered".into(),
+    ))?;
+    own_type(state, (&shared, me), &post.post_type)?;
+    let call = Box::new(move |own| TermCall::SetObject(own, object, given, append));
+    termed(write_terms(state, &taxonomy, call)?, set)
 }
 
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
 /// and its manifest grants, never of another type: 0 for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let postarr = self::postarr(json(postarr)?, &["ID"])?;
     let (site, shared, me) = state.live()?;
-    let postarr = self::postarr(postarr, true)?;
     let entries = postarr.as_array().unwrap_or_default();
     let id = match lookup(entries, "ID") {
         Some(&Value::Int(id)) if id > 0 => id.cast_unsigned(),
@@ -1289,6 +1735,7 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         return Err(SdkError::Invalid("post_type is the post's own".into()));
     }
     meta_input(state, entries)?;
+    wrote(state);
     site.update_post(&postarr, &own).map_err(failed)
 }
 
@@ -1300,6 +1747,7 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
         return Ok(false);
     };
     let own = own_type(state, (&shared, me), &post.post_type)?;
+    wrote(state);
     site.remove_post(id, &own, removal).map_err(failed)
 }
 
@@ -1351,6 +1799,93 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         .and_then(|site| site.delta(queries, own).map_err(unmade))
 }
 
+/// Refused in a transaction, whose locks DDL on a connection of its own
+/// would wait for.
+fn no_transaction(state: &State) -> Result<(), SdkError> {
+    match state.transaction {
+        None => Ok(()),
+        Some(_) => Err(SdkError::Invalid(
+            "a table is not dropped or emptied in a transaction".into(),
+        )),
+    }
+}
+
+/// `ALTER TABLE` adding an index `[database] indexes` declares, in
+/// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
+/// active plugin declares it too (ADR 0003).
+fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
+    let served = match add {
+        true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
+        false => &[Lifecycle::Uninstall],
+    };
+    if !state.lifecycle.is_some_and(|which| served.contains(&which)) {
+        let why = "an index is added in activate and upgrade, and dropped in uninstall, only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    if state.queried {
+        let why = "an index is added or dropped before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    if state.wrote.load(Ordering::Relaxed) {
+        let why =
+            "an index is added or dropped before the extension's first write to WordPress's tables";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let index = state.grants.database.index(name).map_err(denied);
+    let (index, (site, shared, _)) =
+        index.and_then(|index| state.live().map(|live| (index, live)))?;
+    let mut others = shared.extensions.others.iter();
+    if !add && others.any(|other| other.names_index(&index)) {
+        return Ok(false);
+    }
+    site.core_index(&index, add).map_err(failed)
+}
+
+/// `START TRANSACTION` (SDK 0.9, ADR 0025): one at a time, and none without
+/// a table to write.
+fn begin(state: &mut State) -> Result<Begun, SdkError> {
+    let tables = &state.grants.database;
+    if tables.own.is_empty() && tables.write.is_empty() {
+        let why = "[database] own and write are not in the manifest";
+        return Err(denied(why.into()));
+    }
+    if state.transaction.is_some() {
+        let why = "the extension's transaction is open already";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let opened = state.site().cloned().and_then(|site| {
+        let begun = site.begin(&state.slug).map_err(failed);
+        begun.map(|begun| (site, begun))
+    });
+    let (site, begun) = opened?;
+    state.queried = true;
+    state.transaction = Some(Transaction::new(site, begun));
+    Ok(begun)
+}
+
+/// `COMMIT` or `ROLLBACK` of the extension's transaction.
+fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
+    let Some(open) = state.transaction.take() else {
+        return Err(SdkError::Invalid("no transaction is open".into()));
+    };
+    match commit {
+        true => open.commit().map_err(failed),
+        false => Ok(()),
+    }
+}
+
+/// `work`'s answer, its time counted as the call's, which ends here when that
+/// was the last of it: the epoch ticker may lag (on macOS it does).
+fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    let began = state.meter.wall();
+    let answer = work(state);
+    state.meter.charge(state.meter.wall().saturating_sub(began));
+    match state.time_left().is_zero() {
+        true => Err(Trap::Interrupt.into()),
+        false => Ok(answer),
+    }
+}
+
 /// `DROP TABLE` of an own table, in `uninstall` only: any table the
 /// manifest declares its own, whatever was approved (ADR 0032).
 fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
@@ -1360,14 +1895,18 @@ fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
         ));
     }
     let owned = state.declared.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.drop_table(name).map_err(failed))
 }
 
 /// `TRUNCATE TABLE` of an own table, which PHP plugins run to empty a cache.
 fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.truncate_table(name).map_err(failed))
 }
 
@@ -1489,7 +2028,11 @@ fn query_db(
         };
         let checked =
             statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        checked.map(|checked| (checked, site))
+        let checked = checked?;
+        if checked.kind() == Kind::Truncate {
+            no_transaction(state)?;
+        }
+        Ok((checked, site))
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -1503,14 +2046,7 @@ fn query_db(
         bytes,
     };
     state.queried = true;
-    let began = state.meter.wall();
-    let answer = site.statement(&state.slug, &checked, bounds);
-    state.meter.charge(state.meter.wall().saturating_sub(began));
-    // The epoch ticker may lag the statement (on macOS it does), so a call
-    // the statement took past its budget ends here, not at the next tick.
-    if state.time_left().is_zero() {
-        return Err(Trap::Interrupt.into());
-    }
+    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -1650,6 +2186,7 @@ fn add_rule(
         return invalid("an extension adds at most 64 rules");
     }
     registered.rules.push(Rule { regex, query, top });
+    registered.order.push(Registered::Rule);
     Ok(())
 }
 
@@ -1669,6 +2206,28 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
         registered.query_vars.push(name);
     }
     Ok(())
+}
+
+/// `add_image_size()` of a plugin: a size its manifest names and the site
+/// approved (one withheld is dropped, as any registration), at most 32
+/// among those the extension adds.
+fn add_image_size(
+    state: &mut State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.image_size(&name))? {
+        return state.dropped();
+    }
+    let crop = lifted(crop)?;
+    let registered = state.registering()?;
+    let size = AddedSize {
+        name,
+        width,
+        height,
+        crop,
+    };
+    image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
 /// The request an answer goes to, when one of `hooks` is running.
@@ -2195,9 +2754,62 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
             let key = String::from_utf8_lossy(&key);
             state.grants.user_meta(&key).map_err(denied)
         }
-        _ => Ok(()),
+        // Beyond a user id or an email, an avatar's URL carries the hash of
+        // the user's address.
+        "get_avatar_url" => state.grants.users(false).map_err(denied),
+        name if UNGRANTED.contains(&name) => Ok(()),
+        name => Err(denied(format!(
+            "{name} is not a context read an extension may make"
+        ))),
     }
 }
+
+/// The context reads that need no grant of their own: the site's addresses,
+/// its escaping and text helpers, the page being rendered and the posts of
+/// types read by `readable`. Any other name is refused (deny by default).
+const UNGRANTED: [&str; 41] = [
+    "get_permalink",
+    "get_post_type_archive_link",
+    "the_title_attribute",
+    "force_balance_tags",
+    "get_post_field",
+    "get_search_link",
+    "get_the_excerpt",
+    "wp_hash",
+    "get_queried_object",
+    "get_queried_object_id",
+    "get_the_ID",
+    "REQUEST_URI",
+    "get_locale",
+    "determine_locale",
+    "switch_to_locale",
+    "restore_previous_locale",
+    "wp_rand",
+    "get_bloginfo",
+    "is_plugin_active",
+    "is_plugin_inactive",
+    "wp_get_theme",
+    "sanitize_text_field",
+    "sanitize_email",
+    "esc_js",
+    "wp_kses_post",
+    "wp_kses",
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "wp_upload_dir",
+];
 
 /// What a call that reads no post may read.
 fn no_posts(_: &str) -> bool {
@@ -2916,6 +3528,24 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "terms", 7, {
+            func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),
+            func_wrap "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
+            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
+            func_wrap "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
+        }),
+        interface!(linker, "transactions", 7, {
+            func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
+            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, true)).map(|ended| (ended,)),
+            func_wrap "rollback" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, false)).map(|ended| (ended,)),
+        }),
+        interface!(linker, "core-indexes", 7, {
+            func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
+            func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "image-sizes", 7, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

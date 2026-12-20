@@ -5,10 +5,14 @@
 //! WordPress does with nothing attached, and those whose values cross reach
 //! the extensions (`hyscribe_model::hooks`).
 
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_with};
+use hyscribe_model::image_sizes::MAX_ADDED;
 use hyscribe_phpser::{Key, Value};
 
-use crate::subsizes::SubSize;
+use crate::subsizes::{SubSize, sizes_from_value, sizes_value};
+
+/// WordPress's own sizes: its four and the two it adds.
+const CORE_SIZES: usize = 6;
 
 /// The filters `wp_create_image_subsizes()` and the editor apply.
 pub trait Hooks: Sync {
@@ -29,10 +33,26 @@ pub trait Hooks: Sync {
     fn intermediate_image_sizes_advanced(
         &self,
         sizes: Vec<SubSize>,
-        _meta: &Value,
-        _attachment: u64,
+        meta: &Value,
+        attachment: u64,
     ) -> Vec<SubSize> {
-        sizes
+        let limit = sizes.len().max(CORE_SIZES + MAX_ADDED);
+        let given = sizes_value(&sizes);
+        let answered = apply_filters_among_with(
+            "intermediate_image_sizes_advanced",
+            given.clone(),
+            || {
+                vec![
+                    meta.clone(),
+                    Value::Int(i64::try_from(attachment).unwrap_or(0)),
+                ]
+            },
+            Vec::new(),
+        );
+        if answered == given {
+            return sizes;
+        }
+        sizes_from_value(&answered, limit)
     }
 
     /// `wp_editor_set_quality`: the quality, the output MIME type and the
@@ -86,6 +106,13 @@ pub trait Hooks: Sync {
     ) -> Value {
         let args: [&dyn std::any::Any; 2] = [&attachment, &context.to_string()];
         apply_filters("wp_generate_attachment_metadata", meta, &args)
+    }
+
+    /// `wp_edited_image_metadata`: the metadata of the image an edit made,
+    /// its attachment and the attachment it was made from.
+    fn wp_edited_image_metadata(&self, meta: Value, attachment: u64, original: u64) -> Value {
+        let args: [&dyn std::any::Any; 2] = [&attachment, &original];
+        apply_filters("wp_edited_image_metadata", meta, &args)
     }
 }
 

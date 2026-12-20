@@ -19,11 +19,14 @@ use hyscribe_write::options::get_option;
 use hyscribe_write::themes::{Registered, after_switch_theme, switch_theme, theme_switch_done};
 
 use super::options::flush_rewrite_rules;
-use super::{Acting, Saving, Stop, text};
+use super::{Acting, Saving, Stop, read, text};
 use crate::Site;
 
 /// What `wp_die()` says of a theme the site does not have.
 const MISSING: &str = "<h1>An error occurred.</h1><p>The requested theme does not exist.</p>";
+
+/// `admin.php`'s refusal of a user the screen does not let switch themes.
+const NOT_ALLOWED: &str = "Sorry, you are not allowed to access this page.";
 
 /// Why a theme's approval was not written.
 const UNAPPROVED: &str = "the theme's approval could not be written";
@@ -98,6 +101,10 @@ pub(super) fn activate<'a>(
     site: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
+        // The checks before refuse such a user already.
+        if !read(|| site.current_user_can("switch_themes", &[])) {
+            return Err(Stop::Died(Answer::Denied(NOT_ALLOWED)));
+        }
         let themes = site.extensions().map(hyscribe_ext::Runtime::themes);
         let wanted = lookup(asked.get, "stylesheet").map(Value::to_php_string);
         let Some(new) = known(themes, &wanted.unwrap_or_default()) else {

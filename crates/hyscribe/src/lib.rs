@@ -751,7 +751,7 @@ fn delete_plugin(
             ));
         }
         if !keep_data {
-            uninstall(&config, home, found)?;
+            uninstall(&config, home, found, &named)?;
         }
         drop_account(&config, id)?;
     }
@@ -776,11 +776,13 @@ fn delete_theme(home: &Path, env: &HashMap<String, String>, id: &str) -> Result<
     ))
 }
 
-/// The extension's `uninstall` export, in an action as the main user.
+/// The extension's `uninstall` export, in an action as the main user, with
+/// the `active` plugin files.
 fn uninstall(
     config: &hyscribe_config::Config,
     home: &Path,
     found: &hyscribe_ext::installed::Installed,
+    active: &[String],
 ) -> Result<(), String> {
     let id = &found.manifest.id;
     let keep = format!("; run it again with --keep-data to delete {id} without its uninstall");
@@ -794,7 +796,8 @@ fn uninstall(
                 Ok(Some(writer)) => {
                     let plugins = home.join("plugins");
                     let extensions = hyscribe_ext::Runtime::new(&plugins, &home.join("themes"));
-                    hyscribe_http::uninstall(&writer, &extensions, found, config.constants).await
+                    let constants = config.constants;
+                    hyscribe_http::uninstall(&writer, &extensions, found, active, constants).await
                 }
                 Ok(None) => Err("shadow mode writes nothing".into()),
                 Err(err) => Err(err.to_string()),

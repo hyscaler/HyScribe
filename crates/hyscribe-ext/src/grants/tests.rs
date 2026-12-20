@@ -25,18 +25,22 @@ fn grants() -> Grants {
         site_transients: set(&["wpcf7_site"]),
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
+        core_capabilities: set(&["edit_pages", "level_9"]),
         copy_from: set(&["editor"]),
+        core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
+        image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
             write: set(&["shared_log"]),
             personal: true,
+            indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
         read_options: set(&["blog_public"]),
@@ -228,6 +232,213 @@ fn hash_schemes_are_a_plugin_s_own() {
 }
 
 #[test]
+fn option_prefixes_reach_only_the_extension_s_own_names() {
+    let mut grants = grants();
+    grants.options = set(&["wpcf7", "woocommerce_*", "widget_woocommerce_*"]);
+    assert_eq!(grants.check(), Ok(()));
+    for name in [
+        "wpcf7",
+        "woocommerce_",
+        "woocommerce_flat_rate_12_settings",
+        "widget_woocommerce_products",
+    ] {
+        assert_eq!(grants.option(name), Ok(()), "{name}");
+    }
+    // Neither a name outside, nor another case, nor a secret under a prefix.
+    for name in ["woocommerce", "WooCommerce_x", "wpcf7_x", "blogname"] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    for name in ["woocommerce_wp_user_roles", "woocommerce_user_roles"] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    for name in [
+        "woocommerce_abc_paused_extensions",
+        "woocommerce_widget_block_user_roles",
+    ] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    grants.options = set(&["widget_woocommerce_*", "wpcf7", "woocommerce_*"]);
+    assert_eq!(grants.option("widget_woocommerce_products"), Ok(()));
+    // Under a prefix granted by hand, what WordPress builds is out of reach
+    // too: the widgets, the taxonomies' options, themes and transients.
+    grants.options = set(&["widget_*", "category_*", "default_*", "theme_*", "_trans*"]);
+    for name in [
+        "widget_block",
+        "widget_recent-posts",
+        "category_children",
+        "default_term_category",
+        "default_category",
+        "theme_mods_twentytwentyfive",
+        "_transient_x",
+        "core_updater.lock",
+    ] {
+        assert!(core_option(name), "{name}");
+    }
+    for name in [
+        "widget_block",
+        "category_children",
+        "theme_mods_x",
+        "_transient_x",
+    ] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    // Neighbours of those names are not core's.
+    for name in [
+        "widget_woocommerce_x",
+        "category_childrens",
+        "xwidget_block",
+    ] {
+        assert!(!core_option(name), "{name}");
+    }
+    assert_eq!(grants.option("widget_woocommerce_x"), Ok(()));
+    grants.options = set(&["x_*"]);
+    grants.options.insert("auth_*".into());
+    assert!(grants.option("auth_key").is_err());
+    // A name of core's under a prefix granted by hand is refused as well.
+    grants.options = set(&["blog*"]);
+    assert!(grants.option("blogname").is_err());
+    // A prefix of an option's own sensitive hooks.
+    grants.options = set(&["woocommerce_*"]);
+    assert!(!grants.is_sensitive("option_woocommerce_api_enabled"));
+    assert!(!grants.is_sensitive("pre_update_option_woocommerce_x"));
+    assert!(grants.is_sensitive("option_woocommerce"));
+    assert!(grants.is_sensitive("option_blogname"));
+}
+
+#[test]
+fn option_prefixes_are_refused_when_short_or_overlapping_core() {
+    let refuse = |name: &str| {
+        let mut grants = grants();
+        grants.options = set(&["wpcf7", name]);
+        grants.check().is_err_and(|why| why.starts_with("option"))
+    };
+    // Short, bare and misplaced stars.
+    for prefix in ["*", "a*", "ab*", "abc*", "foo*bar", "foo**", "*foo", "f*o*"] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Prefixes of core's names, of every length that reaches one.
+    for prefix in [
+        "blogn*",
+        "blog_*",
+        "siteurl*",
+        "active_*",
+        "user*",
+        "user_r*",
+        "BLOGNAME*",
+        "secre*",
+        "auth*",
+        "recovery*",
+        "mailserver*",
+        "akismet_*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Core's and HyScribe's families, reached from either side.
+    for prefix in [
+        "wp_*",
+        "wp_my_*",
+        "_transient_*",
+        "_transient_woocommerce_*",
+        "_site_transient_x*",
+        "theme_mods_*",
+        "theme_mods_mine*",
+        "hyscribe_*",
+        "hyscribe_mine_*",
+        "_hyscribe*",
+        "hyscr*",
+        "_tran*",
+        "theme*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Prefixes of the extension's own: four bytes is enough, and a name
+    // that merely starts with a core name or a family is not core's.
+    for prefix in [
+        "wpcf7*",
+        "wooc*",
+        "widget_woocommerce_*",
+        "homepage_*",
+        "wpx_*",
+        "my_blogname_*",
+    ] {
+        let mut grants = grants();
+        grants.options = set(&["wpcf7", prefix]);
+        assert_eq!(grants.check(), Ok(()), "{prefix}");
+    }
+    // The names WordPress builds at run time: a core widget's option, a
+    // taxonomy's children and default term, and the families that carry an
+    // ID, a key or a theme.
+    for prefix in [
+        "widget_b*",
+        "widget_*",
+        "widget_c*",
+        "widget_calendar*",
+        "widget_media_*",
+        "widget_nav*",
+        "widget_re*",
+        "widget_tag*",
+        "category_c*",
+        "post_tag_*",
+        "nav_menu_*",
+        "wp_theme_*",
+        "default_*",
+        "default_term_x*",
+        "default_cat*",
+        "mods_mine*",
+        "new_user_*",
+        "plugins_delete_*",
+        "revision-upgrade-*",
+        "connectors_ai_x*",
+        "core_updater*",
+        "term_split*",
+        "update_comment*",
+        "plugin_paused*",
+        "foo_paused_extensions*",
+        "foo_user_roles*",
+        "x_paused_extensions_y*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Another widget's option is the extension's own.
+    for prefix in ["widget_woocommerce_*", "widget_w3_*", "widget_wc*"] {
+        let mut grants = grants();
+        grants.options = set(&["wpcf7", prefix]);
+        assert_eq!(grants.check(), Ok(()), "{prefix}");
+    }
+    // A read names an option: a prefix under it grants nothing.
+    let mut reads = grants();
+    reads.read_options = set(&["woocommerce_*"]);
+    let refused = reads.check().unwrap_err();
+    assert!(
+        refused.starts_with("option woocommerce_* under [options] read"),
+        "{refused}"
+    );
+    // An exact name with a star inside is not a name.
+    assert!(refuse("foo*bar"));
+}
+
+#[test]
+fn overlapping_option_prefixes_clash_between_extensions() {
+    let (one, two) = (
+        set(&["woocommerce_*", "cf7"]),
+        set(&["woocommerce_gateway_*"]),
+    );
+    assert_eq!(option_clash(&one, &two), Some("woocommerce_*".to_string()));
+    assert_eq!(
+        option_clash(&two, &one),
+        Some("woocommerce_gateway_*".to_string())
+    );
+    assert_eq!(
+        option_clash(&set(&["woocommerce_x"]), &one),
+        Some("woocommerce_x".to_string())
+    );
+    assert_eq!(option_clash(&set(&["cf7"]), &one), None);
+    assert_eq!(option_clash(&set(&["cf8", "woo_*"]), &one), None);
+    assert_eq!(option_clash(&set(&["woocommerce"]), &one), None);
+    assert_eq!(option_clash(&set(&[]), &one), None);
+}
+
+#[test]
 fn hooks_by_kind_and_sensitivity() {
     let grants = grants();
     assert_eq!(grants.hook("init", true), Ok(()));
@@ -315,9 +526,10 @@ fn names_by_grant() {
         Err("role administrator is not one it copies from in the manifest".into())
     );
     assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
+    assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
-        grants.capability("manage_options"),
-        Err("capability manage_options is not in the manifest".into())
+        grants.core_post("post"),
+        Err("post type post is not in the manifest's [capabilities] core_posts".into())
     );
     assert!(grants.host("WWW.google.com"));
     assert!(!grants.host("google.com"));
@@ -366,7 +578,7 @@ fn own_capabilities_and_the_role_allowlist() {
     grants.capabilities = set(&["wpcf7_*"]);
     assert!(grants.own_capability("wpcf7_edit_contact_form"));
     assert!(!grants.own_capability("wpcf"));
-    assert_eq!(grants.capability("wpcf7_read"), Ok(()));
+    assert!(grants.own_capability("wpcf7_read"));
     assert_eq!(grants.check(), Ok(()));
     grants.capabilities = set(&["*"]);
     assert!(!grants.own_capability("manage_options"));
@@ -381,6 +593,85 @@ fn own_capabilities_and_the_role_allowlist() {
             grants.check(),
             Err(format!(
                 "{core} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ))
+        );
+    }
+}
+
+/// `[roles] core_capabilities` gives its own roles WordPress's capabilities
+/// up to the editor's without `unfiltered_html`, and a few more; never one
+/// beyond that list, nor to a role not its own.
+#[test]
+fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
+    let mut grants = grants();
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "edit_pages"),
+        Ok(())
+    );
+    assert_eq!(grants.role_capability("wpseo_manager", "level_9"), Ok(()));
+    let refused = |role: &str, cap: &str| {
+        Err(format!(
+            "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+        ))
+    };
+    for (role, cap) in [
+        ("editor", "edit_pages"),
+        ("administrator", "level_9"),
+        ("wpseo_manager", "edit_posts"),
+        ("wpseo_manager", "read"),
+    ] {
+        assert_eq!(grants.role_capability(role, cap), refused(role, cap));
+    }
+    // Named but beyond the ceiling, as a manifest that skipped the check.
+    grants.core_capabilities = set(&["manage_options"]);
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "manage_options"),
+        refused("wpseo_manager", "manage_options")
+    );
+    for cap in [
+        "unfiltered_html",
+        "manage_options",
+        "install_plugins",
+        "edit_plugins",
+        "activate_plugins",
+        "edit_users",
+        "promote_users",
+        "create_users",
+        "unfiltered_upload",
+        "level_10",
+        "customize",
+        "wpseo_manage_options",
+    ] {
+        grants.core_capabilities = set(&[cap]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ))
+        );
+    }
+    grants.core_capabilities = ROLE_CEILING.iter().map(|cap| (*cap).into()).collect();
+    assert_eq!(grants.check(), Ok(()));
+    grants.roles = set(&[]);
+    assert_eq!(
+        grants.check(),
+        Err("[roles] core_capabilities needs [roles] names".into())
+    );
+    grants.core_capabilities = set(&[]);
+    assert_eq!(grants.check(), Ok(()));
+}
+
+/// `[capabilities] core_posts` names `page` alone.
+#[test]
+fn core_posts_name_pages_alone() {
+    let mut grants = grants();
+    for post_type in ["post", "attachment", "wp_template", "nav_menu_item"] {
+        grants.core_posts = set(&["page", post_type]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
             ))
         );
     }
@@ -454,16 +745,21 @@ fn lists_what_it_asks_for() {
             "Site transients",
             "Roles it adds",
             "Capabilities it gives roles",
+            "WordPress capabilities its roles hold",
+            "Capabilities of its roles that reach past content",
             "Roles it copies",
+            "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
+            "Image sizes it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
             "Personal data in the database",
+            "Indexes it adds to WordPress's tables",
         ]
     );
     assert_eq!(listed[1].1, ["blog_public"]);
@@ -471,33 +767,41 @@ fn lists_what_it_asks_for() {
     // A key it also writes is listed once, under the keys it writes.
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
-    assert_eq!(listed[17].1, ["editor"]);
+    assert_eq!(listed[19].1, ["editor"]);
     assert_eq!(
-        listed[19].1,
+        listed[22].1,
         ["the client's address, user agent and referer"]
     );
     assert_eq!(
-        listed[20].1,
+        listed[23].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[21].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[22].1, ["wpcf7_submission"]);
-    assert_eq!(listed[23].1, ["cf7_log"]);
+    assert_eq!(listed[24].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[25].1, ["wpcf7_submission"]);
+    assert_eq!(listed[26].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[27].1, ["cf7_log"]);
     assert_eq!(
-        listed[24].1,
+        listed[28].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[25].1, ["shared_log"]);
+    assert_eq!(listed[29].1, ["shared_log"]);
     assert_eq!(
-        listed[26].1,
+        listed[30].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
+    assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
+    assert_eq!(
+        listed[18].1,
+        ["level_9: ranks the role above an editor for plugins that test user levels"]
+    );
+    assert_eq!(listed[20].1, ["page"]);
+    assert_eq!(listed[31].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -611,4 +915,67 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
     );
+}
+
+/// A capability that reaches past content is named on the Plugins screen
+/// with what it reaches, and a plain one is not.
+#[test]
+fn capabilities_that_reach_past_content_are_said_so() {
+    let reaching = |caps: &[&str]| {
+        let grants = Grants {
+            core_capabilities: set(caps),
+            ..Grants::default()
+        };
+        let listed = grants.listed();
+        listed
+            .into_iter()
+            .find(|(label, _)| *label == "Capabilities of its roles that reach past content")
+            .map(|(_, what)| what)
+    };
+    assert_eq!(reaching(&["edit_pages", "read"]), None);
+    let all = reaching(&["edit_theme_options", "level_8", "level_9", "list_users"]).unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all[0].starts_with(
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor"
+    ));
+    assert!(all[1].starts_with("level_8: ranks the role above an editor"));
+}
+
+/// A plugin adds the image sizes its manifest names.
+#[test]
+fn image_sizes_are_named() {
+    let grants = grants();
+    assert_eq!(grants.image_size("wpcf7_thumb"), Ok(()));
+    assert_eq!(
+        grants.image_size("thumb"),
+        Err("image size thumb is not in the manifest".into())
+    );
+}
+
+/// Every option core's installer writes and every one the manifest needs no
+/// grant to read is an option of WordPress's own, so no prefix reaches one.
+#[test]
+fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
+    for name in OPEN_OPTIONS {
+        assert!(core_option(name), "{name}");
+        let prefix: String = name.chars().take(4).collect();
+        assert!(
+            option_prefix_refusal(&format!("{prefix}*")).is_some(),
+            "{name}"
+        );
+    }
+    let rows = include_str!("../../../hyscribe-write/src/install/rows.tsv");
+    let options = rows
+        .lines()
+        .skip_while(|line| !line.starts_with("@options"))
+        .skip(1)
+        .take_while(|line| !line.starts_with('@'));
+    let mut count = 0;
+    for line in options {
+        let name = line.split('\t').nth(1).unwrap();
+        let name = name.replace("%prefix%", "wp_");
+        assert!(core_option(&name), "{name}");
+        count += 1;
+    }
+    assert!(count > 100, "{count}");
 }

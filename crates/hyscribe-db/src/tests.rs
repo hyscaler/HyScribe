@@ -619,7 +619,7 @@ async fn every_query() -> Vec<DbError> {
         })
         .await
         .unwrap_err(),
-        db.last_post_modified().await.unwrap_err(),
+        db.last_post_modified(&[]).await.unwrap_err(),
         db.date_counts(Period::Year).await.unwrap_err(),
         db.recent_comments(1).await.unwrap_err(),
         db.cloud_terms("post_tag", 1).await.unwrap_err(),
@@ -1335,7 +1335,7 @@ async fn date_counts_group_published_posts() {
 async fn last_post_modified() {
     let db = fixture().await;
     assert_eq!(
-        db.last_post_modified().await.unwrap().as_deref(),
+        db.last_post_modified(&[]).await.unwrap().as_deref(),
         Some("2026-10-27 08:08:15")
     );
 }
@@ -1577,6 +1577,17 @@ async fn posts_by_name_path_and_guess() {
         .collect();
     assert_eq!(posts, [(1, "post".to_string())]);
     assert!(db.named_posts(&[]).await.unwrap().is_empty());
+    // Any type by name: the pages are its candidates as `named_pages` has them.
+    let by_type = |kind: &'static str| {
+        let (db, names) = (db.clone(), names.clone());
+        async move {
+            let found = db.named_of(&names, kind).await.unwrap();
+            found.iter().map(|p| p.id).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(by_type("post").await, [1]);
+    assert_eq!(by_type("page").await, [2, 3]);
+    assert!(by_type("nothing").await.is_empty());
     // The highest post ID, which the random sample draws below.
     assert!(db.max_post_id().await.unwrap() >= 3);
     let guess = |name, types: &'static [&'static str], year| {

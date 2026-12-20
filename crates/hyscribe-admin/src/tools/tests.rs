@@ -232,3 +232,23 @@ fn other_statuses_are_not_ported() {
     );
     assert!(page.is_none());
 }
+
+/// `erase-personal-data.php` turns away one who may erase others' data but
+/// not delete users, with `wp_die()`'s default status; the export screen
+/// asks no more than its menu does.
+#[test]
+fn erasing_needs_deleting_users() {
+    let path = "/hs-admin/erase-personal-data";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let role = Role("j9nodelete:administrator");
+    let answer = privacy_requests(&role, Requests::Erase, &RequestsArgs::default(), &request);
+    assert!(matches!(
+        answer,
+        Some(Answer::Died(
+            "Sorry, you are not allowed to erase personal data on this site."
+        ))
+    ));
+    let answer = privacy_requests(&role, Requests::Export, &RequestsArgs::default(), &request);
+    assert!(matches!(answer, Some(Answer::Page(_))));
+}

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use hyscribe_testkit::{hs_admin_page, unhex};
+
+use super::*;
+use crate::admin_bar::Browser;
+use crate::tests::{BROWSER, Role, SITE, first_difference, request};
+
+const GOLDEN: &str = include_str!("../../tests/golden/widgets.tsv");
+const OPTIONS: &str = include_str!("../../../../reference/widgets/options.tsv");
+/// The browser `reference/widgets/golden.sh` asks with in `w84rich`.
+const CHROME: Browser = Browser {
+    user_agent: b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+    mobile_hint: None,
+    isolated: false,
+};
+
+/// The option `name` of `reference/widgets/options.tsv` for `variant`,
+/// `w84rich` having `w84all`'s, or of a `w84x` variant of the tests' own;
+/// `Some(None)` for an option the variant has not.
+pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
+    const SCALAR: &[u8] = b"a:2:{i:2;s:1:\"x\";s:12:\"_multiwidget\";i:1;}";
+    let own: &[u8] = match (variant, name) {
+        ("w84xnone", "sidebars_widgets") => return Some(None),
+        ("w84xnameless", "sidebars_widgets") => {
+            b"a:4:{s:19:\"wp_inactive_widgets\";a:0:{}s:9:\"sidebar-1\";a:0:{}s:5:\"w84-n\";a:0:{}s:13:\"array_version\";i:3;}"
+        }
+        ("w84xplaced", "sidebars_widgets") => {
+            b"a:3:{s:19:\"wp_inactive_widgets\";a:0:{}s:9:\"sidebar-1\";a:1:{i:0;s:6:\"text-2\";}s:13:\"array_version\";i:3;}"
+        }
+        ("w84xinactive", "sidebars_widgets") => {
+            b"a:3:{s:19:\"wp_inactive_widgets\";a:1:{i:0;s:6:\"text-2\";}s:9:\"sidebar-1\";a:0:{}s:13:\"array_version\";i:3;}"
+        }
+        ("w84xplaced" | "w84xinactive" | "w84xscalar", "widget_text") => SCALAR,
+        ("w84xmods", "theme_mods_twentytwentyone") => b"a:1:{s:16:\"sidebars_widgets\";a:0:{}}",
+        ("w84xmodsplain", "theme_mods_twentytwentyone") => b"a:1:{s:16:\"sidebars_widgets\";s:0:\"\";}",
+        ("w84xlist", "sidebars_widgets") => {
+            b"a:2:{s:9:\"sidebar-1\";s:1:\"x\";s:13:\"array_version\";i:3;}"
+        }
+        ("w84xstring", "sidebars_widgets") => b"s:1:\"x\";",
+        ("w84xold", "widget_text") => b"a:1:{i:2;a:0:{}}",
+        ("w84xsniff", "widget_text") => {
+            b"a:2:{i:2;a:1:{s:4:\"text\";s:8:\"<b>x</b>\";}s:12:\"_multiwidget\";i:1;}"
+        }
+        ("w84xcontent", "widget_text") => {
+            b"a:2:{i:2;a:3:{s:4:\"text\";s:15:\"<p>x</TEXTAREA>\";s:6:\"filter\";s:7:\"content\";s:6:\"visual\";N;}s:12:\"_multiwidget\";i:1;}"
+        }
+        _ => b"",
+    };
+    if !own.is_empty() {
+        return Some(Some(own.to_vec()));
+    }
+    let variant = if variant == "w84rich" {
+        "w84all"
+    } else {
+        variant
+    };
+    OPTIONS.lines().find_map(|line| {
+        let f: Vec<&str> = line.split('\t').collect();
+        (f[0] == variant && f[1] == name).then(|| Some(unhex(f[2])))
+    })
+}
+
+/// The user options of the `w84x` variants.
+pub(crate) fn user_option(variant: &str, name: &str) -> Option<&'static [u8]> {
+    match (variant, name) {
+        ("w84xaccess", "user-settings") => Some(b"widgets_access=on"),
+        ("w84xcode", "syntax_highlighting") => Some(b"false"),
+        ("w84xpointers", "dismissed_wp_pointers") => {
+            Some(b"wp496_privacy,text_widget_custom_html,text_widget_paste_html")
+        }
+        _ => None,
+    }
+}
+
+/// The classic menus `reference/widgets/variants.php` gives `variant`.
+pub(crate) fn nav_menus(variant: &str) -> Vec<hyscribe_model::Term> {
+    if !["w84all", "w84rich"].contains(&variant) {
+        return Vec::new();
+    }
+    let menu = |id: u64, name: &str| hyscribe_model::Term {
+        id,
+        name: name.as_bytes().to_vec(),
+        ..hyscribe_model::Term::default()
+    };
+    vec![menu(7, "Main <b>&</b>"), menu(8, "Footer")]
+}
+
+/// A sidebar `register_sidebar()` makes of `args`, the `number`th.
+fn sidebar(args: &[(&str, &str)], number: usize) -> Sidebar {
+    let args = args
+        .iter()
+        .map(|(key, value)| {
+            (
+                Key::String(key.as_bytes().to_vec()),
+                Value::String(value.as_bytes().to_vec()),
+            )
+        })
+        .collect();
+    Sidebar::registered(&Value::Array(args), number).unwrap()
+}
+
+impl WidgetsSite for Role {
+    /// Twenty Twenty-One's footer in the `w84` variants, with the
+    /// sidebars `reference/widgets/variants.php` adds.
+    fn sidebars(&self) -> Vec<Sidebar> {
+        if !self.variant().starts_with("w84") {
+            return Vec::new();
+        }
+        let footer = [
+            ("name", "Footer"),
+            ("id", "sidebar-1"),
+            ("description", "Add widgets here to appear in your footer."),
+        ];
+        let mut sidebars = vec![sidebar(&footer, 1)];
+        match self.variant() {
+            "w84three" => {
+                let header = [
+                    ("name", "Header <b>&</b> \"top\""),
+                    ("id", "w84-a"),
+                    ("description", "Shown <em>above</em> & <script>x</script>"),
+                ];
+                sidebars.push(sidebar(&header, 2));
+                sidebars.push(sidebar(
+                    &[("name", "Below"), ("id", "w84-b"), ("class", "extra \"x\"")],
+                    3,
+                ));
+            }
+            "w84new" => sidebars.push(sidebar(&[("id", "w84-new")], 2)),
+            "w84xnameless" => sidebars.push(sidebar(&[("id", "w84-n"), ("name", "")], 2)),
+            _ => {}
+        }
+        sidebars
+    }
+    fn supports(&self, feature: &str) -> bool {
+        let classic = self.variant().starts_with("w84");
+        match feature {
+            "widgets" => classic,
+            "widgets-block-editor" => !classic || self.variant() == "w84block",
+            _ => false,
+        }
+    }
+}
+
+/// Our answer for `query` as `role` from `browser`.
+fn answer(role: &Role, query: &str, browser: &Browser) -> Option<Answer> {
+    let path = format!("/hs-admin/widgets{query}");
+    let url = format!("{SITE}{path}");
+    let canonical = hyscribe_phpser::remove_query_arg(&[b"message", b"error"], url.as_bytes());
+    let canonical = String::from_utf8(canonical).unwrap();
+    widgets(
+        role,
+        query.trim_start_matches('?'),
+        &request(&canonical, &path, browser),
+    )
+}
+
+/// Every page of `reference/widgets/golden.sh` as PHP answers it.
+#[test]
+fn the_widgets_screen_is_php_s() {
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for line in GOLDEN.lines().filter(|line| line.starts_with("page\t")) {
+        count += 1;
+        let f: Vec<&str> = line.split('\t').collect();
+        let (variant, query, role, status) = (f[1], f[2], f[3], f[4]);
+        let name: &'static str = Box::leak(format!("{variant}:{role}").into_boxed_str());
+        let role = Role(name);
+        let browser = if variant == "w84rich" {
+            &CHROME
+        } else {
+            &BROWSER
+        };
+        let php = String::from_utf8(unhex(f[5])).unwrap();
+        let ours = answer(&role, query, browser);
+        let failure = match (status, ours) {
+            ("200", Some(Answer::Page(ours))) if ours == hs_admin_page(&php) => continue,
+            ("200", Some(Answer::Page(ours))) => first_difference(&hs_admin_page(&php), &ours),
+            ("403" | "500", Some(Answer::Denied(message) | Answer::Died(message)))
+                if php.contains(message) =>
+            {
+                continue;
+            }
+            _ => "not the recorded answer".into(),
+        };
+        failures.push(format!("{name} {query}: {failure}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(count, 30);
+}
+
+/// The states `retrieve_widgets()` stores, and the block widgets editor,
+/// are not ported; the others are what PHP leaves as they were.
+#[test]
+fn what_php_would_store_is_not_answered() {
+    let mut count = 0;
+    for line in GOLDEN.lines().filter(|line| line.starts_with("writes\t")) {
+        count += 1;
+        let f: Vec<&str> = line.split('\t').collect();
+        let role = Role(Box::leak(
+            format!("{}:administrator", f[1]).into_boxed_str(),
+        ));
+        let ours = answer(&role, "", &BROWSER);
+        let editor = GOLDEN
+            .lines()
+            .find(|editor| editor.starts_with(&format!("editor\t{}\t", f[1])));
+        let classic = editor.unwrap().ends_with("\tclassic");
+        assert_eq!(classic, classic_screen(&role), "{line}");
+        match (f[2], classic) {
+            ("0", true) => assert!(matches!(ours, Some(Answer::Page(_))), "{line}"),
+            ("1", _) => assert!(ours.is_none(), "{line}"),
+            _ => assert!(
+                ours.is_some_and(|ours| !matches!(ours, Answer::Page(_))),
+                "{line}"
+            ),
+        }
+    }
+    assert_eq!(count, 7);
+}
+
+/// What answers 501: accessibility mode, the code editor turned off,
+/// arguments not ported, a widget not registered, and the widgets
+/// `retrieve_widgets()` or `WP_Widget::get_settings()` would store.
+#[test]
+fn what_is_not_ported_answers_501() {
+    let text = "?editwidget=text-2&sidebar=wp_inactive_widgets&key=0";
+    for (variant, query) in [
+        ("w84xaccess", ""),
+        ("w84xcode", ""),
+        ("w84tt1", "?x=1"),
+        ("w84tt1", "?message[]=0"),
+        ("w84tt1", "?editwidget=nope-9"),
+        ("w84xmods", ""),
+        ("w84xlist", ""),
+        ("w84xstring", ""),
+        ("w84xold", ""),
+        ("w84xsniff", text),
+        ("w84xscalar", text),
+        ("w84xnone", ""),
+        ("w84xplaced", ""),
+        ("w84xinactive", ""),
+    ] {
+        let role = Role(Box::leak(
+            format!("{variant}:administrator").into_boxed_str(),
+        ));
+        assert!(
+            answer(&role, query, &BROWSER).is_none(),
+            "{variant} {query}"
+        );
+    }
+}
+
+/// The page of `query` as the administrator in `variant`.
+fn page(variant: &str, query: &str, browser: &Browser) -> String {
+    let role = Role(Box::leak(
+        format!("{variant}:administrator").into_boxed_str(),
+    ));
+    match answer(&role, query, browser) {
+        Some(Answer::Page(page)) => page,
+        _ => panic!("no page for {variant} {query}"),
+    }
+}
+
+/// A text widget of the block era is not legacy, a closing textarea tag
+/// in its text escaped; mods of a theme with no widgets of then are
+/// read past; dismissed pointers are left out; a phone gets touch events;
+/// a new widget of a class not registered is the asked one's form.
+#[test]
+fn the_screen_s_other_states() {
+    let text = "?editwidget=text-2&sidebar=wp_inactive_widgets&key=0";
+    let content = page("w84xcontent", text, &BROWSER);
+    assert!(
+        content.contains("hidden><p>x&lt;/textarea></textarea>"),
+        "{content}"
+    );
+    assert!(page("w84xmodsplain", "", &BROWSER).contains("<div id=\"sidebar-1\""));
+    let nameless = page("w84xnameless", "", &BROWSER);
+    assert!(nameless.contains("<div id=\"w84-n\" class=\"widgets-sortables\"></div>"));
+    let shown = page("w84tt1", "", &BROWSER);
+    let dismissed = page("w84xpointers", "", &BROWSER);
+    for pointer in ["custom-html-widget-pointer", "paste-html-pointer"] {
+        let class = format!("class=\"wp-pointer {pointer} wp-pointer-top\"");
+        assert!(
+            shown.contains(&class) && !dismissed.contains(&class),
+            "{pointer}"
+        );
+    }
+    let phone = Browser {
+        mobile_hint: Some(b"?1"),
+        ..BROWSER
+    };
+    assert!(page("w84tt1", "", &phone).contains("id=\"jquery-touch-punch-js\""));
+    let asked = "?editwidget=archives-1&addnew=1&num=2&base=nope";
+    assert!(page("w84tt1", asked, &BROWSER).contains("value=\"archives-1\""));
+}
+
+/// The helpers' edges: integer keys, a class not known, text not UTF-8,
+/// closing textarea tags in any case.
+#[test]
+fn edges_are_php_s() {
+    for (at, index) in [
+        ("0", true),
+        ("12", true),
+        ("00", false),
+        ("01", false),
+        ("", false),
+        ("1x", false),
+    ] {
+        assert_eq!(is_index(at), index, "{at}");
+    }
+    assert_eq!(Kind::of("nope").base, "pages");
+    let five = Value::Array(vec![(Key::String(b"items".to_vec()), Value::Int(5))]);
+    let (_, options) = rss(&five)
+        .into_iter()
+        .find(|(name, _)| *name == "options")
+        .unwrap();
+    assert!(options.contains("<option value='5'  selected='selected'>5</option>"));
+    let blank = Value::Array(vec![(
+        Key::String(b"error".to_vec()),
+        Value::String(Vec::new()),
+    )]);
+    assert!(
+        rss(&blank)
+            .iter()
+            .all(|(name, value)| *name != "error" || value.is_empty())
+    );
+    assert_eq!(format_for_editor(b"<a>\xff"), b"");
+    assert_eq!(format_for_editor(b"<a>&"), b"&lt;a&gt;&amp;");
+    assert_eq!(
+        textarea_closed(b"a</TEXTAREA>b</textarea"),
+        "a&lt;/textarea>b&lt;/textarea"
+    );
+}

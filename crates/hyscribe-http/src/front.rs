@@ -11,12 +11,15 @@ use hyscribe_ext::Answer;
 
 use crate::{Site, redirect, rewrite};
 
-/// The query vars the active extensions added (`query_vars`).
+/// The query vars the active extensions added (`query_vars`), and those
+/// of their post types and taxonomies.
 pub(crate) fn query_vars(site: &Site) -> Vec<String> {
     let running = site.running.as_ref();
-    running
+    let mut vars = running
         .map(|running| running.request.query_vars())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    vars.extend(site.rewriter.type_query_vars().cloned());
+    vars
 }
 
 /// Gives `get_query_var()` the request's query vars, as `WP::parse_request()`
@@ -25,7 +28,7 @@ pub(crate) fn set_query_vars(site: &Site, query: &HashMap<String, String>) {
     let Some(running) = site.running.as_ref() else {
         return;
     };
-    let added = running.request.query_vars();
+    let added = query_vars(site);
     let vars: BTreeMap<String, String> = query
         .iter()
         .filter(|(name, _)| rewrite::is_query_var(name) || added.contains(name))

@@ -8,6 +8,9 @@ use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
 const GOLDEN: &str = include_str!("../../tests/golden/plugins.tsv");
 
+/// PHP's message for a site without plugins.
+const NONE_AVAILABLE: &str = "No plugins are currently available.";
+
 /// Where PHP names its plugins folder, HyScribe names its own.
 fn folder(php: &str) -> String {
     let path = "<code>/var/www/html/wp-content/plugins</code>";

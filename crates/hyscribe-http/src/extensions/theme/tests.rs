@@ -929,6 +929,30 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
+/// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
+/// term named is not ported, so the call is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
+    let (site, mut request) = hello_page("/").await;
+    request.archive = Some(hyscribe_render::site::Archive::Custom(
+        "ext_cat".into(),
+        b"Cat".to_vec(),
+        None,
+    ));
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let is_tax =
+            |args: Vec<Value>| theme.answer(&ThemeCall::Conditional("is_tax".into(), args));
+        assert_eq!(is_tax(vec![text("ext_cat")]), Ok(Value::Bool(true)));
+        assert_eq!(is_tax(vec![text("other")]), Ok(Value::Bool(false)));
+        assert!(is_tax(vec![text("ext_cat"), text("red")]).is_err());
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// `get_header()` and the other part functions find `{slug}-{name}.php`,
 /// then `{slug}.php`, among the theme's files, as `locate_template()` does.
 #[tokio::test(flavor = "multi_thread")]
@@ -1148,6 +1172,91 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
         .unwrap();
     let menus = String::from_utf8(hyscribe_testkit::unhex(menus)).unwrap();
     assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
+}
+
+/// The sizes the site registers are the theme's from its setup, then the
+/// plugin's from `init`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let sizes: Vec<(String, u32, u32)> = site
+        .added_image_sizes()
+        .into_iter()
+        .map(|size| (size.name, size.width, size.height))
+        .collect();
+    let size = |name: &str, width, height| (name.to_string(), width, height);
+    assert_eq!(
+        sizes,
+        [
+            size("theme_wide", 1000, 0),
+            size("ext_wide", 600, 0),
+            size("ext_crop", 200, 200),
+            size("ext_corner", 100, 100),
+        ]
+    );
+    // A theme with 32 sizes leaves the extension's out, each logged once.
+    for n in 1..32 {
+        let call = ThemeCall::ImageSize(format!("t{n}"), 1, 1, Value::Bool(false));
+        assert_eq!(running.theme.answer(&call), Ok(Value::Null));
+    }
+    let mut log = Vec::new();
+    let full = crate::extensions::merged_image_sizes(&running, &mut log);
+    assert_eq!(full.len(), 32);
+    assert!(full.iter().all(|size| !size.name.starts_with("ext_")));
+    let log = String::from_utf8(log).unwrap();
+    let why = "a site adds at most 32 image sizes";
+    for name in ["ext_wide", "ext_crop", "ext_corner"] {
+        let line = format!("image size {name} of an extension left out: {why}\n");
+        assert!(log.contains(&line), "{log}");
+    }
+    let mut again = Vec::new();
+    crate::extensions::merged_image_sizes(&running, &mut again);
+    assert!(again.is_empty());
+    // The admin's and the render side's views of the site answer the same sizes.
+    let names = |sizes: Vec<hyscribe_model::image_sizes::AddedSize>| -> Vec<String> {
+        sizes.into_iter().map(|size| size.name).collect()
+    };
+    let wanted = names(site.added_image_sizes());
+    let seen = Arc::clone(&site);
+    let (from_reads, from_admin) = tokio::task::spawn_blocking(move || {
+        let reads = crate::reads::Reads::new(&seen, tokio::runtime::Handle::current());
+        let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
+        (
+            names(hyscribe_render::site::Site::added_image_sizes(&reads)),
+            names(hyscribe_admin::posts::PostsSite::added_image_sizes(&admin)),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(!wanted.is_empty());
+    assert_eq!(from_reads, wanted);
+    assert_eq!(from_admin, wanted);
+    let none = Site {
+        running: None,
+        ..Arc::try_unwrap(site).ok().unwrap()
+    };
+    assert!(none.added_image_sizes().is_empty());
 }
 
 /// A plugin's `dynamic_sidebar()` and the registered sidebars are the test
@@ -1758,11 +1867,23 @@ async fn styles_are_served_as_far_as_ported() {
         };
         assert_eq!(theme.register_asset("x", &script), Err(UNSERVED.into()));
         let needs = Asset {
-            deps: vec!["a".into()],
+            deps: vec!["nobody".into()],
             ..style("d")
         };
         theme.register_asset("x", &needs).unwrap();
         theme.register_asset("a-plugin", &style("a")).unwrap();
+        // A handle registered again keeps its first registration.
+        let again = Asset {
+            src: "b.css".into(),
+            ..style("a")
+        };
+        theme.register_asset("b-plugin", &again).unwrap();
+        let kept = lock(&theme.0).assets.clone();
+        assert_eq!(kept.iter().filter(|(_, a)| a.handle == "a").count(), 1);
+        assert_eq!(
+            kept.iter().find(|(_, a)| a.handle == "a").unwrap().0,
+            "a-plugin"
+        );
         assert!(theme.styles().is_empty());
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
@@ -1779,15 +1900,15 @@ async fn styles_are_served_as_far_as_ported() {
         );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
-        // One that needs another is not served yet.
-        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Err(UNSERVED.into()));
+        // One that needs what no extension registered is left out, as in PHP.
+        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Ok(()));
         let Ok(Value::String(printed)) = theme.answer(&head) else {
             panic!("no head");
         };
         let printed = String::from_utf8(printed).unwrap();
         let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.2'";
         assert!(printed.contains(href), "{printed}");
-        assert!(!printed.contains("unknown"));
+        assert!(!printed.contains("unknown") && !printed.contains("d.css"));
         // Core's styles the head enqueued are not the extensions'.
         let handles: Vec<String> = theme.styles().into_iter().map(|link| link.handle).collect();
         assert_eq!(handles, ["a"]);
@@ -1941,6 +2062,118 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
     .unwrap();
 }
 
+/// PHP's printing of stylesheets that need others,
+/// `reference/inline-styles/deps-golden.php`.
+const DEPS: &str = include_str!("../../../tests/golden/style-deps.tsv");
+
+/// A stylesheet brings the ones it needs before it, depth first and once
+/// each, in the order `WP_Dependencies::all_deps()` gives, each for its own
+/// medium; what no extension registered is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_with_dependencies_print_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        ));
+        let mut cases = 0;
+        for row in DEPS
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+        {
+            let &[name, registered, queue, php] = row.as_slice() else {
+                panic!("{row:?}");
+            };
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let (handle, rest) = item.split_once('=').unwrap();
+                let (deps, media) = rest.split_once('@').unwrap_or((rest, ""));
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: format!("{handle}.css"),
+                    deps: deps
+                        .split(',')
+                        .filter(|dep| !dep.is_empty())
+                        .map(String::from)
+                        .collect(),
+                    version: Some("1.0".into()),
+                    placement: media.into(),
+                };
+                theme.register_asset("hyscribe-test", &style).unwrap();
+            }
+            theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+            let queued: Vec<_> = queue
+                .split(',')
+                .map(|handle| theme.enqueue(AssetKind::Style, handle))
+                .collect();
+            assert!(queued.iter().all(Result::is_ok), "{name}: {queued:?}");
+            let head = ThemeCall::Print("wp_head".into(), Vec::new());
+            let Ok(Value::String(printed)) = theme.answer(&head) else {
+                panic!("no head");
+            };
+            let printed = String::from_utf8(printed).unwrap();
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            assert!(printed.contains(&php), "{name}: {printed}");
+            // Nothing else of the extension's is printed.
+            let links = |text: &str| text.matches("id='").count();
+            let theirs = printed
+                .matches("/wp-content/plugins/hyscribe-test/")
+                .count();
+            assert_eq!(theirs, links(&php), "{name}: {printed}");
+            cases += 1;
+        }
+        assert_eq!(cases, 14);
+        // A style that needs itself, through any, is refused.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        let needs = |handle: &str, dep: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: "a.css".into(),
+            deps: vec![dep.into()],
+            version: None,
+            placement: String::new(),
+        };
+        theme
+            .register_asset("a-plugin", &needs("c1", "c2"))
+            .unwrap();
+        theme
+            .register_asset("a-plugin", &needs("c2", "c1"))
+            .unwrap();
+        assert_eq!(
+            theme.enqueue(AssetKind::Style, "c1"),
+            Err("c1 would need itself".into())
+        );
+        // A chain of many thousands is walked on the heap, not the stack.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        theme
+            .register_asset("a-plugin", &needs("l0", "nobody"))
+            .unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global)));
+        let mut first = needs("l0", "x");
+        first.deps.clear();
+        theme.register_asset("a-plugin", &first).unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        assert_eq!(theme.styles().len(), 30_000);
+    })
+    .await
+    .unwrap();
+}
+
 /// The extensions' scripts print from the theme's or the plugins' folder,
 /// after the core scripts the page printed itself, with what is not served.
 #[tokio::test(flavor = "multi_thread")]
@@ -2020,6 +2253,44 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
     })
     .await
     .unwrap();
+}
+
+/// `add_image_size()` and `set_post_thumbnail_size()` keep each size by
+/// name in the order first added, `post-thumbnail` among them; a size
+/// past the bounds is refused.
+#[test]
+fn image_sizes_are_kept_by_name_in_order() {
+    let theme = Theme::default();
+    let crop = Value::Bool(true);
+    let size =
+        |name: &str, width, height| ThemeCall::ImageSize(name.into(), width, height, crop.clone());
+    let calls = [
+        size("wide", 1200, 0),
+        ThemeCall::ThumbnailSize(800, 600, crop.clone()),
+        size("wide", 900, 0),
+        size("thumbnail", 1, 1),
+    ];
+    for call in calls {
+        assert_eq!(theme.answer(&call), Ok(Value::Null));
+    }
+    let named: Vec<(String, u32, u32)> = theme
+        .image_sizes()
+        .into_iter()
+        .map(|size| (size.name, size.width, size.height))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("wide".into(), 900, 0),
+            ("post-thumbnail".into(), 800, 600),
+            ("thumbnail".into(), 1, 1)
+        ]
+    );
+    let huge = theme.answer(&size("huge", 4097, 1));
+    assert_eq!(
+        huge,
+        Err("an image size's width and height are at most 4096".into())
+    );
 }
 
 /// Hello's setup calls are taken as PHP takes them: `register_nav_menus()`
@@ -3169,6 +3440,68 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["html5", "gallery"]), no);
     assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
     assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// `remove_theme_support()` of a classic theme: a feature it added, with
+/// what its arguments added, or one core added, until core adds the block
+/// widgets editor again on `after_setup_theme`; never one core keeps, nor
+/// the header's and background's, nor of an embedded theme.
+#[test]
+fn a_classic_theme_takes_features_off() {
+    let theme = Theme::new(false);
+    theme.classic();
+    let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+    let remove = |feature: &str| theme.answer(&ThemeCall::RemoveSupport(feature.into()));
+    let script = Value::Array(vec![(Key::Int(0), text("script"))]);
+    let added = ThemeCall::AddSupport("html5".into(), vec![script]);
+    assert_eq!(theme.answer(&added), Ok(Value::Null));
+    let logo = Value::Array(vec![(Key::String(b"width".to_vec()), Value::Int(100))]);
+    let logo_added = ThemeCall::AddSupport("custom-logo".into(), vec![logo.clone()]);
+    assert_eq!(theme.answer(&logo_added), Ok(Value::Null));
+    assert_eq!(
+        theme.answer(&ThemeCall::Sidebar(array(&[]))),
+        Ok(text("sidebar-1"))
+    );
+    assert_eq!(remove("html5"), yes);
+    assert_eq!(supports(&theme, &["html5"]), no);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    assert_eq!(theme.theme_support("html5"), Value::Bool(false));
+    // Another feature keeps its arguments.
+    assert_eq!(
+        theme.theme_support("custom-logo"),
+        Value::Array(vec![(Key::Int(0), logo)])
+    );
+    assert_eq!(remove("html5"), no);
+    assert_eq!(remove("widgets"), no);
+    assert_eq!(supports(&theme, &["widgets"]), yes);
+    for unserved in [
+        "custom-header",
+        "custom-header-uploads",
+        "custom-background",
+    ] {
+        assert_eq!(remove(unserved), Err(UNSERVED.to_string()), "{unserved}");
+    }
+    assert_eq!(remove("core-block-patterns"), yes);
+    assert_eq!(remove("widgets-block-editor"), yes);
+    assert_eq!(remove("widgets-block-editor"), no);
+    assert_eq!(supports(&theme, &["widgets-block-editor"]), no);
+    assert_eq!(
+        theme.theme_support("widgets-block-editor"),
+        Value::Bool(false)
+    );
+    theme.setup_widgets_block_editor();
+    assert_eq!(supports(&theme, &["widgets-block-editor"]), yes);
+    assert_eq!(
+        theme.theme_support("widgets-block-editor"),
+        Value::Bool(true)
+    );
+    assert_eq!(supports(&theme, &["core-block-patterns"]), no);
+    lock(&theme.0).embedded = Some(Embedded {
+        features: Vec::new(),
+        html5: Vec::new(),
+        formats: Vec::new(),
+    });
+    assert_eq!(remove("align-wide"), Err(UNSERVED.to_string()));
 }
 
 /// A request reads its features from the site's theme only when that

@@ -5,12 +5,14 @@
 
 use std::sync::OnceLock;
 
+use hyscribe_image::subsizes::registered_image_subsizes;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, float_to_string, json_decode};
 use hyscribe_render::blocks::{Block, parse_blocks};
 use hyscribe_render::theme::Theme;
 
 use super::blocks::{bindings_supported_attributes, block_categories};
+use crate::media::crop_value;
 use crate::page::{object, text};
 use crate::posts::PostsSite;
 
@@ -83,17 +85,15 @@ fn defaults(site: &dyn PostsSite) -> Settings {
         .find(|(slug, _)| slug.as_bytes() == size)
         .map_or("large", |(slug, _)| slug);
     // `wp_get_registered_image_subsizes()` of the sizes offered.
-    let dimensions = names.iter().take(3).map(|(slug, _)| {
-        let int = |name: String| Value::String(option(&name)).to_int();
+    let registered = registered_image_subsizes(&option, &site.added_image_sizes());
+    let dimensions = names.iter().take(3).filter_map(|(slug, _)| {
+        let found = registered.iter().find(|size| size.name == *slug)?;
         let size = object(vec![
-            ("width", Value::Int(int(format!("{slug}_size_w")))),
-            ("height", Value::Int(int(format!("{slug}_size_h")))),
-            (
-                "crop",
-                Value::Bool(!Value::String(option(&format!("{slug}_crop"))).is_empty()),
-            ),
+            ("width", Value::Int(found.width.into())),
+            ("height", Value::Int(found.height.into())),
+            ("crop", crop_value(found.crop.clone())),
         ]);
-        (Key::String(slug.as_bytes().to_vec()), size)
+        Some((Key::String(slug.as_bytes().to_vec()), size))
     });
     let upload = if site.can("upload_files") {
         2_097_152

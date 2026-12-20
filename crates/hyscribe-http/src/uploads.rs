@@ -18,16 +18,16 @@ use axum::body::Bytes;
 use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
-use hyscribe_image::subsizes::{
-    Generated, SubSize, Upload, wp_generate_attachment_metadata, wp_get_registered_image_subsizes,
-};
+use hyscribe_image::subsizes::{Generated, SubSize, Upload, wp_generate_attachment_metadata};
 use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::Site;
 
 pub(crate) mod attach;
+mod edit;
 pub(crate) mod htaccess;
+mod prefilter;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;
@@ -56,19 +56,19 @@ const EMPTY: &str = "File is empty. Please upload something more substantial. Th
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
 
 /// WordPress's upload hook points under their names (docs/EXTENSIONS.md);
-/// each default changes nothing, and `add_attachment` reaches the
-/// extensions (`hyscribe_model::hooks`).
+/// each default changes nothing without an extension, and the prefilters and
+/// `add_attachment` reach the extensions (`hyscribe_model::hooks`).
 /// The image hooks are `hyscribe-image`'s.
 pub trait UploadHooks: Hooks + Send + Sync {
     /// `wp_handle_upload_prefilter`: the file as `$_FILES` gives it; an
     /// `error` refuses it.
     fn wp_handle_upload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_upload_prefilter", file)
     }
 
     /// `wp_handle_sideload_prefilter`, for a file sent as the body.
     fn wp_handle_sideload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_sideload_prefilter", file)
     }
 
     /// `wp_handle_upload`: the file written, its URL and type, and the
@@ -117,6 +117,43 @@ pub struct Uploads {
     hooks: Arc<dyn UploadHooks>,
     /// With a bucket, the folder the personal data exports are kept in.
     exports: Option<Arc<Local>>,
+}
+
+/// The files of the attachments the scheduled delete of the trash removes,
+/// kept until its action commits and then deleted from the uploads store,
+/// the folder or the bucket.
+pub struct CronFiles {
+    uploads: Arc<Uploads>,
+    kept: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl CronFiles {
+    /// Files deleted from `uploads`.
+    pub fn new(uploads: Arc<Uploads>) -> CronFiles {
+        CronFiles {
+            uploads,
+            kept: std::sync::Mutex::default(),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<(Vec<u8>, Vec<u8>)>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl hyscribe_write::cron::Files for CronFiles {
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.kept().extend(files);
+    }
+
+    fn settle(&self, committed: bool) {
+        let files = std::mem::take(&mut *self.kept());
+        if committed {
+            self.uploads.delete(&files);
+        }
+    }
 }
 
 /// Where the files of the uploads are, for what serves them.
@@ -196,9 +233,10 @@ impl Uploads {
         self.store.basedir()
     }
 
-    /// `UPLOAD_MAX_SIZE`.
+    /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, lowered by what
+    /// `upload_size_limit` answers and never raised past it.
     pub(crate) fn max_size(&self) -> u64 {
-        self.max_size
+        prefilter::size_limit(self.max_size)
     }
 
     /// `wp_filesize()` of `file` when `is_readable()`, else none; `None`
@@ -208,8 +246,11 @@ impl Uploads {
     }
 
     /// `wp_delete_file_from_directory()` of each file within its folder:
-    /// deleted when both resolve inside the uploads folder, the file
-    /// below the folder.
+    /// deleted when the file lies below the folder, which lies below the
+    /// uploads folder. On Unix both are opened one folder at a time without
+    /// following a link and the file is unlinked from its open parent, so a
+    /// link put in a folder's place later is never followed; a link inside
+    /// the uploads on the way is refused, where PHP resolves it.
     pub(crate) fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
         self.store.delete(files);
     }
@@ -306,6 +347,8 @@ pub(crate) enum Refused {
     /// An insert `wpdb` refused for text that is not valid UTF-8, with its
     /// `$last_error`: PHP leaves the file it wrote.
     Invalid(String),
+    /// An error PHP gives: its code, message and status.
+    Error(&'static str, &'static str, u16),
 }
 
 impl From<hyscribe_write::Error> for Refused {
@@ -490,8 +533,32 @@ impl Folder {
         }
     }
 
+    /// The file `name` in the folder opened for reading, `None` unless it
+    /// opens there and is not a link; a FIFO is opened without waiting on it.
+    pub(crate) fn open_file(&self, name: &str) -> Option<std::fs::File> {
+        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
+        rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty())
+            .ok()
+            .map(std::fs::File::from)
+    }
+
+    /// The size of the file `name` in the folder, as `open_file()` opens it.
+    pub(crate) fn size(&self, name: &str) -> Option<u64> {
+        let meta = self.open_file(name)?.metadata();
+        meta.ok().map(|meta| meta.len())
+    }
+
+    /// Deletes the file `name` unless it is a link, which is left as it is.
+    pub(crate) fn delete_unless_link(&self, name: &str) {
+        use rustix::fs::{AtFlags, FileType, statat};
+        let stat = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW);
+        if stat.is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) != FileType::Symlink) {
+            self.delete(name);
+        }
+    }
+
     /// Deletes the file `name`.
-    fn delete(&self, name: &str) {
+    pub(crate) fn delete(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
     }
 
@@ -664,6 +731,23 @@ fn walk(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<(Folder, PathBuf)
     start.and_then(walk).map(|(dir, path)| (Folder(dir), path))
 }
 
+/// `anchor/parts...` open, each folder of `parts` opened from the one above
+/// it without following a link and never made. The anchor itself is followed,
+/// as `walk()` does.
+#[cfg(unix)]
+pub(crate) fn open_below(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<Folder> {
+    let start = rustix::fs::open(anchor, FOLDER, rustix::fs::Mode::empty())?;
+    let open = |dir: std::os::fd::OwnedFd, part: &&OsStr| open_part(&dir, part);
+    parts.iter().try_fold(start, open).map(Folder)
+}
+
+/// The folder `part` of the open folder `dir`, only if it is a folder and
+/// not a link.
+#[cfg(unix)]
+fn open_part(dir: &std::os::fd::OwnedFd, part: &OsStr) -> rustix::io::Result<std::os::fd::OwnedFd> {
+    rustix::fs::openat(dir, part, NOT_A_LINK, rustix::fs::Mode::empty())
+}
+
 /// Flags that open a folder, and nothing else.
 #[cfg(unix)]
 const FOLDER: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
@@ -691,7 +775,7 @@ fn step(
     (dir, path): (std::os::fd::OwnedFd, PathBuf),
     part: &&OsStr,
 ) -> rustix::io::Result<(std::os::fd::OwnedFd, PathBuf)> {
-    use rustix::fs::{Mode, fchmod, fstat, mkdirat, openat};
+    use rustix::fs::{Mode, fchmod, fstat, mkdirat};
     let path = path.join(part);
     #[cfg(test)]
     tests::before_making(&path);
@@ -699,7 +783,7 @@ fn step(
         let mode = Mode::from_raw_mode(stat.st_mode);
         mkdirat(&dir, *part, mode).map(|()| mode)
     });
-    let next = openat(&dir, *part, NOT_A_LINK, Mode::empty())?;
+    let next = open_part(&dir, part)?;
     match made {
         Ok(mode) => fchmod(&next, mode).map(|()| (next, path)),
         Err(_) => Ok((next, path)),
@@ -877,7 +961,11 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        self.generate_with(sized(&|name| site.raw_option(name).to_vec()), handled, id)
+        let sized = sized(
+            &|name| site.raw_option(name).to_vec(),
+            &site.added_image_sizes(),
+        );
+        self.generate_with(sized, handled, id)
     }
 
     /// [`Uploads::generate`] with the registered `sizes` and the uploads
@@ -1031,10 +1119,13 @@ impl Uploads {
     }
 }
 
-/// The registered image sizes and the uploads URL's host, from the options
-/// `option` reads.
-pub(crate) fn sized(option: &dyn Fn(&str) -> Vec<u8>) -> (Vec<SubSize>, Vec<u8>) {
-    let sizes = wp_get_registered_image_subsizes(option);
+/// The registered image sizes, with the `added` ones, and the uploads URL's
+/// host, from the options `option` reads.
+pub(crate) fn sized(
+    option: &dyn Fn(&str) -> Vec<u8>,
+    added: &[hyscribe_model::image_sizes::AddedSize],
+) -> (Vec<SubSize>, Vec<u8>) {
+    let sizes = hyscribe_image::subsizes::registered_image_subsizes(option, added);
     (sizes, hyscribe_render::link::host(&option("siteurl")))
 }
 

@@ -59,7 +59,7 @@ pub fn is_valid_icon_name(name: &str) -> bool {
 }
 
 /// `WP_Icons_Registry::is_registered()`, for the core-admin icons.
-pub fn is_registered(name: &str) -> bool {
+fn is_registered(name: &str) -> bool {
     registry().icons.contains_key(name)
 }
 

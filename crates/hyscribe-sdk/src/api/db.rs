@@ -49,6 +49,52 @@ pub fn truncate(name: &str) -> Result<(), SdkError> {
     wit::truncate_table(name)
 }
 
+/// Adds an index the manifest's `[database] indexes` declares, named
+/// `table.name`, as a plugin's `ALTER TABLE {$wpdb->comments} ADD INDEX` does,
+/// in `activate` and `upgrade` only: false when it is there already, an error
+/// when another index has its name.
+pub fn add_index(name: &str) -> Result<bool, SdkError> {
+    crate::sys::core_indexes::add(name)
+}
+
+/// Drops a declared index, in `uninstall` only: false when it is not there, or
+/// another active plugin declares it too.
+pub fn drop_index(name: &str) -> Result<bool, SdkError> {
+    crate::sys::core_indexes::drop(name)
+}
+
+pub use crate::sys::transactions::Begun;
+
+/// `START TRANSACTION`, which the host rolls back when the callback that
+/// began it returns, traps or runs out of time without [`commit`]. Refused
+/// while one is open, so none is committed unasked; [`transaction`] ends
+/// its own.
+pub fn begin() -> Result<Begun, SdkError> {
+    crate::sys::transactions::begin()
+}
+
+/// `COMMIT`: an error when nothing was kept.
+pub fn commit() -> Result<(), SdkError> {
+    crate::sys::transactions::commit()
+}
+
+/// `ROLLBACK`.
+pub fn rollback() -> Result<(), SdkError> {
+    crate::sys::transactions::rollback()
+}
+
+/// `work` in a transaction, committed when it answers `Ok` and rolled back
+/// when it answers an error. `work` is told whether the transaction is its
+/// own or a savepoint in one open already, which may still undo it.
+pub fn transaction<T, E: From<SdkError>>(work: impl FnOnce(Begun) -> Result<T, E>) -> Result<T, E> {
+    let done = work(begin()?);
+    match &done {
+        Ok(_) => commit()?,
+        Err(_) => rollback()?,
+    }
+    done
+}
+
 /// `$wpdb->prepare( $query, ...$args )`'s query and arguments, kept apart:
 /// the host prepares the query and binds the values, so no value ever
 /// becomes SQL text. Pieces join with `+` and [`Prepared::join`], as

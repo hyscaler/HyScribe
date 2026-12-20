@@ -456,6 +456,42 @@ async fn an_installed_theme_is_switched_to_and_from() {
     let again = page_of(live("/").await).await;
     assert_eq!(option("sidebars_widgets").await, carried);
     assert_eq!(first, again);
+    // Its sidebar on the classic Widgets screen, which its setup turns on.
+    let widgets = page_of(live("/hs-admin/widgets").await).await;
+    let footer = "<div id=\"sidebar-1\" class=\"widgets-sortables\">\t\t<div class=\"sidebar-name\" data-add-to=\"Add to: Footer\">";
+    assert!(widgets.contains(footer), "{widgets}");
+    assert!(
+        widgets.contains("<a href='widgets' class=\"current\" aria-current=\"page\">Widgets</a>")
+    );
+    // The classic screen is not the block editor's, so it is not isolated.
+    let chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+    let request = axum::http::Request::get("/hs-admin/widgets")
+        .header(axum::http::header::HOST, "localhost:8081")
+        .header(axum::http::header::USER_AGENT, chrome)
+        .header(axum::http::header::COOKIE, &cookies)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let classic = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), request)
+        .await
+        .unwrap();
+    assert_eq!(classic.status(), axum::http::StatusCode::OK);
+    assert!(!classic.headers().contains_key("document-isolation-policy"));
+    // Its saves and an argument not ported answer 501.
+    let unported = live("/hs-admin/widgets?x=1").await.status();
+    assert_eq!(unported, axum::http::StatusCode::NOT_IMPLEMENTED);
+    let save = axum::http::Request::post("/hs-admin/widgets")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, &cookies)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(axum::body::Body::from("savewidget=1"))
+        .unwrap();
+    let saved = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), save)
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), axum::http::StatusCode::NOT_IMPLEMENTED);
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;
@@ -544,4 +580,100 @@ async fn installed_themes_that_cannot_run_are_refused() {
     )
     .await;
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Only who may switch themes switches them, and only with the switch's
+/// nonce: an editor and an author are refused as PHP refuses them, one
+/// who may only edit theme options gets the screen, whose page with these
+/// arguments is not ported, and an administrator without the nonce, or with another, is asked to try
+/// again; none of them changes the theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_may_switch_themes_switches_them() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path()).await;
+    let stylesheet = async || site.db.option("stylesheet").await.unwrap();
+    let was = stylesheet().await;
+    let given = async |caps: &str| {
+        let caps = hyscribe_phpser::unserialize(caps.as_bytes()).unwrap();
+        let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+        crate::admin::saves::screen::update_user_meta(&mut write, 1, "wp_capabilities", &caps)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    };
+    let ask = async |nonce: &str| {
+        let uri = format!(
+            "/hs-admin/themes?action=activate&stylesheet=twentytwentyfour&_wpnonce={nonce}"
+        );
+        send(&site, "GET", &uri, &cookies, None).await
+    };
+    let nonce = session_nonce(&site, &cookies, "switch-theme_twentytwentyfour").await;
+    let denied = "Sorry, you are not allowed to access this page.";
+    for (caps, status) in [
+        ("a:1:{s:6:\"editor\";b:1;}", 403),
+        ("a:1:{s:6:\"author\";b:1;}", 403),
+        (
+            "a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}",
+            501,
+        ),
+    ] {
+        given(caps).await;
+        let response = ask(&nonce).await;
+        assert_eq!(response.status().as_u16(), status, "{caps}");
+        assert!(
+            response
+                .headers()
+                .get(axum::http::header::LOCATION)
+                .is_none()
+        );
+        let page = page_of(response).await;
+        assert_eq!(page.contains(denied), status == 403, "{caps}");
+        assert_eq!(stylesheet().await, was, "{caps}");
+    }
+    given("a:1:{s:13:\"administrator\";b:1;}").await;
+    let other = session_nonce(&site, &cookies, "switch-theme_twentytwentythree").await;
+    for nonce in ["", "0123456789", &other] {
+        let response = ask(nonce).await;
+        assert_eq!(response.status().as_u16(), 403, "{nonce}");
+        assert!(
+            page_of(response)
+                .await
+                .contains("The link you followed has expired.")
+        );
+        assert_eq!(stylesheet().await, was, "{nonce}");
+    }
+    let response = ask(&nonce).await;
+    assert_eq!(
+        location(&response),
+        format!("{SITE}/hs-admin/themes?activated=true")
+    );
+    assert_eq!(
+        stylesheet().await.as_deref(),
+        Some(&b"twentytwentyfour"[..])
+    );
+}
+
+/// The switch itself refuses one who may not switch themes, whatever the
+/// checks before it let through, and writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_refuses_who_may_not_switch_themes() {
+    use hyscribe_admin::posts::Answer;
+    let saves = super::super::tests::Scratch::load().await;
+    let mut write = saves.writer.begin().await.unwrap();
+    base(&mut write).await;
+    write.commit().await.unwrap();
+    let was = saves.db.option("stylesheet").await.unwrap();
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let site = crate::admin::saves::tests::unfiltered::Unfiltered {
+        authors: false,
+        denied: &["switch_themes"],
+    };
+    let get = "action=activate&stylesheet=twentytwentyfour";
+    let answer = saves.run((handler, &site), (get, "")).await;
+    assert_eq!(
+        answer,
+        Answer::Denied("Sorry, you are not allowed to access this page.")
+    );
+    assert_eq!(saves.db.option("stylesheet").await.unwrap(), was);
 }

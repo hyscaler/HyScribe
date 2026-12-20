@@ -603,13 +603,18 @@ pub fn date_query(query: &HashMap<String, String>) -> DateQuery {
         var("m").map_or([None; 6], date_parts);
     let number = |name| var(name).map_or(0, absint);
     let (year, month, day) = (number("year"), number("monthnum"), number("day"));
+    // A part past u32 is no calendar value either, so it saturates.
+    let valid_date = |month: u64, day: u64, year: u64| {
+        let part = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+        hyscribe_write::posts::wp_checkdate(part(month), part(day), part(year))
+    };
     // A time var counts unless it is empty.
     let clock = |name| var(name).filter(|v| !v.is_empty()).map(absint);
     let (hour, minute, second) = (clock("hour"), clock("minute"), clock("second"));
     let mut is_date = hour.is_some() || minute.is_some() || second.is_some();
     let (mut is_day, mut is_month, mut is_year, mut invalid) = (false, false, false, false);
     if day > 0 && !is_date {
-        if month > 0 && year > 0 && !checkdate(month, day, year) {
+        if month > 0 && year > 0 && !valid_date(month, day, year) {
             invalid = true;
         } else {
             (is_day, is_date) = (true, true);
@@ -642,7 +647,7 @@ pub fn date_query(query: &HashMap<String, String>) -> DateQuery {
     .into_iter()
     .find_map(|(is, kind)| is.then_some(kind));
     let canonical = match (year, month, day) {
-        (1.., 1.., 1..) if !checkdate(month, day, year) => Some(format!("m={year}{month:02}")),
+        (1.., 1.., 1..) if !valid_date(month, day, year) => Some(format!("m={year}{month:02}")),
         (1.., 13.., _) => Some(format!("m={year}")),
         _ => None,
     };
@@ -698,18 +703,4 @@ pub fn date_query(query: &HashMap<String, String>) -> DateQuery {
         invalid,
         canonical,
     }
-}
-
-/// PHP's `checkdate()`: a month of the year and a day of that month, in
-/// years 1 to 32767.
-fn checkdate(month: u64, day: u64, year: u64) -> bool {
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let days = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    (1..=days).contains(&day) && (1..=32767).contains(&year)
 }

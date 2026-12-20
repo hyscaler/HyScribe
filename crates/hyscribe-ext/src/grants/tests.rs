@@ -25,17 +25,21 @@ fn grants() -> Grants {
         site_transients: set(&["wpcf7_site"]),
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
+        core_capabilities: set(&["edit_pages", "level_9"]),
+        core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
+        image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
             write: set(&["shared_log"]),
             personal: true,
+            indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
         constants: set(&["WC_REMOVE_ALL_DATA"]),
@@ -518,10 +522,10 @@ fn names_by_grant() {
         grants.role("editor"),
         Err("role editor is not in the manifest".into())
     );
-    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
+    assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
-        grants.capability("manage_options"),
-        Err("capability manage_options is not in the manifest".into())
+        grants.core_post("post"),
+        Err("post type post is not in the manifest's [capabilities] core_posts".into())
     );
     assert!(grants.host("WWW.google.com"));
     assert!(!grants.host("google.com"));
@@ -570,7 +574,7 @@ fn own_capabilities_and_the_role_allowlist() {
     grants.capabilities = set(&["wpcf7_*"]);
     assert!(grants.own_capability("wpcf7_edit_contact_form"));
     assert!(!grants.own_capability("wpcf"));
-    assert_eq!(grants.capability("wpcf7_read"), Ok(()));
+    assert!(grants.own_capability("wpcf7_read"));
     assert_eq!(grants.check(), Ok(()));
     grants.capabilities = set(&["*"]);
     assert!(!grants.own_capability("manage_options"));
@@ -585,6 +589,85 @@ fn own_capabilities_and_the_role_allowlist() {
             grants.check(),
             Err(format!(
                 "{core} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ))
+        );
+    }
+}
+
+/// `[roles] core_capabilities` gives its own roles WordPress's capabilities
+/// up to the editor's without `unfiltered_html`, and a few more; never one
+/// beyond that list, nor to a role not its own.
+#[test]
+fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
+    let mut grants = grants();
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "edit_pages"),
+        Ok(())
+    );
+    assert_eq!(grants.role_capability("wpseo_manager", "level_9"), Ok(()));
+    let refused = |role: &str, cap: &str| {
+        Err(format!(
+            "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+        ))
+    };
+    for (role, cap) in [
+        ("editor", "edit_pages"),
+        ("administrator", "level_9"),
+        ("wpseo_manager", "edit_posts"),
+        ("wpseo_manager", "read"),
+    ] {
+        assert_eq!(grants.role_capability(role, cap), refused(role, cap));
+    }
+    // Named but beyond the ceiling, as a manifest that skipped the check.
+    grants.core_capabilities = set(&["manage_options"]);
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "manage_options"),
+        refused("wpseo_manager", "manage_options")
+    );
+    for cap in [
+        "unfiltered_html",
+        "manage_options",
+        "install_plugins",
+        "edit_plugins",
+        "activate_plugins",
+        "edit_users",
+        "promote_users",
+        "create_users",
+        "unfiltered_upload",
+        "level_10",
+        "customize",
+        "wpseo_manage_options",
+    ] {
+        grants.core_capabilities = set(&[cap]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ))
+        );
+    }
+    grants.core_capabilities = ROLE_CEILING.iter().map(|cap| (*cap).into()).collect();
+    assert_eq!(grants.check(), Ok(()));
+    grants.roles = set(&[]);
+    assert_eq!(
+        grants.check(),
+        Err("[roles] core_capabilities needs [roles] names".into())
+    );
+    grants.core_capabilities = set(&[]);
+    assert_eq!(grants.check(), Ok(()));
+}
+
+/// `[capabilities] core_posts` names `page` alone.
+#[test]
+fn core_posts_name_pages_alone() {
+    let mut grants = grants();
+    for post_type in ["post", "attachment", "wp_template", "nav_menu_item"] {
+        grants.core_posts = set(&["page", post_type]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
             ))
         );
     }
@@ -658,16 +741,21 @@ fn lists_what_it_asks_for() {
             "Site transients",
             "Roles it adds",
             "Capabilities it gives roles",
+            "WordPress capabilities its roles hold",
+            "Capabilities of its roles that reach past content",
+            "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
+            "Image sizes it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
             "Personal data in the database",
+            "Indexes it adds to WordPress's tables",
         ]
     );
     assert_eq!(listed[1].1, ["blog_public"]);
@@ -676,32 +764,40 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
     assert_eq!(
-        listed[18].1,
+        listed[21].1,
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[19].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[22].1, ["WC_REMOVE_ALL_DATA"]);
     assert_eq!(
-        listed[20].1,
+        listed[23].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[21].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[22].1, ["wpcf7_submission"]);
-    assert_eq!(listed[23].1, ["cf7_log"]);
+    assert_eq!(listed[24].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[25].1, ["wpcf7_submission"]);
+    assert_eq!(listed[26].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[27].1, ["cf7_log"]);
     assert_eq!(
-        listed[24].1,
+        listed[28].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[25].1, ["shared_log"]);
+    assert_eq!(listed[29].1, ["shared_log"]);
     assert_eq!(
-        listed[26].1,
+        listed[30].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
+    assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
+    assert_eq!(
+        listed[18].1,
+        ["level_9: ranks the role above an editor for plugins that test user levels"]
+    );
+    assert_eq!(listed[19].1, ["page"]);
+    assert_eq!(listed[31].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -875,6 +971,41 @@ fn uploads_are_placed_as_granted() {
             "Its folders in the uploads folder",
             vec!["logs".to_string()]
         )
+    );
+}
+
+/// A capability that reaches past content is named on the Plugins screen
+/// with what it reaches, and a plain one is not.
+#[test]
+fn capabilities_that_reach_past_content_are_said_so() {
+    let reaching = |caps: &[&str]| {
+        let grants = Grants {
+            core_capabilities: set(caps),
+            ..Grants::default()
+        };
+        let listed = grants.listed();
+        listed
+            .into_iter()
+            .find(|(label, _)| *label == "Capabilities of its roles that reach past content")
+            .map(|(_, what)| what)
+    };
+    assert_eq!(reaching(&["edit_pages", "read"]), None);
+    let all = reaching(&["edit_theme_options", "level_8", "level_9", "list_users"]).unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all[0].starts_with(
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor"
+    ));
+    assert!(all[1].starts_with("level_8: ranks the role above an editor"));
+}
+
+/// A plugin adds the image sizes its manifest names.
+#[test]
+fn image_sizes_are_named() {
+    let grants = grants();
+    assert_eq!(grants.image_size("wpcf7_thumb"), Ok(()));
+    assert_eq!(
+        grants.image_size("thumb"),
+        Err("image size thumb is not in the manifest".into())
     );
 }
 

@@ -13,9 +13,10 @@
 /// extension's own database tables (ADR 0025), 0.8 the WordPress basics
 /// plugins call most (the site's URLs and the plugin's own by name in
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
-/// `urls`, `attachments` and `widgets`, and 0.9 no interface: its manifest
-/// names the grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// `urls`, `attachments` and `widgets`, a transaction across statements
+/// (`transactions`) and declared indexes on core tables (`core-indexes`),
+/// and 0.9 no interface: its manifest names the grant items it cannot run
+/// without, `[extension] requires` (ADR 0032).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -118,6 +119,9 @@ interface options {
 /// `get_metadata()` and friends, for the meta keys the manifest grants.
 interface meta {
     use types.{value, object-kind, sdk-error};
+
+    /// Writes of a user's meta need the manifest's `[users] meta`; the
+    /// other kinds need `[meta] keys`.
 
     get: func(kind: object-kind, id: u64, key: string) -> result<list<value>, sdk-error>;
     add: func(kind: object-kind, id: u64, key: string, value: value, unique: bool) -> result<option<u64>, sdk-error>;
@@ -334,11 +338,13 @@ interface roles {
     remove-cap: func(role: string, capability: string) -> result<bool, sdk-error>;
     /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
     /// (0.8): the capabilities copied as stored; false when the role exists
-    /// or `from` does not.
+    /// or `from` does not. Each capability copied must be in `[roles]
+    /// capabilities`, as for `add`.
     add-from: func(role: string, display-name: string, %from: string) -> result<bool, sdk-error>;
     /// Each capability a role it adds holds that `from` holds too set to
     /// `from`'s value (0.8), as a plugin brings its role in line; false for
-    /// either missing.
+    /// either missing. Each capability whose value changes must be in
+    /// `[roles] capabilities`.
     sync: func(role: string, %from: string) -> result<bool, sdk-error>;
 }
 
@@ -682,6 +688,10 @@ world plugin {
     import random;
     import constants;
     import uploads;
+    import terms;
+    import transactions;
+    import core-indexes;
+    import image-sizes;
     export guest;
 }
 
@@ -946,4 +956,89 @@ interface uploads {
     /// and its `.htaccess` of `htaccess` (`deny from all` or `Options
     /// -Indexes`), each where missing.
     protect-folder: func(folder: string, htaccess: string) -> result<_, sdk-error>;
+}
+
+/// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
+/// `wp_set_object_terms()` of the taxonomies the extension registers and
+/// its manifest grants, writing and firing hooks as PHP does; served where
+/// `posts.insert` is. Term meta is `meta`'s, under `[meta] keys`.
+interface terms {
+    use types.{sdk-error};
+
+    /// A term's `term_id` and `term_taxonomy_id`.
+    type term-ids = tuple<u64, u64>;
+    /// The `WP_Error` PHP answers: its code, and the ID of the term it
+    /// names for `term_exists`, else 0.
+    type term-error = tuple<string, u64>;
+
+    /// `wp_insert_term( $term, $taxonomy, $args )`, the term slashed and
+    /// `args` a JSON object of `slug`, `description` and `parent`.
+    insert: func(taxonomy: string, term: string, args: string) -> result<result<term-ids, term-error>, sdk-error>;
+    /// `wp_update_term( $term_id, $taxonomy, $args )`, `args` a JSON object
+    /// of `name`, `slug`, `description` and `parent`, slashed.
+    update: func(taxonomy: string, term-id: u64, args: string) -> result<result<term-ids, term-error>, sdk-error>;
+    /// `wp_delete_term( $term_id, $taxonomy )`: false for no such term.
+    delete: func(taxonomy: string, term-id: u64) -> result<bool, sdk-error>;
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
+    /// post of a type the extension registered, `terms` a JSON ID, text or
+    /// list of them: the term taxonomy IDs.
+    set-object-terms: func(object-id: u64, terms: string, taxonomy: string, append: bool) -> result<result<list<u64>, term-error>, sdk-error>;
+}
+
+/// A transaction across statements (0.9, ADR 0025), for an extension whose
+/// `[database]` grants a table to write. Every database call of the request
+/// runs in it, core's writes and other extensions' too, as on PHP's one
+/// connection, until it ends: by `commit`, by `rollback`, or rolled back by
+/// the host when the call that opened it returns, traps or runs out of time,
+/// and 2 seconds after it opened at the latest. No table is dropped or
+/// emptied in it.
+interface transactions {
+    use types.{sdk-error};
+
+    /// What was opened.
+    enum begun {
+        /// A transaction of its own.
+        transaction,
+        /// A savepoint in a transaction that was open already, an action's or
+        /// another extension's, which may still undo what is committed here.
+        savepoint,
+    }
+
+    /// `START TRANSACTION`: `invalid` while one of this call is open, as
+    /// MySQL would commit the first unasked.
+    begin: func() -> result<begun, sdk-error>;
+    /// `COMMIT`: `failed` when nothing was kept, as after a deadlock or past
+    /// the transaction's time.
+    commit: func() -> result<_, sdk-error>;
+    /// `ROLLBACK`.
+    rollback: func() -> result<_, sdk-error>;
+}
+
+/// The indexes `[database] indexes` declares on WordPress's own tables (0.9,
+/// ADR 0003), each named `table.name` without the prefix. Never another
+/// change to a core table.
+interface core-indexes {
+    use types.{sdk-error};
+
+    /// `ALTER TABLE ... ADD INDEX`, in `activate` and `upgrade` only, before
+    /// any statement: false when the table has it, an error when another
+    /// index of its name is there.
+    add: func(index: string) -> result<bool, sdk-error>;
+    /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false when it is not
+    /// there, or another active plugin declares it too.
+    drop: func(index: string) -> result<bool, sdk-error>;
+}
+
+/// The image sizes a plugin adds (0.8), as `add_image_size()` does: an
+/// upload makes each one, and `wp_get_attachment_image()` and the srcset
+/// find it by name. Each name must be one of the manifest's `[capabilities]
+/// image_sizes`; a site holds at most 32 added sizes, each side at most
+/// 4096 pixels, and a name core registers from the media options takes the
+/// extension's size instead, as in PHP.
+interface image-sizes {
+    use types.{value, sdk-error};
+
+    /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
+    /// or a list of two positions. In `init` only.
+    add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
 }

@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 use hyscribe_kses::esc_textarea;
 use hyscribe_phpser::{Key, Value, add_query_arg, base64_encode, encode, json_decode};
+use hyscribe_render::RegisteredWidget as Registered;
 
 use crate::fields::{
     Properties, fields_for_response, filter_by_context, is_field_included, links_wanted,
@@ -112,59 +113,17 @@ fn can_manage(context: &Context, _: &Params) -> Result<(), RestError> {
 /// is not ported: the sidebars' and widgets' permission checks all run
 /// `retrieve_widgets()`, for the `Allow` header too. Dispatch
 /// answers a refusal before this, without PHP's store, and only a request
-/// that passes is answered 501 by it.
+/// that passes is answered 501 by it. Only one who may manage widgets is,
+/// as a request that cannot is answered the same whatever the stored form.
 pub(crate) fn would_write(context: &Context, regex: &str) -> bool {
-    [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex) && retrieved(context).is_none()
+    [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex)
+        && context.can("edit_theme_options")
+        && retrieved(context).is_none()
 }
 
-/// A registered widget: its ID, `id_base` and instance number.
-struct Registered {
-    id: Vec<u8>,
-    base: &'static str,
-    number: Vec<u8>,
-    /// The stored instance, none for a widget registered without one.
-    instance: Option<Value>,
-}
-
-/// `$wp_registered_widgets` as `WP_Widget::_register()` registers the core
-/// widgets: each stored instance, else instance 1; `None` where
-/// `get_settings()` would store the settings, missing or in the old form.
+/// `$wp_registered_widgets` of the core widgets, from the site's options.
 fn registered(context: &Context) -> Option<Vec<Registered>> {
-    let mut widgets = Vec::new();
-    for base in hyscribe_render::core_widgets() {
-        let settings = settings(context, base)?;
-        let numbered = settings
-            .into_iter()
-            .map(|(key, instance)| (key.to_php_string(), Some(instance)))
-            .filter(|(number, _)| Value::String(number.clone()).is_numeric());
-        let mut numbered: Vec<(Vec<u8>, Option<Value>)> = numbered.collect();
-        if numbered.is_empty() {
-            numbered.push((b"1".to_vec(), None));
-        }
-        widgets.extend(numbered.into_iter().map(|(number, instance)| Registered {
-            id: [base.as_bytes(), b"-", &number].concat(),
-            base,
-            number,
-            instance,
-        }));
-    }
-    Some(widgets)
-}
-
-/// `get_settings()` of the widget `base`, whose numbered entries are its
-/// instances; `None` where it would store them, missing or in the old form.
-fn settings(context: &Context, base: &str) -> Option<Vec<(Key, Value)>> {
-    let stored = context.option(&format!("widget_{base}"))?;
-    let settings = match unserialized(&stored) {
-        Value::Bool(false) => return None,
-        Value::Array(settings) => settings,
-        _ => Vec::new(),
-    };
-    let multi = Key::String(b"_multiwidget".to_vec());
-    if !settings.is_empty() && !settings.iter().any(|(key, _)| *key == multi) {
-        return None;
-    }
-    Some(settings)
+    hyscribe_render::registered_widgets(&|name| context.option(name))
 }
 
 /// The sidebars' widgets `retrieve_widgets()` leaves under a block theme,

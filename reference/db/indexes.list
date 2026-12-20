@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Indexes a plugin adds to WordPress's tables (the exception of ADR 0003), in
+# turn; the first three are WooCommerce 11.3.2's. The last takes the name of
+# the first with other columns, which PHP finds and leaves without a word and
+# HyScribe leaves with an error.
+comments.woo_idx_comment_type(comment_type)
+comments.woo_idx_comment_date_type(comment_date_gmt,comment_type,comment_approved,comment_post_ID)
+comments.woo_idx_comment_approved_type(comment_approved,comment_type,comment_post_ID)
+users.hsi_registered(user_registered,ID)
+comments.woo_idx_comment_type(user_id)

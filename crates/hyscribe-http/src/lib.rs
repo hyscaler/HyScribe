@@ -65,6 +65,7 @@ mod mail;
 mod multipart;
 mod outbound;
 mod page_cache;
+mod post_types;
 mod preview_nonce;
 use preview_nonce::Entry;
 pub mod query;
@@ -79,7 +80,7 @@ mod uploads;
 mod viewer;
 
 pub use page_cache::PageCache;
-pub use uploads::{Uploads, sync as uploads_sync};
+pub use uploads::{CronFiles, Uploads, sync as uploads_sync};
 
 pub use hyscribe_admin::site_health::Install;
 
@@ -752,12 +753,22 @@ impl Site {
             .unwrap_or(&self.home)
     }
 
+    /// The sizes `add_image_size()` added: the active theme's, from its
+    /// setup, then the extensions' from `init`, as `after_setup_theme` runs
+    /// before `init`; at most 32 among them.
+    pub(crate) fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        let Some(running) = &self.running else {
+            return Vec::new();
+        };
+        extensions::merged_image_sizes(running, &mut std::io::stderr())
+    }
+
     /// The rewrite rules for the permalink options as they are now, with
     /// the running extensions' own.
     fn build_rewriter(&mut self) {
         let running = self.running.as_ref();
-        let added = running.map(|running| rewrite::added(&running.request.rules()));
-        let added = added.unwrap_or_default();
+        let registered = running.map(|running| rewrite::registered(&running.request.rewritten()));
+        let registered = registered.unwrap_or_default();
         let base = hyscribe_render::rewrite_rules::random_base(self.raw_option("wp_random_base"));
         let types = running.map(|running| random::rule_types(running.request.post_types()));
         let types = types.unwrap_or_default();
@@ -772,7 +783,7 @@ impl Site {
                 tag_base: &tag_base,
                 page_on_front: &self.option("page_on_front"),
                 home_path: home_path(&self.home),
-                added: &added,
+                registered: &registered,
                 random_base: enabled.then_some(base.as_str()),
                 random_types: &types,
             })
@@ -872,7 +883,13 @@ impl Site {
                 ))
             })
             .collect();
-        self.read(plain, move |reads| {
+        // An extension's type's plain link is its query var's.
+        let types = &self.rewriter.post_types;
+        let registered = posts
+            .iter()
+            .any(|p| types.iter().any(|k| k.name == p.post_type));
+        let needed = registered || self.permalinks().pretty();
+        self.read_if(needed, plain, move |reads| {
             posts
                 .iter()
                 .map(|post| lossy(&permalinks::permalink(reads, post)))
@@ -887,8 +904,10 @@ impl Site {
             .iter()
             .map(|term| lossy(&link::term_link(self.home.as_bytes(), taxonomy, term)))
             .collect();
+        let registered = self.rewriter.taxonomy(taxonomy).is_some();
+        let needed = registered || self.permalinks().pretty();
         let taxonomy = taxonomy.to_string();
-        self.read(plain, move |reads| {
+        self.read_if(needed, plain, move |reads| {
             terms
                 .iter()
                 .map(|term| lossy(&permalinks::term_link(reads, &taxonomy, term)))
@@ -921,7 +940,17 @@ impl Site {
         plain: T,
         read: impl FnOnce(&Reads) -> T + Send + 'static,
     ) -> T {
-        if !self.permalinks().pretty() {
+        self.read_if(self.permalinks().pretty(), plain, read).await
+    }
+
+    /// `read`'s result when `needed`, else `plain`, as when a read fails.
+    async fn read_if<T: Clone + Send + 'static>(
+        self: &Arc<Self>,
+        needed: bool,
+        plain: T,
+        read: impl FnOnce(&Reads) -> T + Send + 'static,
+    ) -> T {
+        if !needed {
             return plain;
         }
         let (site, fallback) = (Arc::clone(self), plain.clone());
@@ -1189,7 +1218,7 @@ async fn current(
             let served = async move {
                 let site = match setup {
                     Some(running) => {
-                        extensions::after_setup_theme();
+                        extensions::after_setup_theme(&running.theme);
                         switched(site, running).await
                     }
                     None => site,
@@ -1496,7 +1525,7 @@ async fn page(
     let page_method = method == Method::GET || head || post;
     if !post && page_method {
         let now = now() as u64;
-        let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
+        let upload = uploads::serve::serve(&site, inner.path(), &headers, (now, head)).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
             .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))
@@ -2719,6 +2748,12 @@ async fn route(
         }
         return redirect_to(site, attachment, raw_query, not_found(site, false)).await;
     }
+    let feeds = (format, redirect.clone());
+    if let Some(outcome) =
+        post_types::outcome(site, (query, raw_query), viewer, feeds, &current).await?
+    {
+        return Ok(outcome);
+    }
     let single = match single_post(query) {
         Some(single) => Some(single),
         None => match by_slug(site, raw_query, query, viewer).await? {
@@ -2797,7 +2832,12 @@ async fn route(
             let hidden = post
                 .as_ref()
                 .is_some_and(|p| hides(p, format.is_some()) && !readable);
-            let found = match post.filter(|p| matches!(p.post_type.as_str(), "post" | "page")) {
+            // An extension's type's post is only redirected to.
+            let shown_type = |p: &Post| {
+                matches!(p.post_type.as_str(), "post" | "page")
+                    || site.rewriter.viewable(&p.post_type).is_some()
+            };
+            let found = match post.filter(shown_type) {
                 // Of the other type, it is only redirected to.
                 Some(p) if p.post_type != post_type => {
                     (readable || viewable(&p, &[&p.post_type])).then_some((p, false))
@@ -3421,8 +3461,13 @@ async fn list(
     // An archive with nothing in it is a 404 unless it is of a term or an
     // author that exists, a search only when paged.
     let is_archive = dated || term_archive.is_some();
+    // An extension's type or term is the queried object.
+    let registered = matches!(
+        term_archive,
+        Some(Archive::PostType(..) | Archive::Custom(..))
+    );
     let empty_404 = paging.is_paged()
-        || is_archive && search.is_none() && term.is_none() && !terms.author_exists;
+        || is_archive && search.is_none() && term.is_none() && !registered && !terms.author_exists;
     if empty_404 && posts.is_empty() {
         let mut page = not_found(site, feed && !paging.is_paged());
         page.request.search_query = search.map_or_else(Vec::new, |s| s.as_bytes().to_vec());
@@ -3438,6 +3483,13 @@ async fn list(
         Some(
             user.as_ref()
                 .map_or_else(String::new, |user| esc_html(&user.display_name)),
+        )
+    } else if let Some(Archive::PostType(_, object)) = &term_archive {
+        Some(term_title(&object.label))
+    } else if let Some(Archive::Custom(_, _, term)) = &term_archive {
+        Some(
+            term.as_ref()
+                .map_or_else(String::new, |term| term_title(&term.name)),
         )
     } else if term_archive.is_some() {
         Some(
@@ -3480,6 +3532,7 @@ async fn list(
     // that compare it with posts' as well.
     let queried_object_id = match &term_archive {
         Some(Archive::Author(id, _)) => u64::try_from(*id).unwrap_or_default(),
+        Some(Archive::Custom(_, _, term)) => term.as_ref().map_or(0, |term| term.id),
         _ => term.map_or(0, |term| term.id),
     };
     let archive = term_archive.or(dated.then(|| date.kind.clone().unwrap_or(Archive::Date)));
@@ -3558,6 +3611,18 @@ fn list_templates(
                 templates.push(format!("author-{}", user.id));
             }
             templates.push("author".into());
+        }
+        // get_post_type_archive_template() and get_taxonomy_template().
+        match term_archive {
+            Some(Archive::PostType(kind, _)) => templates.push(format!("archive-{kind}")),
+            Some(Archive::Custom(taxonomy, _, term)) => {
+                templates.extend(
+                    term.as_ref()
+                        .map(|term| format!("taxonomy-{taxonomy}-{}", lossy(&term.slug))),
+                );
+                templates.extend([format!("taxonomy-{taxonomy}"), "taxonomy".into()]);
+            }
+            _ => {}
         }
         if date {
             templates.push("date".into());
@@ -3979,7 +4044,12 @@ fn single_feed_location(
 
 /// A post's link, where `redirect_canonical()` sends a request for it.
 fn post_location(link: &str, post: &Post, raw_query: Option<&str>) -> String {
-    tack(link, raw_query, &singular_args_but(id_var(post)))
+    // An extension's type's link names its post by slug, so no ID stays.
+    let kept = match post.post_type.as_str() {
+        "post" | "page" | "attachment" => id_var(post),
+        _ => "",
+    };
+    tack(link, raw_query, &singular_args_but(kept))
 }
 
 /// The query var that asks for `post` by ID.

@@ -298,11 +298,19 @@ pub struct State {
     pub dropped: Vec<String>,
     /// The own tables emptied, in order.
     pub truncated: Vec<String>,
+    /// Each term write, as text (SDK 0.8): an insert's IDs are its place.
+    pub terms: Vec<String>,
     /// Each statement `$wpdb` ran: its pieces, each a query and its
     /// `prepare()` arguments, or text given as it is.
     pub statements: Vec<Vec<crate::sys::db::Piece>>,
     /// What the next statements answer, in order; no rows once spent.
     pub answers: VecDeque<Result<crate::sys::db::Answer, crate::SdkError>>,
+    /// Each `begin`, `commit` and `rollback` of `db::transaction()`.
+    pub transactions: Vec<&'static str>,
+    /// Whether a transaction opens as a savepoint in another.
+    pub nested: bool,
+    /// The declared indexes core tables have, as `table.name`.
+    pub indexes: BTreeSet<String>,
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,

@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+#[cfg(unix)]
+use super::{Folder, open_below, stays};
 use super::{Unwritten, folder, place, read_plain, relative};
 
 /// `path`, relative to the uploads folder, without the `.` that `dirname()`
@@ -18,6 +20,22 @@ pub(super) fn plain(path: &[u8]) -> &[u8] {
         b"." => b"",
         _ => path.strip_prefix(b"./").unwrap_or(path),
     }
+}
+
+/// `file` as a path that stays below the uploads folder: no root, `..` or
+/// drive prefix.
+fn inner(file: &[u8]) -> Option<&Path> {
+    let inside = |relative: &&Path| {
+        let mut parts = relative.components();
+        parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+    };
+    relative(file).filter(inside)
+}
+
+/// The names of `path`, which `inner()` checked.
+#[cfg(unix)]
+fn names(path: &Path) -> Vec<&std::ffi::OsStr> {
+    path.iter().collect()
 }
 
 /// Why a store could not take a file.
@@ -41,10 +59,12 @@ impl Fault {
     }
 }
 
-/// A stored file as a request for it reads it.
-pub(crate) struct Object {
-    /// The file's bytes.
-    pub bytes: Vec<u8>,
+/// A stored file as a request for it reads it: open, with its size and time.
+pub(crate) struct Opened {
+    /// The file, opened for reading.
+    pub file: std::fs::File,
+    /// Its size in bytes.
+    pub size: u64,
     /// Its last change, in seconds since the epoch.
     pub modified: u64,
 }
@@ -96,30 +116,60 @@ impl Local {
     /// The uploads folder's path of `file`, an attachment's
     /// `_wp_attached_file`: `None` for one that leaves the folder, as an
     /// absolute path or `..` would.
+    #[cfg(any(test, not(unix)))]
     pub(crate) fn path(&self, file: &[u8]) -> Option<PathBuf> {
-        let inside = |relative: &&Path| {
-            let mut parts = relative.components();
-            parts.all(|part| matches!(part, std::path::Component::Normal(_)))
-        };
-        relative(file)
-            .filter(inside)
-            .map(|relative| self.dir.join(relative))
+        inner(file).map(|relative| self.dir.join(relative))
     }
 
-    /// The file at the already checked path `file`, `None` unless it is a
-    /// plain file inside the uploads.
-    pub(crate) fn object(&self, file: &str) -> Option<Object> {
+    /// The plain file at the already checked path `file`, opened. On Unix
+    /// each folder on the way and the file itself are opened without
+    /// following a link, so a file or folder swapped for one after the
+    /// checks is not found; `None` unless it is a plain file inside the
+    /// uploads.
+    #[cfg(unix)]
+    pub(crate) fn open(&self, file: &str) -> Option<Opened> {
+        let file = inner(file.as_bytes())?;
+        #[cfg(test)]
+        super::tests::before_opening(&self.dir.join(file));
+        let (folder, name) = in_folder(&self.dir, file)?;
+        opened(folder.open_file(name)?)
+    }
+
+    /// The plain file at the already checked path `file`, opened, `None`
+    /// unless it is inside the uploads.
+    #[cfg(not(unix))]
+    pub(crate) fn open(&self, file: &str) -> Option<Opened> {
         let dir = self.dir.canonicalize().ok()?;
         let file = dir.join(file).canonicalize().ok();
         let file = file.filter(|file| file.starts_with(&dir))?;
-        let (bytes, meta) = read_plain(&file, u64::MAX)?;
-        let since = meta
-            .modified()
-            .ok()
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-        let modified = since.unwrap_or_default().as_secs();
-        Some(Object { bytes, modified })
+        opened(std::fs::File::open(file).ok()?)
     }
+}
+
+/// `file` with its size and time, `None` unless it is a regular file.
+fn opened(file: std::fs::File) -> Option<Opened> {
+    let meta = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    let since = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    let modified = since.unwrap_or_default().as_secs();
+    Some(Opened {
+        file,
+        size: meta.len(),
+        modified,
+    })
+}
+
+/// The open parent folder of `file` below `dir` and the file's name: `None`
+/// when a part of the way is a link or missing, or the name is not UTF-8 or
+/// is not one that stays in its folder.
+#[cfg(unix)]
+fn in_folder<'a>(dir: &Path, file: &'a Path) -> Option<(Folder, &'a str)> {
+    let name = file.file_name().and_then(|name| name.to_str());
+    let name = name.filter(|name| stays(name))?;
+    let parent = open_below(dir, &names(file.parent().unwrap_or(file))).ok()?;
+    Some((parent, name))
 }
 
 impl Store for Local {
@@ -135,11 +185,40 @@ impl Store for Local {
         place(&folder, name, bytes, replace).map_err(|_| Fault::File)
     }
 
+    #[cfg(unix)]
+    fn size(&self, file: &[u8]) -> Option<Option<u64>> {
+        let path = inner(file)?;
+        let size = in_folder(&self.dir, path).and_then(|(folder, name)| folder.size(name));
+        Some(size)
+    }
+
+    #[cfg(not(unix))]
     fn size(&self, file: &[u8]) -> Option<Option<u64>> {
         let path = self.path(file)?;
         Some(std::fs::metadata(path).ok().map(|meta| meta.len()))
     }
 
+    #[cfg(unix)]
+    fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
+        for (file, folder) in files {
+            let (Some(file), Some(folder)) = (inner(plain(file)), inner(plain(folder))) else {
+                continue;
+            };
+            if !file
+                .parent()
+                .is_some_and(|parent| parent.starts_with(folder))
+            {
+                continue;
+            }
+            #[cfg(test)]
+            super::tests::before_unlinking(&self.dir.join(file.parent().unwrap_or(file)));
+            if let Some((parent, name)) = in_folder(&self.dir, file) {
+                parent.delete_unless_link(name);
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
     fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
         for (file, folder) in files {
             let (Some(path), Some(folder)) = (self.path(plain(file)), self.path(plain(folder)))

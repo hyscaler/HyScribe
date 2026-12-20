@@ -49,6 +49,8 @@ pub trait PostsSite: PageSite {
     fn option(&self, name: &str) -> Option<Vec<u8>>;
     /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, in bytes.
     fn max_upload_size(&self) -> u64;
+    /// The sizes the theme and the extensions add with `add_image_size()`.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize>;
     /// `get_post_class( $class, $post )` in the admin, joined by spaces.
     fn post_class(&self, class: &str, post: &Post) -> String;
     /// `get_the_terms( $post, $taxonomy )`.
@@ -1133,7 +1135,7 @@ pub fn row(
     let class = esc_attr(site.post_class(&class, post).as_bytes());
     let mut out = format!("\t\t<tr id=\"post-{}\" class=\"{class}\">\n\t\t\t", post.id);
     for column in columns {
-        let key = column.key;
+        let key = column.key.as_str();
         let mut classes = format!("{key} column-{key}");
         if key == "title" {
             classes.push_str(" has-row-actions column-primary");
@@ -1227,8 +1229,8 @@ pub fn columns(kind: PostType, filter: &str, ordered: bool) -> Vec<Column> {
             initial,
         })
     };
-    let column = |key, label: &str, sort| Column {
-        key,
+    let column = |key: &'static str, label: &str, sort| Column {
+        key: key.into(),
         label: label.into(),
         sort,
         primary: key == "title",
@@ -1587,7 +1589,7 @@ fn list_content(
     let extended = listing.mode == "excerpt";
     let visible = columns
         .iter()
-        .filter(|column| !hidden.contains(&column.key))
+        .filter(|column| !hidden.contains(&column.key.as_str()))
         .count();
     let links = status_views(listing);
     let order = Order {

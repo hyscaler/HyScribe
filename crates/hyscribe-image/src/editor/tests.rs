@@ -108,6 +108,27 @@ fn samples_first_only_below_a_ninth_of_the_area() {
 }
 
 #[test]
+fn trims_without_resizing() {
+    let png = corpus("rgb.png");
+    let mut editor = Editor::load(&png, "rgb.png", &Limits::default(), &NoHooks).unwrap();
+    // 1 2 3 4
+    // 5 6 7 8
+    editor.image = grey(4, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    editor.trim(1, 0, 3, 2);
+    assert_eq!(editor.image, grey(3, 2, &[2, 3, 4, 6, 7, 8]));
+}
+
+/// A grey image, every pixel another.
+fn grey(width: u32, height: u32, data: &[u8]) -> Pixels {
+    Pixels {
+        width,
+        height,
+        channels: 1,
+        data: data.to_vec(),
+    }
+}
+
+#[test]
 fn names_files_as_generate_filename_does() {
     let photo = corpus("photo.jpg");
     let editor =

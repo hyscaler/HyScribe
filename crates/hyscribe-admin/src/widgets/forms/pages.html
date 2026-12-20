@@ -1,0 +1,21 @@
+		<p>
+			<label for="%field%-title">Title:</label>
+			<input class="widefat" id="%field%-title" name="%name%[title]" type="text" value="%title%" />
+		</p>
+
+		<p>
+			<label for="%field%-sortby">Sort by:</label>
+			<select name="%name%[sortby]" id="%field%-sortby" class="widefat">
+				<option value="post_title"%post_title%>Page title</option>
+				<option value="menu_order"%menu_order%>Page order</option>
+				<option value="ID"%ID%>Page ID</option>
+			</select>
+		</p>
+
+		<p>
+			<label for="%field%-exclude">Exclude:</label>
+			<input type="text" value="%exclude%" name="%name%[exclude]" id="%field%-exclude" class="widefat" />
+			<br />
+			<small>Page IDs, separated by commas.</small>
+		</p>
+		

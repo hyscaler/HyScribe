@@ -27,11 +27,12 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 24] = [
+const LISTS: [(&str, List); 28] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -42,6 +43,8 @@ const LISTS: [(&str, List); 24] = [
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
     ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.core_capabilities", |g| &mut g.core_capabilities),
+    ("capabilities.core_posts", |g| &mut g.core_posts),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
     ("options.read", |g| &mut g.read_options),
@@ -52,6 +55,7 @@ const LISTS: [(&str, List); 24] = [
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
+    ("database.indexes", |g| &mut g.database.indexes),
 ];
 
 /// Each flag an item can be.
@@ -152,6 +156,20 @@ pub fn granted(
         }
         grants.database.read.remove("users");
     }
+    // Likewise `[roles] core_capabilities` needs `[roles] names`, which
+    // `Grants::check` refuses without: the capabilities go with the roles.
+    if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
+        let required = mandatory(manifest);
+        if let Some(item) = required
+            .iter()
+            .find(|item| item.starts_with("roles.core_capabilities:"))
+        {
+            return Err(format!(
+                "{item} is required but needs a roles.names item, which is not approved"
+            ));
+        }
+        grants.core_capabilities.clear();
+    }
     Ok((grants, manifest.limits))
 }
 
@@ -179,12 +197,15 @@ fn every_field(grants: Grants, tables: Tables) {
         site_transients: _,
         roles: _,
         capabilities: _,
+        core_capabilities: _,
+        core_posts: _,
         hosts: _,
         client: _,
         profiles: _,
         logins: _,
         user_meta: _,
         hash_schemes: _,
+        image_sizes: _,
         database: _,
         read_options: _,
         cookies: _,
@@ -198,6 +219,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read: _,
         write: _,
         personal: _,
+        indexes: _,
     } = tables;
 }
 

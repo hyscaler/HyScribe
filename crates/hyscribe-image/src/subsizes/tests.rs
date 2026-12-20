@@ -6,8 +6,7 @@ use super::*;
 use crate::codec::decode as decode_image;
 use crate::header::image_type;
 use crate::hooks::NoHooks;
-use crate::pixels::Pixels;
-use crate::tests::{corpus, golden};
+use crate::tests::{corpus, golden, similarity};
 
 /// The default install's sizes.
 fn sizes() -> Vec<SubSize> {
@@ -23,7 +22,7 @@ fn sizes() -> Vec<SubSize> {
         };
         value.to_vec()
     };
-    wp_get_registered_image_subsizes(&option)
+    registered_image_subsizes(&option, &[])
 }
 
 /// The metadata with each `filesize` checked against PHP's and blanked:
@@ -78,64 +77,6 @@ fn banded(ours: &Value, php: &Value, name: &str) -> (Value, Value) {
         }
     }
     (blank(ours), blank(php))
-}
-
-/// PSNR in dB and the mean SSIM over 8 by 8 windows, of the grey levels.
-fn similarity(a: &Pixels, b: &Pixels) -> (f64, f64) {
-    // Over mid grey, where there is alpha.
-    let over = |v: f64, a: u8| v * f64::from(a) / 255.0 + 128.0 * (1.0 - f64::from(a) / 255.0);
-    let grey = |p: &Pixels| -> Vec<f64> {
-        p.data
-            .chunks(p.channels)
-            .map(|px| match *px {
-                [l] => f64::from(l),
-                [l, a] => over(f64::from(l), a),
-                [r, g, b] => 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b),
-                [r, g, b, a, ..] => over(
-                    0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b),
-                    a,
-                ),
-                [] => 0.0,
-            })
-            .collect()
-    };
-    let (x, y) = (grey(a), grey(b));
-    let mse = x.iter().zip(&y).map(|(p, q)| (p - q).powi(2)).sum::<f64>() / x.len() as f64;
-    let psnr = if mse == 0.0 {
-        f64::INFINITY
-    } else {
-        10.0 * (255.0 * 255.0 / mse).log10()
-    };
-    let (w, h) = (a.width as usize, a.height as usize);
-    let (c1, c2) = ((0.01 * 255.0f64).powi(2), (0.03 * 255.0f64).powi(2));
-    let mut total = (0.0, 0);
-    for wy in (0..h.saturating_sub(7)).step_by(4) {
-        for wx in (0..w.saturating_sub(7)).step_by(4) {
-            let at = |v: &[f64], i: usize| v[(wy + i / 8) * w + wx + i % 8];
-            let n = 64.0;
-            let (mx, my) = (
-                (0..64).map(|i| at(&x, i)).sum::<f64>() / n,
-                (0..64).map(|i| at(&y, i)).sum::<f64>() / n,
-            );
-            let vx = (0..64).map(|i| (at(&x, i) - mx).powi(2)).sum::<f64>() / n;
-            let vy = (0..64).map(|i| (at(&y, i) - my).powi(2)).sum::<f64>() / n;
-            let cov = (0..64)
-                .map(|i| (at(&x, i) - mx) * (at(&y, i) - my))
-                .sum::<f64>()
-                / n;
-            total.0 += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
-                / ((mx * mx + my * my + c1) * (vx + vy + c2));
-            total.1 += 1;
-        }
-    }
-    (
-        psnr,
-        if total.1 == 0 {
-            1.0
-        } else {
-            total.0 / f64::from(total.1)
-        },
-    )
 }
 
 /// What HyScribe makes of a corpus file, as the tests run it.
@@ -280,7 +221,7 @@ fn reads_the_registered_sizes_from_the_options() {
         "thumbnail_crop" => b"0".to_vec(),
         _ => Vec::new(),
     };
-    let sizes = wp_get_registered_image_subsizes(&option);
+    let sizes = registered_image_subsizes(&option, &[]);
     assert_eq!(sizes.len(), 3);
     assert_eq!(
         (sizes[0].width, sizes[0].height, &sizes[0].crop),
@@ -664,5 +605,367 @@ fn takes_the_cover_as_php_does() {
             panic!("{:?}", generated.meta)
         };
         assert_eq!(lookup(meta, "image"), Some(&kept));
+    }
+}
+
+#[test]
+fn added_sizes_follow_core_s_and_replace_one_of_their_name() {
+    let added = |name: &str, crop: Value| AddedSize {
+        name: name.into(),
+        width: 600,
+        height: 0,
+        crop,
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let positions = Value::Array(vec![(Key::Int(0), text("left"))]);
+    let sizes = registered_image_subsizes(
+        &|_| b"1".to_vec(),
+        &[
+            added("single", Value::Bool(true)),
+            added("plain", Value::Bool(false)),
+            added("zero", text("0")),
+            added("none", Value::Null),
+            added("at", positions.clone()),
+            added("1536x1536", Value::Bool(true)),
+        ],
+    );
+    let names: Vec<&str> = sizes.iter().map(|size| size.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "thumbnail",
+            "medium",
+            "medium_large",
+            "large",
+            "1536x1536",
+            "2048x2048",
+            "single",
+            "plain",
+            "zero",
+            "none",
+            "at"
+        ]
+    );
+    assert_eq!(sizes[4].width, 600);
+    assert_eq!(sizes[6].crop, Crop::centre());
+    for plain in &sizes[7..10] {
+        assert_eq!(plain.crop, Crop::No, "{}", plain.name);
+    }
+    assert_eq!(sizes[10].crop, Crop::Other(positions));
+    let round = sizes_from_value(&sizes_value(&sizes), 99);
+    assert_eq!(round, sizes);
+    assert_eq!(sizes_from_value(&sizes_value(&sizes), 2).len(), 2);
+}
+
+/// `wp_get_registered_image_subsizes()` after each step of
+/// `reference/image-sizes/golden.php`, as the theme, the plugin and the
+/// media options change the sizes.
+#[test]
+fn registered_sizes_are_php_s() {
+    let size = |name: &str, width, height, crop: Value| AddedSize {
+        name: name.into(),
+        width,
+        height,
+        crop,
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let positions = |at: &[&str]| {
+        let at = at.iter().enumerate();
+        Value::Array(at.map(|(n, to)| (Key::Int(n as i64), text(to))).collect())
+    };
+    let named = |at: &[(&str, &str)]| {
+        let at = at
+            .iter()
+            .map(|(key, to)| (Key::String(key.as_bytes().to_vec()), text(to)));
+        Value::Array(at.collect())
+    };
+    let half = Value::Array(vec![
+        (Key::Int(0), text("right")),
+        (Key::String(b"b".to_vec()), text("bottom")),
+    ]);
+    let corner = Value::Array(vec![
+        (Key::Int(0), text("left")),
+        (Key::Int(1), text("top")),
+    ]);
+    let defaults = |name: &str| match name {
+        "thumbnail_size_w" | "thumbnail_size_h" => b"150".to_vec(),
+        "thumbnail_crop" => b"1".to_vec(),
+        "medium_size_w" | "medium_size_h" => b"300".to_vec(),
+        "medium_large_size_w" => b"768".to_vec(),
+        "large_size_w" | "large_size_h" => b"1024".to_vec(),
+        _ => b"0".to_vec(),
+    };
+    let changed = |name: &str| match name {
+        "thumbnail_size_w" => b"120".to_vec(),
+        "thumbnail_size_h" => b"90".to_vec(),
+        "medium_size_w" | "medium_size_h" => b"0".to_vec(),
+        _ => defaults(name),
+    };
+    type Options<'a> = &'a dyn Fn(&str) -> Vec<u8>;
+    let steps: [(&str, Vec<AddedSize>, Options); 7] = [
+        ("core", vec![], &defaults),
+        (
+            "theme",
+            vec![
+                size("post-thumbnail", 800, 600, Value::Bool(true)),
+                size("wide", 1200, 0, Value::Bool(false)),
+            ],
+            &defaults,
+        ),
+        (
+            "plugin",
+            vec![
+                size("woocommerce_thumbnail", 300, 300, Value::Bool(true)),
+                size("woocommerce_single", 600, 0, Value::Bool(false)),
+                size("woocommerce_gallery_thumbnail", 100, 100, Value::Bool(true)),
+                size("corner", 100, 100, corner),
+            ],
+            &defaults,
+        ),
+        (
+            "again",
+            vec![
+                size("wide", 900, 450, Value::Bool(true)),
+                size("thumbnail", 5, 5, Value::Bool(true)),
+                size("zero", 0, 0, Value::Bool(false)),
+            ],
+            &defaults,
+        ),
+        ("options", vec![], &changed),
+        (
+            "bigger",
+            vec![size("1536x1536", 1000, 1000, Value::Bool(false))],
+            &changed,
+        ),
+        (
+            "crops",
+            vec![
+                size("c_empty", 100, 100, Value::Array(vec![])),
+                size("c_one", 100, 100, positions(&["right"])),
+                size("c_three", 100, 100, positions(&["right", "bottom", "x"])),
+                size(
+                    "c_float",
+                    100,
+                    100,
+                    Value::Float(hyscribe_phpser::Float::from_f64(0.0)),
+                ),
+                size("c_zero", 100, 100, text("0")),
+                size("c_pos", 100, 100, positions(&["right", "bottom"])),
+                size(
+                    "c_named",
+                    100,
+                    100,
+                    named(&[("a", "right"), ("b", "bottom")]),
+                ),
+                size("c_half", 100, 100, half.clone()),
+            ],
+            &changed,
+        ),
+    ];
+    let json = |sizes: &[SubSize]| {
+        let entries: Vec<String> = sizes
+            .iter()
+            .map(|size| {
+                let crop = match &size.crop {
+                    Crop::No => "false".to_string(),
+                    Crop::At(x, y) if x == "center" && y == "center" => "true".to_string(),
+                    Crop::At(x, y) => format!("[\"{x}\",\"{y}\"]"),
+                    Crop::Other(list) => {
+                        let at = list.as_array().unwrap_or_default();
+                        let plain = at
+                            .iter()
+                            .enumerate()
+                            .all(|(n, (k, _))| *k == Key::Int(n as i64));
+                        let entry = |(key, to): &(Key, Value)| {
+                            let to = String::from_utf8_lossy(&to.to_php_string()).into_owned();
+                            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+                            if plain {
+                                format!("\"{to}\"")
+                            } else {
+                                format!("\"{key}\":\"{to}\"")
+                            }
+                        };
+                        let at: Vec<String> = at.iter().map(entry).collect();
+                        let (open, close) = if plain { ("[", "]") } else { ("{", "}") };
+                        format!("{open}{}{close}", at.join(","))
+                    }
+                };
+                format!(
+                    "\"{}\":{{\"width\":{},\"height\":{},\"crop\":{crop}}}",
+                    size.name, size.width, size.height
+                )
+            })
+            .collect();
+        format!("{{{}}}", entries.join(","))
+    };
+    let golden = include_str!("../../tests/golden/image-sizes.tsv");
+    let mut added = Vec::new();
+    for (case, new, option) in steps {
+        for size in new {
+            hyscribe_model::image_sizes::add(&mut added, size).unwrap();
+        }
+        let line = format!(
+            "{case}\tsubsizes\t{}",
+            json(&registered_image_subsizes(option, &added))
+        );
+        assert!(golden.lines().any(|l| l == line), "{line}");
+    }
+}
+
+/// `image_resize_dimensions()` of the registered sizes with each kind of
+/// crop, over a 3000x2000 image, as `reference/image-sizes/golden.php`
+/// recorded it: a crop that is not two positions crops from the centre.
+#[test]
+fn crops_resize_as_php_resizes() {
+    let positions = |at: &[&str]| {
+        let at = at.iter().enumerate();
+        let at = at.map(|(n, to)| (Key::Int(n as i64), Value::String(to.as_bytes().to_vec())));
+        Value::Array(at.collect())
+    };
+    let crops = [
+        ("c_empty", Value::Array(vec![])),
+        ("c_one", positions(&["right"])),
+        ("c_three", positions(&["right", "bottom", "x"])),
+        (
+            "c_float",
+            Value::Float(hyscribe_phpser::Float::from_f64(0.0)),
+        ),
+        ("c_zero", Value::String(b"0".to_vec())),
+        ("c_pos", positions(&["right", "bottom"])),
+        (
+            "c_named",
+            Value::Array(vec![
+                (Key::String(b"a".to_vec()), Value::String(b"right".to_vec())),
+                (
+                    Key::String(b"b".to_vec()),
+                    Value::String(b"bottom".to_vec()),
+                ),
+            ]),
+        ),
+        (
+            "c_half",
+            Value::Array(vec![
+                (Key::Int(0), Value::String(b"right".to_vec())),
+                (
+                    Key::String(b"b".to_vec()),
+                    Value::String(b"bottom".to_vec()),
+                ),
+            ]),
+        ),
+    ];
+    let added = crops.map(|(name, crop)| AddedSize {
+        name: name.into(),
+        width: 100,
+        height: 100,
+        crop,
+    });
+    let sizes = registered_image_subsizes(&|_| b"0".to_vec(), &added);
+    let mut entries = Vec::new();
+    for size in sizes.iter().filter(|size| size.name.starts_with("c_")) {
+        let dims = image_resize_dimensions((3000, 2000), (size.width, size.height), &size.crop);
+        let dims = dims.map(|d| d.map(|n| n.to_string()).join(",")).unwrap();
+        entries.push(format!("\"{}\":[{dims}]", size.name));
+    }
+    let line = format!("crops\tresize\t{{{}}}", entries.join(","));
+    let golden = include_str!("../../tests/golden/image-sizes.tsv");
+    assert!(golden.lines().any(|l| l == line), "{line}");
+}
+
+/// `list( $x, $y ) = $crop` reads offsets 0 and 1: a two-entry crop with
+/// other keys crops from the centre, and one with only one of them takes it
+/// (`c_named` and `c_half` of `reference/image-sizes/golden.php`).
+#[test]
+fn a_crop_with_named_keys_is_centred() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let entry = |key: Key, to: &str| (key, text(to));
+    let named = Value::Array(vec![
+        entry(Key::String(b"a".to_vec()), "right"),
+        entry(Key::String(b"b".to_vec()), "bottom"),
+    ]);
+    assert_eq!(crop_of(&named), Crop::Other(named.clone()));
+    let dims = |crop: &Crop| image_resize_dimensions((3000, 2000), (100, 100), crop).unwrap();
+    assert_eq!(dims(&Crop::Other(named)), dims(&Crop::centre()));
+    let half = Value::Array(vec![
+        entry(Key::Int(0), "right"),
+        entry(Key::String(b"b".to_vec()), "bottom"),
+    ]);
+    let crop = crop_of(&half);
+    assert_eq!(crop, Crop::Other(half));
+    assert_eq!(
+        dims(&crop),
+        dims(&Crop::At("right".into(), "center".into()))
+    );
+}
+
+/// An answer holds a name once, the last value at the first one's place,
+/// and leaves out a size past the bound instead of making a smaller one.
+#[test]
+fn an_answer_keeps_a_name_once_and_drops_a_size_past_the_bound() {
+    let size = |n: i64| {
+        Value::Array(vec![
+            (Key::String(b"width".to_vec()), Value::Int(n)),
+            (Key::String(b"height".to_vec()), Value::Int(n)),
+        ])
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let answer = Value::Array(vec![
+        (key("a"), size(1)),
+        (key("huge"), size(i64::from(MAX_SIDE) + 1)),
+        (key("b"), size(3)),
+        (key("a"), size(2)),
+    ]);
+    let sizes = sizes_from_value(&answer, 9);
+    let named: Vec<(&str, u32)> = sizes.iter().map(|s| (s.name.as_str(), s.width)).collect();
+    assert_eq!(named, [("a", 2), ("b", 3)]);
+}
+
+/// A side an extension answers as text is read as PHP's `(int)` reads it.
+#[test]
+fn text_sides_and_positions_survive_an_answer() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let key = |s: &str| Key::String(s.as_bytes().to_vec());
+    let corner = Value::Array(vec![
+        (Key::Int(0), text("left")),
+        (Key::Int(1), text("top")),
+    ]);
+    let entry = Value::Array(vec![
+        (key("width"), text(" 70 ")),
+        (key("height"), text("x")),
+        (key("crop"), corner),
+    ]);
+    let answer = Value::Array(vec![(key("t"), entry)]);
+    let sizes = sizes_from_value(&answer, 9);
+    assert_eq!(
+        sizes,
+        [SubSize {
+            name: "t".into(),
+            width: 70,
+            height: 0,
+            crop: Crop::At("left".into(), "top".into())
+        }]
+    );
+    assert_eq!(sizes_from_value(&sizes_value(&sizes), 9), sizes);
+}
+
+/// Only a crop from the centre both ways is shown as `true`.
+#[test]
+fn only_a_centred_crop_is_true() {
+    let size = |crop| SubSize {
+        name: "s".into(),
+        width: 1,
+        height: 1,
+        crop,
+    };
+    let shown = |crop| {
+        sizes_value(&[size(crop)])
+            .get_str("s")
+            .unwrap()
+            .get_str("crop")
+            .cloned()
+    };
+    assert_eq!(shown(Crop::centre()), Some(Value::Bool(true)));
+    for (x, y) in [("center", "top"), ("left", "center"), ("left", "top")] {
+        let crop = shown(Crop::At(x.into(), y.into())).unwrap();
+        assert_eq!(crop.as_array().map(<[_]>::len), Some(2), "{x} {y}");
     }
 }

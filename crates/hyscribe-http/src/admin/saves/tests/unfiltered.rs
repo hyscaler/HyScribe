@@ -100,8 +100,8 @@ impl Acting for Unfiltered {
     fn shown(&self) -> crate::extensions::Shown {
         crate::extensions::Shown::default()
     }
-    fn nonce_state(&self, _: &[u8], _: &str) -> u8 {
-        unreachable!()
+    fn nonce_state(&self, nonce: &[u8], _: &str) -> u8 {
+        u8::from(nonce == NONCE.as_bytes())
     }
     fn logged_in(&self) -> bool {
         unreachable!()
@@ -116,13 +116,14 @@ impl Acting for Unfiltered {
         unreachable!()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
-        unreachable!()
+        None
     }
     fn account_made(&self, _: &str) {
         unreachable!()
     }
+    /// The site makes no extension's database account.
     fn made_accounts(&self) -> Vec<String> {
-        unreachable!()
+        Vec::new()
     }
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()

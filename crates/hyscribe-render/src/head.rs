@@ -386,6 +386,22 @@ impl Head<'_> {
             // no search feed either.
             term.as_ref()
                 .map(|term| self.term_feed_link(&name, *taxonomy, term))
+        } else if let Some(Archive::PostType(kind, object)) = &self.request.archive {
+            let title = format!(
+                "{name} &raquo; {} Feed",
+                String::from_utf8_lossy(&object.label)
+            );
+            permalinks::post_type_archive_feed_link(self.site, kind, "rss2")
+                .map(|href| (title, href))
+        } else if let Some(Archive::Custom(taxonomy, singular, Some(term))) = &self.request.archive
+        {
+            let title = format!(
+                "{name} &raquo; {} {} Feed",
+                String::from_utf8_lossy(&term.name),
+                String::from_utf8_lossy(singular)
+            );
+            let href = permalinks::term_feed_link(self.site, taxonomy, term, "rss2");
+            Some((title, href))
         } else if let Some(Archive::Author(id, user)) = &self.request.archive {
             // get_the_author_meta( 'display_name', (int) get_query_var( 'author' ) ):
             // for 0, `$authordata`'s, which the rendered template leaves at

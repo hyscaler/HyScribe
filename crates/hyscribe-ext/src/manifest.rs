@@ -173,6 +173,8 @@ impl Manifest {
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
+                core_capabilities: roles.names("core_capabilities"),
+                core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
@@ -184,11 +186,13 @@ impl Manifest {
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
+                image_sizes: capabilities.names("image_sizes"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
                     write: database.names("write"),
                     personal: database.flag("personal"),
+                    indexes: database.names("indexes"),
                 },
                 plugin_file: None,
             },
@@ -277,6 +281,14 @@ impl Manifest {
         }
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
+        }
+        if !self.grants.database.indexes.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[database] indexes needs SDK {BASICS} or later"));
+        }
+        if !self.grants.image_sizes.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!(
+                "[capabilities] image_sizes needs SDK {BASICS} or later"
+            ));
         }
         if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[request] cookies needs SDK {BASICS} or later"));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The site of a handler that reads nothing of it but `admin_url()` and
-//! the configuration's constants.
+//! The site of a handler that reads nothing of it but `admin_url()`, the
+//! configuration's constants and whether the user may switch themes.
 
 use hyscribe_admin::actions::ActionSite;
 use hyscribe_auth::caps::{CapPost, CapabilityData};
@@ -51,8 +51,10 @@ impl CapabilityData for Unread {
 }
 
 impl ActionSite for Unread {
-    fn current_user_can(&self, _: &str, _: &[Value]) -> bool {
-        unreachable!()
+    /// The write oracle's administrator may switch themes.
+    fn current_user_can(&self, cap: &str, _: &[Value]) -> bool {
+        assert_eq!(cap, "switch_themes");
+        true
     }
     fn verify_nonce(&self, _: &[u8], _: &str) -> bool {
         unreachable!()

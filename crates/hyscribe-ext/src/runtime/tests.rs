@@ -584,8 +584,12 @@ fn earlier_sdks_never_upgrade() {
         "[constants]\nread = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]\n\n";
     let uploads = "[uploads]\nfiles = [\"ext-placeholder.png\"]\nfolders = [\"ext_uploads\", \"ext-logs\"]\n\n";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
+    let earlier = earlier.replace(
+        "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
+        "",
+    );
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
+        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
         "\n",
     );
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
@@ -598,9 +602,39 @@ fn earlier_sdks_never_upgrade() {
 fn uninstalling_loads_the_extension_alone() {
     let (_dir, _, runtime) = installed();
     let found = installed::find(runtime.plugins(), FILE).unwrap();
-    let request = runtime.uninstalling(&found, site()).unwrap();
+    let request = runtime.uninstalling(&[], &found, site()).unwrap();
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.uninstall(0), Ok(()));
+}
+
+/// An index another active plugin declares too stays in `uninstall`; one
+/// that is only installed holds none.
+#[test]
+fn uninstalling_keeps_an_index_another_declares() {
+    let (dir, _, runtime) = installed();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let renamed = manifest
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/");
+    std::fs::write(other.join(manifest::FILE), renamed).unwrap();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let drops = |active: &[&str]| {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", "index");
+        let request = runtime.uninstalling(&files(active), &found, site.clone());
+        let request = request.unwrap();
+        assert_eq!(request.uninstall(0), Ok(()));
+        let logged = site.logged().into_iter();
+        logged.filter(|line| line.starts_with("index")).count()
+    };
+    assert_eq!(drops(&["third/third.php", "other/hyscribe-test.php"]), 0);
+    assert_eq!(drops(&["third/third.php"]), 1);
+    let elsewhere = std::fs::read_to_string(other.join(manifest::FILE)).unwrap();
+    let elsewhere = elsewhere.replace("comments.ext_idx_type(", "comments.ext_idx_other(");
+    std::fs::write(other.join(manifest::FILE), elsewhere).unwrap();
+    assert_eq!(drops(&["other/hyscribe-test.php"]), 1);
 }
 
 /// A port renamed for HyScribe runs for the original plugin's file in

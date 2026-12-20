@@ -10,8 +10,8 @@ use hyscribe_render::formatting::{sanitize_title, wp_truncate_slug};
 use super::fired;
 use super::objects::{TermRef, remove_object_terms, set_object_terms};
 use super::{
-    Taxonomy, TermArgs, TermError, TermIds, clean_taxonomy, existing, exists_slug, in_hierarchy,
-    lossy, sanitize_description, sanitize_name, term_by_slug,
+    Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, clean_taxonomy, existing, exists_slug,
+    in_hierarchy, lossy, sanitize_description, sanitize_name, term_by_slug,
 };
 use crate::options::delete_object_meta;
 use crate::steps::{Steps, step};
@@ -20,10 +20,11 @@ use crate::steps::{Steps, step};
 /// older term's with the same slug under the same parent.
 pub async fn wp_insert_term(
     write: &mut Write<'_>,
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
     term: &[u8],
     args: &TermArgs<'_>,
 ) -> Result<TermIds, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let inserted = insert(&mut steps, taxonomy, term, args).await;
     steps.finish(inserted)
@@ -33,10 +34,11 @@ pub async fn wp_insert_term(
 /// keep the term's values.
 pub async fn wp_update_term(
     write: &mut Write<'_>,
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
     term_id: u64,
     args: &TermArgs<'_>,
 ) -> Result<TermIds, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let updated = update(&mut steps, taxonomy, term_id, args).await;
     steps.finish(updated)
@@ -46,7 +48,7 @@ pub async fn wp_update_term(
 /// names, or a new one given to it with `wp_update_term()`.
 async fn alias_group(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     alias_of: Option<&[u8]>,
     group: i64,
 ) -> i64 {
@@ -71,7 +73,7 @@ async fn alias_group(
 
 pub(super) async fn insert(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     term: &[u8],
     args: &TermArgs<'_>,
 ) -> Result<TermIds, TermError> {
@@ -188,7 +190,7 @@ pub(super) async fn insert(
 /// `parent`, other than term `id` (0 for a new term).
 async fn unique_slug(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     mut slug: Vec<u8>,
     (parent, id): (u64, u64),
 ) -> Vec<u8> {
@@ -247,7 +249,7 @@ async fn text_exists(steps: &mut Steps<'_, '_, TermError>, text: &[u8]) -> bool 
 
 async fn update(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     term_id: u64,
     args: &TermArgs<'_>,
 ) -> Result<TermIds, TermError> {
@@ -352,7 +354,7 @@ async fn update(
 /// loop above it is broken by moving its terms to the top.
 async fn wp_check_term_hierarchy_for_loops(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     parent: u64,
     term: u64,
 ) -> u64 {
@@ -382,7 +384,7 @@ async fn wp_check_term_hierarchy_for_loops(
 /// with `collect` the loop's terms, in the order PHP finds them.
 async fn tortoise_hare(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     start: (u64, u64),
     from: u64,
     collect: bool,
@@ -417,7 +419,7 @@ async fn tortoise_hare(
 /// no parent or no term.
 async fn parent_of(
     steps: &mut Steps<'_, '_, TermError>,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     (term, parent): (u64, u64),
     id: u64,
 ) -> u64 {
@@ -444,20 +446,25 @@ pub enum Deletion {
 /// move to its parent.
 pub async fn wp_delete_term(
     write: &mut Write<'_>,
-    taxonomy: Taxonomy,
+    taxonomy: impl Into<TaxonomyRef<'_>>,
     term: u64,
 ) -> Result<Deletion, TermError> {
+    let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let deletion = delete(&mut steps, taxonomy, term).await;
     steps.finish(Ok(deletion))
 }
 
-async fn delete(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy, term: u64) -> Deletion {
+async fn delete(
+    steps: &mut Steps<'_, '_, TermError>,
+    taxonomy: TaxonomyRef<'_>,
+    term: u64,
+) -> Deletion {
     let Some(row) = existing(steps, taxonomy, TermRef::Id(term)).await else {
         return Deletion::Missing;
     };
     let mut default = None;
-    if taxonomy == Taxonomy::Category {
+    if taxonomy == TaxonomyRef::Core(Taxonomy::Category) {
         let option = step!(steps, option_value("default_category"));
         let id = Value::String(option.unwrap_or_default()).to_int();
         if id == term as i64 {

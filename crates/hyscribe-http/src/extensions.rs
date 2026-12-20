@@ -14,13 +14,14 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Accounts, Db, DbError, Write, Writer};
+use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::sql::{
-    Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
+    Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType,
-    Post, Removal, Report, Request, Superglobals, Unmade,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals, TermCall, Termed,
+    Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -33,14 +34,18 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, get_user_option, set_site_transient, set_transient, update_metadata,
-    update_option, update_user_option,
+    get_transient, get_user_option, sanitize_option, set_site_transient, set_transient,
+    update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_post_data,
-    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
+use hyscribe_write::terms::{
+    Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
+    wp_set_object_terms, wp_update_term,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -86,6 +91,72 @@ enum Through {
     Own(Option<Arc<Writer>>, Db, Option<Arc<Accounts>>, Handle),
     /// In the action's transaction, which runs the jobs sent while it waits.
     Action(mpsc::Sender<Sent>),
+}
+
+/// How long an extension's transaction in a page view stays open: what its
+/// calls may take in a request at most (`[limits] request_ms`).
+const TRANSACTION: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a database call answers once its transaction was rolled back at its
+/// time, and before the extension ended it.
+const EXPIRED: &str = "the transaction ran out of time and was rolled back";
+
+/// What an extension's statement answers, with accounts on, while another
+/// extension's transaction holds the connection it would run on.
+const ELSEWHERE: &str =
+    "another extension's transaction is open, outside this extension's database account";
+
+/// The transaction an extension holds open in a page view.
+#[derive(Default)]
+enum Opened {
+    #[default]
+    Closed,
+    /// With the extensions in it: its own, then those of its savepoints.
+    Open(Box<Open>, Handle, Vec<String>),
+    /// Rolled back at its time, or a call is running in it.
+    Lost,
+}
+
+impl Opened {
+    fn closed(&self) -> bool {
+        matches!(self, Opened::Closed)
+    }
+
+    /// Whether `slug`'s statements may run in it: one rolled back at its
+    /// time answers that when they are sent.
+    fn holds(&self, slug: &str) -> bool {
+        match self {
+            Opened::Open(_, _, slugs) => slugs.iter().any(|held| held == slug),
+            _ => true,
+        }
+    }
+
+    /// The savepoints' extensions, while it is open.
+    fn slugs(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Opened::Open(_, _, slugs) => Some(slugs),
+            _ => None,
+        }
+    }
+
+    /// What it holds, for a call to run in it: lost unless put back.
+    fn take(&mut self) -> Opened {
+        match self {
+            Opened::Closed => Opened::Closed,
+            _ => std::mem::replace(self, Opened::Lost),
+        }
+    }
+}
+
+/// Rolls back what `opened` holds at its time, also while its extension
+/// does something else than ask the database.
+async fn expire(opened: Arc<std::sync::Mutex<Opened>>, until: tokio::time::Instant) {
+    tokio::time::sleep_until(until).await;
+    let mut opened = lock(&opened);
+    // One opened since has a time of its own.
+    if matches!(&*opened, Opened::Open(open, ..) if open.until() <= until) {
+        *opened = Opened::Lost;
+    }
 }
 
 /// What the extensions' thread sends an action: a job, or that it is done.
@@ -432,7 +503,7 @@ fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool),
 /// active theme's calls answer from, the admin page's settings fields,
 /// who asks, how they mail, who an action's posts are written as, the
 /// request's superglobals and the configured `SECRET_KEY` where
-/// `wp_salt()` takes it.
+/// `wp_salt()` takes it, and the transaction an extension holds open.
 struct Live(
     Through,
     Option<Outbound>,
@@ -443,6 +514,7 @@ struct Live(
     Option<Posting>,
     Arc<Held>,
     Option<Secret>,
+    Arc<std::sync::Mutex<Opened>>,
 );
 
 /// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
@@ -487,6 +559,90 @@ fn given(postarr: &Value, args: &mut PostArgs) {
     if let Some(order) = lookup(entries, "menu_order") {
         args.menu_order = order.to_int();
     }
+    if let Some(author) = lookup(entries, "post_author") {
+        args.author = Some(author.to_int().unsigned_abs());
+    }
+}
+
+/// A taxonomy of the extension's as the term writes take it.
+fn registered(own: &OwnTaxonomy) -> Registered {
+    Registered {
+        name: own.name.clone(),
+        hierarchical: own.hierarchical,
+        object_types: own.object_types.clone(),
+    }
+}
+
+/// `wp_insert_term()` and `wp_update_term()`'s `$args`: texts slashed, as
+/// the extension gave them, and `parent`.
+fn term_args(args: &Value) -> TermArgs<'_> {
+    let entries = args.as_array().unwrap_or_default();
+    let text = |key| lookup(entries, key).and_then(Value::as_bytes);
+    TermArgs {
+        name: text("name"),
+        slug: text("slug"),
+        description: text("description"),
+        parent: lookup(entries, "parent").map(Value::to_int),
+        ..TermArgs::default()
+    }
+}
+
+/// A term write's answer: PHP's `WP_Error` codes are answers too; a write
+/// that is not ported, or the database's error, fails the call.
+fn termed<T>(
+    written: Result<T, TermError>,
+    answer: impl FnOnce(T) -> Termed,
+) -> Result<Termed, TermError> {
+    let error = |code: &str, term: u64| Ok(Termed::Error(code.into(), term));
+    match written {
+        Ok(written) => Ok(answer(written)),
+        Err(TermError::EmptyName) => error("empty_term_name", 0),
+        Err(TermError::MissingParent) => error("missing_parent", 0),
+        Err(TermError::InvalidName) => error("invalid_term_name", 0),
+        Err(TermError::Exists(term)) => error("term_exists", term),
+        Err(TermError::DuplicateSlug(_)) => error("duplicate_term_slug", 0),
+        Err(TermError::InvalidTerm) => error("invalid_term", 0),
+        Err(e) => Err(e),
+    }
+}
+
+/// Runs `call`, a term write of the extension's own taxonomy.
+async fn write_terms(write: &mut Write<'_>, call: TermCall) -> Result<Termed, TermError> {
+    let ids = |ids: hyscribe_write::terms::TermIds| Termed::Ids(ids.term_id, ids.term_taxonomy_id);
+    match call {
+        TermCall::Insert(own, term, args) => {
+            let taxonomy = registered(&own);
+            termed(
+                wp_insert_term(write, &taxonomy, &term, &term_args(&args)).await,
+                ids,
+            )
+        }
+        TermCall::Update(own, id, args) => {
+            let taxonomy = registered(&own);
+            termed(
+                wp_update_term(write, &taxonomy, id, &term_args(&args)).await,
+                ids,
+            )
+        }
+        TermCall::Delete(own, id) => {
+            let deleted = wp_delete_term(write, &registered(&own), id).await;
+            termed(deleted, |deleted| {
+                Termed::Deleted(matches!(deleted, Deletion::Deleted))
+            })
+        }
+        TermCall::SetObject(own, object, terms, append) => {
+            let terms: Vec<TermRef<'_>> = terms
+                .iter()
+                .map(|term| match term {
+                    Value::Int(id) => TermRef::Id(id.cast_unsigned()),
+                    term => TermRef::Text(term.as_bytes().unwrap_or_default()),
+                })
+                .collect();
+            let taxonomy = registered(&own);
+            let set = wp_set_object_terms(write, object, &terms, &taxonomy, append).await;
+            termed(set, Termed::Set)
+        }
+    }
 }
 
 /// `$postarr`'s `meta_input`, slashed as `update_post_meta()` takes it.
@@ -511,6 +667,18 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
 
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
+}
+
+/// `sanitize_option()`'s value, which `update_option()` and `add_option()`
+/// store; the settings error it adds is dropped, as a request with no
+/// Settings screen does.
+async fn sanitized(
+    write: &mut Write<'_>,
+    name: &str,
+    value: Value,
+) -> Result<Value, hyscribe_write::Error> {
+    let name = name.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+    Ok(sanitize_option(write, name, value).await?.value)
 }
 
 fn autoload(on: Option<bool>) -> Option<Autoload> {
@@ -657,6 +825,17 @@ impl Live {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
+                    let held = lock(&self.9).take();
+                    match held {
+                        Opened::Closed => {}
+                        Opened::Lost => return Err(EXPIRED.into()),
+                        Opened::Open(open, handle, slugs) => {
+                            let ran = open.run(async |write| job(write).await).await;
+                            let open = ran.ok_or(EXPIRED.to_string())?;
+                            *lock(&self.9) = Opened::Open(Box::new(open), handle, slugs);
+                            return answered.await.unwrap_or(Err(GONE.into()));
+                        }
+                    }
                     let mut write = writer.begin().await.map_err(failed)?;
                     job(&mut write).await;
                     answered.await.unwrap_or(Err(GONE.into()))?;
@@ -669,6 +848,12 @@ impl Live {
                 answer.unwrap_or(Err(GONE.into()))
             }
         }
+    }
+
+    /// Forgets the innermost savepoint's extension, a page view's
+    /// transaction being open.
+    fn left_savepoint(&self) {
+        lock(&self.9).slugs().and_then(Vec::pop);
     }
 
     /// The read session of a page view, unless a write is firing an action
@@ -798,14 +983,20 @@ impl hyscribe_ext::Site for Live {
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { update_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                update_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 
     fn add_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                add_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 
@@ -1143,6 +1334,19 @@ impl hyscribe_ext::Site for Live {
         if self.4.rest_reader().is_some() {
             return self.4.can(capability, args);
         }
+        // An action has no request's site: its acting user's capabilities
+        // are read in its write, with what the action wrote so far.
+        if let Some(posting) = &self.6 {
+            let (user, constants) = (posting.user, posting.constants);
+            let (capability, args) = (capability.to_string(), args.to_vec());
+            let can = self.ask(Box::new(move |write| {
+                Box::pin(async move {
+                    let caps = UserCaps::load(write, user, None, constants).await;
+                    caps.map(|caps| caps.can(&capability, &args))
+                })
+            }));
+            return can.unwrap_or(false);
+        }
         let user = self.current_user();
         let site = self.2.site();
         let on = |site: Arc<Site>| {
@@ -1287,16 +1491,28 @@ impl hyscribe_ext::Site for Live {
 
     /// Served in an action as the user acting; `wp_insert_post_data` fires on
     /// this thread between the two database steps, so its callbacks can call back.
-    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
+    fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
         let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
         let mut args = PostArgs::default();
         given(postarr, &mut args);
         let meta = meta_input(postarr);
-        let post_type = PostType::registered(&args.post_type, registered).map_err(failed)?;
+        let post_type = match new {
+            NewPost::Own(registered, terms) => {
+                let terms = terms
+                    .iter()
+                    .map(|(own, given)| (self::registered(own), given.clone()));
+                args.registered_terms = terms.collect();
+                Some(PostType::registered(&args.post_type, registered).map_err(failed)?)
+            }
+            NewPost::Page => None,
+        };
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let ctx = posting.context(write).await?;
-                let prepared = wp_insert_post_data(write, &ctx, args, &post_type).await?;
+                let prepared = match &post_type {
+                    Some(post_type) => wp_insert_post_data(write, &ctx, args, post_type).await?,
+                    None => wp_insert_page_data(write, &ctx, args).await?,
+                };
                 Ok::<_, hyscribe_write::Error>((ctx, prepared))
             })
         }))?;
@@ -1441,6 +1657,15 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    /// Served in an action, as the post writes are.
+    fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
+        self.6.as_ref().ok_or(UNSERVED.to_string())?;
+        let call = call.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write_terms(write, call).await })
+        }))
+    }
+
     fn statement(
         &self,
         slug: &str,
@@ -1451,12 +1676,19 @@ impl hyscribe_ext::Site for Live {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
             let own = accounts.map(|accounts| accounts.db(slug));
+            let (closed, holds) = {
+                let opened = lock(&self.9);
+                (opened.closed(), opened.holds(slug))
+            };
             let on = match (own, statement.kind()) {
                 (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
+                _ if !closed => None,
                 // DDL, which the main account runs.
                 (Some(Some(_)), Kind::Truncate) => None,
                 (Some(Some(own)), _) => Some(own),
-                (None, Kind::Select) => Some(reader.clone()),
+                // The read session is read only, and locks nothing.
+                (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
                 (None, _) => None,
             };
             if let Some(db) = on {
@@ -1469,6 +1701,84 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
+
+    /// A transaction on a connection of the writer's in a page view, none
+    /// being open; else a savepoint in the one that is, the action's or
+    /// another extension's.
+    fn begin(&self, slug: &str) -> Result<Begun, String> {
+        let closed = lock(&self.9).closed();
+        match &self.0 {
+            Through::Own(writer, _, accounts, handle)
+                if closed && !hyscribe_write::actions::firing() =>
+            {
+                let accounts = accounts.as_ref();
+                if accounts.is_some_and(|accounts| accounts.db(slug).is_none()) {
+                    return Err(NO_ACCOUNT.into());
+                }
+                let writer = writer.clone().ok_or(READ_ONLY)?;
+                let open = Open::begin(writer, TRANSACTION);
+                let open = tokio::task::block_in_place(|| handle.block_on(open));
+                let begun = open.map(|open| {
+                    let until = open.until();
+                    let slugs = vec![slug.to_string()];
+                    *lock(&self.9) = Opened::Open(Box::new(open), handle.clone(), slugs);
+                    handle.spawn(expire(self.9.clone(), until));
+                    Begun::Transaction
+                });
+                begun.map_err(failed)
+            }
+            _ => {
+                let savepoint: Work<_, _> =
+                    Box::new(|write| Box::pin(async move { write.savepoint().await }));
+                self.ask(savepoint)?;
+                if let Some(slugs) = lock(&self.9).slugs() {
+                    slugs.push(slug.to_string());
+                }
+                Ok(Begun::Savepoint)
+            }
+        }
+    }
+
+    fn commit(&self, begun: Begun) -> Result<(), String> {
+        if begun == Begun::Savepoint {
+            let released = self.ask(Box::new(|write| {
+                Box::pin(async move { write.release().await })
+            }));
+            self.left_savepoint();
+            return released;
+        }
+        let held = std::mem::take(&mut *lock(&self.9));
+        match held {
+            Opened::Open(open, handle, _) => {
+                let committed = open.commit();
+                tokio::task::block_in_place(|| handle.block_on(committed)).map_err(failed)
+            }
+            _ => Err(EXPIRED.into()),
+        }
+    }
+
+    /// A savepoint that is not rolled back fails its action, which keeps
+    /// nothing then.
+    fn rollback(&self, begun: Begun) {
+        if begun == Begun::Savepoint {
+            let undone: Work<_, _> =
+                Box::new(|write| Box::pin(async move { write.rollback_to().await }));
+            let _ = self.ask(undone);
+            self.left_savepoint();
+            return;
+        }
+        let held = std::mem::take(&mut *lock(&self.9));
+        if let Opened::Open(open, handle, _) = held {
+            tokio::task::block_in_place(|| handle.block_on(open.rollback()));
+        }
+    }
+
+    fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, String> {
+        let index = index.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().core_index(&index, add).await })
+        }))
     }
 
     /// On the read session in a page view; in an action on the writer, as
@@ -1530,7 +1840,8 @@ impl hyscribe_ext::Site for Live {
             return Err(format!("{id} is not an attachment of {file}"));
         }
         let handled = uploads.read_upload(file).map_err(failed)?;
-        let sized = self.read_options(|option| crate::uploads::sized(option))?;
+        let added = self.2.image_sizes();
+        let sized = self.read_options(|option| crate::uploads::sized(option, &added))?;
         let generated = uploads.generate_with(sized, &handled, id).map_err(failed)?;
         let meta = generated.meta.clone();
         self.ask(Box::new(move |write| {
@@ -1658,6 +1969,8 @@ pub(crate) struct Running {
     pub(crate) superglobals: Arc<Held>,
     /// The themes folder, where the active theme's files are.
     pub(crate) themes: std::path::PathBuf,
+    /// The image sizes left out of the request's site, each logged once.
+    pub(crate) left_out: Arc<std::sync::Mutex<BTreeSet<String>>>,
 }
 
 impl std::fmt::Debug for Running {
@@ -1692,6 +2005,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             None,
             superglobals.clone(),
             site.secret_key(),
+            Arc::default(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -1720,8 +2034,42 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             viewer,
             superglobals,
             themes: runtime.themes().to_path_buf(),
+            left_out: Arc::default(),
         })
     })
+}
+
+/// The site's added image sizes: the theme's, then the extensions', at most
+/// 32; one left out is logged to `out` once with its name and why.
+pub(crate) fn merged_image_sizes(
+    running: &Running,
+    out: &mut dyn std::io::Write,
+) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+    let mut sizes = Vec::new();
+    let theme = running
+        .theme
+        .image_sizes()
+        .into_iter()
+        .map(|size| ("the theme", size));
+    let request = running
+        .request
+        .image_sizes()
+        .into_iter()
+        .map(|size| ("an extension", size));
+    for (source, size) in theme.chain(request) {
+        let name = size.name.clone();
+        if let Err(why) = hyscribe_model::image_sizes::add(&mut sizes, size) {
+            let line = format!("image size {name} of {source} left out: {}\n", why.why());
+            let first = running
+                .left_out
+                .lock()
+                .is_ok_and(|mut seen| seen.insert(line.clone()));
+            if first {
+                let _ = out.write_all(line.as_bytes());
+            }
+        }
+    }
+    sizes
 }
 
 /// One extension upgrades at a time, so two requests never both run one's
@@ -1808,11 +2156,13 @@ async fn upgrading(
 /// `hyscribe plugin delete`'s `uninstall` (SDK 0.7, ADR 0025): the inactive
 /// extension's export run alone in an action of its own, as PHP runs
 /// `uninstall.php` before deleting a plugin's files, its writes committed;
-/// nothing for an extension of an earlier SDK.
+/// nothing for an extension of an earlier SDK. `active` is the plugin files
+/// `active_plugins` names, whose declared indexes stay.
 pub async fn uninstall(
     writer: &hyscribe_db::Writer,
     runtime: &hyscribe_ext::Runtime,
     installed: &hyscribe_ext::installed::Installed,
+    active: &[String],
     constants: Constants,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
@@ -1830,7 +2180,7 @@ pub async fn uninstall(
     };
     let made = Acted::new(
         &mut write,
-        |live| runtime.uninstalling(installed, live),
+        |live| runtime.uninstalling(active, installed, live),
         posting,
     );
     let made = made.await;
@@ -1938,12 +2288,16 @@ pub(crate) fn admin_request(path: &str) -> bool {
 
 /// `after_setup_theme`, fired once the extensions are loaded as
 /// `wp-settings.php` fires it once the theme's `functions.php` is: the
-/// features their callbacks add are the request's (ADR 0023); then
-/// `widgets_init`, which `init` fires next, where the sidebars are
-/// registered.
-pub(crate) fn after_setup_theme() {
+/// features their callbacks add are the request's (ADR 0023), core adding
+/// the block widgets editor at priority 1; then `widgets_init`, which
+/// `init` fires next, where the sidebars are registered.
+pub(crate) fn after_setup_theme(theme: &theme::Theme) {
     tokio::task::block_in_place(|| {
-        hooks::do_action("after_setup_theme", &[]);
+        let setup = hooks::Core::at(1, || {
+            theme.setup_widgets_block_editor();
+            Vec::new()
+        });
+        hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
     });
 }
@@ -1987,6 +2341,7 @@ impl Acted {
             Some(posting),
             Arc::default(),
             secret,
+            Arc::default(),
         );
         let done = Done(sender.clone());
         let handle = Handle::current();

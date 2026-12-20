@@ -328,13 +328,14 @@ pub(crate) fn start(
         .filter(|status| truthy(status) && matches!(content, "post" | "page"));
     let filtered = matches!(content, "post" | "page" | "attachment");
     let author = args.author.filter(|_| filtered);
+    // The screen sends dates for a post, page or attachment export alone.
     let start = args
         .start_date
-        .filter(|date| truthy(date) && filtered)
+        .filter(|date| truthy(date))
         .map(|date| day(date, false));
     let end = args
         .end_date
-        .filter(|date| truthy(date) && filtered)
+        .filter(|date| truthy(date))
         .map(|date| day(date, true));
     // `term_exists( $id, 'category' )`: a category that does not exist
     // filters nothing.
@@ -721,6 +722,63 @@ mod tests {
             assert_eq!(day(unread, false), "1970-01-01", "{unread}");
             assert_eq!(day(unread, true), "1970-02-01", "{unread}");
         }
+    }
+
+    /// `civil_from_days` undoes `days_from_civil` over the whole range of
+    /// the export form's years, and knows the dates around the epoch.
+    #[test]
+    fn civil_dates_round_trip() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(59), (1970, 3, 1));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(11_017), (2000, 3, 1));
+        assert_eq!(civil_from_days(-719_468), (0, 3, 1));
+        for days in -800_000..=3_000_000 {
+            let (year, month, day) = civil_from_days(days);
+            assert!((1..=12).contains(&month) && (1..=31).contains(&day), "{days}");
+            assert_eq!(days_from_civil(year, month, day), days, "{days}");
+        }
+        for (year, month, day) in [(2024, 2, 29), (1900, 3, 1), (2100, 1, 1), (2020, 12, 31)] {
+            let days = days_from_civil(year, month, day);
+            assert_eq!(civil_from_days(days), (year, month, day));
+        }
+    }
+
+    /// A number of the date text is its digits alone, no longer than its
+    /// field, and not empty.
+    #[test]
+    fn civil_numbers_are_short_digits() {
+        assert_eq!(civil("2020-05-17"), Some((2020, 5, 17)));
+        assert_eq!(civil("2020-12"), Some((2020, 12, 1)));
+        for unread in [
+            "2020-005", "2020-0005", "2020-05-017", "2020-1x", "2020-05-x1", "2020-", "2020-05-",
+            "2020-+5", "2020-05-+1",
+        ] {
+            assert_eq!(civil(unread), None, "{unread}");
+        }
+    }
+
+    /// The export's moment is `Y-m-d H:i:s` of the clock.
+    #[test]
+    fn the_moment_of_the_export() {
+        let now = utc_now();
+        let bytes = now.as_bytes();
+        assert_eq!(bytes.len(), 19, "{now}");
+        for (at, byte) in bytes.iter().enumerate() {
+            let expected = match at {
+                4 | 7 => b'-',
+                10 => b' ',
+                13 | 16 => b':',
+                _ => 0,
+            };
+            if expected == 0 {
+                assert!(byte.is_ascii_digit(), "{now}");
+            } else {
+                assert_eq!(*byte, expected, "{now}");
+            }
+        }
+        assert!(now.starts_with("20"), "{now}");
     }
 
     /// The types a download exports: core's and the extensions', one type

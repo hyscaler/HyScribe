@@ -237,6 +237,8 @@ fn a_box_of_floats_constrains_as_php_does() {
     assert_eq!(constrained((100, 100), (0.0, 0.0)), (100, 100));
     // Only one side over its limit.
     assert_eq!(constrained((200, 50), (100.0, 100.0)), (100, 25));
+    // A larger ratio that fits within rounding is kept over the smaller one.
+    assert_eq!(constrained((3463, 215), (600.0, 37.0)), (600, 37));
     assert_eq!(constrained((50, 200), (100.0, 100.0)), (25, 100));
     // A side one short of its limit after rounding is raised to it.
     assert_eq!(constrained((465, 700), (177.0, 177.0)), (118, 177));

@@ -87,6 +87,14 @@ pub struct Grants {
     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
+    /// `[constants] read`: the constants it reads, never a secret.
+    pub constants: BTreeSet<String>,
+    /// `[uploads] files`: files it places in the uploads folder, as paths
+    /// within it.
+    pub upload_files: BTreeSet<String>,
+    /// `[uploads] folders`: folders of its own in the uploads folder, which
+    /// it makes, keeps from the web and places files in.
+    pub upload_folders: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
     /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
@@ -638,6 +646,18 @@ impl Grants {
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
+                "Constants it reads",
+                self.constants.iter().cloned().collect(),
+            ),
+            (
+                "Files it places in the uploads folder",
+                self.upload_files.iter().cloned().collect(),
+            ),
+            (
+                "Its folders in the uploads folder",
+                self.upload_folders.iter().cloned().collect(),
+            ),
+            (
                 "Cookies it sets",
                 self.set_cookies.iter().cloned().collect(),
             ),
@@ -708,6 +728,25 @@ impl Grants {
         if let Some(cookie) = self.cookies.iter().find(|name| core_cookie(name)) {
             return Err(format!(
                 "{cookie} is WordPress's own cookie: no extension reads it"
+            ));
+        }
+        let constants = self.constants.iter();
+        if let Some(name) = constants
+            .clone()
+            .find(|name| !hyscribe_config::constant_name(name))
+        {
+            return Err(format!("[constants] read {name} is not a constant's name"));
+        }
+        if let Some(name) = constants
+            .clone()
+            .find(|name| hyscribe_config::secret_constant(name))
+        {
+            return Err(format!("{name} is a secret: no extension reads it"));
+        }
+        let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
+        if let Some(path) = uploads.find(|path| !uploaded(path)) {
+            return Err(format!(
+                "[uploads] {path} is not a path within the uploads folder"
             ));
         }
         self.check_headers()?;
@@ -1094,6 +1133,39 @@ impl Grants {
         })
     }
 
+    /// `constant( $name )`: a constant the manifest names.
+    pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
+        allow(self.constants.contains(name), || {
+            format!("constant {name} is not in the manifest's [constants] read")
+        })?;
+        // The refusal of the manifest holds again at the read.
+        allow(!hyscribe_config::secret_constant(name), || {
+            format!("{name} is a secret: no extension reads it")
+        })
+    }
+
+    /// A file `path` within the uploads folder it places: one `[uploads]
+    /// files` names, or a file right inside one of its `folders`.
+    pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
+        let inside = |folder: &String| {
+            let name = path
+                .strip_prefix(folder.as_str())
+                .and_then(|rest| rest.strip_prefix('/'));
+            name.is_some_and(|name| !name.contains('/'))
+        };
+        let granted = self.upload_files.contains(path) || self.upload_folders.iter().any(inside);
+        allow(granted && uploaded(path), || {
+            format!("{path} is not a file the manifest's [uploads] grants")
+        })
+    }
+
+    /// A folder of its own, `[uploads] folders`.
+    pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
+        allow(self.upload_folders.contains(folder), || {
+            format!("{folder} is not a folder the manifest's [uploads] grants")
+        })
+    }
+
     /// `add_image_size( $name )`: a size the manifest names.
     pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
         allow(self.image_sizes.contains(name), || {
@@ -1162,6 +1234,12 @@ fn kept(name: &str) -> bool {
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+}
+
+/// A path within the uploads folder an extension may name: relative, no
+/// hidden step, so `.htaccess` stays the host's.
+fn uploaded(path: &str) -> bool {
+    relative(path) && path.split('/').all(|step| !step.starts_with('.'))
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

@@ -28,8 +28,8 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
+    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, widgets,
 };
 
@@ -157,6 +157,8 @@ hyscribe_sdk::callbacks! {
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
+        Random => random_round,
+        Constants => constants_round,
         Headers => headers_round,
         WpHeaders => wp_headers,
         SendHeaders => send_headers,
@@ -3143,6 +3145,74 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)
 }
 
+/// Random values and the clock, as their shapes: a password's characters
+/// past the letters and digits, a draw's range, a UUID's version and variant.
+fn random_round(_: Vec<Value>) -> Answer {
+    let password = |special, extra| {
+        random::wp_generate_password(200, special, extra).map(|password| {
+            let mut odd: Vec<char> = password.chars().filter(|c| !c.is_ascii_alphanumeric()).collect();
+            odd.sort_unstable();
+            odd.dedup();
+            (password.len(), odd.into_iter().collect::<String>())
+        })
+    };
+    let drawn = (0..200).map(|_| random::wp_rand(-3, 2)).collect::<Result<Vec<_>, _>>();
+    let range = drawn.map(|drawn| (drawn.iter().min().copied(), drawn.iter().max().copied()));
+    let uuid = random::wp_generate_uuid4().map(|uuid| {
+        let variant = uuid.get(19..20).is_some_and(|v| "89ab".contains(v));
+        (uuid.len(), uuid.get(14..15).map(String::from), variant)
+    });
+    let (seconds, micros) = random::microtime();
+    let (first, second) = (random::hrtime(), random::hrtime());
+    rounds(&[
+        &random::random_bytes(32).map(|bytes| bytes.len()),
+        &random::random_bytes(65_537),
+        &password(false, false),
+        &password(true, false).map(|(n, odd)| (n, odd.chars().all(|c| "!@#$%^&*()".contains(c)))),
+        &password(true, true).map(|(n, odd)| (n, odd.len() > 10)),
+        &random::wp_generate_password(65_537, true, true),
+        &range,
+        &random::wp_rand(4, 4),
+        &uuid,
+        &(seconds > 1_765_000_000, micros < 1_000_000),
+        &(second >= first, first % 1000),
+    ])
+}
+
+/// A placeholder image copied from the package with its attachment, and
+/// two folders kept from the web, as WooCommerce's installer makes them.
+fn place_uploads() -> Result<(), SdkError> {
+    let file = "ext-placeholder.png";
+    uploads::copy_file("assets/placeholder.png", file)?;
+    let url = match urls::wp_upload_dir(None)? {
+        Value::Json(json) => json.split("\"url\":\"").nth(1).unwrap_or_default().split('"').next().unwrap_or_default().replace("\\/", "/"),
+        _ => String::new(),
+    };
+    let attachment = json::object(&[
+        ("guid", &json::string(&format!("{url}/{file}"))),
+        ("post_mime_type", &json::string("image/png")),
+        ("post_title", &json::string("ext-placeholder")),
+        ("post_content", &json::string("")),
+        ("post_status", &json::string("inherit")),
+    ]);
+    let id = uploads::insert_attachment(&attachment, file)?;
+    let placed = if id > 0 { "placed" } else { "failed" };
+    options::set("ext_locale", &Value::Text(placed.into()), None)?;
+    uploads::generate_attachment_metadata(id, file)?;
+    uploads::protect_folder("ext_uploads", "deny from all")?;
+    uploads::protect_folder("ext-logs", "Options -Indexes")
+}
+
+/// The constants the manifest names, set and not, and one it does not name.
+fn constants_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &constants::get("WC_REMOVE_ALL_DATA"),
+        &constants::get("EXT_LIMIT"),
+        &constants::get("EXT_UNSET"),
+        &constants::get("AUTH_KEY"),
+    ])
+}
+
 fn rounds(steps: &[&dyn Debug]) -> Answer {
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     text(all.join(" "))
@@ -3984,7 +4054,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 80] = [
+const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4055,6 +4125,8 @@ const FILTERS: [(&str, Cb, i32, u32); 80] = [
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
     ("wp_nav_menu", Cb::Menu, 10, 1),
     ("ext_lookups", Cb::Lookups, 10, 1),
+    ("ext_random", Cb::Random, 10, 1),
+    ("ext_constants", Cb::Constants, 10, 1),
     ("comment_form_default_fields", Cb::CformFilter, 10, 1),
     ("comment_form_defaults", Cb::CformFilter, 10, 1),
     ("comment_form_fields", Cb::CformFilter, 10, 1),
@@ -4140,6 +4212,8 @@ fn why(e: SdkError) -> String {
 
 impl Plugin for Guest {
     fn init() -> Result<(), String> {
+        // As a runtime seeds its hashes before anything else runs.
+        random::random_bytes(16).map_err(why)?;
         for (hook, callback, priority, accepted) in FILTERS {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
@@ -4206,6 +4280,10 @@ impl Plugin for Guest {
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
             content::register_post_type(&stored, "{}").map_err(why)?;
+        }
+        // A post type a constant turns on, as configured.
+        if constants::get("EXT_LIMIT").map_err(why)? == Some(Value::Int(42)) {
+            content::register_post_type("ext_limited", "{}").map_err(why)?;
         }
         if catalog {
             shop().map_err(why)?;
@@ -4299,6 +4377,7 @@ impl Plugin for Guest {
                     Some("unsent") => options::set("ext_ran", &unsent(), None).map(drop).map_err(why),
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
+                    Some("uploads") => place_uploads().map_err(why),
                     Some("shop") => open_shop().map_err(why),
                     // The lifecycle's refusals: a page that is not a draft or
                     // published, or with fields the grants do not reach.

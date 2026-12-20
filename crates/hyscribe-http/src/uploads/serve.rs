@@ -11,7 +11,9 @@
 //! found. Images, audio, video, PDFs and plain
 //! text are shown in the browser with their type; any other file, HTML and
 //! SVG among them, is sent as a download, so nothing uploaded runs as the
-//! site's own page.
+//! site's own page. A file in a folder whose `.htaccess` denies
+//! everything, as WooCommerce keeps its downloads and logs, is forbidden, as
+//! Apache forbids it (see `htaccess`).
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -41,6 +43,28 @@ fn shown(name: &str) -> Option<&'static str> {
         .any(|group| kind.starts_with(group))
         && kind != "image/svg+xml";
     (shown || kind == "application/pdf" || kind == "text/plain").then_some(kind)
+}
+
+/// Whether a folder on the way to `path` below `dir`, the uploads folder
+/// itself included, has an `.htaccess` that denies every request. The walk
+/// ends at the first folder that is not there: nothing below it is.
+fn denied(dir: &std::path::Path, path: &str) -> bool {
+    let mut folder = dir.to_path_buf();
+    if super::htaccess::denies(&folder) {
+        return true;
+    }
+    let mut steps = path.split('/');
+    steps.next_back();
+    for step in steps {
+        folder.push(step);
+        if !folder.is_dir() {
+            return false;
+        }
+        if super::htaccess::denies(&folder) {
+            return true;
+        }
+    }
+    false
 }
 
 /// How many reads from a bucket or a file run at once. A permit is held
@@ -122,6 +146,11 @@ fn folder(
     headers: &HeaderMap,
     (now, head): (u64, bool),
 ) -> Option<Response> {
+    // Apache checks access before it looks for the file, so a file that is
+    // not there is forbidden too, and no file is opened for a denied one.
+    if denied(local.dir(), decoded) {
+        return Some(StatusCode::FORBIDDEN.into_response());
+    }
     let opened = local.open(decoded)?;
     let (size, modified) = (opened.size, opened.modified);
     let etag = format!("\"{size:x}-{modified:x}\"");

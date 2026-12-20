@@ -42,6 +42,9 @@ fn grants() -> Grants {
             indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
+        constants: set(&["WC_REMOVE_ALL_DATA"]),
+        upload_files: set(&[]),
+        upload_folders: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
@@ -747,6 +750,7 @@ fn lists_what_it_asks_for() {
             "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
+            "Constants it reads",
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
@@ -771,31 +775,32 @@ fn lists_what_it_asks_for() {
         listed[21].1,
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[22].1, ["wpcf7_*"]);
-    assert_eq!(listed[23].1, ["wpcf7_seen"]);
-    assert_eq!(listed[24].1, ["Nonce"]);
-    assert_eq!(listed[25].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(listed[22].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[23].1, ["wpcf7_*"]);
+    assert_eq!(listed[24].1, ["wpcf7_seen"]);
+    assert_eq!(listed[25].1, ["Nonce"]);
+    assert_eq!(listed[26].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[26].1,
+        listed[27].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[27].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[28].1, ["wpcf7_submission"]);
-    assert_eq!(listed[29].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[30].1, ["cf7_log"]);
+    assert_eq!(listed[28].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[29].1, ["wpcf7_submission"]);
+    assert_eq!(listed[30].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[31].1, ["cf7_log"]);
     assert_eq!(
-        listed[31].1,
+        listed[32].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[32].1, ["shared_log"]);
+    assert_eq!(listed[33].1, ["shared_log"]);
     assert_eq!(
-        listed[33].1,
+        listed[34].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -804,7 +809,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[19].1, ["page"]);
-    assert_eq!(listed[34].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[35].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -917,6 +922,67 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
     assert_eq!(
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
+    );
+}
+
+/// A constant is read only where the manifest names it.
+#[test]
+fn constants_are_read_as_granted() {
+    let grants = grants();
+    assert_eq!(grants.constant("WC_REMOVE_ALL_DATA"), Ok(()));
+    assert_eq!(
+        grants.constant("WP_DEBUG"),
+        Err("constant WP_DEBUG is not in the manifest's [constants] read".into())
+    );
+    // A secret is refused at the read even where a manifest got past its load.
+    let grants = Grants {
+        constants: set(&["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"]),
+        ..Grants::default()
+    };
+    for name in ["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"] {
+        assert_eq!(
+            grants.constant(name),
+            Err(format!("{name} is a secret: no extension reads it"))
+        );
+    }
+}
+
+/// A file it places is one `[uploads] files` names or one right inside one
+/// of its folders, never a hidden name or a path leading out.
+#[test]
+fn uploads_are_placed_as_granted() {
+    let grants = Grants {
+        upload_files: set(&["a.png", "x/b.png"]),
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    for path in ["a.png", "x/b.png", "logs/c.log"] {
+        assert_eq!(grants.upload(path), Ok(()), "{path}");
+    }
+    for path in [
+        "b.png",
+        "logs",
+        "logs/",
+        "logs/d/c.log",
+        "logs/.htaccess",
+        "logsx/c.log",
+        "x/c.png",
+    ] {
+        let why = format!("{path} is not a file the manifest's [uploads] grants");
+        assert_eq!(grants.upload(path), Err(why), "{path}");
+    }
+    assert_eq!(grants.upload_folder("logs"), Ok(()));
+    let why = "x is not a folder the manifest's [uploads] grants".to_string();
+    assert_eq!(grants.upload_folder("x"), Err(why));
+    let listed = grants.listed();
+    let files = vec!["a.png".to_string(), "x/b.png".into()];
+    assert_eq!(listed[0], ("Files it places in the uploads folder", files));
+    assert_eq!(
+        listed[1],
+        (
+            "Its folders in the uploads folder",
+            vec!["logs".to_string()]
+        )
     );
 }
 

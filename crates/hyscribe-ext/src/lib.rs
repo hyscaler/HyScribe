@@ -31,6 +31,8 @@ pub mod items;
 mod limits;
 pub mod manifest;
 pub mod origin;
+mod random;
+pub use random::wp_rand_text;
 mod request;
 mod runtime;
 pub mod signature;

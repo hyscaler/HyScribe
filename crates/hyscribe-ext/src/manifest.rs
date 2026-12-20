@@ -94,7 +94,7 @@ pub struct Manifest {
     pub requires: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
-    /// `[request]`, `[users]` and `[database]`.
+    /// `[request]`, `[users]`, `[database]` and `[constants]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -127,6 +127,8 @@ impl Manifest {
         let mut users = taken("users");
         let mut database = taken("database");
         let mut options = taken("options");
+        let mut constants = taken("constants");
+        let mut uploads = taken("uploads");
         let mut headers = taken("headers");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
@@ -181,6 +183,9 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
+                constants: constants.names("read"),
+                upload_files: uploads.names("files"),
+                upload_folders: uploads.names("folders"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -227,6 +232,8 @@ impl Manifest {
             users,
             database,
             options,
+            constants,
+            uploads,
             headers,
         ] {
             keys.done()?;
@@ -308,6 +315,13 @@ impl Manifest {
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[constants] read needs SDK {BASICS} or later"));
+        }
+        let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
+        if uploads > 0 && !since(&self.sdk, BASICS) {
+            return Err(format!("[uploads] needs SDK {BASICS} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

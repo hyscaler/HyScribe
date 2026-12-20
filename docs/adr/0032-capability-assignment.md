@@ -67,6 +67,8 @@ Each item, refused:
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
+| `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
+| `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |

@@ -179,11 +179,15 @@ pub struct State {
     /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
     /// place here, from 1.
     pub inserted: Vec<String>,
+    /// Each call of the `uploads` interface, with its arguments.
+    pub placed: Vec<String>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,
     /// `time()`.
     pub now: i64,
+    /// The byte `random::random_bytes` draws next.
+    pub drawn: u8,
     /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
     pub gmt_offset: i64,
     /// What `current_time( $type, $gmt )` answers for a format, by format

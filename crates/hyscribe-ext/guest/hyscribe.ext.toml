@@ -21,7 +21,7 @@ plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_product", "ext_gadget", "ext_doc"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc"]
 core_posts = ["page"]
 mail = true
 filesystem = ["uploads/ext"]
@@ -53,7 +53,7 @@ filters = [
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
   "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items",
-  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups",
+  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups", "ext_random", "ext_constants",
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
@@ -65,6 +65,13 @@ sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_in
 
 [options]
 read = ["users_can_register"]
+
+[constants]
+read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
+
+[uploads]
+files = ["ext-placeholder.png"]
+folders = ["ext_uploads", "ext-logs"]
 
 [meta]
 keys = ["_ext", "_ext_*"]

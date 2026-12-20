@@ -112,6 +112,9 @@ impl Acting for Unfiltered {
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         unreachable!()
     }
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
+        unreachable!()
+    }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         None
     }

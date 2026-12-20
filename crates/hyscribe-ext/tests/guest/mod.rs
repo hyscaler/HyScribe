@@ -290,6 +290,18 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+    fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn insert_attachment(&self, _: &Value, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment_metadata(&self, _: u64, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -315,7 +327,7 @@ pub fn grants() -> Grants {
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
-             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
@@ -338,7 +350,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
-            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc",
         ),
         core_posts: names("page"),
         taxonomies: names(
@@ -361,6 +373,9 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
+        constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
+        upload_files: names("ext-placeholder.png"),
+        upload_folders: names("ext_uploads ext-logs"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

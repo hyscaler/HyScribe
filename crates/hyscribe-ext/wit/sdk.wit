@@ -686,6 +686,9 @@ world plugin {
     import urls;
     import attachments;
     import widgets;
+    import random;
+    import constants;
+    import uploads;
     import headers;
     import terms;
     import transactions;
@@ -889,6 +892,72 @@ interface widgets {
     /// by its ID, with its name, ID, class and wrappers, in the order
     /// registered; `[]` for none, as a block theme registers none.
     registered-sidebars: func() -> result<string, sdk-error>;
+}
+
+/// Random values from the host's CSPRNG and the machine's clock, served in
+/// `init` too: a component seeds no randomness of its own and reads no
+/// other clock.
+interface random {
+    use types.{sdk-error};
+
+    /// `random_bytes( $length )`: at most 65536 bytes, more is `invalid`.
+    random-bytes: func(length: u32) -> result<list<u8>, sdk-error>;
+    /// `wp_rand( $min, $max )`: from the smaller to the larger, both
+    /// included, as `absint()` gives it; `wp_rand()` is 0 to 4294967295.
+    wp-rand: func(min: s64, max: s64) -> result<s64, sdk-error>;
+    /// `wp_generate_password( $length, $special_chars, $extra_special_chars )`
+    /// through the `random_password` filter, where the caller's own callbacks
+    /// do not run, as it is running: at most 65536 characters.
+    wp-generate-password: func(length: u32, special-chars: bool, extra-special-chars: bool) -> result<string, sdk-error>;
+    /// `wp_generate_uuid4()`.
+    wp-generate-uuid4: func() -> result<string, sdk-error>;
+    /// `microtime( true )` as whole seconds and microseconds since the Unix
+    /// epoch: the machine's clock now, where `clock.time` is the request's.
+    microtime: func() -> tuple<s64, u32>;
+    /// `hrtime( true )`: nanoseconds of a monotonic clock from a start of the
+    /// host's, counted in whole microseconds.
+    hrtime: func() -> u64;
+}
+
+/// The constants `wp-config.php` defines that the manifest's `[constants]
+/// read` names, as `.env` or the environment sets them; never a key, salt,
+/// password or the database's settings, which a manifest cannot name.
+interface constants {
+    use types.{value, sdk-error};
+
+    /// `constant( $name )` where `defined( $name )`: `true` and `false` as
+    /// booleans, an integer as a number, anything else as text; none when
+    /// not defined; `denied` for a name the manifest does not list. Served
+    /// in `init` too.
+    get: func(name: string) -> result<option<value>, sdk-error>;
+}
+
+/// Files placed in the uploads folder (`[uploads]`), as an activation
+/// places them: a file of the package copied in, its attachment, and a
+/// folder of the extension's own kept from the web. Served in the Plugins
+/// screen's actions and in `upgrade`, as the user acting; `failed`
+/// elsewhere. Each path is within the uploads folder, one the manifest
+/// grants, never through a link.
+interface uploads {
+    use types.{value, sdk-error};
+
+    /// `copy( <package>/public/<source>, <uploads>/<target> )` where no
+    /// file is at the target yet: whether it was written. The source is a
+    /// plain file of the package's `public/` folder, at most 16 MiB.
+    copy-file: func(source: string, target: string) -> result<bool, sdk-error>;
+    /// `wp_insert_attachment( $attachment, <uploads>/<file> )` of a file
+    /// there, `$attachment` as JSON with `guid`, `post_mime_type`,
+    /// `post_title`, `post_content`, `post_excerpt` and `post_status`:
+    /// its ID.
+    insert-attachment: func(attachment: string, file: string) -> result<u64, sdk-error>;
+    /// `wp_update_attachment_metadata( $id, wp_generate_attachment_metadata(
+    /// $id, <uploads>/<file> ) )` of an attachment of that file, its sub
+    /// sizes written beside it: the metadata.
+    generate-attachment-metadata: func(id: u64, file: string) -> result<value, sdk-error>;
+    /// `wp_mkdir_p( <uploads>/<folder> )`, then its `index.html`, empty,
+    /// and its `.htaccess` of `htaccess` (`deny from all` or `Options
+    /// -Indexes`), each where missing.
+    protect-folder: func(folder: string, htaccess: string) -> result<_, sdk-error>;
 }
 
 /// The cookies and headers of the request and of its answer (0.9), behind

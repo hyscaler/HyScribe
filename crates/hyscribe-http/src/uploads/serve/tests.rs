@@ -710,6 +710,122 @@ async fn a_bucket_body_comes_in_chunks_of_the_chunk_size_and_knows_its_length() 
     assert_eq!(sizes, [CHUNK, CHUNK, 10]);
 }
 
+/// A file in a folder kept from the web with `deny from all`, at any depth
+/// below it, is forbidden; `Options -Indexes` keeps nothing from the web.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_folder_is_forbidden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("private/deep")).unwrap();
+    std::fs::create_dir_all(dir.path().join("listed")).unwrap();
+    std::fs::write(dir.path().join("private/.htaccess"), b" Deny From All\n").unwrap();
+    std::fs::write(dir.path().join("listed/.htaccess"), b"Options -Indexes").unwrap();
+    for name in [
+        "private/a.png",
+        "private/deep/b.png",
+        "listed/c.png",
+        "d.png",
+    ] {
+        std::fs::write(dir.path().join(name), b"PNG").unwrap();
+    }
+    let site = serving(dir.path()).await;
+    let status = async |path: &str| get(&site, path, None).await.status();
+    let forbidden = StatusCode::FORBIDDEN;
+    assert_eq!(status("/wp-content/uploads/private/a.png").await, forbidden);
+    assert_eq!(
+        status("/wp-content/uploads/private/deep/b.png").await,
+        forbidden
+    );
+    assert_eq!(
+        status("/wp-content/uploads/listed/c.png").await,
+        StatusCode::OK
+    );
+    assert_eq!(status("/wp-content/uploads/d.png").await, StatusCode::OK);
+    // Apache checks access before it looks for the file.
+    let missing = status("/wp-content/uploads/private/none.png").await;
+    assert_eq!(missing, forbidden);
+    let nowhere = status("/wp-content/uploads/nowhere/none.png").await;
+    assert_eq!(nowhere, StatusCode::NOT_FOUND);
+}
+
+/// The body of a denied file is never sent, whatever the method or range.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_is_never_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("private")).unwrap();
+    std::fs::write(dir.path().join("private/.htaccess"), b"deny from all\n").unwrap();
+    std::fs::write(dir.path().join("private/key.png"), b"SECRETBYTES").unwrap();
+    let site = serving(dir.path()).await;
+    for method in ["GET", "HEAD"] {
+        for range in [None, Some("bytes=0-3"), Some("bytes=5-")] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/wp-content/uploads/private/key.png");
+            if let Some(range) = range {
+                request = request.header(header::RANGE, range);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let response = crate::router(Arc::clone(&site))
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{method} {range:?}"
+            );
+            assert!(response.headers().get(header::CONTENT_RANGE).is_none());
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains("SECRET"));
+        }
+    }
+}
+
+/// The uploads folder's own `.htaccess` counts, a deny of everything beside
+/// other directives counts, and a deny of some files, as security plugins
+/// write for scripts, keeps no image from being served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_uploads_own_htaccess_is_read_as_apache_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/12")).unwrap();
+    std::fs::write(dir.path().join("2026/12/a.png"), b"PNG").unwrap();
+    let site = serving(dir.path()).await;
+    let status = async |path: &str| get(&site, path, None).await.status();
+    let image = "/wp-content/uploads/2026/12/a.png";
+    let only_scripts = "<Files *.php>\ndeny from all\n</Files>\n";
+    std::fs::write(dir.path().join(".htaccess"), only_scripts).unwrap();
+    assert_eq!(status(image).await, StatusCode::OK);
+    for denying in [
+        "Order deny,allow\nDeny from all\n",
+        "# no\nRequire all denied\n",
+        "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n",
+    ] {
+        std::fs::write(dir.path().join(".htaccess"), denying).unwrap();
+        assert_eq!(status(image).await, StatusCode::FORBIDDEN, "{denying}");
+    }
+    // One too long to read whole is not served.
+    let long = "# x\n".repeat(30_000);
+    std::fs::write(dir.path().join(".htaccess"), long).unwrap();
+    assert_eq!(status(image).await, StatusCode::FORBIDDEN);
+}
+
+/// The walk ends at the first folder that is not there, and a deny above a
+/// folder that is not there still forbids it.
+#[test]
+fn the_walk_for_a_denied_folder_ends_at_the_first_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::fs::write(dir.path().join("a/b/.htaccess"), "Require all denied").unwrap();
+    assert!(!denied(dir.path(), "a/x.png"));
+    assert!(!denied(dir.path(), "none/b/c/d/e/f/g/x.png"));
+    assert!(denied(dir.path(), "a/b/x.png"));
+    assert!(denied(dir.path(), "a/b/none/deeper/x.png"));
+    // A name that is a file is no folder.
+    std::fs::write(dir.path().join("a/file"), b"x").unwrap();
+    assert!(!denied(dir.path(), "a/file/b/x.png"));
+}
+
 fn heads(store: &Memory) -> usize {
     let calls = store.calls();
     calls.iter().filter(|(call, _)| *call == Call::Head).count()

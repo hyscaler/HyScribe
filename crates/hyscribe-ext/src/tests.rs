@@ -853,6 +853,31 @@ impl Site for TestSite {
         })
     }
 
+    /// Each uploads call kept in the log.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
+        let bytes = String::from_utf8_lossy(bytes);
+        held(&self.log).push(format!("place {target} {bytes}"));
+        Ok(true)
+    }
+
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
+        held(&self.log).push(format!("insert {file} {attachment:?}"));
+        Ok(7)
+    }
+
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
+        held(&self.log).push(format!("generate {id} {file}"));
+        if self.option("ext_generate_fails").is_some() {
+            return Err(FAIL.into());
+        }
+        Ok(Value::Int(1))
+    }
+
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
+        held(&self.log).push(format!("protect {folder} {htaccess}"));
+        Ok(())
+    }
+
     /// The URL's length, or a failure for one ending in `fail`.
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {
         fails(url)?;
@@ -1042,9 +1067,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 127);
+    assert_eq!(extension.hooks().len(), 129);
     assert_eq!(
-        extension.hooks().get(80),
+        extension.hooks().get(82),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -3087,6 +3112,147 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod theme;
+
+/// The random values and the clock through the extension: the shapes PHP
+/// draws, the bounds refused, and `init` drawing its own seed.
+#[test]
+fn random_values_cross() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let over = r#"Err(SdkError::Invalid("at most 65536 at once"))"#;
+    let expected = [
+        "Ok(32)",
+        over,
+        r#"Ok((200, ""))"#,
+        "Ok((200, true))",
+        "Ok((200, true))",
+        over,
+        "Ok((Some(0), Some(3)))",
+        "Ok(4)",
+        r#"Ok((36, Some("4"), true))"#,
+        "(true, true)",
+        "(true, 0)",
+    ];
+    assert_eq!(round(&request, "ext_random"), expected.join(" "));
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// The constants the manifest names, as configured, and one it does not.
+#[test]
+fn constants_cross_as_php_holds_them() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "TRUE"),
+        ("EXT_LIMIT", "41"),
+        ("AUTH_KEY", "secret"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let expected = [
+        "Ok(Some(Bool(true)))",
+        "Ok(Some(Int(41)))",
+        "Ok(None)",
+        r#"Err(SdkError::Denied("constant AUTH_KEY is not in the manifest's [constants] read"))"#,
+    ];
+    assert_eq!(round(&request, "ext_constants"), expected.join(" "));
+    let types = request.0.extensions.list[0].post_types().iter();
+    assert!(!types.clone().any(|(name, _)| name == "ext_limited"));
+    Ok(())
+}
+
+/// A configured value with a login in it is never given, whatever its name.
+#[test]
+fn a_constant_with_a_login_is_not_given() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "redis://u:p@cache/0"),
+        ("EXT_LIMIT", "41"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert!(round(&request, "ext_constants").starts_with("Ok(None) Ok(Some(Int(41)))"));
+    Ok(())
+}
+
+/// A constant's text as `wp-config.php` would define it.
+#[test]
+fn constants_take_php_types() {
+    let cases = [
+        ("true", Value::Bool(true)),
+        ("FaLsE", Value::Bool(false)),
+        ("-7", Value::Int(-7)),
+        ("0", Value::Int(0)),
+        ("042", text("042")),
+        ("+7", text("+7")),
+        ("1.5", text("1.5")),
+        ("9223372036854775808", text("9223372036854775808")),
+        ("yes", text("yes")),
+    ];
+    for (given, value) in cases {
+        assert_eq!(crate::calls::constant_value(given.into()), value, "{given}");
+    }
+}
+
+/// An activation whose attachment's metadata the site cannot make fails.
+#[test]
+fn an_activation_stops_where_the_metadata_fails() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    site.set_option("ext_generate_fails", "1");
+    let request = loaded.request(&site);
+    assert!(request.activate(0).is_err());
+    let log = held(&site.log).clone();
+    assert!(
+        !log.iter().any(|line| line.starts_with("protect ")),
+        "{log:?}"
+    );
+    Ok(())
+}
+
+/// An activation places its package's picture, its attachment and its
+/// folders through the site, each path one its manifest grants.
+#[test]
+fn an_activation_places_uploads_through_the_site() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let log = held(&site.log).clone();
+    let calls = ["place ", "insert ", "generate ", "protect "];
+    let uploads = |line: &&String| calls.iter().any(|call| line.starts_with(call));
+    let placed: Vec<&String> = log.iter().filter(uploads).collect();
+    assert_eq!(placed.len(), 5, "{log:?}");
+    assert_eq!(placed[0], "place ext-placeholder.png PNG");
+    assert!(
+        placed[1].starts_with("insert ext-placeholder.png "),
+        "{log:?}"
+    );
+    assert_eq!(placed[2], "generate 7 ext-placeholder.png");
+    assert_eq!(placed[3], "protect ext_uploads deny from all");
+    assert_eq!(placed[4], "protect ext-logs Options -Indexes");
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(Value::String(b"placed".to_vec()))
+    );
+    Ok(())
+}
 
 /// A block name is a namespace and a name, each of lowercase letters,
 /// digits and dashes.

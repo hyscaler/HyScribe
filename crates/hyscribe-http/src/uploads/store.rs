@@ -108,6 +108,11 @@ impl Local {
         Local { dir }
     }
 
+    /// The uploads folder.
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The uploads folder's path of `file`, an attachment's
     /// `_wp_attached_file`: `None` for one that leaves the folder, as an
     /// absolute path or `..` would.

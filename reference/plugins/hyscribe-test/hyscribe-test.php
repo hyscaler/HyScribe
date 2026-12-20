@@ -71,6 +71,9 @@
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
+ * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
+ *   into the uploads folder with its attachment, marks `ext_locale`, and
+ *   keeps two folders from the web, as WooCommerce's installer does
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores; while the option `ext_catalog` is set,
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
@@ -271,6 +274,40 @@ register_activation_hook(
 			}
 			get_role( 'editor' )->add_cap( 'ext_cap' );
 			get_role( 'editor' )->remove_cap( 'ext_cap' );
+		}
+		// A placeholder image copied from the package and its attachment, and
+		// two folders kept from the web, as WC_Install's
+		// create_placeholder_image() and create_files() make them (SDK 0.8).
+		if ( 'uploads' === get_option( 'ext_hooks' ) ) {
+			$upload_dir = wp_upload_dir();
+			$filename   = $upload_dir['basedir'] . '/ext-placeholder.png';
+			if ( ! file_exists( $filename ) ) {
+				copy( __DIR__ . '/assets/placeholder.png', $filename );
+			}
+			$filetype   = wp_check_filetype( basename( $filename ), null );
+			$attachment = array(
+				'guid'           => $upload_dir['url'] . '/' . basename( $filename ),
+				'post_mime_type' => $filetype['type'],
+				'post_title'     => preg_replace( '/\.[^.]+$/', '', basename( $filename ) ),
+				'post_content'   => '',
+				'post_status'    => 'inherit',
+			);
+			$attach_id  = wp_insert_attachment( $attachment, $filename );
+			update_option( 'ext_locale', $attach_id > 0 ? 'placed' : 'failed' );
+			require_once ABSPATH . 'wp-admin/includes/image.php';
+			wp_update_attachment_metadata( $attach_id, wp_generate_attachment_metadata( $attach_id, $filename ) );
+			$folders = array(
+				'ext_uploads' => 'deny from all',
+				'ext-logs'    => 'Options -Indexes',
+			);
+			foreach ( $folders as $folder => $htaccess ) {
+				$base = $upload_dir['basedir'] . '/' . $folder;
+				foreach ( array( 'index.html' => '', '.htaccess' => $htaccess ) as $file => $content ) {
+					if ( wp_mkdir_p( $base ) && ! file_exists( trailingslashit( $base ) . $file ) ) {
+						file_put_contents( trailingslashit( $base ) . $file, $content );
+					}
+				}
+			}
 		}
 		if ( 'cron' === get_option( 'ext_hooks' ) ) {
 			wp_schedule_event( 4102444800, 'daily', 'ext_event', array( 'x' ) );

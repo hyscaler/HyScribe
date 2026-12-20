@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-19: Extensions reach the profile forms and the users list
+
+- The Profile and Edit User forms fire `show_user_profile` and `edit_user_profile` where WordPress does, after the application passwords section, and print what extensions add there; the user crosses as its ID, as no `WP_User` object crosses to an extension yet
+- Saving either form fires `personal_options_update` (one's own profile) or `edit_user_profile_update` (another user) with the user's ID before the update
+- The Users list passes its column headers through `manage_users_columns` and the cells of a column an extension adds through `manage_users_custom_column`; a site without extensions prints the same pages as before
+
 ## 2026-12-18: Tools, Export no longer answers 501 for its download
 
 - The Export screen's download, which answered 501, is built from the database as `export_wp()` writes it, for all content, posts, pages, media or one post type, with the author, category, date and status filters; a user without `export` is refused as `wp-admin/export.php` refuses
@@ -64,6 +70,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-18: Browser plugin installs never replace a plugin another install just made
 
 - A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
+
+## 2026-12-18: An index change after an extension's write to a core table is refused
+
+- An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement
+- Tests: each kind of write, then an index add, in the test extension's lifecycle
 
 ## 2026-12-18: Deep or looping term and page trees render safely
 
@@ -352,6 +363,22 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Plugins' and themes' assets stay on the local disk
 - Built: the store clients and their signing in the `hyscribe-storage` crate (S3 API and Azure Blob, tested against MinIO and Azurite pinned by digest, started by `db.sh up` with `HYSCRIBE_MINIO=on`), the uploads over a store trait with the folder and the bucket behind it, public URL mode (a 301 for the old paths, `upload_url_path` for every URL made) and proxy mode (chunked ranges, bounded reads), `storage check`, `push`, `pull` and `verify`, the host's role as credentials, the read only status in Settings, Media, and a page cache flush when the public URL changes
 - Hardened after review: a read from the bucket holds one of 32 permits only while it runs and a client that stops reading is cut off; a size that cannot be put is left out of the metadata and the original and its row stay, as PHP does for a size it cannot write; an image's size is read from the first 64 KiB of the original; `storage check` puts its probe twice and fails when the store ignores `If-None-Match`; personal data exports stay in the uploads folder and are served from it in both modes; `storage pull` makes folders one at a time without following a link and writes to a new file with a name of its own; text a store supplies is written out before it is printed, and a request's debug output holds no credential or signature
+
+## 2026-12-15: Extensions' post types and taxonomies served on the front end
+
+- The rewrite rules generator takes an extension's rules, post types and taxonomies in the order registered: post type archive rules among the top rules, then the permastructs after core's taxonomies', as `WP_Post_Type::add_rewrite_rules()` and `WP_Taxonomy::add_rewrite_rules()` add them; their query vars are public query vars
+- Their posts, archives and term archives are routed by a module of their own before core's singular and list routing, and render through the same pages: the archive kinds are new variants of the render crate's `Archive`, so titles, body classes, feed links and the conditional tags follow them
+- Links come from the render crate's `Site::post_types()` and `Site::taxonomies()`, which the live site answers from the registrations; under plain permalinks an extension's post links read through the site, as its plain link is its query var
+- A hierarchical type's posts are found by their path of names as `get_page_by_path()` finds them (the type's query var goes to `pagename`, `name` stays flat), a missed name is guessed as `redirect_guess_404_permalink()` guesses it, and a user who may edit a draft of a type previews it
+- Bounds for a sandboxed extension: at most 64 post types and 64 taxonomies, a name registered again replacing the first in its place, and rewrite slugs and string `has_archive` limited to 128 characters of letters, digits, `_`, `-`, `/` and `%tags%`; the fuzz target `ext_type_args` reads the arguments
+- A publicly queryable type without `has_archive` lists its posts for `post_type` as the blog does, not as an archive; a query var that is one of core's own is left to core; a feed's last build date covers the public types of extensions; a single asked by ID sends `feed=rss` to `feed=rss2` as PHP does; a term's path by its query var is taken by the rewrite's own `hierarchical` flag; and the queried object of a post type archive carries its label, `has_archive`, `hierarchical` and `public`
+- A taxonomy's query var holding a list is parsed as `WP_Query` parses it: `a+b` is one clause for each term (all of them), `a,b` one clause of the terms, sorted, so a term that is not found only drops out of it (the queried object is the first term, and a request with no object and no posts is a 404), a hierarchical taxonomy adds the children, and `is_tax( 'post_format', 'post-format-aside' )` on a format archive answers as PHP does. A post type or taxonomy registered by two extensions keeps the later registration in the first one's place
+- Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
+## 2026-12-15: Extensions' roles, pages and terms
+
+- An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
+- An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
+- An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
 
 ## 2026-12-14: Uploads written into the folder that was checked
 

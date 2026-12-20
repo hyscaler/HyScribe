@@ -69,7 +69,14 @@
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
  * - `init` registers the post type the option `ext_types` names, as CPT UI
- *   registers the types it stores
+ *   registers the types it stores; while the option `ext_catalog` is set,
+ *   it registers a shop's post types and taxonomies, as WooCommerce does, and
+ *   `ext_ctx=types` prints their conditional tags and links
+ * - while `ext_hooks` is `shop`, activation adds its role holding core
+ *   capabilities, gives its own capability to the administrator, creates
+ *   two pages as a store plugin creates its own, and writes terms, term meta
+ *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
+ *   keeping what they answered in `ext_locale`
  */
 
 add_action(
@@ -86,8 +93,104 @@ add_action(
 		if ( is_string( $stored ) ) {
 			register_post_type( $stored );
 		}
+		if ( get_option( 'ext_catalog' ) ) {
+			hyscribe_test_catalog();
+		}
 	}
 );
+
+// A shop's types: taxonomies first, as WooCommerce registers them.
+function hyscribe_test_catalog() {
+	register_taxonomy(
+		'ext_product_cat',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'labels'       => array(
+				'name'          => 'Product categories',
+				'singular_name' => 'Category',
+			),
+			'rewrite'      => array(
+				'slug'         => 'ext-product-category',
+				'with_front'   => false,
+				'hierarchical' => true,
+			),
+		)
+	);
+	register_taxonomy(
+		'ext_product_tag',
+		array( 'ext_product' ),
+		array(
+			'labels'  => array(
+				'name'          => 'Product tags',
+				'singular_name' => 'Tag',
+			),
+			'rewrite' => array(
+				'slug'       => 'ext-product-tag',
+				'with_front' => false,
+			),
+		)
+	);
+	// Paths of terms: the rewrite's own flag decides, not the taxonomy's.
+	register_taxonomy(
+		'ext_cat_plain',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'rewrite'      => array( 'slug' => 'ext-cat-plain' ),
+		)
+	);
+	register_taxonomy(
+		'ext_cat_off',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'rewrite'      => false,
+		)
+	);
+	register_taxonomy(
+		'ext_flat_path',
+		array( 'ext_product' ),
+		array(
+			'rewrite' => array(
+				'slug'         => 'ext-flat-path',
+				'hierarchical' => true,
+			),
+		)
+	);
+	register_post_type(
+		'ext_product',
+		array(
+			'public'      => true,
+			'labels'      => array(
+				'name'          => 'Products',
+				'singular_name' => 'Product',
+			),
+			'has_archive' => 'ext-shop',
+			'rewrite'     => array(
+				'slug'       => 'ext-product',
+				'with_front' => false,
+				'feeds'      => true,
+			),
+			'supports'    => array( 'title', 'editor', 'excerpt', 'thumbnail', 'comments' ),
+		)
+	);
+	register_post_type(
+		'ext_gadget',
+		array(
+			'public'      => true,
+			'has_archive' => true,
+		)
+	);
+	register_post_type(
+		'ext_doc',
+		array(
+			'public'       => true,
+			'hierarchical' => true,
+			'rewrite'      => array( 'slug' => 'ext-docs' ),
+		)
+	);
+}
 
 register_activation_hook(
 	__FILE__,
@@ -174,6 +277,9 @@ register_activation_hook(
 			$cleared = wp_clear_scheduled_hook( 'ext_event', array( 2 ) );
 			add_option( 'ext_locale', $cleared . ' ' . wp_next_scheduled( 'ext_event', array( 'x' ) ) );
 		}
+		if ( 'shop' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_open_shop();
+		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -182,6 +288,90 @@ register_activation_hook(
 		}
 	}
 );
+
+// The `shop` state's writes, as the extension makes them: a role with the
+// core capabilities a store's manager holds, pages as a store plugin
+// creates them, and terms of its own taxonomy.
+function hyscribe_test_open_shop() {
+	// The post type and taxonomy the extension registers in its `init`.
+	register_post_type( 'ext_item', array( 'public' => true ) );
+	register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
+	$caps = array();
+	foreach ( array(
+		'level_9', 'level_8', 'level_7', 'level_6', 'level_5', 'level_4', 'level_3', 'level_2', 'level_1',
+		'level_0', 'read', 'read_private_pages', 'read_private_posts', 'edit_posts', 'edit_pages',
+		'edit_published_posts', 'edit_published_pages', 'edit_private_pages', 'edit_private_posts',
+		'edit_others_posts', 'edit_others_pages', 'publish_posts', 'publish_pages', 'delete_posts',
+		'delete_pages', 'delete_private_pages', 'delete_private_posts', 'delete_published_pages',
+		'delete_published_posts', 'delete_others_posts', 'delete_others_pages', 'manage_categories',
+		'manage_links', 'moderate_comments', 'upload_files', 'export', 'import', 'list_users',
+		'edit_theme_options',
+	) as $cap ) {
+		$caps[ $cap ] = true;
+	}
+	add_role( 'ext_shop', 'Shop manager', $caps );
+	get_role( 'ext_shop' )->add_cap( 'ext_manage' );
+	get_role( 'administrator' )->add_cap( 'ext_manage' );
+	$page = function ( $slug, $title, $content ) {
+		return wp_insert_post(
+			array(
+				'post_status'    => 'publish',
+				'post_type'      => 'page',
+				'post_author'    => 1,
+				'post_name'      => $slug,
+				'post_title'     => $title,
+				'post_content'   => $content,
+				'post_parent'    => 0,
+				'comment_status' => 'closed',
+			)
+		);
+	};
+	$shop     = $page( 'shop', 'Shop', '' );
+	$cart     = $page( 'cart', 'Cart', '<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->' );
+	$clothing = wp_insert_term( 'Clothing', 'ext_cat' );
+	$shirts   = wp_insert_term(
+		'Shirts',
+		'ext_cat',
+		array(
+			'parent'      => $clothing['term_id'],
+			'description' => 'Tops \\o/',
+		)
+	);
+	$renamed  = wp_update_term(
+		$shirts['term_id'],
+		'ext_cat',
+		array(
+			'name' => 'T-shirts',
+			'slug' => 't-shirts',
+		)
+	);
+	$old      = wp_insert_term( 'Old', 'ext_cat' );
+	$again    = wp_insert_term( 'Clothing', 'ext_cat' );
+	add_term_meta( $clothing['term_id'], '_ext_order', '1' );
+	$deleted = wp_delete_term( $old['term_id'], 'ext_cat' );
+	$item    = wp_insert_post(
+		array(
+			'post_type'   => 'ext_item',
+			'post_status' => 'publish',
+			'post_title'  => 'Shirt',
+			'tax_input'   => array( 'ext_cat' => array( $shirts['term_id'] ) ),
+		)
+	);
+	$set     = wp_set_object_terms( $item, array( $clothing['term_id'] ), 'ext_cat', true );
+	// What each call answered, by the IDs it answered rather than their values.
+	$same    = function ( $a, $b ) {
+		return (int) $a === (int) $b ? 'true' : 'false';
+	};
+	$kept    = function ( $written, $term ) use ( $same ) {
+		return is_wp_error( $written )
+			? $written->get_error_code() . ' ' . $same( $written->get_error_data(), $term )
+			: $same( $written['term_id'], $term );
+	};
+	$set     = array( (int) $clothing['term_taxonomy_id'] ) === array_map( 'intval', $set ) ? 'true' : 'false';
+	$deleted = $deleted ? 'true' : 'false';
+	$cart   -= $shop;
+	add_option( 'ext_locale', "$cart {$kept( $renamed, $shirts['term_id'] )} {$kept( $again, $clothing['term_id'] )} $deleted $set" );
+}
 
 // The posts activation writes and edits in the `edits` state, as the
 // extension writes them: revisions, slugs, the trash and deletes.
@@ -1489,6 +1679,10 @@ add_action(
 			exit;
 		}
 		header( 'Content-Type: text/plain; charset=UTF-8' );
+		if ( 'types' === $ctx ) {
+			echo hyscribe_test_types();
+			exit;
+		}
 		$lines = array( "REQUEST_URI=$uri", 'get_locale=' . get_locale() );
 		foreach ( array( 'is_front_page', 'is_home', 'is_singular', 'is_single', 'is_page', 'is_archive', 'is_category', 'is_search', 'is_404', 'is_feed', 'is_embed', 'in_the_loop' ) as $tag ) {
 			$lines[] = $tag . '=' . var_export( $tag(), true );
@@ -1500,6 +1694,53 @@ add_action(
 	},
 	1
 );
+
+// The conditional tags and links of the shop's types, a line each.
+function hyscribe_test_types() {
+	$tags = array(
+		array( 'is_singular', array() ),
+		array( 'is_singular', array( 'ext_product' ) ),
+		array( 'is_singular', array( 'post' ) ),
+		array( 'is_single', array() ),
+		array( 'is_page', array() ),
+		array( 'is_archive', array() ),
+		array( 'is_home', array() ),
+		array( 'is_404', array() ),
+		array( 'is_feed', array() ),
+		array( 'is_post_type_archive', array() ),
+		array( 'is_post_type_archive', array( 'ext_product' ) ),
+		array( 'is_post_type_archive', array( 'ext_gadget' ) ),
+		array( 'is_tax', array() ),
+		array( 'is_tax', array( 'ext_product_cat' ) ),
+		array( 'is_tax', array( 'ext_product_tag' ) ),
+		array( 'is_tax', array( 'post_format' ) ),
+		array( 'is_tax', array( 'category' ) ),
+		array( 'is_category', array() ),
+	);
+	// A term named is asked on a post format archive only, as the host leaves
+	// a term of an extension's taxonomy unserved.
+	if ( is_tax( 'post_format' ) ) {
+		$tags[] = array( 'is_tax', array( 'post_format', 'post-format-aside' ) );
+	}
+	$lines = array();
+	foreach ( $tags as $tag ) {
+		$lines[] = $tag[0] . '(' . implode( ',', $tag[1] ) . ')=' . var_export( call_user_func_array( $tag[0], $tag[1] ), true );
+	}
+	$lines[] = 'get_queried_object_id=' . get_queried_object_id();
+	$link    = function ( $link ) {
+		return is_string( $link ) ? $link : 'false';
+	};
+	foreach ( array( 951, 952, 953, 960, 962, 1 ) as $id ) {
+		$lines[] = "get_permalink($id)=" . $link( get_permalink( $id ) );
+	}
+	foreach ( array( array( 951, 'ext_product_cat' ), array( 952, 'ext_product_cat' ), array( 953, 'ext_product_tag' ) ) as $term ) {
+		$lines[] = "get_term_link($term[0],$term[1])=" . $link( get_term_link( $term[0], $term[1] ) );
+	}
+	foreach ( array( 'ext_product', 'ext_gadget', 'ext_none' ) as $type ) {
+		$lines[] = "get_post_type_archive_link($type)=" . $link( get_post_type_archive_link( $type ) );
+	}
+	return implode( "\n", $lines ) . "\n";
+}
 
 // After redirect_canonical(): ext_late.
 add_action(

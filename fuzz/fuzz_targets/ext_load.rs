@@ -12,8 +12,8 @@ use std::sync::Arc;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
-    Fault, Found, Grants, Host, Incoming, Limits, Message, ObjectKind, Outgoing, OwnType, Package,
-    Post, Removal, Request, Site, Superglobals, ThemeCall, Unmade, Unread,
+    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
+    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -201,7 +201,10 @@ impl Site for Empty {
     fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
         Err("read only".into())
     }
-    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+    fn insert_post(&self, _: &Value, _: &NewPost) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn write_terms(&self, _: &TermCall) -> Result<Termed, String> {
         Err("read only".into())
     }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {

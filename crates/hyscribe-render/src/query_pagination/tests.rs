@@ -253,3 +253,62 @@ fn enhanced_pagination_marks_no_link_on_the_last_page() {
         String::from_utf8(render_content(&theme, &site, &request, markup.as_bytes())).unwrap();
     assert!(!page.contains("query-pagination-next"), "{page}");
 }
+
+/// A site whose permalink structure is `structure`.
+struct Pretty {
+    base: DefaultInstall,
+    structure: &'static [u8],
+}
+
+impl crate::site::Site for Pretty {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "permalink_structure" => Some(self.structure.to_vec()),
+            _ => self.base.option(name),
+        }
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.base.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.base.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.base.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.base.post_meta(post_id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.base.query(query)
+    }
+}
+
+/// With pretty permalinks the page links follow the structure's trailing
+/// slash: `page/2/` or `page/2`.
+#[test]
+fn pretty_page_links_follow_the_structure_s_slash() {
+    let theme = twentytwentyfive();
+    let markup = r#"<!-- wp:query {"queryId":0,"query":{"inherit":true}} --><div><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- wp:query-pagination --><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination --></div><!-- /wp:query -->"#;
+    for (structure, tail) in [(&b"/%postname%/"[..], "/"), (&b"/%postname%"[..], "")] {
+        let site = Pretty {
+            base: DefaultInstall {
+                home: b"http://example.test".to_vec(),
+            },
+            structure,
+        };
+        let request = Request {
+            uri: b"/".to_vec(),
+            paged: 2,
+            max_pages: 3,
+            found_posts: 3,
+            ..site.base.request("")
+        };
+        let page =
+            String::from_utf8(render_content(&theme, &site, &request, markup.as_bytes())).unwrap();
+        assert!(
+            page.contains(&format!("href=\"http://example.test/page/3{tail}\"")),
+            "{page}"
+        );
+    }
+}

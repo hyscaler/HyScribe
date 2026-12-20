@@ -186,6 +186,10 @@ pub(crate) struct State {
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
+    /// Whether the extension wrote to WordPress's tables (a post, a term, a
+    /// user option) in this action, whose open transaction holds locks an
+    /// index build would wait on.
+    pub(crate) wrote: AtomicBool,
     /// The transaction the current call holds open.
     pub(crate) transaction: Option<Transaction>,
     /// Stopped at a wall time ceiling with time of its own left.
@@ -224,6 +228,7 @@ impl State {
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             queried: false,
+            wrote: AtomicBool::new(false),
             transaction: None,
             stalled: false,
             init_site: None,

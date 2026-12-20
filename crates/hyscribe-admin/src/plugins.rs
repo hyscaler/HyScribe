@@ -322,19 +322,19 @@ fn plugin_counts(lists: &Lists<'_>) -> String {
 fn plugin_columns() -> [Column; 3] {
     [
         Column {
-            key: "cb",
+            key: "cb".into(),
             label: String::new(),
             sort: None,
             primary: false,
         },
         Column {
-            key: "name",
+            key: "name".into(),
             label: "Plugin".into(),
             sort: None,
             primary: true,
         },
         Column {
-            key: "description",
+            key: "description".into(),
             label: "Description".into(),
             sort: None,
             primary: false,
@@ -409,7 +409,7 @@ impl Listing<'_> {
         };
         let shown = columns
             .iter()
-            .filter(|c| !self.hidden.contains(&c.key))
+            .filter(|c| !self.hidden.contains(&c.key.as_str()))
             .count();
         let total = u64::try_from(self.items.len()).unwrap_or_default();
         let mut actions = Vec::new();

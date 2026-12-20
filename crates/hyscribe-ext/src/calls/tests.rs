@@ -104,6 +104,135 @@ fn in_init() -> wasmtime::Store<State> {
     )
 }
 
+/// A store in `init` whose manifest grants every name in `names`.
+fn granting(names: &[String]) -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        post_types: names.iter().cloned().collect(),
+        taxonomies: names.iter().cloned().collect(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    State::store(
+        &engine,
+        (&grants, &slug),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    )
+}
+
+/// An extension registers at most 64 post types and 64 taxonomies; a name
+/// registered again replaces the first, in its place, as a PHP array's key
+/// does.
+#[test]
+fn types_are_bounded_and_registered_again_in_place() {
+    let names: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let kind = |state: &mut State, name: &str, args: &str| {
+        register_post_type(state, (name.into(), args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(kind(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 post types".into(),
+    ));
+    assert_eq!(kind(state, "t64", "{}"), many);
+    assert_eq!(kind(state, "t3", r#"{"public":true}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.post_types.len(), 64);
+    assert_eq!(registered.order.len(), 64);
+    assert_eq!(registered.post_types[3].0, "t3");
+    assert_eq!(
+        json_encode(&registered.post_types[3].1),
+        Some(br#"{"public":true}"#.to_vec())
+    );
+    let tax = |state: &mut State, name: &str, args: &str| {
+        register_taxonomy(state, (name.into(), vec!["t0".into()], args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(tax(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 taxonomies".into(),
+    ));
+    assert_eq!(tax(state, "t64", "{}"), many);
+    assert_eq!(tax(state, "t5", r#"{"public":false}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.taxonomies.len(), 64);
+    assert_eq!(registered.order.len(), 128);
+    assert_eq!(registered.taxonomies[5].name, "t5");
+    assert_eq!(
+        json_encode(&registered.taxonomies[5].args),
+        Some(br#"{"public":false}"#.to_vec())
+    );
+}
+
+/// A slug is plain: a rewrite slug and a string `has_archive` that hold
+/// regex syntax, or run past 128 bytes, are refused; the paths shops use,
+/// with rewrite tags and non-Latin letters, are not.
+#[test]
+fn slugs_hold_no_regex_syntax() {
+    let names = ["a".to_string()];
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let refused = Err(SdkError::Invalid(
+        "a slug is at most 128 letters, digits, _, - and /, with %tags%".into(),
+    ));
+    let long = "a".repeat(129);
+    let bad = [
+        "(.*)", "a.b", "a|b", "a b", "/a", "a/", "a//b", "%a", "%%", "%A%", "%a b%", "a%", &long,
+        "a?", "a$", "^a", "[a]",
+    ];
+    for slug in bad {
+        let rewrite = format!(r#"{{"rewrite":{{"slug":"{slug}"}}}}"#);
+        let archive = format!(r#"{{"has_archive":"{slug}"}}"#);
+        for args in [rewrite, archive] {
+            let kind = register_post_type(state, ("a".into(), args.clone()));
+            assert_eq!(kind, refused, "{args}");
+            let tax = register_taxonomy(state, ("a".into(), Vec::new(), args.clone()));
+            assert_eq!(tax, refused, "{args}");
+        }
+    }
+    let good = [
+        "shop",
+        "product-category",
+        "shop/%product_cat%",
+        "a/b/c",
+        &"a".repeat(128),
+        "produit_é",
+        "商品",
+        "%a-b%/x",
+    ];
+    for slug in good {
+        let args = format!(r#"{{"rewrite":{{"slug":"{slug}"}},"has_archive":"{slug}"}}"#);
+        assert_eq!(
+            register_post_type(state, ("a".into(), args)),
+            Ok(()),
+            "{slug}"
+        );
+    }
+    let by_hand = |args: &str| crate::slugs_valid(&json_decode(args.as_bytes()).unwrap());
+    assert!(by_hand(r#"{"rewrite":{"slug":"shop/%product_cat%"}}"#));
+    assert!(!by_hand(r#"{"has_archive":"(.*)"}"#));
+    // Not strings: no slug to check.
+    for args in [
+        r#"{"has_archive":true,"rewrite":{"slug":""}}"#,
+        r#"{"has_archive":false,"rewrite":false}"#,
+        r#"{"rewrite":{"slug":null},"has_archive":null}"#,
+        r#"{"rewrite":{"slug":12}}"#,
+        "[]",
+    ] {
+        assert_eq!(
+            register_post_type(state, ("a".into(), args.into())),
+            Ok(()),
+            "{args}"
+        );
+    }
+}
+
 /// A field added again takes its own first place, not another's; one
 /// whose arguments are not JSON is refused.
 #[test]
@@ -476,6 +605,43 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }
 
+/// Pages and term writes check their grants and arguments
+/// before they ask the site, and with none to ask fail there.
+#[test]
+fn page_and_term_calls_check_before_the_site() {
+    let engine = wasmtime::Engine::default();
+    let mut grants = crate::Grants::default();
+    let (ungranted, slug) = (Arc::new(crate::Grants::default()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let store = State::store(&engine, (&ungranted, &slug), Phase::Init, 1 << 20, &clock);
+    let page = r#"{"post_type":"page"}"#;
+    let refused = insert_post(store.data(), page);
+    assert_eq!(
+        refused,
+        Err(SdkError::Denied(
+            "post type page is not in the manifest's [capabilities] core_posts".into()
+        ))
+    );
+    grants.core_posts = ["page".to_string()].into();
+    let grants = Arc::new(grants);
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let state = store.data_mut();
+    state.lifecycle = Some(Lifecycle::Activate);
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    let not_json = || SdkError::Invalid("not JSON".into());
+    assert_eq!(insert_post(state, page).unwrap_err(), none());
+    assert_eq!(update_post(state, "{").unwrap_err(), not_json());
+    let term = ("t".to_string(), "A".to_string(), "{".to_string());
+    assert_eq!(insert_term(state, term).unwrap_err(), not_json());
+    assert_eq!(
+        update_term(state, ("t".into(), 1, "{".into())).unwrap_err(),
+        not_json()
+    );
+    assert_eq!(delete_term(state, ("t".into(), 1)).unwrap_err(), none());
+    let set = (1, "1".to_string(), "t".to_string(), false);
+    assert_eq!(set_object_terms(state, set).unwrap_err(), none());
+}
+
 /// `init` reads granted options from the site it loads on, each read kept;
 /// on no site it reads none, and an option it is not granted is refused.
 #[test]
@@ -514,6 +680,121 @@ fn init_reads_granted_options_and_keeps_each_read() {
     assert_eq!(state.init_reads, Vec::new());
 }
 
+/// A taxonomy's term writes are served over the extension's own post
+/// types, counted as core counts them and without a default term; its
+/// `assign_terms` capability is `edit_posts` unless it names its own.
+#[test]
+fn taxonomies_whose_term_writes_are_ported() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let taxonomy = |args: Vec<(&str, Value)>| Taxonomy {
+        name: "ext_cat".into(),
+        object_types: vec!["ext_item".into()],
+        args: Value::Array(
+            args.into_iter()
+                .map(|(k, v)| (Key::String(k.into()), v))
+                .collect(),
+        ),
+    };
+    let own = |hierarchical| OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical,
+        object_types: vec!["ext_item".into()],
+    };
+    let types = ["ext_item"];
+    assert_eq!(
+        ported(&taxonomy(vec![]), &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let caps = Value::Array(vec![(
+        Key::String(b"assign_terms".to_vec()),
+        text("ext_assign"),
+    )]);
+    let given = taxonomy(vec![
+        ("hierarchical", Value::Bool(true)),
+        ("default_term", text("")),
+        ("update_count_callback", text("_update_post_term_count")),
+        ("capabilities", caps),
+    ]);
+    assert_eq!(ported(&given, &types), Ok((own(true), "ext_assign".into())));
+    let empty = taxonomy(vec![("update_count_callback", text(""))]);
+    assert_eq!(
+        ported(&empty, &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
+    let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
+    assert_eq!(
+        ported(&defaulted, &types),
+        unported("a taxonomy with a default term")
+    );
+    let counted = taxonomy(vec![("update_count_callback", text("_shop_term_recount"))]);
+    assert_eq!(
+        ported(&counted, &types),
+        unported("a count callback of its own")
+    );
+    assert_eq!(
+        ported(&taxonomy(vec![]), &["ext_note"]),
+        unported("a taxonomy of post types the extension did not register")
+    );
+}
+
+/// A site that answers a term write with another kind of answer than the
+/// call asks for is a failure, not a guess.
+#[test]
+fn a_term_answer_of_another_kind_is_a_failure() {
+    let ids_given = Termed::Ids(1, 2);
+    let (deleted_given, set_given) = (Termed::Deleted(true), Termed::Set(vec![3]));
+    assert_eq!(ids(ids_given.clone()), Some((1, 2)));
+    assert_eq!(deleted(deleted_given.clone()), Some(true));
+    assert_eq!(set(set_given.clone()), Some(vec![3]));
+    assert_eq!(ids(set_given.clone()), None);
+    assert_eq!(deleted(ids_given.clone()), None);
+    assert_eq!(set(deleted_given), None);
+    assert_eq!(
+        termed(set_given, ids),
+        Err(SdkError::Failed("Set([3]) does not answer the call".into()))
+    );
+    assert_eq!(termed(ids_given, ids), Ok(Ok((1, 2))));
+    assert_eq!(termed(Termed::Deleted(false), deleted), Ok(Ok(false)));
+    assert_eq!(termed(Termed::Set(vec![4]), set), Ok(Ok(vec![4])));
+    assert_eq!(
+        termed(Termed::Ids(1, 2), deleted),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
+    assert_eq!(
+        termed(Termed::Ids(1, 2), set),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
+    let error = Termed::Error("term_exists".into(), 5);
+    let refused = || ("term_exists".to_string(), 5);
+    assert_eq!(termed(error.clone(), deleted), Ok(Err(refused())));
+    assert_eq!(termed(error.clone(), set), Ok(Err(refused())));
+    assert_eq!(termed(error, ids), Ok(Err(refused())));
+}
+
+/// A taxonomy of `tax_input` the extension may not write or did not register
+/// is left out; one that is not ported fails the insert.
+#[test]
+fn tax_input_leaves_out_what_php_leaves_out() {
+    let own = || OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical: false,
+        object_types: vec![],
+    };
+    let found = (own(), "edit_posts".to_string());
+    assert_eq!(left_out(Ok(found.clone())), Ok(Some(found)));
+    assert_eq!(left_out(Err(SdkError::Denied("no".into()))), Ok(None));
+    assert_eq!(left_out(Err(SdkError::Invalid("no".into()))), Ok(None));
+    assert_eq!(
+        left_out(Err(SdkError::Failed("not ported".into()))),
+        Err(SdkError::Failed("not ported".into()))
+    );
+}
+
 /// A store in a request over the test site, with the manifest `grants` and
 /// the request that keeps its phase alive.
 fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
@@ -532,7 +813,7 @@ fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request,
     (store, request, site)
 }
 
-fn set<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
+fn strings<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
@@ -543,7 +824,7 @@ fn a_post_meta_grant_writes_no_user_meta() {
     let text = |text: &str| (crate::value::Kind::Text, 0, 0.0, text.to_string());
     let denied = || SdkError::Denied("user meta x is not in the manifest's [users] meta".into());
     let post = crate::Grants {
-        meta: set(["x"]),
+        meta: strings(["x"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(post);
@@ -565,7 +846,7 @@ fn a_post_meta_grant_writes_no_user_meta() {
     assert_eq!(add_meta(state, add), Ok(Some(1)));
 
     let users = crate::Grants {
-        user_meta: set(["x"]),
+        user_meta: strings(["x"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(users);
@@ -601,7 +882,7 @@ fn add_from_needs_each_capability_it_copies() {
         )
     };
     let bare = crate::Grants {
-        roles: set(["mine"]),
+        roles: strings(["mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(bare);
@@ -609,8 +890,8 @@ fn add_from_needs_each_capability_it_copies() {
     assert_eq!(add_role_from(store.data(), from()), Err(denied));
     assert_eq!(site.role("mine"), Ok(None));
     let named = crate::Grants {
-        roles: set(["mine", "other"]),
-        capabilities: set(["manage_options"]),
+        roles: strings(["mine", "other"]),
+        capabilities: strings(["manage_options"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(named);
@@ -632,7 +913,7 @@ fn add_from_needs_each_capability_it_copies() {
 fn sync_needs_each_capability_it_changes() {
     let sync = || ("mine".to_string(), "administrator".to_string());
     let bare = crate::Grants {
-        roles: set(["mine"]),
+        roles: strings(["mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(bare);
@@ -647,8 +928,8 @@ fn sync_needs_each_capability_it_changes() {
     let missing = ("mine".to_string(), "nobody".to_string());
     assert_eq!(sync_role(store.data(), missing), Ok(false));
     let named = crate::Grants {
-        roles: set(["mine"]),
-        capabilities: set(["manage_options"]),
+        roles: strings(["mine"]),
+        capabilities: strings(["manage_options"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(named);
@@ -665,7 +946,7 @@ fn sync_needs_each_capability_it_changes() {
 #[test]
 fn user_options_refuse_wordpress_own_user_meta() {
     let grants = crate::Grants {
-        options: set(["show_admin_bar_front", "admin_color", "locale", "mine"]),
+        options: strings(["show_admin_bar_front", "admin_color", "locale", "mine"]),
         ..crate::Grants::default()
     };
     let (store, _request, _site) = live_store(grants);
@@ -685,7 +966,7 @@ fn user_options_refuse_wordpress_own_user_meta() {
 #[test]
 fn role_reads_that_fail_stop_the_calls() {
     let grants = crate::Grants {
-        roles: set(["mine", "ext_fail"]),
+        roles: strings(["mine", "ext_fail"]),
         ..crate::Grants::default()
     };
     let (store, _request, site) = live_store(grants);

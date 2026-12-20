@@ -380,7 +380,7 @@ pub fn pagination(
 /// A column: its key, its label as markup, and how it sorts.
 pub struct Column {
     /// The column's key, its class and ID.
-    pub key: &'static str,
+    pub key: String,
     /// Its heading, as markup.
     pub label: String,
     /// `get_sortable_columns()`'s entry, if it sorts.
@@ -441,7 +441,7 @@ pub fn column_headers(
     let (current, direction) = current(columns, order);
     let mut out = String::new();
     for column in columns {
-        let key = column.key;
+        let key = column.key.as_str();
         let mut class = vec!["manage-column".to_string(), format!("column-{key}")];
         if hidden.contains(&key) {
             class.push("hidden".into());
@@ -583,9 +583,9 @@ pub fn screen_options(
 ) -> String {
     let labels: String = columns
         .iter()
-        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key) && !column.primary)
+        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()) && !column.primary)
         .map(|column| {
-            let key = column.key;
+            let key = column.key.as_str();
             let checked = if hidden.iter().any(|h| h == key) {
                 ""
             } else {

@@ -31,6 +31,7 @@ Mutants that no input tells apart from the code, each searched for one that does
 | `crates/hyscribe-render/src/text_diff.rs` | `up` | Only its first row's count is ever reached: 800,000 random pairs gave no other table |
 | `crates/hyscribe-render/src/site.rs` | `Site::viewer` | The default, a site without users, is a visitor, which is what `Viewer::default()` gives: the mutant returns the same value |
 | `crates/hyscribe-render/src/site.rs` | `Site::extension_scripts` | The default, a site without extensions, prints no script, which is what `vec![]` gives: the mutant returns the same value |
+| `crates/hyscribe-render/src/site.rs` | `Site::post_types`, `Site::taxonomies` | The defaults, a site without extensions, register none, which is what an empty leaked list gives: the mutant returns the same value |
 | `crates/hyscribe-model/src/hooks.rs` | `Dispatch::shortcode_tags` | The default, a dispatcher whose extensions add no shortcode, lists none, which is what `vec![]` gives: the mutant returns the same value |
 | `crates/hyscribe-theme-json/src/lib.rs` | `Memo::clone` | A copy of the derived values starts empty, which is what `Memo::default()` gives: the mutant returns the same value |
 | `crates/hyscribe-storage/src/minio.rs` | the whole file | The test harness that reads where `db.sh up` put the MinIO and Azurite containers: only tests call it, and a wrong answer stops the test that asked |

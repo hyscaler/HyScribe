@@ -19,8 +19,9 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing,
-    OwnType, Post, Removal, Report, Request, Superglobals, Unmade,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals, TermCall, Termed,
+    Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -37,10 +38,14 @@ use hyscribe_write::options::{
     update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_page_data, wp_insert_post_data,
     wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
+use hyscribe_write::terms::{
+    Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
+    wp_set_object_terms, wp_update_term,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -548,6 +553,90 @@ fn given(postarr: &Value, args: &mut PostArgs) {
     }
     if let Some(order) = lookup(entries, "menu_order") {
         args.menu_order = order.to_int();
+    }
+    if let Some(author) = lookup(entries, "post_author") {
+        args.author = Some(author.to_int().unsigned_abs());
+    }
+}
+
+/// A taxonomy of the extension's as the term writes take it.
+fn registered(own: &OwnTaxonomy) -> Registered {
+    Registered {
+        name: own.name.clone(),
+        hierarchical: own.hierarchical,
+        object_types: own.object_types.clone(),
+    }
+}
+
+/// `wp_insert_term()` and `wp_update_term()`'s `$args`: texts slashed, as
+/// the extension gave them, and `parent`.
+fn term_args(args: &Value) -> TermArgs<'_> {
+    let entries = args.as_array().unwrap_or_default();
+    let text = |key| lookup(entries, key).and_then(Value::as_bytes);
+    TermArgs {
+        name: text("name"),
+        slug: text("slug"),
+        description: text("description"),
+        parent: lookup(entries, "parent").map(Value::to_int),
+        ..TermArgs::default()
+    }
+}
+
+/// A term write's answer: PHP's `WP_Error` codes are answers too; a write
+/// that is not ported, or the database's error, fails the call.
+fn termed<T>(
+    written: Result<T, TermError>,
+    answer: impl FnOnce(T) -> Termed,
+) -> Result<Termed, TermError> {
+    let error = |code: &str, term: u64| Ok(Termed::Error(code.into(), term));
+    match written {
+        Ok(written) => Ok(answer(written)),
+        Err(TermError::EmptyName) => error("empty_term_name", 0),
+        Err(TermError::MissingParent) => error("missing_parent", 0),
+        Err(TermError::InvalidName) => error("invalid_term_name", 0),
+        Err(TermError::Exists(term)) => error("term_exists", term),
+        Err(TermError::DuplicateSlug(_)) => error("duplicate_term_slug", 0),
+        Err(TermError::InvalidTerm) => error("invalid_term", 0),
+        Err(e) => Err(e),
+    }
+}
+
+/// Runs `call`, a term write of the extension's own taxonomy.
+async fn write_terms(write: &mut Write<'_>, call: TermCall) -> Result<Termed, TermError> {
+    let ids = |ids: hyscribe_write::terms::TermIds| Termed::Ids(ids.term_id, ids.term_taxonomy_id);
+    match call {
+        TermCall::Insert(own, term, args) => {
+            let taxonomy = registered(&own);
+            termed(
+                wp_insert_term(write, &taxonomy, &term, &term_args(&args)).await,
+                ids,
+            )
+        }
+        TermCall::Update(own, id, args) => {
+            let taxonomy = registered(&own);
+            termed(
+                wp_update_term(write, &taxonomy, id, &term_args(&args)).await,
+                ids,
+            )
+        }
+        TermCall::Delete(own, id) => {
+            let deleted = wp_delete_term(write, &registered(&own), id).await;
+            termed(deleted, |deleted| {
+                Termed::Deleted(matches!(deleted, Deletion::Deleted))
+            })
+        }
+        TermCall::SetObject(own, object, terms, append) => {
+            let terms: Vec<TermRef<'_>> = terms
+                .iter()
+                .map(|term| match term {
+                    Value::Int(id) => TermRef::Id(id.cast_unsigned()),
+                    term => TermRef::Text(term.as_bytes().unwrap_or_default()),
+                })
+                .collect();
+            let taxonomy = registered(&own);
+            let set = wp_set_object_terms(write, object, &terms, &taxonomy, append).await;
+            termed(set, Termed::Set)
+        }
     }
 }
 
@@ -1240,6 +1329,19 @@ impl hyscribe_ext::Site for Live {
         if self.4.rest_reader().is_some() {
             return self.4.can(capability, args);
         }
+        // An action has no request's site: its acting user's capabilities
+        // are read in its write, with what the action wrote so far.
+        if let Some(posting) = &self.6 {
+            let (user, constants) = (posting.user, posting.constants);
+            let (capability, args) = (capability.to_string(), args.to_vec());
+            let can = self.ask(Box::new(move |write| {
+                Box::pin(async move {
+                    let caps = UserCaps::load(write, user, None, constants).await;
+                    caps.map(|caps| caps.can(&capability, &args))
+                })
+            }));
+            return can.unwrap_or(false);
+        }
         let user = self.current_user();
         let site = self.2.site();
         let on = |site: Arc<Site>| {
@@ -1378,16 +1480,28 @@ impl hyscribe_ext::Site for Live {
 
     /// Served in an action as the user acting; `wp_insert_post_data` fires on
     /// this thread between the two database steps, so its callbacks can call back.
-    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
+    fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
         let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
         let mut args = PostArgs::default();
         given(postarr, &mut args);
         let meta = meta_input(postarr);
-        let post_type = PostType::registered(&args.post_type, registered).map_err(failed)?;
+        let post_type = match new {
+            NewPost::Own(registered, terms) => {
+                let terms = terms
+                    .iter()
+                    .map(|(own, given)| (self::registered(own), given.clone()));
+                args.registered_terms = terms.collect();
+                Some(PostType::registered(&args.post_type, registered).map_err(failed)?)
+            }
+            NewPost::Page => None,
+        };
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let ctx = posting.context(write).await?;
-                let prepared = wp_insert_post_data(write, &ctx, args, &post_type).await?;
+                let prepared = match &post_type {
+                    Some(post_type) => wp_insert_post_data(write, &ctx, args, post_type).await?,
+                    None => wp_insert_page_data(write, &ctx, args).await?,
+                };
                 Ok::<_, hyscribe_write::Error>((ctx, prepared))
             })
         }))?;
@@ -1529,6 +1643,15 @@ impl hyscribe_ext::Site for Live {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
+        }))
+    }
+
+    /// Served in an action, as the post writes are.
+    fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
+        self.6.as_ref().ok_or(UNSERVED.to_string())?;
+        let call = call.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write_terms(write, call).await })
         }))
     }
 

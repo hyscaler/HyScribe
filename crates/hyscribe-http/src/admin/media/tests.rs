@@ -701,6 +701,22 @@ async fn a_restore_answers_with_its_message_and_the_panel() {
     let apart = sent(&site, &cookies, &body);
     let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
     assert_eq!(apart.status().as_u16(), 501);
+    // The settings turned on only once the rows are written leave the panel unported.
+    struct Later(std::sync::atomic::AtomicUsize);
+    impl hyscribe_model::hooks::Dispatch for Later {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "image_edit_thumbnails_separately"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Value::Bool(asked > 0)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let later: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Later(Default::default()));
+    let body = task(812, "restore");
+    let after = hyscribe_model::hooks::within(Some(later), sent(&site, &cookies, &body)).await;
+    assert_eq!(after.status().as_u16(), 501);
 }
 
 /// The editor's previews answer as PHP's: the type and size of the image,

@@ -473,6 +473,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_type_args"
+path = "fuzz_targets/ext_type_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_package"
 path = "fuzz_targets/ext_package.rs"
 test = false

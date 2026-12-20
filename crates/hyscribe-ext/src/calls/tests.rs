@@ -104,6 +104,135 @@ fn in_init() -> wasmtime::Store<State> {
     )
 }
 
+/// A store in `init` whose manifest grants every name in `names`.
+fn granting(names: &[String]) -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        post_types: names.iter().cloned().collect(),
+        taxonomies: names.iter().cloned().collect(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    State::store(
+        &engine,
+        (&grants, &slug),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    )
+}
+
+/// An extension registers at most 64 post types and 64 taxonomies; a name
+/// registered again replaces the first, in its place, as a PHP array's key
+/// does.
+#[test]
+fn types_are_bounded_and_registered_again_in_place() {
+    let names: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let kind = |state: &mut State, name: &str, args: &str| {
+        register_post_type(state, (name.into(), args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(kind(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 post types".into(),
+    ));
+    assert_eq!(kind(state, "t64", "{}"), many);
+    assert_eq!(kind(state, "t3", r#"{"public":true}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.post_types.len(), 64);
+    assert_eq!(registered.order.len(), 64);
+    assert_eq!(registered.post_types[3].0, "t3");
+    assert_eq!(
+        json_encode(&registered.post_types[3].1),
+        Some(br#"{"public":true}"#.to_vec())
+    );
+    let tax = |state: &mut State, name: &str, args: &str| {
+        register_taxonomy(state, (name.into(), vec!["t0".into()], args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(tax(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 taxonomies".into(),
+    ));
+    assert_eq!(tax(state, "t64", "{}"), many);
+    assert_eq!(tax(state, "t5", r#"{"public":false}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.taxonomies.len(), 64);
+    assert_eq!(registered.order.len(), 128);
+    assert_eq!(registered.taxonomies[5].name, "t5");
+    assert_eq!(
+        json_encode(&registered.taxonomies[5].args),
+        Some(br#"{"public":false}"#.to_vec())
+    );
+}
+
+/// A slug is plain: a rewrite slug and a string `has_archive` that hold
+/// regex syntax, or run past 128 bytes, are refused; the paths shops use,
+/// with rewrite tags and non-Latin letters, are not.
+#[test]
+fn slugs_hold_no_regex_syntax() {
+    let names = ["a".to_string()];
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let refused = Err(SdkError::Invalid(
+        "a slug is at most 128 letters, digits, _, - and /, with %tags%".into(),
+    ));
+    let long = "a".repeat(129);
+    let bad = [
+        "(.*)", "a.b", "a|b", "a b", "/a", "a/", "a//b", "%a", "%%", "%A%", "%a b%", "a%", &long,
+        "a?", "a$", "^a", "[a]",
+    ];
+    for slug in bad {
+        let rewrite = format!(r#"{{"rewrite":{{"slug":"{slug}"}}}}"#);
+        let archive = format!(r#"{{"has_archive":"{slug}"}}"#);
+        for args in [rewrite, archive] {
+            let kind = register_post_type(state, ("a".into(), args.clone()));
+            assert_eq!(kind, refused, "{args}");
+            let tax = register_taxonomy(state, ("a".into(), Vec::new(), args.clone()));
+            assert_eq!(tax, refused, "{args}");
+        }
+    }
+    let good = [
+        "shop",
+        "product-category",
+        "shop/%product_cat%",
+        "a/b/c",
+        &"a".repeat(128),
+        "produit_é",
+        "商品",
+        "%a-b%/x",
+    ];
+    for slug in good {
+        let args = format!(r#"{{"rewrite":{{"slug":"{slug}"}},"has_archive":"{slug}"}}"#);
+        assert_eq!(
+            register_post_type(state, ("a".into(), args)),
+            Ok(()),
+            "{slug}"
+        );
+    }
+    let by_hand = |args: &str| crate::slugs_valid(&json_decode(args.as_bytes()).unwrap());
+    assert!(by_hand(r#"{"rewrite":{"slug":"shop/%product_cat%"}}"#));
+    assert!(!by_hand(r#"{"has_archive":"(.*)"}"#));
+    // Not strings: no slug to check.
+    for args in [
+        r#"{"has_archive":true,"rewrite":{"slug":""}}"#,
+        r#"{"has_archive":false,"rewrite":false}"#,
+        r#"{"rewrite":{"slug":null},"has_archive":null}"#,
+        r#"{"rewrite":{"slug":12}}"#,
+        "[]",
+    ] {
+        assert_eq!(
+            register_post_type(state, ("a".into(), args.into())),
+            Ok(()),
+            "{args}"
+        );
+    }
+}
+
 /// A field added again takes its own first place, not another's; one
 /// whose arguments are not JSON is refused.
 #[test]

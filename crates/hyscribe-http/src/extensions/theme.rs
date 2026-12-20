@@ -99,8 +99,9 @@ const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 26] = [
+const CONDITIONALS: [&str; 27] = [
     "is_feed",
+    "is_post_type_archive",
     "is_front_page",
     "is_home",
     "is_singular",

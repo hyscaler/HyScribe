@@ -56,3 +56,13 @@ fn term_archive_titles_match_php() {
         assert_eq!(String::from_utf8_lossy(&ours), php, "{path}");
     }
 }
+
+/// A term archive of an extension's taxonomy with no queried term, which
+/// the catalog golden records for `?ext_product_cat=shirts,nope`, is titled
+/// `Archives`.
+#[test]
+fn an_archive_of_no_queried_term_is_titled_archives() {
+    let archive = Archive::Custom("ext_group".into(), b"Group".to_vec(), None);
+    let ours = archive_title(&archive, "", Zone::Utc, b"", true);
+    assert_eq!(String::from_utf8_lossy(&ours), "Archives");
+}

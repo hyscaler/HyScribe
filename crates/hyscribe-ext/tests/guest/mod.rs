@@ -330,13 +330,17 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
+        post_types: names(
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
+        ),
         core_posts: names("page"),
-        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp ext_cat ext_odd"),
+        taxonomies: names(
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
+        ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,

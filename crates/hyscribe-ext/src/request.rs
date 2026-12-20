@@ -24,7 +24,7 @@ use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, TemplateFile,
+    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Setting, Site, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -301,20 +301,22 @@ impl Request {
         routes.collect()
     }
 
-    /// The rewrite rules of the request's extensions, but a disabled
-    /// one's, in load order, then in the order added.
-    pub fn rules(&self) -> Vec<Rule> {
+    /// The rules, post types and taxonomies of the request's extensions,
+    /// but a disabled one's, in load order, then in the order registered.
+    pub fn rewritten(&self) -> Vec<crate::Rewritten> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running.flat_map(|e| e.rules().iter().cloned()).collect()
+        merged(running.flat_map(|e| e.rewritten()).collect())
     }
 
     /// The post types the request's extensions registered, with their
     /// arguments, but a disabled one's.
     pub fn post_types(&self) -> Vec<(String, Value)> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running
-            .flat_map(|e| e.post_types().iter().cloned())
-            .collect()
+        merged_types(
+            running
+                .flat_map(|e| e.post_types().iter().cloned())
+                .collect(),
+        )
     }
 
     /// The image sizes the request's extensions added, but a disabled
@@ -971,6 +973,38 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
         Registered::Shortcode(tag) => state.removed_shortcodes.contains(tag),
         Registered::Other => false,
     }
+}
+
+/// `registered` with each post type and taxonomy name once: a later
+/// registration replaces the earlier in its place, as PHP keeps the last
+/// object of a name.
+fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
+    use crate::Rewritten;
+    let mut kept: Vec<Rewritten> = Vec::new();
+    for next in registered {
+        let same = |old: &Rewritten| match (old, &next) {
+            (Rewritten::PostType(a, _), Rewritten::PostType(b, _)) => a == b,
+            (Rewritten::Taxonomy(a), Rewritten::Taxonomy(b)) => a.name == b.name,
+            _ => false,
+        };
+        match kept.iter_mut().find(|old| same(old)) {
+            Some(old) => *old = next,
+            None => kept.push(next),
+        }
+    }
+    kept
+}
+
+/// `types` with each name once, the last arguments in the first's place.
+fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    let mut kept: Vec<(String, Value)> = Vec::new();
+    for next in types {
+        match kept.iter_mut().find(|(name, _)| *name == next.0) {
+            Some(old) => *old = next,
+            None => kept.push(next),
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

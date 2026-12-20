@@ -1796,8 +1796,8 @@ fn answers_front_end_requests() -> Result<(), Fault> {
             Rewritten::Rule(_) => None,
         })
         .collect();
-    assert_eq!(names, ["ext_item", "ext_note", "ext_kind"]);
-    let rules = rewritten.get(3..).unwrap_or_default();
+    assert_eq!(names, ["ext_item", "ext_note", "ext_kind", "ext_cat", "ext_odd"]);
+    let rules = rewritten.get(5..).unwrap_or_default();
     assert_eq!(rules.len(), 6);
     let bottom = Rule {
         regex: "([^/]+)-ext$".into(),

@@ -1616,6 +1616,18 @@ async fn page(
     if let Some(refused) = preview_nonce::refuse(&site, &headers, uri.query(), post, entry).await {
         return refused;
     }
+    // `IXR_Server::serve()` refuses any other method before WordPress's own
+    // canonical redirect could run, `?rsd` being `xmlrpc.php`'s own answer.
+    if rpc && !post && page_method && get.get_str("rsd").is_none() {
+        let kind = (header::CONTENT_TYPE, "text/plain;charset=UTF-8");
+        let body = "XML-RPC server accepts POST requests only.";
+        let answer = (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [kind, (header::ALLOW, "POST")],
+            body,
+        );
+        return answer.into_response();
+    }
     let (uri, query) = match pretty_request(&site, uri, query).await {
         Ok(request) => request,
         Err(err) => return html(database_error(&site, &err)),

@@ -736,7 +736,10 @@ mod tests {
         assert_eq!(civil_from_days(-719_468), (0, 3, 1));
         for days in -800_000..=3_000_000 {
             let (year, month, day) = civil_from_days(days);
-            assert!((1..=12).contains(&month) && (1..=31).contains(&day), "{days}");
+            assert!(
+                (1..=12).contains(&month) && (1..=31).contains(&day),
+                "{days}"
+            );
             assert_eq!(days_from_civil(year, month, day), days, "{days}");
         }
         for (year, month, day) in [(2024, 2, 29), (1900, 3, 1), (2100, 1, 1), (2020, 12, 31)] {
@@ -752,8 +755,15 @@ mod tests {
         assert_eq!(civil("2020-05-17"), Some((2020, 5, 17)));
         assert_eq!(civil("2020-12"), Some((2020, 12, 1)));
         for unread in [
-            "2020-005", "2020-0005", "2020-05-017", "2020-1x", "2020-05-x1", "2020-", "2020-05-",
-            "2020-+5", "2020-05-+1",
+            "2020-005",
+            "2020-0005",
+            "2020-05-017",
+            "2020-1x",
+            "2020-05-x1",
+            "2020-",
+            "2020-05-",
+            "2020-+5",
+            "2020-05-+1",
         ] {
             assert_eq!(civil(unread), None, "{unread}");
         }

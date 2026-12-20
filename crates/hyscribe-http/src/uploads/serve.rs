@@ -60,6 +60,12 @@ const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 /// The bytes read for one chunk of a body.
 const CHUNK: u64 = 4 << 20;
 
+/// The longest the stat of an object takes to answer once it has its turn.
+#[cfg(not(test))]
+const STAT_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const STAT_TIME: std::time::Duration = std::time::Duration::from_millis(300);
+
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(READERS);
 
 /// The header value of `text`, which holds only digits and letters.
@@ -204,14 +210,24 @@ async fn bucket(
         );
         return Some(moved.into_response());
     }
+    if remote.known_missing(decoded) {
+        return None;
+    }
+    let started = tokio::time::Instant::now();
     let Some(permit) = turn().await else {
         return Some(come_back("1"));
     };
     let (reader, file) = (Arc::clone(remote), decoded.to_string());
-    let meta = tokio::task::spawn_blocking(move || reader.stat(&file)).await;
-    drop(permit);
+    // The permit stays with the read until the bucket answers, so a slow
+    // bucket cannot be given more reads than there are permits.
+    let stat = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        reader.stat(&file)
+    });
+    let left = STAT_TIME.saturating_sub(started.elapsed());
+    let meta = tokio::time::timeout(left, stat).await;
     // Not a 404: a CDN may keep one, and a crawler drops the picture.
-    let Ok(Ok(meta)) = meta else {
+    let Ok(Ok(Ok(meta))) = meta else {
         return Some(come_back("30"));
     };
     let meta = meta?;
@@ -281,6 +297,15 @@ struct Streamed {
     pending: Option<tokio::task::JoinHandle<Option<Vec<u8>>>>,
     /// When the client last took a chunk.
     taken: std::time::Instant,
+}
+
+impl Drop for Streamed {
+    /// A client that left takes no more reads.
+    fn drop(&mut self) {
+        if let Some(pending) = &self.pending {
+            pending.abort();
+        }
+    }
 }
 
 impl Streamed {

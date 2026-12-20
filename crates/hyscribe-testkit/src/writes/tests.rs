@@ -705,3 +705,15 @@ fn the_replies_a_note_was_trashed_with_are_masked() {
     assert_eq!(serialized_int(b"i:;"), None);
     assert_eq!(serialized_int(b"i:12"), None);
 }
+
+/// An image edit's suffix is `-` and 13 digits before a closing quote;
+/// anything shorter, longer or not digits is no suffix.
+#[test]
+fn an_edit_suffix_is_thirteen_digits_before_a_quote() {
+    assert_eq!(suffixed(b"-1766000000123\"rest"), Some(&b"rest"[..]));
+    assert_eq!(suffixed(b"-176600000012\""), None);
+    assert_eq!(suffixed(b"-17660000001234\""), None);
+    assert_eq!(suffixed(b"-17660000001a3\""), None);
+    assert_eq!(suffixed(b"1766000000123\""), None);
+    assert_eq!(suffixed(b"-1766000000123x"), None);
+}

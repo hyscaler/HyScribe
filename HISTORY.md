@@ -32,6 +32,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The Profile and Edit User forms fire `show_user_profile` and `edit_user_profile` where WordPress does, after the application passwords section, and print what extensions add there; the user crosses as its ID, as no `WP_User` object crosses to an extension yet
 - Saving either form fires `personal_options_update` (one's own profile) or `edit_user_profile_update` (another user) with the user's ID before the update
 - The Users list passes its column headers through `manage_users_columns` and the cells of a column an extension adds through `manage_users_custom_column`; a site without extensions prints the same pages as before
+
+## 2026-12-18: Tools, Export no longer answers 501 for its download
+
+- The Export screen's download, which answered 501, is built from the database as `export_wp()` writes it, for all content, posts, pages, media or one post type, with the author, category, date and status filters; a user without `export` is refused as `wp-admin/export.php` refuses
+- The files and the post IDs of each filtered download are checked against recorded `export_wp()` goldens, the file is streamed a batch at a time and not held whole, and the operators' list of what is not supported no longer names the export (only the hooks plugins attach to `export_wp()` are left out)
+- Checked on a merge of the current development branch: coverage at 100 percent, the workspace tests over MariaDB and MySQL, lints, formatting, the fuzz crates and the mutants of the changed code
+
 ## 2026-12-19: Upload hooks reach extensions
 
 - `wp_handle_upload_prefilter` and `wp_handle_sideload_prefilter` now run extensions' filters over the file array as `$_FILES` gives it; a changed name or type is taken, and a message or a code above 0 in `error` stops the upload with that message, as WordPress does
@@ -186,6 +193,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
 - A stylesheet that needs a style no extension registered is left out, as PHP leaves it
 - A reply from the comments list refuses a type of note, reaction or anything but lowercase letters, digits, `_` and `-`, drops a parent that belongs to another post, and compares the unfiltered-HTML nonce in constant time, as PHP does
+
+## 2026-12-17: Tools, Export downloads the WXR file
+
+- `hs-admin/export?download` answers as `wp-admin/export.php` does: the `export` capability check, the screen's `content` and filters (author, category, status, dates), and `export_wp()`'s headers and file name, read from the database a statement at a time and written to the response without a write
+- The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page`, but for the order of terms of one name, which MariaDB answers differently on each run; a type that cannot be exported exports the posts, an unknown one every type, and the language is the acting user's locale, else `WPLANG`, else `en-US`
+- Goldens recorded by `reference/export/golden.sh` from `export_wp()` over the cases of `reference/export/cases.list` hold the post IDs each filtered download has, the language for a site and a user locale, and the three files of each fixture; the filters, a category that is none (a negative one is read with `absint()`), a negative author and the types are tested against them
+- The WXR generator in `hyscribe_render::export` writes the file's bytes from a plain `Export`; the hooks only plugins use are not ported
+- The post types an extension registers are exported with core's (one with `can_export` off exports the posts), and a month or day `00` in a date filter is read as `strtotime()` reads it
+- The file is sent as it is read, twenty posts at a time as PHP reads them, so memory holds one batch, not the file; a database error before the first byte is the 500 page, and one after it, or a batch read that takes over 30 seconds, cuts the connection before the closing tags, so the browser reports a failed download rather than keeping a short file that looks whole
+- `<wp:term>` holds what `export_wp()` puts there: the terms of the taxonomies extensions register, alone, while one is registered, and every taxonomy's terms while none is; an extension's post carries its terms of those taxonomies. The `rss2_head` output has the site icon's `<image>` after the generator when a site icon is set. Both are matched against whole files PHP wrote over the default install
 
 ## 2026-12-17: Page views at once with an extension active no longer hang
 

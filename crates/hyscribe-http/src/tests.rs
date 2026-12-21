@@ -4910,6 +4910,179 @@ async fn author_pages_match_php() {
     assert_eq!(golden.lines().count(), 73);
 }
 
+/// The lines of an export file, with each run of terms of one name, as a
+/// category, tag or term block or as a post's `<category>` line, put in
+/// one fixed order. The server orders terms of equal names as it happens
+/// to: the same statement answers them in another order on another
+/// execution (tried on MariaDB 11.8 by running one statement repeatedly),
+/// and the goldens themselves order the same post's terms of one name in
+/// opposite ways in `all` and in `post`. Nothing else is left to chance.
+fn export_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let name_of = |line: &str| -> Option<String> {
+        let start = line.find("<![CDATA[")? + 9;
+        let tagged = line.contains("_name>") || line.starts_with("<category ");
+        let text = line.get(start..)?.split("]]>").next()?;
+        tagged.then(|| text.to_lowercase())
+    };
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    // Units: a block of a term, a `<category>` line or any other line; the
+    // tabs a run's first line starts with stay at its place.
+    let mut units: Vec<(Option<String>, Vec<Vec<u8>>)> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = String::from_utf8_lossy(lines[index]).into_owned();
+        let open = line.trim_start_matches('\t');
+        let close = ["<wp:term>", "<wp:category>", "<wp:tag>"]
+            .contains(&open)
+            .then(|| open.replace('<', "</"));
+        match close {
+            Some(close) => {
+                let mut block = vec![lines[index].to_vec()];
+                let mut name = None;
+                while index + 1 < lines.len() {
+                    index += 1;
+                    let next = String::from_utf8_lossy(lines[index]).into_owned();
+                    name = name.or_else(|| name_of(next.trim_start_matches('\t')));
+                    block.push(lines[index].to_vec());
+                    if next.trim_start_matches('\t') == close {
+                        break;
+                    }
+                }
+                units.push((name, block));
+            }
+            None => {
+                let name = open
+                    .starts_with("<category ")
+                    .then(|| name_of(open))
+                    .flatten();
+                units.push((name, vec![lines[index].to_vec()]));
+            }
+        }
+        index += 1;
+    }
+    let strip = |line: &[u8]| -> Vec<u8> {
+        let tabs = line.iter().take_while(|b| **b == b'\t').count();
+        line.get(tabs..).unwrap_or_default().to_vec()
+    };
+    let tabs =
+        |line: &[u8]| -> Vec<u8> { line.iter().take_while(|b| **b == b'\t').copied().collect() };
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut run: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
+    let mut run_name: Option<String> = None;
+    let flush = |run: &mut Vec<(Vec<u8>, Vec<Vec<u8>>)>, out: &mut Vec<Vec<u8>>| {
+        let prefixes: Vec<Vec<u8>> = run.iter().map(|(prefix, _)| prefix.clone()).collect();
+        run.sort_by(|a, b| a.1.cmp(&b.1));
+        for ((_, mut block), prefix) in run.drain(..).zip(prefixes) {
+            block[0].splice(0..0, prefix);
+            out.extend(block);
+        }
+    };
+    for (name, mut block) in units {
+        if name.is_none() || name != run_name {
+            flush(&mut run, &mut out);
+            run_name.clone_from(&name);
+        }
+        if name.is_none() {
+            out.extend(block);
+        } else {
+            let prefix = tabs(&block[0]);
+            block[0] = strip(&block[0]);
+            run.push((prefix, block));
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// `export()`'s bytes against the files PHP's `export_wp()` wrote, the
+/// channel's `<pubDate>` and the generator line masked on both sides.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_matches_php() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("default-all", "wordpress", "all"),
+        ("default-post", "wordpress", "post"),
+        ("default-page", "wordpress", "page"),
+        ("ttd-all", "wordpress_ttd", "all"),
+        ("ttd-post", "wordpress_ttd", "post"),
+        ("ttd-page", "wordpress_ttd", "page"),
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    for (name, database, content) in cases {
+        let mut config = fixture_config();
+        config.name = (*database).into();
+        let db = Db::connect(&config)
+            .await
+            .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+        let home = Some("http://127.0.0.1:8081".to_string());
+        let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
+        let handle = tokio::runtime::Handle::current();
+        let content = (*content).to_string();
+        let ours = tokio::task::spawn_blocking(move || {
+            let args = crate::admin::export::Args::of(&content);
+            let start = (b"en_US".as_slice(), None);
+            let download =
+                crate::admin::export::start(&site, &handle, &args, start, Default::default());
+            let mut download = download.unwrap();
+            let mut file = download.head;
+            for _ in 0..1000 {
+                if download.posts.ended() {
+                    break;
+                }
+                file.extend(download.posts.batch(&site, &handle).unwrap());
+            }
+            assert!(download.posts.ended());
+            file
+        })
+        .await
+        .unwrap();
+        let golden: &[u8] = match *name {
+            "default-all" => include_bytes!("../tests/golden/export/default-all.xml"),
+            "default-post" => include_bytes!("../tests/golden/export/default-post.xml"),
+            "default-page" => include_bytes!("../tests/golden/export/default-page.xml"),
+            "ttd-all" => include_bytes!("../tests/golden/export/ttd-all.xml"),
+            "ttd-post" => include_bytes!("../tests/golden/export/ttd-post.xml"),
+            "ttd-page" => include_bytes!("../tests/golden/export/ttd-page.xml"),
+            _ => unreachable!(),
+        };
+        let mask = |bytes: &[u8]| -> Vec<Vec<u8>> {
+            let lines = export_lines(bytes);
+            lines
+                .into_iter()
+                .map(|line| {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if text.starts_with("\t<pubDate>")
+                        || text.contains("<!-- generator=")
+                        || text.ends_with("</generator>")
+                    {
+                        b"<masked>".to_vec()
+                    } else {
+                        line
+                    }
+                })
+                .collect()
+        };
+        let (ours, theirs) = (mask(&ours), mask(golden));
+        let cut =
+            |line: &[u8]| -> String { String::from_utf8_lossy(line).chars().take(300).collect() };
+        let first = ours.iter().zip(theirs.iter()).position(|(o, t)| o != t);
+        if let Some(line) = first {
+            failures.push(format!(
+                "{name} line {}:\n ours: {}\n  php: {}",
+                line + 1,
+                cut(&ours[line]),
+                cut(&theirs[line])
+            ));
+        } else if ours.len() != theirs.len() {
+            failures.push(format!(
+                "{name}: {} lines against PHP's {}",
+                ours.len(),
+                theirs.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Every case of `reference/term-template/golden.sh` over the Theme Test
 /// Data fixture's database: `WP_Term_Query`'s terms and whole terms query
 /// blocks, by hash, as the fixture's content is not ours to commit.

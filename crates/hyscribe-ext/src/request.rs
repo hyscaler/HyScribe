@@ -24,7 +24,8 @@ use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Setting, Site, TemplateFile,
+    AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Setting, Site, Taxonomy,
+    TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -417,6 +418,15 @@ impl Request {
                 .flat_map(|e| e.post_types().iter().cloned())
                 .collect(),
         )
+    }
+
+    /// The taxonomies the request's extensions registered, but a disabled
+    /// one's.
+    pub fn taxonomies(&self) -> Vec<Taxonomy> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| e.taxonomies().iter().cloned())
+            .collect()
     }
 
     /// The image sizes the request's extensions added, but a disabled

@@ -1339,6 +1339,17 @@ async fn refusals() {
         ("/hs-admin/themes", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/import", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/export", false, Some(StatusCode::FORBIDDEN)),
+        (
+            "/hs-admin/export?download=1",
+            false,
+            Some(StatusCode::FORBIDDEN),
+        ),
+        (
+            "/hs-admin/export?download[]=1",
+            false,
+            Some(StatusCode::FORBIDDEN),
+        ),
+        ("/hs-admin/export?x=1", false, None),
         ("/hs-admin/plugins", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/widgets", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/site-health", false, Some(StatusCode::FORBIDDEN)),
@@ -3664,4 +3675,513 @@ fn only_settings_pages_take_settings_updated() {
     assert_eq!(page_argument("admin", query), None);
     assert_eq!(page_argument("tools", query), None);
     assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+}
+
+/// The export screen's download as the administrator: the headers
+/// `export_wp()` sends, and the content and filters of `export.php` as it
+/// reads them.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress_ttd", dir.path()).await;
+    let download = |query: &'static str| {
+        let (site, cookies) = (Arc::clone(&site), cookies.clone());
+        async move {
+            let path = format!("/hs-admin/export?download=1{query}");
+            let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+            let (parts, body) = response.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            (parts, body)
+        }
+    };
+    let count = |body: &[u8]| body.windows(8).filter(|w| *w == b"<item>\n\t").count();
+    let (parts, all) = download("").await;
+    assert_eq!(parts.status, StatusCode::OK);
+    let name = parts.headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(
+        name.starts_with("attachment; filename=")
+            && name.ends_with(".xml")
+            && name.contains("WordPress."),
+        "{name}"
+    );
+    let key = name.trim_start_matches("attachment; filename=");
+    assert!(
+        key.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "the name keeps only what `sanitize_key()` does: {key}"
+    );
+    assert_eq!(
+        parts.headers[header::CONTENT_TYPE],
+        "text/xml; charset=UTF-8"
+    );
+    assert_eq!(parts.headers["content-description"], "File Transfer");
+    assert!(
+        parts.headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-cache")
+    );
+    assert!(all.starts_with(b"<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"));
+    let every = count(&all);
+    assert!(every > 100, "{every}");
+    let (_, explicit) = download("&content=all").await;
+    assert_eq!(count(&explicit), every);
+    let (_, posts) = download("&content=posts").await;
+    let (_, revisions) = download("&content=revision").await;
+    assert_eq!(
+        count(&revisions),
+        count(&posts),
+        "a type that cannot be exported exports the posts"
+    );
+    assert!(count(&posts) > 0 && count(&posts) < every);
+    let (_, unknown) = download("&content=nothing-of-the-kind").await;
+    assert_eq!(count(&unknown), every, "an unknown type exports every type");
+    assert!(
+        !String::from_utf8_lossy(&unknown).contains("<wp:category>"),
+        "and no terms, which only `all` writes"
+    );
+    let (_, pages) = download("&content=pages").await;
+    let (_, one_page) = download("&content=page").await;
+    assert_eq!(count(&pages), count(&one_page));
+    let (_, published) = download("&content=pages&page_status=publish&page_author=1").await;
+    assert!(count(&published) > 0 && count(&published) <= count(&pages));
+    let (_, nobody) = download("&content=posts&post_author=-3").await;
+    assert_eq!(count(&nobody), 0, "a negative author is one no post has");
+    let (_, zero) = download("&content=posts&post_author=0&post_status=0&cat=0").await;
+    assert_eq!(count(&zero), count(&posts), "zero is no filter");
+    let (_, drafts) = download("&content=posts&post_status=draft").await;
+    assert!(count(&drafts) < count(&posts));
+    let (_, later) = download("&content=attachment&attachment_start_date=2099-01").await;
+    assert_eq!(count(&later), 0);
+    let (_, before) = download("&content=attachment&attachment_end_date=2000-01").await;
+    assert_eq!(count(&before), 0);
+    let (_, filed) = download("&content=posts&cat=1").await;
+    assert!(count(&filed) > 0 && count(&filed) < count(&posts));
+    assert!(
+        String::from_utf8_lossy(&filed).contains("<wp:category_nicename><![CDATA[uncategorized]")
+    );
+    assert!(
+        !String::from_utf8_lossy(&filed).contains("<wp:tag>"),
+        "a category's export holds that category alone"
+    );
+    // `isset( $_GET['download'] )` holds for a list, while a list where
+    // `export.php` reads a text leaves the query to the screen, whose
+    // arguments are not ported.
+    let listed = get(
+        &site,
+        "/hs-admin/export?download[]=1&content=pages",
+        "127.0.0.1:8081",
+        &cookies,
+    )
+    .await;
+    assert!(listed.headers().contains_key(header::CONTENT_DISPOSITION));
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(count(&body), count(&pages));
+    let screen = get(
+        &site,
+        "/hs-admin/export?download=1&content[]=pages",
+        "127.0.0.1:8081",
+        &cookies,
+    )
+    .await;
+    assert_eq!(screen.status(), StatusCode::NOT_IMPLEMENTED);
+}
+
+/// The post IDs a download's file holds, in ascending order: the order of
+/// the file is the one the database's plan gives PHP's `SELECT ID`, which
+/// two runs of the same statement need not repeat.
+fn export_ids(file: &[u8]) -> String {
+    let text = String::from_utf8_lossy(file);
+    let mut ids: Vec<u64> = text
+        .split("<wp:post_id>")
+        .skip(1)
+        .filter_map(|part| part.split_once("</wp:post_id>"))
+        .map(|(id, _)| id.parse().unwrap())
+        .collect();
+    ids.sort_unstable();
+    ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// A download's file as the administrator gets it, as the server sends it.
+async fn export_file(site: &Arc<Site>, cookies: &str, query: &str) -> Vec<u8> {
+    let path = format!("/hs-admin/export?download=true&{query}");
+    let response = get(site, &path, "127.0.0.1:8081", cookies).await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+/// The post IDs of each download of `reference/export/cases.list` (each
+/// filter, the types that cannot be exported or are not known, a category
+/// that is none and a negative author) against those of PHP's `export_wp()`
+/// over the default install and the Theme Test Data.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_ids_match_php() {
+    let golden = include_str!("../../tests/golden/export.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for database in ["wordpress", "wordpress_ttd"] {
+        let (site, cookies) = logged_in(database, dir.path()).await;
+        for line in golden.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f[0] != "ids" || f[1] != database {
+                continue;
+            }
+            let file = export_file(&site, &cookies, f[2]).await;
+            checked += 1;
+            let ours = export_ids(&file);
+            let mut theirs: Vec<u64> = f[4].split(',').filter_map(|id| id.parse().ok()).collect();
+            theirs.sort_unstable();
+            let theirs = theirs
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if ours != theirs {
+                failures.push(format!(
+                    "{database} {}:\n ours: {ours}\n  php: {}",
+                    f[2], f[4]
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(checked, 66);
+}
+
+/// A download ends: the stream gives the posts batch by batch and the
+/// file's end after the last, so it is whole within seconds over the
+/// default install instead of going on without end.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_download_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let file = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        export_file(&site, &cookies, "content=all"),
+    )
+    .await
+    .expect("the download ends");
+    assert!(
+        file.trim_ascii_end().ends_with(b"</rss>"),
+        "the file's end follows the posts"
+    );
+    assert!(export_ids(&file).contains('1'));
+}
+
+/// The language the file names: the user's own locale, else the site's
+/// `WPLANG`, else `en-US`, with the underscore a dash, as `determine_locale()`
+/// answers in the admin.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_language_matches_php() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let golden = include_str!("../../tests/golden/export.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mut seen = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "language" {
+            continue;
+        }
+        hyscribe_testkit::writes::load_default_install(&db)
+            .await
+            .unwrap();
+        let mut sql = String::new();
+        for part in f[3].split(',').filter(|part| !part.is_empty()) {
+            let (kind, locale) = part.split_once('=').unwrap();
+            sql.push_str(&match kind {
+                "site" => format!(
+                    "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('WPLANG', '{locale}', 'yes');"
+                ),
+                _ => format!(
+                    "DELETE FROM wp_usermeta WHERE user_id = 1 AND meta_key = 'locale'; \
+                     INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'locale', '{locale}');"
+                ),
+            });
+        }
+        if !sql.is_empty() {
+            hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        }
+        let (site, cookies) = logged_in(&db.name, dir.path()).await;
+        let file = export_file(&site, &cookies, f[2]).await;
+        let text = String::from_utf8_lossy(&file);
+        let language = text
+            .split("<language>")
+            .nth(1)
+            .and_then(|rest| rest.split_once("</language>"))
+            .map(|(language, _)| language)
+            .unwrap();
+        assert_eq!(language, f[4], "{}", f[3]);
+        seen += 1;
+    }
+    assert_eq!(seen, 5);
+}
+
+/// A read that fails before the file's first byte is the 500 page: a
+/// database that lacks the table the terms' meta is read from, which the
+/// channel's categories need.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_stops_at_a_failed_read() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let whole = export_file(&site, &cookies, "content=all").await;
+    assert!(export_ids(&whole).contains('1'));
+    hyscribe_testkit::writes::run_sql(&db, "RENAME TABLE wp_termmeta TO wp_termmeta_gone".into())
+        .await
+        .unwrap();
+    let path = "/hs-admin/export?download=true&content=all";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    let status = response.status();
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// A read that fails after the first byte ends the body with an error
+/// before the file's end, so the connection is cut and the browser keeps
+/// no short file that looks whole: the posts' meta, read with their items,
+/// gone once the channel's start was sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_cut_short_by_a_failed_read() {
+    use hyper::body::Body as _;
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let path = "/hs-admin/export?download=true&content=all";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    hyscribe_testkit::writes::run_sql(&db, "RENAME TABLE wp_postmeta TO wp_postmeta_gone".into())
+        .await
+        .unwrap();
+    let mut body = response.into_body();
+    let mut sent = Vec::new();
+    let failed = loop {
+        match std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await {
+            Some(Ok(frame)) => sent.extend(frame.into_data().unwrap_or_default()),
+            Some(Err(_)) => break true,
+            None => break false,
+        }
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    assert!(failed, "the body ends with an error");
+    let sent = String::from_utf8_lossy(&sent);
+    assert!(sent.starts_with("<?xml") && sent.contains("<wp:base_blog_url>"));
+    assert!(
+        !sent.contains("<item>") && !sent.contains("</channel>"),
+        "{sent}"
+    );
+}
+
+/// A view the router did not start shares no site for a body to read
+/// from after it returns, so it has no download to give: the query is
+/// left to the screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_download_needs_the_shared_site() {
+    let site = oracle_site().await;
+    let handle = Handle::current();
+    let given = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = Admin::new(&reads, &site, user);
+        assert!(admin.can("export"));
+        export_download(&admin, "download=true").is_some()
+    })
+    .await
+    .unwrap();
+    assert!(!given);
+}
+
+/// The meta of terms and comments is in the file as stored, and a site
+/// without a name downloads a file whose name starts at `WordPress.`.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_holds_term_and_comment_meta() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(
+        &db,
+        "INSERT INTO wp_termmeta (term_id, meta_key, meta_value) VALUES (1, 'term_key', 'term_value'); \
+         INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (1, 'comment_key', 'comment_value');"
+            .into(),
+    )
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let file = export_file(&site, &cookies, "content=all").await;
+    let text = String::from_utf8_lossy(&file);
+    for stored in ["term_key", "term_value", "comment_key", "comment_value"] {
+        assert!(text.contains(stored), "{stored}");
+    }
+    assert!(text.contains("<wp:termmeta>") && text.contains("<wp:commentmeta>"));
+    hyscribe_testkit::writes::run_sql(
+        &db,
+        "UPDATE wp_options SET option_value = '' WHERE option_name = 'blogname';".into(),
+    )
+    .await
+    .unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let path = "/hs-admin/export?download=true&content=pages";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    let name = response.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap();
+    assert!(
+        name.starts_with("attachment; filename=WordPress."),
+        "a site without a name has no key before `WordPress.`: {name}"
+    );
+}
+
+/// `active_plugins` naming the plugin the test extension stands in for.
+const TEST_PLUGIN_ACTIVE: &str = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';";
+
+/// `site` with the test extension installed under `dir` and running, its
+/// plugin active in the database by [`TEST_PLUGIN_ACTIVE`].
+fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
+    let plugins = dir.join("plugins");
+    let package = crate::extensions::tests::install(&plugins);
+    let found =
+        hyscribe_ext::installed::find(package.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let extended = Arc::into_inner(site)
+        .unwrap()
+        .with_extensions(&plugins, &plugins);
+    let running = crate::extensions::request(&extended, false).unwrap();
+    Arc::new(Site {
+        running: Some(running),
+        ..extended
+    })
+}
+
+/// An export file as `reference/export/golden.php` records it: the
+/// channel's date and the generators masked, the items apart from the
+/// rest and sorted, as the order of the read of their ids is the server's.
+fn export_parts(file: &[u8]) -> (String, Vec<String>) {
+    let text = String::from_utf8_lossy(file).into_owned();
+    let mask = |text: &str, open: &str, close: &str, with: &str| match text.split_once(open) {
+        Some((before, after)) => {
+            let rest = after.split_once(close).map_or("", |(_, rest)| rest);
+            format!("{before}{with}{rest}")
+        }
+        None => text.to_string(),
+    };
+    let mut parts = text.split("\t<item>");
+    let head = parts.next().unwrap_or_default();
+    let head = mask(head, "<pubDate>", "</pubDate>", "<pubDate/>");
+    let head = mask(&head, "<!-- generator=", " -->", "<!-- generator -->");
+    let head = mask(&head, "<generator>", "</generator>", "<generator/>");
+    let mut items: Vec<String> = parts.map(str::to_string).collect();
+    items.sort();
+    (head, items)
+}
+
+/// Whole files of `reference/export/cases.list` against PHP's over the
+/// default install: the terms of a custom taxonomy, alone in `<wp:term>`
+/// with the test extension that registers it running and among every
+/// taxonomy's without, and the site icon's `<image>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_files_match_php() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let golden = include_str!("../../tests/golden/export.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "file" {
+            continue;
+        }
+        hyscribe_testkit::writes::load_default_install(&db)
+            .await
+            .unwrap();
+        let parts: Vec<&str> = f[3].split(',').collect();
+        let mut sql = String::new();
+        for file in parts.iter().filter_map(|part| part.strip_prefix("sql=")) {
+            let path = format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR"));
+            sql.push_str(&std::fs::read_to_string(path).unwrap());
+        }
+        let extension = parts.contains(&"taxonomy");
+        if extension {
+            sql.push_str(TEST_PLUGIN_ACTIVE);
+        }
+        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut site, cookies) = logged_in(&db.name, dir.path()).await;
+        if extension {
+            site = with_test_extension(site, dir.path());
+        }
+        let ours = export_parts(&export_file(&site, &cookies, f[2]).await);
+        let theirs = export_parts(&hyscribe_testkit::unhex(f[4]));
+        assert_eq!(ours.0, theirs.0, "{}", f[3]);
+        assert_eq!(ours.1, theirs.1, "{}", f[3]);
+        seen += 1;
+    }
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    assert_eq!(seen, 3);
+}
+
+/// The post types a running extension registers are exported with core's:
+/// by name alone, and with `all`.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_holds_an_extension_s_post_types() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let post = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES (9903, 1, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 'Item', '', 'publish', 'closed', 'closed', '', 'item', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'ext_item', '', 0);";
+    hyscribe_testkit::writes::run_sql(&db, format!("{post}{TEST_PLUGIN_ACTIVE}"))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let plain = export_file(&site, &cookies, "content=ext_item").await;
+    assert!(
+        !export_ids(&plain).split(',').any(|id| id == "9903"),
+        "without the extension the name is no type, and the posts are all"
+    );
+    let site = with_test_extension(site, dir.path());
+    let one = export_file(&site, &cookies, "content=ext_item").await;
+    assert_eq!(export_ids(&one), "9903");
+    let every = export_file(&site, &cookies, "content=all").await;
+    assert!(export_ids(&every).split(',').any(|id| id == "9903"));
 }

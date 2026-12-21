@@ -37,6 +37,7 @@ pub use navigation::{
     Classic, Fallback, NavMenu, NavMenuArgs, Printed, navigation_fallback, wp_nav_menu,
 };
 mod custom_css;
+pub mod export;
 pub mod feed;
 mod figure;
 mod file_block;

@@ -48,10 +48,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         constants: config.constants,
         uploads,
         files,
-        extensions: Arc::new(hyscribe_ext::Runtime::new(
-            &home.join("plugins"),
-            &home.join("themes"),
-        )),
+        extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
         health: hyscribe_http::HealthCron {
             home: home.to_path_buf(),

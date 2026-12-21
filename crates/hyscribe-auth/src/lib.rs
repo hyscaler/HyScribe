@@ -38,20 +38,53 @@ pub fn hash_password(password: &[u8]) -> io::Result<String> {
 /// `wp_generate_password( $length, $special_chars )`, drawn from the
 /// kernel: letters, digits and, when asked, the special characters.
 pub fn generate_password(length: usize, special_chars: bool) -> io::Result<String> {
-    let chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()";
-    let chars = if special_chars {
-        &chars[..]
-    } else {
-        &chars[..62]
-    };
-    sessions::generated(random_bytes, length, chars)
+    wp_generate_password(length, special_chars, false)
 }
 
 /// `wp_generate_password( 64, true, true )`, as `wp_salt()` draws a key it
 /// stores: the extra special characters too.
 pub fn generate_key() -> io::Result<String> {
+    wp_generate_password(64, true, true)
+}
+
+/// `wp_generate_password( $length, $special_chars, $extra_special_chars )`
+/// before its `random_password` filter, drawn from the kernel.
+pub fn wp_generate_password(
+    length: usize,
+    special_chars: bool,
+    extra_special_chars: bool,
+) -> io::Result<String> {
     let chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_ []{}<>~`+=,.;:/?|";
-    sessions::generated(random_bytes, 64, chars)
+    let (letters, special) = chars.split_at(62);
+    let (special, extra) = special.split_at(10);
+    let mut alphabet = letters.to_vec();
+    if special_chars {
+        alphabet.extend_from_slice(special);
+    }
+    if extra_special_chars {
+        alphabet.extend_from_slice(extra);
+    }
+    sessions::generated(random_bytes, length, &alphabet)
+}
+
+/// `wp_generate_uuid4()`: a version 4 UUID from eight `wp_rand()` draws,
+/// as PHP formats them.
+pub fn wp_generate_uuid4() -> io::Result<String> {
+    uuid4_from(&mut random_bytes)
+}
+
+fn uuid4_from(source: &mut dyn FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<String> {
+    let mut drawn = [
+        0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0xffff, 0xffff, 0xffff,
+    ];
+    for max in &mut drawn {
+        *max = drawn_between(&mut *source, 0, *max)?;
+    }
+    let [a, b, c, d, e, f, g, h] = drawn;
+    let (d, e) = (d | 0x4000, e | 0x8000);
+    Ok(format!(
+        "{a:04x}{b:04x}-{c:04x}-{d:04x}-{e:04x}-{f:04x}{g:04x}{h:04x}"
+    ))
 }
 
 /// `wp_rand( $min, $max )`: a number from the smaller to the larger, both
@@ -82,14 +115,14 @@ fn drawn_between(
 
 /// Fills `buf` from the kernel's random source.
 #[cfg(unix)]
-pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
     use std::io::Read as _;
     std::fs::File::open("/dev/urandom").and_then(|mut random| random.read_exact(buf))
 }
 
 /// Fills `buf` from Windows's random source, which has no device file.
 #[cfg(windows)]
-pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
     getrandom::getrandom(buf).map_err(|err| io::Error::other(err.to_string()))
 }
 

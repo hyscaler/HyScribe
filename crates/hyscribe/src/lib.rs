@@ -794,8 +794,7 @@ fn uninstall(
         runtime.block_on(async {
             match hyscribe_db::Writer::open(&config.database, config.mode).await {
                 Ok(Some(writer)) => {
-                    let plugins = home.join("plugins");
-                    let extensions = hyscribe_ext::Runtime::new(&plugins, &home.join("themes"));
+                    let extensions = extensions(config, home);
                     let constants = config.constants;
                     hyscribe_http::uninstall(&writer, &extensions, found, active, constants).await
                 }
@@ -1158,7 +1157,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     .with_login_limits(config.login_limits)
                     .with_uploads(uploads)
                     .with_install(install(&config, &site.server.0))
-                    .with_extensions(&home.join("plugins"), &home.join("themes"))
+                    .with_runtime(extensions(&config, home))
                     .with_registry(&home.join("registry"), signed::roots())
                     .with_browser_install(browser)
                     .with_writer(writer);
@@ -1484,6 +1483,13 @@ fn service(
             Ok(Reply::text(text))
         }
     }
+}
+
+/// The extensions installed in the installation's `plugins/` and `themes/`,
+/// with the constants the configuration gives them.
+fn extensions(config: &Config, home: &Path) -> hyscribe_ext::Runtime {
+    let runtime = hyscribe_ext::Runtime::new(&home.join("plugins"), &home.join("themes"));
+    runtime.with_constants(config.extension_constants.clone())
 }
 
 /// The uploads folder: `UPLOADS_DIR`, an existing site's, else `uploads/`

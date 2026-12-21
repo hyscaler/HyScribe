@@ -239,6 +239,142 @@ fn map_meta_cap_callbacks_map_to_core_s() {
     assert!(!core_caps(None));
 }
 
+/// An answer carries 12288 bytes of cookies and headers from all the
+/// extensions, whoever sent them; a cookie set again counts once.
+#[test]
+fn an_answer_s_bytes_are_shared_by_the_extensions() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let full = Err(FULL.to_string());
+    let request = loaded.request(&site);
+    let long = "v".repeat(1023);
+    for _ in 0..10 {
+        assert_eq!(request.0.send(0, "x", &long), Ok(()));
+    }
+    let cookie = |len: usize| Cookie {
+        name: "a".into(),
+        value: vec![b'c'; len],
+        expires: 0,
+        scripts: false,
+    };
+    assert_eq!(request.0.send(1, "x", &long), Ok(()));
+    assert_eq!(request.0.send(1, "x", &"v".repeat(976)), full);
+    assert_eq!(request.0.set_cookie(1, cookie(851)), full);
+    assert_eq!(request.0.send(1, "x", &"v".repeat(975)), Ok(()));
+    assert_eq!(request.0.nocache(1), full);
+    assert_eq!(request.0.set_cookie(1, cookie(0)), full);
+    let request = loaded.request(&site);
+    for _ in 0..8 {
+        assert_eq!(request.0.send(0, "x", &long), Ok(()));
+    }
+    // A cookie set again by its own extension counts once.
+    for _ in 0..2 {
+        assert_eq!(request.0.set_cookie(1, cookie(3934)), Ok(()));
+    }
+    assert_eq!(request.0.nocache(0), full);
+    assert_eq!(request.0.set_cookie(1, cookie(3806)), Ok(()));
+    assert_eq!(request.0.nocache(0), Ok(()));
+    // Another extension's of the same name is a cookie of its own.
+    assert_eq!(request.0.set_cookie(0, cookie(0)), full);
+    let sending = request.sending();
+    assert_eq!((sending.cookies.len(), sending.headers.len()), (1, 9));
+    Ok(())
+}
+
+/// Two extensions set one name, as overlapping grants (`ext_*` and
+/// `ext_a_*`) let them: neither replaces the other's, each its own.
+#[test]
+fn a_cookie_of_another_extension_stays() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let cookie = |value: &[u8]| Cookie {
+        name: "ext_a_1".into(),
+        value: value.to_vec(),
+        expires: 0,
+        scripts: false,
+    };
+    assert_eq!(request.0.set_cookie(0, cookie(b"first")), Ok(()));
+    assert_eq!(request.0.set_cookie(1, cookie(b"second")), Ok(()));
+    assert_eq!(request.0.set_cookie(1, cookie(b"third")), Ok(()));
+    let values: Vec<Vec<u8>> = request
+        .sending()
+        .cookies
+        .into_iter()
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(values, [b"first".to_vec(), b"third".to_vec()]);
+    Ok(())
+}
+
+/// An extension's 16 cookies are its own count: another extension of the
+/// request still sets its own.
+#[test]
+fn each_extension_counts_its_own_cookies() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let cookie = |name: String| Cookie {
+        name,
+        value: Vec::new(),
+        expires: 0,
+        scripts: false,
+    };
+    for n in 0..16 {
+        assert_eq!(request.0.set_cookie(1, cookie(format!("c{n}"))), Ok(()));
+    }
+    let many = Err("an extension sets at most 16 cookies of 8192 bytes".to_string());
+    assert_eq!(request.0.set_cookie(1, cookie("e".into())), many);
+    assert_eq!(request.0.set_cookie(0, cookie("d".into())), Ok(()));
+    assert_eq!(request.sending().cookies.len(), 17);
+    Ok(())
+}
+
+/// A filtered array's entries go with the extension that set each, core's
+/// and one only passed on as they were, and the same name added twice apart.
+#[test]
+fn entries_are_credited_to_who_set_them() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let name = |name: &str| Some(name.as_bytes().to_vec());
+    let entry = |name, value: &str, by| Credited {
+        name,
+        value: value.into(),
+        by,
+    };
+    let string = |text: &str| Value::String(text.into());
+    let core = || {
+        Value::Array(vec![
+            (Key::String(b"X-A".to_vec()), string("1")),
+            (Key::String(b"X-N".to_vec()), Value::Int(2)),
+            (Key::String(b"X-F".to_vec()), Value::Bool(false)),
+        ])
+    };
+    let page = |request: &Request| -> Vec<Credited> {
+        let all = request.credited("wp_headers", core()).into_iter();
+        all.filter(|e| e.name == name("X-Ext-Page")).collect()
+    };
+    let request = loaded.request(&site);
+    let given = [entry(name("X-A"), "1", None), entry(name("X-N"), "2", None)];
+    assert_eq!(request.credited("wp_headers", core()), given);
+    assert_eq!(request.credited("ext_missing", core()), given);
+    assert_eq!(request.credited("ext_missing", Value::Null), []);
+    // Both answer the same value here, so it stays the first one's.
+    for (state, twice) in [("by-each", true), ("by-first", false)] {
+        site.set_option("ext_hooks", state);
+        let request = loaded.request(&site);
+        let set = page(&request);
+        assert_eq!(set.iter().map(|e| e.by).collect::<Vec<_>>(), [Some(0)]);
+        let link = Value::Array(vec![(Key::Int(0), string("Link"))]);
+        let mut names = vec![entry(None, "Link", None), entry(None, "Nonce", Some(0))];
+        if twice {
+            names.push(entry(None, "Nonce", Some(1)));
+        }
+        assert_eq!(request.credited("rest_exposed_cors_headers", link), names);
+    }
+    Ok(())
+}
+
 /// Two extensions registering one name leave one object, the later's, in
 /// the earlier's place, as PHP's `$wp_post_types[ $name ] = ...` does.
 #[test]

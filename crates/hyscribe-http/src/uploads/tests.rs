@@ -111,6 +111,8 @@ fn files_placed_by_path_are_placed_whole() {
     std::fs::write(dir.path().join("two"), b"two").unwrap();
     folder.put("two", "a.jpg", true).unwrap();
     assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"two");
+    let read = std::io::read_to_string(folder.open("a.jpg").unwrap()).unwrap();
+    assert_eq!(read, "two");
     folder.remove("one", &file);
     assert_eq!(folder.names().unwrap(), ["a.jpg"]);
     assert!(ByPath(dir.path().join("missing")).names().is_err());
@@ -1128,6 +1130,81 @@ fn windows_names_stay_files() {
     assert_eq!(
         uploads.path(b"2026/11/a.jpg"),
         Some(Path::new("u/2026/11/a.jpg").to_path_buf())
+    );
+}
+
+/// An extension's copy is a file of a folder within the uploads, placed
+/// once; what it reads back is a file, never a folder.
+#[test]
+fn an_extension_s_copies_stay_within_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let outside = uploads.copy_new("../a.png", b"a").unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    let hidden = uploads.copy_new("logs/.a", b"a").unwrap_err();
+    assert_eq!(hidden.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(uploads.copy_new("logs/a.png", b"a").unwrap());
+    assert!(!uploads.copy_new("logs/a.png", b"b").unwrap());
+    let folder = uploads.read_upload("logs").map(|_| ()).unwrap_err();
+    assert_eq!(folder.to_string(), "logs is not a file");
+    let outside = uploads.read_upload("../a.png").map(|_| ()).unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    std::fs::write(dir.path().join("logs/big.png"), vec![0u8; (1 << 20) + 1]).unwrap();
+    let big = uploads.read_upload("logs/big.png").map(|_| ()).unwrap_err();
+    assert_eq!(
+        big.to_string(),
+        "logs/big.png is larger than an upload may be"
+    );
+    std::fs::write(dir.path().join("logs/edge.png"), vec![0u8; 1 << 20]).unwrap();
+    let edge = uploads.read_upload("logs/edge.png").unwrap();
+    assert_eq!(edge.bytes.len(), 1 << 20);
+    let gone = uploads.read_upload("logs/b.png").map(|_| ()).unwrap_err();
+    assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
+    let outside = uploads.protect("../logs", b"deny from all").unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    #[cfg(unix)]
+    {
+        let logs = dir.path().join("logs");
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = uploads.copy_new("logs/b.png", b"b").unwrap_err();
+        let unprotected = uploads.protect("logs", b"deny from all").unwrap_err();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(unprotected.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}
+
+/// Uploads kept in a bucket have no folder for an extension to copy into,
+/// read from or protect.
+#[test]
+fn an_extension_s_uploads_calls_need_the_uploads_folder() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = in_bucket(&store, None);
+    let message = "the folder is not one in the uploads folder";
+    assert_eq!(
+        uploads.copy_new("a.png", b"a").unwrap_err().to_string(),
+        message
+    );
+    assert_eq!(
+        uploads
+            .read_upload("a.png")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string(),
+        message
+    );
+    assert_eq!(
+        uploads.protect("logs", b"x").unwrap_err().to_string(),
+        message
     );
 }
 

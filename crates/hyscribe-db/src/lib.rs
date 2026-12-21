@@ -88,11 +88,18 @@ fn date_column(sql: &mut Sql, date: &'static str) {
 
 /// `SELECT` the `{prefix}comments` columns [`Comment`] reads, then `rest`.
 fn select_comments(rest: &'static str) -> Sql {
+    select_comments_with("", rest)
+}
+
+/// [`select_comments`]'s columns with `extra` ones before them, for a
+/// reader that takes a column [`Comment`] does not hold.
+fn select_comments_with(extra: &'static str, rest: &'static str) -> Sql {
     let mut sql = Sql::new(
         "SELECT comment_ID, comment_post_ID, comment_author, comment_author_email, \
          comment_author_url, comment_author_IP, comment_content, comment_type, comment_parent, \
          user_id",
     );
+    sql.push(extra);
     date_column(&mut sql, "comment_date");
     date_column(&mut sql, "comment_date_gmt");
     sql.push(rest);
@@ -212,6 +219,75 @@ fn integer<T: std::str::FromStr>(row: &Record, index: impl Index) -> Result<T, s
             )
             .into(),
         })
+}
+
+/// The `ID` column of every row.
+fn ids_of(rows: &[Record]) -> Result<Vec<u64>, DbError> {
+    rows_of(rows, "ID")
+}
+
+/// One unsigned column of every row.
+fn rows_of(rows: &[Record], column: &str) -> Result<Vec<u64>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let value = c.integer::<u64>(column);
+            c.finish(value)
+        })
+        .collect()
+}
+
+/// A meta row's key and value.
+pub type MetaPair = (Vec<u8>, Vec<u8>);
+
+/// The `meta_key` and `meta_value` of every row.
+fn meta_of(rows: &[Record]) -> Result<Vec<MetaPair>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let key = c.bytes("meta_key");
+            let value = c.bytes("meta_value");
+            c.finish((key, value))
+        })
+        .collect()
+}
+
+/// PHP's `absint()`: the value's leading digits, a sign ignored.
+pub(crate) fn absint(value: &[u8]) -> u64 {
+    value
+        .iter()
+        .skip_while(|b| b.is_ascii_whitespace() || **b == b'+' || **b == b'-')
+        .take_while(|b| b.is_ascii_digit())
+        .fold(0u64, |digits, b| {
+            digits
+                .saturating_mul(10)
+                .saturating_add(u64::from(b - b'0'))
+        })
+}
+
+/// `_thumbnail_id` meta values read the way PHP's `absint()` reads them,
+/// the zeros it makes left out.
+fn thumbnail_ids(rows: &[Record]) -> Result<Vec<u64>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let value = c.bytes("meta_value");
+            c.finish(value).map(|value| absint(&value))
+        })
+        .filter(|id| !matches!(id, Ok(0)))
+        .collect()
+}
+
+/// A term with its `taxonomy` column, of every row.
+fn taxonomy_terms(rows: &[Record]) -> Result<Vec<(String, Term)>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let taxonomy = c.text("taxonomy");
+            c.finish(taxonomy)
+                .and_then(|taxonomy| term(row).map(|term| (taxonomy, term)))
+        })
+        .collect()
 }
 
 fn term(row: &Record) -> Result<Term, DbError> {
@@ -778,6 +854,261 @@ impl Db {
         ));
         let rows = sql.and(post_id).and(taxonomy).all(self).await?;
         rows.iter().map(term).collect()
+    }
+
+    /// `term_exists( $id, 'category' )`'s `term_taxonomy_id`: none when the
+    /// category does not exist.
+    pub async fn category_taxonomy_id(&self, id: u64) -> Result<Option<u64>, DbError> {
+        let sql = Sql::new(
+            "SELECT tt.term_taxonomy_id FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id \
+             WHERE t.term_id = ? AND tt.taxonomy = 'category'",
+        );
+        let rows = sql.and(id).all(self).await?;
+        rows_of(&rows, "term_taxonomy_id").map(|ids| ids.first().copied())
+    }
+
+    /// `export_wp()`'s post ids: the posts of `types` (one type, or a list
+    /// of them) that are no auto draft, or of `status` alone, kept to the
+    /// term relationship `category` (a `term_taxonomy_id`), to `author`'s
+    /// posts and to `post_date`s from `from` on and before `to`. Worded as
+    /// PHP's SELECT is, with no order of its own, so the database picks the
+    /// plan, and the order, it picks for PHP's: the export batches the ids
+    /// in the order they come back.
+    pub async fn export_ids(
+        &self,
+        types: &[&str],
+        status: Option<&str>,
+        author: Option<u64>,
+        from: Option<&str>,
+        to: Option<&str>,
+        category: Option<u64>,
+    ) -> Result<Vec<u64>, DbError> {
+        if types.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new("SELECT ID FROM {prefix}posts");
+        if category.is_some() {
+            sql.push(
+                " INNER JOIN {prefix}term_relationships \
+                 ON ({prefix}posts.ID = {prefix}term_relationships.object_id)",
+            );
+        }
+        sql.push(" WHERE {prefix}posts.post_type IN (");
+        list(
+            &mut sql,
+            types.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
+        );
+        match status {
+            Some(status) => {
+                sql.push(" AND {prefix}posts.post_status = ?");
+                sql.bind(Bind::Bytes(status.as_bytes().to_vec()));
+            }
+            None => sql.push(" AND {prefix}posts.post_status != 'auto-draft'"),
+        }
+        if let Some(category) = category {
+            sql.push(" AND {prefix}term_relationships.term_taxonomy_id = ?");
+            sql.bind(Bind::Int(category));
+        }
+        if let Some(author) = author {
+            sql.push(" AND {prefix}posts.post_author = ?");
+            sql.bind(Bind::Int(author));
+        }
+        if let Some(from) = from {
+            sql.push(" AND {prefix}posts.post_date >= ?");
+            sql.bind(Bind::Bytes(from.as_bytes().to_vec()));
+        }
+        if let Some(to) = to {
+            sql.push(" AND {prefix}posts.post_date < ?");
+            sql.bind(Bind::Bytes(to.as_bytes().to_vec()));
+        }
+        ids_of(&sql.all(self).await?)
+    }
+
+    /// `export_wp()`'s attachments: the ids of the attachments whose
+    /// parent is one of `ids`, in no order of its own.
+    pub async fn export_attachment_ids(&self, ids: &[u64]) -> Result<Vec<u64>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT ID FROM {prefix}posts WHERE post_type = 'attachment' AND post_parent IN (",
+        );
+        list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
+        ids_of(&sql.all(self).await?)
+    }
+
+    /// `export_wp()`'s thumbnails: the `_thumbnail_id` meta values of
+    /// `ids`, each read the way PHP's `absint()` reads it and the zeros
+    /// it makes left out, in the order stored.
+    pub async fn export_thumbnail_ids(&self, ids: &[u64]) -> Result<Vec<u64>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT meta_value FROM {prefix}postmeta WHERE meta_key = '_thumbnail_id' AND post_id IN (",
+        );
+        list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY meta_id");
+        thumbnail_ids(&sql.all(self).await?)
+    }
+
+    /// `wxr_authors_list()`'s read: the `post_author`s of the posts of
+    /// `ids` that are no auto draft, by id, repeats kept for the export
+    /// to drop from its own first-occurrence order. Without `ids` PHP
+    /// asks for every post that is no auto draft, so this answers the
+    /// authors of all of them, by author.
+    pub async fn export_authors(&self, ids: &[u64]) -> Result<Vec<u64>, DbError> {
+        if ids.is_empty() {
+            let sql = Sql::new(
+                "SELECT DISTINCT post_author FROM {prefix}posts \
+                 WHERE post_status <> 'auto-draft' ORDER BY post_author",
+            );
+            return rows_of(&sql.all(self).await?, "post_author");
+        }
+        let mut sql = Sql::new(
+            "SELECT post_author FROM {prefix}posts WHERE post_status <> 'auto-draft' AND ID IN (",
+        );
+        list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY ID");
+        rows_of(&sql.all(self).await?, "post_author")
+    }
+
+    /// `export_wp()`'s terms: every term of `taxonomies`, or of every
+    /// taxonomy with `taxonomies` empty, as `WP_Term_Query` orders them,
+    /// each with its taxonomy. The ids come from the statement PHP sends,
+    /// as the order of terms of one name is the server's.
+    pub async fn export_terms(&self, taxonomies: &[&str]) -> Result<Vec<(String, Term)>, DbError> {
+        let mut sql = Sql::new(
+            "SELECT t.term_id FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id",
+        );
+        if !taxonomies.is_empty() {
+            sql.push(" WHERE tt.taxonomy IN (");
+            list(
+                &mut sql,
+                taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
+            );
+        }
+        sql.push(" ORDER BY t.name ASC");
+        let rows = sql.all(self).await?;
+        let ids = rows.iter().map(term_id).collect();
+        self.terms_in_order(ids, taxonomies).await
+    }
+
+    /// `wxr_post_taxonomy()`'s read, `wp_get_object_terms( $post_id,
+    /// $taxonomies )`: the post's terms of `taxonomies`, by name, each
+    /// with its taxonomy.
+    pub async fn export_post_terms(
+        &self,
+        post_id: u64,
+        taxonomies: &[&str],
+    ) -> Result<Vec<(String, Term)>, DbError> {
+        if taxonomies.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT DISTINCT t.term_id, t.name FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id \
+             INNER JOIN {prefix}term_relationships AS tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
+             WHERE tt.taxonomy IN (",
+        );
+        list(
+            &mut sql,
+            taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
+        );
+        sql.push(" AND tr.object_id IN (?) ORDER BY t.name ASC");
+        sql.bind(Bind::Int(post_id));
+        let rows = sql.all(self).await?;
+        let ids = rows.iter().map(term_id).collect();
+        self.terms_in_order(ids, taxonomies).await
+    }
+
+    /// The terms of `ids`, as decoded, with their taxonomies, in the order
+    /// of `ids`; `taxonomies` empty for any, a term of two taxonomies
+    /// answered once.
+    async fn terms_in_order(
+        &self,
+        ids: Result<Vec<u64>, DbError>,
+        taxonomies: &[&str],
+    ) -> Result<Vec<(String, Term)>, DbError> {
+        let ids = ids?;
+        let mut found: std::collections::HashMap<u64, (String, Term)> =
+            std::collections::HashMap::new();
+        for batch in ids.chunks(500) {
+            let mut sql = Sql::new(concat!("SELECT tt.taxonomy, ", terms_from!(), "WHERE "));
+            if !taxonomies.is_empty() {
+                sql.push("tt.taxonomy IN (");
+                list(
+                    &mut sql,
+                    taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
+                );
+                sql.push(" AND ");
+            }
+            sql.push("t.term_id IN (");
+            list(&mut sql, batch.iter().map(|id| Bind::Int(*id)));
+            let read = sql.all(self).await;
+            for (taxonomy, term) in read.and_then(|rows| taxonomy_terms(&rows))? {
+                found.entry(term.id).or_insert((taxonomy, term));
+            }
+        }
+        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    }
+
+    /// `export_wp()`'s meta of a term, in the order stored.
+    pub async fn term_meta(&self, term_id: u64) -> Result<Vec<MetaPair>, DbError> {
+        let rows = Sql::new(
+            "SELECT meta_key, meta_value FROM {prefix}termmeta WHERE term_id = ? ORDER BY meta_id",
+        )
+        .and(term_id)
+        .all(self)
+        .await?;
+        meta_of(&rows)
+    }
+
+    /// `export_wp()`'s meta of a comment, in the order stored.
+    pub async fn export_comment_meta(&self, comment_id: u64) -> Result<Vec<MetaPair>, DbError> {
+        let rows = Sql::new(
+            "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
+        )
+        .and(comment_id)
+        .all(self)
+        .await?;
+        meta_of(&rows)
+    }
+
+    /// `export_wp()`'s comments of a post: every one that is no spam,
+    /// in the order stored, each with the `comment_approved` the export
+    /// echoes.
+    pub async fn export_comments(&self, post_id: u64) -> Result<Vec<(Comment, Vec<u8>)>, DbError> {
+        let mut sql = select_comments_with(
+            ", comment_approved",
+            " FROM {prefix}comments \
+             WHERE comment_post_ID = ? AND comment_approved <> 'spam' ORDER BY comment_ID",
+        );
+        sql.bind(Bind::Int(post_id));
+        let rows = self.all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                comment(row).and_then(|item| {
+                    let mut c = Columns::new(row);
+                    let approved = c.bytes("comment_approved");
+                    c.finish(approved).map(|approved| (item, approved))
+                })
+            })
+            .collect()
+    }
+
+    /// `export_wp()`'s posts of a batch: `posts` as the server returns
+    /// the `ID IN (...)` read.
+    pub async fn export_posts(&self, ids: &[u64]) -> Result<Vec<Post>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = select_posts(" FROM {prefix}posts WHERE ID IN (");
+        list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
+        let rows = self.all(sql).await?;
+        rows.iter().map(crate::post).collect()
     }
 
     /// `get_adjacent_post()`: see [`adjacent_sql`].

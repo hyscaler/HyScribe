@@ -347,6 +347,7 @@ pub(crate) struct Exports {
 pub(crate) struct Prepared {
     engine: Engine,
     clock: Arc<dyn Clock>,
+    constants: Arc<BTreeMap<String, String>>,
     slug: Arc<str>,
     grants: Arc<Grants>,
     declared: Arc<Grants>,
@@ -365,6 +366,7 @@ pub struct Extension {
     declared: Arc<Grants>,
     pub(crate) limits: Limits,
     clock: Arc<dyn Clock>,
+    constants: Arc<BTreeMap<String, String>>,
     folder: PathBuf,
     pre: InstancePre<State>,
     pub(crate) exports: Exports,
@@ -463,6 +465,7 @@ impl Host {
         Ok(Prepared {
             engine: self.engine.clone(),
             clock: self.clock.clone(),
+            constants: self.constants.clone(),
             slug: Arc::from(package.slug),
             grants: Arc::new(package.grants),
             declared: Arc::new(declared),
@@ -495,6 +498,8 @@ impl Prepared {
         );
         store.data_mut().init_site = site.cloned();
         store.data_mut().declared = self.declared.clone();
+        store.data_mut().constants = self.constants.clone();
+        store.data_mut().folder = self.folder.clone();
         begin(&mut store, bounded(self.limits.call()));
         let answer = self
             .pre
@@ -542,6 +547,7 @@ impl Prepared {
             declared: self.declared.clone(),
             limits: self.limits,
             clock: self.clock.clone(),
+            constants: self.constants.clone(),
             folder: self.folder.clone(),
             pre: self.pre.clone(),
             exports,
@@ -683,6 +689,8 @@ impl Extension {
         );
         store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
         store.data_mut().declared = self.declared.clone();
+        store.data_mut().constants = self.constants.clone();
+        store.data_mut().folder = self.folder.clone();
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

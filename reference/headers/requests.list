@@ -1,0 +1,70 @@
+# state	method	path	request headers, | between them
+-	GET	/	
+-	GET	/?p=1	
+-	GET	/?p=999999	
+-	GET	/?p=7501	
+-	GET	/?ext_map=list&ext_n=1	
+headers	GET	/	
+headers	HEAD	/	
+headers	GET	/?p=1	
+headers	GET	/?p=999999	
+headers	GET	/?p=7501	
+headers	GET	/?feed=rss2	
+headers	GET	/?ext_map=list&ext_n=1	
+headers	GET	/?ext_map=list&ext_n=2	
+nocache	GET	/	
+nocache	GET	/?feed=rss2	
+cookies	GET	/	
+cookies	GET	/?p=999999	
+cookies	GET	/?feed=rss2	
+cookies	GET	/?ext_map=list&ext_n=1	
+cookies	GET	/?ext_map=list&ext_n=2	
+headers	GET	/?feed=rss2	If-None-Match: "81601312338381e8273cf19aa0af5168"
+cookies	GET	/?feed=rss2	If-None-Match: "81601312338381e8273cf19aa0af5168"
+nocache	GET	/?feed=rss2	If-None-Match: "81601312338381e8273cf19aa0af5168"
+cookies	GET	/?feed=rss2	If-Modified-Since: Thu, 01 Jan 2037 00:00:00 GMT
+cookies	GET	/?feed=rss2	If-None-Match: "other"
+cookies	GET	/	If-None-Match: "81601312338381e8273cf19aa0af5168"
+headers	GET	/?error=403	
+headers	GET	/?error=500	
+headers	GET	/?error=502	
+headers	GET	/?error=503	
+headers	GET	/?error=404	
+headers	GET	/?p=1&error=403	
+headers	GET	/?p=999999&error=403	
+headers	GET	/?p=7501&error=403	
+headers	GET	/?feed=rss2&error=403	
+headers	GET	/wp-trackback.php?p=1	
+headers	GET	/wp-trackback.php?p=1&tb_id=1&error=403	
+headers	GET	/wp-trackback.php?p=999999	
+headers	GET	/wp-trackback.php?p=7501	
+cookies	GET	/?error=403	
+nocache	GET	/?error=403	
+headers	HEAD	/?error=403	
+headers	POST	/wp-trackback.php?p=1	
+cookies	GET	/wp-trackback.php?p=1	
+cookies	GET	/wp-trackback.php?p=1&error=403	
+headers	GET	/?cat=999999&random=1	
+headers	GET	/?cat=999999&random=1&error=403	
+headers	GET	/?cat=1&random=1	
+headers	GET	/?cat=1&random=1&error=403	
+headers	GET	/?feed=rss2&error=404	
+headers	GET	/?feed=rss2&error=404	If-None-Match: "81601312338381e8273cf19aa0af5168"
+headers	GET	/?feed=rss2&error=410	If-None-Match: "81601312338381e8273cf19aa0af5168"
+headers	GET	/?error=410	
+visit	GET	/	
+visit	GET	/	Cookie: ext_pref=ann
+visit	GET	/	Cookie: ext_pref=bob
+public	GET	/	
+vary	GET	/	
+-	GET	/?rest_route=/ext/v1/basics/headers	
+-	GET	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t1
+-	POST	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t2
+-	GET	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test
+-	GET	/?rest_route=/ext/v1/basics/urls	Origin: http://shop.test
+-	OPTIONS	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test|Access-Control-Request-Method: POST
+headers	GET	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test
+headers	OPTIONS	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test|Access-Control-Request-Method: POST
+headers	GET	/?rest_route=/wp/v2/posts	Origin: null
+-	GET	/wp-admin/admin-ajax.php?action=ext_cookie	
+-	POST	/wp-admin/admin-ajax.php?action=ext_cookie	

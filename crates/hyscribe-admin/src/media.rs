@@ -17,8 +17,10 @@ use crate::page::{esc_js, json, object, text};
 use crate::posts::PostsSite;
 
 pub(crate) mod attachment;
+pub use attachment::EDITABLE;
 mod fetch_item;
 pub(crate) mod image;
+pub mod image_editor;
 mod library;
 mod query;
 mod upload_new;

@@ -993,6 +993,7 @@ fn posting() -> Posting {
         constants: hyscribe_config::Constants::default(),
         secret: None,
         shown: Shown::default(),
+        uploads: None,
     }
 }
 
@@ -2002,6 +2003,94 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
     hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-extension", setup, action)
         .await
         .unwrap();
+}
+
+/// In an action without a site, `wp_upload_dir()` is the uploads folder
+/// under `siteurl` as the admin URL has it, and only an attachment's own
+/// file gets its metadata.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_s_uploads_are_its_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, limits);
+    let placing = Posting {
+        uploads: Some(Arc::new(uploads)),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(true), Some(placing)).await;
+    let found = asked(&live, |live| {
+        context_get(live, "wp_upload_dir", &[text("2026-12-15")])
+    });
+    let found = found.await.unwrap();
+    let url = found.as_array().and_then(|entries| lookup(entries, "url"));
+    let url = url.map(|url| url.to_php_string());
+    assert_eq!(
+        url,
+        Some(b"http://127.0.0.1:8081/wp-content/uploads/2026/12".to_vec())
+    );
+    assert_eq!(
+        asked(&live, |live| live.place_upload("a.png", b"a")).await,
+        Ok(true)
+    );
+    let metadata = asked(&live, |live| {
+        live.attachment_metadata(1, "a.png").map(|_| ())
+    });
+    assert_eq!(
+        metadata.await,
+        Err("1 is not an attachment of a.png".into())
+    );
+    let attached = |file: &'static str| {
+        asked(&live, move |live| {
+            let meta = live.update_meta(ObjectKind::Post, 1, "_wp_attached_file", text(file), None);
+            meta.unwrap();
+            live.attachment_metadata(1, file).map(|_| ())
+        })
+    };
+    assert_eq!(
+        asked(&live, |live| live.place_upload("a.mp4", b"a")).await,
+        Ok(true)
+    );
+    assert_eq!(
+        attached("a.mp4").await,
+        Err(failed(crate::uploads::Refused::Failed(
+            "no metadata was made".into()
+        )))
+    );
+    assert!(attached("gone.png").await.is_err());
+    // An action of no uploads folder, and calls outside an action, place nothing.
+    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let fields = Value::Array(Vec::new());
+    let inserted = asked(&live, move |live| live.insert_attachment(&fields, "a.png"));
+    assert_eq!(inserted.await, Err("the site has no uploads folder".into()));
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let found = asked(&live, |live| context_get(live, "wp_upload_dir", &[]));
+    assert_eq!(found.await, Err(UNSERVED.into()));
+    let unserved = asked(&live, |live| {
+        [
+            live.place_upload("a.png", b"a").map(drop),
+            live.insert_attachment(&Value::Null, "a.png").map(drop),
+            live.attachment_metadata(1, "a.png").map(drop),
+            live.protect_folder("logs", "deny from all"),
+        ]
+    });
+    for answer in unserved.await {
+        assert_eq!(answer, Err(UNSERVED.into()));
+    }
+}
+
+/// A request header sent twice is listed once, its values joined as PHP's
+/// server interface joins them.
+#[test]
+fn a_header_sent_twice_is_listed_once() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [("nonce", "a"), ("cart-token", "t"), ("nonce", "b")] {
+        headers.append(name, HeaderValue::from_static(value));
+    }
+    let mut sent = sent_headers(&headers);
+    sent.sort();
+    let nonce = ("nonce".to_string(), b"a, b".to_vec());
+    assert_eq!(sent, [("cart-token".to_string(), b"t".to_vec()), nonce]);
 }
 
 /// A term write's `$args` reach `wp_insert_term()` and `wp_update_term()`

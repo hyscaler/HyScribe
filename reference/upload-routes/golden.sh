@@ -19,7 +19,7 @@
 # %nowms% (milliseconds) and %today% (F j, Y), the uploads folder of the
 # month %ym%, and sizes in bytes %filesize%, which differ by encoder (ADR
 # 0015).
-# Cron is off and no one may post unfiltered HTML, as in HyScribe; a PDF
+# Cron is off and no one may post unfiltered HTML (unless HYSCRIBE_UPLOAD_UNFILTERED=1), as in HyScribe; a PDF
 # gets no preview, as on a host without Imagick (no-pdf-preview.php).
 # Needs a fresh db.sh up and php.sh up; take both down after.
 set -euo pipefail
@@ -29,7 +29,16 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/upload-routes"
-OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads.tsv"
+# HYSCRIBE_UPLOAD_UNFILTERED=1 records PHP with DISALLOW_UNFILTERED_HTML
+# false (administrators and editors may post unfiltered HTML) over
+# cases-unfiltered.list, into uploads-unfiltered.tsv.
+if [ "${HYSCRIBE_UPLOAD_UNFILTERED:-}" = 1 ]; then
+  DISALLOW=false; CASES="$HERE/cases-unfiltered.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads-unfiltered.tsv"
+else
+  DISALLOW=true; CASES="$HERE/cases.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads.tsv"
+fi
 CORPUS="$ROOT/crates/hyscribe-image/tests/corpus"
 MU=/var/www/html/wp-content/mu-plugins
 UPLOADS=/var/www/html/wp-content/uploads
@@ -47,7 +56,7 @@ cleanup() {
 }
 trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
-echo '<?php define( "DISABLE_WP_CRON", true ); define( "DISALLOW_UNFILTERED_HTML", true );' | "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-no-cron.php"
+echo "<?php define( \"DISABLE_WP_CRON\", true ); define( \"DISALLOW_UNFILTERED_HTML\", $DISALLOW );" | "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-no-cron.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-no-pdf-preview.php" < "$ROOT/reference/uploads/no-pdf-preview.php"
 sql < "$ROOT/reference/rest/users.sql"
 sql < "$HERE/state.sql"
@@ -56,6 +65,10 @@ sql < "$HERE/state.sql"
 mkdir -p "$TMP/files"
 printf '<?php echo "ran";\n' > "$TMP/files/evil.php"
 printf '<html><body><script>alert(1)</script></body></html>\n' > "$TMP/files/page.html"
+printf '<!DOCTYPE html>\n<html lang="en"><head><title>t</title></head><body><p>hi</p></body></html>\n' > "$TMP/files/doctype.html"
+printf '\n  <HTML><BODY>Upper</BODY></HTML>\n' > "$TMP/files/lead.html"
+printf 'console.log( 1 );\n' > "$TMP/files/app.js"
+printf '#!/usr/bin/env node\nconsole.log( 1 );\n' > "$TMP/files/node.js"
 printf 'Plain notes.\n' > "$TMP/files/notes.txt"
 printf 'Not a picture at all.\n' > "$TMP/files/fake.jpg"
 printf '\0\0\0\004ftyp\0\0\0\0' > "$TMP/files/ftyp-size4.jpg"
@@ -180,7 +193,7 @@ for who in "${WHO[@]}"; do
     made=$(php -r 'echo str_replace( gmdate( "Y/m/", (int) $argv[2] ), "%ym%/", $argv[1] );' "$made" "$start")
     added=$(php -r 'echo str_replace( gmdate( "Y/m/", (int) $argv[2] ), "%ym%/", $argv[1] );' "$added" "$start" | xxd -p | tr -d '\n')
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$who" "$n" "$status" "$(printf '%s' "$headers" | xxd -p | tr -d '\n')" "$body" "$made" "$added" >> "$OUT"
-  done < <(grep -v '^#' "$HERE/cases.list")
+  done < <(grep -v '^#' "$CASES")
 done
 [ "$(checksums)" = "$before" ] || { echo "the database was not put back" >&2; exit 1; }
 [ "$(files)" = "$kept" ] || { echo "uploads were left behind" >&2; exit 1; }

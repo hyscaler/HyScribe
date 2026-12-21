@@ -962,6 +962,111 @@ fn a_granted_core_user_meta_key_is_not_registered() {
     assert!(state.registered.meta.is_empty());
 }
 
+/// The uploads calls check their grant, then their arguments, before they
+/// reach the site, which `init` has none of.
+#[test]
+fn uploads_are_checked_before_the_site() {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        upload_files: ["a.png".to_string()].into(),
+        upload_folders: ["logs".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let package = tempfile::tempdir().unwrap();
+    std::fs::create_dir(package.path().join("public")).unwrap();
+    std::fs::write(package.path().join("public/x.png"), b"x").unwrap();
+    store.data_mut().folder = package.path().into();
+    let state = store.data();
+    fn none<T>() -> Result<T, SdkError> {
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    }
+    fn denied<T>(path: &str) -> Result<T, SdkError> {
+        let why = format!("{path} is not a file the manifest's [uploads] grants");
+        Err(SdkError::Denied(why))
+    }
+    assert_eq!(copy_file(state, "x.png", "b.png"), denied("b.png"));
+    let missing = Err(SdkError::Invalid(
+        "y.png is not a file of the package".into(),
+    ));
+    assert_eq!(copy_file(state, "y.png", "a.png"), missing);
+    assert_eq!(copy_file(state, "x.png", "a.png"), none());
+    assert_eq!(copy_file(state, "x.png", "logs/c.png"), none());
+    assert_eq!(
+        copy_file(state, "x.png", "logs/d/c.png"),
+        denied("logs/d/c.png")
+    );
+    assert_eq!(insert_attachment(state, "{}", "b.png"), denied("b.png"));
+    fn invalid<T>(why: &str) -> Result<T, SdkError> {
+        Err(SdkError::Invalid(why.into()))
+    }
+    assert_eq!(insert_attachment(state, "{", "a.png"), invalid("not JSON"));
+    assert_eq!(
+        insert_attachment(state, "1", "a.png"),
+        invalid("$attachment is an object")
+    );
+    let id = r#"{"ID":3}"#;
+    assert_eq!(
+        insert_attachment(state, id, "a.png"),
+        invalid("ID is not served")
+    );
+    let nested = r#"{"guid":[1]}"#;
+    let not_text = invalid("guid is a string or a number");
+    assert_eq!(insert_attachment(state, nested, "a.png"), not_text);
+    let fields = r#"{"guid":"g","post_mime_type":"image/png","post_title":"t","post_content":"","post_excerpt":"","post_status":"inherit"}"#;
+    assert_eq!(insert_attachment(state, fields, "a.png"), none());
+    assert_eq!(generate_metadata(state, 1, "b.png"), denied("b.png"));
+    assert_eq!(generate_metadata(state, 1, "a.png"), none());
+    let folder = Err(SdkError::Denied(
+        "x is not a folder the manifest's [uploads] grants".into(),
+    ));
+    assert_eq!(protect_folder(state, "x", "deny from all"), folder);
+    let htaccess = invalid(".htaccess is deny from all or Options -Indexes");
+    assert_eq!(protect_folder(state, "logs", "Allow from all"), htaccess);
+    assert_eq!(protect_folder(state, "logs", "deny from all"), none());
+    assert_eq!(protect_folder(state, "logs", "Options -Indexes"), none());
+}
+
+/// A package's file is a plain file of its `public/` folder, no larger
+/// than 16 MiB, never a path or link leading out of it.
+#[test]
+fn a_package_file_stays_in_its_public_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let public = dir.path().join("public");
+    std::fs::create_dir_all(public.join("assets")).unwrap();
+    std::fs::write(public.join("assets/a.png"), b"PNG").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), b"secret").unwrap();
+    std::fs::write(public.join("big.bin"), vec![0; (MAX_COPY + 1) as usize]).unwrap();
+    std::fs::write(public.join("max.bin"), vec![0; MAX_COPY as usize]).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("secret.txt"), public.join("out.txt")).unwrap();
+    assert_eq!(package_file(&public, "assets/a.png"), Ok(b"PNG".to_vec()));
+    assert_eq!(
+        package_file(&public, "max.bin").map(|bytes| bytes.len() as u64),
+        Ok(MAX_COPY)
+    );
+    let unread = |source: &str| {
+        Err(SdkError::Invalid(format!(
+            "{source} is not a file of the package"
+        )))
+    };
+    for source in [
+        "../secret.txt",
+        "/etc/passwd",
+        "assets",
+        "missing.png",
+        "a//b",
+    ] {
+        assert_eq!(package_file(&public, source), unread(source), "{source}");
+    }
+    #[cfg(unix)]
+    assert_eq!(package_file(&public, "out.txt"), unread("out.txt"));
+    let big = Err(SdkError::Invalid("big.bin is larger than 16 MiB".into()));
+    assert_eq!(package_file(&public, "big.bin"), big);
+}
+
 /// A taxonomy's term writes are served over the extension's own post
 /// types, counted as core counts them and without a default term; its
 /// `assign_terms` capability is `edit_posts` unless it names its own.

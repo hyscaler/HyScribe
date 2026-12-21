@@ -232,6 +232,9 @@ impl Site for Quiet {
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
     }
+    fn answers(&self) -> bool {
+        true
+    }
     fn superglobals(&self) -> std::sync::Arc<Superglobals> {
         std::sync::Arc::default()
     }
@@ -287,6 +290,18 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+    fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn insert_attachment(&self, _: &Value, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment_metadata(&self, _: u64, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -312,11 +327,11 @@ pub fn grants() -> Grants {
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
-             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link",
+             cancel_comment_reply_link ext_headers wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
@@ -325,7 +340,7 @@ pub fn grants() -> Grants {
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after",
+             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
@@ -335,7 +350,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
-            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc",
         ),
         core_posts: names("page"),
         taxonomies: names(
@@ -359,6 +374,15 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
+        constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
+        upload_files: names("ext-placeholder.png"),
+        upload_folders: names("ext_uploads ext-logs"),
+        set_cookies: names("ext_pref ext_c_*"),
+        script_cookies: names("ext_c_*"),
+        read_headers: names("Nonce Cart-Token"),
+        send_headers: names(
+            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
+        ),
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,

@@ -5,6 +5,7 @@
 //! manifest installed in a folder of the test's own.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hyscribe_db::{Connection, Writer};
 use hyscribe_ext::decisions;
@@ -56,6 +57,24 @@ async fn case(
     (active, recently, hooks): (&[&str], Option<Value>, Option<&str>),
     (action, done): (&'static [u8], &str),
     dir: Option<&Path>,
+) {
+    in_uploads(
+        writer,
+        golden,
+        (active, recently, hooks),
+        (action, done),
+        (dir, None),
+    )
+    .await;
+}
+
+/// [`case`] on a site whose extensions place files in `uploads`.
+async fn in_uploads(
+    writer: &Writer,
+    golden: &str,
+    (active, recently, hooks): (&[&str], Option<Value>, Option<&str>),
+    (action, done): (&'static [u8], &str),
+    (dir, uploads): (Option<&Path>, Option<Arc<crate::Uploads>>),
 ) {
     let setup = async |conn: &mut Connection| {
         let mut write = writer.begin_on(conn).await.unwrap();
@@ -115,6 +134,7 @@ async fn case(
             Default::default(),
             false,
             dir.map(|dir| Runtime::new(dir, dir)),
+            uploads.clone(),
         );
         let answer = acted(writer, conn, (handler, &site), &asked).await;
         let to = format!("{SITE}/hs-admin/plugins?{done}=true&plugin_status=all&paged=1&s=");
@@ -347,6 +367,53 @@ async fn an_activation_adds_roles_as_php() {
     case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
 }
 
+/// An activation placing a picture of its package in the uploads folder,
+/// its attachment with its sizes, and two folders kept from the web, as
+/// WooCommerce's installer does, writes PHP's rows and files.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_places_uploads_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, folder) = plugins();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).unwrap();
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
+    std::fs::write(public.join("placeholder.png"), picture).unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = Arc::new(crate::Uploads::new(base.path().into(), 1 << 20, limits));
+    let state = (&[][..], None, Some("uploads"));
+    let activate = (b"activate".as_slice(), "activate");
+    let at = (Some(dir.path()), Some(uploads));
+    in_uploads(&writer, "activate-uploads", state, activate, at).await;
+    let mut names: Vec<String> = std::fs::read_dir(base.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let sizes = ["1024x745", "150x150", "300x218", "768x559"];
+    let mut expected: Vec<String> = sizes
+        .map(|size| format!("ext-placeholder-{size}.png"))
+        .into();
+    expected.extend(["ext-logs", "ext-placeholder.png", "ext_uploads"].map(String::from));
+    expected.sort();
+    assert_eq!(names, expected);
+    assert_eq!(
+        std::fs::read(base.path().join("ext-placeholder.png")).unwrap(),
+        picture
+    );
+    for (folder, htaccess) in [
+        ("ext_uploads", "deny from all"),
+        ("ext-logs", "Options -Indexes"),
+    ] {
+        let read = |name: &str| std::fs::read(base.path().join(folder).join(name)).unwrap();
+        assert_eq!(
+            (read("index.html"), read(".htaccess")),
+            (Vec::new(), htaccess.into())
+        );
+    }
+}
+
 /// An activation adding its role with WordPress capabilities, creating
 /// pages and writing terms of its own taxonomy (SDK 0.8) writes PHP's rows.
 #[tokio::test(flavor = "multi_thread")]
@@ -372,6 +439,7 @@ async fn answer(
         Default::default(),
         false,
         dir.map(|dir| Runtime::new(&dir, &dir)),
+        None,
     );
     acted(
         writer,
@@ -886,6 +954,47 @@ async fn a_refused_activation_shows_its_reason() {
             .join(decisions::FILE)
             .is_file()
     );
+}
+
+/// An activation through the screen places the files its extension asks
+/// for in the site's uploads folder, as the site's own uploads settings
+/// give it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screen_activation_places_uploads() {
+    use crate::admin::tests::{SAVES, location, send, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Value::String(b"uploads".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let public = plugins.path().join("hyscribe-test/public/assets");
+    std::fs::create_dir_all(&public).unwrap();
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
+    std::fs::write(public.join("placeholder.png"), picture).unwrap();
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    let response = send(&site, "GET", &uri, &cookies, None).await;
+    assert_eq!(response.status(), 302);
+    assert!(location(&response).contains("activate=true"));
+    let placed = dir.path().join("uploads/ext-placeholder.png");
+    assert_eq!(std::fs::read(placed).unwrap(), picture);
 }
 
 /// An activation whose export fails writes nothing of its own (PHP's
@@ -1872,8 +1981,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
                 (name.to_string(), value)
             })
             .collect();
-        let mut php = case.headers.clone();
-        php.sort();
+        let php = own_headers(&case);
         assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
         let ours = page_of(response).await;
         let php = String::from_utf8(case.body.clone()).unwrap();
@@ -1974,6 +2082,19 @@ async fn the_extension_s_rest_routes_are_php_s() {
     );
 }
 
+/// PHP's headers for `case`, with the `nocache_headers()` HyScribe adds
+/// where the extension read the client's address or a cookie.
+fn own_headers(case: &hyscribe_testkit::RestCase) -> Vec<String> {
+    let mut php = case.headers.clone();
+    let reads = ["/ext/v1/form", "/ext/v1/basics/request"];
+    let reads = reads.iter().any(|route| case.target.contains(route));
+    if reads && !php.iter().any(|line| line.starts_with("cache-control")) {
+        php.extend(headers::NOCACHE.map(String::from));
+    }
+    php.sort();
+    php
+}
+
 /// Whether `case` is of SDK 0.8's basics: its REST groups and its Ajax
 /// actions, which answer for each role's own user.
 fn basics(case: &hyscribe_testkit::RestCase) -> bool {
@@ -2035,8 +2156,7 @@ async fn basics_are_php_s(
             (name.to_string(), value)
         })
         .collect();
-    let mut php = case.headers.clone();
-    php.sort();
+    let php = own_headers(case);
     assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(case.body.clone()).unwrap());
     let uploads = dir
@@ -3349,6 +3469,7 @@ async fn an_activation_shows_to_the_next_read() {
         Default::default(),
         false,
         Some(Runtime::new(dir.path(), dir.path())),
+        None,
     );
     let seen = async || {
         let items = saves.db.posts_of_type("ext_item").await.unwrap().len();
@@ -3635,6 +3756,9 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
     assert!(page.contains("akismet.php\",\"isInstalled\":true"));
 }
 
+/// The cookies and headers extensions send and read, against PHP's, and
+/// what the page cache keeps of them.
+mod headers;
 /// The test extension's post types and taxonomies are served as PHP serves
 /// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]

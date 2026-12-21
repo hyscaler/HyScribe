@@ -91,17 +91,23 @@ pub(crate) async fn site(
     dir: &std::path::Path,
     trash: bool,
 ) -> (Arc<Site>, String) {
+    site_within(db, dir, trash, hyscribe_config::ImageLimits::default()).await
+}
+
+/// [`site`] with images held to `limits`.
+async fn site_within(
+    db: &hyscribe_config::Database,
+    dir: &std::path::Path,
+    trash: bool,
+    limits: hyscribe_config::ImageLimits,
+) -> (Arc<Site>, String) {
     let (site, cookies) = logged_in("wordpress_saves", dir).await;
     let writer = Writer::open(db, Mode::Primary).await.unwrap();
     let constants = hyscribe_config::Constants {
         media_trash: trash,
         ..hyscribe_config::Constants::default()
     };
-    let uploads = crate::uploads::Uploads::new(
-        dir.join("uploads"),
-        1 << 20,
-        hyscribe_config::ImageLimits::default(),
-    );
+    let uploads = crate::uploads::Uploads::new(dir.join("uploads"), 1 << 20, limits);
     let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
     let site = site.with_constants(constants).with_uploads(uploads);
     (Arc::new(site), cookies)
@@ -180,6 +186,20 @@ fn now_masked(answer: &str) -> String {
     }
 }
 
+/// `rand=<n>` of an answer, which the golden masks as `rand=%rand%`.
+fn rand_masked(answer: &str) -> String {
+    let mut out = String::new();
+    let mut rest = answer;
+    while let Some((head, tail)) = rest.split_once("rand=") {
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        out.push_str(head);
+        out.push_str("rand=%rand%");
+        rest = tail.get(digits..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Each role's saves and deletes, refused or written, answer as PHP's,
 /// each write over the content afresh; a deleted image's files go with
 /// it, and only they.
@@ -198,23 +218,25 @@ async fn media_writes_match_php() {
         !["action=query-attachments", "action=get-attachment"]
             .iter()
             .any(|action| case.body.starts_with(action))
+            && !case.flags.contains("get")
     });
     let mut compared = 0;
     let mut db = loaded().await;
     for case in writes {
-        if case.flags.contains("restore") {
-            db = loaded().await;
-        }
         as_role(&db, case.role).await;
         let (site, cookies) = site(&db, dir.path(), case.flags.contains("trash")).await;
         let response = sent(&site, &cookies, case.body).await;
         let what = format!("{} {}", case.role, case.body);
         assert_eq!(response.status().as_u16(), case.status, "{what}");
-        let ours = now_masked(&page_of(response).await);
+        let ours = rand_masked(&now_masked(&page_of(response).await));
         settled(&case.answer, &ours, &what);
         compared += 1;
+        // As the golden does, a write is undone after its case.
+        if case.flags.contains("restore") {
+            db = loaded().await;
+        }
     }
-    assert_eq!(compared, 41);
+    assert_eq!(compared, 63);
     let kept: Vec<_> = names
         .iter()
         .filter(|name| folder.join(name).exists())
@@ -411,4 +433,364 @@ async fn media_reads_match_php() {
     let (trash, cookies) = site(&db, dir.path(), true).await;
     let response = send(&trash, "GET", "/hs-admin/upload", &cookies, None).await;
     assert_eq!(response.status().as_u16(), 501);
+}
+
+/// `query` sent to `admin-ajax` as a GET request, its nonces the session's.
+async fn got(site: &Arc<Site>, cookies: &str, query: &str) -> Response {
+    let mut query = query.to_string();
+    while let Some((head, tail)) = query.split_once("%nonce:") {
+        let (action, rest) = tail.split_once('%').unwrap();
+        let nonce = session_nonce(site, cookies, action).await;
+        query = format!("{head}{nonce}{rest}");
+    }
+    send(
+        site,
+        "GET",
+        &format!("/hs-admin/admin-ajax?{query}"),
+        cookies,
+        None,
+    )
+    .await
+}
+
+/// A file of the image crate's corpus.
+fn corpus(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../hyscribe-image/tests/corpus/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(path).unwrap()
+}
+
+/// `text` percent-encoded for a query string.
+fn urlencoded(text: &str) -> String {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_.".contains(byte);
+    text.bytes()
+        .map(|byte| match plain(&byte) {
+            true => char::from(byte).to_string(),
+            false => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// The preview of the attachment `id` for `history`, and its nonce the session's.
+async fn previewed(site: &Arc<Site>, cookies: &str, id: u64, history: &str) -> Response {
+    let nonce = session_nonce(site, cookies, &format!("image_editor-{id}")).await;
+    let history = urlencoded(history);
+    let uri = format!(
+        "/hs-admin/admin-ajax?action=imgedit-preview&postid={id}&_ajax_nonce={nonce}&history={history}"
+    );
+    send(site, "GET", &uri, cookies, None).await
+}
+
+/// A response's type and body.
+async fn streamed(response: Response) -> (u16, String, Vec<u8>) {
+    let status = response.status().as_u16();
+    let kind = response.headers().get("content-type");
+    let kind = kind.map_or("", |kind| kind.to_str().unwrap()).to_string();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    (status, kind, body.unwrap().to_vec())
+}
+
+fn size_of(bytes: &[u8]) -> (u32, u32) {
+    let size = hyscribe_image::header::getimagesize(bytes).unwrap();
+    (size.width, size.height)
+}
+
+/// The editor's preview: the image with its history made, at most 600
+/// pixels, as its own type; and what PHP answers `-1` or this does not port.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_image_preview_is_streamed_as_php_streams_it() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let put = |relative: &str, bytes: &[u8]| {
+        let path = dir.path().join("uploads").join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    // 801 is a JPEG, 805 a PNG.
+    let jpeg = corpus("big.jpg");
+    let (width, height) = size_of(&jpeg);
+    put("2026/03/sunset.jpg", &jpeg);
+    put("2024/01/dot.png", &corpus("rgb.png"));
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let preview = async |id: u64, history: &str| {
+        streamed(previewed(&site, &cookies, id, history).await).await
+    };
+    let (status, kind, bytes) = preview(801, "").await;
+    assert_eq!((status, kind.as_str()), (200, "image/jpeg"));
+    let scale = 600.0 / f64::from(width.max(height));
+    let fits = |side: u32| (f64::from(side) * scale).round() as u32;
+    let shown = if width.max(height) > 600 {
+        (fits(width), fits(height))
+    } else {
+        (width, height)
+    };
+    assert_eq!(size_of(&bytes), shown);
+    // A history of the editor, turned: the sides swap; one that is no JSON, or empty, is none.
+    let (_, _, turned) = preview(801, r#"[{"r":90}]"#).await;
+    assert_eq!(size_of(&turned), (shown.1, shown.0));
+    for history in ["no json", "0", "[]", "{}"] {
+        assert_eq!(preview(801, history).await.2, bytes, "{history}");
+    }
+    let (_, kind, small) = preview(805, r#"[{"c":{"x":10,"y":20,"w":100,"h":50}}]"#).await;
+    assert_eq!(kind, "image/png");
+    assert_eq!(size_of(&small), (100, 50));
+    // What PHP does and this does not: a history that is no list or has what is not ported.
+    for history in [
+        "[5]",
+        r#"[{"r":45}]"#,
+        r#"[{"c":{"x":-1,"y":0,"w":5,"h":5}}]"#,
+    ] {
+        assert_eq!(preview(801, history).await.0, 501, "{history}");
+    }
+    let nonce = session_nonce(&site, &cookies, "image_editor-801").await;
+    let uri = format!(
+        "/hs-admin/admin-ajax?action=imgedit-preview&postid=801&_ajax_nonce={nonce}&history[]=1"
+    );
+    assert_eq!(
+        send(&site, "GET", &uri, &cookies, None)
+            .await
+            .status()
+            .as_u16(),
+        501
+    );
+    // A file the uploads do not hold PHP reads by its URL; a type the file lacks is not ported.
+    assert_eq!(preview(812, "").await.0, 501);
+    put("2024/01/dot.png", &jpeg);
+    assert_eq!(preview(805, "").await.0, 501);
+    // An image a pixel off the size it would shrink to, or over a limit, is no preview: `wp_die( -1 )`.
+    let near = hyscribe_image::pixels::Pixels {
+        width: 601,
+        height: 100,
+        channels: 3,
+        data: vec![9; 601 * 100 * 3],
+    };
+    let kept = hyscribe_image::codec::Kept::default();
+    put(
+        "2024/01/dot.png",
+        &hyscribe_image::codec::encode(&near, "image/png", 82, &kept).unwrap(),
+    );
+    let (status, _, body) = preview(805, "").await;
+    assert_eq!((status, body), (200, b"-1".to_vec()));
+    let limits = hyscribe_config::ImageLimits {
+        bytes: 10,
+        ..Default::default()
+    };
+    let (held, held_cookies) = site_within(&db, dir.path(), false, limits).await;
+    let response = previewed(&held, &held_cookies, 801, "").await;
+    let (status, _, body) = streamed(response).await;
+    assert_eq!((status, body), (200, b"-1".to_vec()));
+    // A file exactly at the limit loads.
+    let exact = hyscribe_config::ImageLimits {
+        bytes: jpeg.len() as u64,
+        ..Default::default()
+    };
+    let (at, at_cookies) = site_within(&db, dir.path(), false, exact).await;
+    let (status, _, body) = streamed(previewed(&at, &at_cookies, 801, "").await).await;
+    assert_eq!(status, 200);
+    assert_ne!(body, b"-1".to_vec());
+    // Without an uploads folder there is no file to read.
+    let (bare, bare_cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let response = previewed(&bare, &bare_cookies, 801, "").await;
+    assert_eq!(response.status().as_u16(), 501);
+    // The nonce is the attachment's own, checked first.
+    let uri = "/hs-admin/admin-ajax?action=imgedit-preview&postid=801&_ajax_nonce=wrong";
+    let refused = send(&site, "GET", uri, &cookies, None).await;
+    assert_eq!(refused.status().as_u16(), 403);
+}
+
+/// The cache buster is a number of 1 to 99999.
+#[test]
+fn the_cache_buster_is_one_to_99999() {
+    use super::cache_buster;
+    assert_eq!(cache_buster(0), 1);
+    assert_eq!(cache_buster(98_998), 98_999);
+    assert_eq!(cache_buster(99_998), 99_999);
+    assert_eq!(cache_buster(99_999), 1);
+    assert_eq!(cache_buster(250_000), 50_003);
+}
+
+/// The panel offers a restore only where the backup holds an original file
+/// the attachment does not show.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_panel_offers_a_restore_where_the_original_differs() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let body = "action=image-editor&postid=801&_ajax_nonce=%nonce:image_editor-801%";
+    let plain = page_of(sent(&site, &cookies, body).await).await;
+    assert!(!plain.contains("Restore image"), "{plain}");
+    let backup = r#"a:1:{s:9:"full-orig";a:1:{s:4:"file";s:9:"other.jpg";}}"#;
+    let sql = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (801, '_wp_attachment_backup_sizes', '{backup}')"
+    );
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let offered = page_of(sent(&site, &cookies, body).await).await;
+    assert!(offered.contains("Restore image"), "{offered}");
+}
+
+/// The editor's thumbnail settings, which a filter turns on, are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_thumbnail_settings_of_the_editor_are_not_ported() {
+    struct Separately;
+    impl hyscribe_model::hooks::Dispatch for Separately {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "image_edit_thumbnails_separately"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            Value::Bool(true)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let body = "action=image-editor&postid=801&_ajax_nonce=%nonce:image_editor-801%";
+    assert_eq!(sent(&site, &cookies, body).await.status().as_u16(), 200);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
+    let asked = hyscribe_model::hooks::within(Some(dispatch), sent(&site, &cookies, body)).await;
+    assert_eq!(asked.status().as_u16(), 501);
+}
+
+/// The editor's panel and preview where the attachment has no metadata, no
+/// file, a file name that is no text, or is no post at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_answers_for_attachments_missing_their_rows() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let panel =
+        |id: u64| format!("action=image-editor&postid={id}&_ajax_nonce=%nonce:image_editor-{id}%");
+    let run = async |sql: &str| {
+        hyscribe_testkit::writes::run_sql(&db, sql.to_string())
+            .await
+            .unwrap()
+    };
+    // A post that does not exist has no panel and no preview.
+    let missing = sent(&site, &cookies, &panel(99999)).await;
+    assert_eq!(missing.status().as_u16(), 200);
+    let missing = previewed(&site, &cookies, 99999, "").await;
+    assert_ne!(missing.status().as_u16(), 500);
+    run("DELETE FROM wp_postmeta WHERE post_id = 801 AND meta_key = '_wp_attachment_metadata'")
+        .await;
+    assert_eq!(
+        sent(&site, &cookies, &panel(801)).await.status().as_u16(),
+        200
+    );
+    run("DELETE FROM wp_postmeta WHERE post_id = 801 AND meta_key = '_wp_attached_file'").await;
+    assert_eq!(
+        previewed(&site, &cookies, 801, "").await.status().as_u16(),
+        501
+    );
+}
+
+/// A restore answers with its message and the panel over the rows it left;
+/// what it cannot restore is an error with the panel, an image with no size
+/// the page `wp_die()`s with, and the editor's other tasks are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_answers_with_its_message_and_the_panel() {
+    struct Separately;
+    impl hyscribe_model::hooks::Dispatch for Separately {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "image_edit_thumbnails_separately"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            Value::Bool(true)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let backup = r#"a:2:{s:9:"full-orig";a:4:{s:5:"width";i:2560;s:6:"height";i:1280;s:8:"filesize";i:600000;s:4:"file";s:7:"big.jpg";}s:14:"thumbnail-orig";a:5:{s:4:"file";s:20:"big-orig-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:4000;}}"#;
+    let sql = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (812, '_wp_attachment_backup_sizes', '{backup}')"
+    );
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let task = |id: u64, task: &str| {
+        format!("action=image-editor&postid={id}&do={task}&_ajax_nonce=%nonce:image_editor-{id}%")
+    };
+    let restored = page_of(sent(&site, &cookies, &task(812, "restore")).await).await;
+    let head = "{\"success\":true,\"data\":{\"message\":{\"msg\":\"Image restored successfully.\"},\"html\":\"";
+    assert!(restored.starts_with(head), "{restored}");
+    assert!(restored.contains("imgedit-panel-812"), "{restored}");
+    // Nothing left to restore.
+    let again = page_of(sent(&site, &cookies, &task(801, "restore")).await).await;
+    let head = "{\"success\":false,\"data\":{\"message\":{\"error\":\"Cannot load image metadata.\"},\"html\":\"";
+    assert!(again.starts_with(head), "{again}");
+    // An attachment with no size dies with the page's message.
+    let sizeless = sent(&site, &cookies, &task(802, "restore")).await;
+    let said = page_of(sizeless).await;
+    assert_eq!(
+        said,
+        "Image data does not exist. Please re-upload the image."
+    );
+    for other in ["save", "scale"] {
+        let asked = sent(&site, &cookies, &task(812, other)).await;
+        assert_eq!(asked.status().as_u16(), 501, "{other}");
+    }
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Separately);
+    let body = task(812, "restore");
+    let apart = sent(&site, &cookies, &body);
+    let apart = hyscribe_model::hooks::within(Some(dispatch), apart).await;
+    assert_eq!(apart.status().as_u16(), 501);
+    // The settings turned on only once the rows are written leave the panel unported.
+    struct Later(std::sync::atomic::AtomicUsize);
+    impl hyscribe_model::hooks::Dispatch for Later {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "image_edit_thumbnails_separately"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Value::Bool(asked > 0)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let later: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Later(Default::default()));
+    let body = task(812, "restore");
+    let after = hyscribe_model::hooks::within(Some(later), sent(&site, &cookies, &body)).await;
+    assert_eq!(after.status().as_u16(), 501);
+}
+
+/// The editor's previews answer as PHP's: the type and size of the image,
+/// or what a refusal says, for each role and history of the golden.
+#[tokio::test(flavor = "multi_thread")]
+async fn image_previews_match_php() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    for (relative, name) in [
+        ("2026/03/sunset.jpg", "big.jpg"),
+        ("2024/01/dot.png", "rgb.png"),
+    ] {
+        let path = dir.path().join("uploads").join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, corpus(name)).unwrap();
+    }
+    let db = loaded().await;
+    let mut compared = 0;
+    for case in cases().iter().filter(|case| case.flags.contains("get")) {
+        as_role(&db, case.role).await;
+        let (site, cookies) = site(&db, dir.path(), false).await;
+        let what = format!("{} {}", case.role, case.body);
+        let (status, kind, body) = streamed(got(&site, &cookies, case.body).await).await;
+        assert_eq!(status, case.status, "{what}");
+        let ours = match case.flags.contains("image") {
+            true => {
+                let (width, height) = size_of(&body);
+                format!("{kind} {width}x{height}")
+            }
+            false => String::from_utf8(body).unwrap(),
+        };
+        assert_eq!(with_values(&case.answer, &ours), ours, "{what}");
+        compared += 1;
+    }
+    assert_eq!(compared, 16);
 }

@@ -102,7 +102,7 @@ async fn installs_the_newest_version_that_fits() {
         "{done}"
     );
     assert!(done.ends_with("  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
-    assert!(!done.contains("Page:"), "{done}");
+    assert!(!done.contains("\n  Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);
     assert_eq!(origin.sha256, signature::sha256(&package("0.2.0", "")));

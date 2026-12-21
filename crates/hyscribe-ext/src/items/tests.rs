@@ -57,6 +57,7 @@ fn every_grant_is_an_item() {
         "options.read:users_can_register",
         "users.profiles",
         "users.logins",
+        "users.capabilities",
         "users.meta:ext_title",
         "constants.read:WC_REMOVE_ALL_DATA",
         "uploads.files:ext-placeholder.png",
@@ -197,6 +198,7 @@ fn marked() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        capabilities_of_users: true,
         user_meta: one(),
         hash_schemes: one(),
         image_sizes: one(),
@@ -421,6 +423,10 @@ fn every_item_is_described() {
         said("users.logins"),
         ("Reads of users", "sign in names".into())
     );
+    assert_eq!(
+        said("users.capabilities"),
+        ("Reads of users", "what any user may do".into())
+    );
     assert!(said("database.personal").1.starts_with("commenters' email"));
     assert_eq!(
         said("database.read:posts"),
@@ -462,6 +468,7 @@ fn the_cautious_items() {
         "capabilities.mail",
         "request.client",
         "users.logins",
+        "users.capabilities",
         "database.personal",
         "database.write:postmeta",
         "roles.copy_from:administrator",
@@ -501,6 +508,7 @@ fn named_items_are_those_of_names() {
     assert!(!named("capabilities.mail:name"));
     assert!(named("capabilities.mail"));
     assert!(named("users.logins"));
+    assert!(named("users.capabilities"));
     assert!(named(HOOKS));
     assert!(named(LIMITS));
     assert!(!named("capabilities.options"));

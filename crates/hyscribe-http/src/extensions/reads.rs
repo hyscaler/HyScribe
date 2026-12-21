@@ -7,25 +7,28 @@
 //! when public on the site, and a list up to its `number`.
 
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::{Post, PostQuery, Term, User, UserField, UserOrder, UserQuery};
+use hyscribe_model::{Post, PostQuery, Term, TermQuery, User, UserField, UserOrder, UserQuery};
 use hyscribe_phpser::{Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::balance::force_balance_tags;
-use hyscribe_render::formatting::sanitize_user;
+use hyscribe_render::formatting::{sanitize_title, sanitize_user};
 use hyscribe_render::permalinks::{
     author_posts_url, permalink, post_type_archive_link, search_link, term_link,
 };
 use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms};
+use hyscribe_render::types::Taxonomy;
+use tokio::runtime::Handle;
 
 use super::UNSERVED;
 use crate::Site;
 use crate::admin::object;
+use crate::extensions::user_can;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 16] = [
+pub(super) const NAMES: [&str; 22] = [
     "get_permalink",
     "get_post_type_archive_link",
     "the_title_attribute",
@@ -42,6 +45,12 @@ pub(super) const NAMES: [&str; 16] = [
     "get_the_terms",
     "get_term",
     "get_terms",
+    "taxonomy_exists",
+    "get_taxonomy",
+    "get_taxonomies",
+    "get_object_taxonomies",
+    "get_term_by",
+    "user_can",
 ];
 
 /// What a read of a post answers when the extension may not read its type.
@@ -54,9 +63,18 @@ const MOST: i64 = 1000;
 /// published posts make their authors public.
 pub(super) const LINKED: [&str; 3] = ["post", "page", "attachment"];
 
-/// The taxonomies `get_terms()` lists as PHP does: those whose hierarchy
-/// the host knows.
+/// The core taxonomies `get_terms()` lists as PHP does: those whose hierarchy
+/// the host knows. The extensions' own are listed too.
 const LISTED: [&str; 3] = ["category", "post_tag", "post_format"];
+
+/// The taxonomies core registers that an extension may read, in the order
+/// core registers them: name, label, singular label and whether
+/// hierarchical. Their object type is `post`.
+const CORE: [(&str, &str, &str, bool); 3] = [
+    ("category", "Categories", "Category", true),
+    ("post_tag", "Tags", "Tag", false),
+    ("post_format", "Formats", "Format", false),
+];
 
 /// Which post types an extension may read.
 type Readable<'a> = &'a (dyn Fn(&str) -> bool + Sync);
@@ -211,7 +229,7 @@ pub(super) fn answer(
             term.map_or(Value::Null, |term| wp_term(&taxonomy, &term))
         }
         ("get_terms", [Value::Array(asked)]) => {
-            let (args, ids) = term_args(asked)?;
+            let (args, ids) = term_args(reads, asked)?;
             let terms = keyed_terms(reads, &args);
             match ids {
                 true => list(terms.iter().map(|(_, term)| int(term.id))),
@@ -224,6 +242,75 @@ pub(super) fn answer(
                     Value::Array(terms.iter().map(keyed).collect())
                 }
             }
+        }
+        ("taxonomy_exists", [Value::String(name)]) => {
+            Value::Bool(known(reads, &String::from_utf8_lossy(name)).is_some())
+        }
+        ("get_taxonomy", [Value::String(name)]) => {
+            known(reads, &String::from_utf8_lossy(name)).map_or(Value::Bool(false), taxonomy_value)
+        }
+        ("get_taxonomies", [] | [_] | [_, _]) => {
+            let filters = match args.first() {
+                None => &[][..],
+                Some(Value::Array(filters)) => filters,
+                Some(_) => return Err(UNSERVED),
+            };
+            let mut kept = Vec::new();
+            for each in taxonomies(reads) {
+                if matches(&each, filters)? {
+                    kept.push(each);
+                }
+            }
+            output(kept, args.get(1), true)?
+        }
+        ("get_object_taxonomies", [Value::String(object)] | [Value::String(object), _]) => {
+            let object = String::from_utf8_lossy(object);
+            let of = taxonomies(reads)
+                .into_iter()
+                .filter(|known| known.object_types.iter().any(|kind| *kind == object));
+            output(of.collect(), args.get(1), false)?
+        }
+        // The `slug` and the ID of a term, which `get_terms()` and
+        // `get_term()` read the same way.
+        ("get_term_by", [Value::String(field), value, Value::String(taxonomy)]) => {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            if known(reads, &taxonomy).is_none() {
+                return Ok(Value::Bool(false));
+            }
+            let found = match &field[..] {
+                b"id" | b"ID" | b"term_id" => reads.term(positive(value)?, &taxonomy),
+                b"slug" => {
+                    let Value::String(slug) = value else {
+                        return Err(UNSERVED);
+                    };
+                    let slug = sanitize_title(slug);
+                    let query = TermQuery {
+                        taxonomy: taxonomy.clone().into_owned(),
+                        slugs: vec![slug],
+                        limit: Some(1),
+                        ..TermQuery::default()
+                    };
+                    reads.term_query(&query).into_iter().next()
+                }
+                _ => return Err(UNSERVED),
+            };
+            found.map_or(Value::Bool(false), |term| wp_term(&taxonomy, &term))
+        }
+        // No user, as ID 0 or less is, can do anything.
+        ("user_can", [Value::Int(user), Value::String(_), ..]) if *user <= 0 => Value::Bool(false),
+        ("user_can", [user, Value::String(capability), rest @ ..]) => {
+            let user = positive(user)?;
+            let capability = String::from_utf8_lossy(capability);
+            let asked = match (POST_META.contains(&&*capability), rest) {
+                (_, []) => Vec::new(),
+                (true, [id]) => {
+                    post(reads, id, readable)?;
+                    vec![id.clone()]
+                }
+                _ => return Err(UNSERVED),
+            };
+            let now = (Handle::current(), crate::now());
+            Value::Bool(user_can((site, now.0, now.1), user, (&capability, &asked)))
         }
         _ => return Err(UNSERVED),
     })
@@ -320,6 +407,132 @@ fn shown(reads: &Reads<'_>, post: Option<Post>) -> Result<Option<Post>, &'static
     match post {
         Some(post) if post_status(reads, &post) != "publish" => Err(HIDDEN),
         post => Ok(post),
+    }
+}
+
+/// The capabilities of a post that take its ID, which `user_can()` answers
+/// for a post of a type the extension may read.
+const POST_META: [&str; 8] = [
+    "edit_post",
+    "delete_post",
+    "read_post",
+    "publish_post",
+    "edit_page",
+    "delete_page",
+    "read_page",
+    "publish_page",
+];
+
+/// A taxonomy as `get_taxonomy()` answers it.
+struct Known {
+    name: String,
+    label: Vec<u8>,
+    singular: Vec<u8>,
+    object_types: Vec<String>,
+    hierarchical: bool,
+    queryable: bool,
+    builtin: bool,
+}
+
+/// The taxonomies `get_taxonomies()` lists, in the order they are
+/// registered: those of [`CORE`], then the extensions'.
+fn taxonomies(reads: &Reads<'_>) -> Vec<Known> {
+    let core = CORE.map(|(name, label, singular, hierarchical)| Known {
+        name: name.into(),
+        label: label.into(),
+        singular: singular.into(),
+        object_types: vec!["post".into()],
+        hierarchical,
+        queryable: true,
+        builtin: true,
+    });
+    let registered = |taxonomy: &Taxonomy| Known {
+        name: taxonomy.name.clone(),
+        label: taxonomy.label.clone(),
+        singular: taxonomy.singular.clone(),
+        object_types: taxonomy.object_types.clone(),
+        hierarchical: taxonomy.hierarchical,
+        queryable: taxonomy.queryable,
+        builtin: false,
+    };
+    let own = reads.taxonomies().iter().map(registered);
+    core.into_iter().chain(own).collect()
+}
+
+/// The taxonomy `name`, none when none is registered.
+fn known(reads: &Reads<'_>, name: &str) -> Option<Known> {
+    taxonomies(reads)
+        .into_iter()
+        .find(|known| known.name == name)
+}
+
+/// The taxonomy as the fields of `WP_Taxonomy` the host reads: its
+/// `label` and `singular_name` are those of its `labels`.
+fn taxonomy_value(taxonomy: Known) -> Value {
+    let types = taxonomy.object_types.iter();
+    let types = list(types.map(|kind| Value::String(kind.clone().into_bytes())));
+    object(vec![
+        ("name", Value::String(taxonomy.name.into_bytes())),
+        ("label", Value::String(taxonomy.label)),
+        ("singular_name", Value::String(taxonomy.singular)),
+        ("object_type", types),
+        ("hierarchical", Value::Bool(taxonomy.hierarchical)),
+        ("publicly_queryable", Value::Bool(taxonomy.queryable)),
+        ("_builtin", Value::Bool(taxonomy.builtin)),
+    ])
+}
+
+/// `wp_filter_object_list( $wp_taxonomies, $args, 'and' )` for the fields
+/// of [`taxonomy_value`] a list may filter by, as booleans or, for
+/// `object_type`, a list of names.
+fn matches(taxonomy: &Known, filters: &[(Key, Value)]) -> Result<bool, &'static str> {
+    for (key, wanted) in filters {
+        let Key::String(key) = key else {
+            return Err(UNSERVED);
+        };
+        let held = match (&key[..], wanted) {
+            (b"hierarchical", Value::Bool(wanted)) => taxonomy.hierarchical == *wanted,
+            (b"publicly_queryable", Value::Bool(wanted)) => taxonomy.queryable == *wanted,
+            (b"_builtin", Value::Bool(wanted)) => taxonomy.builtin == *wanted,
+            (b"object_type", Value::Array(wanted)) => {
+                let wanted: Vec<Vec<u8>> = wanted
+                    .iter()
+                    .map(|(_, kind)| kind.to_php_string())
+                    .collect();
+                let held: Vec<&[u8]> = taxonomy.object_types.iter().map(String::as_bytes).collect();
+                wanted == held
+            }
+            _ => return Err(UNSERVED),
+        };
+        if !held {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A list of taxonomies as `$output` asks for it: their names, or their
+/// fields by name. `get_taxonomies()` keeps the names as the keys of its
+/// names too, as `wp_list_pluck()` keeps them; `get_object_taxonomies()`
+/// lists them.
+fn output(list_of: Vec<Known>, output: Option<&Value>, keyed: bool) -> Result<Value, &'static str> {
+    let name = |known: &Known| Value::String(known.name.clone().into_bytes());
+    let key = |known: &Known| Key::String(known.name.clone().into_bytes());
+    match output.map(Value::to_php_string).as_deref() {
+        None | Some(b"names") if keyed => Ok(Value::Array(
+            list_of
+                .iter()
+                .map(|known| (key(known), name(known)))
+                .collect(),
+        )),
+        None | Some(b"names") => Ok(list(list_of.iter().map(name))),
+        Some(b"objects") => Ok(Value::Array(
+            list_of
+                .into_iter()
+                .map(|known| (key(&known), taxonomy_value(known)))
+                .collect(),
+        )),
+        Some(_) => Err(UNSERVED),
     }
 }
 
@@ -438,9 +651,9 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
     })
 }
 
-/// `get_terms( $args )` of one taxonomy of [`LISTED`], and whether its
-/// `fields` asks for IDs.
-fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
+/// `get_terms( $args )` of one taxonomy of [`LISTED`] or one an extension
+/// registered, and whether its `fields` asks for IDs.
+fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
     let served = [
         "taxonomy",
         "hide_empty",
@@ -450,6 +663,7 @@ fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
         "order",
         "fields",
         "parent",
+        "include",
     ];
     only(asked, &served)?;
     let get = |name| lookup(asked, name);
@@ -462,7 +676,8 @@ fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
         _ => return Err(UNSERVED),
     };
     let taxonomy = String::from_utf8_lossy(taxonomy).into_owned();
-    if !LISTED.contains(&taxonomy.as_str()) {
+    let registered = || reads.taxonomies().iter().any(|own| own.name == taxonomy);
+    if !LISTED.contains(&taxonomy.as_str()) && !registered() {
         return Err(UNSERVED);
     }
     let ids = match get("fields").map(Value::to_php_string).as_deref() {
@@ -477,8 +692,18 @@ fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
         Some(Value::Int(parent)) => Some(*parent),
         Some(_) => return Err(UNSERVED),
     };
+    // Terms by ID, at most as many as a list holds.
+    let include = match get("include") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(ids)) if i64::try_from(ids.len()).is_ok_and(|n| n <= MOST) => {
+            let id = |(_, id): &(Key, Value)| positive(id);
+            ids.iter().map(id).collect::<Result<_, _>>()?
+        }
+        Some(_) => return Err(UNSERVED),
+    };
     let (number, offset) = page(asked)?;
     let args = TermArgs {
+        include,
         taxonomy,
         parent,
         number,

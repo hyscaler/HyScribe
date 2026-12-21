@@ -386,6 +386,7 @@ pub fn grants() -> Grants {
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,
+        capabilities_of_users: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         hash_schemes: names("ext_scheme"),
         image_sizes: names("ext_wide ext_crop ext_corner"),

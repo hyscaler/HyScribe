@@ -2078,3 +2078,122 @@ fn image_sizes_are_added_in_init() {
         );
     });
 }
+
+/// `not_handled()` sends the page the host draws as a `501` that no one
+/// caches, from a page view or an Ajax action alike.
+#[test]
+fn not_handled_sends_the_hosts_page() {
+    use crate::rewrite;
+    let host = host();
+    let unserved = SdkError::Invalid("not_handled_page is not served by the test host".into());
+    assert_eq!(rewrite::not_handled(), Err(unserved));
+    host.state(|state| {
+        state
+            .values
+            .insert("not_handled_page".into(), Value::Int(1))
+    });
+    let no_page = SdkError::Failed("Int(1) is no page".into());
+    assert_eq!(rewrite::not_handled(), Err(no_page));
+    host.state(|state| {
+        state
+            .values
+            .insert("not_handled_page".into(), text("<p>No</p>"))
+    });
+    let headers = [
+        ("Content-Type", "text/html; charset=UTF-8"),
+        ("Expires", "Wed, 11 Jan 1984 05:00:00 GMT"),
+        (
+            "Cache-Control",
+            "no-cache, must-revalidate, max-age=0, no-store, private",
+        ),
+    ]
+    .map(|(name, value)| (name.to_string(), value.to_string()))
+    .to_vec();
+    let sent = Some(Answer::Sent(501, headers, b"<p>No</p>".to_vec()));
+    assert_eq!(rewrite::not_handled(), Ok(()));
+    assert_eq!(host.state(|state| state.answer.take()), sent);
+    assert_eq!(ajax::not_handled(), Ok(()));
+    assert_eq!(host.state(|state| state.answer.take()), sent);
+}
+
+/// The taxonomies and terms an extension discovers cross by name, a bool
+/// as a bool and the rest as JSON.
+#[test]
+fn taxonomies_cross_by_name() {
+    let host = host();
+    let json = |json: &str| Value::Json(json.into());
+    let values = [
+        ("taxonomy_exists[Text(\"category\")]", Value::Bool(true)),
+        ("taxonomy_exists[Text(\"nope\")]", Value::Bool(false)),
+        ("taxonomy_exists[Text(\"odd\")]", Value::Int(1)),
+        (
+            "get_taxonomy[Text(\"category\")]",
+            json("{\"name\":\"category\"}"),
+        ),
+        ("get_taxonomy[Text(\"nope\")]", Value::Bool(false)),
+        (
+            "get_taxonomies[Json(\"{}\"), Text(\"names\")]",
+            json("[\"category\"]"),
+        ),
+        (
+            "get_object_taxonomies[Text(\"post\"), Text(\"objects\")]",
+            json("{\"category\":{}}"),
+        ),
+        (
+            "get_term_by[Text(\"slug\"), Text(\"a\"), Text(\"category\")]",
+            json("{\"term_id\":1}"),
+        ),
+        (
+            "get_term_by[Text(\"id\"), Int(9), Text(\"category\")]",
+            Value::Bool(false),
+        ),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(reads::taxonomy_exists("category"), Ok(true));
+    assert_eq!(reads::taxonomy_exists("nope"), Ok(false));
+    let odd = SdkError::Failed("Int(1) is no bool".into());
+    assert_eq!(reads::taxonomy_exists("odd"), Err(odd));
+    assert_eq!(
+        reads::get_taxonomy("category"),
+        Ok(json("{\"name\":\"category\"}"))
+    );
+    assert_eq!(reads::get_taxonomy("nope"), Ok(Value::Bool(false)));
+    assert_eq!(
+        reads::get_taxonomies("{}", "names"),
+        Ok(json("[\"category\"]"))
+    );
+    let objects = reads::get_object_taxonomies("post", "objects");
+    assert_eq!(objects, Ok(json("{\"category\":{}}")));
+    let by_slug = reads::get_term_by("slug", &text("a"), "category");
+    assert_eq!(by_slug, Ok(json("{\"term_id\":1}")));
+    let none = reads::get_term_by("id", &Value::Int(9), "category");
+    assert_eq!(none, Ok(Value::Bool(false)));
+}
+
+/// Any user's capabilities cross as a bool, the user as a PHP integer.
+#[test]
+fn another_user_s_capabilities_cross_as_a_bool() {
+    let host = host();
+    let values = [
+        ("user_can[Int(2), Text(\"edit_posts\")]", Value::Bool(true)),
+        (
+            "user_can[Int(2), Text(\"edit_post\"), Int(5)]",
+            Value::Bool(false),
+        ),
+        (
+            "user_can[Int(9223372036854775807), Text(\"read\")]",
+            Value::Int(1),
+        ),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(users::user_can(2, "edit_posts", &[]), Ok(true));
+    assert_eq!(users::user_can(2, "edit_post", &[Value::Int(5)]), Ok(false));
+    let odd = SdkError::Failed("Int(1) is no bool".into());
+    assert_eq!(users::user_can(u64::MAX, "read", &[]), Err(odd));
+}

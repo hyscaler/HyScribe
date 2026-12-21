@@ -566,6 +566,31 @@ impl Site for TestSite {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))
             }
+            // Every taxonomy there is, by name or with its name as a field.
+            ContextCall::Get(name, args)
+                if matches!(name.as_str(), "get_taxonomies" | "get_object_taxonomies")
+                    && args
+                        .first()
+                        .is_none_or(|first| first.to_php_string() != b"text") =>
+            {
+                let names = ["nav_menu", "category", "post_tag", "ext_kind"];
+                let objects = args
+                    .last()
+                    .is_some_and(|out| out.to_php_string() == b"objects");
+                let entries = names.iter().zip(0_i64..).map(|(name, n)| match objects {
+                    true => (
+                        Key::String(name.as_bytes().to_vec()),
+                        Value::Array(vec![(Key::String(b"name".to_vec()), text(name))]),
+                    ),
+                    false => (Key::Int(n), text(name)),
+                });
+                Value::Array(entries.collect())
+            }
+            ContextCall::Get(name, _)
+                if matches!(name.as_str(), "taxonomy_exists" | "user_can") =>
+            {
+                Value::Bool(true)
+            }
             ContextCall::Get(name, args) => {
                 fails(name)?;
                 if args
@@ -2914,6 +2939,20 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
     Ok(())
 }
 
+/// `user_can()` of another user needs `[users] capabilities`, which the
+/// grants of users' profiles do not give.
+#[test]
+fn another_user_s_capabilities_need_their_grant() -> Result<(), Fault> {
+    let without = Grants {
+        capabilities_of_users: false,
+        ..grants()
+    };
+    let found = reads_with(without)?;
+    let denied = r#"Err(SdkError::Denied("[users] capabilities is not in the manifest"))"#;
+    assert!(found.ends_with(denied), "{found}");
+    Ok(())
+}
+
 /// What the reads round answers with `grants`.
 fn reads_with(grants: Grants) -> Result<String, Fault> {
     let host = Host::new()?;
@@ -2954,6 +2993,22 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         invalid("get_terms names its taxonomy"),
         invalid("get_terms names its taxonomy"),
     ];
+    let no_nav = denied("taxonomy nav_menu is not in the manifest's [taxonomies] read");
+    let names = r#"Ok(Json("[\"category\",\"post_tag\",\"ext_kind\"]"))"#;
+    let taxonomies = [
+        "Ok(true)".to_string(),
+        no_nav.clone(),
+        r#"Ok(Text("get_taxonomy(ext_kind)"))"#.into(),
+        no_nav.clone(),
+        r#"Ok(Text("get_term_by(slug,a,category)"))"#.into(),
+        no_nav,
+        invalid("get_term_by names its taxonomy"),
+        names.into(),
+        r#"Ok(Json("{\"category\":{\"name\":\"category\"},\"post_tag\":{\"name\":\"post_tag\"},\"ext_kind\":{\"name\":\"ext_kind\"}}"))"#.into(),
+        names.into(),
+        r#"Ok(Text("get_object_taxonomies(text,names)"))"#.into(),
+        "Ok(true)".into(),
+    ];
     let not_a_count = r#"Err(SdkError::Failed("\"count_user_posts(1,Array,1)\" is not a count"))"#;
     let profile = [
         r#"Ok("get_the_author_meta(display_name,1)")"#,
@@ -2992,7 +3047,11 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     ];
     let owned =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
-    let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
+    let joined = |users: Vec<Vec<String>>| {
+        [terms.to_vec(), users.concat(), taxonomies.to_vec()]
+            .concat()
+            .join(" ")
+    };
     let by_slug = r#"Ok(Text("get_user_by(slug,a)"))"#.to_string();
     let no_email = denied("user_email needs [database] personal");
     let all = joined(vec![

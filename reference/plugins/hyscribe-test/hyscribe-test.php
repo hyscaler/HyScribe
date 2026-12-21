@@ -1963,7 +1963,75 @@ function hyscribe_test_reads( $group ) {
 		);
 		return array_map( 'url_to_postid', $urls );
 	}
+	// The taxonomies the extension's manifest reads, as the host lists them.
+	$readable = function ( $taxonomies ) {
+		return array_intersect_key( $taxonomies, array_flip( array( 'category', 'post_tag' ) ) );
+	};
+	$taxonomy = function ( $taxonomy ) {
+		return $taxonomy instanceof WP_Taxonomy ? array(
+			'name'               => $taxonomy->name,
+			'label'              => $taxonomy->label,
+			'singular_name'      => $taxonomy->labels->singular_name,
+			'object_type'        => $taxonomy->object_type,
+			'hierarchical'       => $taxonomy->hierarchical,
+			'publicly_queryable' => $taxonomy->publicly_queryable,
+			'_builtin'           => $taxonomy->_builtin,
+		) : false;
+	};
+	$by = function ( $field, $value, $taxonomy ) {
+		$term = get_term_by( $field, $value, $taxonomy );
+		return $term instanceof WP_Term ? hyscribe_test_terms( array( $term ) )[0] : false;
+	};
 	switch ( $group ) {
+		case 'taxonomies':
+			return array(
+				'exists'       => taxonomy_exists( 'category' ),
+				'no_taxonomy'  => taxonomy_exists( 'nope' ),
+				'tag'          => $taxonomy( get_taxonomy( 'post_tag' ) ),
+				'no_object'    => $taxonomy( get_taxonomy( 'nope' ) ),
+				'all'          => $readable( get_taxonomies() ),
+				'hierarchical' => $readable( get_taxonomies( array( 'hierarchical' => true ) ) ),
+				'builtin'      => array_map(
+					$taxonomy,
+					$readable(
+						get_taxonomies(
+							array(
+								'_builtin'    => true,
+								'object_type' => array( 'post' ),
+							),
+							'objects'
+						)
+					)
+				),
+				'of_post'      => array_values( array_intersect( get_object_taxonomies( 'post' ), array( 'category', 'post_tag' ) ) ),
+				'of_page'      => array_values( array_intersect( get_object_taxonomies( 'page' ), array( 'category', 'post_tag' ) ) ),
+				'by_slug'      => $by( 'slug', 'child', 'category' ),
+				'by_id'        => $by( 'id', 821, 'post_tag' ),
+				'other_kind'   => $by( 'id', 821, 'category' ),
+				'no_term'      => $by( 'slug', 'nope', 'category' ),
+				'included'     => $listed(
+					array(
+						'taxonomy'   => 'post_tag',
+						'hide_empty' => false,
+						'number'     => 10,
+						'include'    => array( 822, 821 ),
+						'orderby'    => 'include',
+					)
+				),
+			);
+		case 'capabilities':
+			return array(
+				'admin'         => user_can( 1, 'manage_options' ),
+				'administrator' => user_can( 1, 'administrator' ),
+				'author'        => user_can( 801, 'manage_options' ),
+				'writes'        => user_can( 801, 'edit_posts' ),
+				'reader'        => user_can( 802, 'edit_posts' ),
+				'reads'         => user_can( 802, 'read' ),
+				'own_post'      => user_can( 801, 'edit_post', 831 ),
+				'others_post'   => user_can( 802, 'edit_post', 831 ),
+				'admin_post'    => user_can( 1, 'delete_post', 831 ),
+				'no_user'       => user_can( 999, 'read' ),
+			);
 		case 'links':
 			return array(
 				'post'       => get_permalink( 1 ),

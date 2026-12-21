@@ -33,6 +33,12 @@ fn answered(success: bool, data: Option<&str>) -> alloc::string::String {
     }
 }
 
+/// HyScribe's `501` page "Not handled by HyScribe", for an Ajax action the
+/// extension cannot serve; see [`crate::rewrite::not_handled`].
+pub fn not_handled() -> Result<(), SdkError> {
+    crate::rewrite::not_handled()
+}
+
 /// `wp_die( $message, '', $status )` in an Ajax request: the message alone.
 pub fn wp_die(message: &str, status: u16) -> Result<(), SdkError> {
     let headers = [("Content-Type", "text/html; charset=UTF-8")];

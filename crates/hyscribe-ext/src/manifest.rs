@@ -44,6 +44,9 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with `[users] capabilities`: `user_can()` for any user.
+pub const USER_CAN: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -194,6 +197,7 @@ impl Manifest {
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
+                capabilities_of_users: users.flag("capabilities"),
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
@@ -319,6 +323,11 @@ impl Manifest {
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));
+        }
+        if self.grants.capabilities_of_users && !since(&self.sdk, USER_CAN) {
+            return Err(format!(
+                "[users] capabilities needs SDK {USER_CAN} or later"
+            ));
         }
         let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
         if uploads > 0 && !since(&self.sdk, BASICS) {

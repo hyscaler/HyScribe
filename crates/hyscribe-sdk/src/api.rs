@@ -1245,6 +1245,31 @@ pub mod rewrite {
         wit::respond(status, &headers, body)
     }
 
+    /// HyScribe's own answer to a request it does not handle: the `501`
+    /// page "Not handled by HyScribe", as the host draws it, never cached.
+    /// It is sent as [`respond`] sends an answer (on `parse_request`,
+    /// `template_redirect` or an Ajax action) and ends the request, for a
+    /// page or a script alike, where the host's own `501` is left as it is
+    /// for a script or an answer with a type.
+    pub fn not_handled() -> Result<(), SdkError> {
+        let page = match crate::context::get("not_handled_page", &[])? {
+            crate::Value::Text(page) => page,
+            other => return Err(SdkError::Failed(alloc::format!("{other:?} is no page"))),
+        };
+        respond(
+            501,
+            &[
+                ("Content-Type", "text/html; charset=UTF-8"),
+                ("Expires", "Wed, 11 Jan 1984 05:00:00 GMT"),
+                (
+                    "Cache-Control",
+                    "no-cache, must-revalidate, max-age=0, no-store, private",
+                ),
+            ],
+            page.as_bytes(),
+        )
+    }
+
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`.
     pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
         wit::redirect(location, status, x_redirect_by)

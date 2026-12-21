@@ -122,6 +122,7 @@ send = [
 [users]
 profiles = true
 logins = true
+capabilities = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 
 [database]

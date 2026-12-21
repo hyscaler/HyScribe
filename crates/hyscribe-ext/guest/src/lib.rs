@@ -2600,6 +2600,11 @@ fn front_round() -> Answer {
 
 type Read = Result<Value, SdkError>;
 
+/// A bool as the JSON a line prints.
+fn boolean(is: bool) -> Value {
+    Value::Json(is.to_string())
+}
+
 /// A link, `false` for none as PHP answers it.
 fn linked(link: Result<Option<String>, SdkError>) -> Read {
     link.map(|link| link.map_or(Value::Bool(false), Value::Text))
@@ -2751,6 +2756,47 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ),
             ),
         ],
+        // The taxonomies the manifest reads (`category` and `post_tag`),
+        // and any user's capabilities, as `reference/plugins/hyscribe-test`
+        // prints them.
+        "taxonomies" => vec![
+            ("exists", reads::taxonomy_exists("category").map(boolean)),
+            ("no_taxonomy", reads::taxonomy_exists("nope").map(boolean)),
+            ("tag", reads::get_taxonomy("post_tag")),
+            ("no_object", reads::get_taxonomy("nope")),
+            ("all", reads::get_taxonomies("{}", "names")),
+            ("hierarchical", reads::get_taxonomies(r#"{"hierarchical":true}"#, "names")),
+            ("builtin", reads::get_taxonomies(r#"{"_builtin":true,"object_type":["post"]}"#, "objects")),
+            ("of_post", reads::get_object_taxonomies("post", "names")),
+            ("of_page", reads::get_object_taxonomies("page", "names")),
+            ("by_slug", reads::get_term_by("slug", &Value::Text("child".into()), "category")),
+            ("by_id", reads::get_term_by("id", &Value::Int(821), "post_tag")),
+            ("other_kind", reads::get_term_by("id", &Value::Int(821), "category")),
+            ("no_term", reads::get_term_by("slug", &Value::Text("nope".into()), "category")),
+            (
+                "included",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":false,"number":10,"include":[822,821],"orderby":"include"}"#,
+                ),
+            ),
+        ],
+        "capabilities" => {
+            let can = |user, capability: &str, args: &[Value]| {
+                hyscribe_sdk::users::user_can(user, capability, args).map(boolean)
+            };
+            vec![
+                ("admin", can(1, "manage_options", &[])),
+                ("administrator", can(1, "administrator", &[])),
+                ("author", can(801, "manage_options", &[])),
+                ("writes", can(801, "edit_posts", &[])),
+                ("reader", can(802, "edit_posts", &[])),
+                ("reads", can(802, "read", &[])),
+                ("own_post", can(801, "edit_post", &[Value::Int(831)])),
+                ("others_post", can(802, "edit_post", &[Value::Int(831)])),
+                ("admin_post", can(1, "delete_post", &[Value::Int(831)])),
+                ("no_user", can(999, "read", &[])),
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -3009,6 +3055,18 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &hyscribe_sdk::users::get_user_by_slug("a"),
         &hyscribe_sdk::users::get_user_by_login("a"),
         &hyscribe_sdk::users::get_user_by_email("a"),
+        &reads::taxonomy_exists("category"),
+        &reads::taxonomy_exists("nav_menu"),
+        &reads::get_taxonomy("ext_kind"),
+        &reads::get_taxonomy("nav_menu"),
+        &reads::get_term_by("slug", &Value::Text("a".into()), "category"),
+        &reads::get_term_by("slug", &Value::Text("a".into()), "nav_menu"),
+        &context::get("get_term_by", &[]),
+        &reads::get_taxonomies("{}", "names"),
+        &reads::get_taxonomies("{}", "objects"),
+        &reads::get_object_taxonomies("post", "names"),
+        &reads::get_object_taxonomies("text", "names"),
+        &hyscribe_sdk::users::user_can(1, "edit_posts", &[]),
     ])
 }
 

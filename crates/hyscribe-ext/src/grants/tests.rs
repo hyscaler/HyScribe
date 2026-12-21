@@ -32,6 +32,7 @@ fn grants() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        capabilities_of_users: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
@@ -793,7 +794,8 @@ fn lists_what_it_asks_for() {
         listed[28].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
-            "sign in names"
+            "sign in names",
+            "what any user may do"
         ]
     );
     assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
@@ -1191,4 +1193,30 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// What a user other than the current one may do needs `[users]
+/// capabilities`, which no other grant of users gives.
+#[test]
+fn other_users_capabilities_need_their_grant() {
+    let with = Grants {
+        capabilities_of_users: true,
+        ..Grants::default()
+    };
+    assert_eq!(with.user_capabilities(), Ok(()));
+    let others = Grants {
+        profiles: true,
+        logins: true,
+        ..Grants::default()
+    };
+    let missing = Err("[users] capabilities is not in the manifest".to_string());
+    assert_eq!(others.user_capabilities(), missing);
+    assert_eq!(Grants::default().user_capabilities(), missing);
+    // The listing names it among the reads of users.
+    let listed = with.listed();
+    let users = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Reads of users");
+    let words = vec!["what any user may do".to_string()];
+    assert_eq!(users.map(|(_, items)| items.clone()), Some(words));
 }

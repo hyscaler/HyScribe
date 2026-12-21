@@ -74,6 +74,10 @@ pub struct Grants {
     pub profiles: bool,
     /// `[users] logins`: the names users sign in with, beside `profiles`.
     pub logins: bool,
+    /// `[users] capabilities`: whether any user may do something, which is
+    /// private to the user (SDK 0.9): `user_can()` for a user other than
+    /// the current one.
+    pub capabilities_of_users: bool,
     /// `[users] meta`: the user meta keys of its own it reads, a name or a
     /// prefix ending in `*`, of the users `profiles` would show.
     pub user_meta: BTreeSet<String>,
@@ -601,6 +605,9 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let can = self
+            .capabilities_of_users
+            .then(|| "what any user may do".to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -688,7 +695,7 @@ impl Grants {
             ),
             (
                 "Reads of users",
-                profiles.into_iter().chain(logins).collect(),
+                profiles.into_iter().chain(logins).chain(can).collect(),
             ),
             (
                 "User meta it reads",
@@ -1062,6 +1069,13 @@ impl Grants {
         let granted = self.read_taxonomies.contains(name) || self.taxonomies.contains(name);
         allow(granted, || {
             format!("taxonomy {name} is not in the manifest's [taxonomies] read")
+        })
+    }
+
+    /// What a user other than the current one may do.
+    pub(crate) fn user_capabilities(&self) -> Result<(), String> {
+        allow(self.capabilities_of_users, || {
+            "[users] capabilities is not in the manifest".into()
         })
     }
 

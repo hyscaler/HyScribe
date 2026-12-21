@@ -41,3 +41,25 @@ async fn helpers_run_the_host_s_ports() {
     assert_eq!(answer(&site, "wp_kses", &[text("a")]), Err(UNSERVED));
     assert_eq!(answer(&site, "esc_js", &[Value::Int(1)]), Err(UNSERVED));
 }
+
+/// The page of a request HyScribe does not handle is the one the `501`
+/// middleware draws, whole, for an extension to send as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_not_handled_page_is_the_host_s_own() {
+    let site = crate::tests::oracle_site().await;
+    let page = answer(&site, "not_handled_page", &[]);
+    assert_eq!(page, Ok(Value::String(crate::not_handled_page())));
+    let Ok(Value::String(page)) = page else {
+        panic!("{page:?}");
+    };
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("<title>Not handled by HyScribe</title>"),
+        "{page}"
+    );
+    assert!(page.contains("does not handle this request yet"), "{page}");
+    assert_eq!(
+        answer(&site, "not_handled_page", &[text("x")]),
+        Err(UNSERVED)
+    );
+}

@@ -64,11 +64,12 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
+    ("users.capabilities", |g| &mut g.capabilities_of_users),
     ("database.personal", |g| &mut g.database.personal),
 ];
 
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -150,6 +151,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("headers.send", "Response headers it sends"),
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
+    ("users.capabilities", "Reads of users"),
     ("users.meta", "User meta it reads"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
@@ -184,6 +186,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
                 .into()
         }
         "users.logins" => "sign in names".into(),
+        "users.capabilities" => "what any user may do".into(),
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -222,7 +225,8 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
         "hooks.sensitive" | "http.hosts" => true,
-        "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "capabilities.mail" | "request.client" | "users.logins" | "users.capabilities"
+        | "database.personal" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -372,6 +376,7 @@ fn every_field(grants: Grants, tables: Tables) {
         client: _,
         profiles: _,
         logins: _,
+        capabilities_of_users: _,
         user_meta: _,
         hash_schemes: _,
         image_sizes: _,

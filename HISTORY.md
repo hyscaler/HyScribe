@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Extensions discover taxonomies, check any user's capabilities and send the not handled page
+
+- Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug or ID. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000
+- `user_can( $user_id, $capability )` answers for any user under a new grant, `[users] capabilities`, which the Permissions screen shows as a careful item, since what a user may do is private to them. It answers a yes or a no, false for a user that does not exist, and takes a post's ID for the post capabilities of a post type the plugin may read; other capabilities that take an object are refused
+- `rewrite::not_handled()` and `ajax::not_handled()` end the request with HyScribe's own "Not handled by HyScribe" page as a never cached `501`, drawn by the host so its design can change without a port changing, for a script or a page alike
+- All three are SDK 0.9, which has not shipped, so the version stays; the WIT is unchanged
+- Tests: each call over the default install and over taxonomies a plugin registered, the grants and their refusals, the bounds, the grant's item and manifest version, and the page the host sends. The recordings against PHP of the new calls (`reference/reads/golden.sh`, groups `taxonomies` and `capabilities`) are made on a build machine with Docker
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

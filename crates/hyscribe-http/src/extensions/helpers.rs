@@ -12,7 +12,8 @@ use super::UNSERVED;
 use crate::Site;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 5] = [
+pub(super) const NAMES: [&str; 6] = [
+    "not_handled_page",
     "sanitize_text_field",
     "sanitize_email",
     "esc_js",
@@ -23,6 +24,10 @@ pub(super) const NAMES: [&str; 5] = [
 /// `name( ...$args )` of [`NAMES`], text in and text out; `wp_kses()` takes
 /// its allowed list as JSON.
 pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &'static str> {
+    // The page of a request HyScribe does not handle, which no text asks for.
+    if matches!((name, args), ("not_handled_page", [])) {
+        return Ok(Value::String(crate::not_handled_page()));
+    }
     let text = match args.first() {
         Some(Value::String(text)) => text.as_slice(),
         _ => return Err(UNSERVED),

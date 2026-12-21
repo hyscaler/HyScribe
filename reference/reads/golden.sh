@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Records the links and the reads of posts, terms and users (SDK 0.6) as
+# Records the links and the reads of posts, terms and users (SDK 0.6), the
+# taxonomies and any user's capabilities (SDK 0.9) as
 # the plugin the test extension stands in for
 # (reference/plugins/hyscribe-test) prints them for a visitor, over
 # reference/reads/content.sql, with plain permalinks and then with
@@ -49,7 +50,7 @@ for state in plain pretty; do
   if [ "$state" = pretty ]; then
     printf "UPDATE wp_options SET option_value = '/%%postname%%/' WHERE option_name = 'permalink_structure';\nDELETE FROM wp_options WHERE option_name = 'rewrite_rules';\n" | sql
   fi
-  for group in links posts users profiles terms; do
+  for group in links posts users profiles terms taxonomies capabilities; do
     curl -s -o "$TMP" "$BASE/?ext_reads=$group"
     printf '%s\t%s\t%s\n' "$state" "$group" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
   done

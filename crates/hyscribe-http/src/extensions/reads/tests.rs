@@ -11,6 +11,7 @@ use hyscribe_phpser::{json_decode, json_encode};
 use super::*;
 use crate::extensions::Theme;
 use crate::tests::classic::site_on;
+use hyscribe_render::types::Taxonomy;
 
 /// Every post type but `secret`.
 fn open(post_type: &str) -> bool {
@@ -393,4 +394,240 @@ async fn post_content_is_a_field_read() {
     let (theme, _site) = reading(true).await;
     let content = told(&theme, "get_post_field", "[\"post_content\", 1]").unwrap();
     assert!(content.starts_with("\"<!-- wp:paragraph"), "{content}");
+}
+
+/// [`reading`] over a site where the extension registered the taxonomies
+/// `ext_kind` (hierarchical, on `ext_item` and `post`) and `ext_flat`.
+async fn reading_taxonomies() -> (Theme, Arc<Site>) {
+    let db = crate::extensions::tests::reads_content().await;
+    let mut site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let kind = json_decode(br#"{"hierarchical":true,"label":"Kinds"}"#).unwrap();
+    let flat = json_decode(br#"{"public":false}"#).unwrap();
+    let object_types = ["ext_item".to_string(), "post".to_string()];
+    let taxonomies = vec![
+        Taxonomy::registered("ext_kind", &object_types, &kind),
+        Taxonomy::registered("ext_flat", &["ext_item".to_string()], &flat),
+    ];
+    site.rewriter = Arc::new(crate::rewrite::Rewriter::of_types(Vec::new(), taxonomies));
+    let site = Arc::new(site);
+    let theme = Theme::default();
+    theme.read_from(&site);
+    (theme, site)
+}
+
+/// `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and
+/// `get_object_taxonomies()` list the taxonomies core registers that an
+/// extension reads and those it registered, in the order they are
+/// registered, as `WP_Taxonomy` holds them.
+#[tokio::test(flavor = "multi_thread")]
+async fn taxonomies_are_discovered() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_taxonomies().await;
+    let said = |name: &str, args: &str| told(&theme, name, args).unwrap();
+    assert_eq!(said("taxonomy_exists", "[\"category\"]"), "true");
+    assert_eq!(said("taxonomy_exists", "[\"ext_kind\"]"), "true");
+    assert_eq!(said("taxonomy_exists", "[\"nope\"]"), "false");
+    assert_eq!(
+        said("get_taxonomy", "[\"post_tag\"]"),
+        r#"{"name":"post_tag","label":"Tags","singular_name":"Tag","object_type":["post"],"hierarchical":false,"publicly_queryable":true,"_builtin":true}"#
+    );
+    let kind = said("get_taxonomy", "[\"ext_kind\"]");
+    assert!(kind.contains(r#""label":"Kinds""#), "{kind}");
+    assert!(
+        kind.contains(r#""object_type":["ext_item","post"]"#),
+        "{kind}"
+    );
+    assert!(kind.contains(r#""hierarchical":true"#), "{kind}");
+    assert!(kind.ends_with(r#""_builtin":false}"#), "{kind}");
+    assert_eq!(said("get_taxonomy", "[\"nope\"]"), "false");
+    // The names, as `array_keys()` gives them; filters are `and`ed.
+    let all = r#"{"category":"category","post_tag":"post_tag","post_format":"post_format","ext_kind":"ext_kind","ext_flat":"ext_flat"}"#;
+    assert_eq!(said("get_taxonomies", "[]"), all);
+    assert_eq!(said("get_taxonomies", "[[], \"names\"]"), all);
+    assert_eq!(
+        said("get_taxonomies", "[{\"_builtin\":false}]"),
+        r#"{"ext_kind":"ext_kind","ext_flat":"ext_flat"}"#
+    );
+    let hierarchical = "[{\"hierarchical\":true,\"publicly_queryable\":true}]";
+    assert_eq!(
+        said("get_taxonomies", hierarchical),
+        r#"{"category":"category","ext_kind":"ext_kind"}"#
+    );
+    let own = "[{\"object_type\":[\"ext_item\"]}]";
+    assert_eq!(said("get_taxonomies", own), r#"{"ext_flat":"ext_flat"}"#);
+    let objects = said("get_taxonomies", "[{\"_builtin\":false},\"objects\"]");
+    assert!(
+        objects.starts_with(r#"{"ext_kind":{"name":"ext_kind","#),
+        "{objects}"
+    );
+    assert!(
+        objects.contains(r#","ext_flat":{"name":"ext_flat","#),
+        "{objects}"
+    );
+    assert_eq!(
+        said("get_object_taxonomies", "[\"post\"]"),
+        r#"["category","post_tag","post_format","ext_kind"]"#
+    );
+    assert_eq!(
+        said("get_object_taxonomies", "[\"ext_item\", \"names\"]"),
+        r#"["ext_kind","ext_flat"]"#
+    );
+    assert_eq!(said("get_object_taxonomies", "[\"page\"]"), "[]");
+    let by_name = said("get_object_taxonomies", "[\"ext_item\", \"objects\"]");
+    assert!(by_name.starts_with(r#"{"ext_kind":{"#), "{by_name}");
+    // What PHP answers and the host does not port.
+    for (name, args) in [
+        ("get_taxonomies", "[1]"),
+        ("get_taxonomies", "[[], \"other\"]"),
+        ("get_taxonomies", "[{\"public\":true}]"),
+        ("get_taxonomies", "[{\"hierarchical\":1}]"),
+        ("get_taxonomies", "[{\"object_type\":1}]"),
+        ("get_taxonomies", "[[true]]"),
+        ("get_object_taxonomies", "[1]"),
+        ("get_object_taxonomies", "[\"post\", \"other\"]"),
+    ] {
+        assert_eq!(told(&theme, name, args), unserved(), "{name} {args}");
+    }
+}
+
+/// `get_term_by()` reads a term by its ID or its slug, `false` for none.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_are_found_by_slug_and_id() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_taxonomies().await;
+    let by = |field: &str, value: &str, taxonomy: &str| {
+        told(
+            &theme,
+            "get_term_by",
+            &format!("[\"{field}\", {value}, \"{taxonomy}\"]"),
+        )
+    };
+    let child = r#"{"term_id":812,"name":"Child","slug":"child","taxonomy":"category","description":"","parent":811,"count":1}"#;
+    assert_eq!(by("slug", "\"child\"", "category"), Ok(child.into()));
+    // The slug is sanitized as the term query does.
+    assert_eq!(by("slug", "\"Child \"", "category"), Ok(child.into()));
+    for field in ["id", "ID", "term_id"] {
+        assert_eq!(by(field, "812", "category"), Ok(child.into()), "{field}");
+    }
+    assert_eq!(by("slug", "\"child\"", "post_tag"), Ok("false".into()));
+    assert_eq!(by("id", "812", "post_tag"), Ok("false".into()));
+    assert_eq!(by("id", "999", "category"), Ok("false".into()));
+    assert_eq!(by("slug", "\"\"", "category"), Ok("false".into()));
+    // No such taxonomy: false, as `taxonomy_exists()` fails.
+    assert_eq!(by("slug", "\"child\"", "nope"), Ok("false".into()));
+    // An own taxonomy without terms.
+    assert_eq!(by("slug", "\"child\"", "ext_kind"), Ok("false".into()));
+    assert_eq!(by("id", "812", "ext_kind"), Ok("false".into()));
+    // Not ported: other fields, a slug that is no string, an ID that is none.
+    for (field, value) in [
+        ("name", "\"Child\""),
+        ("term_taxonomy_id", "812"),
+        ("slug", "1"),
+        ("id", "0"),
+        ("id", "\"812\""),
+    ] {
+        assert_eq!(by(field, value, "category"), unserved(), "{field} {value}");
+    }
+}
+
+/// `get_terms()` also takes `include` and a taxonomy an extension
+/// registered, and keeps its bounds.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_are_listed_by_include_and_of_own_taxonomies() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_taxonomies().await;
+    let ids = |more: &str| {
+        let args = format!("[{{\"number\":10,\"hide_empty\":false,\"fields\":\"ids\"{more}}}]");
+        told(&theme, "get_terms", &args)
+    };
+    let tags = |more: &str| ids(&format!(",\"taxonomy\":\"post_tag\"{more}"));
+    assert_eq!(tags(",\"include\":[822,821]"), Ok("[821,822]".into()));
+    assert_eq!(
+        tags(",\"include\":[822,821],\"orderby\":\"include\""),
+        Ok("[822,821]".into())
+    );
+    assert_eq!(tags(",\"include\":[822,999]"), Ok("[822]".into()));
+    assert_eq!(tags(",\"include\":[]"), Ok("[821,822]".into()));
+    assert_eq!(tags(",\"include\":null"), Ok("[821,822]".into()));
+    // Only terms of the taxonomy.
+    assert_eq!(tags(",\"include\":[812]"), Ok("[]".into()));
+    for bad in [
+        ",\"include\":[0]",
+        ",\"include\":[\"821\"]",
+        ",\"include\":821",
+    ] {
+        assert_eq!(tags(bad), unserved(), "{bad}");
+    }
+    let many: Vec<String> = (1..=1001).map(|id| id.to_string()).collect();
+    assert_eq!(
+        tags(&format!(",\"include\":[{}]", many.join(","))),
+        unserved()
+    );
+    // An extension's own taxonomies, hierarchical or not, hold none here.
+    for taxonomy in ["ext_kind", "ext_flat"] {
+        let own = ids(&format!(",\"taxonomy\":\"{taxonomy}\""));
+        assert_eq!(own, Ok("[]".into()), "{taxonomy}");
+        let used = format!("[{{\"taxonomy\":\"{taxonomy}\",\"number\":5,\"fields\":\"ids\"}}]");
+        assert_eq!(
+            told(&theme, "get_terms", &used),
+            Ok("[]".into()),
+            "{taxonomy}"
+        );
+    }
+    // Core's others are not listed.
+    assert_eq!(ids(",\"taxonomy\":\"nav_menu\""), unserved());
+}
+
+/// `user_can()` answers for any user as PHP's does, for a post of a type
+/// the extension may read when it takes one, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn any_user_s_capabilities_are_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading(true).await;
+    let can = |user: &str, capability: &str, more: &str| {
+        told(
+            &theme,
+            "user_can",
+            &format!("[{user}, \"{capability}\"{more}]"),
+        )
+    };
+    let yes = Ok("true".to_string());
+    let no = Ok("false".to_string());
+    assert_eq!(can("1", "manage_options", ""), yes);
+    assert_eq!(can("1", "administrator", ""), yes);
+    assert_eq!(can("801", "manage_options", ""), no);
+    assert_eq!(can("801", "edit_posts", ""), yes);
+    assert_eq!(can("802", "edit_posts", ""), no);
+    assert_eq!(can("802", "read", ""), yes);
+    // No user, and no such user, can do anything.
+    assert_eq!(can("0", "read", ""), no);
+    assert_eq!(can("-1", "read", ""), no);
+    assert_eq!(can("999", "read", ""), no);
+    // A post's capabilities with its ID: the author's own post only.
+    assert_eq!(can("801", "edit_post", ", 831"), yes);
+    assert_eq!(can("802", "edit_post", ", 831"), no);
+    assert_eq!(can("1", "delete_post", ", 831"), yes);
+    assert_eq!(can("801", "edit_page", ", 834"), no);
+    // Not ported: another object's capability, more arguments, an ID that
+    // names none, a user that is no integer.
+    for (user, capability, more) in [
+        ("801", "edit_user", ", 802"),
+        ("801", "edit_comment", ", 1"),
+        ("801", "edit_post", ", 831, 1"),
+        ("801", "edit_post", ", 0"),
+        ("801", "edit_posts", ", 831"),
+        ("\"801\"", "edit_posts", ""),
+    ] {
+        assert_eq!(
+            can(user, capability, more),
+            unserved(),
+            "{user} {capability}{more}"
+        );
+    }
+    let no_post = told(&theme, "user_can", "[801, \"edit_post\", 999]");
+    assert_eq!(no_post, Ok("false".into()));
+    // A post of a type the extension may not read is not asked after.
+    let (secret, _site) = reading_type("secret").await;
+    let hidden = told(&secret, "user_can", "[801, \"edit_post\", 831]");
+    assert_eq!(hidden, Err(UNREADABLE.to_string()));
 }

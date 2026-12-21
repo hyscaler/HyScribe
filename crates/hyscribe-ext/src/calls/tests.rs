@@ -718,6 +718,25 @@ fn declared() -> crate::Grants {
     }
 }
 
+/// A constant the manifest names but the site withheld reads as not
+/// defined; one the manifest does not name is denied.
+#[test]
+fn a_withheld_constant_reads_as_not_defined() {
+    let declared = crate::Grants {
+        constants: ["EXT_LIMIT".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    assert_eq!(constant(state, "EXT_LIMIT"), Ok(None));
+    assert_eq!(
+        constant(state, "OTHER"),
+        Err(SdkError::Denied(
+            "constant OTHER is not in the manifest's [constants] read".into()
+        ))
+    );
+}
+
 /// A registration the manifest declares but the site withheld answers as
 /// made and registers nothing; one it does not declare is denied; past
 /// `init` a withheld one is refused as any registration is.

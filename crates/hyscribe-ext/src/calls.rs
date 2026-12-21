@@ -1852,7 +1852,15 @@ fn protect_folder(state: &State, folder: &str, htaccess: &str) -> Result<(), Sdk
 
 /// `constant( $name )` of a constant the manifest names, as configured.
 fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
-    state.grants.constant(name).map_err(denied)?;
+    if let Err(why) = state.grants.constant(name) {
+        // A constant the manifest names but the site withheld reads as not
+        // defined (ADR 0032); one it does not name is denied.
+        return state
+            .declared
+            .constant(name)
+            .map(|()| None)
+            .map_err(|_| denied(why));
+    }
     // A value with a login is never given, whatever its name. The loader
     // keeps such values out already; this guards a `Runtime::with_constants`
     // caller that passes a map it has not filtered.

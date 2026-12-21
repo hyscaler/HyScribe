@@ -112,7 +112,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 33] = [
+pub const HEADINGS: [(&str, &str); 40] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -141,6 +141,13 @@ pub const HEADINGS: [(&str, &str); 33] = [
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
     ("request.cookies", "Cookies it reads"),
+    ("constants.read", "Constants it reads"),
+    ("uploads.files", "Files it places in the uploads folder"),
+    ("uploads.folders", "Its folders in the uploads folder"),
+    ("request.set_cookies", "Cookies it sets"),
+    ("request.script_cookies", "Cookies it lets scripts read"),
+    ("headers.read", "Request headers it reads"),
+    ("headers.send", "Response headers it sends"),
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
     ("users.meta", "User meta it reads"),

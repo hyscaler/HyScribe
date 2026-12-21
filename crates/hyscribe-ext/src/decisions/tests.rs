@@ -514,7 +514,9 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
         // What is approved is given, but for what goes with another.
         let lost: BTreeSet<_> = subset.difference(&given).collect();
         let goes_with_another = |item: &&String| {
-            *item == "database.read:users" || item.starts_with("roles.core_capabilities:")
+            *item == "database.read:users"
+                || item.starts_with("roles.core_capabilities:")
+                || item.starts_with("request.script_cookies:")
         };
         assert!(lost.iter().all(goes_with_another), "{lost:?}");
     }

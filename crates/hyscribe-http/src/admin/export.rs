@@ -836,15 +836,25 @@ mod tests {
             parent,
             ..Default::default()
         };
-        let mut terms = vec![term(3, 2), term(2, 1), term(1, 0), term(4, 0)];
-        parents_first(&mut terms);
-        assert_eq!(terms.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 4, 2, 3]);
-        let mut orphans = vec![term(5, 99), term(6, 0), term(7, 98)];
-        parents_first(&mut orphans);
-        assert_eq!(orphans.iter().map(|t| t.id).collect::<Vec<_>>(), [6, 7, 5]);
-        let mut none = Vec::new();
-        parents_first(&mut none);
-        assert!(none.is_empty());
+        // The loop runs on a thread of its own so a loop that never ends
+        // fails the test instead of holding it.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut terms = vec![term(3, 2), term(2, 1), term(1, 0), term(4, 0)];
+            parents_first(&mut terms);
+            let mut orphans = vec![term(5, 99), term(6, 0), term(7, 98)];
+            parents_first(&mut orphans);
+            let mut none = Vec::new();
+            parents_first(&mut none);
+            let ids = |terms: &[export::Term]| terms.iter().map(|t| t.id).collect::<Vec<_>>();
+            let _ = sender.send((ids(&terms), ids(&orphans), none.is_empty()));
+        });
+        let (terms, orphans, none) = receiver
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the loop ends");
+        assert_eq!(terms, [1, 4, 2, 3]);
+        assert_eq!(orphans, [6, 7, 5]);
+        assert!(none);
     }
 
     /// PHP's truthiness of a request's text.

@@ -3854,6 +3854,23 @@ async fn export_ids_match_php() {
     assert_eq!(checked, 66);
 }
 
+/// A download ends: the stream gives the posts batch by batch and the
+/// file's end after the last, so it is whole within seconds over the
+/// default install instead of going on without end.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_download_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let file = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        export_file(&site, &cookies, "content=all"),
+    )
+    .await
+    .expect("the download ends");
+    assert!(file.ends_with(b"</rss>"), "the file's end follows the posts");
+    assert!(export_ids(&file).contains('1'));
+}
+
 /// The language the file names: the user's own locale, else the site's
 /// `WPLANG`, else `en-US`, with the underscore a dash, as `determine_locale()`
 /// answers in the admin.

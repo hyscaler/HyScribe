@@ -101,7 +101,7 @@ async fn an_upload_is_staged_then_installed() {
     );
     assert_eq!(staged.key, Key(7).id());
     assert_eq!(staged.sha256, signature::sha256(&bytes));
-    assert_eq!(staged.asks, asks(&staged.manifest, None));
+    assert_eq!(staged.asks, asks(&staged.manifest));
     assert_eq!(
         test.staged(),
         [

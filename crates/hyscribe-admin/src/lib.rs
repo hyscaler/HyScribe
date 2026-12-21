@@ -22,6 +22,7 @@ pub mod media;
 pub mod menu;
 pub mod page;
 pub mod plugin_install;
+pub mod plugin_permissions;
 pub mod plugins;
 pub mod posts;
 pub mod profile;

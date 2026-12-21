@@ -370,6 +370,7 @@ pub fn grants() -> Grants {
             .iter()
             .map(|cap| cap.to_string())
             .collect(),
+        copy_from: names("author administrator"),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),

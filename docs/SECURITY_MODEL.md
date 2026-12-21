@@ -109,7 +109,7 @@ Where HyScribe matches PHP and keeps it (ADR 0003): the post-nonce redirects to 
 | Passwords | `wp_check_password()` (bcrypt, phpass, MD5), `wp_verify_fast_hash()`, `wp_password_needs_rehash()` | `auth_check_password`, `auth_cookie` |
 | Uploads | Image headers, IPTC, EXIF, decoding and resizing, file names and types, the `fileinfo` reader of non-image uploads, the audio and video metadata readers | `image_header`, `image_iptc`, `image_pipeline`, `upload_name`, `upload_filetype`, `upload_fileinfo`, `upload_getid3`, `upload_quicktime`, `upload_htaccess` |
 | Remote pages | The link preview parser, URLs made absolute | `url_details` |
-| Extensions | Components loaded by the host (wasmtime's parser and compiler, the host's linking and grant checks, ADR 0022), the fault record `faults.txt` | `ext_load`, `ext_faults` |
+| Extensions | Components loaded by the host (wasmtime's parser and compiler, the host's linking and grant checks, ADR 0022), the fault record `faults.txt`, the decisions on a plugin's permissions `grants.txt` (ADR 0032) | `ext_load`, `ext_faults`, `ext_grants` |
 | Configuration and mail | `wp-config.php`, the setup form, the new site's answers and site address (ADR 0021), `wp_specialchars_decode()`, the headers `wp_mail()` is given | `wpconfig_parse`, `config_host_lists`, `config_constants`, `trusted_proxies`, `setup_form`, `install_answers`, `mail_decode`, `mail_headers` |
 
 What is not fuzzed on its own is glue over these parsers, reached only through a site and its database: the rewrite rules' matching of a request path (`parse_request()`), the comment checks of `hyscribe-write` (`check_comment()`, the disallowed words), hs-admin's screen arguments and the handlers' writes. Their parsing is the primitives' above; their tests run against the fixture.
@@ -185,7 +185,7 @@ PHP WordPress has none: every guess at `wp-login.php` costs a bcrypt check at co
 - An extension's writes to WordPress's content stay within its grants: pages only in `activate` and `upgrade` under `[capabilities] core_posts`, terms only of taxonomies it registered and the manifest grants, objects only of its own post types; each refusal is tested
 - An extension changes a WordPress table only by adding an index its manifest declares under `[database] indexes`, in `activate` or `upgrade`, and dropping it in `uninstall`, each before its first statement and before its first write to WordPress's tables in that action (ADR 0003's 2026-12-17 amendment); the statement is written from the checked declaration, never from text the extension passes, and anything else on a core table is refused
 - Packages signed; unsigned packages need an explicit operator override
-- Admin shows requested capabilities before activation; capability increases on update need re-approval
+- Each permission an extension asks for is approved or refused apart on its Permissions screen in hs-admin or with `hyscribe plugin grants` (ADR 0032); the runtime runs it with the approved ones only, built from nothing, and an undecided one is withheld. Approving asks for the administrator's password, checked as the login checks it; refusing does not. An update's new permissions, and those it newly requires or whose limits it raises, are undecided until approved
 
 ### Secrets and process
 

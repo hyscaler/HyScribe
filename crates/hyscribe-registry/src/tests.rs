@@ -70,6 +70,15 @@ pub(crate) fn package(version: &str, more: &str) -> Vec<u8> {
             ("extension.wasm", guest::component(), true),
         ]);
     }
+    // An option ending in `!` is one the plugin requires (ADR 0032).
+    let (more, required) = more
+        .strip_suffix('!')
+        .map_or((more, false), |more| (more, true));
+    let requires = if required {
+        format!("sdk = \"0.9\"\nrequires = ['capabilities.options:{more}']")
+    } else {
+        "sdk = \"0.9\"".into()
+    };
     let more = if more.is_empty() {
         String::new()
     } else {
@@ -77,6 +86,7 @@ pub(crate) fn package(version: &str, more: &str) -> Vec<u8> {
     };
     let manifest = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml")
         .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
+        .replacen("sdk = \"0.9\"", &requires, 1)
         .replace("options = [\"ext\",", &format!("options = [{more}\"ext\","));
     hyscribe_testkit::hyx::zip(&[
         ("hyscribe.ext.toml", manifest.as_bytes(), true),
@@ -92,7 +102,8 @@ pub(crate) struct Release {
     pub(crate) requires: &'static str,
     pub(crate) revoked: Option<&'static str>,
     /// An option its manifest grants beside the test extension's own, if
-    /// not empty; its manifest names SDK 0.9 whatever `sdk` says.
+    /// not empty, and requires when it ends in `!`; its manifest names SDK
+    /// 0.9 whatever `sdk` says.
     pub(crate) option: &'static str,
 }
 

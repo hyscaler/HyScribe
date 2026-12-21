@@ -477,7 +477,11 @@ The `.env`, the install command, activation and signing are exactly as in the [R
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-python-0.1.0.hyx
-Installed HyScribe Hello (Python) 0.1.0 into plugins/hyscribe-hello-python/, standing in for hyscribe-hello-python/hyscribe-hello-python.php, unsigned (no signature out/hyscribe-hello-python-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello (Python) 0.1.0 into plugins/hyscribe-hello-python/, standing in for hyscribe-hello-python/hyscribe-hello-python.php, unsigned (no signature out/hyscribe-hello-python-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-python` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 The install took five seconds, nearly all of it compiling the component to check that it loads and to run `init`. Then activate it on `/hs-admin/plugins`, which creates `wp_hello_py_log`.

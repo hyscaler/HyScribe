@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15)
+- Status: Accepted (2026-12-15), amended 2026-12-17 and 2026-12-20
 - Date: 2026-12-15
 
 ## Context
@@ -63,6 +63,7 @@ Each item, refused:
 | `transients.names`, `transients.site` | `get_transient()` answers `false`, `set_transient()` and `delete_transient()` answer `false` |
 | `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |
 | `roles.capabilities` | `add_cap()` and `remove_cap()` of it change nothing; a `map_meta_cap` mapping of it is dropped, so a check of the capability answers `false` for every user (no role holds a capability nobody may give) |
+| `roles.copy_from` | `roles::add_from` and `roles::sync` from it answer false and change nothing (amendment 2026-12-17) |
 | `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
 | `request.cookies` | the cookie reads as absent |
@@ -90,13 +91,13 @@ In the plugin's folder, never in the database (ADR 0003), as `approved.ext.toml`
 
 ```
 hyscribe-grants 1
-package contact-form-7 5.9.0 <sha256 of the manifest>
+package contact-form-7 5.9.0 <sha256 of the manifest> contact-form-7/wp-contact-form-7.php
 approve capabilities.options:wpcf7 1797465600 1
 refuse http.hosts:www.google.com 1797465600 1
 approve limits 1797465600 1
 ```
 
-- The header names the format. `package` names the manifest the decisions were last made against, by id, version and SHA-256. Each decision is `approve` or `refuse`, the item, the time and the deciding user's ID (`0` for the command line)
+- The header names the format. `package` names the manifest the decisions were last made against, by id, version and SHA-256, and the plugin file it stood in for, which `hyscribe plugin delete` checks `active_plugins` for as it checked the approved copy's. Each decision is `approve` or `refuse`, the item, the time and the deciding user's ID (`0` for the command line)
 - An item of the installed manifest with no line is pending, and a pending item is withheld like a refused one. A line naming an item the installed manifest no longer has is dropped at the next write
 - Read strictly, like `faults.txt`: at most 64 KiB and one line per item; an unknown record, an item name that does not parse, two lines for one item, or a missing header makes the whole file unreadable, and an unreadable file counts as every item refused, which stops a plugin with mandatory items (fail closed, logged, and the Plugins screen says so). The reader gets a fuzz target, `ext_grants`
 - Written whole: a new file in the same folder, mode `0600`, flushed and renamed over the old one, under the extension's lock
@@ -131,7 +132,7 @@ Following ADR 0008: wp-admin's markup and classes, under `/hs-admin/`, URLs with
 
 - **Plugins screen.** Each extension's row gets the row actions `Permissions` and `Roles` (through `plugin_action_links`, as a PHP plugin adds its `Settings` link). HyScribe's part of the row says how many items are refused and how many are pending, instead of today's whole list, which moves to the permissions screen
 - **Permissions** (`/hs-admin/plugin-permissions?plugin=<file>`): `div.wrap`, `h1` "Permissions for <name>", then one `table.form-table` section per kind, the headings as `Grants::listed` names them ("Options", "Sends requests to", "Tables it writes"). Each row is a `fieldset` of checkboxes, one an item, each with its description and a `p.description` for core tables and personal data in words, as ADR 0025 words them. Mandatory items are checked and `disabled`, with "Required by this plugin". Sensitive hooks are in their own section inside `div.notice.notice-warning.inline` with ADR 0022's warning. Pending items carry `span.update-plugins`' count style beside the section heading. The form ends with `submit_button()`'s markup: "Save Changes", or "Activate with these permissions" when reached from Activate
-- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal`, `database.indexes` or a core table under `database.write`, and checked otherwise; nothing is decided until the form is saved
+- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
 - **Roles** (`/hs-admin/plugin-roles?plugin=<file>`): `div.wrap`, `h1` "Roles for <name>", a short paragraph saying the choice is saved in the site's roles and kept by PHP WordPress, then a `table.wp-list-table.widefat.fixed.striped` with one row per capability and one column per role, as `WP_Roles` names them, with a checkbox in each cell (`th.check-column`'s markup). Each capability row says what it opens: the admin pages added with it, by title, and settings pages. Below, read only, the capabilities its pages need that it cannot assign (see below), each with the reason
 - The two screens share a `nav-tab-wrapper` (`Permissions | Roles`), as Site Health's tabs do
 - Every string the screens print from a manifest, a page title or a role name goes through `esc_html` or `esc_attr`
@@ -215,4 +216,39 @@ Every part with tests in the same change, 100% lines and regions, no surviving m
 - The role mapping writes only `{prefix}user_roles` as `WP_Roles` writes it, so PHP WordPress reads it after a switch back
 - The command line gains `plugin grants`, `activate`, `deactivate` and `roles`
 - docs/EXTENSIONS.md (the manifest's `requires`, the refusal table), docs/SECURITY_MODEL.md (per item approval, the password check), docs/ADMIN.md (the two screens) and docs/CLI change with the implementation
+
+## Amendment 2026-12-17: what is built, provisioning and updates
+
+### Built
+
+- `grants.txt` as above, read without following links, written whole with mode `0600` under the install lock, and carried through an install's swap. The fuzz target `ext_grants` reads it
+- The runtime runs each plugin with its effective grants, built from nothing as above. A plugin with a mandatory item withheld does not load, and its fault says which item and that it is approved on the plugin's Permissions screen
+- Activation goes to the Permissions screen while any item is pending, or while the plugin would not run with what is decided; with nothing pending it activates directly, as before
+- The Permissions screen (`/hs-admin/plugin-permissions?plugin=<file>`): `h1` "Permissions for <name>", one `table.form-table` row per heading with a checkbox per item, mandatory items checked and disabled with "Required by this plugin", pending ones marked "Not yet decided" and checked by the defaults above, the sensitive hooks' warning in `div.notice.notice-warning.inline`, the password field, and "Save Changes" or "Activate with these permissions". A save that approves anything not approved before asks for the password, checked as browser install and the login check it; one that only refuses does not. The screen and its save answer only a user with `activate_plugins`, as `plugins.php` dies first for anyone else; the save is POST only, checks the nonce `plugin-permissions_<file>`, refuses a stale manifest hash, logs each decision with the user, and makes an active plugin's database account again for the new tables
+- The Plugins screen's row keeps PHP's row actions; HyScribe's part of the row links the Permissions screen and says how many items are pending or refused. A link added through `plugin_action_links` would change rows the PHP oracle's goldens compare
+- `hyscribe plugin grants <id> [--approve <item>...] [--refuse <item>...] [--approve-all] [--refuse-optional]`; `--approve-all` and `--refuse-optional` decide only pending items that no flag names, and cannot be given together. `hyscribe plugin install` and `update` print each item with its heading, its description and whether it is required
+- Not yet built: `hyscribe plugin activate`, `deactivate` and `roles`, the Roles screen with `roles.txt` and its role mapping, and the PHP oracle's refusal goldens (`reference/grants/golden.sh`, `admin-plugins-activate-refused-<item>`). Until they are built, `{prefix}user_roles` is written only by the extension's own calls, as before
+
+### Provisioning: withholding is real
+
+Decided 2026-12-17: refusing `database.own:<table>` or `roles.names:<role>` is a real refusal, not only of later use. The alternative, making every declared table and role whatever was decided and withholding only the extension's later use of them, was not taken: it would write to the database what the owner refused.
+
+- With every `database.own` table refused, `db::delta` answers `failed`; a refused table is not made
+- A registration of a role the manifest declares but the site refused (`add_role`, `add_role_from`, `sync_role`, and a `role_cap` of it) answers success and changes nothing, as the rule for registrations above; a role the manifest does not declare still answers `denied`. A capability under `roles.capabilities` refused is left out of the role it is added with
+- In `uninstall` only, the extension may drop the tables and remove the roles its manifest declares, whatever was approved, so a plugin deleted after a refusal leaves nothing of what an earlier approval let it make. `hyscribe plugin delete --keep-data` still skips `uninstall`. Every other call in `uninstall` runs with the effective grants
+
+### Copying roles: the source is a grant
+
+`roles::add_from` and `roles::sync` (SDK 0.8) checked only that the role written was declared, then took every capability of the source role, so a manifest with one role and no capabilities could copy the administrator's `manage_options`, `edit_users` and `unfiltered_html`, which approval never showed. Since SDK 0.9 the source is part of the grant: `[roles] copy_from` lists the roles a plugin copies from or brings its roles in line with, one item each, `roles.copy_from:<role>`, shown as "creates roles with the capabilities of <role>". A source not declared is denied; one refused or pending answers false and changes nothing, as a withheld role does; an approved one is copied as stored, as PHP's `add_role( $role, $name, get_role( $from )->capabilities )` copies it, so a port such as WooCommerce, whose `shop_manager` is built from core capabilities, keeps working once its owner approves the copy. A copy of the administrator, or of any role holding one of the capabilities listed under the defaults above, is cautious and shown unchecked.
+
+Decided 2026-12-20 (the owner's option B for the question of core roles as sources): consent per source is the rule for core roles. A source the manifest lists under `copy_from` and the owner approved is copied as stored; a declared source the owner refused or left pending answers false and changes nothing. A source the manifest does not list is not denied outright: each capability that `add_from` copies, and each that `sync` would change, must be one `[roles] capabilities` names, as `roles::add` requires, so a role of its own, or a role made only of capabilities the manifest names, stays a source without a declaration, and `author`, `editor` or `administrator` without one is refused. The two checks never widen each other: the strict check applies exactly where no consent was asked.
+
+### Updates: renewed items
+
+An update renews an item when what approving it meant has changed, and drops its decision during the install's swap so it is pending again:
+
+- `limits`, when the new manifest's limits differ from the old one's
+- every item that is in the new manifest's `requires` and was not in the old one's
+
+The other decisions are kept. Until the renewed and new items are decided, the plugin runs as follows: with only optional items pending, it keeps running on its effective grants, which hold none of them; with a mandatory item pending (new, newly required, or `limits` changed), it stops at the next request, its fault naming the item, and runs again from the request after the item is approved. `hyscribe plugin install <name>` and `update` refuse such an update of a running plugin without `--allow-new-grants`, naming the items that would stop it; an update of a plugin that is not running needs no flag
 

@@ -179,6 +179,7 @@ impl Manifest {
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
                 core_capabilities: roles.names("core_capabilities"),
+                copy_from: roles.names("copy_from"),
                 core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),

@@ -26,6 +26,7 @@ fn grants() -> Grants {
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
         core_capabilities: set(&["edit_pages", "level_9"]),
+        copy_from: set(&["editor"]),
         core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
@@ -526,6 +527,12 @@ fn names_by_grant() {
         grants.role("editor"),
         Err("role editor is not in the manifest".into())
     );
+    assert_eq!(grants.copy_from("editor"), Ok(()));
+    assert_eq!(
+        grants.copy_from("administrator"),
+        Err("role administrator is not one it copies from in the manifest".into())
+    );
+    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
         grants.core_post("post"),
@@ -747,6 +754,7 @@ fn lists_what_it_asks_for() {
             "Capabilities it gives roles",
             "WordPress capabilities its roles hold",
             "Capabilities of its roles that reach past content",
+            "Roles it copies",
             "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
@@ -771,36 +779,37 @@ fn lists_what_it_asks_for() {
     // A key it also writes is listed once, under the keys it writes.
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
+    assert_eq!(listed[19].1, ["editor"]);
     assert_eq!(
-        listed[21].1,
+        listed[22].1,
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[22].1, ["WC_REMOVE_ALL_DATA"]);
-    assert_eq!(listed[23].1, ["wpcf7_*"]);
-    assert_eq!(listed[24].1, ["wpcf7_seen"]);
-    assert_eq!(listed[25].1, ["Nonce"]);
-    assert_eq!(listed[26].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(listed[23].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[24].1, ["wpcf7_*"]);
+    assert_eq!(listed[25].1, ["wpcf7_seen"]);
+    assert_eq!(listed[26].1, ["Nonce"]);
+    assert_eq!(listed[27].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[27].1,
+        listed[28].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[28].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[29].1, ["wpcf7_submission"]);
-    assert_eq!(listed[30].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[31].1, ["cf7_log"]);
+    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[30].1, ["wpcf7_submission"]);
+    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[32].1, ["cf7_log"]);
     assert_eq!(
-        listed[32].1,
+        listed[33].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[33].1, ["shared_log"]);
+    assert_eq!(listed[34].1, ["shared_log"]);
     assert_eq!(
-        listed[34].1,
+        listed[35].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -808,8 +817,8 @@ fn lists_what_it_asks_for() {
         listed[18].1,
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
-    assert_eq!(listed[19].1, ["page"]);
-    assert_eq!(listed[35].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[20].1, ["page"]);
+    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 

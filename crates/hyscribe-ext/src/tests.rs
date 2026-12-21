@@ -2481,16 +2481,17 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
         failed.to_string(),
         failed.to_string(),
         failed.to_string(),
-        // The administrator's `manage_options` is no capability its manifest
-        // may name, so no role is made from it, and the role it would
-        // have synced, given or removed is not there.
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
+        // The manifest lists the administrator under `copy_from` and it is
+        // approved, so its capabilities, `manage_options` included, are
+        // copied as stored, and the role synced with it takes them.
+        "Ok(true)".to_string(),
         no_role("ext_other"),
-        "Ok(false)".to_string(),
+        "Ok(true)".to_string(),
         not_own("read", "editor"),
-        "Ok(false) Ok(None)".to_string(),
+        "Ok(true) Ok(Some([(\"view_site_health_checks\", true), (\"manage_options\", true)]))"
+            .to_string(),
         no_role("ext_other"),
-        "Ok(false)".to_string(),
+        "Ok(true)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
     Ok(())

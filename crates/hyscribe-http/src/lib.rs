@@ -675,8 +675,9 @@ impl Site {
             for installed in hyscribe_ext::installed::list(runtime.plugins()) {
                 let replaces = installed.manifest.replaces.as_ref();
                 let on = replaces.is_some_and(|file| active.contains(file));
-                let approved = hyscribe_ext::installed::approval(&installed).filter(|_| on);
-                let tables = approved.map(|manifest| manifest.grants.database);
+                let granted = on.then(|| hyscribe_ext::decisions::effective(&installed));
+                let granted = granted.and_then(|granted| granted.ok().flatten());
+                let tables = granted.map(|(grants, _)| grants.database);
                 let id = &installed.manifest.id;
                 let made = extensions::account(accounts, id, &tables.unwrap_or_default()).await;
                 if let Err(why) = made {

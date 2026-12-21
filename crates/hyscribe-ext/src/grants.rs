@@ -58,6 +58,9 @@ pub struct Grants {
     /// `[roles] core_capabilities`: WordPress's own capabilities its roles
     /// may hold, each one of [`ROLE_CEILING`].
     pub core_capabilities: BTreeSet<String>,
+    /// `[roles] copy_from`: the roles whose capabilities its roles copy or
+    /// are brought in line with (SDK 0.9).
+    pub copy_from: BTreeSet<String>,
     /// `[capabilities] core_posts`: the WordPress post types it inserts in
     /// `activate` and `upgrade`, `page` alone.
     pub core_posts: BTreeSet<String>,
@@ -386,6 +389,15 @@ const REACHING: [(&str, &str); 4] = [
     ("list_users", "list_users: reads the list of users"),
 ];
 
+/// What `cap` of [`ROLE_CEILING`] reaches beyond content, in words that
+/// begin with its name; none for one that stays within content.
+pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
+    REACHING
+        .iter()
+        .find(|(name, _)| *name == cap)
+        .map(|(_, what)| *what)
+}
+
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
@@ -638,6 +650,7 @@ impl Grants {
                     .map(|(_, what)| (*what).to_string())
                     .collect(),
             ),
+            ("Roles it copies", self.copy_from.iter().cloned().collect()),
             (
                 "WordPress posts it creates on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
@@ -976,6 +989,14 @@ impl Grants {
     pub(crate) fn role(&self, name: &str) -> Result<(), String> {
         allow(self.roles.contains(name), || {
             format!("role {name} is not in the manifest")
+        })
+    }
+
+    /// The role `from`, whose capabilities a role it adds copies or is
+    /// brought in line with.
+    pub(crate) fn copy_from(&self, from: &str) -> Result<(), String> {
+        allow(self.copy_from.contains(from), || {
+            format!("role {from} is not one it copies from in the manifest")
         })
     }
 

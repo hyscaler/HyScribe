@@ -101,6 +101,7 @@ core_capabilities = [
   "manage_links", "moderate_comments", "upload_files", "export", "import", "list_users",
   "edit_theme_options",
 ]
+copy_from = ["author", "administrator"]
 
 [http]
 hosts = ["api.test", "redirect.test"]

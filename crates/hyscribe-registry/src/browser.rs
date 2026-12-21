@@ -213,7 +213,7 @@ fn stage(
         return Err(format!("cannot write {}: {e}", packages.display()));
     }
     Ok(Staged {
-        asks: asks(&manifest, None),
+        asks: asks(&manifest),
         manifest,
         from,
         signer,

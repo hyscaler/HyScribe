@@ -350,6 +350,7 @@ pub(crate) struct Prepared {
     constants: Arc<BTreeMap<String, String>>,
     slug: Arc<str>,
     grants: Arc<Grants>,
+    declared: Arc<Grants>,
     limits: Limits,
     folder: PathBuf,
     pre: InstancePre<State>,
@@ -362,6 +363,7 @@ pub(crate) struct Prepared {
 pub struct Extension {
     pub(crate) slug: Arc<str>,
     pub(crate) grants: Arc<Grants>,
+    declared: Arc<Grants>,
     pub(crate) limits: Limits,
     clock: Arc<dyn Clock>,
     constants: Arc<BTreeMap<String, String>>,
@@ -387,6 +389,17 @@ impl Host {
 
     /// The checks, the compilation and the linking of [`Host::load`].
     pub(crate) fn prepare(&self, package: Package<'_>) -> Result<Prepared, Fault> {
+        let declared = package.grants.clone();
+        self.prepare_declared(package, declared)
+    }
+
+    /// [`Host::prepare`] of a package whose grants are what the site approved
+    /// of `declared`, its manifest's (ADR 0032); never more than those.
+    pub(crate) fn prepare_declared(
+        &self,
+        package: Package<'_>,
+        declared: Grants,
+    ) -> Result<Prepared, Fault> {
         package.grants.check().map_err(Fault::Refused)?;
         let record = faults::read(package.folder).ok_or(Fault::Disabled)?;
         if record.disabled().is_some() {
@@ -455,6 +468,7 @@ impl Host {
             constants: self.constants.clone(),
             slug: Arc::from(package.slug),
             grants: Arc::new(package.grants),
+            declared: Arc::new(declared),
             limits: package.limits,
             folder: package.folder.to_path_buf(),
             pre,
@@ -483,6 +497,7 @@ impl Prepared {
             &self.clock,
         );
         store.data_mut().init_site = site.cloned();
+        store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
         begin(&mut store, bounded(self.limits.call()));
@@ -529,6 +544,7 @@ impl Prepared {
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
+            declared: self.declared.clone(),
             limits: self.limits,
             clock: self.clock.clone(),
             constants: self.constants.clone(),
@@ -672,6 +688,7 @@ impl Extension {
             &self.clock,
         );
         store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
+        store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
         begin(&mut store, budget);

@@ -1252,6 +1252,17 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     assert!(!wanted.is_empty());
     assert_eq!(from_reads, wanted);
     assert_eq!(from_admin, wanted);
+    let named = tokio::task::spawn_blocking({
+        let seen = Arc::clone(&site);
+        move || {
+            let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
+            let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
+            crate::admin::saves::Acting::added_image_names(&admin)
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(named, wanted);
     let none = Site {
         running: None,
         ..Arc::try_unwrap(site).ok().unwrap()

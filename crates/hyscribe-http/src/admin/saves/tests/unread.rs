@@ -92,6 +92,9 @@ impl Acting for Unread {
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")
     }
+    fn added_image_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn constants(&self) -> Constants {
         self.0
     }

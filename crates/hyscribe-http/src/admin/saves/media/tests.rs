@@ -8,6 +8,7 @@ use hyscribe_admin::actions::Asked;
 use hyscribe_admin::posts::Answer;
 use hyscribe_config::Constants;
 use hyscribe_db::{Connection, Writer};
+use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use sqlx::Executor as _;
@@ -41,6 +42,7 @@ async fn answered(
             match acted(writer, conn, (handler, &site), &asked).await {
                 Ok(Ajax::Text(text) | Ajax::Json(text)) => Ok(text),
                 Ok(Ajax::Attachment(id)) => Ok(id.to_string()),
+                Ok(Ajax::ImageEditor(id, message)) => Ok(format!("{id} {message:?}")),
                 other => Err(format!("{other:?}")),
             }
         }
@@ -63,15 +65,117 @@ async fn content(conn: &mut Connection) -> Result<(), String> {
     done.map(|_| ()).map_err(|err| err.to_string())
 }
 
+/// A size of `_wp_attachment_backup_sizes`: its fields.
+fn kept(fields: &[(&str, Value)]) -> Value {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    Value::Array(
+        fields
+            .iter()
+            .map(|(name, value)| (key(name), value.clone()))
+            .collect(),
+    )
+}
+
+/// The statement that backs up `sizes` of the attachment `id`, as
+/// `$media_backup` of the oracle's actions does.
+fn backup_sql(id: u64, sizes: &[(&str, Value)]) -> String {
+    let value = String::from_utf8(hyscribe_phpser::encode(&kept(sizes))).unwrap();
+    format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES ({id}, \
+         '_wp_attachment_backup_sizes', '{}')",
+        value.replace('\'', "''")
+    )
+}
+
+/// An original or a size kept: its file and dimensions, and the type of a size.
+fn original(file: &str, (width, height): (i64, i64), more: &[(&str, Value)]) -> Value {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let mut fields = vec![
+        ("file", text(file)),
+        ("width", Value::Int(width)),
+        ("height", Value::Int(height)),
+    ];
+    fields.extend(more.iter().cloned());
+    kept(&fields)
+}
+
 /// What the oracle's case `name` runs after the content: a song with no tags
-/// left in its metadata.
-fn after(name: &str) -> &'static str {
-    match name.ends_with("-empty-metadata") {
-        true => {
-            "UPDATE wp_postmeta SET meta_value = 'a:0:{}' \
-             WHERE post_id = 817 AND meta_key = '_wp_attachment_metadata'"
+/// left in its metadata, or the backup sizes of an edit.
+fn after(name: &str) -> String {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let thumb = |file: &str| {
+        let more = [
+            ("mime-type", text("image/jpeg")),
+            ("filesize", Value::Int(4000)),
+        ];
+        original(file, (150, 150), &more)
+    };
+    let full = |file: &str, (width, height): (i64, i64), size: i64| {
+        let more = [("filesize", Value::Int(size))];
+        let mut fields = vec![("width", Value::Int(width)), ("height", Value::Int(height))];
+        fields.extend(more);
+        fields.push(("file", text(file)));
+        kept(&fields)
+    };
+    let tiny = |file: &str| {
+        let fields = [
+            ("width", Value::Int(100)),
+            ("height", Value::Int(50)),
+            ("file", text(file)),
+        ];
+        kept(&fields)
+    };
+    let sizes = match name {
+        "media-image-restore" => Some((
+            812,
+            vec![
+                ("full-orig", full("big.jpg", (2560, 1280), 600_000)),
+                ("thumbnail-orig", thumb("big-orig-150x150.jpg")),
+            ],
+        )),
+        "media-image-restore-sizes" => {
+            let more = [("mime-type", text("image/jpeg"))];
+            Some((
+                801,
+                vec![
+                    (
+                        "thumbnail-orig",
+                        original("sunset-orig-150x150.jpg", (150, 150), &more),
+                    ),
+                    (
+                        "medium-orig",
+                        original("sunset-300x150.jpg", (300, 150), &more),
+                    ),
+                ],
+            ))
         }
-        false => "",
+        "media-image-restore-inconsistent" => {
+            Some((812, vec![("full-orig", tiny("big-scaled.jpg"))]))
+        }
+        "media-image-restore-unchanged" => {
+            let same = kept(&[
+                ("width", Value::Int(2560)),
+                ("height", Value::Int(1280)),
+                ("file", text("big-scaled.jpg")),
+            ]);
+            Some((
+                812,
+                vec![
+                    ("full-orig", same),
+                    ("thumbnail-orig", thumb("big-150x150.jpg")),
+                ],
+            ))
+        }
+        _ => None,
+    };
+    if let Some((id, sizes)) = sizes {
+        return backup_sql(id, &sizes);
+    }
+    match name.ends_with("-empty-metadata") {
+        true => "UPDATE wp_postmeta SET meta_value = 'a:0:{}' \
+                 WHERE post_id = 817 AND meta_key = '_wp_attachment_metadata'"
+            .to_string(),
+        false => String::new(),
     }
 }
 
@@ -85,7 +189,7 @@ async fn check(writer: &Writer, name: &str, asked: (&str, &[u8], &str, &str), ex
         if sql.is_empty() {
             return Ok(());
         }
-        let sql = sqlx::AssertSqlSafe(sql.to_string());
+        let sql = sqlx::AssertSqlSafe(sql);
         let done = conn.execute(sqlx::raw_sql(sql)).await;
         done.map(|_| ()).map_err(|err| err.to_string())
     };
@@ -161,6 +265,123 @@ async fn saves_write_as_php() {
         let (screen, action, query) = ajax("save-attachment-compat");
         let body = format!("id={id}&attachments[{id}][a]=b");
         check(writer, name, (screen, action, query, &body), id).await;
+    }
+}
+
+/// The editor's restore writes PHP's rows: the original file and sizes put
+/// back, the copies it replaces kept under a suffix of the time, and what
+/// it says of them.
+#[tokio::test]
+async fn image_restores_write_as_php() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    for (name, id, said) in [
+        (
+            "media-image-restore",
+            812,
+            "Msg(\"Image restored successfully.\")",
+        ),
+        (
+            "media-image-restore-sizes",
+            801,
+            "Error(\"Image metadata is inconsistent.\")",
+        ),
+        (
+            "media-image-restore-inconsistent",
+            812,
+            "Error(\"Image metadata is inconsistent.\")",
+        ),
+        (
+            "media-image-restore-unchanged",
+            812,
+            "Error(\"Cannot save image metadata.\")",
+        ),
+        (
+            "media-image-restore-no-backup",
+            801,
+            "Error(\"Cannot load image metadata.\")",
+        ),
+    ] {
+        let body = format!("postid={id}&do=restore");
+        let asked = ("admin-ajax", &b"image-editor"[..], "", body.as_str());
+        check(writer, name, asked, &format!("{id} {said}")).await;
+    }
+}
+
+/// A restore stops where the files are not the uploads' own, or the backup
+/// names no file, as it does not port them.
+#[tokio::test]
+async fn image_restores_stop_where_they_are_not_ported() {
+    let _turn = turn().await;
+    let put = |name: &str, value: &str| {
+        [
+            format!("DELETE FROM wp_postmeta WHERE post_id = 812 AND meta_key = '{name}'"),
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (812, '{name}', '{value}')"
+            ),
+        ]
+    };
+    let empty = "a:0:{}";
+    let named = |file: &str| {
+        format!(
+            r#"a:1:{{s:9:"full-orig";a:1:{{s:4:"file";s:{}:"{file}";}}}}"#,
+            file.len()
+        )
+    };
+    let nameless = r#"a:1:{s:9:"full-orig";a:0:{}}"#;
+    let site = Unread::default();
+    let sizeless = r#"a:1:{s:5:"sizes";s:1:"x";}"#;
+    let listless = r#"a:1:{s:14:"thumbnail-orig";s:1:"x";}"#;
+    for (file, meta, backup) in [
+        ("/etc/x.jpg", empty, empty.to_string()),
+        ("a:0:{}", empty, empty.to_string()),
+        ("2026/a.jpg", empty, nameless.to_string()),
+        ("2026/a.jpg", empty, named("/x.jpg")),
+        ("2026/a.jpg", sizeless, empty.to_string()),
+        ("2026/a.jpg", empty, listless.to_string()),
+    ] {
+        let sql: Vec<String> = [
+            put("_wp_attached_file", file),
+            put("_wp_attachment_metadata", meta),
+            put("_wp_attachment_backup_sizes", &backup),
+        ]
+        .concat();
+        let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
+        let answer = tried_ajax(&site, &sql, b"image-editor", "postid=812&do=restore").await;
+        assert!(unported(&answer), "{file} {backup}: {answer:?}");
+    }
+}
+
+/// A restore of a file in the uploads' top folder, and of a size the
+/// attachment no longer has, runs to its message.
+#[tokio::test]
+async fn image_restores_of_a_bare_file_and_a_gone_size_answer() {
+    let _turn = turn().await;
+    let put = |name: &str, value: &str| {
+        [
+            format!("DELETE FROM wp_postmeta WHERE post_id = 812 AND meta_key = '{name}'"),
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (812, '{name}', '{value}')"
+            ),
+        ]
+    };
+    let site = Unread::default();
+    let full = r#"a:1:{s:9:"full-orig";a:1:{s:4:"file";s:5:"b.jpg";}}"#;
+    let gone = r#"a:1:{s:11:"medium-orig";a:1:{s:4:"file";s:5:"m.jpg";}}"#;
+    for (file, backup, said) in [
+        ("a.jpg", full, "Image restored successfully."),
+        ("2026/a.jpg", gone, "Image metadata is inconsistent."),
+    ] {
+        let sql: Vec<String> = [
+            put("_wp_attached_file", file),
+            put("_wp_attachment_metadata", "a:0:{}"),
+            put("_wp_attachment_backup_sizes", backup),
+        ]
+        .concat();
+        let sql: Vec<&str> = sql.iter().map(String::as_str).collect();
+        let answer = tried_ajax(&site, &sql, b"image-editor", "postid=812&do=restore").await;
+        let answer = format!("{answer:?}");
+        assert!(answer.contains(said), "{file}: {answer}");
     }
 }
 

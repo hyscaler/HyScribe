@@ -255,6 +255,9 @@ pub struct Superglobals {
     pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
+    /// A REST request's headers (SDK 0.9), names in lower case; none for
+    /// any other request.
+    pub headers: Option<Vec<(String, Vec<u8>)>>,
 }
 
 /// The template part functions (`template.part-kind`, SDK 0.3).
@@ -576,6 +579,9 @@ pub trait Site: Send + Sync {
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
+    /// Whether a request's answer is still to be sent, so the cookies and
+    /// headers set go with it: not in an action or a cron event.
+    fn answers(&self) -> bool;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file
@@ -624,6 +630,19 @@ pub trait Site: Send + Sync {
     /// A read of an attachment, or a post's thumbnail, as a visitor sees
     /// it, answered as PHP answers it.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+    /// `bytes`, a file of the extension's package, written as `target`
+    /// within the uploads folder where no file is there: whether it was.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;
+    /// `wp_insert_attachment( $attachment, $file )` of `file` within the
+    /// uploads folder, the fields checked: the attachment's ID.
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String>;
+    /// `wp_generate_attachment_metadata()` of the attachment `id` of `file`,
+    /// saved by `wp_update_attachment_metadata()`: the metadata.
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String>;
+    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
+    /// `index.html`, empty, and its `.htaccess` of `htaccess`, each where
+    /// missing.
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String>;
 }
 
 /// A call of the `attachments` interface, its arguments checked.

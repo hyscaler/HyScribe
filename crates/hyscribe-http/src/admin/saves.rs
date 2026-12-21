@@ -98,6 +98,8 @@ pub(super) trait Acting: ActionSite {
     fn settle_files(&self, _committed: bool) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
+    /// The uploads folder, where an activation's extensions place files.
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>>;
     /// The extensions' database accounts, where the site makes them.
     fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
     /// Notes that the action made the extension `id`'s account.
@@ -161,6 +163,9 @@ impl Acting for Admin<'_> {
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.site.extensions.as_deref()
+    }
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
+        self.site.uploads.clone()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         self.site.accounts.as_deref()

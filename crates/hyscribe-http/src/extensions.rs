@@ -38,8 +38,8 @@ use hyscribe_write::options::{
     update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal as Removed, wp_insert_page_data, wp_insert_post_data,
-    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
 use hyscribe_write::terms::{
@@ -50,6 +50,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
+use crate::uploads::attach::save;
 
 mod attachments;
 mod dates;
@@ -337,6 +338,8 @@ pub(crate) struct Posting {
     pub(crate) secret: Option<Secret>,
     /// Which users the site shows its visitors.
     pub(crate) shown: Shown,
+    /// The uploads folder, where its files are placed.
+    pub(crate) uploads: Option<Arc<crate::Uploads>>,
 }
 
 impl Posting {
@@ -466,7 +469,19 @@ pub(crate) fn globals(
         request: Value::Array(request),
         cookies: crate::login::cookies(cookies.map(HeaderValue::as_bytes)),
         files,
+        headers: None,
     }
+}
+
+/// A request's headers by name, one sent more than once joined by commas,
+/// as PHP's server interface gives them.
+pub(crate) fn sent_headers(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
+    let joined = headers.keys().map(|name| {
+        let values = headers.get_all(name).iter().map(HeaderValue::as_bytes);
+        let values: Vec<&[u8]> = values.collect();
+        (name.to_string(), values.join(&b", "[..]))
+    });
+    joined.collect()
 }
 
 /// `host` without its port, as `$_SERVER['SERVER_NAME']` names the site.
@@ -526,6 +541,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
         ("post_content_filtered", &mut args.content_filtered),
         ("post_excerpt", &mut args.excerpt),
         ("post_password", &mut args.password),
+        ("guid", &mut args.guid),
     ];
     for (key, slot) in bytes {
         if let Some(value) = field(key) {
@@ -539,6 +555,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
         ("ping_status", &mut args.ping_status),
         ("post_date", &mut args.date),
         ("post_date_gmt", &mut args.date_gmt),
+        ("post_mime_type", &mut args.mime_type),
     ];
     for (key, slot) in texts {
         if let Some(value) = text(key) {
@@ -1448,6 +1465,12 @@ impl hyscribe_ext::Site for Live {
                     current_user(&site, user, shown)
                 }))
             }
+            Get(name, args) if name == "wp_upload_dir" && self.2.site().is_none() => {
+                let uploads = self.uploads()?;
+                let time = args.first().cloned().unwrap_or_default();
+                let dir = self.read_options(|option| urls::upload_dir_in(&uploads, option, &time));
+                dir?.map_err(String::from)
+            }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {
                     None | Some(Value::Null) => Ok(default),
@@ -1455,9 +1478,9 @@ impl hyscribe_ext::Site for Live {
                     _ => Err(String::from(UNSERVED)),
                 };
                 let (min, max) = (bound(0, 0)?, bound(1, MAX_RAND as i64)?);
-                hyscribe_auth::wp_rand(min, max)
-                    .map(Value::Int)
-                    .map_err(failed)
+                // Its arguments are the older interface's; the draw is the
+                // one `random.wp-rand` makes.
+                hyscribe_ext::wp_rand_text(min, max).map(Value::Int)
             }
             Get(name, args) => match (name.as_str(), args.as_slice()) {
                 ("determine_locale", []) => self.determine_locale().map(Value::String),
@@ -1595,6 +1618,10 @@ impl hyscribe_ext::Site for Live {
             return Err(UNSERVED.into());
         }
         dates::answer(call, self.timezone()?, crate::now())
+    }
+
+    fn answers(&self) -> bool {
+        self.6.is_none()
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {
@@ -1797,6 +1824,94 @@ impl hyscribe_ext::Site for Live {
         call: &hyscribe_ext::AttachmentCall,
     ) -> Result<Value, hyscribe_ext::Unread> {
         self.2.attachment(call)
+    }
+
+    /// Served where `insert_post` is, with an uploads folder.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
+        self.uploads()?.copy_new(target, bytes).map_err(failed)
+    }
+
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        self.uploads()?;
+        let mut args = PostArgs::default();
+        given(attachment, &mut args);
+        let file = file.to_string();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_insert_attachment(write, &ctx, args, &file).await
+            })
+        }))
+    }
+
+    /// Of an attachment whose `_wp_attached_file` is `file`, the metadata
+    /// saved in the action, its sizes written as the uploads write them.
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
+        let uploads = self.uploads()?;
+        let attached: Work<_, DbError> = Box::new(move |write| {
+            Box::pin(async move { write.meta_value(Meta::Post, id, "_wp_attached_file").await })
+        });
+        if self.ask(attached)?.as_deref() != Some(file.as_bytes()) {
+            return Err(format!("{id} is not an attachment of {file}"));
+        }
+        let handled = uploads.read_upload(file).map_err(failed)?;
+        let added = self.2.image_sizes();
+        let sized = self.read_options(|option| crate::uploads::sized(option, &added))?;
+        let generated = uploads.generate_with(sized, &handled, id).map_err(failed)?;
+        let meta = generated.meta.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { save(write, id, &generated).await })
+        }))?;
+        Ok(meta)
+    }
+
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
+        self.uploads()?
+            .protect(folder, htaccess.as_bytes())
+            .map_err(failed)
+    }
+}
+
+impl Live {
+    /// The uploads folder of an action's extensions: `failed` elsewhere,
+    /// as `insert_post` is, and without one.
+    fn uploads(&self) -> Result<Arc<crate::Uploads>, String> {
+        let posting = self.6.as_ref().ok_or(UNSERVED.to_string())?;
+        posting
+            .uploads
+            .clone()
+            .ok_or("the site has no uploads folder".to_string())
+    }
+
+    /// The option `name` as PHP reads it as a string, empty when not set;
+    /// `siteurl` is the one `admin_url()` is under, as `WP_SITEURL` sets it.
+    fn option_bytes(&self, name: &str) -> Result<Vec<u8>, String> {
+        let admin = self.6.as_ref().map(|posting| posting.admin.as_str());
+        let site_url = admin.and_then(|admin| admin.strip_suffix("/hs-admin/"));
+        if name == "siteurl"
+            && let Some(url) = site_url
+        {
+            return Ok(url.as_bytes().to_vec());
+        }
+        let value = hyscribe_ext::Site::get_option(self, name)?;
+        Ok(value.map(|value| value.to_php_string()).unwrap_or_default())
+    }
+
+    /// `with` over the options it reads, failed when one of the reads fails.
+    fn read_options<T>(
+        &self,
+        with: impl FnOnce(&dyn Fn(&str) -> Vec<u8>) -> T,
+    ) -> Result<T, String> {
+        let fault = std::cell::RefCell::new(None);
+        let option = |name: &str| {
+            self.option_bytes(name).unwrap_or_else(|why| {
+                fault.borrow_mut().get_or_insert(why);
+                Vec::new()
+            })
+        };
+        let answer = with(&option);
+        fault.into_inner().map_or(Ok(answer), Err)
     }
 }
 
@@ -2023,6 +2138,7 @@ async fn upgrading(
         constants: site.constants,
         secret: site.secret_key(),
         shown: site.shown(),
+        uploads: site.uploads.clone(),
     };
     let made = Acted::new(
         &mut write,
@@ -2076,6 +2192,7 @@ pub async fn uninstall(
         constants,
         secret: None,
         shown: Shown::default(),
+        uploads: None,
     };
     let made = Acted::new(
         &mut write,
@@ -2129,6 +2246,7 @@ pub async fn cron_extensions(
         constants,
         secret,
         shown: Shown::default(),
+        uploads: None,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),

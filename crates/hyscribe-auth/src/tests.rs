@@ -275,6 +275,70 @@ fn wp_rand_draws_within_its_bounds() {
     }
 }
 
+/// The characters of `text`, each once, sorted.
+fn seen(text: &str) -> String {
+    let chars: std::collections::BTreeSet<char> = text.chars().collect();
+    chars.into_iter().collect()
+}
+
+/// Every line of `reference/random-values/golden.php`: what PHP's passwords,
+/// `wp_rand()` and UUIDs draw from, drawn as many times here.
+#[test]
+fn random_values_match_php() {
+    let golden = include_str!("../tests/golden/random.tsv");
+    let mut ours = String::new();
+    for (special, extra) in [(false, false), (true, false), (false, true), (true, true)] {
+        for length in [0, 12, 20_000] {
+            let password = wp_generate_password(length, special, extra).unwrap();
+            let shown: String = match length {
+                20_000 => seen(&password)
+                    .bytes()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+                _ => "-".into(),
+            };
+            let flags = (u8::from(special), u8::from(extra));
+            ours += &format!(
+                "password\t{}\t{}\t{}\t{shown}\n",
+                flags.0,
+                flags.1,
+                password.len()
+            );
+        }
+    }
+    for (min, max) in [(0, 0), (5, 5), (3, 1), (-5, -3), (-2, 2), (0, 9)] {
+        let drawn: Vec<i64> = (0..2000).map(|_| wp_rand(min, max).unwrap()).collect();
+        let (low, high) = (drawn.iter().min().unwrap(), drawn.iter().max().unwrap());
+        ours += &format!("rand\t{min}\t{max}\t{low}\t{high}\n");
+    }
+    let uuids: Vec<String> = (0..4000).map(|_| wp_generate_uuid4().unwrap()).collect();
+    for at in 0..36 {
+        let there: String = uuids
+            .iter()
+            .filter_map(|uuid| uuid.chars().nth(at))
+            .collect();
+        ours += &format!("uuid\t{at}\t{}\n", seen(&there));
+    }
+    assert_eq!(ours, golden);
+}
+
+/// `wp_generate_uuid4()` from a source that fails, and from one that
+/// draws every byte as 0: the version and variant bits stand alone.
+#[test]
+fn uuids_take_their_bits_from_the_source() {
+    let failing = |_: &mut [u8]| Err(io::Error::other("no entropy"));
+    assert_eq!(
+        uuid4_from(&mut { failing }).unwrap_err().to_string(),
+        "no entropy"
+    );
+    let zeros = |bytes: &mut [u8]| {
+        bytes.fill(0);
+        Ok(())
+    };
+    let uuid = uuid4_from(&mut { zeros }).unwrap();
+    assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
+}
+
 /// A `constants` list of the named keys and salts, each valued `name value`.
 fn keyed(names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {
     names

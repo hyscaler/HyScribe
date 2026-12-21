@@ -97,6 +97,8 @@ pub struct Runtime {
     /// plugin alone claims with its id, read again when the folder changes
     /// (an install or a deletion renames a folder in it).
     claims: Mutex<(Version, BTreeMap<String, String>)>,
+    /// The constants configured for extensions.
+    constants: Arc<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -200,7 +202,15 @@ impl Runtime {
             cache: Mutex::default(),
             upgraded: Mutex::default(),
             claims: Mutex::default(),
+            constants: Arc::default(),
         }
+    }
+
+    /// The runtime with the constants configured for extensions, each read
+    /// by an extension whose manifest names it.
+    pub fn with_constants(self, constants: BTreeMap<String, String>) -> Runtime {
+        let constants = Arc::new(constants);
+        Runtime { constants, ..self }
     }
 
     /// The plugins folder, `hyscribe/plugins/`.
@@ -224,7 +234,13 @@ impl Runtime {
         let path = installed.folder.join(COMPONENT);
         let wasm = installed::read_at_most(&path, MAX_ENTRY);
         let wasm = wasm.map_err(|e| Fault::Refused(format!("{}: {e}", path.display())))?;
-        let host = self.host.get_or_init(Host::new).as_ref();
+        let made = || {
+            Host::new().map(|mut host| {
+                host.constants = self.constants.clone();
+                host
+            })
+        };
+        let host = self.host.get_or_init(made).as_ref();
         host.map_err(Clone::clone).and_then(|host| {
             let package = Package {
                 kind: manifest.kind,

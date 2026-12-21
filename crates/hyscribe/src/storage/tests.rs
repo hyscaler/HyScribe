@@ -282,6 +282,13 @@ fn a_changed_public_url_is_noticed_once() {
     let cdn = offline(&[("STORAGE_PUBLIC_URL", "https://cdn.example.com")]);
     assert!(address_changed(&cdn, &marker));
     assert!(!address_changed(&cdn, &marker));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode(&marker) & 0o777, 0o600);
+        assert_eq!(mode(marker.parent().unwrap()) & 0o777, 0o700);
+    }
     // A bucket served by HyScribe has no public URL, which is a change from one.
     assert!(address_changed(&offline(&[]), &marker));
     assert!(address_changed(&cdn, &marker));

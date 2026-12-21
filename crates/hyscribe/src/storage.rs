@@ -155,10 +155,10 @@ pub(crate) fn address_changed(config: &Config, marker: &std::path::Path) -> bool
     let before = std::fs::read_to_string(marker).unwrap_or_default();
     let changed = before != now;
     if changed {
-        let folder = marker.parent().map(std::fs::create_dir_all);
+        let folder = marker.parent().map(hyscribe_ext::installed::private_dir);
         if let Err(error) = folder
             .unwrap_or(Ok(()))
-            .and_then(|()| std::fs::write(marker, &now))
+            .and_then(|()| hyscribe_ext::installed::replace(marker, now.as_bytes()))
         {
             eprintln!("cannot write the uploads address kept in cache/: {error}");
         }

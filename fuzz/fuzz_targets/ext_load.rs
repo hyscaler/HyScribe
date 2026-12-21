@@ -195,6 +195,18 @@ impl Site for Empty {
     fn attachment(&self, _: &AttachmentCall) -> Result<Value, Unread> {
         Err(Unread::Hidden("read only".into()))
     }
+    fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn insert_attachment(&self, _: &Value, _: &str) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn attachment_metadata(&self, _: u64, _: &str) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Err("read only".into())
     }
@@ -209,6 +221,9 @@ impl Site for Empty {
     }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Err("read only".into())
+    }
+    fn answers(&self) -> bool {
+        true
     }
     fn superglobals(&self) -> Arc<Superglobals> {
         Arc::default()

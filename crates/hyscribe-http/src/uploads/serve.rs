@@ -11,7 +11,9 @@
 //! found. Images, audio, video, PDFs and plain
 //! text are shown in the browser with their type; any other file, HTML and
 //! SVG among them, is sent as a download, so nothing uploaded runs as the
-//! site's own page.
+//! site's own page. A file in a folder whose `.htaccess` denies
+//! everything, as WooCommerce keeps its downloads and logs, is forbidden, as
+//! Apache forbids it (see `htaccess`).
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -43,6 +45,28 @@ fn shown(name: &str) -> Option<&'static str> {
     (shown || kind == "application/pdf" || kind == "text/plain").then_some(kind)
 }
 
+/// Whether a folder on the way to `path` below `dir`, the uploads folder
+/// itself included, has an `.htaccess` that denies every request. The walk
+/// ends at the first folder that is not there: nothing below it is.
+fn denied(dir: &std::path::Path, path: &str) -> bool {
+    let mut folder = dir.to_path_buf();
+    if super::htaccess::denies(&folder) {
+        return true;
+    }
+    let mut steps = path.split('/');
+    steps.next_back();
+    for step in steps {
+        folder.push(step);
+        if !folder.is_dir() {
+            return false;
+        }
+        if super::htaccess::denies(&folder) {
+            return true;
+        }
+    }
+    false
+}
+
 /// How many reads from a bucket or a file run at once. A permit is held
 /// only while one read is in flight (the stat, or one chunk), never while a client
 /// takes its time, so slow clients cannot starve the others.
@@ -59,6 +83,12 @@ const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The bytes read for one chunk of a body.
 const CHUNK: u64 = 4 << 20;
+
+/// The longest the stat of an object takes to answer once it has its turn.
+#[cfg(not(test))]
+const STAT_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const STAT_TIME: std::time::Duration = std::time::Duration::from_millis(300);
 
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(READERS);
 
@@ -116,6 +146,11 @@ fn folder(
     headers: &HeaderMap,
     (now, head): (u64, bool),
 ) -> Option<Response> {
+    // Apache checks access before it looks for the file, so a file that is
+    // not there is forbidden too, and no file is opened for a denied one.
+    if denied(local.dir(), decoded) {
+        return Some(StatusCode::FORBIDDEN.into_response());
+    }
     let opened = local.open(decoded)?;
     let (size, modified) = (opened.size, opened.modified);
     let etag = format!("\"{size:x}-{modified:x}\"");
@@ -204,14 +239,24 @@ async fn bucket(
         );
         return Some(moved.into_response());
     }
+    if remote.known_missing(decoded) {
+        return None;
+    }
+    let started = tokio::time::Instant::now();
     let Some(permit) = turn().await else {
         return Some(come_back("1"));
     };
     let (reader, file) = (Arc::clone(remote), decoded.to_string());
-    let meta = tokio::task::spawn_blocking(move || reader.stat(&file)).await;
-    drop(permit);
+    // The permit stays with the read until the bucket answers, so a slow
+    // bucket cannot be given more reads than there are permits.
+    let stat = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        reader.stat(&file)
+    });
+    let left = STAT_TIME.saturating_sub(started.elapsed());
+    let meta = tokio::time::timeout(left, stat).await;
     // Not a 404: a CDN may keep one, and a crawler drops the picture.
-    let Ok(Ok(meta)) = meta else {
+    let Ok(Ok(Ok(meta))) = meta else {
         return Some(come_back("30"));
     };
     let meta = meta?;
@@ -281,6 +326,15 @@ struct Streamed {
     pending: Option<tokio::task::JoinHandle<Option<Vec<u8>>>>,
     /// When the client last took a chunk.
     taken: std::time::Instant,
+}
+
+impl Drop for Streamed {
+    /// A client that left takes no more reads.
+    fn drop(&mut self) {
+        if let Some(pending) = &self.pending {
+            pending.abort();
+        }
+    }
 }
 
 impl Streamed {

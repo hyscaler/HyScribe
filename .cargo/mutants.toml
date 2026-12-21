@@ -2,6 +2,8 @@
 # cargo-mutants: mutants no input tells apart, each reviewed and listed in
 # coverage-exclusions.md.
 exclude_re = [
+    # auth uuid4_from: the version and variant bits are clear in the drawn word, so | and ^ agree.
+    "hyscribe-auth/src/lib\\.rs:.*replace \\| with \\^ in uuid4_from",
     # text_diff: the chunks of `_diag()` only change its speed (searched).
     "text_diff\\.rs:.*(in chunks|replace chunks )",
     # text_diff: `$corresponding`'s two ends move a run alike when `$j` meets `$other_len`.

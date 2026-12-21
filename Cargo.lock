@@ -1165,6 +1165,8 @@ dependencies = [
  "base64 0.23.1",
  "blake2",
  "crc32fast",
+ "hyscribe-auth",
+ "hyscribe-config",
  "hyscribe-kses",
  "hyscribe-model",
  "hyscribe-phpser",

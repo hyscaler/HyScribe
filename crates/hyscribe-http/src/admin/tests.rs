@@ -3867,7 +3867,10 @@ async fn export_download_ends() {
     )
     .await
     .expect("the download ends");
-    assert!(file.ends_with(b"</rss>"), "the file's end follows the posts");
+    assert!(
+        file.ends_with(b"</rss>"),
+        "the file's end follows the posts"
+    );
     assert!(export_ids(&file).contains('1'));
 }
 

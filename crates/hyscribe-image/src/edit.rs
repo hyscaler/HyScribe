@@ -36,6 +36,18 @@ pub struct Edited {
     pub mime: &'static str,
 }
 
+/// `wp_get_image_editor()` over `bytes`: the editor, or why there is none.
+pub(crate) fn loaded<'a>(
+    bytes: &[u8],
+    limits: &Limits,
+    hooks: &'a dyn Hooks,
+) -> Result<Editor<'a>, Stopped> {
+    Editor::load(bytes, "", limits, hooks).map_err(|err| match err {
+        Error::TooLarge(_) => Stopped::Load,
+        _ => Stopped::Unported,
+    })
+}
+
 /// `bytes` edited as `edit_media_item()` edits a file: the EXIF orientation
 /// applied first, then `modifiers` in order.
 pub fn edit(
@@ -44,10 +56,7 @@ pub fn edit(
     limits: &Limits,
     hooks: &dyn Hooks,
 ) -> Result<Edited, Stopped> {
-    let mut editor = Editor::load(bytes, "", limits, hooks).map_err(|err| match err {
-        Error::TooLarge(_) => Stopped::Load,
-        _ => Stopped::Unported,
-    })?;
+    let mut editor = loaded(bytes, limits, hooks)?;
     // The orientation alone, as `maybe_exif_rotate()` reads it: the rest of
     // the metadata does not stop the edit.
     let orientation = exif_orientation(bytes);
@@ -78,7 +87,7 @@ pub fn edit(
 }
 
 /// `save()`: the editor's image as a file.
-fn saved(editor: &Editor<'_>) -> Result<Edited, Stopped> {
+pub(crate) fn saved(editor: &Editor<'_>) -> Result<Edited, Stopped> {
     let bytes = editor.encode().map_err(|_| Stopped::Save)?;
     Ok(Edited {
         bytes,

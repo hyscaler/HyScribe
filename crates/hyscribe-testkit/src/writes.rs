@@ -283,6 +283,9 @@ impl Masks {
             if let Some(after) = folder.as_deref().and_then(|f| rest.strip_prefix(f)) {
                 out.extend_from_slice(b"%ym%/");
                 rest = after;
+            } else if let Some(after) = suffixed(rest) {
+                out.extend_from_slice(b"-%suffix%\"");
+                rest = after;
             } else if let Some(after) = rest.strip_prefix(&filesize[..]) {
                 let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
                 out.extend_from_slice(filesize);
@@ -390,6 +393,15 @@ fn term_map(value: &[u8], replace: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<
     }
     out.push(b'}');
     Some(out)
+}
+
+/// The text after `-<13 digits>"` where `text` starts with it: the suffix
+/// an image edit gives the copies it keeps, `time() . rand( 100, 999 )`.
+fn suffixed(text: &[u8]) -> Option<&[u8]> {
+    let digits = text.strip_prefix(b"-")?;
+    let (suffix, after) = digits.split_at_checked(13)?;
+    let named = suffix.iter().all(u8::is_ascii_digit);
+    named.then(|| after.strip_prefix(b"\""))?
 }
 
 /// `value` with each maximal run of ASCII digits replaced as `replace` says.

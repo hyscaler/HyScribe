@@ -45,6 +45,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `upload_size_limit` runs over the upload size limit, so an extension can lower it; it can never raise it past `UPLOAD_MAX_SIZE`. The filtered limit is what hs-admin prints and what the upload handler holds a file to
 - A site without extensions answers every upload as before; the recorded upload answers are unchanged
 
+## 2026-12-18: The classic image editor opens in the media library
+
+- The Edit Image button of the media library no longer answers 501 with a spinning wheel: the Ajax actions `image-editor`, `imgedit-preview` and `crop-image` run the checks PHP runs before anything else (the post id, `edit_post` on it and the `image_editor-<id>` nonce, `crop-image` reading its nonce from `nonce` alone), and the editor's panel is printed byte for byte as `wp_image_editor()` prints it, matched against PHP over 22 recorded requests
+- `imgedit-preview` streams the image as PHP does: the history of turns, flips and crops applied to the original, then scaled to fit 600 pixels, matched on 16 recorded requests (size and type); a history of another shape, a file outside the uploads and an AVIF or HEIC image still answer 501
+- `Restore original image` (`do=restore`) restores the sizes and the file from the backup sizes as `wp_restore_image()` does, over folder and bucket uploads; its writes match PHP's rows on five recorded cases. Saving an edit (`do=save`), scaling and `crop-image` still answer 501 after their checks
+- The editor's thumbnail settings (`image_edit_thumbnails_separately`) are not ported and answer 501
+
 ## 2026-12-17: Deleting an attachment's files cannot be steered out of the uploads
 
 - On Unix, deleting an attachment's files and reading a file's size opened each folder on the way from the one above it without following a link, and unlink the file from its open parent. A folder swapped for a link between the check and the delete used to lead the delete outside the uploads (the check resolved the paths, the delete resolved them again); now the open of that folder fails and the file is left

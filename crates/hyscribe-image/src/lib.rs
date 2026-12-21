@@ -11,6 +11,7 @@ pub mod editor;
 pub mod fileinfo;
 pub mod getid3;
 pub mod header;
+pub mod history;
 pub mod hooks;
 pub mod iptc;
 pub mod meta;

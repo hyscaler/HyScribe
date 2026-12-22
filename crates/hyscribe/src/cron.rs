@@ -51,6 +51,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
         mailer: None,
+        mail: config.mail.clone(),
         health: hyscribe_http::HealthCron {
             home: home.to_path_buf(),
             home_url: config.home_url.clone(),
@@ -96,6 +97,8 @@ pub(crate) struct Settings {
     /// The mail transport an event's extensions mail through; none and their
     /// mail is not served.
     mailer: Option<Arc<hyscribe_mail::Mailer>>,
+    /// The mail settings, for a run with no `mailer` of the service's.
+    mail: hyscribe_config::Mail,
     /// The host of the weekly Site Health check, which reads this machine.
     health: hyscribe_http::HealthCron,
 }
@@ -110,9 +113,14 @@ async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::C
         settings.mailer.clone(),
     );
     let runtime = settings.extensions.clone();
-    hyscribe_http::cron_extensions(&mut write, runtime, given)
+    let cron = hyscribe_http::cron_extensions(&mut write, runtime, given)
         .await
-        .ok()
+        .ok()?;
+    // A run of the command line has no site's transport: its own is made.
+    Some(match settings.mailer {
+        Some(_) => cron,
+        None => cron.mailed_by(&settings.mail),
+    })
 }
 
 /// One run at the time `clock` gives, its log lines written to `out`. A
@@ -182,7 +190,7 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
     for line in lines {
         let _ = writeln!(out, "{line}");
     }
-    let mut settings = settings?;
+    let settings = settings?;
     // An extension's event runs its callbacks on a thread of their own.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -195,15 +203,6 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
             let Some(writer) = writer else {
                 return Err(SHADOW.to_string());
             };
-            // The default sender is the site's host; a failed read leaves it out.
-            let mut home = None;
-            if let Ok(mut read) = writer.begin().await {
-                home = read.option_value("home").await.unwrap_or_default();
-            }
-            let hooks = Arc::new(hyscribe_mail::NoHooks);
-            let home = home.unwrap_or_default();
-            let (mailer, _) = hyscribe_mail::Mailer::new(&config.mail, &home, hooks);
-            settings.mailer = Some(Arc::new(mailer));
             once(&writer, &settings, &microtime, out).await;
             Ok(String::new())
         })

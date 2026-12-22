@@ -2309,6 +2309,18 @@ pub async fn cron_extensions(
     })
 }
 
+impl Cron {
+    /// `self` with mail leaving by a transport made of `mail` and the site's
+    /// address, for a run that has no site's own: the command line's.
+    #[must_use]
+    pub fn mailed_by(mut self, mail: &hyscribe_config::Mail) -> Self {
+        let hooks = Arc::new(hyscribe_mail::NoHooks);
+        let (mailer, _) = Mailer::new(mail, self.posting.home.as_bytes(), hooks);
+        self.mailer = Some(Arc::new(mailer));
+        self
+    }
+}
+
 impl cron::Extensions for Cron {
     fn answers(&self, hook: &str) -> bool {
         self.hooks.answers(hook)

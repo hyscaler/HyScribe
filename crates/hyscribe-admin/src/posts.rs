@@ -2171,6 +2171,9 @@ pub enum Answer {
     /// `wp_die()`'s default `500` with this message, made where it stops,
     /// after a redirect to this URL was sent, whose `Location` stays.
     DiedRedirecting(String, String),
+    /// A user form's save refused: its screen shown again with these error
+    /// messages (HTML, as `WP_Error::get_error_messages()` gives them).
+    Again(Vec<String>),
 }
 
 impl Answer {

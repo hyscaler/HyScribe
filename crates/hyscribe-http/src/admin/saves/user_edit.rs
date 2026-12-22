@@ -15,7 +15,7 @@ use hyscribe_phpser::{
     maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::formatting::{
-    is_email, sanitize_text_field, sanitize_user, sanitize_user_strict,
+    illegal_user_login, is_email, sanitize_text_field, sanitize_user, sanitize_user_strict,
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -30,17 +30,93 @@ use super::{Acting, Ajax, Mailed, Saving, Stop, id_of, text};
 use crate::mail::{EMAIL_FAILURE, MailSite, Queued, queue_changes};
 use hyscribe_mail::email_change_request;
 
-/// What PHP cannot go on with, or shows again: not ported.
+/// What PHP cannot go on with: not ported.
 fn unported(what: &'static str) -> Stop {
     Stop::Failed(Error::Unported(what))
 }
 
+/// What `edit_user()` returns: the user's ID, or the messages of the
+/// `WP_Error` its form shows again.
+enum Edited {
+    Saved(u64),
+    Refused(Vec<String>),
+}
+
+/// A `WP_Error`'s messages grouped by code, the codes in the order each was
+/// first added, as `get_error_messages()` lists them.
+#[derive(Default)]
+struct Errors(Vec<(&'static str, Vec<&'static str>)>);
+
+impl Errors {
+    fn add(&mut self, code: &'static str, message: &'static str) {
+        match self.0.iter_mut().find(|(known, _)| *known == code) {
+            Some((_, messages)) => messages.push(message),
+            None => self.0.push((code, vec![message])),
+        }
+    }
+
+    fn messages(self) -> Vec<String> {
+        let all = self.0.into_iter().flat_map(|(_, messages)| messages);
+        all.map(str::to_string).collect()
+    }
+}
+
+const INVALID_EMAIL: &str = "<strong>Error:</strong> The email address is not correct.";
+const EMPTY_LOGIN: &str = "<strong>Error:</strong> Please enter a username.";
+const EMPTY_NICKNAME: &str = "<strong>Error:</strong> Please enter a nickname.";
+const EMPTY_PASSWORD: &str = "<strong>Error:</strong> Please enter a password.";
+const BACKSLASH: &str = "<strong>Error:</strong> Passwords may not contain the character \"\\\".";
+const MISMATCH: &str = "<strong>Error:</strong> Passwords do not match. Please enter the same password in both password fields.";
+const INVALID_LOGIN: &str = "<strong>Error:</strong> This username is invalid because it uses illegal characters. Please enter a valid username.";
+const TAKEN_LOGIN: &str =
+    "<strong>Error:</strong> This username is already registered. Please choose another one.";
+const BANNED_LOGIN: &str = "<strong>Error:</strong> Sorry, that username is not allowed.";
+const EMPTY_EMAIL: &str = "<strong>Error:</strong> Please enter an email address.";
+const TAKEN_EMAIL: &str =
+    "<strong>Error:</strong> This email is already registered. Please choose another one.";
+
+/// The `WP_Error` codes `wp_insert_user()` and `wp_update_user()` return,
+/// with their messages.
+const WRITE_ERRORS: [(&str, &str); 9] = [
+    ("invalid_user_id", "Invalid user ID."),
+    (
+        "empty_user_login",
+        "Cannot create a user with an empty login name.",
+    ),
+    (
+        "user_login_too_long",
+        "Username may not be longer than 60 characters.",
+    ),
+    ("existing_user_login", "Sorry, that username already exists!"),
+    ("invalid_username", "Sorry, that username is not allowed."),
+    (
+        "empty_user_nicename",
+        "Cannot create a user with an empty nicename.",
+    ),
+    (
+        "user_nicename_too_long",
+        "Nicename may not be longer than 50 characters.",
+    ),
+    (
+        "existing_user_email",
+        "Sorry, that email address is already used!",
+    ),
+    (
+        "user_url_too_long",
+        "User URL may not be longer than 100 characters.",
+    ),
+];
+
 /// A write function's refusal, which `edit_user()` returns for its form
-/// to show again; not ported.
-fn refused(err: Error) -> Stop {
+/// to show again.
+fn refused(err: Error) -> Result<Edited, Stop> {
     match err {
-        Error::Refused(_) => unported("the user form shown again with its errors"),
-        err => Stop::Failed(err),
+        Error::Refused(code) => {
+            let found = WRITE_ERRORS.iter().find(|(known, _)| *known == code);
+            let message = found.map_or(code, |(_, message)| *message);
+            Ok(Edited::Refused(vec![message.to_string()]))
+        }
+        err => Err(Stop::Failed(err)),
     }
 }
 
@@ -99,22 +175,21 @@ fn user_url(url: &[u8]) -> Vec<u8> {
 
 /// `edit_user( $user_id )` by `current`: the user `id`, 0 for a new one,
 /// from `$_POST`, its email the one `email` (unslashed) leaves, and an
-/// update's notices to the user queued. The user's ID; a form with errors,
-/// which PHP shows again, is not ported.
+/// update's notices to the user queued. The user's ID, or the errors of the
+/// form PHP shows again, with nothing written.
 async fn edit_user(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     (id, current): (u64, &Caps),
     email: Option<Vec<u8>>,
-) -> Result<u64, Stop> {
+) -> Result<Edited, Stop> {
     let update = id != 0;
     let mut user = UserData {
         id,
         ..UserData::default()
     };
-    // An empty login is refused below as invalid, one not posted by
-    // `wp_insert_user()`.
-    let mut wrong = false;
+    let mut errors = Errors::default();
+    // A login not posted is refused by `wp_insert_user()`.
     if !update {
         let login = lookup(asked.post, "user_login");
         user.user_login = login.map(|login| sanitize_user_strict(&login.to_php_string()));
@@ -138,9 +213,12 @@ async fn edit_user(
             user.role = Some(role);
         }
     }
-    if let Some(email) = &email {
-        wrong |= !is_email(email);
-        user.user_email = Some(email.clone());
+    if let Some(email) = email {
+        if is_email(&email) {
+            user.user_email = Some(email);
+        } else {
+            errors.add("invalid_email", INVALID_EMAIL);
+        }
     }
     user.user_url = posted(asked, "url").map(|url| user_url(&url));
     let field = |name| posted(asked, name).map(|text| sanitize_text_field(&text));
@@ -169,50 +247,83 @@ async fn edit_user(
         user.admin_color = Some(color.unwrap_or_else(|| b"modern".to_vec()));
         let bar = lookup(asked.post, "admin_bar_front").is_some();
         user.show_admin_bar_front = Some(if bar { "true" } else { "false" }.into());
-        wrong |= user.nickname.as_deref().is_none_or(is_empty_string);
     }
     let shortcuts = posted_is(asked, "comment_shortcuts", "true");
     user.comment_shortcuts = Some(if shortcuts { "true" } else { "" }.into());
     let ssl = lookup(asked.post, "use_ssl").is_some_and(|ssl| !ssl.is_empty());
     user.use_ssl = Some(if ssl { "1" } else { "0" }.into());
-    wrong |= !update && is_empty_string(&pass1);
-    wrong |= stripslashes(&pass1).contains(&b'\\');
-    wrong |= (update || !is_empty_string(&pass1)) && pass1 != pass2;
+    // The login the checks read: an update's is the stored one.
+    let stored = match update {
+        true => write.user(id).await?.map(|(login, _)| login),
+        false => user.user_login.clone(),
+    };
+    let login = stored.unwrap_or_default();
+    if !update && user.user_login.as_deref().is_some_and(<[u8]>::is_empty) {
+        errors.add("user_login", EMPTY_LOGIN);
+    }
+    if update && user.nickname.as_deref().is_none_or(is_empty_string) {
+        errors.add("nickname", EMPTY_NICKNAME);
+    }
+    if !update && is_empty_string(&pass1) {
+        errors.add("pass", EMPTY_PASSWORD);
+    }
+    if stripslashes(&pass1).contains(&b'\\') {
+        errors.add("pass", BACKSLASH);
+    }
+    if (update || !is_empty_string(&pass1)) && pass1 != pass2 {
+        errors.add("pass", MISMATCH);
+    }
     if !is_empty_string(&pass1) {
         user.user_pass = Some(pass1);
     }
     if let (false, Some(posted)) = (update, posted(asked, "user_login")) {
         // `validate_username()` of the login as posted.
         let valid = sanitize_user_strict(&posted);
-        wrong |= valid != posted || is_empty_string(&valid);
+        if valid != posted || is_empty_string(&valid) {
+            errors.add("user_login", INVALID_LOGIN);
+        }
         // `username_exists()`.
-        let login = php_trim(user.user_login.as_deref().unwrap_or_default());
-        let taken = write.user_id_by_login(&sanitize_user(login)).await?;
-        wrong |= taken.is_some();
+        let taken = write
+            .user_id_by_login(&sanitize_user(php_trim(&login)))
+            .await?;
+        if taken.is_some() {
+            errors.add("user_login", TAKEN_LOGIN);
+        }
     }
-    let email = user.user_email.as_deref().unwrap_or_default();
-    wrong |= is_empty_string(email);
-    if is_email(email) {
-        let owner = write.user_id_by_email(php_trim(email)).await?;
-        // A new user's ID is 0, which no owner has.
-        wrong |= owner.is_some_and(|owner| owner != id);
+    // The login `illegal_user_logins` lists.
+    if illegal_user_login(&login) {
+        errors.add("invalid_username", BANNED_LOGIN);
     }
-    if wrong {
-        return Err(unported("the user form shown again with its errors"));
+    match user.user_email.as_deref() {
+        None => errors.add("empty_email", EMPTY_EMAIL),
+        Some(email) => {
+            let owner = write.user_id_by_email(php_trim(email)).await?;
+            // A new user's ID is 0, which no owner has.
+            if owner.is_some_and(|owner| owner != id) {
+                errors.add("email_exists", TAKEN_EMAIL);
+            }
+        }
+    }
+    if !errors.0.is_empty() {
+        return Ok(Edited::Refused(errors.messages()));
     }
     if !update {
-        return wp_insert_user(write, &user).await.map_err(refused);
+        let made = wp_insert_user(write, &user).await;
+        return made.map(Edited::Saved).or_else(refused);
     }
-    let updated = wp_update_user(write, &user).await.map_err(refused)?;
+    let updated = match wp_update_user(write, &user).await {
+        Ok(updated) => updated,
+        Err(err) => return refused(err),
+    };
     queue_changes(write, asked.home, &updated, site.outbox()).await?;
-    Ok(updated.id)
+    Ok(Edited::Saved(updated.id))
 }
 
 /// `user-new.php`'s `createuser`: the new user, past `user_register`'s
 /// admin hook, and `wp_new_user_notification()`'s mails: the admin's, and
 /// the user's with a password reset key when they are to be told of the
 /// account; then the users list, or the form for one who may not list
-/// users.
+/// users. A form with errors is shown again.
 pub(super) fn create<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -222,7 +333,10 @@ pub(super) fn create<'a>(
         let current = Caps::load(write, asked.user, None, site.constants()).await?;
         arrays_refused(asked)?;
         let email = posted(asked, "email").map(|email| stripslashes(&email));
-        let id = edit_user(write, (asked, site), (0, &current), email).await?;
+        let id = match edit_user(write, (asked, site), (0, &current), email).await? {
+            Edited::Saved(id) => id,
+            Edited::Refused(messages) => return Ok(Answer::Again(messages)),
+        };
         let none = Value::String(Vec::new());
         add_metadata(write, Meta::User, id, "dismissed_wp_pointers", &none, false).await?;
         let mail_site = MailSite::read(write, asked.home).await?;
@@ -311,7 +425,9 @@ async fn updated(
     }
     let current = Caps::load(write, asked.user, None, site.constants()).await?;
     let email = email.map(|email| stripslashes(&email));
-    edit_user(write, (asked, site), (id, &current), email).await?;
+    if let Edited::Refused(messages) = edit_user(write, (asked, site), (id, &current), email).await? {
+        return Ok(Answer::Again(messages));
+    }
     let link = if id == asked.user {
         format!("{}/hs-admin/profile", asked.home)
     } else {

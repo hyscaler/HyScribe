@@ -11,7 +11,7 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, md5, php_trim, stripslashes};
 use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::formatting::{
-    sanitize_email, sanitize_title, sanitize_user, sanitize_user_strict,
+    illegal_user_login, sanitize_email, sanitize_title, sanitize_user, sanitize_user_strict,
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
@@ -227,6 +227,9 @@ async fn insert(
     }
     if old.is_none() && step!(steps, user_id_by_login(&login)).is_some() {
         return Err(Error::Refused("existing_user_login"));
+    }
+    if illegal_user_login(&login) {
+        return Err(Error::Refused("invalid_username"));
     }
     let nicename = match &data.user_nicename {
         Some(name) if !is_empty_string(name) => sanitize_user_strict(name),

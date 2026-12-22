@@ -85,7 +85,7 @@ fn edit_and_add_pages_are_php_s() {
         }
         let ours = if f[1].starts_with("user-new.php") {
             let user_id = args.user_id.as_deref();
-            crate::user_new::user_new(&Role(role), (update.as_deref(), user_id), &request)
+            crate::user_new::user_new(&Role(role), (update.as_deref(), user_id), &request, None)
         } else if f[1].starts_with("profile.php") {
             profile(&Role(role), &args, &request).unwrap()
         } else {

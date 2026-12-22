@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
 ## 2026-12-18: Classic child themes, core's per-block styles for classic themes, and a block theme's first view
 
 - A classic child theme's component holds its parent's code, so the files it registers (stylesheets and scripts) are linked under the child's folder only when the child's package has them, and under its parent's otherwise, as PHP's `get_template_directory_uri()` links them. A classic child's `theme.json` is read with its parent's: a child without one has its parent's, one with its own has it merged over its parent's, so the classic theme styles are left out where PHP leaves them out

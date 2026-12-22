@@ -861,7 +861,7 @@ async fn edit_post(
     let me = i64::try_from(asked.user).unwrap_or_default();
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
-    let listed = super::read(|| site.page_template_slugs(&post.post_type));
+    let listed = site.page_template_slugs(&post.post_type);
     match update(write, (&ctx, id), &data, &terms, listed).await {
         // What `wp_update_post()` refuses is left undone, and the rest goes on.
         Err(Error::Refused(_)) => {}
@@ -1290,7 +1290,7 @@ async fn bulk_edit_posts(
             data.set("post_date_gmt", Value::String(Vec::new()));
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
-        let listed = super::read(|| site.page_template_slugs(&post.post_type));
+        let listed = site.page_template_slugs(&post.post_type);
         update(write, (&ctx, id), &data, &terms, listed)
             .await
             .map_err(|err| match err {

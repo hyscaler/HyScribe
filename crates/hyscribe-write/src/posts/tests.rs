@@ -2638,7 +2638,8 @@ async fn list_actions_match_php() {
                 args.listed_templates = Some(vec![b"themed".to_vec()]);
             };
             wp_update_post(w, ctx, 2, &template).await?;
-            crate::options::get_metadata(w, Meta::Post, 2, "_wp_page_template").await
+            let kept = crate::options::get_metadata(w, Meta::Post, 2, "_wp_page_template").await;
+            Ok(kept?)
         })
         .await;
         let stored = Value::String(stored.as_bytes().to_vec());

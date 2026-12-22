@@ -142,7 +142,7 @@ impl Acting for Admin<'_> {
             .unwrap_or_default()
     }
     fn page_template_slugs(&self, post_type: &str) -> Option<Vec<Vec<u8>>> {
-        let listed = hyscribe_admin::posts::PostsSite::page_templates(self, post_type);
+        let listed = read(|| hyscribe_admin::posts::PostsSite::page_templates(self, post_type));
         Some(
             listed
                 .into_iter()

@@ -5,7 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-18: Extensions send files and mail from cron events
 
 - An extension may answer a front end request with a file of the uploads folder (`files::serve`, SDK 0.9) as a shop's download handler does: the handler's headers, one `Range` read as it reads it, 206 and 416 answers, the body streamed. It needs a folder under the new `[capabilities] serve_folders`, one more permission the owner approves; the file is opened without following links and never comes from a bucket or the personal data exports. Decided: a file that a browser would show as a page is always sent as an attachment
-- A cron event's callbacks may send mail: the messages are kept while the callbacks run and go out through the site's transport once they end, none if one faults. Decided: at most 50 messages and 2 MiB for one event
+- A cron event's callbacks may send mail: the messages are kept while the callbacks run and go out through the site's transport once the event's action has committed, none if a callback faults or the action rolls back. Decided: at most 50 messages and 2 MiB for one event
 - Goldens: the download handler's answers over a range table and the cron event's mail are recorded from PHP (`reference/downloads/golden.sh`, `reference/mail/cron-golden.sh`)
 - Tests: the range table, the headers, a file over 9 MiB streamed whole and in parts, missing, linked, private and bucket files, the grants, and the cron's mail with its two limits; the range reader has a fuzz target
 

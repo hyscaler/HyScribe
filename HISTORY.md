@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Classic child themes, core's per-block styles for classic themes, and a block theme's first view
+
+- A classic child theme's component holds its parent's code, so the files it registers (stylesheets and scripts) are linked under the child's folder only when the child's package has them, and under its parent's otherwise, as PHP's `get_template_directory_uri()` links them. A classic child's `theme.json` is read with its parent's: a child without one has its parent's, one with its own has it merged over its parent's, so the classic theme styles are left out where PHP leaves them out
+- A classic theme's page now hoists the core block styles its content enqueued into the head as WordPress 6.9 and later do: each used block's stylesheet (`wp-block-paragraph-inline-css`, `wp-block-quote-inline-css` and the rest) printed in the order the block registry holds them, right after the block library's inline style, inlined or linked within the size limit, and counted among the blocks the global styles print their per-block rules for. Checked against PHP on five pages of Hello Elementor over a post of paragraphs, a quote, a heading and a list
+- A block theme's first front end view after a switch writes `custom_css_post_id` -1 into the theme's mods (`wp_custom_css_cb()` of its head), once, as it already did for a classic theme; checked against PHP by a write oracle action over mods a switch leaves
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

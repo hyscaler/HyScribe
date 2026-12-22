@@ -50,6 +50,21 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
     }
 }
 
+/// The path under `/wp-content/` of `src`, a file of the `public/` of the
+/// package of the extension `slug`. A child theme's component holds its
+/// parent's code, whose files are the parent's package's, so the child's
+/// name serves the file only if the child has it.
+fn asset_path(state: &State, slug: &str, src: &str) -> String {
+    let [stylesheet, template] = &state.themes;
+    let own = |folder: &std::path::Path| folder.join(slug).join("public").join(src).is_file();
+    let parents = slug == stylesheet && stylesheet != template && !src.is_empty();
+    let slug = match &state.folder {
+        Some(folder) if parents && !own(folder) => template,
+        _ => slug,
+    };
+    format!("{}/{slug}/{src}", folder(&state.themes, slug))
+}
+
 /// The conditionals of the request rather than its page (SDK 0.8),
 /// answered anywhere in it.
 const REQUEST: [&str; 6] = [
@@ -235,6 +250,8 @@ struct State {
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
+    /// The folder of the installed themes' packages.
+    folder: Option<std::path::PathBuf>,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
     /// The arguments of each `add_theme_support()`, in the order added.
@@ -358,6 +375,11 @@ impl Theme {
         state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
         let embedded = state.themes[0] == site.theme.slug();
         state.embedded = embedded.then(|| Embedded::of(&site.theme));
+    }
+
+    /// The folder the themes' packages are installed in.
+    pub(crate) fn in_folder(&self, folder: &std::path::Path) {
+        lock(&self.0).folder = Some(folder.to_path_buf());
     }
 
     /// The active theme is an extension.
@@ -784,6 +806,7 @@ impl Theme {
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.read_page_as(page.viewer.clone());
         let stylesheet = page.site.option("stylesheet");
+        let content_styles = lock(&page.progress).classic.block_styles().to_vec();
         let classic = ClassicPage {
             theme: &page.site.theme,
             global: &global,
@@ -795,6 +818,7 @@ impl Theme {
             enqueued: &page.enqueued,
             hole: &page.hole,
             body_opened: lock(&page.progress).classic.body_opened(),
+            content_styles: &content_styles,
         };
         let printed = if head {
             classic.wp_head()
@@ -836,9 +860,8 @@ impl Theme {
             return Err(format!("{} would need itself", asset.handle));
         }
         let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
-        let folder = folder(&state.themes, slug);
         let src = src.map_or(String::new(), |src| {
-            format!("/wp-content/{folder}/{slug}/{src}")
+            format!("/wp-content/{}", asset_path(&state, slug, src))
         });
         let version = asset.version.as_deref().unwrap_or_default();
         let scripts = &mut state.scripts;
@@ -873,10 +896,10 @@ impl Theme {
             .into_iter()
             .map(|(slug, asset)| {
                 let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-                let folder = folder(&state.themes, &slug);
+                let path = asset_path(&state, &slug, &asset.src);
                 Link {
                     after: after.map(|(_, css)| css.clone()).collect(),
-                    href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
+                    href: format!("{siteurl}/wp-content/{path}"),
                     handle: asset.handle,
                     version: asset.version,
                     // `wp_register_style()`'s default.
@@ -965,9 +988,8 @@ impl Theme {
             match call {
                 AdminAsset::Register(slug, asset) => {
                     let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
-                    let folder = folder(&state.themes, slug);
                     let src = src.map_or(String::new(), |src| {
-                        format!("/wp-content/{folder}/{slug}/{src}")
+                        format!("/wp-content/{}", asset_path(&state, slug, src))
                     });
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {

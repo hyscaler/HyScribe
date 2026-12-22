@@ -85,12 +85,11 @@ async fn editor_views_match_php() {
     check("admin-site-editor", nothing, site).await;
 }
 
-/// A classic theme's page view, its mods not yet written, keeps the lookup
-/// as PHP's head does (`theme-classic-page-view` of actions-themes.php).
-#[tokio::test]
-async fn a_classic_page_view_keeps_the_lookup_as_php() {
-    let _one = ONE_AT_A_TIME.lock().await;
-    let hello = ("hello-elementor", "Hello Elementor");
+/// A page view of the active theme `(stylesheet, name)`, whose mods are
+/// `mods` (none: not yet written), keeps the lookup as PHP's head does
+/// (`theme-classic-page-view` and `theme-block-page-view` of
+/// actions-themes.php).
+async fn page_view_as_php(golden: &str, (stylesheet, name): (&str, &str), mods: Option<&[u8]>) {
     // `$themes_base` and the theme made active by its options.
     let active = async |conn: &mut Connection| {
         let writer = writer().await;
@@ -99,17 +98,24 @@ async fn a_classic_page_view_keeps_the_lookup_as_php() {
         crate::options::delete_option(&mut write, "theme_mods_twentytwentyfive")
             .await
             .unwrap();
-        let mods = Value::Array(vec![css]);
-        crate::options::update_option(&mut write, "theme_mods_twentytwentyfive", &mods, None)
+        let base = Value::Array(vec![css]);
+        crate::options::update_option(&mut write, "theme_mods_twentytwentyfive", &base, None)
             .await
             .unwrap();
-        for (name, value) in [
-            ("template", hello.0),
-            ("stylesheet", hello.0),
-            ("current_theme", hello.1),
+        if let Some(mods) = mods {
+            let mods = hyscribe_phpser::unserialize(mods).unwrap();
+            let option = format!("theme_mods_{stylesheet}");
+            crate::options::update_option(&mut write, &option, &mods, None)
+                .await
+                .unwrap();
+        }
+        for (option, value) in [
+            ("template", stylesheet),
+            ("stylesheet", stylesheet),
+            ("current_theme", name),
         ] {
             let value = Value::String(value.into());
-            crate::options::update_option(&mut write, name, &value, None)
+            crate::options::update_option(&mut write, option, &value, None)
                 .await
                 .unwrap();
         }
@@ -118,7 +124,7 @@ async fn a_classic_page_view_keeps_the_lookup_as_php() {
     let view = async |conn: &mut Connection, ()| {
         let writer = writer().await;
         let mut write = writer.begin_on(conn).await.map_err(|e| format!("{e:?}"))?;
-        custom_css_post_lookup(&mut write, hello.0, hello.1)
+        custom_css_post_lookup(&mut write, stylesheet, name)
             .await
             .map_err(|e| format!("{e:?}"))?;
         write.commit().await.map_err(|e| format!("{e:?}"))
@@ -138,8 +144,25 @@ async fn a_classic_page_view_keeps_the_lookup_as_php() {
         write.commit().await.unwrap();
     };
     roots(true).await;
-    check("theme-classic-page-view", active, view).await;
+    check(golden, active, view).await;
     roots(false).await;
+}
+
+/// A classic theme's page view, its mods not yet written.
+#[tokio::test]
+async fn a_classic_page_view_keeps_the_lookup_as_php() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let hello = ("hello-elementor", "Hello Elementor");
+    page_view_as_php("theme-classic-page-view", hello, None).await;
+}
+
+/// A block theme's first page view after a switch, which wrote four mods.
+#[tokio::test]
+async fn a_block_page_view_keeps_the_lookup_as_php() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mods = br#"a:4:{s:18:"nav_menu_locations";a:1:{s:7:"primary";i:2;}s:16:"sidebars_widgets";a:2:{s:4:"time";i:1700000000;s:4:"data";a:1:{s:19:"wp_inactive_widgets";a:0:{}}}s:16:"header_textcolor";s:5:"blank";s:11:"custom_logo";i:0;}"#;
+    let four = ("twentytwentyfour", "Twenty Twenty-Four");
+    page_view_as_php("theme-block-page-view", four, Some(mods)).await;
 }
 
 /// A database error at any statement of the site editor's first view ends it.

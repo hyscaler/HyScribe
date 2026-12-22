@@ -278,16 +278,21 @@ impl RenderSite for Reads<'_> {
         write(self.site, self, Write::Navigation(title, name, content));
     }
 
-    /// Written once: not when the mods keep -1, and not without
-    /// `current_theme`, where PHP names the theme from its headers.
+    /// Written once: not when the mods keep -1, and not without a name for
+    /// the theme: `current_theme`, else the headers' of the embedded theme.
     fn custom_css_post_lookup(&self, stylesheet: &str) {
+        if self.site.writer.is_none() {
+            return;
+        }
         let mods = self.option(&format!("theme_mods_{stylesheet}"));
         let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
         let mods = mods.as_ref().and_then(Value::as_array);
         let kept = mods.is_some_and(custom_css_none_kept);
-        let name = self.option("current_theme");
-        if let (false, Some(name)) = (kept, name) {
-            let name = String::from_utf8_lossy(&name);
+        let name = self
+            .option("current_theme")
+            .map(|name| String::from_utf8_lossy(&name).into_owned());
+        let embedded = (self.site.theme.slug() == stylesheet).then(|| self.site.theme.name());
+        if let (false, Some(name)) = (kept, name.or(embedded)) {
             write(self.site, self, Write::CustomCss(stylesheet, &name));
         }
     }

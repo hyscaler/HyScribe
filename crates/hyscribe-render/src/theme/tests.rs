@@ -658,3 +658,25 @@ fn editor_stylesheets_are_the_themes_files() {
     assert_eq!(parents, five.file_bytes("assets/css/editor-style.css"));
     assert!(child.file_bytes("assets/images/child-mark.png").is_some());
 }
+
+/// A classic child theme without a `theme.json` has its parent's, and one
+/// with its own has it merged over its parent's; none has the base layout.
+#[test]
+fn a_classic_child_takes_its_parent_s_theme_json() {
+    let support = |_: &str| Value::Null;
+    let global = |theme: Option<&[u8]>, parent: Option<&[u8]>| {
+        classic_global_styles((theme, parent), None, &support)
+    };
+    let parent = br#"{"version":3,"settings":{"color":{"custom":false}}}"#;
+    let child = br#"{"version":3,"settings":{"layout":{"contentSize":"123px"}}}"#;
+    assert!(global(None, None).base_layout());
+    let inherited = global(None, Some(parent));
+    assert!(!inherited.base_layout());
+    let custom = |global: &GlobalStyles| global.setting(&["color", "custom"]).cloned();
+    assert_eq!(custom(&inherited), Some(Value::Bool(false)));
+    let merged = global(Some(child), Some(parent));
+    assert_eq!(custom(&merged), Some(Value::Bool(false)));
+    let size = merged.setting(&["layout", "contentSize"]);
+    assert_eq!(size, Some(&Value::String(b"123px".to_vec())));
+    assert_eq!(custom(&global(Some(child), None)), Some(Value::Bool(true)));
+}

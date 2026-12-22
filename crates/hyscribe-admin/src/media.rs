@@ -376,13 +376,10 @@ fn mce_view_data() -> String {
         "embed",
     ];
     let own = hyscribe_model::hooks::shortcode_tags();
-    let tags: Vec<String> = core
-        .iter()
-        .map(|tag| (*tag).to_string())
-        .chain(own)
-        .map(|tag| format!("\"{tag}\""))
-        .collect();
-    format!("var mceViewL10n = {{\"shortcodes\":[{}]}};", tags.join(","))
+    let tags = core.into_iter().chain(own.iter().map(String::as_str));
+    let tags = Value::Array((0..).map(Key::Int).zip(tags.map(text)).collect());
+    let data = json(&object(vec![("shortcodes", tags)])).replace('/', "\\/");
+    format!("var mceViewL10n = {data};")
 }
 
 #[cfg(test)]

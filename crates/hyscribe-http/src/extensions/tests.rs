@@ -2270,23 +2270,17 @@ async fn the_writes_of_another_process_are_counted() {
     std::fs::rename(&replaced, &stamp).unwrap();
     assert!(counted() > before);
     assert_eq!(db.outside_writes(), seen + 1);
-    // An action's call has no database of its own to look at.
-    let action = Live(
-        Through::Action(mpsc::channel(1).0),
-        None,
-        Arc::new(Theme::new(false)),
-        Arc::default(),
-        Arc::default(),
-        None,
-        None,
-        Arc::default(),
-        None,
-        Arc::default(),
-        None,
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let made = Acted::new(
+        &mut write,
+        |site| Err(site.writes("outside-write")),
+        posting(),
     );
-    // What the action's call lacks is what the stamp file told.
-    let told = db.outside_writes();
-    assert!(action.writes("outside-write") + told >= before);
+    let action = made.await.err().unwrap();
+    assert!(action > before);
+    assert!(counted() >= action);
     db.configure_cache(None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -2561,4 +2555,136 @@ fn term_arguments_are_read_as_given() {
         (none.name, none.slug, none.description, none.parent),
         (None, None, None, None)
     );
+}
+
+/// A row changed without another stamp makes a second run of init visible.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outside_write_reloads_init_once_across_actions_and_views() {
+    use crate::tests::private_views::execute;
+
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = content_reads(include_str!("../../../../reference/plugins/init.sql")).await;
+    execute(&config, "DELETE FROM wp_ext_log").await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let writer = Arc::new(writer);
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "ext_init", &text("rows"), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
+    let stamp = dir.path().join("object-cache.stamp");
+    let db = reader().await;
+    db.configure_cache(Some(hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(stamp.clone()),
+        clock: std::time::Instant::now,
+    }));
+    let make = |live| {
+        let (request, reports) = runtime.request(&[FILE.into()], None, live);
+        assert!(reports.is_empty(), "{reports:?}");
+        request.unwrap()
+    };
+    let stored = |request: &Request| {
+        request
+            .post_types()
+            .iter()
+            .any(|(name, _)| name == "ext_stored")
+    };
+    let page = async || {
+        let live = reading(Viewer::default(), None, Some(writer.clone())).await;
+        tokio::task::block_in_place(|| stored(&make(Arc::new(live))))
+    };
+    let action = async || {
+        let mut write = writer.begin().await.unwrap();
+        let acted = Acted::new(&mut write, |live| Ok::<_, ()>(make(live)), posting());
+        stored(&acted.await.unwrap().request)
+    };
+    assert!(!page().await);
+    execute(
+        &config,
+        "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')",
+    )
+    .await;
+    std::fs::write(&stamp, "outside").unwrap();
+    assert!(action().await);
+    execute(&config, "DELETE FROM wp_ext_log").await;
+    assert!(page().await);
+    assert!(action().await);
+    assert!(page().await);
+    db.configure_cache(None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checking_init_reads_leaves_expired_transients_for_the_php_getter() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let reader = Arc::new(reading(Viewer::default(), None, None).await);
+    let mut write = writer.begin().await.unwrap();
+    let value = Value::Array(vec![(Key::Int(0), text("value"))]);
+    set_transient(&mut write, "loaded", &value, 0)
+        .await
+        .unwrap();
+    add_option(
+        &mut write,
+        "_transient_timeout_loaded",
+        &Value::Int(1),
+        None,
+    )
+    .await
+    .unwrap();
+    set_site_transient(&mut write, "update_plugins", &value, -60)
+        .await
+        .unwrap();
+    for (name, ttl) in [("gone", -60), ("fresh", 3600)] {
+        set_transient(&mut write, name, &value, ttl).await.unwrap();
+        set_site_transient(&mut write, name, &value, ttl)
+            .await
+            .unwrap();
+    }
+    write.commit().await.unwrap();
+    let check = move |site: &dyn hyscribe_ext::Site| {
+        let present = Ok(Some(value.clone()));
+        assert_eq!(site.peek_transient("loaded", false), present);
+        assert_eq!(site.peek_transient("update_plugins", true), present);
+        for shared in [false, true] {
+            assert_eq!(site.peek_transient("missing", shared), Ok(None));
+            assert_eq!(site.peek_transient("fresh", shared), present);
+            assert_eq!(site.peek_transient("gone", shared), Ok(None));
+        }
+    };
+    let page = check.clone();
+    asked(&reader, move |site| page(site)).await;
+    let mut write = writer.begin().await.unwrap();
+    let made = Acted::new(
+        &mut write,
+        |site| {
+            check(site.as_ref());
+            Err(())
+        },
+        posting(),
+    );
+    assert!(made.await.is_err());
+    for name in ["_transient_gone", "_site_transient_gone"] {
+        assert!(write.option_value(name).await.unwrap().is_some());
+    }
+    write.commit().await.unwrap();
+    for shared in [false, true] {
+        let get = asked(&live, move |site| site.get_transient("gone", shared));
+        assert_eq!(get.await, Ok(None));
+    }
+    let mut write = writer.begin().await.unwrap();
+    for name in [
+        "_transient_gone",
+        "_transient_timeout_gone",
+        "_site_transient_gone",
+        "_site_transient_timeout_gone",
+    ] {
+        assert_eq!(write.option_value(name).await.unwrap(), None);
+    }
 }

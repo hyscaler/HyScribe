@@ -540,6 +540,11 @@ impl<'w> Write<'w> {
         self.writer.prefix.as_str()
     }
 
+    /// The same stamp count as a page view's `Db::outside_writes()`.
+    pub fn outside_writes(&self) -> u64 {
+        self.writer.site.outside()
+    }
+
     /// The writer the action runs on, whose own connections run DDL
     /// outside the action (ADR 0025).
     pub fn writer(&self) -> &Writer {

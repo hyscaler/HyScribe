@@ -576,3 +576,46 @@ fn hooks_are_handed_the_whole_template() {
         assert!(context.get_str("area").is_some());
     });
 }
+
+#[test]
+fn saved_parts_need_the_active_theme_or_a_registered_plugin_theme() {
+    let theme = twentytwentyfive();
+    let saved = Saved(vec![
+        (
+            saved(1, "wp_template_part", "top", "inactive"),
+            "old",
+            Some("header"),
+        ),
+        (
+            saved(2, "wp_template_part", "top", "plugin"),
+            "shop/shop",
+            Some("footer"),
+        ),
+        (
+            saved(3, "wp_template_part", "top", "active"),
+            "twentytwentyfive",
+            Some("header"),
+        ),
+    ]);
+    let render = |site: &dyn Site, name: &str| {
+        let markup = format!(r#"<!-- wp:template-part {{"slug":"top","theme":"{name}"}} /-->"#);
+        let html =
+            crate::template::render_content(&theme, site, &Request::default(), markup.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+    assert_eq!(render(&saved, "old"), "");
+    assert_eq!(render(&saved, "shop/shop"), "");
+    assert_eq!(
+        render(&saved, "twentytwentyfive"),
+        r#"<header class="wp-block-template-part">active</header>"#
+    );
+    let shop = Parts(saved, vec![part("shop", "top", "file")]);
+    assert_eq!(render(&shop, "old"), "");
+    assert_eq!(
+        render(&shop, "shop/shop"),
+        r#"<div class="wp-block-template-part">plugin</div>"#
+    );
+    let templates = Registered(shop.0, vec![registered("shop", "index", "file")]);
+    assert!(render(&templates, "shop/shop").contains("plugin"));
+    assert_eq!(render(&templates, "old"), "");
+}

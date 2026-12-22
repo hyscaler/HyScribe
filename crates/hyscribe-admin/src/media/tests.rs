@@ -313,3 +313,34 @@ fn a_crop_list_is_shown_as_given() {
         list
     );
 }
+
+#[test]
+fn shortcode_tags_stay_inside_the_media_script() {
+    use std::sync::Arc;
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    struct Tags;
+
+    impl Dispatch for Tags {
+        fn attached(&self, _: &str) -> bool {
+            false
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn shortcode_tags(&self) -> Vec<String> {
+            vec!["a\"b".into(), "</script>".into(), "x\\y".into()]
+        }
+    }
+
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Tags);
+    assert_eq!(
+        scoped(&dispatch, mce_view_data),
+        r#"var mceViewL10n = {"shortcodes":["wp_caption","caption","gallery","playlist","audio","video","embed","a\"b","\u003C\/script\u003E","x\\y"]};"#
+    );
+}

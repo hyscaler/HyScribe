@@ -1896,7 +1896,11 @@ impl hyscribe_ext::Site for Live {
         let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
         let outside = match &self.0 {
             Through::Own(_, db, ..) => db.outside_writes(),
-            Through::Action(_) => 0,
+            Through::Action(_) => self
+                .ask(Box::new(|write| {
+                    Box::pin(async move { Ok::<_, DbError>(write.outside_writes()) })
+                }))
+                .unwrap_or_default(),
         };
         own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }

@@ -2210,7 +2210,20 @@ fn blocks_and_templates_are_capped() {
         name: Some(format!("T{n}")),
         post_types: vec!["page".into()],
     };
-    let batch = |from: usize, to: usize| (from..to).map(file).collect::<Vec<_>>();
+    let typed = |count| TemplateFile {
+        post_types: vec!["post".into(); count],
+        ..file(0)
+    };
+    assert_eq!(
+        templates(state, vec![file(0), typed(MAX_LIST + 1)]),
+        too_many_entries("a template's post types")
+    );
+    assert!(state.registered.templates.is_empty());
+    let batch = |from: usize, to: usize| {
+        (from..to)
+            .map(|n| if n == 0 { typed(MAX_LIST) } else { file(n) })
+            .collect::<Vec<_>>()
+    };
     for from in (0..MAX_TEMPLATES).step_by(MAX_LIST) {
         assert_eq!(templates(state, batch(from, from + MAX_LIST)), Ok(()));
     }
@@ -2272,12 +2285,13 @@ fn site_registrations_are_capped() {
 
     let wrong = register_asset(state, asset("h"));
     assert!(wrong.is_err());
-    for _ in 1..MAX_SITED {
-        assert!(sited(state).is_ok());
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+    for _ in 0..MAX_SITED {
+        assert!(sited(state, || Ok(())).is_ok());
     }
     let past = too_such(MAX_SITED);
-    assert_eq!(sited(state), past);
-    assert_eq!(sited(state), past);
+    assert_eq!(sited(state, || Ok(())), past);
+    assert_eq!(sited(state, || Ok(())), past);
     assert_eq!(register_asset(state, asset("h")), past);
     assert_eq!(
         register_sidebar(state, "{}"),
@@ -2294,7 +2308,10 @@ fn site_registrations_are_capped() {
         Vec::new(),
     );
     assert_eq!(customize(state, entry), past);
-    assert_eq!(sited_args(state, "n", "{}"), past);
+    assert_eq!(
+        sited_args(state, "n".into(), "{}", ThemeCall::BlockStyle),
+        past
+    );
 }
 
 fn too_such_error(max: usize) -> SdkError {
@@ -2320,9 +2337,12 @@ fn theme_setup_lengths_are_capped() {
             "a sidebar's arguments is at most {MAX_ARGS} bytes"
         )))
     );
-    assert_eq!(sited_args(state, &over, "{}"), too_long("a name", MAX_NAME));
     assert_eq!(
-        sited_args(state, "n", &args),
+        sited_args(state, over.clone(), "{}", ThemeCall::BlockPattern),
+        too_long("a name", MAX_NAME)
+    );
+    assert_eq!(
+        sited_args(state, "n".into(), &args, ThemeCall::BlockStyle),
         too_long("arguments", MAX_ARGS)
     );
     assert_eq!(
@@ -2382,4 +2402,44 @@ fn first_refusals_are_told_once() {
     assert!(first_past(MAX_SITED, MAX_SITED));
     assert!(!first_past(MAX_SITED + 1, MAX_SITED));
     assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}
+
+#[test]
+fn refused_setup_calls_leave_the_last_registration_free() {
+    use crate::value::Kind;
+
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    state.sited.store(MAX_SITED - 1, Ordering::Relaxed);
+    let asset = |handle: &str, src: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    assert!(register_asset(state, asset("h", "../bad")).is_err());
+    assert!(register_asset(state, asset("fail", "a.js")).is_err());
+    assert!(editor_style(state, vec!["../bad".into()]).is_err());
+    assert!(register_sidebar(state, "{").is_err());
+    let bad = (CustomizeKind::Section, "s".into(), "{".into(), Vec::new());
+    assert!(customize(state, bad).is_err());
+    let invalid = (Kind::Json, 0, 0.0, "{".into());
+    assert!(sited_args(state, "x".into(), "{", ThemeCall::BlockPattern).is_err());
+    assert!(theme_image_size(state, ("x".into(), 1, 1, invalid.clone())).is_err());
+    assert!(supported(state, "x".into(), vec![invalid]).is_err());
+    let arg = |size| (Kind::Text, 0, 0.0, "a".repeat(size));
+    let past = too_long("a theme support's arguments", MAX_ARGS);
+    assert_eq!(supported(state, "x".into(), vec![arg(MAX_ARGS + 1)]), past);
+    let split = vec![arg(1), arg(MAX_ARGS)];
+    assert_eq!(supported(state, "x".into(), split), past);
+    assert_eq!(state.sited.load(Ordering::Relaxed), MAX_SITED - 1);
+    let exact = vec![arg(1), arg(MAX_ARGS - 1)];
+    assert_eq!(supported(state, "x".into(), exact), Ok(()));
+    assert_eq!(state.sited.load(Ordering::Relaxed), MAX_SITED);
+    assert_eq!(
+        supported(state, "y".into(), Vec::new()),
+        too_such(MAX_SITED)
+    );
 }

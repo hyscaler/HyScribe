@@ -1369,10 +1369,7 @@ pub mod admin {
                 return Err(SdkError::Failed("runs in a request, not in init".into()));
             }
             failing(state, "admin.enqueue-media")?;
-            if state.media.is_some() {
-                return Err(SdkError::Failed("the media modal is enqueued".into()));
-            }
-            state.media = Some(post);
+            state.media.get_or_insert(post);
             Ok(())
         })
     }

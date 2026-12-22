@@ -252,10 +252,16 @@ pub(crate) fn plugin_part(
     theme_name: &[u8],
     slug: &[u8],
 ) -> Option<Vec<u8>> {
+    let registered = site.registered_parts();
+    let owns = |plugin: &str| format!("{plugin}/{plugin}").as_bytes() == theme_name;
+    if !registered.iter().any(|part| owns(&part.plugin))
+        && !site.registered_templates().iter().any(|t| owns(&t.plugin))
+    {
+        return None;
+    }
     if let Some((content, _)) = saved_part(theme, site, theme_name, slug) {
         return Some(content);
     }
-    let registered = site.registered_parts();
     let part = part_of(&registered, theme_name, slug)?;
     let text = Text::new(
         part.title.clone(),

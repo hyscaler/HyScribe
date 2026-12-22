@@ -4199,3 +4199,15 @@ fn an_asset_without_a_file_has_no_address() {
         "/wp-content/plugins/plug/a.js"
     );
 }
+
+#[test]
+fn enqueue_media_keeps_the_first_post_and_enqueues_only_once() {
+    for post in [None, Some(7)] {
+        let theme = Theme::new(true);
+        assert_eq!(theme.enqueue_media(post), Ok(()));
+        let count = lock(&theme.0).admin_assets.len();
+        assert_eq!(theme.enqueue_media(Some(9)), Ok(()));
+        assert_eq!(theme.media(), Some(post));
+        assert_eq!(lock(&theme.0).admin_assets.len(), count);
+    }
+}

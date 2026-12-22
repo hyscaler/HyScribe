@@ -1227,6 +1227,29 @@ fn own_and_guest_nonces_are_its_own() {
         refused(with(&[], Some("x"), &[])),
         "[rest] nonce_action needs [rest] own_nonce"
     );
+    for core in [
+        "wp/v2",
+        "WP/v2",
+        "wp/x",
+        "oembed/1.0",
+        "wp-abilities/v1",
+        "wp-block-editor/v1",
+        "wp-site-health/v1",
+    ] {
+        let grants = Grants {
+            rest: set(&[core]),
+            ..with(&[core], Some("x_store"), &[])
+        };
+        assert_eq!(
+            refused(grants),
+            format!("[rest] own_nonce {core} is under WordPress's own namespace")
+        );
+    }
+    let near = Grants {
+        rest: set(&["wpx/v1"]),
+        ..with(&["wpx/v1"], Some("x_store"), &[])
+    };
+    assert_eq!(near.check(), Ok(()));
     for core in ["wp_rest", "-1"] {
         assert_eq!(
             refused(with(&["x/v1"], Some(core), &[])),

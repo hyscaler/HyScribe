@@ -80,7 +80,7 @@ write = []                              # taxonomies it registers
 
 [rest]
 namespaces = ["contact-form-7/v1"]
-own_nonce = []                          # SDK 0.9: its namespaces where its own nonce, sent as Nonce, keeps the logged in user
+own_nonce = []                          # SDK 0.9: its namespaces, none of WordPress's, where its own nonce, sent as Nonce, keeps the logged in user
 nonce_action = ""                       # SDK 0.9: that nonce's action, with own_nonce only, never wp_rest
 
 [transients]                            # SDK 0.2

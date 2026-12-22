@@ -881,6 +881,37 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
     assert_eq!(user, 701);
     let (user, _) = ask(mine, None, None);
     assert_eq!(user, 0);
+    // Core's nonce counts there from its header only: in the address or the
+    // form it neither keeps the user nor hides a good header.
+    for (parameter, header, kept) in [
+        (&b"%nonce%"[..], None, 0),
+        (b"bad", Some(&b"%nonce%"[..]), 701),
+    ] {
+        let name = hyscribe_phpser::Key::String(b"_wpnonce".to_vec());
+        let sent = [(name, Value::String(parameter.to_vec()))];
+        for (get, post) in [(&sent[..], &[][..]), (&[][..], &sent[..])] {
+            let request = Request {
+                method: "GET",
+                route: mine,
+                uri: b"/",
+                get,
+                post,
+                cookie_user: 701,
+                origin: None,
+                nonce: header,
+                own_nonce: None,
+                remote_addr: b"",
+                postpass: false,
+                user_agent: None,
+                method_override: None,
+                content_type: None,
+                body: b"",
+                host: None,
+                now: 0,
+            };
+            assert_eq!(request.user(&site), kept);
+        }
+    }
     // Core's index and an extension's namespace index stay core's.
     let (user, served) = ask(b"/ext/store", Some(b"bad"), Some(b"%ownnonce%"));
     assert_eq!((user, served.status), (701, 403));

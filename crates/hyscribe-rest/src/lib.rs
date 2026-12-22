@@ -277,8 +277,8 @@ impl Request<'_> {
     /// refused. On an extension's route of `[rest] own_nonce`, which no
     /// core route answers first, core's check does not run, as its
     /// plugin's `rest_authentication_errors` skips it there, and the user is
-    /// the cookie's only while its own nonce, sent as `Nonce`, or core's
-    /// verifies: a request without either is a visitor's, never the
+    /// the cookie's only while its own nonce, sent as `Nonce`, or core's, sent
+    /// as `X-WP-Nonce`, verifies: a request without either is a visitor's, never the
     /// logged in user's that its plugin keeps in PHP, so no other site can
     /// read or write as them.
     fn identity(&self, site: &dyn Site) -> (u64, Option<bool>) {
@@ -296,7 +296,9 @@ impl Request<'_> {
         });
         match own {
             Some(action) => {
-                let kept = verify(self.own_nonce, &action) || nonce.as_ref().is_some_and(core);
+                // Both from their headers: core's `_wpnonce` parameter, which
+                // addresses and forms carry, is read by the check skipped here.
+                let kept = verify(self.own_nonce, &action) || verify(self.nonce, "wp_rest");
                 (if kept { self.cookie_user } else { 0 }, None)
             }
             None => (

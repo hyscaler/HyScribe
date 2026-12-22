@@ -478,6 +478,16 @@ const PREFIXED: [(&str, bool); 4] = [
 /// and `-1`, every action-less nonce's.
 const CORE_NONCES: [&str; 2] = ["wp_rest", "-1"];
 
+/// The first part of each REST namespace core serves routes under: on none
+/// of them does `[rest] own_nonce` take the place of core's check.
+const CORE_SPACES: [&str; 5] = [
+    "wp",
+    "oembed",
+    "wp-abilities",
+    "wp-block-editor",
+    "wp-site-health",
+];
+
 /// How the Plugins screen heads `[rest] own_nonce`, `[capabilities]
 /// guest_nonces` and says what `salt_hmac` does.
 pub(crate) const OWN_NONCE: &str = "REST namespaces whose logged in user its own nonce keeps";
@@ -885,6 +895,19 @@ impl Grants {
         if let Some(namespace) = self.own_nonce.difference(&self.rest).next() {
             return Err(format!(
                 "[rest] own_nonce {namespace} is not under [rest] namespaces"
+            ));
+        }
+        let core = |namespace: &&String| {
+            let first = namespace.trim_start_matches('/').split('/').next();
+            first.is_some_and(|first| {
+                CORE_SPACES
+                    .iter()
+                    .any(|space| space.eq_ignore_ascii_case(first))
+            })
+        };
+        if let Some(namespace) = self.own_nonce.iter().find(core) {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is under WordPress's own namespace"
             ));
         }
         match (self.own_nonce.is_empty(), self.nonce_action.as_deref()) {

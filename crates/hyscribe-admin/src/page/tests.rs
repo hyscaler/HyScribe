@@ -17,6 +17,8 @@ struct Fake {
     settings: Option<&'static str>,
     /// The user's role, an administrator when empty.
     role: &'static str,
+    /// Whether an extension adds the top level page `my-page`.
+    extension_page: bool,
 }
 
 impl MenuUser for Fake {
@@ -35,7 +37,20 @@ impl MenuUser for Fake {
         None
     }
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
-        Vec::new()
+        let page = crate::menu::PluginPage {
+            parent: None,
+            page_title: "My page".into(),
+            menu_title: "My page".into(),
+            capability: "read".into(),
+            slug: "my-page".into(),
+            icon: String::new(),
+            position: None,
+        };
+        if self.extension_page {
+            vec![page]
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -229,6 +244,114 @@ fn the_footer_text_goes_through_its_filter() {
         given.map(|(_, value, args)| (value, args.len())),
         Some((&thanks, 0))
     );
+}
+
+/// `admin_body_class` starts from nothing and what it answers comes before
+/// the screen's own classes, printed through `esc_attr()`.
+#[test]
+fn the_body_class_goes_through_its_filter() {
+    let body = |html: &str| {
+        let at = html.find("<body class=\"").unwrap() + 13;
+        let rest = html.get(at..).unwrap();
+        rest.get(..rest.find('"').unwrap()).unwrap().to_string()
+    };
+    let plain = body(&render(&site(), &page(&[], "", "")));
+    let answers = [(
+        "admin_body_class",
+        Value::String(b"woocommerce-admin <b>x</b>".to_vec()),
+    )];
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded(&answers, || render(&site(), &page(&[], "", "")));
+    let shown = body(&html);
+    assert_eq!(
+        shown,
+        plain.replacen(
+            "wp-admin wp-core-ui no-js ",
+            "wp-admin wp-core-ui no-js woocommerce-admin &lt;b&gt;x&lt;/b&gt; ",
+            1
+        )
+    );
+    let given = fired.iter().find(|(hook, ..)| hook == "admin_body_class");
+    assert_eq!(
+        given.map(|(_, value, args)| (value, args.len())),
+        Some((&Value::String(Vec::new()), 0))
+    );
+}
+
+/// The hooks `admin-header.php` and `admin-footer.php` fire for the screen's
+/// `$hook_suffix`, in PHP's order, each printing where it is fired: a core
+/// screen's suffix is its file.
+#[test]
+fn the_screens_own_hooks_fire_in_php_s_order() {
+    let prints = [
+        ("admin_print_styles-tools.php", "<!--S-->"),
+        ("admin_print_scripts-tools.php", "<!--P-->"),
+        ("admin_head-tools.php", "<!--H-->"),
+        ("admin_head", "<!--h-->"),
+        ("admin_footer", "<!--f-->"),
+        ("admin_print_footer_scripts-tools.php", "<!--F-->"),
+        ("admin_footer-tools.php", "<!--O-->"),
+    ];
+    let (html, fired) = hyscribe_testkit::hooks::recorded_printing(&[], &prints, || {
+        render(&site(), &page(&[], "", ""))
+    });
+    let at = |mark: &str| html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+    let marks = ["<!--S-->", "<!--P-->", "<!--H-->", "<!--h-->"].map(at);
+    assert!(marks.windows(2).all(|pair| pair[0] < pair[1]), "{marks:?}");
+    let marks = ["<!--f-->", "<!--F-->", "<!--O-->"].map(at);
+    assert!(marks.windows(2).all(|pair| pair[0] < pair[1]), "{marks:?}");
+    assert!(at("<!--O-->") < at("<!-- wpwrap -->"));
+    let names: Vec<&str> = fired
+        .iter()
+        .map(|(hook, ..)| hook.as_str())
+        .filter(|hook| hook.starts_with("admin_") && !hook.ends_with("_text"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "admin_enqueue_scripts",
+            "admin_print_styles-tools.php",
+            "admin_print_scripts-tools.php",
+            "admin_head-tools.php",
+            "admin_head",
+            "admin_body_class",
+            "admin_notices",
+            "admin_footer",
+            "admin_print_footer_scripts-tools.php",
+            "admin_footer-tools.php",
+        ]
+    );
+    // PHP hands the suffixed hooks nothing.
+    let given = |name: &str| fired.iter().find(|(hook, ..)| hook == name).unwrap();
+    for name in ["admin_head-tools.php", "admin_footer-tools.php"] {
+        assert!(given(name).2.is_empty(), "{name}");
+    }
+}
+
+/// An extension's page is `$page_hook`, as `get_plugin_page_hookname()` makes it.
+#[test]
+fn an_extension_page_fires_its_page_hook_suffix() {
+    let mut extension = page(&[], "", "");
+    extension.screen.pagenow = "admin.php";
+    extension.screen.plugin_page = Some("my-page");
+    extension.id = "toplevel_page_my-page";
+    let with_page = Fake {
+        extension_page: true,
+        ..site()
+    };
+    let prints = [("admin_head-toplevel_page_my-page", "<!--H-->")];
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded_printing(&[], &prints, || render(&with_page, &extension));
+    assert!(html.contains("<!--H-->"));
+    for name in [
+        "admin_print_styles-toplevel_page_my-page",
+        "admin_print_scripts-toplevel_page_my-page",
+        "admin_print_footer_scripts-toplevel_page_my-page",
+        "admin_footer-toplevel_page_my-page",
+    ] {
+        assert!(fired.iter().any(|(hook, ..)| hook == name), "{name}");
+    }
+    assert!(!fired.iter().any(|(hook, ..)| hook.ends_with("tools.php")));
 }
 
 /// `get_user_setting()`'s `mfold` folds the menu and a truthy `unfold` stops

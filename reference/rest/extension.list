@@ -14,7 +14,8 @@
 # request reads: a hash under its own scheme, the locale, a theme feature
 # and the site's address; and user meta through the `meta` interface, of
 # the administrator, the editor and the subscriber (extension.sql); and
-# what SDK 0.8's WordPress basics answer, a group a request; and its
+# what SDK 0.8's WordPress basics answer, a group a request, and posts of
+# its own type written in the request as the user it runs for (SDK 0.9); and its
 # admin-ajax.php actions, as a visitor and each role.
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
@@ -89,6 +90,7 @@ GET	/?rest_route=/ext/v1/basics/context
 GET	/?rest_route=/ext/v1/basics/site
 GET	/?rest_route=/ext/v1/basics/users
 GET	/?rest_route=/ext/v1/basics/caps
+POST	/?rest_route=/ext/v1/basics/write
 GET	/?rest_route=/ext/v1/basics/uploads	skip=administrator+editor+author+contributor+subscriber
 POST	/wp-admin/admin-ajax.php	form	action=ext_ping&n=2
 POST	/wp-admin/admin-ajax.php	form	action=ext_echo

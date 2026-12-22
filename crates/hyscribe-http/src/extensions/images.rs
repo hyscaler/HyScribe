@@ -88,26 +88,6 @@ fn sized_name(file: &str, (width, height): (u32, u32)) -> String {
 }
 
 impl Live {
-    /// Who edits: an action's user, or the user of the request being
-    /// served, and whether it is a request.
-    fn editor(&self) -> Result<(Posting, bool), Unedited> {
-        if let Some(posting) = &self.6 {
-            return Ok((posting.clone(), false));
-        }
-        let site = self.2.site();
-        let site = site.ok_or(Unedited::Failed(super::UNSERVED.into()))?;
-        let posting = Posting {
-            user: self.current(),
-            home: site.home.clone(),
-            admin: format!("{}/hs-admin/", site.home),
-            constants: site.constants,
-            secret: None,
-            shown: site.shown(),
-            uploads: site.uploads.clone(),
-        };
-        Ok((posting, true))
-    }
-
     /// `with` over the options of the request's site, else the action's.
     fn site_options<T>(
         &self,
@@ -122,7 +102,9 @@ impl Live {
     /// The edit made: `save()`'s array, or the new attachment's ID.
     pub(super) fn edited_image(&self, edit: &ImageEdit) -> Result<Value, Unedited> {
         let until = Instant::now() + edit.time;
-        let (posting, asks) = self.editor()?;
+        // A request's edit counts among its post writes, and asks for a user.
+        let asks = self.6.is_none();
+        let posting = self.posting().map_err(Unedited::Failed)?;
         let uploads = posting.uploads.clone();
         let uploads = uploads.ok_or(Unedited::Failed("the site has no uploads folder".into()))?;
         let (who, source) = (posting.clone(), edit.source.clone());

@@ -578,9 +578,10 @@ async fn role_definitions_are_never_kept_with_the_autoloaded_options() {
     assert_eq!(readable(meta, &[Bind::Text("WP_USER_ROLES ".into())]), None);
 }
 
-/// No answer is kept for a while after a commit whose end was not seen.
+/// No answer is kept while a commit whose end was not seen may still land,
+/// however long ago it began.
 #[test]
-fn answers_wait_after_a_commit_whose_end_was_not_seen() {
+fn answers_wait_while_a_commit_may_land() {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     static LATER: AtomicU64 = AtomicU64::new(0);
     fn clock() -> Instant {
@@ -596,12 +597,15 @@ fn answers_wait_after_a_commit_whose_end_was_not_seen() {
         site.store(key, tables, site.before(tables), Arc::from(Vec::new()));
         site.stats().entries
     };
-    site.unsettled();
+    site.hold();
+    site.hold();
     assert_eq!(keep(1), 0);
-    LATER.store(9, Ordering::SeqCst);
+    LATER.store(600, Ordering::SeqCst);
     assert_eq!(keep(2), 0);
-    LATER.store(10, Ordering::SeqCst);
-    assert_eq!(keep(3), 1);
+    site.settle();
+    assert_eq!(keep(3), 0);
+    site.settle();
+    assert_eq!(keep(4), 1);
 }
 
 /// Each stamp is dated past the last, to the nanosecond, even when the

@@ -39,6 +39,7 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             callback: 2,
             args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap_or_default(),
             headers: vec!["Nonce".into()],
+            nonce: Some("ext_store".into()),
         };
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
         vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]

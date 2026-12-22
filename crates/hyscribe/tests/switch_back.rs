@@ -220,35 +220,48 @@ impl Server {
         String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
     }
 
-    /// `hyscribe plugin install` of the test extension (MVP 11.3), its
-    /// component built from source, packaged with its manifest and signed
-    /// by a test key the site trusts through `EXTENSION_TRUSTED_KEYS` (ADR
-    /// 0024), so the signed path is the one exercised.
-    fn install(&self) -> String {
-        let script = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../hyscribe-ext/guest/build.sh"
-        );
-        let built = Command::new("sh").arg(script).output().unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let wasm = std::fs::read(String::from_utf8_lossy(&built.stdout).trim()).unwrap();
-        let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
-        let package = hyscribe_testkit::hyx::zip(&[
-            ("hyscribe.ext.toml", manifest, true),
-            ("extension.wasm", &wasm, true),
-        ]);
-        let file = self.home.join("hyscribe-test.hyx");
+    /// `hyscribe plugin install` of the extension `spec` names (MVP 11.3):
+    /// `-` is the test extension, its component built from source; anything
+    /// else is a built `.hyx` package, a path in the folder
+    /// `HYSCRIBE_SWITCH_BACK_EXT` names, which a port brings. Either way it
+    /// is packaged with its manifest and signed by a test key the site trusts
+    /// through `EXTENSION_TRUSTED_KEYS` (ADR 0024), so the signed path is the
+    /// one exercised.
+    fn install(&self, spec: &str) -> String {
+        let package = if spec == "-" {
+            let script = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../hyscribe-ext/guest/build.sh"
+            );
+            let built = Command::new("sh").arg(script).output().unwrap();
+            assert!(
+                built.status.success(),
+                "{}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let wasm = std::fs::read(String::from_utf8_lossy(&built.stdout).trim()).unwrap();
+            let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+            hyscribe_testkit::hyx::zip(&[
+                ("hyscribe.ext.toml", manifest, true),
+                ("extension.wasm", &wasm, true),
+            ])
+        } else {
+            let folder = std::env::var("HYSCRIBE_SWITCH_BACK_EXT").unwrap_or_else(|_| {
+                panic!("an INSTALL of a package needs HYSCRIBE_SWITCH_BACK_EXT")
+            });
+            std::fs::read(std::path::Path::new(&folder).join(spec)).unwrap()
+        };
+        // The claim names what the package's own manifest says.
+        let manifest = hyscribe_ext::hyx::Hyx::read(&package).unwrap().manifest;
+        let file = self.home.join(format!("{}.hyx", manifest.id));
         let sha256 = hyscribe_ext::signature::sha256(&package);
         let key = hyscribe_testkit::minisign::Key(7);
         let claim = format!(
-            "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.9 sha256={sha256} signed=1800000000"
+            "hyscribe-package id={} version={} sdk={} sha256={sha256} signed=1800000000",
+            manifest.id, manifest.version, manifest.sdk
         );
         std::fs::write(
-            self.home.join("hyscribe-test.hyx.minisig"),
+            self.home.join(format!("{}.hyx.minisig", manifest.id)),
             key.sign(&package, &claim),
         )
         .unwrap();
@@ -265,7 +278,7 @@ impl Server {
         // would otherwise open the Permissions screen first (ADR 0032).
         let decided = Command::new(self.home.join("hyscribe"))
             .env_clear()
-            .args(["plugin", "grants", "hyscribe-test", "--approve-all"])
+            .args(["plugin", "grants", &manifest.id, "--approve-all"])
             .output()
             .unwrap();
         let all = [output.stdout, output.stderr, decided.stdout, decided.stderr];
@@ -502,9 +515,10 @@ fn writes_for_php_to_read() {
             }
             _ => {}
         }
-        // `hyscribe plugin install` of the test extension, packaged here.
+        // `hyscribe plugin install` of the test extension, packaged here, or
+        // of the package the path column names.
         if method == "INSTALL" {
-            let out = server.install();
+            let out = server.install(path);
             eprintln!("{case}\t{}", out.trim());
             if !out.starts_with("Installed ") {
                 failures.push(format!("{case}: {out:?}"));

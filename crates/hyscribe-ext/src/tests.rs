@@ -664,6 +664,14 @@ impl Site for TestSite {
         Ok(text(&format!("{kind} {gmt}")))
     }
 
+    /// The request kind the option `ext_serving` names.
+    fn serving(&self) -> Option<&'static str> {
+        let kind = self.option("ext_serving").map(|kind| kind.to_php_string());
+        ["rest", "page", "admin"]
+            .into_iter()
+            .find(|name| kind.as_deref() == Some(name.as_bytes()))
+    }
+
     fn answers(&self) -> bool {
         !self.unanswered.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -2452,6 +2460,34 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
             "{removed}"
         );
     }
+    Ok(())
+}
+
+/// The post and term writes of a request are served where the manifest's
+/// `post_writes` names the kind, as in an action, and refused where it does
+/// not.
+#[test]
+fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let rounds = |kind: Option<&str>| {
+        let site = TestSite::new();
+        if let Some(kind) = kind {
+            site.set_option("ext_serving", kind);
+        }
+        let request = loaded.request(&site);
+        let shop = request.filter("ext_db", text("shop"), &[]);
+        let shop = String::from_utf8_lossy(&shop.to_php_string()).into_owned();
+        (round(&request, "ext_posts"), shop)
+    };
+    let action = rounds(None);
+    for kind in ["rest", "page"] {
+        assert_eq!(rounds(Some(kind)), action, "{kind}");
+    }
+    let refused = rounds(Some("admin"));
+    let denied = "posts are not written in a admin request: not in the manifest's [capabilities] post_writes";
+    // Each write that reaches the grant is refused: posts, then terms.
+    assert_eq!(refused.0.matches(denied).count(), 11, "{}", refused.0);
+    assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }
 

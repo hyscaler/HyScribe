@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions write their posts in REST routes, page views and screens
+
+- An extension writes posts and terms of its own types (`posts::insert`, `update`, `trash`, `untrash`, `delete` and the `terms` calls) in the requests its manifest names under `[capabilities] post_writes`: `rest`, `page` and `admin`, each its own item on the Permissions screen, as well as in the Plugins screen's actions and the cron. A request of a kind the administrator did not approve answers `denied` and writes nothing
+- The post is written as the request's user, a visitor as user 0, by the same write as an activation's, its hooks firing as PHP fires them
+- A request writes at most 500 posts and terms, and a page view that wrote any is not kept in the page cache
+- Tests: the REST route of the test extension writes, changes, trashes, untrashes and deletes posts as a visitor and each role, with the answers of PHP's own functions recorded; a request's kinds, authors, slug rule and write count; each grant refusal
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

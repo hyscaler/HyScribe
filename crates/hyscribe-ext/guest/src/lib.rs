@@ -1665,6 +1665,7 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "caps" => basic_caps(),
         "uploads" => basic_uploads(),
         "headers" => return headers_route(),
+        "write" => basic_write(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
     let mut answered = Vec::new();
@@ -1957,6 +1958,51 @@ fn basic_caps() -> Basics {
         ("ext_edit_1", can("ext_edit", &[Value::Int(1)])),
         ("edit_posts", can("edit_posts", &[])),
     ]
+}
+
+/// Part `write`: posts of its own type written in the REST request as the
+/// user it runs for, each step read back: a draft with a slug of its own and
+/// markup the user's kses filters, a published post with meta, and its
+/// change, trash, untrash and deletes.
+fn basic_write() -> Basics {
+    let row = |id: u64| -> Result<String, SdkError> {
+        let Some(post) = query::get_post(id)? else {
+            return Ok("null".into());
+        };
+        Ok(json::object(&[
+            ("status", &json::string(&post.status)),
+            ("title", &json::string(&post.title)),
+            ("name", &json::string(&post.name)),
+            ("author", &post.author.to_string()),
+            ("content", &json::string(&post.content)),
+        ]))
+    };
+    let draft = r#"{"post_type":"ext_item","post_title":"A <b>bold</b>","post_content":"<p onclick=\"x()\">Hi</p><script>y()</script>","post_status":"draft","post_name":"given"}"#;
+    let published = r#"{"post_type":"ext_item","post_title":"B","post_status":"publish","meta_input":{"_ext":"v"}}"#;
+    // What a step answered, and the post read back.
+    let then = |id: u64, done: bool| Ok(format!(r#"{{"done":{done},"row":{}}}"#, row(id)?));
+    let mut steps: Basics = Vec::new();
+    let mut push = |name, result| steps.push((name, result));
+    let a = posts::insert(draft);
+    push("draft", a.clone().and_then(row));
+    let b = posts::insert(published);
+    push("published", b.clone().and_then(row));
+    let b = b.unwrap_or_default();
+    push(
+        "meta",
+        meta::get(ObjectKind::Post, b, "_ext").map(|values| match values.first() {
+            Some(Value::Text(text)) => json::string(text),
+            _ => "null".into(),
+        }),
+    );
+    let change = format!(r#"{{"ID":{b},"post_title":"C","post_status":"draft"}}"#);
+    push("updated", posts::update(&change).and_then(|id| then(b, id == b)));
+    push("trashed", posts::trash(b).and_then(|done| then(b, done)));
+    push("untrashed", posts::untrash(b).and_then(|done| then(b, done)));
+    push("deleted", posts::delete(b, true).and_then(|done| then(b, done)));
+    let a = a.unwrap_or_default();
+    push("deleted_draft", posts::delete(a, false).and_then(|done| then(a, done)));
+    steps
 }
 
 /// What `wp_upload_dir()` answers for a month.

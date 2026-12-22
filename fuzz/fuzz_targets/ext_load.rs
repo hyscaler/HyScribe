@@ -225,6 +225,9 @@ impl Site for Empty {
     fn answers(&self) -> bool {
         true
     }
+    fn serving(&self) -> Option<&'static str> {
+        None
+    }
     fn superglobals(&self) -> Arc<Superglobals> {
         Arc::default()
     }

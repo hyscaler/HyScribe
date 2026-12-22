@@ -2,12 +2,13 @@
 --
 -- Content reference/reads/golden.sh adds and deletes after, as WordPress
 -- would store it: a writer with a site, a profile and a published post and
--- pages, a reader with no posts, a category under another and an empty one, two
+-- pages, a reader with no posts, an editor, a category under another and an empty one, two
 -- tags, one unused, and posts open, protected and private.
 INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_url, user_registered,
   user_activation_key, user_status, display_name) VALUES
   (801, 'writer.one', '', 'writer-one', 'writer@example.test', 'http://writer.example.test', '2026-11-01 00:00:00', '', 0, 'Wren Writer'),
-  (802, 'reader', '', 'reader', 'reader@example.test', '', '2026-11-01 00:00:00', '', 0, 'Rae Reader');
+  (802, 'reader', '', 'reader', 'reader@example.test', '', '2026-11-01 00:00:00', '', 0, 'Rae Reader'),
+  (803, 'editor.one', '', 'editor-one', 'editor@example.test', '', '2026-11-01 00:00:00', '', 0, 'Eli Editor');
 INSERT INTO wp_usermeta (umeta_id, user_id, meta_key, meta_value) VALUES
   (801, 801, 'nickname', 'writer.one'), (802, 801, 'wp_capabilities', 'a:1:{s:6:"author";b:1;}'),
   (803, 801, 'wp_user_level', '2'),
@@ -17,7 +18,9 @@ INSERT INTO wp_usermeta (umeta_id, user_id, meta_key, meta_value) VALUES
   (809, 801, 'twitter', 'wrenwrites'), (810, 801, 'ext_title', 'Wren''s title'),
   (811, 801, 'ext_note_list', 'a:2:{i:0;s:1:"a";s:1:"k";i:5;}'), (812, 801, 'ext_note_broken', 'a:1:{i:0;s:9:"a";}'),
   (813, 801, 'ext_title', 'A second title'),
-  (814, 802, 'description', 'Reads'), (815, 802, 'ext_note_a', 'seen');
+  (814, 802, 'description', 'Reads'), (815, 802, 'ext_note_a', 'seen'),
+  (816, 803, 'nickname', 'editor.one'), (817, 803, 'wp_capabilities', 'a:1:{s:6:"editor";b:1;}'),
+  (818, 803, 'wp_user_level', '7');
 INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES
   (811, 'Parent', 'parent', 0), (812, 'Child', 'child', 0), (813, 'Empty', 'empty', 0),
   (821, 'alpha', 'alpha', 0), (822, 'beta', 'beta', 0);

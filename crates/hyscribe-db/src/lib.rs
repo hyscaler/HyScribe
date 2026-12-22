@@ -2771,6 +2771,14 @@ fn term_where(mut sql: Sql, query: &TermQuery) -> Sql {
             slugs.map(|slug| Bind::Text(String::from_utf8_lossy(slug).into_owned())),
         );
     }
+    if !query.names.is_empty() {
+        sql.push(" AND t.name IN (");
+        let names = query.names.iter();
+        list(
+            &mut sql,
+            names.map(|name| Bind::Text(String::from_utf8_lossy(name).into_owned())),
+        );
+    }
     if let Some(parent) = query.parent {
         sql.push(" AND tt.parent = ?");
         sql.bind(Bind::Int(parent));

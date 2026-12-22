@@ -518,9 +518,32 @@ async fn terms_are_found_by_slug_and_id() {
     // An own taxonomy without terms.
     assert_eq!(by("slug", "\"child\"", "ext_kind"), Ok("false".into()));
     assert_eq!(by("id", "812", "ext_kind"), Ok("false".into()));
-    // Not ported: other fields, a slug that is no string, an ID that is none.
+    // A name is compared as the column collates, whatever the case, in its
+    // taxonomy only.
+    for name in ["Child", "child", "CHILD"] {
+        let name = format!("\"{name}\"");
+        assert_eq!(by("name", &name, "category"), Ok(child.into()), "{name}");
+    }
+    assert_eq!(by("name", "\"Child\"", "post_tag"), Ok("false".into()));
+    assert_eq!(by("name", "\"\"", "category"), Ok("false".into()));
+    assert_eq!(by("name", "\"Nope\"", "category"), Ok("false".into()));
+    assert_eq!(by("name", "\"Child\"", "nope"), Ok("false".into()));
+    // Any other field, as its case, finds none, as `get_term_by()` does.
+    for field in ["Slug", "NAME", "nope", "Id", ""] {
+        assert_eq!(by(field, "\"child\"", "category"), Ok("false".into()), "{field}");
+        assert_eq!(by(field, "812", "category"), Ok("false".into()), "{field}");
+    }
+    // Not ported: a name the filters of a term's name would change, a field
+    // of another table, a slug that is no string, an ID that is none.
+    for name in ["\"a b\"", "\"a<b>\"", "\" a\"", "\"a \"", "\"a  b\"", "\" \"", "\"a%20b\"", "\"R&D\"", "1"] {
+        let said = by("name", name, "category");
+        if name == "\"a b\"" {
+            assert_eq!(said, Ok("false".into()), "{name}");
+        } else {
+            assert_eq!(said, unserved(), "{name}");
+        }
+    }
     for (field, value) in [
-        ("name", "\"Child\""),
         ("term_taxonomy_id", "812"),
         ("slug", "1"),
         ("id", "0"),
@@ -608,13 +631,31 @@ async fn any_user_s_capabilities_are_read() {
     assert_eq!(can("802", "edit_post", ", 831"), no);
     assert_eq!(can("1", "delete_post", ", 831"), yes);
     assert_eq!(can("801", "edit_page", ", 834"), no);
+    assert_eq!(can("803", "edit_post", ", 831"), yes);
+    assert_eq!(can("803", "edit_page", ", 834"), yes);
+    assert_eq!(can("801", "edit_post", ", 832"), no);
+    assert_eq!(can("802", "read_post", ", 831"), yes);
+    // Without the post, as PHP maps it, none can.
+    assert_eq!(can("1", "edit_post", ""), no);
+    assert_eq!(can("1", "delete_page", ""), no);
+    // A user's capabilities with its ID, whether or not the user is there.
+    assert_eq!(can("1", "edit_user", ", 801"), yes);
+    assert_eq!(can("1", "edit_user", ", 999"), yes);
+    assert_eq!(can("801", "edit_user", ", 801"), yes);
+    assert_eq!(can("801", "edit_user", ", 802"), no);
+    assert_eq!(can("1", "delete_user", ", 802"), yes);
+    assert_eq!(can("801", "delete_user", ", 801"), no);
+    assert_eq!(can("1", "promote_user", ", 802"), yes);
+    assert_eq!(can("801", "promote_user", ", 802"), no);
     // Not ported: another object's capability, more arguments, an ID that
     // names none, a user that is no integer.
     for (user, capability, more) in [
-        ("801", "edit_user", ", 802"),
         ("801", "edit_comment", ", 1"),
         ("801", "edit_post", ", 831, 1"),
         ("801", "edit_post", ", 0"),
+        ("801", "edit_post", ", \"831\""),
+        ("801", "edit_user", ", 0"),
+        ("801", "edit_user", ", 1, 2"),
         ("801", "edit_posts", ", 831"),
         ("\"801\"", "edit_posts", ""),
     ] {
@@ -624,10 +665,24 @@ async fn any_user_s_capabilities_are_read() {
             "{user} {capability}{more}"
         );
     }
-    let no_post = told(&theme, "user_can", "[801, \"edit_post\", 999]");
-    assert_eq!(no_post, Ok("false".into()));
-    // A post of a type the extension may not read is not asked after.
+    // A post that is none, one a visitor does not see (the draft 3, the
+    // private post 833) and one of a type the extension may not read all
+    // answer false, though PHP says the administrator may: nothing of what
+    // an extension may not read shows in an answer.
+    for (user, capability, id) in [
+        (801, "edit_post", 999),
+        (1, "edit_post", 999),
+        (1, "edit_post", 3),
+        (1, "read_post", 833),
+        (801, "edit_post", 833),
+        (801, "delete_post", 833),
+    ] {
+        let args = format!("[{user}, \"{capability}\", {id}]");
+        assert_eq!(told(&theme, "user_can", &args), no, "{args}");
+    }
     let (secret, _site) = reading_type("secret").await;
     let hidden = told(&secret, "user_can", "[801, \"edit_post\", 831]");
-    assert_eq!(hidden, Err(UNREADABLE.to_string()));
+    assert_eq!(hidden, no);
+    let hidden = told(&secret, "user_can", "[1, \"delete_post\", 831]");
+    assert_eq!(hidden, no);
 }

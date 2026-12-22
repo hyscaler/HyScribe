@@ -1897,6 +1897,29 @@ async fn term_queries_take_the_rest_arguments() {
     assert_eq!(db.term_query_count(&elsewhere).await.unwrap(), 0);
 }
 
+/// A term query by `name` finds the terms named so, as the column collates:
+/// whatever the case, and only in the taxonomy asked.
+#[tokio::test]
+async fn term_queries_take_names() {
+    let db = fixture().await;
+    let ids = |terms: Vec<Term>| terms.iter().map(|t| t.id).collect::<Vec<_>>();
+    let named = |taxonomy: &str, names: &[&str]| TermQuery {
+        taxonomy: taxonomy.into(),
+        names: names.iter().map(|name| name.as_bytes().to_vec()).collect(),
+        ..TermQuery::default()
+    };
+    let found = db.term_query(&named("category", &["Uncategorized"])).await;
+    assert_eq!(ids(found.unwrap()), [1]);
+    let found = db.term_query(&named("category", &["UNCATEGORIZED", "x"])).await;
+    assert_eq!(ids(found.unwrap()), [1]);
+    let found = db.term_query(&named("post_tag", &["Uncategorized"])).await;
+    assert_eq!(ids(found.unwrap()), Vec::<u64>::new());
+    let found = db.term_query(&named("category", &["Nope"])).await;
+    assert_eq!(ids(found.unwrap()), Vec::<u64>::new());
+    let count = db.term_query_count(&named("category", &["uncategorized"])).await;
+    assert_eq!(count.unwrap(), 1);
+}
+
 /// A term query over several taxonomies finds the terms of each.
 #[tokio::test]
 async fn term_queries_take_several_taxonomies() {

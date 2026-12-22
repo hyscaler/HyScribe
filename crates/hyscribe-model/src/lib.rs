@@ -378,6 +378,9 @@ pub struct TermQuery {
     pub exclude: Vec<u64>,
     /// `slug`: `t.slug IN (...)` when not empty.
     pub slugs: Vec<Vec<u8>>,
+    /// `name`: `t.name IN (...)` when not empty, compared as the column
+    /// collates.
+    pub names: Vec<Vec<u8>>,
     /// `object_ids`: the terms of these objects, when not empty.
     pub objects: Vec<u64>,
 }

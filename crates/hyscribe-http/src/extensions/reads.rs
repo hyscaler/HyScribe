@@ -270,13 +270,15 @@ pub(super) fn answer(
                 .filter(|known| known.object_types.iter().any(|kind| *kind == object));
             output(of.collect(), args.get(1), false)?
         }
-        // The `slug` and the ID of a term, which `get_terms()` and
-        // `get_term()` read the same way.
+        // The `slug`, the `name` and the ID of a term, which `get_terms()` and
+        // `get_term()` read the same way. Any other field finds none, as in
+        // PHP, which also takes `Slug` for another field than `slug`.
         ("get_term_by", [Value::String(field), value, Value::String(taxonomy)]) => {
             let taxonomy = String::from_utf8_lossy(taxonomy);
             if known(reads, &taxonomy).is_none() {
                 return Ok(Value::Bool(false));
             }
+            let by = |query: TermQuery| reads.term_query(&query).into_iter().next();
             let found = match &field[..] {
                 b"id" | b"ID" | b"term_id" => reads.term(positive(value)?, &taxonomy),
                 b"slug" => {
@@ -285,15 +287,25 @@ pub(super) fn answer(
                     };
                     // A slug is unique in its taxonomy, so one slug finds one
                     // term at most.
-                    let slug = sanitize_title(slug);
-                    let query = TermQuery {
+                    by(TermQuery {
                         taxonomy: taxonomy.clone().into_owned(),
-                        slugs: vec![slug],
+                        slugs: vec![sanitize_title(slug)],
                         ..TermQuery::default()
-                    };
-                    reads.term_query(&query).into_iter().next()
+                    })
                 }
-                _ => return Err(UNSERVED),
+                b"name" => {
+                    let Value::String(name) = value else {
+                        return Err(UNSERVED);
+                    };
+                    plain_name(name)?;
+                    by(TermQuery {
+                        taxonomy: taxonomy.clone().into_owned(),
+                        names: vec![name.clone()],
+                        ..TermQuery::default()
+                    })
+                }
+                b"term_taxonomy_id" => return Err(UNSERVED),
+                _ => return Ok(Value::Bool(false)),
             };
             found.map_or(Value::Bool(false), |term| wp_term(&taxonomy, &term))
         }
@@ -302,12 +314,23 @@ pub(super) fn answer(
         ("user_can", [user, Value::String(capability), rest @ ..]) => {
             let user = positive(user)?;
             let capability = String::from_utf8_lossy(capability);
-            let asked = match (POST_META.contains(&&*capability), rest) {
+            let asked = match (&*capability, rest) {
+                (cap, []) if POST_META.contains(&cap) => return Ok(Value::Bool(false)),
                 (_, []) => Vec::new(),
-                (true, [id]) => {
-                    post(reads, id, readable)?;
+                // A post's capability answers only for a post of a type the
+                // extension may read that a visitor sees: any other post, as
+                // one that is none, can be done nothing to, so what it asks
+                // for does not show that the post is there.
+                (cap, [id]) if POST_META.contains(&cap) => {
+                    positive(id)?;
+                    let seen = post(reads, id, readable).ok().flatten();
+                    if seen.is_none_or(|post| post_status(reads, &post) != "publish") {
+                        return Ok(Value::Bool(false));
+                    }
                     vec![id.clone()]
                 }
+                // A user's: whether the user is there changes no answer.
+                (cap, [id]) if USER_META.contains(&cap) => vec![int(positive(id)?)],
                 _ => return Err(UNSERVED),
             };
             let now = (Handle::current(), crate::now());
@@ -423,6 +446,21 @@ const POST_META: [&str; 8] = [
     "read_page",
     "publish_page",
 ];
+
+/// The capabilities of a user that take the user's ID, which map to the
+/// capability of all users whether or not the user exists.
+const USER_META: [&str; 4] = ["edit_user", "delete_user", "promote_user", "remove_user"];
+
+/// A term name that the filters of `sanitize_term_field()` leave as it is:
+/// letters, digits and `-_.,` with single spaces inside.
+fn plain_name(name: &[u8]) -> Result<(), &'static str> {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_.,".contains(byte);
+    let spaced = name.split(|byte| *byte == b' ');
+    match name.is_empty() || spaced.clone().all(|word| !word.is_empty() && word.iter().all(plain)) {
+        true => Ok(()),
+        false => Err(UNSERVED),
+    }
+}
 
 /// A taxonomy as `get_taxonomy()` answers it.
 struct Known {

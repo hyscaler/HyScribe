@@ -1797,6 +1797,15 @@ async fn the_extension_s_settings_save_as_php() {
             .unwrap()
     };
     let writer = open().await.unwrap();
+    // The shop's catalog is on before the extension starts, as it reads it then.
+    if states.contains(&"catalog") {
+        let mut write = writer.begin().await.unwrap();
+        let on = Value::String(b"1".to_vec());
+        update_option(&mut write, "ext_catalog", &on, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -2519,10 +2528,11 @@ async fn scoped_reads_answer_as_the_interfaces() {
 /// answered by the test extension, and the answers to `hidden`'s groups after.
 async fn replayed_reads(
     config: &hyscribe_config::Database,
-    golden: &str,
+    golden: (&str, &[&str]),
     hashed: bool,
     hidden: &[&str],
 ) -> (usize, Vec<String>) {
+    let (golden, states) = golden;
     use crate::admin::tests::{page_of, session_nonce};
     use sha2::{Digest, Sha256};
     let open = async || {
@@ -2531,6 +2541,15 @@ async fn replayed_reads(
             .unwrap()
     };
     let writer = open().await.unwrap();
+    // The shop's catalog is on before the extension starts, as it reads it then.
+    if states.contains(&"catalog") {
+        let mut write = writer.begin().await.unwrap();
+        let on = Value::String(b"1".to_vec());
+        update_option(&mut write, "ext_catalog", &on, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -2539,8 +2558,8 @@ async fn replayed_reads(
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let mut seen = 0;
-    for state in ["plain", "pretty"] {
-        if state == "pretty" {
+    for state in states {
+        if *state == "pretty" {
             let mut write = writer.begin().await.unwrap();
             let structure = Value::String(b"/%postname%/".to_vec());
             update_option(&mut write, "permalink_structure", &structure, None)
@@ -2551,7 +2570,7 @@ async fn replayed_reads(
         let rows = golden
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
-        for row in rows.filter(|row| row[0] == state) {
+        for row in rows.filter(|row| row[0] == *state) {
             let response = live(&site, &format!("/?ext_reads={}", row[1]), "").await;
             let what = format!("{state} {}", row[1]);
             assert_eq!(response.status(), 200, "{what}");
@@ -2589,7 +2608,45 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = crate::extensions::tests::reads_content().await;
     let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
-    assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
+    let states = ["plain", "pretty"];
+    assert_eq!(replayed_reads(&config, (golden, &states), false, &[]).await.0, 14);
+}
+
+/// The test extension reads the taxonomies of a shop's catalog, which it
+/// registers while `ext_catalog` is set, as PHP does, and what it is not
+/// to read it is told as nothing (no PHP counterpart for the refusals: PHP
+/// answers every question, a host refuses an extension what its manifest
+/// does not name).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_catalog_taxonomies_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = crate::extensions::tests::reads_content().await;
+    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
+    let (seen, refused) = replayed_reads(
+        &config,
+        (golden, &["catalog"]),
+        false,
+        &["taxonomies-private", "capabilities-hidden"],
+    )
+    .await;
+    assert_eq!(seen, 1);
+    // `nav_menu` is no taxonomy the manifest names: PHP says it exists, and
+    // the host refuses each read of it.
+    let denied = |what: &str| format!("Err(SdkError::Denied(\"{what}\"))");
+    let not_named = "taxonomy nav_menu is not in the manifest's [taxonomies] read";
+    let want: String = [
+        ("exists", denied(not_named)),
+        ("object", denied(not_named)),
+        ("by_slug", denied(not_named)),
+        ("terms", denied(not_named)),
+    ]
+    .iter()
+    .map(|(name, said)| format!("{name}={said}\n"))
+    .collect();
+    assert_eq!(refused[0], want);
+    // Posts a visitor does not see: PHP lets the administrator edit a draft
+    // and read a private post, an extension is told no such post is there.
+    assert_eq!(refused[1], "draft=false\nprivate=false\nown_secret=false\n");
 }
 
 /// The test extension reads posts' content as the plugin it stands in for
@@ -2608,7 +2665,8 @@ async fn the_extension_s_content_reads_are_php_s() {
         "hidden-file",
         "post-863",
     ];
-    let (seen, refused) = replayed_reads(&config, golden, false, &hidden).await;
+    let states = ["plain", "pretty"];
+    let (seen, refused) = replayed_reads(&config, (golden, &states), false, &hidden).await;
     assert_eq!(seen, 46);
     // A private post and an image of it are no visitor's, whatever PHP shows.
     let denied = |id| format!("Err(SdkError::Denied(\"a visitor does not see post {id}\"))");
@@ -2644,7 +2702,8 @@ async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
         .await
         .unwrap();
     let golden = include_str!("../../../../tests/golden/extension-content-reads-ttd.tsv");
-    assert_eq!(replayed_reads(&config, golden, true, &[]).await.0, 746);
+    let states = ["plain", "pretty"];
+    assert_eq!(replayed_reads(&config, (golden, &states), true, &[]).await.0, 746);
 }
 
 /// The test extension answers its front end URLs as the plugin it stands
@@ -2666,6 +2725,15 @@ async fn the_extension_s_front_end_urls_are_php_s() {
             .unwrap()
     };
     let writer = open().await.unwrap();
+    // The shop's catalog is on before the extension starts, as it reads it then.
+    if states.contains(&"catalog") {
+        let mut write = writer.begin().await.unwrap();
+        let on = Value::String(b"1".to_vec());
+        update_option(&mut write, "ext_catalog", &on, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -2675,8 +2743,8 @@ async fn the_extension_s_front_end_urls_are_php_s() {
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let golden = include_str!("../../../../tests/golden/extension-front.tsv");
     let mut seen = 0;
-    for state in ["plain", "pretty"] {
-        if state == "pretty" {
+    for state in states {
+        if *state == "pretty" {
             let mut write = writer.begin().await.unwrap();
             let structure = Value::String(b"/%postname%/".to_vec());
             update_option(&mut write, "permalink_structure", &structure, None)
@@ -2687,7 +2755,7 @@ async fn the_extension_s_front_end_urls_are_php_s() {
         let rows = golden
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
-        for row in rows.filter(|row| row[0] == state) {
+        for row in rows.filter(|row| row[0] == *state) {
             let response = live(&site, row[1], "").await;
             let what = format!("{state} {}", row[1]);
             assert_eq!(response.status().as_str(), row[2], "{what}");
@@ -2936,6 +3004,15 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
             .unwrap()
     };
     let writer = open().await.unwrap();
+    // The shop's catalog is on before the extension starts, as it reads it then.
+    if states.contains(&"catalog") {
+        let mut write = writer.begin().await.unwrap();
+        let on = Value::String(b"1".to_vec());
+        update_option(&mut write, "ext_catalog", &on, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -3781,6 +3858,15 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
             .unwrap()
     };
     let writer = open().await.unwrap();
+    // The shop's catalog is on before the extension starts, as it reads it then.
+    if states.contains(&"catalog") {
+        let mut write = writer.begin().await.unwrap();
+        let on = Value::String(b"1".to_vec());
+        update_option(&mut write, "ext_catalog", &on, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -3805,7 +3891,7 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
         let mut hashed = 0;
-        for row in rows.filter(|row| row[0] == state) {
+        for row in rows.filter(|row| row[0] == *state) {
             let response = live(&site, row[1], "").await;
             let header = |name: &str| {
                 let value = response.headers().get(name);

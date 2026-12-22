@@ -167,6 +167,9 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        LifeLoaded => life_loaded,
+        LifeWp => life_wp,
+        LifeShutdown => life_shutdown,
     }
 }
 
@@ -3079,7 +3082,7 @@ fn front_routes() -> Result<(), SdkError> {
     for (regex, query, top) in rules {
         rewrite::add_rule(regex, query, top)?;
     }
-    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx"] {
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life"] {
         rewrite::add_query_var(name)?;
     }
     Ok(())
@@ -3142,7 +3145,53 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::Front99, 99, 0)?;
     hooks::on_action("template_redirect", Cb::Front100, 100, 0)?;
     hooks::on_action("template_redirect", Cb::Front101, 101, 0)?;
-    hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)
+    hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
+    hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
+    hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
+    hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)
+}
+
+/// `wp_loaded`, `wp` and `shutdown` while the query var `ext_life` is set
+/// (`$_GET` in PHP): the hooks fired so far are counted into the option
+/// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
+/// ends the request there with a redirect, and `answers` logs what an
+/// answer by body or redirect gets instead.
+fn life(hook: &str) -> Answer {
+    let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
+        return Ok(Value::Null);
+    };
+    let before = match options::get("ext_life").map_err(why)? {
+        Some(Value::Text(before)) => before,
+        _ => String::new(),
+    };
+    // What each hook lets it answer with, shown as the host answers.
+    if mode == "answers" {
+        let body = format!("{:?}", rewrite::respond(200, &[], b""));
+        let moved = format!("{:?}", rewrite::redirect("/ext-life-moved", 302, "HyScribe Test"));
+        let line = format!("{before}{hook} {body} {moved}\n");
+        options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let names = ["wp_loaded", "parse_request", "send_headers", "wp", "template_redirect", "shutdown"];
+    let seen: Vec<String> = names.iter().map(|name| hooks::did_action(name).to_string()).collect();
+    let line = format!("{before}{hook} {}\n", seen.join(","));
+    options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+    if mode == "loaded" && hook == "wp_loaded" || mode == "wp" && hook == "wp" {
+        rewrite::redirect("/ext-life-moved", 302, "HyScribe Test").map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+fn life_loaded(_: Vec<Value>) -> Answer {
+    life("wp_loaded")
+}
+
+fn life_wp(_: Vec<Value>) -> Answer {
+    life("wp")
+}
+
+fn life_shutdown(_: Vec<Value>) -> Answer {
+    life("shutdown")
 }
 
 /// Random values and the clock, as their shapes: a password's characters

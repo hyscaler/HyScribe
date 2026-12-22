@@ -1235,7 +1235,9 @@ async fn current(
             match running {
                 Some(running) => {
                     extensions::log(&running.request.reports(), &mut std::io::stderr());
-                    sending::finished(&asked, &running, identified, response)
+                    let response = sending::finished(&asked, &running, identified, response);
+                    extensions::shutdown(running);
+                    response
                 }
                 None => response,
             }
@@ -1683,14 +1685,16 @@ async fn page(
         ));
     }
     front::set_query_vars(&site, &query);
+    // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
+    if let Some(answered) = front::ended(&site, "wp_loaded") {
+        return answered;
+    }
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
-    let parsed = index
-        .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
-        .flatten();
-    if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
-        return sending::answered(answered);
+    let parsed = index.then(|| front::ended(&site, "parse_request")).flatten();
+    if let Some(answered) = parsed {
+        return answered;
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
     let handled = site
@@ -1940,17 +1944,24 @@ async fn outcome(
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
         ControlFlow::Continue(begun) => begun,
     };
-    // Core adds its random redirect at 100 in `WP::main()`, after the
-    // extensions' callbacks of that priority, and exits.
-    let last = if random.is_some() { 100 } else { i32::MAX };
-    let outcome = random.map_or(outcome, Outcome::Answered);
     let sent = || match closed {
         true => login::nocache(),
         false => Vec::new(),
     };
+    // `wp`, after the main query and `send_headers`.
+    let all = (i32::MIN, i32::MAX);
+    let outcome = match redirected(site, outcome, ("wp", all), (sent(), &asked)) {
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
+        ControlFlow::Continue(outcome) => outcome,
+    };
+    // Core adds its random redirect at 100 in `WP::main()`, after the
+    // extensions' callbacks of that priority, and exits.
+    let last = if random.is_some() { 100 } else { i32::MAX };
+    let outcome = random.map_or(outcome, Outcome::Answered);
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
-    let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
+    let early = ("template_redirect", (i32::MIN, 9));
+    let outcome = match redirected(site, outcome, early, (sent(), &asked)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
@@ -1981,7 +1992,7 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, (10, last), (sent(), &asked)) {
+        match redirected(site, outcome, ("template_redirect", (10, last)), (sent(), &asked)) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
@@ -2127,21 +2138,22 @@ fn headers_sent(
     });
 }
 
-/// `template_redirect`'s extension callbacks of `priorities`, their
-/// `context` calls answered over the main query `outcome` found: an answer
-/// that ends the request, or `outcome`, the 404 page for `set-404`.
+/// The extension callbacks of `hook` (`wp` or `template_redirect`) of
+/// `priorities`, their `context` calls answered over the main query
+/// `outcome` found: an answer that ends the request, or `outcome`, the 404
+/// page for `set-404`.
 fn redirected(
     site: &Arc<Site>,
     outcome: Outcome,
-    priorities: (i32, i32),
+    (hook, priorities): (&str, (i32, i32)),
     (sent, asked): (Vec<(HeaderName, String)>, &Asked<'_>),
 ) -> ControlFlow<Outcome, Outcome> {
     let attached = site.running.as_ref();
-    let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
+    let Some(running) = attached.filter(|r| r.request.attached(hook)) else {
         return ControlFlow::Continue(outcome);
     };
     let answer = over((site, running), &outcome, asked, || {
-        front::fire(site, "template_redirect", priorities)
+        front::fire(site, hook, priorities)
     });
     let Some(answer) = answer else {
         return ControlFlow::Continue(outcome);

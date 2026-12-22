@@ -2289,6 +2289,11 @@ const MAX_BODY: usize = 8 << 20;
 /// The hooks a front end request is answered on.
 const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 
+/// The hooks before and after them on which a request may only be
+/// redirected, as a form handler does (`wp_loaded` and `wp`): none answers
+/// with a body, and `shutdown` answers nothing, as the response is sent.
+const REDIRECTED_ON: [&str; 2] = ["wp_loaded", "wp"];
+
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
 const AJAX: &str = "wp_ajax_";
@@ -2411,7 +2416,14 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "a redirection status, and a location and name of at most 1024 bytes";
         return Err(SdkError::Invalid(why.into()));
     }
-    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
+    let hooks = [
+        REDIRECTED_ON[0],
+        ANSWERED_ON[0],
+        REDIRECTED_ON[1],
+        ANSWERED_ON[1],
+        LOAD,
+    ];
+    let shared = answering(state, &hooks)?;
     answer_request(&shared, Reply::Redirect(location, status, by))
 }
 

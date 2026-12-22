@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Request lifecycle hooks reach extensions
+
+- An extension's callbacks on `wp_loaded`, `wp` and `shutdown` now run where PHP fires them: `wp_loaded` before the request is routed, `wp` after the main query and `send_headers`, `shutdown` once the response is built. A form handler such as an add to cart link can redirect on the first two with `rewrite::redirect`, ending the request there, and a session save runs on the last without holding the visitor
+- `rewrite::respond` stays refused on all three, and `shutdown` answers nothing. Needs only the manifest's hook list, no new call
+- Tests: the order of the hooks and how many times each had fired, over pages of each kind, a 404, a feed, an error, answers on other hooks and both redirects, against PHP's (`reference/lifecycle/golden.sh`)
+- Already served and left as it was: the headers an extension sends on an ordinary page view (`nocache_headers()`, `send_headers`, `wp_headers` and named headers under the `[headers]` grant)
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

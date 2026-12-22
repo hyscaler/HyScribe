@@ -639,6 +639,32 @@ function hyscribe_test_form() {
 	);
 }
 
+// The request's lifecycle hooks, for a request with `ext_life` set: the
+// option `ext_life` gains a line for each of wp_loaded, wp and shutdown it
+// hears, with how many times each hook of the request had fired by then; the
+// value `loaded` or `wp` ends the request there with a redirect, as a form
+// handler's does.
+foreach ( array( 'wp_loaded', 'wp', 'shutdown' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_hook ) {
+			$mode = isset( $_GET['ext_life'] ) && is_string( $_GET['ext_life'] ) ? wp_unslash( $_GET['ext_life'] ) : '';
+			if ( '' === $mode ) {
+				return;
+			}
+			$seen = array();
+			foreach ( array( 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
+				$seen[] = did_action( $name );
+			}
+			update_option( 'ext_life', get_option( 'ext_life', '' ) . $hyscribe_test_hook . ' ' . implode( ',', $seen ) . "\n", false );
+			if ( ( 'loaded' === $mode && 'wp_loaded' === $hyscribe_test_hook ) || ( 'wp' === $mode && 'wp' === $hyscribe_test_hook ) ) {
+				wp_safe_redirect( '/ext-life-moved', 302, 'HyScribe Test' );
+				exit;
+			}
+		}
+	);
+}
+
 // Where a plugin handles a form posted to the front end: the length of
 // $_POST's JSON and one is what it read.
 $hyscribe_test_parsed = 0;

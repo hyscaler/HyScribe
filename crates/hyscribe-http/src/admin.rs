@@ -91,7 +91,10 @@ pub(crate) fn is_admin(path: &str) -> bool {
 /// are read from.
 pub(crate) fn takes_page_form(uri: &Uri) -> bool {
     let route = hyscribe_phpser::parse_str(uri.query().unwrap_or_default().as_bytes());
-    is_admin(uri.path()) && route.get_str("page").is_some_and(|page| !page.is_empty())
+    is_admin(uri.path()) && route
+            .get_str("page")
+            .and_then(Value::as_bytes)
+            .is_some_and(|page| !page.is_empty())
 }
 
 /// The answer to a request for an admin screen, a POST or not, from the

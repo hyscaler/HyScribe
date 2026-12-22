@@ -260,7 +260,7 @@ form31() {
   local variant=$1 role=$2 given=$3 extra=$4
   state x31forms
   : > "$TMP"
-  status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x31forms" \
+  status=$(curl -s -H 'Host: 127.0.0.1:8081' -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x31forms" \
     -H 'Content-Type: application/x-www-form-urlencoded' \
     --data-raw "ext_form=1&_wpnonce=$given&ext_note=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+$extra" "$BASE/wp-admin/$page31")
   { grep -i '^location:' "$TMP.h" | tr -d '\r' || true; cat "$TMP"; } > "$TMP.p"
@@ -269,7 +269,7 @@ form31() {
 }
 state x31forms
 : > "$TMP"
-status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" "$BASE/wp-admin/$page31")
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" "$BASE/wp-admin/$page31")
 printf '%s\t%s\t%s\t%s\t%s\n' x31get "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
 sql < "$OPTIONS"
 form31 x31stay administrator "$(nonce ext-form)" '&ext_stay=1'
@@ -279,7 +279,7 @@ form31 x31editor editor "$(nonce ext-form)" ''
 state x31forms
 : > "$TMP"
 printf 'Plain notes.' > "$TMP.f"
-status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
   -F ext_form=1 -F "_wpnonce=$(nonce ext-form)" -F ext_stay=1 -F ext_note=With+file \
   -F "ext_file=@$TMP.f;type=text/plain;filename=notes.txt" "$BASE/wp-admin/$page31")
 printf '%s\t%s\t%s\t%s\t%s\n' x31upload "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
@@ -287,7 +287,7 @@ sql < "$OPTIONS"
 # A post of another form, which the page reads without saving.
 state x31forms
 : > "$TMP"
-status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
   -H 'Content-Type: application/x-www-form-urlencoded' --data-raw 'other=1&list%5B%5D=a&list%5B%5D=b' "$BASE/wp-admin/$page31")
 printf '%s\t%s\t%s\t%s\t%s\n' x31other "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
 sql < "$OPTIONS"

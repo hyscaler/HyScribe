@@ -187,7 +187,7 @@ fn an_activation_error_gives_a_vouched_reason() {
         ) else {
             panic!("{query}");
         };
-        let start = page.find("<div id=\"message\"").unwrap();
+        let start = page.find("id=\"message\"").unwrap();
         let end = page[start..].find("</div>").unwrap();
         page[start..start + end].to_string()
     };

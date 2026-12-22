@@ -95,6 +95,15 @@ impl Acting for Unread {
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
+    fn theme_name(&self) -> String {
+        "Twenty Twenty-Five".into()
+    }
+    /// The locations of `reference/writes/actions-menus.php`.
+    fn registered_menus(&self) -> Vec<(String, String)> {
+        [("primary", "Primary"), ("footer", "Footer")]
+            .map(|(location, name)| (location.to_string(), name.to_string()))
+            .to_vec()
+    }
     fn constants(&self) -> Constants {
         self.0
     }

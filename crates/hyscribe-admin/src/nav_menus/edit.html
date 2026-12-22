@@ -1,0 +1,120 @@
+	<div class="manage-menus">
+		%?first%		<span class="first-menu-message">
+			Create your first menu below.			<span class="screen-reader-text">
+				Fill in the Menu Name and click the Create Menu button to create your first menu.			</span>
+		</span><!-- /first-menu-message -->
+		%/first%%?single%		<span class="add-edit-menu-action">
+			Edit your menu below, or <a href="%new%">create a new menu</a>. Do not forget to save your changes!			<span class="screen-reader-text">
+				Click the Save Menu button to save your changes.			</span>
+		</span><!-- /add-edit-menu-action -->
+		%/single%%?several%			<form method="get" action="%screen%">
+			<input type="hidden" name="action" value="edit" />
+			<label for="select-menu-to-edit" class="selected-menu">Select a menu to edit:</label>
+			<select name="menu" id="select-menu-to-edit">
+				%?adding%					<option value="0" selected="selected">&mdash; Select &mdash;</option>
+				%/adding%				%choices%			</select>
+			<span class="submit-btn"><input type="submit" class="button" value="Select"></span>
+			<span class="add-new-menu-action">
+				or <a href="%new%">create a new menu</a>. Do not forget to save your changes!				<span class="screen-reader-text">
+					Click the Save Menu button to save your changes.				</span>
+			</span><!-- /add-new-menu-action -->
+		</form>
+			%/several%	</div><!-- /manage-menus -->
+	<div id="nav-menus-frame" class="wp-clearfix">
+	<div id="menu-settings-column" class="metabox-holder%column_class%">
+
+		<div class="clear"></div>
+
+		<form id="nav-menu-meta" class="nav-menu-meta" method="post" enctype="multipart/form-data">
+			<input type="hidden" name="menu" id="nav-menu-meta-object-id" value="%selected_id%" />
+			<input type="hidden" name="action" value="add-menu-item" />
+			%add_nonce%			<h2>Add menu items</h2>
+			%boxes%		</form>
+
+	</div><!-- /#menu-settings-column -->
+	<div id="menu-management-liquid">
+		<div id="menu-management">
+			<form id="update-nav-menu" method="post" enctype="multipart/form-data">
+				<h2>Menu structure</h2>
+				<div class="menu-edit">
+					<input type="hidden" name="nav-menu-data">
+					%save_nonces%%?zero%						<input type="hidden" name="zero-menu-state" value="true" />
+						%/zero%					<input type="hidden" name="action" value="update" />
+					<input type="hidden" name="menu" id="menu" value="%selected_id%" />
+					<div id="nav-menu-header">
+						<div class="major-publishing-actions wp-clearfix">
+							<label class="menu-name-label" for="menu-name">Menu Name</label>
+							<input name="menu-name" id="menu-name" type="text" class="menu-name regular-text menu-item-textbox form-required" required="required" value="%menu_name%"%described% />
+							<div class="publishing-action">
+								%save_header%							</div><!-- END .publishing-action -->
+						</div><!-- END .major-publishing-actions -->
+					</div><!-- END .nav-menu-header -->
+					<div id="post-body">
+						<div id="post-body-content" class="wp-clearfix">
+							%?arranging%																<div class="drag-instructions post-body-plain" %hide%>
+									<p>%starter%</p>
+								</div>
+
+								<div id="nav-menu-bulk-actions-top" class="bulk-actions" %hide%>
+									<label class="bulk-select-button" for="bulk-select-switcher-top">
+										<input type="checkbox" id="bulk-select-switcher-top" name="bulk-select-switcher-top" class="bulk-select-switcher">
+										<span class="bulk-select-button-label">Bulk Select</span>
+									</label>
+								</div>
+
+								%items%%?no_items%									<ul class="menu" id="menu-to-edit"></ul>
+								%/no_items%
+							%/arranging%
+							%?adding%								<p class="post-body-plain" id="menu-name-desc">Give your menu a name, then click Create Menu.</p>
+								%?use%									<input type="hidden" name="use-location" value="%use_location%" />
+								%/use%
+								%/adding%
+							%?arranging%								<div id="nav-menu-bulk-actions-bottom" class="bulk-actions" %hide%>
+									<label class="bulk-select-button" for="bulk-select-switcher-bottom">
+										<input type="checkbox" id="bulk-select-switcher-bottom" name="bulk-select-switcher-top" class="bulk-select-switcher">
+										<span class="bulk-select-button-label">Bulk Select</span>
+									</label>
+									<input type="button" class="deletion menu-items-delete disabled" value="Remove Selected Items">
+									<div id="pending-menu-items-to-delete">
+										<p>List of menu items selected for deletion:</p>
+										<ul></ul>
+									</div>
+								</div>
+							%/arranging%
+							<div class="menu-settings" %no_menus%>
+								<h3>Menu Settings</h3>
+								
+								<fieldset class="menu-settings-group auto-add-pages">
+									<legend class="menu-settings-group-name howto">Auto add pages</legend>
+									<div class="menu-settings-input checkbox-input">
+										<input type="checkbox"%auto_add% name="auto-add-pages" id="auto-add-pages" value="1" /> <label for="auto-add-pages">Automatically add new top-level pages to this menu</label>
+									</div>
+								</fieldset>
+
+								%?menus%
+									<fieldset class="menu-settings-group menu-theme-locations">
+										<legend class="menu-settings-group-name howto">Menu location</legend>
+										%places%									</fieldset>
+
+								%/menus%
+							</div>
+						</div><!-- /#post-body-content -->
+					</div><!-- /#post-body -->
+					<div id="nav-menu-footer">
+						<div class="major-publishing-actions">
+							<div class="publishing-action">
+								%save_footer%							</div><!-- END .publishing-action -->
+							%?any%
+								%?adding%								<span class="cancel-action">
+									<a class="submitcancel cancellation menu-cancel" href="%screen%">Cancel</a>								</span><!-- END .cancel-action -->
+								%/adding%%?arranging%								<span class="delete-action">
+									<a class="submitdelete deletion menu-delete" href="%delete%">Delete Menu</a>								</span><!-- END .delete-action -->
+								%/arranging%
+							%/any%						</div><!-- END .major-publishing-actions -->
+					</div><!-- /#nav-menu-footer -->
+				</div><!-- /.menu-edit -->
+			</form><!-- /#update-nav-menu -->
+		</div><!-- /#menu-management -->
+	</div><!-- /#menu-management-liquid -->
+	</div><!-- /#nav-menus-frame -->
+	

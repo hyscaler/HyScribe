@@ -1,0 +1,70 @@
+# The rows PHP WordPress writes for the action admin-menus-create (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:30 to 2026-12-22 02:58:30 UTC.
+# %wp_posts:1% is 30.
+# %wp_posts:2% is 31.
+# %wp_posts:3% is 32.
+# %wp_posts:4% is 33.
+# %wp_posts:5% is 34.
+# %wp_postmeta:1% is 214.
+# %wp_postmeta:2% is 215.
+# %wp_postmeta:3% is 216.
+# %wp_postmeta:4% is 217.
+# %wp_postmeta:5% is 218.
+# %wp_postmeta:6% is 219.
+# %wp_postmeta:7% is 220.
+# %wp_postmeta:8% is 221.
+# %wp_postmeta:9% is 222.
+# %wp_postmeta:10% is 223.
+# %wp_postmeta:11% is 224.
+# %wp_postmeta:12% is 225.
+# %wp_postmeta:13% is 226.
+# %wp_postmeta:14% is 227.
+# %wp_postmeta:15% is 228.
+# %wp_postmeta:16% is 229.
+# %wp_postmeta:17% is 230.
+# %wp_postmeta:18% is 231.
+# %wp_postmeta:19% is 232.
+# %wp_postmeta:20% is 233.
+# %wp_postmeta:21% is 234.
+# %wp_postmeta:22% is 235.
+# %wp_postmeta:23% is 236.
+# %wp_postmeta:24% is 237.
+# %wp_postmeta:25% is 238.
+# %wp_postmeta:26% is 239.
+# %wp_postmeta:27% is 240.
+# %wp_postmeta:28% is 241.
+# %wp_postmeta:29% is 242.
+# %wp_postmeta:30% is 243.
+# %wp_postmeta:31% is 244.
+# %wp_postmeta:32% is 245.
+# %wp_postmeta:33% is 246.
+# %wp_postmeta:34% is 247.
+# %wp_postmeta:35% is 248.
+# %wp_postmeta:36% is 249.
+# %wp_postmeta:37% is 250.
+# %wp_postmeta:38% is 251.
+# %wp_postmeta:39% is 252.
+# %wp_postmeta:40% is 253.
+# %wp_terms:1% is 10.
+# %wp_terms:2% is 11.
+# %wp_terms:3% is 12.
+# %wp_term_taxonomy:1% is 10.
+# %wp_term_taxonomy:2% is 11.
+# %wp_term_taxonomy:3% is 12.
+# %wp_options:1% is 136.
+# %wp_options:2% is 137.
+wp_options	nav_menu_options	+	autoload	off
+wp_options	nav_menu_options	+	option_id	%wp_options:2%
+wp_options	nav_menu_options	+	option_name	nav_menu_options
+wp_options	nav_menu_options	+	option_value	a:2:{i:0;b:0;s:8:"auto_add";a:1:{i:0;i:%wp_terms:3%;}}
+wp_options	theme_mods_twentytwentyfive	~	option_value	a:2:{s:18:"custom_css_post_id";i:-1;s:18:"nav_menu_locations";a:1:{s:7:"primary";i:%wp_terms:1%;}}	a:2:{s:18:"custom_css_post_id";i:-1;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:%wp_terms:1%;s:6:"footer";i:%wp_terms:3%;}}
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	count	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	taxonomy	nav_menu
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_id	%wp_terms:3%
+wp_term_taxonomy	%wp_term_taxonomy:3%	+	term_taxonomy_id	%wp_term_taxonomy:3%
+wp_terms	%wp_terms:3%	+	name	It&#039;s &lt;b&gt;new&lt;/b&gt; &amp; &quot;co&quot;
+wp_terms	%wp_terms:3%	+	slug	its-bnew-b-co
+wp_terms	%wp_terms:3%	+	term_group	0
+wp_terms	%wp_terms:3%	+	term_id	%wp_terms:3%

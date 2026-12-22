@@ -442,8 +442,8 @@ pub enum Deletion {
 }
 
 /// `wp_delete_term( $term, $taxonomy )`: its objects lose it, a category's
-/// objects left without one get the default category, and its children
-/// move to its parent.
+/// objects left without one get the default category, its children move to
+/// its parent and the menu items that link to it are deleted.
 pub async fn wp_delete_term(
     write: &mut Write<'_>,
     taxonomy: impl Into<TaxonomyRef<'_>>,
@@ -452,7 +452,11 @@ pub async fn wp_delete_term(
     let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let deletion = delete(&mut steps, taxonomy, term).await;
-    steps.finish(Ok(deletion))
+    let deletion = steps.finish(Ok(deletion))?;
+    if deletion == Deletion::Deleted {
+        crate::posts::delete_term_menu_items(write, term, taxonomy.name()).await?;
+    }
+    Ok(deletion)
 }
 
 async fn delete(
@@ -474,11 +478,6 @@ async fn delete(
         if existing(steps, taxonomy, TermRef::Id(id)).await.is_some() {
             default = Some(id);
         }
-    }
-    if step!(steps, term_menu_items(term, taxonomy.name())) > 0 {
-        steps.keep::<()>(Err(TermError::Unported(
-            "deleting the menu items of a term",
-        )));
     }
     if taxonomy.hierarchical() {
         step!(steps, reparent_terms(taxonomy.name(), term, row.parent));

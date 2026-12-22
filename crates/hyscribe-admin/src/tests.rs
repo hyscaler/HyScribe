@@ -964,6 +964,9 @@ impl MenuUser for Role {
     fn classic_widgets(&self) -> bool {
         crate::widgets::classic_screen(self)
     }
+    fn classic_menus(&self) -> bool {
+        crate::widgets::WidgetsSite::supports(self, "widgets")
+    }
     fn moderated_comments(&self) -> u64 {
         match self.variant() {
             "content" => 1,

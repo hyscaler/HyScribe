@@ -206,7 +206,7 @@ fn column_cb(site: &dyn PostsSite, post: &Post, excerpt: bool) -> String {
 
 /// `get_post_states()` in the posts list filtered by `filter`, whose own
 /// state goes unsaid.
-fn post_states(site: &dyn PostsSite, post: &Post, filter: &str) -> Vec<&'static str> {
+pub(crate) fn post_states(site: &dyn PostsSite, post: &Post, filter: &str) -> Vec<&'static str> {
     let mut states = Vec::new();
     if !post.password.is_empty() {
         states.push("Password protected");
@@ -246,7 +246,7 @@ fn post_states(site: &dyn PostsSite, post: &Post, filter: &str) -> Vec<&'static 
 }
 
 /// `_post_states( $post )`.
-fn post_states_html(site: &dyn PostsSite, post: &Post, filter: &str) -> String {
+pub(crate) fn post_states_html(site: &dyn PostsSite, post: &Post, filter: &str) -> String {
     let states = post_states(site, post, filter);
     if states.is_empty() {
         return String::new();

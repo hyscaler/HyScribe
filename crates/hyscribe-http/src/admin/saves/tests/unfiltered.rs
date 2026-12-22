@@ -76,6 +76,9 @@ impl ActionSite for Unfiltered {
 }
 
 impl Acting for Unfiltered {
+    fn theme_name(&self) -> String {
+        unreachable!()
+    }
     fn admin_url(&self, path: &str) -> String {
         format!("{}/hs-admin/{path}", super::SITE)
     }

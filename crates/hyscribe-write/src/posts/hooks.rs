@@ -5,7 +5,7 @@
 //! `wp_save_post_revision()` makes, and the checks on the post's parent.
 
 use hyscribe_db::{PostFields, Write};
-use hyscribe_phpser::{Value, unserialize};
+use hyscribe_phpser::Value;
 
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
@@ -121,21 +121,6 @@ async fn publish_post(
     Ok(())
 }
 
-/// Whether `nav_menu_options` adds new top level pages to a menu.
-async fn auto_adds_pages(write: &mut Write<'_>) -> Result<bool> {
-    let stored = write
-        .option_value("nav_menu_options")
-        .await?
-        .unwrap_or_default();
-    let menus = unserialize(&stored);
-    let auto_add = menus
-        .as_ref()
-        .and_then(|options| options.get_str("auto_add"));
-    Ok(auto_add
-        .and_then(Value::as_array)
-        .is_some_and(|menus| !menus.is_empty()))
-}
-
 /// `wp_transition_post_status( $new, $old, $post )` and what a default
 /// install hooks to it.
 pub(super) async fn transition(
@@ -166,13 +151,8 @@ pub(super) async fn transition(
         }
     }
     // _wp_auto_add_pages_to_menu().
-    if kind == Kind::Page
-        && new == "publish"
-        && old != "publish"
-        && post.parent == 0
-        && auto_adds_pages(write).await?
-    {
-        return Err(Error::Unported("pages added to a classic menu"));
+    if kind == Kind::Page && new == "publish" && old != "publish" && post.parent == 0 {
+        Box::pin(crate::menus::auto_add_page(write, ctx, id)).await?;
     }
     if crosses_publish && kind == Kind::Post {
         update_has_published_posts(write).await?;
@@ -256,7 +236,7 @@ pub(super) async fn save_revision(
 ) -> Result<()> {
     let post = super::existing(write, id).await?;
     let unsupported = match kind {
-        Kind::Revision | Kind::UserRequest => true,
+        Kind::Revision | Kind::UserRequest | Kind::MenuItem => true,
         Kind::Registered(traits) => !traits.revisions,
         _ => false,
     };

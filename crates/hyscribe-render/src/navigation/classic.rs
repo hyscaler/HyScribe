@@ -18,7 +18,9 @@ mod context;
 mod item;
 mod nav_menu;
 
-pub use nav_menu::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};
+pub use nav_menu::{NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, wp_nav_menu};
+
+pub use item::{post_type_label, taxonomy_label};
 
 use item::Skip;
 

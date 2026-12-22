@@ -19,6 +19,7 @@ use crate::comments::{
     CommentEdit, delete_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
     update_comment,
 };
+use crate::menus::{wp_delete_nav_menu, wp_save_nav_menu_items, wp_update_nav_menu_object};
 use crate::options::{
     Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
     update_option,
@@ -36,7 +37,7 @@ use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
-    const FIXED: [&str; 30] = [
+    const FIXED: [&str; 35] = [
         "save_post",
         "wp_insert_post",
         "wp_after_insert_post",
@@ -67,6 +68,11 @@ fn save_action(hook: &str) -> bool {
         "updated_option",
         "added_option",
         "deleted_option",
+        "wp_create_nav_menu",
+        "wp_update_nav_menu",
+        "wp_delete_nav_menu",
+        "wp_add_nav_menu_item",
+        "wp_update_nav_menu_item",
     ];
     const TYPES: [&str; 12] = [
         "post",
@@ -271,11 +277,44 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             let alpha = wp_insert_term(write, Taxonomy::PostTag, b"Alpha", &none);
             alpha.await.unwrap().term_id
         }
+        "menu-rename" | "menu-item-add" => menu(write).await,
+        "menu-item-update" | "menu-delete" => {
+            let menu = menu(write).await;
+            let items = [(Key::Int(-1), menu_fields(MENU_LINK))];
+            wp_save_nav_menu_items(write, ctx, menu.cast_signed(), &items)
+                .await
+                .unwrap();
+            menu
+        }
+        "menu-page-added" => {
+            let options = format!(
+                "a:1:{{s:8:\"auto_add\";a:1:{{i:0;i:{};}}}}",
+                menu(write).await
+            );
+            let options = hyscribe_phpser::unserialize(options.as_bytes()).unwrap();
+            update_option(write, "nav_menu_options", &options, None)
+                .await
+                .unwrap();
+            0
+        }
         "comment-untrash" => u64::from(trash_comment(write, comments, 1).await.unwrap()),
         "comment-delete-held" => u64::from(set_comment_status(write, 1, "hold").await.unwrap()),
         "comment-delete-spam" => u64::from(spam_comment(write, comments, 1).await.unwrap()),
         _ => 0,
     }
+}
+
+/// The menu Main.
+async fn menu(write: &mut Write<'_>) -> u64 {
+    wp_update_nav_menu_object(write, 0, b"Main").await.unwrap()
+}
+
+/// A custom link as its box posts it.
+const MENU_LINK: &str =
+    "menu-item-type=custom&menu-item-url=+http://example.test/+&menu-item-title=It's a link";
+
+fn menu_fields(query: &str) -> Value {
+    hyscribe_phpser::parse_str(query.as_bytes())
 }
 
 fn draft() -> PostArgs {
@@ -503,6 +542,59 @@ async fn other_case(
         }
         "comment-delete" | "comment-delete-held" | "comment-delete-spam" => {
             delete_comment(write, comments, 1, true)
+                .await
+                .map_err(boxed)?;
+        }
+        name => menu_case(name, write, state).await?,
+    }
+    Ok(())
+}
+
+/// The classic menus' cases of [`act`].
+async fn menu_case(
+    name: &str,
+    write: &mut Write<'_>,
+    menu: u64,
+) -> Result<(), Box<dyn std::fmt::Debug>> {
+    let (ctx, state) = (&admin(), menu);
+    match name {
+        "menu-create" => {
+            wp_update_nav_menu_object(write, 0, b"It\\'s new")
+                .await
+                .map_err(boxed)?;
+        }
+        "menu-rename" => {
+            wp_update_nav_menu_object(write, state.cast_signed(), b"Renamed")
+                .await
+                .map_err(boxed)?;
+        }
+        "menu-item-add" => {
+            let items = [(Key::Int(-1), menu_fields(MENU_LINK))];
+            wp_save_nav_menu_items(write, ctx, state.cast_signed(), &items)
+                .await
+                .map_err(boxed)?;
+        }
+        "menu-item-update" => {
+            let fields = menu_fields(
+                "menu-item-db-id=1000&menu-item-object-id=1000&menu-item-object=custom&menu-item-parent-id=1000&menu-item-position=3&menu-item-type=custom&menu-item-title=It's changed&menu-item-url=http://example.test/&menu-item-description=&menu-item-attr-title=&menu-item-target=_blank&menu-item-classes=a b!&menu-item-xfn=me <x>",
+            );
+            let items = [(Key::Int(1000), fields)];
+            wp_save_nav_menu_items(write, ctx, state.cast_signed(), &items)
+                .await
+                .map_err(boxed)?;
+        }
+        "menu-page-added" => {
+            let page = PostArgs {
+                post_type: "page".into(),
+                title: b"Page".to_vec(),
+                status: "publish".into(),
+                ..PostArgs::default()
+            };
+            wp_insert_post(write, ctx, page).await.map_err(boxed)?;
+        }
+        "menu-delete" => {
+            let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+            wp_delete_nav_menu(write, ctx, theme, state.cast_signed())
                 .await
                 .map_err(boxed)?;
         }

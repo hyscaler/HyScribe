@@ -701,9 +701,9 @@ fn implode(classes: &Value) -> Vec<u8> {
     classes.join(&b' ')
 }
 
-/// The item as `Walker_Nav_Menu`'s filters are handed it: its post, then
-/// the fields `wp_setup_nav_menu_item()` and the context set, in order.
-fn item_object(item: &NavMenuItem) -> Value {
+/// The item as `wp_setup_nav_menu_item()` leaves it: its post, then the
+/// fields the function sets, in order.
+pub fn nav_menu_item_fields(item: &NavMenuItem) -> Vec<(Key, Value)> {
     let text = |text: &[u8]| Value::String(text.to_vec());
     let url = item.url.as_deref().map_or(Value::Bool(false), text);
     let mut properties = wp_post_fields(&item.post);
@@ -728,12 +728,20 @@ fn item_object(item: &NavMenuItem) -> Value {
     let classes: Vec<&[u8]> = item.classes.iter().map(Vec::as_slice).collect();
     add("classes", list(&classes));
     add("xfn", text(&item.xfn));
-    add("current", Value::Bool(item.current));
-    add(
-        "current_item_ancestor",
-        Value::Bool(item.current_item_ancestor),
-    );
-    add("current_item_parent", Value::Bool(item.current_item_parent));
+    properties
+}
+
+/// The item as `Walker_Nav_Menu`'s filters are handed it, with what the
+/// request's context set.
+fn item_object(item: &NavMenuItem) -> Value {
+    let mut properties = nav_menu_item_fields(item);
+    for (name, value) in [
+        ("current", item.current),
+        ("current_item_ancestor", item.current_item_ancestor),
+        ("current_item_parent", item.current_item_parent),
+    ] {
+        properties.push((Key::String(name.into()), Value::Bool(value)));
+    }
     Value::Object {
         class: b"WP_Post".to_vec(),
         properties,

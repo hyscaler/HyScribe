@@ -47,7 +47,7 @@ pub(super) async fn unique(
         let used = write
             .sibling_name_used(&slug, (post_type, parent), id)
             .await?;
-        used || reserved || paged(&slug)
+        found && used || reserved || paged(&slug)
     } else {
         // Its check of a date archive's slug reads the post into the cache.
         super::fired::load(write, id).await?;
@@ -68,7 +68,7 @@ pub(super) async fn unique(
                     .await?
                     .unwrap_or_default(),
             );
-        used || reserved || date
+        found && used || reserved || date
     };
     if !taken {
         return Ok(slug);

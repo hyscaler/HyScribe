@@ -238,4 +238,88 @@ return array(
 		'setup'  => fn() => wp_spam_comment( 1 ),
 		'action' => fn() => wp_delete_comment( 1, true ),
 	),
+	'menu-create'           => array(
+		'action' => fn() => wp_create_nav_menu( wp_slash( "It's new" ) ),
+	),
+	'menu-rename'           => array(
+		'setup'  => fn() => wp_create_nav_menu( 'Main' ),
+		'action' => fn( $menu ) => wp_update_nav_menu_object( $menu, array( 'menu-name' => 'Renamed' ) ),
+	),
+	// The items as the Menus screen posts them.
+	'menu-item-add'         => array(
+		'setup'  => fn() => wp_create_nav_menu( 'Main' ),
+		'action' => function ( $menu ) {
+			require_once ABSPATH . 'wp-admin/includes/nav-menu.php';
+			wp_save_nav_menu_items(
+				$menu,
+				array(
+					-1 => array(
+						'menu-item-type'  => 'custom',
+						'menu-item-url'   => ' http://example.test/ ',
+						'menu-item-title' => wp_slash( "It's a link" ),
+					),
+				)
+			);
+		},
+	),
+	'menu-item-update'      => array(
+		'setup'  => function () {
+			require_once ABSPATH . 'wp-admin/includes/nav-menu.php';
+			$menu = wp_create_nav_menu( 'Main' );
+			$link = array(
+				'menu-item-type'  => 'custom',
+				'menu-item-url'   => ' http://example.test/ ',
+				'menu-item-title' => wp_slash( "It's a link" ),
+			);
+			wp_save_nav_menu_items( $menu, array( -1 => $link ) );
+			return $menu;
+		},
+		'action' => fn( $menu ) => wp_save_nav_menu_items(
+			$menu,
+			array(
+				1000 => array(
+					'menu-item-db-id'       => '1000',
+					'menu-item-object-id'   => '1000',
+					'menu-item-object'      => 'custom',
+					'menu-item-parent-id'   => '1000',
+					'menu-item-position'    => '3',
+					'menu-item-type'        => 'custom',
+					'menu-item-title'       => wp_slash( "It's changed" ),
+					'menu-item-url'         => 'http://example.test/',
+					'menu-item-description' => '',
+					'menu-item-attr-title'  => '',
+					'menu-item-target'      => '_blank',
+					'menu-item-classes'     => 'a b!',
+					'menu-item-xfn'         => 'me <x>',
+				),
+			)
+		),
+	),
+	'menu-page-added'       => array(
+		'setup'  => function () {
+			$menu = wp_create_nav_menu( 'Main' );
+			update_option( 'nav_menu_options', array( 'auto_add' => array( $menu ) ) );
+		},
+		'action' => fn() => wp_insert_post(
+			array(
+				'post_type'   => 'page',
+				'post_title'  => 'Page',
+				'post_status' => 'publish',
+			)
+		),
+	),
+	'menu-delete'           => array(
+		'setup'  => function () {
+			require_once ABSPATH . 'wp-admin/includes/nav-menu.php';
+			$menu = wp_create_nav_menu( 'Main' );
+			$link = array(
+				'menu-item-type'  => 'custom',
+				'menu-item-url'   => ' http://example.test/ ',
+				'menu-item-title' => wp_slash( "It's a link" ),
+			);
+			wp_save_nav_menu_items( $menu, array( -1 => $link ) );
+			return $menu;
+		},
+		'action' => fn( $menu ) => wp_delete_nav_menu( $menu ),
+	),
 );

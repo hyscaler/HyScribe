@@ -27,6 +27,7 @@ use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
 };
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::nav_menus::MenusSite;
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
@@ -66,6 +67,7 @@ use crate::{Site, now};
 pub(crate) mod export;
 mod install;
 mod media;
+mod nav_menus;
 mod permissions;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
@@ -480,6 +482,9 @@ impl MenuUser for Admin<'_> {
     }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
+    }
+    fn classic_menus(&self) -> bool {
+        hyscribe_admin::nav_menus::supported(self)
     }
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
@@ -1230,6 +1235,13 @@ impl WidgetsSite for Admin<'_> {
         let mut features = theme.registered("theme_features").iter();
         self.site.option("stylesheet") == theme.slug()
             && features.any(|(_, known)| known.as_bytes() == Some(feature.as_bytes()))
+    }
+}
+
+impl MenusSite for Admin<'_> {
+    fn registered_menus(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.menus())
     }
 }
 
@@ -2573,6 +2585,7 @@ fn ajax_answer(
                 }
                 Ok(()) => {
                     return media::read(&admin, &asked)
+                        .or_else(|| nav_menus::read(&admin, &asked, &action))
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
                 }
                 Err(refusal) => refusal,
@@ -2669,6 +2682,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let logged_in = cookie(&cookies, &names.logged_in());
                 let installs = name == "update" && site.browser_install.is_some();
                 let decides = name == "plugin-permissions";
+                let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -2686,7 +2700,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post && !installs && !decides => return not_ported(),
+                    None if post && !installs && !decides && !menus => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2733,6 +2747,21 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         .ok()
                         .and_then(|ip| ip.parse().ok());
                     let answer = permissions::permissions(&admin, &asked, post, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if menus {
+                    let asked = nav_menus::Request {
+                        asked: &asked,
+                        get: &get,
+                        cookies: &cookies,
+                        origin: &origin,
+                        host: &String::from_utf8_lossy(host),
+                        uri: &requested,
+                        query: uri.query().unwrap_or_default(),
+                        browser: &browser,
+                    };
+                    let answer = nav_menus::answer(&admin, &asked);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

@@ -182,6 +182,11 @@ impl Embedded {
 }
 
 impl State {
+    /// The menu locations' names.
+    fn locations(&self) -> Vec<String> {
+        self.menus.iter().map(|(name, _)| name.clone()).collect()
+    }
+
     /// A classic theme's answer from what its setup added. None where core
     /// decides by more: `theme.json`, or the defaults of a feature's arguments.
     fn classic_supports(&self, feature: &str, kind: Option<&str>) -> Option<bool> {
@@ -247,8 +252,9 @@ struct State {
     scripts: Assets,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
-    /// `register_nav_menus()`' locations, in the order first registered.
-    menus: Vec<String>,
+    /// `register_nav_menus()`' locations and their descriptions, in the
+    /// order first registered.
+    menus: Vec<(String, String)>,
     /// `register_sidebar()`'s sidebars, by ID in the order first registered.
     sidebars: Vec<Sidebar>,
     /// `add_image_size()` and `set_post_thumbnail_size()`'s sizes.
@@ -505,14 +511,15 @@ impl Theme {
         lock(&self.0).viewer = viewer;
     }
 
-    /// `register_nav_menus( $locations )`: a location registered again
-    /// keeps its place, as `array_merge()` keeps a string key's.
+    /// `register_nav_menus( $locations )`: a location registered again keeps
+    /// its place and takes the new description, as `array_merge()` does.
     fn nav_menus(&self, locations: &[(String, String)]) -> Result<Value, String> {
         {
             let menus = &mut lock(&self.0).menus;
-            for (location, _) in locations {
-                if !menus.contains(location) {
-                    menus.push(location.clone());
+            for (location, name) in locations {
+                match menus.iter_mut().find(|(known, _)| known == location) {
+                    Some((_, held)) => held.clone_from(name),
+                    None => menus.push((location.clone(), name.clone())),
                 }
             }
         }
@@ -754,7 +761,7 @@ impl Theme {
     ) -> Result<Value, String> {
         let (supports, menus, sidebars) = {
             let state = lock(&self.0);
-            let registered = (state.menus.clone(), state.sidebars.clone());
+            let registered = (state.locations(), state.sidebars.clone());
             (state.supports.clone(), registered.0, registered.1)
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
@@ -1413,7 +1420,12 @@ impl Theme {
     /// over: `register_nav_menus()`' locations and the sidebars.
     pub(crate) fn registered(&self) -> (Vec<String>, Vec<Sidebar>) {
         let state = lock(&self.0);
-        (state.menus.clone(), state.sidebars.clone())
+        (state.locations(), state.sidebars.clone())
+    }
+
+    /// `get_registered_nav_menus()`.
+    pub(crate) fn menus(&self) -> Vec<(String, String)> {
+        lock(&self.0).menus.clone()
     }
 }
 

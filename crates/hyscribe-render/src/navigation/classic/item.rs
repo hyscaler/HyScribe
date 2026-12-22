@@ -36,6 +36,36 @@ fn registered<'a>(cell: &'a OnceLock<Value>, data: &[u8], name: &str) -> Option<
     found.map(|(_, fields)| fields)
 }
 
+/// The registry entry of a core post type.
+fn post_types(name: &str) -> Option<&'static Value> {
+    static TYPES: OnceLock<Value> = OnceLock::new();
+    registered(&TYPES, POST_TYPES, name)
+}
+
+/// The registry entry of a core taxonomy.
+fn taxonomies(name: &str) -> Option<&'static Value> {
+    static REGISTRY: OnceLock<Value> = OnceLock::new();
+    registered(&REGISTRY, TAXONOMIES, name)
+}
+
+fn label_of(entry: &Value, label: &str) -> Option<Vec<u8>> {
+    let label = entry.get_path(&["labels", label]);
+    label.map(Value::to_php_string)
+}
+
+/// `get_post_type_object( $name )->labels->{$label}` of a core post type:
+/// `None` when it is not registered, `Some( None )` when REST, which exports
+/// the labels, does not show it.
+pub fn post_type_label(name: &str, label: &str) -> Option<Option<Vec<u8>>> {
+    post_types(name).map(|entry| label_of(entry, label))
+}
+
+/// `get_taxonomy( $name )->labels->{$label}` of a core taxonomy, as
+/// [`post_type_label`].
+pub fn taxonomy_label(name: &str, label: &str) -> Option<Option<Vec<u8>>> {
+    taxonomies(name).map(|entry| label_of(entry, label))
+}
+
 /// Why an item is left out.
 pub(super) enum Skip {
     /// `wp_get_nav_menu_items()` drops it on the front end.
@@ -109,9 +139,8 @@ fn titled(title: Vec<u8>, id: i64) -> Vec<u8> {
 /// An item of a post: invalid when its type is not registered, or its post
 /// is gone or trashed.
 fn post_type(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
-    static TYPES: OnceLock<Value> = OnceLock::new();
-    let fields = registered(&TYPES, POST_TYPES, name).ok_or(Skip::Invalid)?;
-    let label = singular_name(fields).ok_or(Skip::NotPorted)?;
+    let label = post_type_label(name, "singular_name").ok_or(Skip::Invalid)?;
+    let label = label.ok_or(Skip::NotPorted)?;
     let found = u64::try_from(id).ok().and_then(|id| site.post(id));
     let found = found.filter(|post| post.status != "trash");
     let found = found.ok_or(Skip::Invalid)?;
@@ -119,20 +148,11 @@ fn post_type(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
     Ok((title, Some(permalink(site, &found)), label))
 }
 
-/// The `singular_name` label of a registered type, which only the types
-/// shown in REST list.
-fn singular_name(fields: &Value) -> Option<Vec<u8>> {
-    let label = fields.get_path(&["labels", "singular_name"]);
-    label.map(Value::to_php_string)
-}
-
 /// An item of a post type's archive: the posts page or the home page for
 /// `post`; no other registered type has an archive.
 fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
-    static TYPES: OnceLock<Value> = OnceLock::new();
-    let fields = registered(&TYPES, POST_TYPES, name).ok_or(Skip::Invalid)?;
-    let label = fields.get_path(&["labels", "archives"]);
-    let label = label.ok_or(Skip::NotPorted)?.to_php_string();
+    let label = post_type_label(name, "archives").ok_or(Skip::Invalid)?;
+    let label = label.ok_or(Skip::NotPorted)?;
     // The others have no archive: `get_post_type_archive_link()` is `false`.
     let type_label = b"Post Type Archive".to_vec();
     if name != "post" {
@@ -155,10 +175,9 @@ fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
 /// An item of a term: invalid when its taxonomy is not registered or its
 /// term is gone; only the taxonomies visitors query have links ported.
 fn taxonomy(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
-    static TAXONOMIES_REGISTRY: OnceLock<Value> = OnceLock::new();
-    let fields = registered(&TAXONOMIES_REGISTRY, TAXONOMIES, name).ok_or(Skip::Invalid)?;
+    let label = taxonomy_label(name, "singular_name").ok_or(Skip::Invalid)?;
     let label = match name {
-        "category" | "post_tag" => singular_name(fields).unwrap_or_default(),
+        "category" | "post_tag" => label.unwrap_or_default(),
         // Not shown in REST, so not in the registry's labels.
         "post_format" => b"Format".to_vec(),
         _ => return Err(Skip::NotPorted),

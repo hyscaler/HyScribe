@@ -580,6 +580,15 @@ async fn terms_are_searched_paged_and_counted() {
     let found = db.term_query(&query("uncat", 0)).await.unwrap();
     assert_eq!(found.iter().map(|term| term.id).collect::<Vec<_>>(), [1]);
     assert!(db.term_query(&query("uncat", 1)).await.unwrap().is_empty());
+    // `name__like` finds a name, never a slug alone.
+    for (name, found) in [("GORIZ", 1), ("ed", 1), ("%", 0), ("uncategorized-x", 0)] {
+        let named = TermQuery {
+            search: None,
+            name_like: Some(name.into()),
+            ..query("", 0)
+        };
+        assert_eq!(db.term_query(&named).await.unwrap().len(), found, "{name}");
+    }
 }
 
 #[tokio::test]

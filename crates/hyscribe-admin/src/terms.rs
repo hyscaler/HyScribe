@@ -146,7 +146,7 @@ fn ancestors(by_id: &HashMap<u64, &Term>, term: &Term) -> Vec<u64> {
 
 /// A description through `term_description`'s display filters, the admin's
 /// `wp_kses_data()` first.
-fn shown_description(text: &[u8]) -> Vec<u8> {
+pub fn shown_description(text: &[u8]) -> Vec<u8> {
     wpautop(&convert_chars(&wptexturize(&wp_kses_data(text), &[])), true)
 }
 

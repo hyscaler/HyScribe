@@ -1,0 +1,35 @@
+# The rows PHP WordPress writes for the action admin-menus-move-down-last (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:58:31 to 2026-12-22 02:58:32 UTC.
+# %wp_posts:1% is 78.
+# %wp_posts:2% is 79.
+# %wp_posts:3% is 80.
+# %wp_postmeta:1% is 601.
+# %wp_postmeta:2% is 602.
+# %wp_postmeta:3% is 603.
+# %wp_postmeta:4% is 604.
+# %wp_postmeta:5% is 605.
+# %wp_postmeta:6% is 606.
+# %wp_postmeta:7% is 607.
+# %wp_postmeta:8% is 608.
+# %wp_postmeta:9% is 609.
+# %wp_postmeta:10% is 610.
+# %wp_postmeta:11% is 611.
+# %wp_postmeta:12% is 612.
+# %wp_postmeta:13% is 613.
+# %wp_postmeta:14% is 614.
+# %wp_postmeta:15% is 615.
+# %wp_postmeta:16% is 616.
+# %wp_postmeta:17% is 617.
+# %wp_postmeta:18% is 618.
+# %wp_postmeta:19% is 619.
+# %wp_postmeta:20% is 620.
+# %wp_postmeta:21% is 621.
+# %wp_postmeta:22% is 622.
+# %wp_postmeta:23% is 623.
+# %wp_postmeta:24% is 624.
+# %wp_terms:1% is 31.
+# %wp_terms:2% is 32.
+# %wp_term_taxonomy:1% is 31.
+# %wp_term_taxonomy:2% is 32.
+# %wp_options:1% is 147.
+wp_postmeta	%wp_postmeta:18%	~	meta_value	%wp_posts:2%	%wp_posts:1%

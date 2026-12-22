@@ -412,20 +412,44 @@ impl Write<'_> {
             .await
     }
 
-    /// `_wp_delete_tax_menu_item()`: how many menu items link to term `id`
-    /// of `taxonomy`.
-    pub async fn term_menu_items(&mut self, id: u64, taxonomy: &str) -> Result<u64, DbError> {
+    /// `wp_get_associated_nav_menu_items()`: the menu items that link to the
+    /// post `id`, or to the term `id` of `taxonomy`.
+    pub async fn linked_menu_items(
+        &mut self,
+        id: u64,
+        taxonomy: Option<&str>,
+    ) -> Result<Vec<u64>, DbError> {
         let query = self.sql(
-            "SELECT COUNT(*) FROM {prefix}posts AS p \
+            "SELECT DISTINCT p.ID FROM {prefix}posts AS p \
              INNER JOIN {prefix}postmeta AS o ON o.post_id = p.ID \
              AND o.meta_key = '_menu_item_object_id' \
              INNER JOIN {prefix}postmeta AS k ON k.post_id = p.ID \
              AND k.meta_key = '_menu_item_type' \
-             INNER JOIN {prefix}postmeta AS x ON x.post_id = p.ID \
+             LEFT JOIN {prefix}postmeta AS x ON x.post_id = p.ID \
              AND x.meta_key = '_menu_item_object' \
-             WHERE p.post_type = 'nav_menu_item' AND o.meta_value = ? \
-             AND k.meta_value = 'taxonomy' AND x.meta_value = ?",
+             WHERE p.post_type = 'nav_menu_item' \
+             AND p.post_status NOT IN ('trash', 'auto-draft') AND o.meta_value = ? \
+             AND k.meta_value = ? AND (? = '' OR x.meta_value = ?) ORDER BY p.ID",
         );
-        self.count(query.bind(id.to_string()).bind(taxonomy)).await
+        let kind = if taxonomy.is_some() {
+            "taxonomy"
+        } else {
+            "post_type"
+        };
+        let taxonomy = taxonomy.unwrap_or_default();
+        let query = query.bind(id.to_string()).bind(kind);
+        self.ids(query.bind(taxonomy).bind(taxonomy)).await
+    }
+
+    /// `_wp_delete_orphaned_draft_menu_items()`'s query: the draft menu
+    /// items orphaned before the Unix time `before`.
+    pub async fn orphaned_menu_items(&mut self, before: i64) -> Result<Vec<u64>, DbError> {
+        let query = self.sql(
+            "SELECT p.ID FROM {prefix}posts AS p \
+             INNER JOIN {prefix}postmeta AS m ON p.ID = m.post_id \
+             WHERE p.post_type = 'nav_menu_item' AND p.post_status = 'draft' \
+             AND m.meta_key = '_menu_item_orphaned' AND m.meta_value < ? ORDER BY p.ID",
+        );
+        self.ids(query.bind(before)).await
     }
 }

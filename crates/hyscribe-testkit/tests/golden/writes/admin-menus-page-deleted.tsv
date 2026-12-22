@@ -1,0 +1,138 @@
+# The rows PHP WordPress writes for the action admin-menus-page-deleted (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 03:32:03 to 2026-12-22 03:32:03 UTC.
+# %wp_posts:1% is 4.
+# %wp_posts:2% is 5.
+# %wp_posts:3% is 6.
+# %wp_posts:4% is 7.
+# %wp_posts:5% is 8.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_postmeta:3% is 5.
+# %wp_postmeta:4% is 6.
+# %wp_postmeta:5% is 7.
+# %wp_postmeta:6% is 8.
+# %wp_postmeta:7% is 9.
+# %wp_postmeta:8% is 10.
+# %wp_postmeta:9% is 11.
+# %wp_postmeta:10% is 12.
+# %wp_postmeta:11% is 13.
+# %wp_postmeta:12% is 14.
+# %wp_postmeta:13% is 15.
+# %wp_postmeta:14% is 16.
+# %wp_postmeta:15% is 17.
+# %wp_postmeta:16% is 18.
+# %wp_postmeta:17% is 19.
+# %wp_postmeta:18% is 20.
+# %wp_postmeta:19% is 21.
+# %wp_postmeta:20% is 22.
+# %wp_postmeta:21% is 23.
+# %wp_postmeta:22% is 24.
+# %wp_postmeta:23% is 25.
+# %wp_postmeta:24% is 26.
+# %wp_postmeta:25% is 27.
+# %wp_postmeta:26% is 28.
+# %wp_postmeta:27% is 29.
+# %wp_postmeta:28% is 30.
+# %wp_postmeta:29% is 31.
+# %wp_postmeta:30% is 32.
+# %wp_postmeta:31% is 33.
+# %wp_postmeta:32% is 34.
+# %wp_postmeta:33% is 35.
+# %wp_postmeta:34% is 36.
+# %wp_postmeta:35% is 37.
+# %wp_postmeta:36% is 38.
+# %wp_postmeta:37% is 39.
+# %wp_postmeta:38% is 40.
+# %wp_postmeta:39% is 41.
+# %wp_postmeta:40% is 42.
+# %wp_terms:1% is 2.
+# %wp_terms:2% is 3.
+# %wp_term_taxonomy:1% is 2.
+# %wp_term_taxonomy:2% is 3.
+# %wp_options:1% is 131.
+wp_postmeta	%wp_postmeta:1%	-	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	-	meta_key	_menu_item_type
+wp_postmeta	%wp_postmeta:1%	-	meta_value	post_type
+wp_postmeta	%wp_postmeta:1%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:2%	-	meta_id	%wp_postmeta:2%
+wp_postmeta	%wp_postmeta:2%	-	meta_key	_menu_item_menu_item_parent
+wp_postmeta	%wp_postmeta:2%	-	meta_value	0
+wp_postmeta	%wp_postmeta:2%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:3%	-	meta_id	%wp_postmeta:3%
+wp_postmeta	%wp_postmeta:3%	-	meta_key	_menu_item_object_id
+wp_postmeta	%wp_postmeta:3%	-	meta_value	2
+wp_postmeta	%wp_postmeta:3%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:4%	-	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	-	meta_key	_menu_item_object
+wp_postmeta	%wp_postmeta:4%	-	meta_value	page
+wp_postmeta	%wp_postmeta:4%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:5%	-	meta_id	%wp_postmeta:5%
+wp_postmeta	%wp_postmeta:5%	-	meta_key	_menu_item_target
+wp_postmeta	%wp_postmeta:5%	-	meta_value	
+wp_postmeta	%wp_postmeta:5%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:6%	-	meta_id	%wp_postmeta:6%
+wp_postmeta	%wp_postmeta:6%	-	meta_key	_menu_item_classes
+wp_postmeta	%wp_postmeta:6%	-	meta_value	a:2:{i:0;s:3:"one";i:1;s:3:"two";}
+wp_postmeta	%wp_postmeta:6%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:7%	-	meta_id	%wp_postmeta:7%
+wp_postmeta	%wp_postmeta:7%	-	meta_key	_menu_item_xfn
+wp_postmeta	%wp_postmeta:7%	-	meta_value	friend met
+wp_postmeta	%wp_postmeta:7%	-	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:8%	-	meta_id	%wp_postmeta:8%
+wp_postmeta	%wp_postmeta:8%	-	meta_key	_menu_item_url
+wp_postmeta	%wp_postmeta:8%	-	meta_value	
+wp_postmeta	%wp_postmeta:8%	-	post_id	%wp_posts:1%
+wp_postmeta	1	-	meta_id	1
+wp_postmeta	1	-	meta_key	_wp_page_template
+wp_postmeta	1	-	meta_value	default
+wp_postmeta	1	-	post_id	2
+wp_posts	%wp_posts:1%	-	ID	%wp_posts:1%
+wp_posts	%wp_posts:1%	-	comment_count	0
+wp_posts	%wp_posts:1%	-	comment_status	closed
+wp_posts	%wp_posts:1%	-	guid	http://127.0.0.1:8081/?p=%wp_posts:1%
+wp_posts	%wp_posts:1%	-	menu_order	0
+wp_posts	%wp_posts:1%	-	ping_status	closed
+wp_posts	%wp_posts:1%	-	pinged	
+wp_posts	%wp_posts:1%	-	post_author	1
+wp_posts	%wp_posts:1%	-	post_content	 
+wp_posts	%wp_posts:1%	-	post_content_filtered	
+wp_posts	%wp_posts:1%	-	post_date	%now%
+wp_posts	%wp_posts:1%	-	post_date_gmt	%now%
+wp_posts	%wp_posts:1%	-	post_excerpt	
+wp_posts	%wp_posts:1%	-	post_mime_type	
+wp_posts	%wp_posts:1%	-	post_modified	%now%
+wp_posts	%wp_posts:1%	-	post_modified_gmt	%now%
+wp_posts	%wp_posts:1%	-	post_name	%wp_posts:1%
+wp_posts	%wp_posts:1%	-	post_parent	0
+wp_posts	%wp_posts:1%	-	post_password	
+wp_posts	%wp_posts:1%	-	post_status	publish
+wp_posts	%wp_posts:1%	-	post_title	
+wp_posts	%wp_posts:1%	-	post_type	nav_menu_item
+wp_posts	%wp_posts:1%	-	to_ping	
+wp_posts	2	-	ID	2
+wp_posts	2	-	comment_count	0
+wp_posts	2	-	comment_status	closed
+wp_posts	2	-	guid	http://default-install.test/?page_id=2
+wp_posts	2	-	menu_order	0
+wp_posts	2	-	ping_status	open
+wp_posts	2	-	pinged	
+wp_posts	2	-	post_author	1
+wp_posts	2	-	post_content	<!-- wp:paragraph -->\n<p>This is an example page. It's different from a blog post because it will stay in one place and will show up in your site navigation (in most themes). Most people start with an About page that introduces them to potential site visitors. It might say something like this:</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:quote -->\n<blockquote class="wp-block-quote">\n<!-- wp:paragraph -->\n<p>Hi there! I'm a bike messenger by day, aspiring actor by night, and this is my website. I live in Los Angeles, have a great dog named Jack, and I like pi&#241;a coladas. (And gettin' caught in the rain.)</p>\n<!-- /wp:paragraph -->\n</blockquote>\n<!-- /wp:quote -->\n\n<!-- wp:paragraph -->\n<p>...or something like this:</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:quote -->\n<blockquote class="wp-block-quote">\n<!-- wp:paragraph -->\n<p>The XYZ Doohickey Company was founded in 1971, and has been providing quality doohickeys to the public ever since. Located in Gotham City, XYZ employs over 2,000 people and does all kinds of awesome things for the Gotham community.</p>\n<!-- /wp:paragraph -->\n</blockquote>\n<!-- /wp:quote -->\n\n<!-- wp:paragraph -->\n<p>As a new WordPress user, you should go to <a href="http://default-install.test/wp-admin/">your dashboard</a> to delete this page and create new pages for your content. Have fun!</p>\n<!-- /wp:paragraph -->
+wp_posts	2	-	post_content_filtered	
+wp_posts	2	-	post_date	2026-10-27 08:08:15
+wp_posts	2	-	post_date_gmt	2026-10-27 08:08:15
+wp_posts	2	-	post_excerpt	
+wp_posts	2	-	post_mime_type	
+wp_posts	2	-	post_modified	2026-10-27 08:08:15
+wp_posts	2	-	post_modified_gmt	2026-10-27 08:08:15
+wp_posts	2	-	post_name	sample-page
+wp_posts	2	-	post_parent	0
+wp_posts	2	-	post_password	
+wp_posts	2	-	post_status	publish
+wp_posts	2	-	post_title	Sample Page
+wp_posts	2	-	post_type	page
+wp_posts	2	-	to_ping	
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	-	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	-	term_order	0
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	-	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_taxonomy	%wp_term_taxonomy:1%	~	count	5	4

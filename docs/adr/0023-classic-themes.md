@@ -94,7 +94,7 @@ The SDK's `theme` world is the `plugin` world plus three interfaces and one expo
 
 - `register_nav_menus` fills the locations; `nav_menu_locations` stays a theme mod; `wp_nav_menu()` is ported in the host with `Walker_Nav_Menu`, its filters (`nav_menu_css_class`, `nav_menu_link_attributes`, `walker_nav_menu_start_el`, `nav_menu_item_args`, `wp_nav_menu_items`, `wp_nav_menu_args`) and its `fallback_cb` values `wp_page_menu` and `false`, over the item setup `navigation::classic` already has
 - A custom `Walker` class (PHP subclassing) does not carry over: a port uses the walker's filters or builds its menu from `wp_get_nav_menu_items()`'s data; neither theme of phase 10 has one
-- Appearance > Menus (`nav-menus.php`) and its saves (`nav_menu` terms, `nav_menu_item` posts and their `_menu_item_*` meta, `nav_menu_locations`, `nav_menu_options`) are ported with 10.5, which Hello's two locations need; REST `menus`, `menu-items` and `menu-locations` follow PHP's answers for a classic theme
+- Appearance > Menus (`nav-menus.php`) and its saves (`nav_menu` terms, `nav_menu_item` posts and their `_menu_item_*` meta, `nav_menu_locations`, `nav_menu_options`) are ported (2026-12-22), with the pages new to a menu added to it; REST `menus`, `menu-items` and `menu-locations` follow PHP's answers for a classic theme
 - A switch to or from a classic theme maps locations with `wp_map_nav_menu_locations()` over the registered ones, extending 10.2's `_wp_menus_changed()`
 
 ### Widget areas

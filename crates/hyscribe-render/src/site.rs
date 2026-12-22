@@ -14,12 +14,26 @@ pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
 /// opened the body with `wp_body_open()` before the toolbar rendered. The
-/// items of the features it supports lead to screens that answer 501, so
-/// hs-admin leaves them out.
+/// items of the other features it supports lead to screens that answer 501,
+/// so hs-admin leaves them out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClassicBar {
     /// `did_action( 'wp_body_open' )`.
     pub body_opened: bool,
+    /// Whether the theme has menus or sidebars, whose Menus screen the
+    /// toolbar links.
+    pub menus: bool,
+}
+
+impl ClassicBar {
+    /// The toolbar of a theme with `supports` as `current_theme_supports()`,
+    /// the body `body_opened`.
+    pub(crate) fn of(supports: &dyn Fn(&str) -> bool, body_opened: bool) -> ClassicBar {
+        ClassicBar {
+            body_opened,
+            menus: supports("menus") || supports("widgets"),
+        }
+    }
 }
 
 /// The site's data, as blocks read it while rendering.

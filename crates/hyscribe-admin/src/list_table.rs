@@ -570,6 +570,14 @@ const SPECIAL_COLUMNS: [&str; 8] = [
     "_title", "cb", "comment", "media", "name", "title", "username", "blogname",
 ];
 
+/// The box that shows the column `key` or hides it.
+pub(crate) fn column_label(key: &str, label: &str, hidden: &[String]) -> String {
+    let checked = checked(!hidden.iter().any(|h| h == key));
+    format!(
+        "<label><input class=\"hide-column-tog\" name=\"{key}-hide\" type=\"checkbox\" id=\"{key}-hide\" value=\"{key}\"{checked} />{label}</label>\n"
+    )
+}
+
 /// `render_screen_options()` of a list: a box for each column but the
 /// special and primary ones, `hidden` ones unchecked, the number per
 /// page saved as `option`, then `view_mode`'s fields.
@@ -585,16 +593,8 @@ pub fn screen_options(
         .iter()
         .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()) && !column.primary)
         .map(|column| {
-            let key = column.key.as_str();
-            let checked = if hidden.iter().any(|h| h == key) {
-                ""
-            } else {
-                " checked='checked'"
-            };
-            format!(
-                "<label><input class=\"hide-column-tog\" name=\"{key}-hide\" type=\"checkbox\" id=\"{key}-hide\" value=\"{key}\"{checked} />{}</label>\n",
-                String::from_utf8_lossy(&hyscribe_kses::wp_strip_all_tags(column.label.as_bytes(), false))
-            )
+            let label = hyscribe_kses::wp_strip_all_tags(column.label.as_bytes(), false);
+            column_label(&column.key, &String::from_utf8_lossy(&label), hidden)
         })
         .collect();
     fill(

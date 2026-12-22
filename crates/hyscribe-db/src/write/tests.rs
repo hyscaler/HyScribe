@@ -1311,16 +1311,24 @@ async fn reads_terms_inside_the_action() {
     assert_eq!(parents, [(1, 0), (news, 1), (alpha, 1), (newer, 1)]);
     assert!(write.term_parents("post_tag").await.unwrap().is_empty());
 
-    // Menu items linking to a term; a post, or a custom link, does not.
+    // Menu items linking to a term or a post; a post, a custom link and an
+    // auto-draft do not.
     let menu_item = PostFields {
         post_type: "nav_menu_item".into(),
         ..hello()
     };
+    let unsaved = PostFields {
+        status: "auto-draft".into(),
+        ..menu_item.clone()
+    };
     let news_text = news.to_string();
-    for (post, kind, count) in [
-        (&hello(), &b"taxonomy"[..], 0),
-        (&menu_item, b"custom", 0),
-        (&menu_item, b"taxonomy", 1),
+    let mut items = Vec::new();
+    for (post, kind) in [
+        (&hello(), &b"taxonomy"[..]),
+        (&menu_item, b"custom"),
+        (&unsaved, b"taxonomy"),
+        (&menu_item, b"taxonomy"),
+        (&menu_item, b"post_type"),
     ] {
         let item = write.insert_post(post).await.unwrap();
         for (key, value) in [
@@ -1333,13 +1341,34 @@ async fn reads_terms_inside_the_action() {
                 .await
                 .unwrap();
         }
-        assert_eq!(
-            write.term_menu_items(news, "category").await.unwrap(),
-            count
-        );
+        items.push(item);
     }
-    assert_eq!(write.term_menu_items(news, "post_tag").await.unwrap(), 0);
-    assert_eq!(write.term_menu_items(alpha, "category").await.unwrap(), 0);
+    for (id, taxonomy, linked) in [
+        (news, Some("category"), &items[3..4]),
+        (news, Some("post_tag"), &[]),
+        (alpha, Some("category"), &[]),
+        (news, None, &items[4..]),
+        (alpha, None, &[]),
+    ] {
+        let found = write.linked_menu_items(id, taxonomy).await.unwrap();
+        assert_eq!(found, linked, "{taxonomy:?}");
+    }
+    // Only a draft item orphaned before the time is one to delete.
+    let draft = PostFields {
+        status: "draft".into(),
+        ..menu_item.clone()
+    };
+    for (post, time) in [(&draft, "99"), (&draft, "100"), (&menu_item, "5")] {
+        let item = write.insert_post(post).await.unwrap();
+        let time = Some(time.as_bytes());
+        write
+            .add_meta(Meta::Post, item, "_menu_item_orphaned", time)
+            .await
+            .unwrap();
+        items.push(item);
+    }
+    let orphaned = write.orphaned_menu_items(100).await.unwrap();
+    assert_eq!(orphaned, items[5..6]);
 
     let default = write.option_value("default_category").await.unwrap();
     assert_eq!(default.as_deref(), Some(&b"1"[..]));
@@ -1605,7 +1634,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.term_object_ids(1).await.err()),
         alone!(w.max_term_group().await.err()),
         alone!(w.term_parents("category").await.err()),
-        alone!(w.term_menu_items(1, "category").await.err()),
+        alone!(w.linked_menu_items(1, Some("category")).await.err()),
+        alone!(w.orphaned_menu_items(1).await.err()),
         alone!(w.option_value("o").await.err()),
     ];
     for error in ids

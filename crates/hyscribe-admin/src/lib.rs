@@ -20,6 +20,7 @@ pub mod login;
 mod look;
 pub mod media;
 pub mod menu;
+pub mod nav_menus;
 pub mod page;
 pub mod plugin_install;
 pub mod plugin_permissions;

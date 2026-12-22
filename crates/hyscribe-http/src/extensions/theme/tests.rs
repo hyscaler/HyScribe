@@ -2321,7 +2321,10 @@ fn setup_calls_are_taken_as_php_takes_them() {
         assert_eq!(theme.answer(&call), Ok(Value::Null));
     }
     assert_eq!(lock(&theme.0).supports, ["menus", "editor-style"]);
-    assert_eq!(lock(&theme.0).menus, ["menu-1", "menu-2"]);
+    let menus = [("menu-1", "Again"), ("menu-2", "Footer")];
+    let menus = menus.map(|(location, name)| (location.to_string(), name.to_string()));
+    assert_eq!(theme.menus(), menus);
+    assert_eq!(theme.registered().0, ["menu-1", "menu-2"]);
     let admin = ThemeCall::Conditional("is_admin".into(), Vec::new());
     assert_eq!(theme.answer(&admin), Ok(Value::Bool(false)));
     assert_eq!(Theme::new(true).answer(&admin), Ok(Value::Bool(true)));

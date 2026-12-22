@@ -86,11 +86,14 @@ impl Fields {
 }
 
 /// A `WP_Error`'s code and message.
-type Failure = (&'static str, String);
+pub(super) type Failure = (&'static str, String);
 
 /// A term function's result: its database and unported errors stop the
 /// action, the others are PHP's `WP_Error`.
-fn kept<T>(result: Result<T, TermError>, taxonomy: Taxonomy) -> Result<Result<T, Failure>, Error> {
+pub(super) fn kept<T>(
+    result: Result<T, TermError>,
+    taxonomy: Taxonomy,
+) -> Result<Result<T, Failure>, Error> {
     let (code, message) = match result {
         Ok(value) => return Ok(Ok(value)),
         Err(TermError::EmptyName) => ("empty_term_name", "A name is required for this term."),

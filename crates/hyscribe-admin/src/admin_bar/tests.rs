@@ -379,8 +379,8 @@ fn front_bars() {
 
 /// A classic theme's toolbar: the Customizer's support script, a skip link
 /// when the template did not open its body with `wp_body_open()`, and none
-/// of the Customizer's, widgets', menus', background's or header's items,
-/// whose screens answer 501; no script for a user who may not customize.
+/// of the Customizer's, widgets', background's or header's items, whose
+/// screens answer 501; Menus for a theme that has them; no script for a user who may not customize.
 #[test]
 fn classic_front_bars() {
     let admin = Fake {
@@ -415,8 +415,15 @@ fn classic_front_bars() {
     }
     // The body was not opened: the skip link leads the bar.
     assert!(bare.contains("\">\n\t\t\t\t\t\t\t<a class=\"screen-reader-shortcut\" href=\"#wp-toolbar\" tabindex=\"1\">Skip to toolbar</a>\n\t\t\t\t\t\t<div class=\"quicklinks\""));
-    let opened = bar(&admin, ClassicBar { body_opened: true });
+    let opened = bar(
+        &admin,
+        ClassicBar {
+            body_opened: true,
+            menus: true,
+        },
+    );
     assert!(!opened.contains("Skip to toolbar"));
+    assert!(opened.contains("id='wp-admin-bar-menus'"));
     let editor = bar(&fake(), ClassicBar::default());
     assert!(editor.starts_with("\t\t<div id=\"wpadminbar\""));
     assert!(!editor.contains("wp-admin-bar-themes"));

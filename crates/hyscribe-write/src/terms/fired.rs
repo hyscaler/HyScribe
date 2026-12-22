@@ -4,9 +4,9 @@
 //! `delete_term` and their taxonomy's), with PHP's arguments.
 
 use hyscribe_db::{DbError, TermRow, Write};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, addslashes};
 
-use super::TaxonomyRef;
+use super::{Taxonomy, TaxonomyRef};
 use crate::actions::{do_action, fired};
 use crate::steps::Steps;
 
@@ -56,10 +56,10 @@ pub(super) fn inserted_args(
 ) -> Value {
     array(vec![
         ("alias_of", text(alias_of)),
-        ("description", text(description)),
+        ("description", text(&addslashes(description))),
         ("parent", int(parent)),
-        ("slug", text(slug)),
-        ("name", text(name)),
+        ("slug", given_slug(taxonomy, slug)),
+        ("name", text(&addslashes(name))),
         ("taxonomy", text(taxonomy.name().as_bytes())),
         ("filter", text(b"db")),
     ])
@@ -75,17 +75,25 @@ pub(super) fn updated_args(
 ) -> Value {
     array(vec![
         ("alias_of", text(alias_of)),
-        ("description", text(description)),
+        ("description", text(&addslashes(description))),
         ("parent", int(parent)),
-        ("slug", text(slug)),
+        ("slug", given_slug(taxonomy, slug)),
         ("term_id", int(term.term_id)),
-        ("name", text(name)),
+        ("name", text(&addslashes(name))),
         ("term_group", Value::Int(term_group)),
         ("term_taxonomy_id", int(term.term_taxonomy_id)),
         ("taxonomy", text(taxonomy.name().as_bytes())),
         ("count", Value::Int(term.count)),
         ("filter", text(b"db")),
     ])
+}
+
+/// The `slug` argument: `wp_update_nav_menu_object()` gives a menu's none.
+fn given_slug(taxonomy: TaxonomyRef<'_>, slug: &[u8]) -> Value {
+    match taxonomy {
+        TaxonomyRef::Core(Taxonomy::NavMenu) => Value::Null,
+        _ => text(slug),
+    }
 }
 
 /// `do_action( $hook, ...$args )` as a step of a term write.

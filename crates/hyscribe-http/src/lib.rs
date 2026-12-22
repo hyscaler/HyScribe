@@ -1604,7 +1604,9 @@ async fn page(
             true => site.upload_max().min(hyscribe_ext::hyx::MAX_TOTAL),
             false => site.upload_max(),
         };
-        let multipart = (uploads::takes_upload(&inner) || package)
+        // The Menus screen's forms are multipart, though they hold no file.
+        let menus = inner.path() == "/hs-admin/nav-menus";
+        let multipart = (uploads::takes_upload(&inner) || package || menus)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
         let (form, files) = match multipart {

@@ -13,9 +13,9 @@ use hyscribe_phpser::{Key, Value, encode, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::kses::wp_kses_data;
 
-use crate::name_filters;
 use crate::options::autoload_value;
 use crate::steps::{Steps, step};
+use crate::{Error, name_filters};
 
 mod edit;
 mod fired;
@@ -43,6 +43,8 @@ pub enum Taxonomy {
     PatternCategory,
     /// `wp_template_part_area`.
     TemplatePartArea,
+    /// `nav_menu`, a classic menu, which only [`crate::menus`] writes.
+    NavMenu,
 }
 
 impl Taxonomy {
@@ -55,6 +57,7 @@ impl Taxonomy {
             Taxonomy::WpTheme => "wp_theme",
             Taxonomy::PatternCategory => "wp_pattern_category",
             Taxonomy::TemplatePartArea => "wp_template_part_area",
+            Taxonomy::NavMenu => "nav_menu",
         }
     }
 
@@ -79,6 +82,7 @@ impl Taxonomy {
             "wp_theme" => &["wp_template", "wp_template_part", "wp_global_styles"],
             "wp_pattern_category" => &["wp_block"],
             "wp_template_part_area" => &["wp_template_part"],
+            "nav_menu" => &["nav_menu_item"],
             _ => &["post"],
         }
     }
@@ -169,6 +173,17 @@ pub enum TermError {
     Unported(&'static str),
     /// The database failed.
     Db(DbError),
+}
+
+/// Of the writes on a term's deletion, which refuse only what is not ported.
+impl From<Error> for TermError {
+    fn from(err: Error) -> TermError {
+        match err {
+            Error::Db(err) => TermError::Db(err),
+            Error::Unported(what) | Error::Refused(what) => TermError::Unported(what),
+            Error::InvalidText(_) | Error::Random(_) => TermError::Unported("a menu item's row"),
+        }
+    }
 }
 
 /// The arguments of `wp_insert_term()` and `wp_update_term()`, slashed;

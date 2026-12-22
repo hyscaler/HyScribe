@@ -432,9 +432,8 @@ impl Bar {
                 dashboard,
                 Meta::default(),
             );
-            // wp_admin_bar_appearance_menu(): Themes. A classic theme's
-            // Widgets, Menus, Background and Header answer 501, so hs-admin
-            // leaves them out.
+            // wp_admin_bar_appearance_menu(): Themes and Menus. A classic
+            // theme's Widgets, Background and Header are left out.
             self.add_group("appearance", "site-name", "");
             if site.can("switch_themes") {
                 let themes = site.admin_url("themes.php");
@@ -443,6 +442,20 @@ impl Bar {
                     "appearance",
                     "Themes".into(),
                     themes,
+                    Meta::default(),
+                );
+            }
+            let menus = match screen {
+                Screen::Classic(theme) => theme.menus,
+                _ => site.classic_menus(),
+            };
+            if menus && site.can("edit_theme_options") {
+                let menus = site.admin_url("nav-menus.php");
+                self.add(
+                    "menus",
+                    "appearance",
+                    "Menus".into(),
+                    menus,
                     Meta::default(),
                 );
             }

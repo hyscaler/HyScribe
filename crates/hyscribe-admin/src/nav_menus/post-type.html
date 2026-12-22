@@ -1,0 +1,91 @@
+	<div id="posttype-%name%" class="posttypediv">
+		<ul id="posttype-%name%-tabs" class="posttype-tabs add-menu-item-tabs">
+			<li %recent_tab%>
+				<a class="nav-tab-link"
+					data-type="tabs-panel-posttype-%name%-most-recent"
+					href="%recent_url%#tabs-panel-posttype-%name%-most-recent"
+				>
+					Most Recent				</a>
+			</li>
+			<li %all_tab%>
+				<a class="nav-tab-link"
+					data-type="%name%-all"
+					href="%all_url%#%name%-all"
+				>
+					View All				</a>
+			</li>
+			<li %search_tab%>
+				<a class="nav-tab-link"
+					data-type="tabs-panel-posttype-%name%-search"
+					href="%search_url%#tabs-panel-posttype-%name%-search"
+				>
+					Search				</a>
+			</li>
+		</ul><!-- .posttype-tabs -->
+
+		<div id="tabs-panel-posttype-%name%-most-recent"
+			class="tabs-panel %recent_panel%"
+			role="region" aria-label="Most Recent" tabindex="0"
+		>
+			<ul id="%name%checklist-most-recent"
+				class="categorychecklist form-no-clear"
+			>
+				%recent%			</ul>
+		</div><!-- /.tabs-panel -->
+
+		<div id="tabs-panel-posttype-%name%-search"
+			class="tabs-panel %search_panel%"
+			role="region" aria-label="%search_items%" tabindex="0"
+		>
+						<p class="quick-search-wrap">
+				<label for="quick-search-posttype-%name%" class="screen-reader-text">
+					Search				</label>
+				<input type="search"%off%					class="quick-search" value="%searched%"
+					name="quick-search-posttype-%name%"
+					id="quick-search-posttype-%name%"
+				/>
+				<span class="spinner"></span>
+				<input type="submit" name="submit" id="submit-quick-search-posttype-%name%" class="button button-small quick-search-submit hide-if-js" value="Search"  />			</p>
+
+			<ul id="%name%-search-checklist"
+				data-wp-lists="list:%name%"
+				class="categorychecklist form-no-clear"
+			>
+			%?found%				%results%			%/found%%?none%				<li>No results found.</li>
+			%/none%			</ul>
+		</div><!-- /.tabs-panel -->
+
+		<div id="%name%-all"
+			class="tabs-panel tabs-panel-view-all %all_panel%"
+			role="region" aria-label="%all_items%" tabindex="0"
+		>
+			%?links%				<div class="add-menu-item-pagelinks">
+					%page_links%				</div>
+			%/links%
+			<ul id="%name%checklist"
+				data-wp-lists="list:%name%"
+				class="categorychecklist form-no-clear"
+			>
+				%all%			</ul>
+
+			%?links%				<div class="add-menu-item-pagelinks">
+					%page_links%				</div>
+			%/links%		</div><!-- /.tabs-panel -->
+
+		<p class="button-controls" data-items-type="posttype-%name%">
+			<span class="list-controls hide-if-no-js">
+				<input type="checkbox"%off%					id="%name%-tab" class="select-all"
+				/>
+				<label for="%name%-tab">Select All</label>
+			</span>
+
+			<span class="add-to-menu">
+				<input type="submit"%off%					class="button submit-add-to-menu right" value="Add to Menu"
+					name="add-post-type-menu-item" id="submit-posttype-%name%"
+				/>
+				<span class="spinner"></span>
+			</span>
+		</p>
+
+	</div><!-- /.posttypediv -->
+	

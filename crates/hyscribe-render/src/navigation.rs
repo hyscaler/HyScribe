@@ -34,7 +34,10 @@ mod containers;
 
 use classic::Conversion;
 pub(crate) use classic::has_location;
-pub use classic::{Classic, NavMenu, NavMenuArgs, Printed, wp_nav_menu};
+pub use classic::{
+    Classic, NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, post_type_label, taxonomy_label,
+    wp_nav_menu,
+};
 
 /// What `WP_Navigation_Fallback::get_fallback()` finds or makes, for a
 /// request.

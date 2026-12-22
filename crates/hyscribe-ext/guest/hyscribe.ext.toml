@@ -119,6 +119,9 @@ send = [
   "X-Robots-Tag",
 ]
 
+[comments]
+private_types = ["ext_private"]
+
 [users]
 profiles = true
 logins = true
@@ -129,6 +132,3 @@ own = ["ext_log"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
 indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]
-
-[comments]
-private_types = ["ext_private"]

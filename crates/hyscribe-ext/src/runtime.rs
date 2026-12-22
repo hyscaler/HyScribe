@@ -577,7 +577,7 @@ impl Runtime {
                 Some((was, kept)) if *was == now => kept.clone(),
                 _ => {
                     let found = installed::find(&self.plugins, file);
-                    let kept = found.map(|found| found.manifest.grants.private_types);
+                    let kept = found.map(|found| found.manifest.private_types);
                     let kept: Vec<String> = kept.unwrap_or_default().into_iter().collect();
                     seen.insert(file.clone(), (now, kept.clone()));
                     kept

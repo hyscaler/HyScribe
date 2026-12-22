@@ -446,7 +446,7 @@ fn private_comment_types_are_names_of_their_own() {
         text.replace("sdk = \"0.1\"", "sdk = \"0.9\"")
     };
     let manifest = Manifest::parse(own("'order_note', 'webhook_delivery'").as_bytes()).unwrap();
-    let kept: Vec<_> = manifest.grants.private_types.iter().collect();
+    let kept: Vec<_> = manifest.private_types.iter().collect();
     assert_eq!(kept, ["order_note", "webhook_delivery"]);
     let refusal = |names: &str| refused(&own(names));
     for bad in [

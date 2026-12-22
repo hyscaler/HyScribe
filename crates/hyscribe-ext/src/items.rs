@@ -385,7 +385,6 @@ fn every_field(grants: Grants, tables: Tables) {
         script_cookies: _,
         read_headers: _,
         send_headers: _,
-        private_types: _,
         plugin_file: _,
     } = grants;
     let Tables {

@@ -792,7 +792,7 @@ fn the_private_comment_types_are_the_active_plugins_manifest_types() {
             .is_empty()
     );
     // Read again when the manifest changes, and once more when it goes back.
-    let changed = MANIFEST.replace("ext_private", "ext_other");
+    let changed = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_other");
     std::fs::write(folder.join(manifest::FILE), format!("{changed}\n")).unwrap();
     assert_eq!(runtime.private_comment_types(&active), ["ext_other"]);
     std::fs::write(folder.join(manifest::FILE), MANIFEST).unwrap();

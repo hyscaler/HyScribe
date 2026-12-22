@@ -92,6 +92,10 @@ pub struct Manifest {
     /// `requires`: the grant items it does not run without (ADR 0032),
     /// each one of [`crate::items::of`] this manifest.
     pub requires: BTreeSet<String>,
+    /// `[comments] private_types`: the comment types WordPress's comment
+    /// lists, feeds, counts and REST answers leave out while the plugin is
+    /// active (SDK 0.9). A restriction, not a grant, so no item.
+    pub private_types: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
     /// `[request]`, `[users]`, `[database]`, `[constants]` and `[comments]`.
@@ -161,6 +165,7 @@ impl Manifest {
             author_uri: extension.optional("author_uri", shown).unwrap_or_default(),
             plugin_uri: extension.optional("plugin_uri", shown).unwrap_or_default(),
             requires: extension.names("requires"),
+            private_types: comments.names("private_types"),
             grants: Grants {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
@@ -192,7 +197,6 @@ impl Manifest {
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
                 send_headers: headers.names("send"),
-                private_types: comments.names("private_types"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -283,7 +287,7 @@ impl Manifest {
             if shown.iter().any(|text| !text.is_empty()) {
                 return Err("a theme's name and headers are read from its public/style.css".into());
             }
-            if !self.grants.private_types.is_empty() {
+            if !self.private_types.is_empty() {
                 return Err("a theme keeps no comment type private".into());
             }
             if !self.grants.database.own.is_empty() {
@@ -316,17 +320,18 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
-            (
-                "[comments] private_types",
-                &self.grants.private_types,
-                HEADERS,
-            ),
+            ("[comments] private_types", &self.private_types, HEADERS),
         ];
         let early = keys
             .iter()
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        if let Some(kind) = self.private_types.iter().find(|kind| !private_type(kind)) {
+            return Err(format!(
+                "[comments] private_types {kind} is not a comment type of its own: lower case letters, digits and _, at most 20 bytes, and none of WordPress's"
+            ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));
@@ -381,6 +386,25 @@ pub fn slug(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// The comment types WordPress and its comment forms use, which no
+/// extension may declare private: that would hide the site's own comments.
+const CORE_COMMENT_TYPES: [&str; 6] = [
+    "comment",
+    "review",
+    "pingback",
+    "trackback",
+    "note",
+    "reaction",
+];
+
+/// Whether `kind` can name a comment type of an extension's own: the
+/// `comment_type` column holds 20 bytes, and the name is written in SQL
+/// without quotes to escape, so it holds lower case letters, digits and `_`.
+fn private_type(kind: &str) -> bool {
+    let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    (1..=20).contains(&kind.len()) && kind.bytes().all(named) && !CORE_COMMENT_TYPES.contains(&kind)
 }
 
 /// Printable ASCII without spaces, as a version or name of a grant.

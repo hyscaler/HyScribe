@@ -110,10 +110,6 @@ pub struct Grants {
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
-    /// `[comments] private_types`: the comment types the host leaves out of
-    /// every comment list, feed, count and REST answer of WordPress, which
-    /// hold what only the extension shows (SDK 0.9).
-    pub private_types: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -767,11 +763,6 @@ impl Grants {
             ));
         }
         self.check_headers()?;
-        if let Some(kind) = self.private_types.iter().find(|kind| !private_type(kind)) {
-            return Err(format!(
-                "[comments] private_types {kind} is not a comment type of its own: lower case letters, digits and _, at most 20 bytes, and none of WordPress's"
-            ));
-        }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -1226,25 +1217,6 @@ fn core_cookie(name: &str) -> bool {
     CORE_COOKIES
         .iter()
         .any(|core| name.starts_with(core) || core.starts_with(name.as_str()))
-}
-
-/// The comment types WordPress and its comment forms use, which no
-/// extension may declare private: that would hide the site's own comments.
-const CORE_COMMENT_TYPES: [&str; 6] = [
-    "comment",
-    "review",
-    "pingback",
-    "trackback",
-    "note",
-    "reaction",
-];
-
-/// Whether `kind` can name a comment type of an extension's own: the
-/// `comment_type` column holds 20 bytes, and the name is written in SQL
-/// without quotes to escape, so it holds lower case letters, digits and `_`.
-pub(crate) fn private_type(kind: &str) -> bool {
-    let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-    (1..=20).contains(&kind.len()) && kind.bytes().all(named) && !CORE_COMMENT_TYPES.contains(&kind)
 }
 
 /// Whether `name` is letters, digits, `_` and `-`: no byte of it is read

@@ -95,6 +95,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Tests: a transient and a statement read in `init`, each loading again after a change and not before, a write and another table refused in `init`, the item refused, its manifest key and SDK version, and its heading and words on the Plugins screen
 - A write made by another process of the installation (`hyscribe cron run`, `hyscribe cache flush`, any command) now loads such an extension again too: the stamp file of the object cache, written and checked whether the cache is on or off, is counted for each sight of another process's write. A write made by SQL outside HyScribe, which replaces no stamp, is not seen until the next change of a transient the extension read, a write here or a restart
 - Matched against PHP: the plugin stand-in registers a taxonomy for a transient's value and each row of its own table; the term pages after a row is added, after the transient changes and after it expires, and after the rows are deleted, are PHP's, replayed over the stamp. The REST API lists core's taxonomies only, as it always has, where PHP lists an extension's with `show_in_rest`
+## 2026-12-22: An extension's registrations are capped
+
+- An extension registers at most 16384 hooks, 1024 shortcodes, meta keys, mapped capabilities and settings, 256 settings sections and admin pages, 4096 settings fields, 512 blocks and 1024 template files; the assets and a theme's setup it asks the site to register are bounded to 4096 calls; the call past a cap is refused for that call alone and logged once, so an `init` loop can no longer fill the lists every request walks
+- A registered name is at most 256 bytes, a title 1024 bytes, a registration's JSON arguments 256 KiB, and a list one call carries at most 256 entries; a call over a length is refused
+- An extension holding the hook cap still runs its hooks, which a test checks
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

@@ -1190,6 +1190,43 @@ fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension holding as many hooks as the cap allows still runs them:
+/// its registrations filled to the cap with copies of one filter, which
+/// every request then walks.
+#[test]
+fn an_extension_at_its_hook_cap_runs_its_hooks() -> Result<(), Fault> {
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let mut list = Arc::try_unwrap(loaded.extensions)
+        .map_err(|_| Fault::Disabled)?
+        .list;
+    let extension = list
+        .first_mut()
+        .and_then(Arc::get_mut)
+        .ok_or(Fault::Disabled)?;
+    let count = extension
+        .registered
+        .hooks
+        .iter()
+        .find(|hook| hook.hook == "ext_count")
+        .cloned()
+        .ok_or(Fault::Disabled)?;
+    let hooks = &mut extension.registered.hooks;
+    hooks.resize(crate::calls::MAX_HOOKS, count);
+    loaded.extensions = Arc::new(Extensions::new(list));
+    let request = loaded.request(&TestSite::new());
+    let given = [text("a"), text("b"), text("c")];
+    assert_eq!(
+        request.filter("ext_count", Value::Null, &given),
+        Value::Int(2)
+    );
+    assert_eq!(
+        request.filter("the_content", text("<p>Hi</p>"), &[]),
+        text("<p>Hi</p><!-- ext -->")
+    );
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
 #[test]
 fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;

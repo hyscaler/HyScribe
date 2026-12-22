@@ -405,16 +405,19 @@ fn add(
     (hook, kind, callback, priority, accepted_args): (String, HookKind, u32, i32, u32),
 ) -> Result<(), SdkError> {
     let action = kind == HookKind::Action;
+    within(MAX_NAME, "a hook name", &[&hook])?;
     if !state.admit(|grants| grants.hook(&hook, action))? {
         return state.dropped();
     }
-    state.registering()?.hooks.push(Hook {
-        hook,
-        action,
-        callback,
-        priority,
-        accepted_args,
-    });
+    room(state, &always, |r| r.hooks.len(), MAX_HOOKS, "hooks")?
+        .hooks
+        .push(Hook {
+            hook,
+            action,
+            callback,
+            priority,
+            accepted_args,
+        });
     Ok(())
 }
 
@@ -959,17 +962,21 @@ fn register_meta(
     state: &mut State,
     (kind, subtype, key, args): (ObjectKind, String, String, String),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a meta key and its subtype", &[&key, &subtype])?;
+    within(MAX_ARGS, "a meta key's arguments", &[&args])?;
     if !state.admit(|grants| grants.meta(&key))? {
         return state.dropped();
     }
     meta_grant(state, kind, &key, true)?;
     let args = json(&args)?;
-    state.registering()?.meta.push(MetaKey {
-        kind,
-        subtype,
-        key,
-        args,
-    });
+    room(state, &always, |r| r.meta.len(), MAX_META, "meta keys")?
+        .meta
+        .push(MetaKey {
+            kind,
+            subtype,
+            key,
+            args,
+        });
     Ok(())
 }
 
@@ -1057,6 +1064,7 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
         return state.dropped();
     }
     named(&name, "Post type", 20)?;
+    within(MAX_ARGS, "a post type's arguments", &[&args])?;
     let args = json(&args)?;
     slugs_checked(&args)?;
     let registered = state.registering()?;
@@ -1085,6 +1093,7 @@ fn register_taxonomy(
     if !state.admit(|grants| grants.taxonomy(&name))? {
         return state.dropped();
     }
+    listed(object_types.len(), "a taxonomy's post types")?;
     // A post type withheld is dropped, so the taxonomy is not for it.
     let mut kept = Vec::new();
     for object_type in object_types {
@@ -1094,6 +1103,7 @@ fn register_taxonomy(
     }
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
+    within(MAX_ARGS, "a taxonomy's arguments", &[&args])?;
     let args = json(&args)?;
     slugs_checked(&args)?;
     let registered = state.registering()?;
@@ -2465,6 +2475,13 @@ fn query_db(
 }
 
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
+    within(
+        MAX_NAME,
+        "a route's namespace and path",
+        &[&route.namespace, &route.path],
+    )?;
+    within(MAX_ARGS, "a route's arguments", &[&route.args])?;
+    listed(route.methods.len(), "a route's methods")?;
     if !state.admit(|grants| grants.rest(&route.namespace))? {
         return state.dropped();
     }
@@ -2503,6 +2520,111 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     }
     registered.routes.push(route);
     Ok(())
+}
+
+/// What one extension may register in `init`, past which a call is refused
+/// (and the first refusal logged): far above what the largest plugins
+/// register (WooCommerce adds about 2,700 hooks), far below what would slow
+/// every request that walks the lists.
+pub(crate) const MAX_HOOKS: usize = 16384;
+const MAX_SHORTCODES: usize = 1024;
+const MAX_META: usize = 1024;
+const MAX_META_CAPS: usize = 1024;
+const MAX_SETTINGS: usize = 1024;
+const MAX_SECTIONS: usize = 256;
+const MAX_FIELDS: usize = 4096;
+const MAX_PAGES: usize = 256;
+const MAX_BLOCKS: usize = 512;
+const MAX_TEMPLATES: usize = 1024;
+/// The registrations of a theme's setup and of assets, which the site holds,
+/// an extension makes in one call of its own.
+const MAX_SITED: usize = 4096;
+
+/// The longest name an extension registers: a hook, a shortcode tag, a key,
+/// an option, an id, a handle, a route or a path.
+const MAX_NAME: usize = 256;
+/// The longest JSON arguments of one registration.
+const MAX_ARGS: usize = 256 << 10;
+/// The most entries of a list one registration carries.
+const MAX_LIST: usize = 256;
+
+/// Whether each of `texts` is at most `max` bytes, the refusal naming `what`.
+fn within(max: usize, what: &str, texts: &[&str]) -> Result<(), SdkError> {
+    if texts.iter().all(|text| text.len() <= max) {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid(format!("{what} is at most {max} bytes")))
+    }
+}
+
+/// A list of one registration of at most [`MAX_LIST`] entries.
+fn listed(len: usize, what: &str) -> Result<(), SdkError> {
+    if len <= MAX_LIST {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid(format!(
+            "{what} holds at most {MAX_LIST} entries"
+        )))
+    }
+}
+
+/// One more registration the site holds (an asset, a sidebar, a theme's
+/// support, menus, styles, patterns or customizer entries), refused past
+/// [`MAX_SITED`] and the first refusal logged, as [`room`] does.
+fn sited(state: &State) -> Result<(), SdkError> {
+    let made = state.sited.fetch_add(1, Ordering::Relaxed);
+    if made < MAX_SITED {
+        return Ok(());
+    }
+    if first_past(made, MAX_SITED) {
+        eprintln!(
+            "extension {}: it registers more than {MAX_SITED} assets and theme settings, and the rest are refused",
+            state.slug
+        );
+    }
+    Err(SdkError::Invalid(format!(
+        "an extension makes at most {MAX_SITED} such registrations"
+    )))
+}
+
+/// Whether the refusal of a list is the first, which the log says once.
+fn first_refusal(capped: &mut bool) -> bool {
+    !std::mem::replace(capped, true)
+}
+
+/// Whether the call that is `made`th is the first past `max`.
+fn first_past(made: usize, max: usize) -> bool {
+    made == max
+}
+
+fn always(_: &Registrations) -> bool {
+    true
+}
+
+/// The extension's registrations, once a registration of a list already at
+/// its cap is refused (`new` tells whether the call adds to the list rather
+/// than replacing an entry), answering as the other capped calls do and
+/// logging the reason once for the extension.
+fn room<'a>(
+    state: &'a mut State,
+    new: &dyn Fn(&Registrations) -> bool,
+    count: impl Fn(&Registrations) -> usize,
+    max: usize,
+    what: &str,
+) -> Result<&'a mut Registrations, SdkError> {
+    let slug = state.slug.clone();
+    let registered = state.registering()?;
+    if !new(registered) || count(registered) < max {
+        return Ok(registered);
+    }
+    if first_refusal(&mut registered.capped) {
+        eprintln!(
+            "extension {slug}: it registers more than {max} {what}, and the rest are refused"
+        );
+    }
+    Err(SdkError::Invalid(format!(
+        "an extension registers at most {max} {what}"
+    )))
 }
 
 /// The REST routes an extension may register, each tried against a
@@ -2620,6 +2742,7 @@ fn add_image_size(
     state: &mut State,
     (name, width, height, crop): (String, u32, u32, Lifted),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "an image size's name", &[&name])?;
     if !state.admit(|grants| grants.image_size(&name))? {
         return state.dropped();
     }
@@ -2864,10 +2987,19 @@ fn set_404(state: &State) -> Result<(), SdkError> {
 }
 
 fn add_shortcode(state: &mut State, (tag, callback): (String, u32)) -> Result<(), SdkError> {
+    within(MAX_NAME, "a shortcode tag", &[&tag])?;
     if !state.admit(|grants| grants.shortcode(&tag))? {
         return state.dropped();
     }
-    state.registering()?.shortcodes.push((tag, callback));
+    room(
+        state,
+        &always,
+        |r| r.shortcodes.len(),
+        MAX_SHORTCODES,
+        "shortcodes",
+    )?
+    .shortcodes
+    .push((tag, callback));
     Ok(())
 }
 
@@ -2899,7 +3031,10 @@ fn register_block(
             "{path} is not a folder inside the package"
         )));
     }
-    state.registering()?.blocks.push(Block { path, render });
+    within(MAX_NAME, "a block's folder", &[&path])?;
+    room(state, &always, |r| r.blocks.len(), MAX_BLOCKS, "blocks")?
+        .blocks
+        .push(Block { path, render });
     Ok(())
 }
 
@@ -2907,6 +3042,15 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     if asset.handle.is_empty() {
         return Err(SdkError::Invalid("an asset has a handle".into()));
     }
+    let given = [&asset.handle, &asset.src, &asset.placement];
+    let given = given.into_iter().chain(&asset.deps).chain(&asset.version);
+    within(
+        MAX_NAME,
+        "an asset's handle, source and dependencies",
+        &given.map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    listed(asset.deps.len(), "an asset's dependencies")?;
+    sited(state)?;
     if !asset.src.is_empty() && !relative(&asset.src) {
         return Err(SdkError::Invalid(format!(
             "{} is not a file inside public/",
@@ -3014,12 +3158,22 @@ fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result
     if caps.len() > MAX_HEADERS {
         return Err(SdkError::Invalid("at most 64 capabilities".into()));
     }
+    let named: Vec<&str> = caps.iter().chain([&cap]).map(String::as_str).collect();
+    within(MAX_NAME, "a capability", &named)?;
     if let Some(other) = caps.iter().find(|cap| !crate::grants::core_capability(cap)) {
         return Err(denied(format!(
             "{other} is not one of WordPress's capabilities"
         )));
     }
-    let registered = state.registering()?;
+    // A capability mapped again takes its place; only a new one counts.
+    let new = |r: &Registrations| !r.meta_caps.iter().any(|(mapped, _)| *mapped == cap);
+    let registered = room(
+        state,
+        &new,
+        |r| r.meta_caps.len(),
+        MAX_META_CAPS,
+        "mapped capabilities",
+    )?;
     registered.meta_caps.retain(|(mapped, _)| *mapped != cap);
     registered.meta_caps.push((cap, caps));
     Ok(())
@@ -3061,7 +3215,29 @@ fn templates(state: &mut State, files: Vec<TemplateFile>) -> Result<(), SdkError
             file.file
         )));
     }
-    state.registering()?.templates.extend(files);
+    listed(files.len(), "a call's template files")?;
+    let names = files.iter().flat_map(|file| {
+        let types = file.post_types.iter();
+        [&file.file]
+            .into_iter()
+            .chain(file.name.iter())
+            .chain(types)
+    });
+    within(
+        MAX_NAME,
+        "a template's file, name and post types",
+        &names.map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    let added = files.len();
+    room(
+        state,
+        &always,
+        |r| (r.templates.len() + added).saturating_sub(1),
+        MAX_TEMPLATES,
+        "template files",
+    )?
+    .templates
+    .extend(files);
     Ok(())
 }
 
@@ -3096,12 +3272,50 @@ fn part(
     }
 }
 
+/// A theme registration with a name: both checked, and counted.
+fn sited_name(state: &State, name: &str) -> Result<(), SdkError> {
+    within(MAX_NAME, "a name", &[name])?;
+    sited(state)
+}
+
+/// A theme registration with a name and JSON arguments.
+fn sited_args(state: &State, name: &str, args: &str) -> Result<(), SdkError> {
+    within(MAX_ARGS, "arguments", &[args])?;
+    sited_name(state, name)
+}
+
+fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
+    listed(args.len(), "a theme support's arguments")?;
+    sited_name(state, &feature)?;
+    with_args(state, args, |args| ThemeCall::AddSupport(feature, args)).map(drop)
+}
+
+fn nav_menus(state: &State, locations: Vec<(String, String)>) -> Result<(), SdkError> {
+    listed(locations.len(), "a call's menu locations")?;
+    let texts = locations
+        .iter()
+        .flat_map(|(slug, name)| [slug.as_str(), name.as_str()]);
+    within(
+        MAX_TEXT,
+        "a menu location's slug and name",
+        &texts.collect::<Vec<_>>(),
+    )?;
+    sited(state)?;
+    theme_call(state, ThemeCall::NavMenus(locations)).map(drop)
+}
+
 fn register_sidebar(state: &State, args: &str) -> Result<String, SdkError> {
+    within(MAX_ARGS, "a sidebar's arguments", &[args])?;
+    sited(state)?;
     let id = theme_call(state, ThemeCall::Sidebar(json(args)?))?;
     Ok(String::from_utf8_lossy(&id.to_php_string()).into_owned())
 }
 
 fn editor_style(state: &State, files: Vec<String>) -> Result<(), SdkError> {
+    let named: Vec<&str> = files.iter().map(String::as_str).collect();
+    within(MAX_NAME, "an editor style's file", &named)?;
+    listed(files.len(), "an editor style's files")?;
+    sited(state)?;
     if let Some(file) = files.iter().find(|file| !relative(file)) {
         return Err(SdkError::Invalid(format!(
             "{file} is not a file inside public/"
@@ -3127,6 +3341,18 @@ fn customize(
     state: &State,
     (kind, id, args, callbacks): (CustomizeKind, String, String, Vec<(String, u32)>),
 ) -> Result<(), SdkError> {
+    let given = callbacks
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain([id.as_str()]);
+    within(
+        MAX_NAME,
+        "a customizer entry's id and callbacks",
+        &given.collect::<Vec<_>>(),
+    )?;
+    within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
+    listed(callbacks.len(), "a customizer entry's callbacks")?;
+    sited(state)?;
     let call = ThemeCall::Customize(kind, id, json(&args)?, callbacks);
     theme_call(state, call).map(drop)
 }
@@ -3507,7 +3733,15 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
             "an icon is a dashicons class, or none".into(),
         ));
     }
-    let registered = state.registering()?;
+    let parent = page.parent.as_deref().unwrap_or_default();
+    let texts = [&page.page_title, &page.menu_title, &page.slug, &page.icon];
+    let texts: Vec<&str> = texts
+        .into_iter()
+        .map(String::as_str)
+        .chain([parent])
+        .collect();
+    within(MAX_TEXT, "a page's titles, slug, icon and parent", &texts)?;
+    let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
     let own = |parent: &str| {
         let pages = registered.pages.iter();
         pages
@@ -3543,6 +3777,8 @@ fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a setting's group and option", &[&group, &option])?;
+    within(MAX_ARGS, "a setting's arguments", &[&args])?;
     if !state.admit(|grants| grants.option(&option))? {
         return state.dropped();
     }
@@ -3554,7 +3790,15 @@ fn register_setting(
             "a setting's arguments are its type, label and description".into(),
         ));
     }
-    let registered = state.registering()?;
+    room(
+        state,
+        &always,
+        |r| r.settings.len(),
+        MAX_SETTINGS,
+        "settings",
+    )?;
+    let hooked = |_: &Registrations| sanitize.is_some();
+    let registered = room(state, &hooked, |r| r.hooks.len(), MAX_HOOKS, "hooks")?;
     let hook = format!("sanitize_option_{option}");
     registered.hooks.extend(sanitize.map(|callback| Hook {
         hook,
@@ -3571,6 +3815,8 @@ fn add_section(
     state: &mut State,
     (id, title, callback, page): (String, String, Option<u32>, String),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a section's id and page", &[&id, &page])?;
+    within(MAX_TEXT, "a section's title", &[&title])?;
     own_settings(&page, "settings page")?;
     let section = Section {
         id,
@@ -3578,7 +3824,19 @@ fn add_section(
         callback,
         page,
     };
-    let sections = &mut state.registering()?.sections;
+    let new = |r: &Registrations| {
+        !r.sections
+            .iter()
+            .any(|added| added.page == section.page && added.id == section.id)
+    };
+    let sections = &mut room(
+        state,
+        &new,
+        |r| r.sections.len(),
+        MAX_SECTIONS,
+        "settings sections",
+    )?
+    .sections;
     // Added again, it takes its first place, as PHP's array key does.
     match sections
         .iter_mut()
@@ -3594,6 +3852,13 @@ fn add_field(
     state: &mut State,
     (id, title, callback, page, section, args): (String, String, u32, String, String, String),
 ) -> Result<(), SdkError> {
+    within(
+        MAX_NAME,
+        "a field's id, page and section",
+        &[&id, &page, &section],
+    )?;
+    within(MAX_TEXT, "a field's title", &[&title])?;
+    within(MAX_ARGS, "a field's arguments", &[&args])?;
     own_settings(&page, "settings page")?;
     let decoded = json(&args)?;
     let entries = decoded.as_array().ok_or(SdkError::Invalid(
@@ -3615,7 +3880,19 @@ fn add_field(
         section,
         args,
     };
-    let fields = &mut state.registering()?.fields;
+    let new = |r: &Registrations| {
+        !r.fields.iter().any(|added| {
+            (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
+        })
+    };
+    let fields = &mut room(
+        state,
+        &new,
+        |r| r.fields.len(),
+        MAX_FIELDS,
+        "settings fields",
+    )?
+    .fields;
     match fields.iter_mut().find(|added| {
         (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
     }) {
@@ -4112,17 +4389,17 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 result_val(templates(state, template_files(params)).map(|()| None))
             }),
             func_wrap "add-support" => |cx: Cx<'_>, (feature, args): (String, Vec<Lifted>)| {
-                answer(with_args(cx.data(), args, |args| ThemeCall::AddSupport(feature, args)).map(drop))
+                answer(supported(cx.data(), feature, args))
             },
             func_wrap "remove-support" => |cx: Cx<'_>, (feature,): (String,)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::RemoveSupport(feature))),))
             },
             func_wrap "register-nav-menus" => |cx: Cx<'_>, (locations,): (Vec<(String, String)>,)| {
-                answer(theme_call(cx.data(), ThemeCall::NavMenus(locations)).map(drop))
+                answer(nav_menus(cx.data(), locations))
             },
             func_wrap "register-sidebar" => |cx: Cx<'_>, (args,): (String,)| answer(register_sidebar(cx.data(), &args)),
             func_wrap "add-image-size" => |cx: Cx<'_>, (name, width, height, crop): (String, u32, u32, Lifted)| {
-                let call = lifted(crop).and_then(|crop| theme_call(cx.data(), ThemeCall::ImageSize(name, width, height, crop)));
+                let call = sited_name(cx.data(), &name).and_then(|()| lifted(crop)).and_then(|crop| theme_call(cx.data(), ThemeCall::ImageSize(name, width, height, crop)));
                 answer(call.map(drop))
             },
             func_wrap "set-post-thumbnail-size" => |cx: Cx<'_>, (width, height, crop): (u32, u32, Lifted)| {
@@ -4134,11 +4411,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(theme_call(cx.data(), ThemeCall::ContentWidth(width)).map(drop))
             },
             func_wrap "register-block-style" => |cx: Cx<'_>, (block, args): (String, String)| {
-                let call = json(&args).and_then(|args| theme_call(cx.data(), ThemeCall::BlockStyle(block, args)));
+                let call = sited_args(cx.data(), &block, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockStyle(block, args)));
                 answer(call.map(drop))
             },
             func_wrap "register-block-pattern" => |cx: Cx<'_>, (name, args): (String, String)| {
-                let call = json(&args).and_then(|args| theme_call(cx.data(), ThemeCall::BlockPattern(name, args)));
+                let call = sited_args(cx.data(), &name, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockPattern(name, args)));
                 answer(call.map(drop))
             },
             func_wrap "get-mod" => |cx: Cx<'_>, args| answer(get_mod(cx.data(), args)),

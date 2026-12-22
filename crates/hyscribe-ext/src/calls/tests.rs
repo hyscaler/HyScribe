@@ -1872,3 +1872,514 @@ fn a_read_in_init_needs_its_grant_and_a_site() {
         vec![InitRead::Transient("ext_cache".into(), false, None)]
     );
 }
+
+/// A store in `init` whose manifest grants every name the cap tests use.
+fn capped_in_init() -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let names = |prefix: &str| -> std::collections::BTreeSet<String> {
+        (0..=MAX_HOOKS).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        actions: ["h".to_string()].into(),
+        shortcodes: names("t"),
+        options: names("o"),
+        meta: ["m*".to_string()].into(),
+        capabilities: ["own_*".to_string()].into(),
+        post_types: ["book".to_string()].into(),
+        taxonomies: ["genre".to_string()].into(),
+        image_sizes: ["card".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+}
+
+fn too_many(max: usize, what: &str) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!(
+        "an extension registers at most {max} {what}"
+    )))
+}
+
+/// Each registration list takes its cap and refuses the one past it, the
+/// reason logged once for the extension.
+#[test]
+fn registration_lists_are_capped() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let hook = |n: usize| ("h".to_string(), HookKind::Action, n as u32, 10, 1);
+    for n in 0..MAX_HOOKS {
+        assert_eq!(add(state, hook(n)), Ok(()));
+    }
+    assert!(!state.registered.capped);
+    assert_eq!(add(state, hook(0)), too_many(MAX_HOOKS, "hooks"));
+    assert!(state.registered.capped);
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+    // A setting's sanitize filter is a hook too.
+    let setting =
+        |n: usize, sanitize| ("g".to_string(), format!("o{n}"), "{}".to_string(), sanitize);
+    assert_eq!(
+        register_setting(state, setting(0, Some(1))),
+        too_many(MAX_HOOKS, "hooks")
+    );
+    assert_eq!(register_setting(state, setting(0, None)), Ok(()));
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+
+    for n in 0..MAX_SHORTCODES {
+        assert_eq!(add_shortcode(state, (format!("t{n}"), 1)), Ok(()));
+    }
+    let past = add_shortcode(state, (format!("t{MAX_SHORTCODES}"), 1));
+    assert_eq!(past, too_many(MAX_SHORTCODES, "shortcodes"));
+    assert_eq!(state.registered.shortcodes.len(), MAX_SHORTCODES);
+
+    let meta = |n: usize| {
+        (
+            ObjectKind::Post,
+            "p".to_string(),
+            format!("m{n}"),
+            "{}".to_string(),
+        )
+    };
+    for n in 0..MAX_META {
+        assert_eq!(register_meta(state, meta(n)), Ok(()));
+    }
+    assert_eq!(
+        register_meta(state, meta(0)),
+        too_many(MAX_META, "meta keys")
+    );
+    assert_eq!(state.registered.meta.len(), MAX_META);
+
+    for n in 1..MAX_SETTINGS {
+        assert_eq!(register_setting(state, setting(n, None)), Ok(()));
+    }
+    assert_eq!(state.registered.settings.len(), MAX_SETTINGS);
+    let past = register_setting(state, setting(MAX_SETTINGS, None));
+    assert_eq!(past, too_many(MAX_SETTINGS, "settings"));
+}
+
+/// A capability mapped again, a section or a field added again take their
+/// place and count once, at the cap as before it.
+#[test]
+fn registration_lists_at_their_caps_take_replacements() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let map = |n: usize| (format!("own_{n}"), vec!["read".to_string()]);
+    for n in 0..MAX_META_CAPS {
+        assert_eq!(map_meta_cap(state, map(n)), Ok(()));
+    }
+    assert_eq!(map_meta_cap(state, map(0)), Ok(()));
+    let past = map_meta_cap(state, map(MAX_META_CAPS));
+    assert_eq!(past, too_many(MAX_META_CAPS, "mapped capabilities"));
+    assert_eq!(state.registered.meta_caps.len(), MAX_META_CAPS);
+
+    let section = |n: usize| (format!("s{n}"), "T".to_string(), None, "p".to_string());
+    for n in 0..MAX_SECTIONS {
+        assert_eq!(add_section(state, section(n)), Ok(()));
+    }
+    assert_eq!(add_section(state, section(0)), Ok(()));
+    let past = add_section(state, section(MAX_SECTIONS));
+    assert_eq!(past, too_many(MAX_SECTIONS, "settings sections"));
+    assert_eq!(state.registered.sections.len(), MAX_SECTIONS);
+
+    let field = |n: usize| {
+        (
+            format!("f{n}"),
+            "F".to_string(),
+            1,
+            "p".to_string(),
+            "s".to_string(),
+            "{}".to_string(),
+        )
+    };
+    for n in 0..MAX_FIELDS {
+        assert_eq!(add_field(state, field(n)), Ok(()));
+    }
+    assert_eq!(add_field(state, field(0)), Ok(()));
+    let past = add_field(state, field(MAX_FIELDS));
+    assert_eq!(past, too_many(MAX_FIELDS, "settings fields"));
+    assert_eq!(state.registered.fields.len(), MAX_FIELDS);
+}
+
+/// An admin page's titles, slug and icon are at most `MAX_TEXT` bytes, and
+/// an extension adds at most `MAX_PAGES` pages.
+#[test]
+fn admin_pages_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let page = |slug: &str, title: &str| AdminPage {
+        parent: None,
+        page_title: title.into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let long = Err(SdkError::Invalid(format!(
+        "a page's titles, slug, icon and parent is at most {MAX_TEXT} bytes"
+    )));
+    assert_eq!(add_page(state, page("a", &"x".repeat(MAX_TEXT + 1))), long);
+    assert_eq!(add_page(state, page(&"a".repeat(MAX_TEXT + 1), "P")), long);
+    let icon = AdminPage {
+        icon: format!("dashicons-{}", "a".repeat(MAX_TEXT)),
+        ..page("b", "P")
+    };
+    assert_eq!(add_page(state, icon), long);
+    let menu = AdminPage {
+        menu_title: "x".repeat(MAX_TEXT + 1),
+        ..page("c", "P")
+    };
+    assert_eq!(add_page(state, menu), long);
+    assert_eq!(add_page(state, page("d", &"x".repeat(MAX_TEXT))), Ok(()));
+    for n in 1..MAX_PAGES {
+        assert_eq!(add_page(state, page(&format!("p{n}"), "P")), Ok(()));
+    }
+    let past = add_page(state, page("last", "P"));
+    assert_eq!(past, too_many(MAX_PAGES, "admin pages"));
+    assert_eq!(state.registered.pages.len(), MAX_PAGES);
+}
+
+fn too_long(what: &str, max: usize) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!("{what} is at most {max} bytes")))
+}
+
+/// A name, a key or a JSON argument past its length is refused for that
+/// call, and one at the length is taken.
+#[test]
+fn registration_lengths_are_capped() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let (name, over) = ("n".repeat(MAX_NAME), "n".repeat(MAX_NAME + 1));
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+
+    let hook = |hook: &str| (hook.to_string(), HookKind::Action, 1, 10, 1);
+    assert_eq!(add(state, hook(&over)), too_long("a hook name", MAX_NAME));
+    assert_eq!(
+        add_shortcode(state, (over.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
+
+    let meta = |key: &str, subtype: &str, args: &str| {
+        (ObjectKind::Post, subtype.into(), key.into(), args.into())
+    };
+    let past = too_long("a meta key and its subtype", MAX_NAME);
+    assert_eq!(register_meta(state, meta(&over, "p", "{}")), past);
+    assert_eq!(register_meta(state, meta("m1", &over, "{}")), past);
+    let past = too_long("a meta key's arguments", MAX_ARGS);
+    assert_eq!(register_meta(state, meta("m1", "p", &args)), past);
+
+    let setting =
+        |group: &str, option: &str, args: &str| (group.into(), option.into(), args.into(), None);
+    let past = too_long("a setting's group and option", MAX_NAME);
+    assert_eq!(register_setting(state, setting(&over, "o1", "{}")), past);
+    assert_eq!(register_setting(state, setting("g", &over, "{}")), past);
+    let past = too_long("a setting's arguments", MAX_ARGS);
+    assert_eq!(register_setting(state, setting("g", "o1", &args)), past);
+
+    let section = |id: &str, title: &str, page: &str| (id.into(), title.into(), None, page.into());
+    let past = too_long("a section's id and page", MAX_NAME);
+    assert_eq!(add_section(state, section(&over, "T", "p")), past);
+    assert_eq!(add_section(state, section("s", "T", &over)), past);
+    let title = "t".repeat(MAX_TEXT + 1);
+    let past = too_long("a section's title", MAX_TEXT);
+    assert_eq!(add_section(state, section("s", &title, "p")), past);
+
+    let field = |id: &str, title: &str, page: &str, section: &str, args: &str| {
+        (
+            id.into(),
+            title.into(),
+            1,
+            page.into(),
+            section.into(),
+            args.into(),
+        )
+    };
+    let past = too_long("a field's id, page and section", MAX_NAME);
+    assert_eq!(add_field(state, field(&over, "F", "p", "s", "{}")), past);
+    assert_eq!(add_field(state, field("f", "F", &over, "s", "{}")), past);
+    assert_eq!(add_field(state, field("f", "F", "p", &over, "{}")), past);
+    let past = too_long("a field's title", MAX_TEXT);
+    assert_eq!(add_field(state, field("f", &title, "p", "s", "{}")), past);
+    let past = too_long("a field's arguments", MAX_ARGS);
+    assert_eq!(add_field(state, field("f", "F", "p", "s", &args)), past);
+
+    let past = too_long("a capability", MAX_NAME);
+    assert_eq!(
+        map_meta_cap(state, (format!("own_{over}"), vec!["read".into()])),
+        past
+    );
+    assert_eq!(
+        map_meta_cap(state, ("own_a".into(), vec![over.clone()])),
+        past
+    );
+
+    let past = too_long("a post type's arguments", MAX_ARGS);
+    assert_eq!(
+        register_post_type(state, ("book".into(), args.clone())),
+        past
+    );
+    let taxonomy = |types: Vec<String>, args: &str| ("genre".to_string(), types, args.to_string());
+    let past = too_long("a taxonomy's arguments", MAX_ARGS);
+    assert_eq!(register_taxonomy(state, taxonomy(vec![], &args)), past);
+    let types = vec!["post".to_string(); MAX_LIST + 1];
+    assert_eq!(
+        register_taxonomy(state, taxonomy(types, "{}")),
+        too_many_entries("a taxonomy's post types")
+    );
+
+    let image = |name: &str| {
+        (
+            name.to_string(),
+            1,
+            1,
+            (crate::value::Kind::Boolean, 0, 0.0, String::new()),
+        )
+    };
+    assert_eq!(
+        add_image_size(state, image(&over)),
+        too_long("an image size's name", MAX_NAME)
+    );
+    let block = |path: &str| (path.to_string(), None);
+    assert_eq!(
+        register_block(state, block(&over)),
+        too_long("a block's folder", MAX_NAME)
+    );
+
+    // At the length a name goes through to the checks after it.
+    assert_ne!(
+        add_shortcode(state, (name.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
+    assert_ne!(
+        register_block(state, block(&name)),
+        too_long("a block's folder", MAX_NAME)
+    );
+}
+
+fn too_many_entries(what: &str) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!(
+        "{what} holds at most {MAX_LIST} entries"
+    )))
+}
+
+/// A route's namespace, path, arguments and methods are bounded.
+#[test]
+fn route_lengths_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let over = "n".repeat(MAX_NAME + 1);
+    let route = |namespace: &str, path: &str, methods: usize, args: &str| RouteIn {
+        namespace: namespace.into(),
+        path: path.into(),
+        methods: vec!["GET".to_string(); methods],
+        callback: 1,
+        permission: 2,
+        args: args.into(),
+    };
+    let past = too_long("a route's namespace and path", MAX_NAME);
+    assert_eq!(register_route(state, route(&over, "/p", 1, "{}")), past);
+    assert_eq!(
+        register_route(state, route("a/v1", &format!("/{over}"), 1, "{}")),
+        past
+    );
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+    let past = too_long("a route's arguments", MAX_ARGS);
+    assert_eq!(register_route(state, route("a/v1", "/p", 1, &args)), past);
+    assert_eq!(
+        register_route(state, route("a/v1", "/p", MAX_LIST + 1, "{}")),
+        too_many_entries("a route's methods")
+    );
+}
+
+/// Blocks and template files count against their lists, a call's files
+/// together.
+#[test]
+fn blocks_and_templates_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    for n in 0..MAX_BLOCKS {
+        assert_eq!(register_block(state, (format!("b{n}"), None)), Ok(()));
+    }
+    let past = register_block(state, ("last".into(), None));
+    assert_eq!(past, too_many(MAX_BLOCKS, "blocks"));
+    assert_eq!(state.registered.blocks.len(), MAX_BLOCKS);
+
+    let file = |n: usize| TemplateFile {
+        file: format!("t{n}.php"),
+        name: Some(format!("T{n}")),
+        post_types: vec!["page".into()],
+    };
+    let batch = |from: usize, to: usize| (from..to).map(file).collect::<Vec<_>>();
+    for from in (0..MAX_TEMPLATES).step_by(MAX_LIST) {
+        assert_eq!(templates(state, batch(from, from + MAX_LIST)), Ok(()));
+    }
+    assert_eq!(state.registered.templates.len(), MAX_TEMPLATES);
+    let past = templates(state, batch(0, 1));
+    assert_eq!(past, too_many(MAX_TEMPLATES, "template files"));
+    assert_eq!(templates(state, Vec::new()), Ok(()));
+    assert_eq!(
+        templates(state, batch(0, MAX_LIST + 1)),
+        too_many_entries("a call's template files")
+    );
+    let long = TemplateFile {
+        name: Some("n".repeat(MAX_NAME + 1)),
+        ..file(0)
+    };
+    assert_eq!(
+        templates(state, vec![long]),
+        too_long("a template's file, name and post types", MAX_NAME)
+    );
+}
+
+/// What the site holds for an extension (assets, a theme's setup) is
+/// counted over all its calls, and a call past the cap is refused, not
+/// answered by the site.
+#[test]
+fn site_registrations_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let asset = |handle: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: "a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    let over = "n".repeat(MAX_NAME + 1);
+    let past = too_long("an asset's handle, source and dependencies", MAX_NAME);
+    assert_eq!(register_asset(state, asset(&over)), past);
+    let deps = Asset {
+        deps: vec![over.clone()],
+        ..asset("h")
+    };
+    assert_eq!(register_asset(state, deps), past);
+    let version = Asset {
+        version: Some(over.clone()),
+        ..asset("h")
+    };
+    assert_eq!(register_asset(state, version), past);
+    let deps = Asset {
+        deps: vec!["d".into(); MAX_LIST + 1],
+        ..asset("h")
+    };
+    assert_eq!(
+        register_asset(state, deps),
+        too_many_entries("an asset's dependencies")
+    );
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+
+    let wrong = register_asset(state, asset("h"));
+    assert!(wrong.is_err());
+    for _ in 1..MAX_SITED {
+        assert!(sited(state).is_ok());
+    }
+    let past = too_such(MAX_SITED);
+    assert_eq!(sited(state), past);
+    assert_eq!(sited(state), past);
+    assert_eq!(register_asset(state, asset("h")), past);
+    assert_eq!(
+        register_sidebar(state, "{}"),
+        Err(too_such_error(MAX_SITED))
+    );
+    assert_eq!(supported(state, "menus".into(), Vec::new()), past);
+    let menus = vec![("main".to_string(), "Main".to_string())];
+    assert_eq!(nav_menus(state, menus), past);
+    assert_eq!(editor_style(state, vec!["a.css".into()]), past);
+    let entry = (
+        CustomizeKind::Section,
+        "s".to_string(),
+        "{}".to_string(),
+        Vec::new(),
+    );
+    assert_eq!(customize(state, entry), past);
+    assert_eq!(sited_args(state, "n", "{}"), past);
+}
+
+fn too_such_error(max: usize) -> SdkError {
+    SdkError::Invalid(format!(
+        "an extension makes at most {max} such registrations"
+    ))
+}
+
+fn too_such(max: usize) -> Result<(), SdkError> {
+    Err(too_such_error(max))
+}
+
+/// The lengths of a theme's setup calls are checked before the site is asked.
+#[test]
+fn theme_setup_lengths_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let over = "n".repeat(MAX_NAME + 1);
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+    assert_eq!(
+        register_sidebar(state, &args),
+        Err(SdkError::Invalid(format!(
+            "a sidebar's arguments is at most {MAX_ARGS} bytes"
+        )))
+    );
+    assert_eq!(sited_args(state, &over, "{}"), too_long("a name", MAX_NAME));
+    assert_eq!(
+        sited_args(state, "n", &args),
+        too_long("arguments", MAX_ARGS)
+    );
+    assert_eq!(
+        supported(
+            state,
+            "x".into(),
+            vec![(crate::value::Kind::Boolean, 1, 0.0, String::new()); MAX_LIST + 1]
+        ),
+        too_many_entries("a theme support's arguments")
+    );
+    let many = vec![("a".to_string(), "A".to_string()); MAX_LIST + 1];
+    assert_eq!(
+        nav_menus(state, many),
+        too_many_entries("a call's menu locations")
+    );
+    let long = vec![("a".to_string(), "A".repeat(MAX_TEXT + 1))];
+    assert_eq!(
+        nav_menus(state, long),
+        too_long("a menu location's slug and name", MAX_TEXT)
+    );
+    assert_eq!(
+        editor_style(state, vec![over.clone()]),
+        too_long("an editor style's file", MAX_NAME)
+    );
+    assert_eq!(
+        editor_style(state, vec!["a.css".into(); MAX_LIST + 1]),
+        too_many_entries("an editor style's files")
+    );
+    let entry = |id: &str, args: &str, callbacks: usize| {
+        (
+            CustomizeKind::Section,
+            id.to_string(),
+            args.to_string(),
+            vec![("c".to_string(), 1); callbacks],
+        )
+    };
+    let past = too_long("a customizer entry's id and callbacks", MAX_NAME);
+    assert_eq!(customize(state, entry(&over, "{}", 0)), past);
+    assert_eq!(
+        customize(state, entry("s", &args, 0)),
+        too_long("a customizer entry's arguments", MAX_ARGS)
+    );
+    assert_eq!(
+        customize(state, entry("s", "{}", MAX_LIST + 1)),
+        too_many_entries("a customizer entry's callbacks")
+    );
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+}
+
+/// A refusal is logged for the first call past a cap only.
+#[test]
+fn first_refusals_are_told_once() {
+    let mut capped = false;
+    assert!(first_refusal(&mut capped));
+    assert!(capped);
+    assert!(!first_refusal(&mut capped));
+    assert!(first_past(MAX_SITED, MAX_SITED));
+    assert!(!first_past(MAX_SITED + 1, MAX_SITED));
+    assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}

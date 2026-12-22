@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -181,6 +181,8 @@ pub(crate) struct State {
     pub(crate) removed: BTreeSet<(String, u32, i32)>,
     /// Its own shortcodes it removed for this request.
     pub(crate) removed_shortcodes: BTreeSet<String>,
+    /// The registrations the site holds (assets, a theme's setup) it made.
+    pub(crate) sited: AtomicUsize,
     /// What the current call used outside its host calls, which its budget
     /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds them instead.
     pub(crate) meter: Meter,
@@ -248,6 +250,7 @@ impl State {
             next_token: 0,
             removed: BTreeSet::new(),
             removed_shortcodes: BTreeSet::new(),
+            sited: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
             prefix: None,

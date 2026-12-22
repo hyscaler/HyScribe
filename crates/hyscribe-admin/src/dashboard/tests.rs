@@ -533,6 +533,7 @@ fn extension_widgets_are_listed_by_priority() {
         "dashboard_site_health",
         "dashboard_activity",
         "w_core",
+        "w_normal_default",
         "w_low",
     ];
     let places: Vec<usize> = normal.iter().map(|id| at(id)).collect();

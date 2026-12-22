@@ -4188,12 +4188,23 @@ fn routes() -> Result<(), SdkError> {
 /// the empty first argument, and the option the page builder's way of the
 /// PHP plugin holds.
 fn widget_round(args: Vec<Value>) -> Answer {
+    match options::get("ext_admin") {
+        Ok(Some(Value::Text(mode))) if mode == "limit" => return text("x".repeat(256 << 10)),
+        Ok(Some(Value::Text(mode))) if mode == "large" => return text("x".repeat((256 << 10) + 1)),
+        _ => {}
+    }
     let id = args.get(1).and_then(Value::text).unwrap_or_default();
     text(format!("<p class=\"ext-widget\" id=\"{id}-body\">Widget {id}</p>"))
 }
 
 /// The section the plugin adds to the Permalinks screen.
 fn permalink_section(_: Vec<Value>) -> Answer {
+    if matches!(options::get("ext_admin"), Ok(Some(Value::Text(mode))) if mode == "probe") {
+        let loads = hooks::did_action("load-options-permalink.php");
+        return text(format!(
+            "<p class=\"ext-permalink-section\">Ext permalink settings ({loads})</p>"
+        ));
+    }
     text("<p class=\"ext-permalink-section\">Ext permalink settings</p>".to_string())
 }
 

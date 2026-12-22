@@ -891,7 +891,7 @@ fn the_admin_surfaces_follow_ext_admin() {
     assert!(bare.settings_fields("permalink", "optional").is_empty());
     let on = TestSite::new();
     on.set_option("ext_admin", "1");
-    let site: Arc<dyn Site> = on;
+    let site: Arc<dyn Site> = on.clone();
     let request = runtime.request(&active, None, site).0.unwrap();
     let widgets: Vec<_> = request
         .widgets()
@@ -963,6 +963,11 @@ fn the_admin_surfaces_follow_ext_admin() {
     assert_eq!(rows, row);
     assert!(request.settings_fields("permalink", "other").is_empty());
     assert!(request.settings_sections("general").is_empty());
+    on.set_option("ext_admin", "limit");
+    assert_eq!(request.widget(0, "ext_widget"), vec![b'x'; 256 << 10]);
+    on.set_option("ext_admin", "large");
+    assert!(request.widget(0, "ext_widget").is_empty());
+    assert!(request.reports().is_empty());
 }
 
 /// Each item of the admin surfaces refused alone leaves the others and the

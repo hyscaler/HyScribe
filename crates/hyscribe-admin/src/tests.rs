@@ -1859,6 +1859,7 @@ impl crate::dashboard::DashboardSite for Role {
         vec![
             widget("w_core", "normal", "core"),
             widget("w_low", "normal", "low"),
+            widget("w_normal_default", "normal", "default"),
             widget("w_default", "side", "default"),
             widget("w_high", "normal", "high"),
             widget("w_side", "side", "core"),

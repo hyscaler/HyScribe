@@ -33,15 +33,11 @@ pub trait SettingsSite: UsersSite {
 
     /// `do_settings_fields( $page, $section )` over the fields the active
     /// extensions add (SDK 0.9) to a core screen.
-    fn extension_fields(&self, _page: &str, _section: &str) -> String {
-        String::new()
-    }
+    fn extension_fields(&self, page: &str, section: &str) -> String;
 
     /// `do_settings_sections( $page )` over the sections the active
     /// extensions add (SDK 0.9) to a core screen.
-    fn extension_sections(&self, _page: &str) -> String {
-        String::new()
-    }
+    fn extension_sections(&self, page: &str) -> String;
 }
 
 /// A bucket the uploads are kept in.

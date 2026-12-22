@@ -163,7 +163,11 @@ if ( get_option( 'ext_admin' ) ) {
 				'ext_permalink',
 				'Ext permalinks',
 				function () {
-					echo '<p class="ext-permalink-section">Ext permalink settings</p>';
+					if ( 'probe' === get_option( 'ext_admin' ) ) {
+						echo '<p class="ext-permalink-section">Ext permalink settings (' . did_action( 'load-options-permalink.php' ) . ')</p>';
+					} else {
+						echo '<p class="ext-permalink-section">Ext permalink settings</p>';
+					}
 				},
 				'permalink'
 			);

@@ -1132,7 +1132,7 @@ add_filter(
 	'nav_menu_link_attributes',
 	function ( $atts, $menu_item ) use ( $hyscribe_test_values ) {
 		if ( $hyscribe_test_values() ) {
-			$atts['data-ext'] = wp_json_encode( $menu_item->object_id ) . wp_json_encode( $menu_item->url ) . wp_json_encode( $menu_item->current );
+			$atts['data-ext'] = wp_json_encode( $menu_item->object_id ) . wp_json_encode( $menu_item->url ) . wp_json_encode( $menu_item->current ) . wp_json_encode( $menu_item->ext_obj );
 		}
 		return $atts;
 	},
@@ -1162,6 +1162,25 @@ add_filter(
 	},
 	10,
 	3
+);
+
+// Each item opens in a new window and carries a property of its own, which
+// nav_menu_link_attributes reads.
+add_filter(
+	'wp_nav_menu_objects',
+	function ( $items, $args ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			foreach ( $items as $item ) {
+				if ( '' === $item->target ) {
+					$item->target = '_blank';
+				}
+				$item->ext_obj = 'o' . $args->depth;
+			}
+		}
+		return $items;
+	},
+	10,
+	2
 );
 
 add_filter(
@@ -2315,6 +2334,29 @@ add_action(
 		}
 	}
 );
+// The page's own hooks of the header and the footer, and the Plugins
+// screen's: each marks itself with how many of the hooks it follows have run.
+$hyscribe_test_page = 'toplevel_page_hyscribe-test-top';
+foreach (
+	array(
+		"admin_print_styles-$hyscribe_test_page"         => array( 'page-styles', 'admin_enqueue_scripts' ),
+		"admin_print_scripts-$hyscribe_test_page"        => array( 'page-scripts', "admin_print_styles-$hyscribe_test_page" ),
+		"admin_head-$hyscribe_test_page"                 => array( 'page-head', "admin_print_scripts-$hyscribe_test_page" ),
+		"admin_print_footer_scripts-$hyscribe_test_page" => array( 'page-footer-scripts', 'admin_footer' ),
+		"admin_footer-$hyscribe_test_page"               => array( 'page-footer', "admin_print_footer_scripts-$hyscribe_test_page" ),
+		'admin_head-plugins.php'                         => array( 'core-head', 'admin_enqueue_scripts' ),
+		'admin_footer-plugins.php'                       => array( 'core-footer', 'admin_footer' ),
+	) as $hyscribe_test_hook => $hyscribe_test_mark
+) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_admin, $hyscribe_test_mark ) {
+			if ( $hyscribe_test_admin() ) {
+				echo '<!--ext-' . $hyscribe_test_mark[0] . ':' . did_action( $hyscribe_test_mark[1] ) . "-->\n";
+			}
+		}
+	);
+}
 add_action(
 	'admin_footer',
 	function () use ( $hyscribe_test_admin ) {

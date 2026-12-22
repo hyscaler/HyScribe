@@ -326,7 +326,7 @@ pub fn grants() -> Grants {
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects wp_nav_menu \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
@@ -338,6 +338,9 @@ pub fn grants() -> Grants {
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
+             admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
+             admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
+             admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",

@@ -132,6 +132,7 @@ hyscribe_sdk::callbacks! {
         StartEl => start_el,
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
+        MenuObjects => menu_objects,
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
@@ -147,6 +148,13 @@ hyscribe_sdk::callbacks! {
         AdminNotices => admin_notices,
         AllAdminNotices => all_admin_notices,
         AdminFooter => admin_footer,
+        PageStyles => page_styles,
+        PageScripts => page_scripts,
+        PageHead => page_head,
+        PageFooterScripts => page_footer_scripts,
+        PageFooter => page_footer,
+        CoreHead => core_head,
+        CoreFooter => core_footer,
         ActionLinks => action_links,
         RowMeta => row_meta,
         AjaxPing => ajax_ping,
@@ -877,6 +885,45 @@ fn admin_footer(_: Vec<Value>) -> Answer {
     admin_print(format!("<div id=\"ext-admin-footer\">{init}</div>\n"))
 }
 
+/// The hook suffix of the extension's top level page, `$page_hook`.
+const PAGE: &str = "toplevel_page_hyscribe-test-top";
+
+/// A hook of `admin-header.php` or `admin-footer.php` of one screen marks
+/// itself with how many of the hooks it follows have run (SDK 0.9).
+fn page_mark(label: &str, after: &str) -> Answer {
+    let done = hooks::did_action(after);
+    admin_print(format!("<!--ext-{label}:{done}-->\n"))
+}
+
+fn page_styles(_: Vec<Value>) -> Answer {
+    page_mark("page-styles", "admin_enqueue_scripts")
+}
+
+fn page_scripts(_: Vec<Value>) -> Answer {
+    page_mark("page-scripts", &format!("admin_print_styles-{PAGE}"))
+}
+
+fn page_head(_: Vec<Value>) -> Answer {
+    page_mark("page-head", &format!("admin_print_scripts-{PAGE}"))
+}
+
+fn page_footer_scripts(_: Vec<Value>) -> Answer {
+    page_mark("page-footer-scripts", "admin_footer")
+}
+
+fn page_footer(_: Vec<Value>) -> Answer {
+    page_mark("page-footer", &format!("admin_print_footer_scripts-{PAGE}"))
+}
+
+/// `admin_head-plugins.php`: the screen's file is its `$hook_suffix`.
+fn core_head(_: Vec<Value>) -> Answer {
+    page_mark("core-head", "admin_enqueue_scripts")
+}
+
+fn core_footer(_: Vec<Value>) -> Answer {
+    page_mark("core-footer", "admin_footer")
+}
+
 /// `plugin_action_links_{$plugin_file}`: a settings link first.
 fn action_links(args: Vec<Value>) -> Answer {
     let first = args.into_iter().next().unwrap_or(Value::Null);
@@ -1473,7 +1520,7 @@ fn menu_title(args: Vec<Value>) -> Answer {
 fn link_attributes(args: Vec<Value>) -> Answer {
     valued(args, |atts, args| {
         let item = json_of(args.first());
-        let ext = ["object_id", "url", "current"].map(|name| member(&item, name));
+        let ext = ["object_id", "url", "current", "ext_obj"].map(|name| member(&item, name));
         let added = format!("\"data-ext\":{}", json::string(&ext.concat()));
         with_members(atts, &added)
     })
@@ -1503,6 +1550,29 @@ fn submenu_classes(args: Vec<Value>) -> Answer {
             Ok(Value::Json(format!("{open}{comma}\"ext-sub-{depth}\"]")))
         }
         classes => Ok(classes),
+    })
+}
+
+/// `wp_nav_menu_objects`: each item opens in a new window and carries a
+/// property of its own, which `nav_menu_link_attributes` reads.
+fn menu_objects(args: Vec<Value>) -> Answer {
+    valued(args, |items, args| {
+        let Value::Json(items) = items else {
+            return Ok(items);
+        };
+        let arguments = json_of(args.first());
+        let depth = member(&arguments, "depth");
+        let items = items.replace("\"target\":\"\"", "\"target\":\"_blank\"");
+        let marked = items
+            .replace(
+                "\"current_item_parent\":false}",
+                &format!("\"current_item_parent\":false,\"ext_obj\":\"o{depth}\"}}"),
+            )
+            .replace(
+                "\"current_item_parent\":true}",
+                &format!("\"current_item_parent\":true,\"ext_obj\":\"o{depth}\"}}"),
+            );
+        Ok(Value::Json(marked))
     })
 }
 
@@ -4054,7 +4124,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 82] = [
+const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4123,6 +4193,7 @@ const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("walker_nav_menu_start_el", Cb::StartEl, 10, 4),
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
+    ("wp_nav_menu_objects", Cb::MenuObjects, 10, 2),
     ("wp_nav_menu", Cb::Menu, 10, 1),
     ("ext_lookups", Cb::Lookups, 10, 1),
     ("ext_random", Cb::Random, 10, 1),
@@ -4244,6 +4315,13 @@ impl Plugin for Guest {
             ("admin_notices", Cb::AdminNotices),
             ("all_admin_notices", Cb::AllAdminNotices),
             ("admin_footer", Cb::AdminFooter),
+            ("admin_print_styles-toplevel_page_hyscribe-test-top", Cb::PageStyles),
+            ("admin_print_scripts-toplevel_page_hyscribe-test-top", Cb::PageScripts),
+            ("admin_head-toplevel_page_hyscribe-test-top", Cb::PageHead),
+            ("admin_print_footer_scripts-toplevel_page_hyscribe-test-top", Cb::PageFooterScripts),
+            ("admin_footer-toplevel_page_hyscribe-test-top", Cb::PageFooter),
+            ("admin_head-plugins.php", Cb::CoreHead),
+            ("admin_footer-plugins.php", Cb::CoreFooter),
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }

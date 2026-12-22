@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: A search reads its posts once
+
+- A search page ran two statements that each scanned every post's title, excerpt and content for the words: one for the page and one for the count. The page's statement orders by relevance, so it already reads every matching post; it now also returns the count of matches (a window count), and the second scan is gone. A search past its last page, or with no match, still counts apart. Answers are unchanged, and the home page, archives and feeds, which stop at their limit, keep their two statements
+- Searches stay out of the page cache (ADR 0027): an answer that varies by any made up word is not kept
+- The tests of the debug-only statement checks of the writer are skipped in a release build, so the cost measurements run with `--release` again
+- Measured over 5,000 posts of about 2 KB (database time of a search for `post 42`): the page statement 79 ms, the count 77 ms, both at once 84 ms of two scans; one statement now reads once
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

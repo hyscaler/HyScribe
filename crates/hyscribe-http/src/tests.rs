@@ -5931,3 +5931,43 @@ fn a_day_the_month_does_not_have_is_an_invalid_date() {
     assert!(!invalid("year=2026&monthnum=12&day=31"));
     assert!(!invalid("year=2026&day=31"));
 }
+
+/// What a search page costs next to the home page, over 5,000 added posts
+/// of about 2 KB, which are deleted after. `cargo test -p hyscribe-http
+/// --lib -- --ignored --nocapture search_page_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn search_page_costs() {
+    let insert = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_content_filtered, post_type, \
+         post_modified, post_modified_gmt) \
+         SELECT 1, NOW() - INTERVAL seq MINUTE, NOW() - INTERVAL seq MINUTE, \
+         CONCAT('<!-- wp:paragraph --><p>post ', seq, ' ', REPEAT('lorem ipsum dolor sit amet ', 70), \
+         '</p><!-- /wp:paragraph -->'), CONCAT('Cost post ', seq), '', 'publish', \
+         CONCAT('cost-post-', seq), '', '', '', 'post', NOW(), NOW() FROM \
+         (WITH d (d) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9) \
+         SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS seq FROM d a, d b, d c, d e) n \
+         WHERE seq <= 5000";
+    hyscribe_testkit::writes::run_sql(&fixture_config(), insert.into())
+        .await
+        .unwrap();
+    let site = fixture_site(None).await;
+    for uri in ["/", "/?s=post+42", "/?s=lorem", "/?s=zzzz"] {
+        let _ = request(&site, "GET", uri).await;
+        let runs = 20u32;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            let reply = request(&site, "GET", uri).await;
+            assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        }
+        println!("{uri}: {:?} a page", started.elapsed() / runs);
+    }
+    hyscribe_testkit::writes::run_sql(
+        &fixture_config(),
+        "DELETE FROM wp_posts WHERE post_name LIKE 'cost-post-%'".into(),
+    )
+    .await
+    .unwrap();
+}

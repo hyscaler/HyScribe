@@ -660,6 +660,27 @@ impl Db {
         stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
     }
 
+    /// [`Db::posts`] with [`Db::count_posts`]. A search reads every post it
+    /// matches to order them, so its count costs as much again: a page
+    /// that is not full already says how many posts match, and only a full
+    /// one is counted.
+    pub async fn posts_counted(&self, query: &PostQuery) -> Result<(Vec<Post>, u64), DbError> {
+        match page_first(query) {
+            true => {
+                let posts = self.posts(query).await?;
+                let found = match known_count(query, posts.len() as u64) {
+                    Some(found) => found,
+                    None => self.count_posts(query).await?,
+                };
+                Ok((posts, found))
+            }
+            false => {
+                let (posts, found) = tokio::join!(self.posts(query), self.count_posts(query));
+                Ok((posts?, found?))
+            }
+        }
+    }
+
     /// The posts `sql` selects.
     async fn select(&self, sql: Sql) -> Result<Vec<Post>, DbError> {
         let rows = self.all(sql).await?;
@@ -2270,6 +2291,20 @@ fn sticky(query: &PostQuery, found: Vec<Post>) -> (Vec<Post>, Option<PostQuery>,
         ..PostQuery::default()
     });
     (posts, missing, rest)
+}
+
+/// Whether [`Db::posts_counted`] reads the page before it counts: a search
+/// with no sticky posts, which reads every post it matches to order them.
+fn page_first(query: &PostQuery) -> bool {
+    !query.search.is_empty() && query.sticky.is_empty()
+}
+
+/// The count of the posts `query` matches when a page of `shown` posts says
+/// it: a page short of its limit holds the last of them, unless it lies past
+/// them all.
+fn known_count(query: &PostQuery, shown: u64) -> Option<u64> {
+    let short = shown < u64::from(query.limit);
+    (short && (shown > 0 || query.offset == 0)).then(|| u64::from(query.offset) + shown)
 }
 
 /// The statement [`Db::count_posts`] runs for `query`.

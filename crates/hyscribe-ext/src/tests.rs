@@ -899,19 +899,6 @@ impl Site for TestSite {
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
         }
     }
-}
-
-pub(crate) struct Loaded {
-    pub(crate) host: Host,
-    pub(crate) extensions: Arc<Extensions>,
-    pub(crate) folders: Vec<tempfile::TempDir>,
-}
-
-impl Loaded {
-    pub(crate) fn request(&self, site: &Arc<TestSite>) -> Request {
-        let site: Arc<dyn Site> = site.clone();
-        Request::new(&self.host, &self.extensions, site)
-    }
 
     fn has_table(&self, table: &str) -> Result<bool, String> {
         Ok(self.columns(table).is_ok())
@@ -929,6 +916,19 @@ impl Loaded {
             ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
         }
+    }
+}
+
+pub(crate) struct Loaded {
+    pub(crate) host: Host,
+    pub(crate) extensions: Arc<Extensions>,
+    pub(crate) folders: Vec<tempfile::TempDir>,
+}
+
+impl Loaded {
+    pub(crate) fn request(&self, site: &Arc<TestSite>) -> Request {
+        let site: Arc<dyn Site> = site.clone();
+        Request::new(&self.host, &self.extensions, site)
     }
 
     pub(crate) fn record(&self, ext: usize) -> Option<Record> {

@@ -405,7 +405,7 @@ pub(in crate::admin) async fn validate_active(
         .filter(|(_, file)| !gone(file))
         .map(|(entry, _)| entry.clone())
         .collect();
-    if kept.len() < listed.len() {
+    if kept.len() != listed.len() {
         update_option(write, "active_plugins", &Value::Array(kept), None).await?;
     }
     Ok(())

@@ -2,12 +2,18 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-22: A search reads its posts once
+## 2026-12-22: A search counts its matches only when its page is full
 
-- A search page ran two statements that each scanned every post's title, excerpt and content for the words: one for the page and one for the count. The page's statement orders by relevance, so it already reads every matching post; it now also returns the count of matches (a window count), and the second scan is gone. A search past its last page, or with no match, still counts apart. Answers are unchanged, and the home page, archives and feeds, which stop at their limit, keep their two statements
+- A search page ran two statements that each scanned every post's title, excerpt and content for the words: one for the page and one for the count. A page short of its limit already says how many posts match (the offset plus the posts shown), so the count is now taken only for a full page, or for a short one past the matches. Answers are unchanged, and the home page, archives, feeds and a search with sticky posts keep their two statements
 - Searches stay out of the page cache (ADR 0027): an answer that varies by any made up word is not kept
 - The tests of the debug-only statement checks of the writer are skipped in a release build, so the cost measurements run with `--release` again
-- Measured over 5,000 posts of about 2 KB (database time of a search for `post 42`): the page statement 79 ms, the count 77 ms, both at once 84 ms of two scans; one statement now reads once
+- Measured over 5,000 posts of about 2 KB, as database time: a search statement 80 to 100 ms, its count 77 to 110 ms, so a search with few matches now costs one scan instead of two; one with many matches is read and counted one after the other
+
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 

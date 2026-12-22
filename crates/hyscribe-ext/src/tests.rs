@@ -53,6 +53,16 @@ fn post(id: u64, post_type: &str) -> Post {
 
 const FAIL: &str = "the database went away";
 
+/// The columns of the test extension's lookup table.
+const LOOKUP_COLUMNS: [&str; 6] = [
+    "product_id",
+    "min_price",
+    "max_price",
+    "total_sales",
+    "average_rating",
+    "rating_count",
+];
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -990,6 +1000,14 @@ impl Site for TestSite {
                 text("level", "varchar(20)"),
                 text("message", "longtext"),
             ]),
+            "wp_ext_lookup" => Ok(LOOKUP_COLUMNS
+                .iter()
+                .map(|name| ((*name).into(), "bigint(20)".into(), None))
+                .collect()),
+            "wp_comments" => Ok(vec![
+                ("comment_post_ID".into(), "bigint(20) unsigned".into(), None),
+                text("comment_author_email", "varchar(100)"),
+            ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
         }
     }
@@ -1009,6 +1027,20 @@ impl Site for TestSite {
                 ),
             ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
+
+    /// Any var but `refused`, noted.
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        self.note(format!("main_query_var {name} {value:?}"));
+        match name {
+            "refused" => Err("not served".into()),
+            _ => Ok(()),
         }
     }
 }
@@ -3784,6 +3816,7 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod main_query;
 mod pages;
 mod theme;
 

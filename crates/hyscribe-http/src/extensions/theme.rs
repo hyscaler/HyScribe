@@ -267,6 +267,9 @@ struct State {
     folder: Option<std::path::PathBuf>,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
+    /// The `posts_per_page` option as stored, which a main query's page
+    /// size is read against.
+    posts_per_page: Vec<u8>,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
     /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
@@ -392,6 +395,7 @@ impl Theme {
         let mut state = lock(&self.0);
         state.themes = [site.option("stylesheet"), site.option("template")];
         state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
+        state.posts_per_page = site.raw_option("posts_per_page").to_vec();
         let embedded = state.themes[0] == site.theme.slug();
         state.embedded = embedded.then(|| Embedded::of(&site.theme));
     }
@@ -399,6 +403,11 @@ impl Theme {
     /// The folder the themes' packages are installed in.
     pub(crate) fn in_folder(&self, folder: &std::path::Path) {
         lock(&self.0).folder = Some(folder.to_path_buf());
+    }
+
+    /// The `posts_per_page` option as the request's site stores it.
+    pub(crate) fn posts_per_page(&self) -> Vec<u8> {
+        lock(&self.0).posts_per_page.clone()
     }
 
     /// The active theme is an extension.

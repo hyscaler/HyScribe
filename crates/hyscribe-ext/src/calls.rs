@@ -16,7 +16,7 @@ use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
 use hyscribe_sqlcheck::{
-    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+    Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
 };
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
@@ -2391,18 +2391,16 @@ fn readers(state: &mut State, site: &Arc<dyn Site>) -> Result<Shown, SdkError> {
     Ok(readers)
 }
 
-/// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
-/// `[database]` grant and run within what is left of the call's time, that
-/// time counted as the call's; one cut at its limit, or one that takes the
-/// call past its budget, ends the call as a timeout. The server's error is the guest's to read, as `$wpdb` keeps it.
-fn query_db(
+/// The statement `made` makes, checked against the `[database]` grant
+/// (ADR 0025), and the site to run it on.
+fn granted(
     state: &mut State,
-    pieces: Vec<Fragment>,
-) -> wasmtime::Result<Result<Answered, SdkError>> {
+    made: impl FnOnce() -> Result<Prepared, SdkError>,
+) -> Result<(CheckedStatement, Arc<dyn Site>), SdkError> {
     let site = table_prefix(state)
         .and_then(|prefix| state.reading_site().cloned().map(|site| (prefix, site)));
     let loading = matches!(state.phase, Phase::Init);
-    let ready = site.and_then(|(prefix, site)| {
+    site.and_then(|(prefix, site)| {
         // In `init` only the extension's own tables are read, no user rows.
         let readers = match loading {
             true => Shown::Me(0),
@@ -2419,17 +2417,29 @@ fn query_db(
             personal: tables.personal,
             scopes: &scopes,
         };
-        let checked =
-            statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        let checked = checked?;
-        if checked.kind() == Kind::Truncate {
+        let checked = made().and_then(|statement| check(policy, &statement).map_err(refused));
+        checked.map(|checked| (checked, site))
+    })
+}
+
+/// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
+/// `[database]` grant and run within what is left of the call's time, that
+/// time counted as the call's; one cut at its limit, or one that takes the
+/// call past its budget, ends the call as a timeout. The server's error is the guest's to read, as `$wpdb` keeps it.
+fn query_db(
+    state: &mut State,
+    pieces: Vec<Fragment>,
+) -> wasmtime::Result<Result<Answered, SdkError>> {
+    let loading = matches!(state.phase, Phase::Init);
+    let ready = granted(state, || statement(pieces)).and_then(|ready| {
+        if ready.0.kind() == Kind::Truncate {
             no_transaction(state)?;
         }
-        if loading && (checked.kind() != Kind::Select || checked.locking()) {
+        if loading && (ready.0.kind() != Kind::Select || ready.0.locking()) {
             let why = "init reads its own tables with a SELECT that locks nothing";
             return Err(SdkError::Invalid(why.into()));
         }
-        Ok((checked, site))
+        Ok(ready)
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -4504,6 +4514,20 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
             func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
         }),
+        interface!(linker, "main-query", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::get(cx.data(), &name)),
+            func_wrap "set" => |cx: Cx<'_>, (name, value): (String, Lifted)| answer(main_query::set(cx.data(), &name, value)),
+            func_wrap "is" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::is(cx.data(), &name)),
+            func_wrap "add-join" => |mut cx: Cx<'_>, (table, alias, on, columns, left): (String, String, String, Vec<String>, bool)| {
+                answer(main_query::add_join(cx.data_mut(), (&table, &alias, &on), &columns, left))
+            },
+            func_wrap "add-where" => |mut cx: Cx<'_>, (column, compare, value): (String, String, Lifted)| {
+                answer(main_query::add_where(cx.data_mut(), &column, &compare, value))
+            },
+            func_wrap "set-orderby" => |mut cx: Cx<'_>, (columns,): (Vec<(String, bool)>,)| {
+                answer(main_query::set_orderby(cx.data_mut(), columns))
+            },
+        }),
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
@@ -4586,6 +4610,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     ];
     defined.into_iter().collect()
 }
+
+mod main_query;
 
 #[cfg(test)]
 mod tests;

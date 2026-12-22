@@ -3068,6 +3068,153 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
 }
 
+/// The post IDs a page lists, by its post template's classes, or a feed's,
+/// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
+fn listed(url: &str, page: &str) -> String {
+    let ids: Vec<&str> = match url.contains("feed=") {
+        true => page
+            .split("<guid isPermaLink=\"false\">")
+            .skip(1)
+            .filter_map(|rest| rest.split('<').next()?.rsplit_once("?p="))
+            .map(|(_, id)| id)
+            .collect(),
+        false => page
+            .split("wp-block-post post-")
+            .skip(1)
+            .filter_map(|rest| rest.split(' ').next())
+            .collect(),
+    };
+    ids.join(",")
+}
+
+/// The test extension changes the main query through typed calls as the
+/// plugin it stands in for changes it in PHP, its SQL included
+/// (`reference/main-query/golden.sh`): the posts listed and the pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_main_query_changes_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/main-query/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/main-query.tsv");
+    let mut seen = 0;
+    for row in golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+    {
+        let state = if row[0] == "-" { "" } else { row[0] };
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &value, None)
+            .await
+            .unwrap();
+        // A state `sticky-<name>` is `<name>` with post 856 sticky.
+        let sticky = match state.starts_with("sticky-") {
+            true => vec![(Key::Int(0), Value::Int(856))],
+            false => Vec::new(),
+        };
+        update_option(&mut write, "sticky_posts", &Value::Array(sticky), None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let response = live(&site, row[1], "").await;
+        let what = format!("{} {}", row[0], row[1]);
+        assert_eq!(response.status().as_str(), row[2], "{what}");
+        let page = page_of(response).await;
+        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        // What `get()` answers and which conditional tags hold.
+        if state == "vars" {
+            let mut write = writer.begin().await.unwrap();
+            let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+            let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+            drop(write);
+            assert_eq!(got, row[5], "{what}");
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+        let php = crate::tests::as_hyscribe(php);
+        assert!(
+            page == php,
+            "{what}: {}",
+            crate::tests::first_difference(&php, &page)
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 38);
+    // A var `WP_Query` reads that the site does not serve is refused.
+    let mut write = writer.begin().await.unwrap();
+    let probe = Value::String(b"probe".to_vec());
+    update_option(&mut write, "ext_catalog", &probe, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    let mut write = writer.begin().await.unwrap();
+    let ran = hyscribe_write::options::get_option(&mut write, "ext_ran").await;
+    let ran = String::from_utf8(ran.unwrap().to_php_string()).unwrap();
+    drop(write);
+    let refused = "Err(SdkError::Invalid(\"s is not served on the main query\"))";
+    assert!(ran.contains(refused), "{ran}");
+    // A failed read of the terms a `tax_query` names fails the page.
+    let mut write = writer.begin().await.unwrap();
+    let terms = Value::String(b"terms".to_vec());
+    update_option(&mut write, "ext_catalog", &terms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    // The page view's own reads of the terms fail it first; the hooks' read,
+    // which a request with its extensions makes after those, fails the call
+    // and the list.
+    let now = site.reloaded().await.unwrap();
+    let running = crate::extensions::request(&now, false);
+    let per_request = crate::Site { running, ..now };
+    raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
+    assert_eq!(live(&site, "/", "").await.status(), 500);
+    let flags = crate::extensions::main_query::Flags {
+        feed: false,
+        search: false,
+        paged: false,
+        front: true,
+        date: false,
+        archive: false,
+        kinds: Vec::new(),
+    };
+    let asked = std::collections::HashMap::new();
+    let mut query = hyscribe_model::PostQuery::default();
+    let change = crate::extensions::main_query::change;
+    assert!(
+        change(&per_request, &asked, &flags, &mut query)
+            .await
+            .is_err()
+    );
+    let listed = crate::list(
+        &per_request,
+        &asked,
+        false,
+        (hyscribe_model::PostQuery::default(), Default::default()),
+        None,
+    )
+    .await;
+    assert!(listed.is_err());
+    raw_sql(&config, "RENAME TABLE wp_terms_gone TO wp_terms").await;
+    let dropped = "DROP TABLE wp_ext_lookup".to_string();
+    hyscribe_testkit::writes::run_sql(&config, dropped)
+        .await
+        .unwrap();
+}
+
 /// The test extension reads posts' content as the plugin it stands in for
 /// renders it in PHP (`reference/content-reads/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
@@ -3797,7 +3944,10 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert!(location(&act("activate").await).contains("error=true"));
     // An own table whose name ends as another installation's core table's.
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
-    let shop = manifest.replace("own = [\"ext_log\"]", "own = [\"shop_links\"]");
+    let shop = manifest.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"shop_links\"]",
+    );
     std::fs::write(folder.join("hyscribe.ext.toml"), shop).unwrap();
     crate::extensions::tests::approve_every(&installed::find(plugins.path(), FILE).unwrap());
     raw_sql(
@@ -4256,6 +4406,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // scoped tables (`options`, `postmeta`, `usermeta`, `users`) not at all.
     let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.extend(own.map(|privilege| format!("wp_ext_lookup {privilege}")));
     whole.push("wp_posts SELECT of 22 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));

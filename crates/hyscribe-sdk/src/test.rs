@@ -395,6 +395,23 @@ pub struct State {
     pub attachments: BTreeMap<u64, Attachment>,
     /// Each post's thumbnail.
     pub thumbnails: BTreeMap<u64, u64>,
+    /// The main query `main-query` reads and changes.
+    pub main_query: MainQuery,
+}
+
+/// The main query as the `main-query` calls leave it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MainQuery {
+    /// The vars, as `set` leaves them.
+    pub vars: BTreeMap<String, Value>,
+    /// The conditional tags that hold.
+    pub flags: BTreeSet<String>,
+    /// Each join: table, alias, key column, columns and whether `LEFT`.
+    pub joins: Vec<(String, String, String, Vec<String>, bool)>,
+    /// Each condition: column, comparison and value.
+    pub wheres: Vec<(String, String, Value)>,
+    /// The order set, if any.
+    pub orderby: Option<Vec<(String, bool)>>,
 }
 
 /// An attachment as the `attachments` calls read it.

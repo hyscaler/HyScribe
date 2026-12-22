@@ -8,7 +8,7 @@
 //! hooks the theme's callbacks answer; both share its budget.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
@@ -23,6 +23,9 @@ use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
+use crate::main_query::{
+    Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
+};
 use crate::told::told;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
@@ -221,6 +224,10 @@ pub(crate) struct Shared {
     rendering: AtomicBool,
     /// `$wp_settings_errors`: each extension's own entries, by its place.
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
+    /// The main query while its hooks run (ADR 0033).
+    pub(crate) main_query: Mutex<Option<MainQuery>>,
+    /// The conditions the main queries of the request took so far.
+    main_conditions: Arc<AtomicUsize>,
 }
 
 /// An `add_settings_error()` entry: the setting, the code, the message and
@@ -306,6 +313,8 @@ impl Request {
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
+            main_query: Mutex::default(),
+            main_conditions: Arc::default(),
         }))
     }
 
@@ -539,6 +548,47 @@ impl Request {
         let entries: Vec<(usize, usize)> = chain.filter(within).copied().collect();
         self.0
             .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
+    }
+
+    /// The main query of a list page or a feed, its `vars` as
+    /// `WP_Query::parse_query()` leaves them and the conditional tags in
+    /// `flags` true, through `pre_get_posts` and the clause filters (ADR
+    /// 0033): what they changed. Nothing fires when no extension has a
+    /// callback on one.
+    pub fn main_query(&self, vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> Changed {
+        let hooks = [
+            PRE_GET_POSTS,
+            POSTS_WHERE,
+            POSTS_JOIN,
+            POSTS_ORDERBY,
+            POSTS_CLAUSES,
+        ];
+        if !hooks.iter().any(|hook| self.attached(hook)) {
+            return Changed::default();
+        }
+        *lock(&self.0.main_query) =
+            Some(MainQuery::new(vars, flags, self.0.main_conditions.clone()));
+        let argument = || {
+            let main = lock(&self.0.main_query);
+            main.as_ref().map_or(Value::Null, MainQuery::argument)
+        };
+        self.action(PRE_GET_POSTS, &[argument()]);
+        for hook in [POSTS_WHERE, POSTS_JOIN, POSTS_ORDERBY] {
+            self.filter(hook, Value::String(Vec::new()), &[argument()]);
+        }
+        self.filter(POSTS_CLAUSES, MainQuery::clause_texts(), &[argument()]);
+        let main = lock(&self.0.main_query).take().unwrap_or_default();
+        let (changed, refused) = main.changed();
+        if let Some((ext, why)) = refused {
+            let slug = self.0.extensions.list.get(ext).map(|e| e.slug.to_string());
+            lock(&self.0.reports).push(Report {
+                extension: slug.unwrap_or_default(),
+                hook: POSTS_CLAUSES.into(),
+                callback: None,
+                fault: Fault::Guest(format!("its clauses: {why}")),
+            });
+        }
+        changed
     }
 
     /// What an extension answered the request with so far, taken.

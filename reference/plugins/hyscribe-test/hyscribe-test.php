@@ -3478,6 +3478,151 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 	);
 }
 
+// The catalogue's changes to the main query, as WooCommerce's WC_Query makes
+// them, over reference/main-query/content.sql: `ext_catalog` names the state.
+// The extension makes the same changes through typed calls (ADR 0033).
+function hyscribe_test_catalog( $query ) {
+	// A state `sticky-<name>` is `<name>` with a sticky post; see main-query/golden.sh.
+	$state = (string) get_option( 'ext_catalog' );
+	return $query->is_main_query() ? preg_replace( '/^sticky-/', '', $state ) : '';
+}
+
+add_action(
+	'pre_get_posts',
+	function ( $query ) {
+		$state = hyscribe_test_catalog( $query );
+		switch ( $state ) {
+			case 'vars':
+				// What `get()` answers and which conditional tags hold, in a header.
+				$names = array( 'paged', 'posts_per_page', 'orderby', 'order', 's', 'cat', 'p', 'page_id', 'year', 'monthnum', 'm', 'post_type', 'post_status', 'nopaging', 'offset', 'meta_key', 'author', 'name', 'tag', 'category_name', 'feed', 'ignore_sticky_posts', 'no_found_rows', 'unset_var', 'day', 'w', 'hour', 'minute', 'second', 'menu_order', 'attachment_id', 'post_parent', 'fields', 'error', 'preview', 'embed', 'tag_id', 'author_name', 'category__in', 'post__in', 'tag__in', 'author__in', 'post__not_in' );
+				$got   = array();
+				foreach ( $names as $name ) {
+					$got[ $name ] = $query->get( $name );
+				}
+				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular' );
+				$held  = array();
+				foreach ( $tags as $tag ) {
+					if ( $query->$tag() ) {
+						$held[] = $tag;
+					}
+				}
+				header( 'X-Mq-Vars: ' . wp_json_encode( array( 'vars' => $got, 'flags' => $held ) ) );
+				break;
+			case 'price':
+			case 'price-desc':
+			case 'popularity':
+			case 'rating':
+			case 'filter':
+				$query->set( 'orderby', explode( '-', $state )[0] );
+				$query->set( 'order', 'price-desc' === $state ? 'DESC' : 'ASC' );
+				$query->set( 'meta_key', '' );
+				$query->set( 'wc_query', 'product_query' );
+				$query->set( 'post__in', array() );
+				break;
+			case 'hide':
+				$hidden = array(
+					array(
+						'taxonomy' => 'post_tag',
+						'field'    => 'term_taxonomy_id',
+						'terms'    => array( 861 ),
+						'operator' => 'NOT IN',
+					),
+				);
+				$query->set( 'tax_query', $hidden );
+				$query->set( 'posts_per_page', 2 );
+				$query->set( 'orderby', 'title' );
+				$query->set( 'order', 'ASC' );
+				break;
+			case 'terms':
+				$terms = array(
+					array(
+						'taxonomy' => 'category',
+						'field'    => 'slug',
+						'terms'    => array( 'uncategorized' ),
+					),
+					array(
+						'taxonomy' => 'post_tag',
+						'terms'    => array( 860 ),
+						'operator' => 'NOT IN',
+					),
+				);
+				$query->set( 'tax_query', $terms );
+				$query->set(
+					'meta_query',
+					array(
+						array(
+							'key'   => '_ext',
+							'value' => 'x',
+						),
+					)
+				);
+				$query->set( 'post__in', array( 851, 853, 858 ) );
+				$query->set( 'order', 'ASC' );
+				break;
+			case 'per-page':
+				$query->set( 'posts_per_page', 3 );
+				$query->set( 'orderby', 'menu_order title' );
+				$query->set( 'order', 'ASC' );
+				break;
+		}
+	}
+);
+
+function hyscribe_test_lookup_join() {
+	global $wpdb;
+	return " LEFT JOIN {$wpdb->prefix}ext_lookup lookup ON {$wpdb->posts}.ID = lookup.product_id ";
+}
+
+add_filter(
+	'posts_where',
+	function ( $where, $query ) {
+		global $wpdb;
+		$state = hyscribe_test_catalog( $query );
+		// A join that never comes: the query fails and finds nothing.
+		if ( 'dangling' === $state ) {
+			$where .= ' AND gone.x = 1';
+		}
+		if ( 'filter' === $state ) {
+			$where .= $wpdb->prepare( ' AND lookup.min_price <= %f AND lookup.max_price >= %d', 20.0, 10 );
+		}
+		return $where;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'posts_join',
+	function ( $join, $query ) {
+		if ( 'filter' === hyscribe_test_catalog( $query ) ) {
+			$join .= hyscribe_test_lookup_join();
+		}
+		return $join;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'posts_clauses',
+	function ( $clauses, $query ) {
+		$orders = array(
+			'price'      => 'lookup.min_price ASC, lookup.product_id ASC',
+			'price-desc' => 'lookup.max_price DESC, lookup.product_id DESC',
+			'popularity' => 'lookup.total_sales DESC, lookup.product_id DESC',
+			'rating'     => 'lookup.average_rating DESC, lookup.rating_count DESC, lookup.product_id DESC',
+		);
+		$state = hyscribe_test_catalog( $query );
+		if ( isset( $orders[ $state ] ) ) {
+			$clauses['join']   .= hyscribe_test_lookup_join();
+			$clauses['orderby'] = $orders[ $state ];
+		}
+		return $clauses;
+	},
+	10,
+	2
+);
+
 // While `ext_hooks` is `blocks`: three block types registered from block.json
 // (a card that provides context, one hooked into `core/post-title` and
 // `core/post-content`, and one that allows a single instance, hooked last in

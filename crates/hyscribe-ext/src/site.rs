@@ -5,7 +5,7 @@
 //! carry, which cross as `Val`s. Nothing here checks a
 //! grant; the host has, before it calls any of these.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hyscribe_phpser::Value;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
@@ -698,6 +698,15 @@ pub trait Site: Send + Sync {
     /// A read of an attachment, or a post's thumbnail, as a visitor sees
     /// it, answered as PHP answers it.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+    /// Whether the main query serves `$query->set( $name, $value )` on
+    /// `pre_get_posts` (ADR 0033): why not, for a var or a value it cannot
+    /// run as PHP does, given the vars the query holds so far.
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &BTreeMap<String, Value>,
+    ) -> Result<(), String>;
     /// `bytes`, a file of the extension's package, written as `target`
     /// within the uploads folder where no file is there: whether it was.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;

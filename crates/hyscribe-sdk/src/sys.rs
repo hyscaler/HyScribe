@@ -1966,6 +1966,70 @@ pub mod plugin_templates {
     }
 }
 
+pub mod main_query {
+    //! `main-query`: `main_query` holds the query and what was added.
+
+    use alloc::string::String;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, value};
+    use crate::Value;
+
+    pub fn get(name: &str) -> Result<Wire, SdkError> {
+        live("main-query.get", |state| {
+            let value = state.main_query.vars.get(name);
+            value
+                .cloned()
+                .unwrap_or(Value::Text(String::new()))
+                .__to_wit()
+        })
+    }
+
+    pub fn set(name: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.set", |state| {
+            state.main_query.vars.insert(name.into(), value(wire));
+        })
+    }
+
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        live("main-query.is", |state| {
+            state.main_query.flags.contains(name)
+        })
+    }
+
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[String],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        live("main-query.add-join", |state| {
+            let join = (
+                table.into(),
+                alias.into(),
+                on.into(),
+                columns.to_vec(),
+                left,
+            );
+            state.main_query.joins.push(join);
+        })
+    }
+
+    pub fn add_where(column: &str, compare: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.add-where", |state| {
+            let condition = (column.into(), compare.into(), value(wire));
+            state.main_query.wheres.push(condition);
+        })
+    }
+
+    pub fn set_orderby(columns: &[(String, bool)]) -> Result<(), SdkError> {
+        live("main-query.set-orderby", |state| {
+            state.main_query.orderby = Some(columns.to_vec());
+        })
+    }
+}
+
 pub mod random {
     //! `random`: served while registering too. Bytes count up from
     //! `State::drawn`, a draw is its lower bound, a password `x`s.

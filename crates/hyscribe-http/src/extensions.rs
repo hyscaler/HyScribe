@@ -57,6 +57,7 @@ use crate::uploads::attach::save;
 mod attachments;
 mod dates;
 mod helpers;
+pub(crate) mod main_query;
 mod query;
 mod reads;
 mod site_info;
@@ -2020,6 +2021,15 @@ impl hyscribe_ext::Site for Live {
 
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
         self.2.the_content(id)
+    }
+
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        main_query::served(name, value, vars, &self.2.posts_per_page())
     }
 
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {

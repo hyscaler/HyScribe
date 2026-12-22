@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
@@ -42,7 +42,7 @@ actions = [
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after", "restrict_manage_users",
+  "comment_form_logged_in_after", "restrict_manage_users", "pre_get_posts",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -63,7 +63,7 @@ filters = [
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
-  "comment_id_fields", "cancel_comment_reply_link",
+  "comment_id_fields", "cancel_comment_reply_link", "posts_where", "posts_join", "posts_orderby", "posts_clauses",
   "ext_headers", "ext_part", "template_include", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
   "upload_dir", "wp_unique_filename",
 ]
@@ -145,7 +145,7 @@ write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "de
 login_write = true
 
 [database]
-own = ["ext_log"]
+own = ["ext_log", "ext_lookup"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
 indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

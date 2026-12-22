@@ -494,6 +494,52 @@ fn widget_areas() {
     assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
+/// The main query (SDK 0.9): `get` and `is` read what the test host holds,
+/// and what the other calls give is kept.
+#[test]
+fn main_query_calls_are_kept() {
+    use crate::main_query;
+    let host = host();
+    host.state(|state| {
+        state.main_query.flags.insert("is_home".into());
+        state.main_query.vars.insert("paged".into(), Value::Int(2));
+    });
+    assert_eq!(main_query::get("paged"), Ok(Value::Int(2)));
+    assert_eq!(main_query::get("s"), Ok(text("")));
+    assert_eq!(main_query::is("is_home"), Ok(true));
+    assert_eq!(main_query::is("is_search"), Ok(false));
+    assert_eq!(main_query::set("posts_per_page", &Value::Int(4)), Ok(()));
+    let columns = ["min_price"];
+    assert_eq!(
+        main_query::add_join("lookup", "l", "product_id", &columns, true),
+        Ok(())
+    );
+    assert_eq!(
+        main_query::add_where("l.min_price", ">=", &Value::Float(1.5)),
+        Ok(())
+    );
+    assert_eq!(main_query::set_orderby(&[("l.min_price", false)]), Ok(()));
+    host.state(|state| {
+        let held = &state.main_query;
+        assert_eq!(held.vars.get("posts_per_page"), Some(&Value::Int(4)));
+        let join = (
+            "lookup".into(),
+            "l".into(),
+            "product_id".into(),
+            vec!["min_price".into()],
+            true,
+        );
+        assert_eq!(held.joins, [join]);
+        assert_eq!(
+            held.wheres,
+            [("l.min_price".into(), ">=".into(), Value::Float(1.5))]
+        );
+        assert_eq!(held.orderby, Some(vec![("l.min_price".into(), false)]));
+    });
+    host.state(|state| state.fails.insert("main-query.get"));
+    assert_eq!(main_query::get("paged"), Err(failed("main-query.get")));
+}
+
 /// The own tables (SDK 0.7): what each call was given is kept, and a
 /// plugin's `upgrade` and `uninstall` do nothing unless it says.
 #[test]

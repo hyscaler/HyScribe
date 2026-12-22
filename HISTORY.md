@@ -631,6 +631,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
 - An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
 
+## 2026-12-15: The main query's hooks for extensions (ADR 0033, proposed)
+
+- `pre_get_posts` and the clause filters `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` cross for the main query of list pages and feeds, with a new `main-query` interface at the end of the SDK 0.9 world
+- Clauses are typed, never SQL text: a join is a derived table over one of the extension's granted tables, checked by ADR 0025's checker under its grants; conditions bind their values; an order replaces core's. A clause naming a join that never comes makes the query find nothing, as a failed SQL query does in PHP
+- Checked against PHP 7.2 with WooCommerce's catalogue changes made by the test plugin and the test extension
+
 ## 2026-12-14: Uploads written into the folder that was checked
 
 - On Unix, an upload is written into the folder that was checked: the folder is kept open once it is made and checked, and the listing that numbers the file's name, the temporary file, its mode and its final name all work in that open folder, never by path again

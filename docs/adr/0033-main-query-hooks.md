@@ -1,0 +1,44 @@
+# 0033: The main query's hooks for extensions
+
+- Status: Proposed
+- Date: 2026-12-15
+
+## Context
+
+Shop and catalogue plugins change the main query of a page. WooCommerce's `WC_Query` is the reference case: on `pre_get_posts` it sets query vars (`orderby`, `order`, `meta_key`, `posts_per_page`, `tax_query` for the `product_visibility` exclusions and hidden out of stock items, `post__in`), and on `posts_clauses` it adds a `LEFT JOIN` to its `wc_product_meta_lookup` table and replaces the `ORDER BY` to sort by price, popularity or rating, or adds a `WHERE` condition for the price filter. In PHP those clauses are SQL text the plugin builds and WordPress pastes into its query.
+
+HyScribe never runs SQL text an extension builds (ADR 0006). ADR 0025 gives extensions a guarded `$wpdb`: statements parsed, checked against the extension's grants and rebuilt with every value bound. The main query is the host's own statement, made by `hyscribe-db` from fixed fragments, so an extension cannot hand it text, but it needs to say the same things.
+
+## Decision
+
+The hooks cross under their WordPress names and argument order, and an extension changes the query through typed calls of a new `main-query` interface, valid only while one of the hooks runs for the main query of a list page or a feed.
+
+### The hooks
+
+- `pre_get_posts` (an action) fires first, then the filters `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses`, in the order `WP_Query::get_posts()` applies them. The argument standing in for `$query` is the query vars as an array; a clause filter's value is an empty string (`posts_clauses`: an array of the seven clause names, each empty), and what a callback answers is ignored, since the clauses are changed through the calls below
+- Nothing fires when no running extension holds one of them, so a site without such an extension pays nothing. The hooks fire once a page view, under the extension's time budget, as every hook does
+- Sticky posts not on the page are fetched without the extension's clauses. PHP fetches them with a query of its own that has the filters on, but that query is not the main query, so a callback guarded by `is_main_query()`, as WooCommerce's are, skips it; ours stand for that guarded case. A callback with no guard would also change the sticky fetch in PHP, which these hooks do not. A query a clause refused finds nothing, but its sticky posts still show on the first page, as PHP shows them when its SQL fails (`sticky-dangling` in `reference/main-query/requests.list`)
+
+### The calls
+
+- `get(name)` and `set(name, value)` are `$query->get()` and `$query->set()`; `set` is served in `pre_get_posts` only, at most 64 vars for each extension, names of at most 64 bytes and values of at most 64 KiB. The vars served are `posts_per_page` (1 to 100), `orderby` and `order` (any order the extension `query` call serves but `relevance`, the database's order (`none`, `false` or an empty list) and, with a `meta_query`, a key outside core's, whichever of the two is set first), `meta_key` set empty, `meta_query` (as the `query` call reads it, its keys under the manifest's meta grants), `tax_query` (first order clauses joined by `AND`, by `term_id`, `term_taxonomy_id` or `slug`, `IN` or `NOT IN`, the taxonomies the extension may read; children only for a category's terms) and `post__in` (post IDs; an empty list changes nothing, as in PHP). Any other var `WP_Query` reads is refused; a var of the extension's own (`wc_query`) is kept, as `WP_Query` keeps it
+- `is(flag)` answers the conditional tags of the query: `is_main_query`, `is_home`, `is_front_page`, `is_archive`, `is_search`, `is_feed`, `is_paged`, `is_category`, `is_tag`, `is_tax`, `is_author`, `is_date`, `is_year`, `is_month`, `is_day`, `is_post_type_archive` and `is_singular`
+- `add-join(table, alias, on, columns, left)` joins one of the extension's granted tables (own, read or write, ADR 0025) on `on = posts.ID`, reading at most 16 named columns. In `posts_join` or `posts_clauses`
+- `add-where(column, compare, value)` adds `AND column compare value`: a column of `wp_posts` (but the password and the content) or `alias.column` of one of the extension's own joins; `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `LIKE`, `NOT LIKE`, `IS NULL` or `IS NOT NULL`; an integer, a float, a text of at most 4096 bytes or a list of at most 1000 of them. In `posts_where` or `posts_clauses`
+- `set-orderby(list)` replaces the order with at most 16 columns, each ascending or descending. In `posts_orderby` or `posts_clauses`
+
+### What runs
+
+- Each join is a derived table, `(SELECT on AS hs_k, column AS hs_c0, ... FROM {prefix}table) AS hs_jN ON hs_jN.hs_k = {prefix}posts.ID`, whose inner statement is checked by ADR 0025's checker under the extension's policy when it is added, so the grants, the secret columns and the scoped meta rules apply to it as to any statement of the extension. Conditions and orders name the derived table's columns by position, and every value is bound
+- An extension names only its own joins. A condition may name a join added later, as `posts_where` runs before `posts_join`; a reference no join of its own answers when the hooks are done refuses all the clauses, reports the fault on the extension, and the query finds nothing, as PHP's query finds nothing when its SQL fails
+- At most 8 joins, 64 conditions and one order of 16 columns a query, across the extensions. The query vars apply to the query as core reads them; `posts_per_page` is ignored in feeds, as `WP_Query` uses `posts_per_rss` there
+
+### Checked against PHP
+
+The test extension and the plugin it stands in for make WooCommerce's changes in each state of the option `ext_catalog` (orders by price both ways, popularity and rating through a lookup table, the price filter, a hidden tag by `term_taxonomy_id`, a page size and order) over `reference/main-query/content.sql`; the posts listed and the whole pages and feeds match PHP's (`reference/main-query/golden.sh`). The clause model is fuzzed (`ext_sql_clauses`).
+
+## Consequences
+
+- WooCommerce's catalogue orders, its price filter and its visibility and stock exclusions can be ported without SQL text
+- Not served: `GROUP BY`, `DISTINCT`, `fields` and `LIMIT` clauses, `OR` between conditions or conditions across joins, joins on anything but the post ID, `posts_search` and the other query filters, `the_posts`, the relevance order, nested or `OR` tax queries, a hierarchical taxonomy's children but a category's, `posts_per_page` above 100 or `-1`, and singular pages, which the hooks do not reach
+- The SDK's `main-query` interface is added at the end of the 0.9 world; earlier extensions are unchanged

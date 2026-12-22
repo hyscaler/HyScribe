@@ -242,6 +242,10 @@ pub struct PostQuery {
     pub search_columns: Vec<String>,
     /// `tax_query` clauses, all of which a post must meet.
     pub terms: Vec<TermFilter>,
+    /// `tax_query` clauses by `term_taxonomy_id`, which `WP_Tax_Query`
+    /// reads in any taxonomy: posts with one of the IDs, or none of them
+    /// when the flag is set.
+    pub term_taxonomy_ids: Vec<(Vec<u64>, bool)>,
     /// The post format filter, when set.
     pub formats: Option<FormatFilter>,
     /// The sort, each column ascending when its flag is set; none means

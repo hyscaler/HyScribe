@@ -744,6 +744,7 @@ world plugin {
     import users;
     import plugin-templates;
     import block-templates;
+    import main-query;
     export guest;
 }
 
@@ -1257,4 +1258,36 @@ interface block-templates {
     /// the site's saved part of that theme, and the template parts routes
     /// list and answer it as `plugin` sourced.
     register-part: func(name: string, args: part-args) -> result<_, sdk-error>;
+}
+
+/// The main query of a list page or a feed as `pre_get_posts` and the
+/// clause filters see it (ADR 0033): `WP_Query`'s methods on the query
+/// they are handed, served while one of them runs. The clauses are typed,
+/// never SQL text: a join reads a table the `[database]` grant covers, and
+/// a column is a posts column (`ID`, `post_title`, `menu_order` and the
+/// others but the password and the content) or `alias.column` of the
+/// extension's own join. `denied` off those hooks.
+interface main-query {
+    use types.{value, sdk-error};
+
+    /// `$query->get( $name )`: '' for a var not set.
+    get: func(name: string) -> result<value, sdk-error>;
+    /// `$query->set( $name, $value )` on `pre_get_posts`: `invalid` for a
+    /// var the main query cannot run as PHP does, `denied` for a meta key
+    /// or taxonomy not granted; at most 64 vars.
+    set: func(name: string, value: value) -> result<_, sdk-error>;
+    /// `$query->is_home()` and the other conditional tags by name
+    /// (`is_main_query`, `is_search`, `is_tax`...).
+    is: func(name: string) -> result<bool, sdk-error>;
+    /// `posts_join`'s `JOIN`, on it or `posts_clauses`: `table` without the
+    /// prefix, its column `on` holding post IDs, read as `alias` with the
+    /// columns `columns` (1 to 16); `LEFT JOIN` when `left`. At most 8.
+    add-join: func(table: string, alias: string, on: string, columns: list<string>, left: bool) -> result<_, sdk-error>;
+    /// `posts_where`'s `AND {column} {compare} {value}`, on it or
+    /// `posts_clauses`: `=`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`,
+    /// `IN` and `NOT IN` of a list, `IS NULL` and `IS NOT NULL` of null.
+    add-where: func(column: string, compare: string, value: value) -> result<_, sdk-error>;
+    /// `posts_orderby`'s `ORDER BY` in place of core's, on it or
+    /// `posts_clauses`: each column ascending when its flag is set.
+    set-orderby: func(columns: list<tuple<string, bool>>) -> result<_, sdk-error>;
 }

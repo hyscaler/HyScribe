@@ -301,7 +301,7 @@ impl Key {
                 + match bind {
                     Bind::Text(text) => text.len(),
                     Bind::Bytes(bytes) => bytes.len(),
-                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => 0,
+                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => 0,
                 }
         });
         self.text.len() + bound.sum::<usize>()
@@ -357,7 +357,7 @@ fn secret(sql: &str, binds: &[Bind]) -> bool {
     let bound = binds.iter().any(|bind| match bind {
         Bind::Text(text) => named(text.as_bytes()),
         Bind::Bytes(bytes) => named(bytes),
-        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => false,
+        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => false,
     });
     let upper = sql.to_ascii_uppercase();
     named(sql.as_bytes()) || bound || (upper.contains("USERMETA") && upper.contains("LIKE"))

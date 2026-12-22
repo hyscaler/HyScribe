@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    hooks, http, i18n, image_sizes, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -171,6 +171,11 @@ hyscribe_sdk::callbacks! {
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
+        Catalog => catalog_query,
+        CatalogWhere => catalog_where,
+        CatalogJoin => catalog_join,
+        CatalogOrder => catalog_order,
+        CatalogClauses => catalog_clauses,
         Random => random_round,
         Constants => constants_round,
         Headers => headers_round,
@@ -5155,6 +5160,251 @@ fn admin_pages() -> Result<(), SdkError> {
     admin::add_settings_section("hyscribe_test_empty", "Empty", None, page)
 }
 
+/// The catalogue state `ext_catalog` names: the main query changes
+/// WooCommerce's catalogue makes, over the posts and its lookup table.
+fn catalog() -> String {
+    match options::get("ext_catalog") {
+        Ok(Some(Value::Text(state))) => state.strip_prefix("sticky-").map_or(state.clone(), String::from),
+        _ => String::new(),
+    }
+}
+
+/// The posts' lookup table, as WooCommerce's product meta lookup: the
+/// prices, sales and ratings by post.
+const LOOKUP: [&str; 6] = ["product_id", "min_price", "max_price", "total_sales", "average_rating", "rating_count"];
+
+fn lookup_join(left: bool) -> Result<(), SdkError> {
+    main_query::add_join("ext_lookup", "lookup", "product_id", &LOOKUP, left)
+}
+
+/// What each call answered, kept in `ext_ran` for the host's tests.
+fn ran(steps: &[&dyn Debug]) -> Answer {
+    let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
+    let mut kept = match options::get("ext_ran") {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    kept.push_str(&all.join(" "));
+    kept.push('|');
+    options::set("ext_ran", &Value::Text(kept), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `pre_get_posts`: the catalogue's vars on the main query.
+fn catalog_query(_: Vec<Value>) -> Answer {
+    let state = catalog();
+    if state == "probe" {
+        let long = "v".repeat(65);
+        let secret = Value::Json(r#"[{"key":"_secret","value":"1"}]"#.into());
+        let hidden = Value::Json(r#"[{"taxonomy":"ext_none","terms":[1]}]"#.into());
+        let first = ran(&[
+            &main_query::get("paged"),
+            &main_query::get("posts_per_page"),
+            &main_query::is("is_home"),
+            &main_query::is("is_search"),
+            &main_query::is("is_nothing"),
+            &main_query::set("refused", &Value::Int(1)),
+            &main_query::set(&long, &Value::Int(1)),
+            &main_query::set("meta_query", &secret),
+            &main_query::set("tax_query", &hidden),
+            &main_query::set("posts_per_page", &Value::Int(3)),
+            &main_query::get("posts_per_page"),
+            &main_query::set(&"v".repeat(64), &Value::Int(1)),
+            &main_query::set("ext_big", &Value::Text("a".repeat(64 << 10))),
+            &main_query::set("ext_bigger", &Value::Text("a".repeat((64 << 10) + 1))),
+            &main_query::set("s", &Value::Text("x".into())),
+            &main_query::set("ext_json", &Value::Json("{".into())),
+            &lookup_join(true),
+        ]);
+        // At most 64 vars are set; one set already may be set again.
+        let set = |i: usize| main_query::set(&format!("ext_{i}"), &Value::Int(1)).is_ok();
+        let kept = (0..64).filter(|&i| set(i)).count();
+        ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
+        return first;
+    }
+    if state == "vars" {
+        return answer_vars();
+    }
+    if state == "caps" {
+        // 250 clauses fit a query's 256; ten more do not.
+        let clause = r#"{"taxonomy":"category","field":"term_id","terms":[1]}"#;
+        let many = |n: usize| Value::Json(format!("[{}]", vec![clause; n].join(",")));
+        return ran(&[
+            &main_query::set("tax_query", &many(250)),
+            &main_query::set("tax_query", &many(10)),
+        ]);
+    }
+    if !main_query::is("is_main_query").map_err(why)? {
+        return Ok(Value::Null);
+    }
+    let set = |name: &str, value: Value| main_query::set(name, &value).map_err(why);
+    match state.as_str() {
+        "price" | "price-desc" | "popularity" | "rating" | "filter" => {
+            let orderby = state.split('-').next().unwrap_or_default();
+            set("orderby", Value::Text(orderby.into()))?;
+            set("order", Value::Text(if state == "price-desc" { "DESC" } else { "ASC" }.into()))?;
+            set("meta_key", Value::Text(String::new()))?;
+            set("wc_query", Value::Text("product_query".into()))?;
+            set("post__in", Value::Json("[]".into()))?;
+        }
+        "hide" => {
+            let hidden = r#"[{"taxonomy":"post_tag","field":"term_taxonomy_id","terms":[861],"operator":"NOT IN"}]"#;
+            set("tax_query", Value::Json(hidden.into()))?;
+            set("posts_per_page", Value::Int(2))?;
+            set("orderby", Value::Text("title".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        "terms" => {
+            let terms = r#"[{"taxonomy":"category","field":"slug","terms":["uncategorized"]},
+                {"taxonomy":"post_tag","terms":[860],"operator":"NOT IN"}]"#;
+            set("tax_query", Value::Json(terms.into()))?;
+            set("meta_query", Value::Json(r#"[{"key":"_ext","value":"x"}]"#.into()))?;
+            set("post__in", Value::Json("[851,853,858]".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        "per-page" => {
+            set("posts_per_page", Value::Int(3))?;
+            set("orderby", Value::Text("menu_order title".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        _ => {}
+    }
+    Ok(Value::Null)
+}
+
+/// `get()`'s answers and the conditional tags that hold, as JSON in
+/// `ext_vars`, in the shape the PHP plugin sends in `X-Mq-Vars`.
+fn answer_vars() -> Answer {
+    const NAMES: [&str; 43] = [
+        "paged", "posts_per_page", "orderby", "order", "s", "cat", "p", "page_id", "year",
+        "monthnum", "m", "post_type", "post_status", "nopaging", "offset", "meta_key", "author",
+        "name", "tag", "category_name", "feed", "ignore_sticky_posts", "no_found_rows",
+        "unset_var", "day", "w", "hour", "minute", "second", "menu_order", "attachment_id",
+        "post_parent", "fields", "error", "preview", "embed", "tag_id", "author_name",
+        "category__in", "post__in", "tag__in", "author__in", "post__not_in",
+    ];
+    const TAGS: [&str; 16] = [
+        "is_home", "is_front_page", "is_archive", "is_search", "is_feed", "is_paged",
+        "is_category", "is_tag", "is_tax", "is_author", "is_date", "is_year", "is_month",
+        "is_day", "is_post_type_archive", "is_singular",
+    ];
+    let quoted = |text: &str| json::string(text);
+    let mut vars = Vec::new();
+    for name in NAMES {
+        let value = match main_query::get(name).map_err(why)? {
+            Value::Null => "null".to_string(),
+            Value::Bool(on) => on.to_string(),
+            Value::Int(n) => n.to_string(),
+            Value::Float(n) => n.to_string(),
+            Value::Text(text) => quoted(&text),
+            Value::Json(json) => json,
+        };
+        vars.push(format!("{}:{value}", quoted(name)));
+    }
+    let mut held = Vec::new();
+    for tag in TAGS {
+        if main_query::is(tag).map_err(why)? {
+            held.push(quoted(tag));
+        }
+    }
+    let json = format!("{{\"vars\":{{{}}},\"flags\":[{}]}}", vars.join(","), held.join(","));
+    options::set("ext_vars", &Value::Text(json), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `posts_where`: the price filter's range, in `filter`.
+fn catalog_where(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match catalog().as_str() {
+        "probe" => {
+            let list = Value::Json("[1,2]".into());
+            ran(&[
+                &main_query::add_where("lookup.min_price", ">=", &Value::Float(1.5)),
+                &main_query::add_where("ID", "IN", &list),
+                &main_query::add_where("post_password", "=", &Value::Int(1)),
+                &main_query::add_where("ID", "REGEXP", &Value::Int(1)),
+                &main_query::add_where("ID", "IN", &Value::Int(1)),
+                &main_query::add_where("ID", "=", &Value::Json("{".into())),
+                &main_query::set("paged", &Value::Int(1)),
+            ])?;
+        }
+        // Six more conditions fit the query's 256, the seventh does not.
+        "caps" => {
+            let one = || main_query::add_where("ID", ">", &Value::Int(0));
+            ran(&[&one(), &one(), &one(), &one(), &one(), &one(), &one()])?;
+        }
+        // A join that never comes: the query finds nothing.
+        "dangling" => main_query::add_where("gone.x", "=", &Value::Int(1)).map_err(why)?,
+        "filter" if main_query::is("is_main_query").map_err(why)? => {
+            main_query::add_where("lookup.min_price", "<=", &Value::Float(20.0)).map_err(why)?;
+            main_query::add_where("lookup.max_price", ">=", &Value::Int(10)).map_err(why)?;
+        }
+        _ => {}
+    }
+    Ok(value)
+}
+
+/// `posts_join`: the lookup table, in `filter`.
+fn catalog_join(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match catalog().as_str() {
+        "probe" => {
+            ran(&[
+                &lookup_join(true),
+                &lookup_join(false),
+                &main_query::add_join("ext_lookup", "other", "product_id", &["nothing"], false),
+                &main_query::add_join("ext_lookup", "bad name", "product_id", &["min_price"], false),
+                &main_query::add_join("ext_none", "none", "id", &["id"], false),
+                &main_query::add_join("comments", "c", "comment_post_ID", &["comment_author_email"], false),
+            ])?;
+        }
+        "filter" if main_query::is("is_main_query").map_err(why)? => lookup_join(true).map_err(why)?,
+        _ => {}
+    }
+    Ok(value)
+}
+
+/// `posts_orderby`: in `probe`, an order of its join's and the posts' columns.
+fn catalog_order(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    if catalog() == "probe" {
+        ran(&[
+            &main_query::set_orderby(&[("lookup.min_price", false), ("ID", true)]),
+            &main_query::set_orderby(&[]),
+            &main_query::set_orderby(&[("lookup.nothing", true)]),
+            &main_query::set_orderby(&[("ID", true), ("bad name", true)]),
+        ])?;
+    }
+    Ok(value)
+}
+
+/// `posts_clauses`: WooCommerce's orders by price, popularity and rating
+/// over its lookup table.
+fn catalog_clauses(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    let state = catalog();
+    if state == "probe" {
+        ran(&[&main_query::get("posts_per_page"), &main_query::get("orderby")])?;
+        return Ok(value);
+    }
+    let order: &[(&str, bool)] = match state.as_str() {
+        "price" => &[("lookup.min_price", true), ("lookup.product_id", true)],
+        "price-desc" => &[("lookup.max_price", false), ("lookup.product_id", false)],
+        "popularity" => &[("lookup.total_sales", false), ("lookup.product_id", false)],
+        "rating" => &[
+            ("lookup.average_rating", false),
+            ("lookup.rating_count", false),
+            ("lookup.product_id", false),
+        ],
+        _ => return Ok(value),
+    };
+    if main_query::is("is_main_query").map_err(why)? {
+        lookup_join(true).map_err(why)?;
+        main_query::set_orderby(order).map_err(why)?;
+    }
+    Ok(value)
+}
+
 fn why(e: SdkError) -> String {
     match e {
         SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why) => why,
@@ -5284,6 +5534,21 @@ impl Plugin for Guest {
             Err(e) => return Err(why(e)),
         }
         hooks::on_filter("ext_reads", Cb::Reads, 10, 1).map_err(why)?;
+        hooks::on_action("pre_get_posts", Cb::Catalog, 10, 1).map_err(why)?;
+        for (hook, callback) in [
+            ("posts_where", Cb::CatalogWhere),
+            ("posts_join", Cb::CatalogJoin),
+            ("posts_orderby", Cb::CatalogOrder),
+            ("posts_clauses", Cb::CatalogClauses),
+        ] {
+            hooks::on_filter(hook, callback, 10, 2).map_err(why)?;
+        }
+        // The main query is a page view's: in `init` every call fails.
+        let _ = main_query::get("paged");
+        let _ = main_query::set("paged", &Value::Int(1));
+        let _ = lookup_join(true);
+        let _ = main_query::add_where("ID", "=", &Value::Int(1));
+        let _ = main_query::set_orderby(&[("ID", true)]);
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

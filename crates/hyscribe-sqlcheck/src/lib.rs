@@ -10,6 +10,7 @@
 //! No I/O: the host runs a [`CheckedStatement`]'s text with its parameters.
 
 mod check;
+pub mod clauses;
 mod index;
 mod lex;
 mod prepare;

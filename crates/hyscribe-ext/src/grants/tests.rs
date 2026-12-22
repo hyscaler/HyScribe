@@ -39,6 +39,7 @@ fn grants() -> Grants {
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
+        post_statuses: set(&["wpcf7_hold"]),
         templates: set(&["templates/form.php"]),
         theme_part: true,
         block_templates: set(&["single-wpcf7_form"]),

@@ -140,6 +140,7 @@ impl Manifest {
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
         let mut widgets = taken("widgets");
+        let mut post_statuses = taken("post_statuses");
         let mut templates = taken("templates");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
@@ -212,6 +213,7 @@ impl Manifest {
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
                 widgets: widgets.names("registers"),
+                post_statuses: post_statuses.names("registers"),
                 templates: templates.names("own"),
                 theme_part: templates.flag("theme_part"),
                 block_templates: capabilities.names("block_templates"),
@@ -255,6 +257,7 @@ impl Manifest {
             uploads,
             headers,
             widgets,
+            post_statuses,
             templates,
         ] {
             keys.done()?;
@@ -337,6 +340,11 @@ impl Manifest {
             ),
             ("[users] write", &self.grants.user_writes, USER_WRITES),
             ("[widgets] registers", &self.grants.widgets, HEADERS),
+            (
+                "[post_statuses] registers",
+                &self.grants.post_statuses,
+                HEADERS,
+            ),
             ("[templates] own", &self.grants.templates, HEADERS),
             (
                 "[capabilities] block_templates",

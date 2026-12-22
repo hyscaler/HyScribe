@@ -78,6 +78,17 @@ $plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plu
 	);
 };
 
+// A case that starts with the Sample Page in the trash and its ID in `ext_probe`.
+$plugins_trashed = function ( $case ) {
+	$setup         = $case['setup'];
+	$case['setup'] = function () use ( $setup ) {
+		$setup();
+		wp_trash_post( 2 );
+		update_option( 'ext_probe', 2 );
+	};
+	return $case;
+};
+
 // A case whose plugin has its placeholder image, a picture of the corpus,
 // and whose files in the uploads folder are deleted after.
 $plugins_uploads = function ( $case ) {
@@ -158,6 +169,10 @@ return array(
 	'admin-plugins-activate-roles'      => $plugins_case( array(), null, 'activate', 'roles' ),
 	'admin-plugins-activate-uploads'    => $plugins_uploads( $plugins_case( array(), null, 'activate', 'uploads' ) ),
 	'admin-plugins-activate-shop'       => $plugins_case( array(), null, 'activate', 'shop' ),
+	'admin-plugins-activate-counts'     => $plugins_case( array(), null, 'activate', 'counts' ),
+	'admin-plugins-activate-statuses'   => $plugins_case( array(), null, 'activate', 'statuses' ),
+	'admin-plugins-activate-untrash'    => $plugins_trashed( $plugins_case( array(), null, 'activate', 'untrash' ) ),
+	'admin-plugins-activate-fresh'      => $plugins_case( array(), null, 'activate', 'fresh' ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),

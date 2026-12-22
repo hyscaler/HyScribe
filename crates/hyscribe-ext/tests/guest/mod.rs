@@ -272,6 +272,9 @@ impl Site for Quiet {
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Ok(false)
     }
+    fn untrash_page(&self, _: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -386,7 +389,7 @@ pub fn grants() -> Grants {
              cancel_comment_reply_link ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
@@ -410,7 +413,7 @@ pub fn grants() -> Grants {
         core_posts: names("page"),
         post_writes: names("rest page"),
         taxonomies: names(
-            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_tally ext_tally_set",
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
@@ -450,6 +453,7 @@ pub fn grants() -> Grants {
         widgets: names(
             "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
         ),
+        post_statuses: names("ext_hold ext_closed"),
         templates: names("templates/ext-archive.php"),
         theme_part: true,
         block_templates: names(

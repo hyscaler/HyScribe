@@ -183,6 +183,16 @@ pub async fn wp_untrash_post(
     untrash(write, ctx, (id, previous), None).await
 }
 
+/// `wp_untrash_post( $id )` of a page, to a draft: false for no such page;
+/// a post of another type is refused, as an extension's write of one is.
+pub async fn wp_untrash_page(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    match write.post(id).await? {
+        None => Ok(false),
+        Some(post) if post.post_type != "page" => Err(Error::Refused("invalid_post_type")),
+        Some(_) => untrash(write, ctx, (id, false), None).await,
+    }
+}
+
 /// [`wp_untrash_post`] of a post of a type `registered` describes where an
 /// extension registered it.
 pub(super) async fn untrash(

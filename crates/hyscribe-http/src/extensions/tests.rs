@@ -342,6 +342,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             name: "ext_item".into(),
             args: json(r#"{"public":true}"#),
             taxonomies: vec!["ext_kind".into()],
+            statuses: Vec::new(),
         };
         let id = *posts[2].as_ref().unwrap();
         let terms = term_writes(&online, id);
@@ -512,6 +513,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         name: "ext_item".into(),
         args: json(r#"{"public":true}"#),
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
     let new = NewPost::Own(own.args.clone(), Vec::new());
@@ -558,6 +560,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         name: "ext_kind".into(),
         hierarchical: true,
         object_types: Vec::new(),
+        counter: None,
     };
     let terms = asked(&page, move |live| {
         live.write_terms(&TermCall::Delete(kind, 1))
@@ -572,6 +575,7 @@ fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {
         name: "ext_cat".into(),
         hierarchical: true,
         object_types: vec!["ext_item".into()],
+        counter: None,
     };
     let args = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let insert = |name: &str, given: &str| TermCall::Insert(own.clone(), name.into(), args(given));
@@ -996,6 +1000,7 @@ fn what_is_not_served_yet() {
         name: "ext_cat".into(),
         hierarchical: true,
         object_types: Vec::new(),
+        counter: None,
     };
     let delete = hyscribe_ext::TermCall::Delete(own, 1);
     let unwritten = unserved
@@ -1006,6 +1011,7 @@ fn what_is_not_served_yet() {
         name: "ext_item".into(),
         args: Value::Null,
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
     let removed = live.remove_post(1, &own, Removal::Trash);
@@ -2138,6 +2144,7 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
         name: "ext_item".into(),
         args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     let failed = asked(&live, move |live| {
         let none = Value::Null;

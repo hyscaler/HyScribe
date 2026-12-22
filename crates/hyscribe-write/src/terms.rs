@@ -24,7 +24,7 @@ mod objects;
 pub use edit::{Deletion, wp_delete_term, wp_insert_term, wp_update_term};
 pub(crate) use objects::update_term_count;
 pub use objects::{
-    TermList, TermRef, wp_remove_object_terms, wp_set_object_terms, wp_set_post_categories,
+    TermList, TermRef, wp_update_post_term_count, wp_remove_object_terms, wp_set_object_terms, wp_set_post_categories,
     wp_set_post_terms,
 };
 
@@ -98,6 +98,9 @@ pub struct Registered {
     /// `$object_type`: post types the extension registered, whose published
     /// posts `_update_post_term_count()` counts.
     pub object_types: Vec<String>,
+    /// Its `update_count_callback`, when it is not `_update_post_term_count()`:
+    /// the name of a callback of the extension's own.
+    pub counter: Option<String>,
 }
 
 /// The taxonomy a term write is of: a core one, or one an extension

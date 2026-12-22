@@ -248,7 +248,8 @@ pub mod meta {
     }
 }
 
-/// `register_post_type()` and `register_taxonomy()`, in `init`.
+/// `register_post_type()`, `register_taxonomy()` and `register_post_status()`,
+/// in `init`.
 pub mod content {
     use alloc::string::String;
 
@@ -267,6 +268,14 @@ pub mod content {
         args: &str,
     ) -> Result<(), SdkError> {
         wit::register_taxonomy(name, object_types, args)
+    }
+
+    /// `register_post_status( $name, $args )` of a status the manifest names
+    /// under `[post_statuses] registers`, its arguments as JSON: `label`,
+    /// `label_count`, `public`, `exclude_from_search`,
+    /// `show_in_admin_all_list` and `show_in_admin_status_list`.
+    pub fn register_post_status(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register_post_status(name, args)
     }
 }
 
@@ -1896,6 +1905,20 @@ pub mod terms {
         append: bool,
     ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
         wit::set_object_terms(object_id, terms, taxonomy, append)
+    }
+
+    /// `_update_post_term_count( $terms, $taxonomy )`, in the callback the
+    /// taxonomy's `update_count_callback` names: an action the plugin adds
+    /// on a hook of that name, which is handed the term taxonomy IDs and
+    /// the taxonomy. Denied anywhere else, and for a term it was not given.
+    pub fn count_posts(taxonomy: &str, term_taxonomy_ids: &[u64]) -> Result<(), SdkError> {
+        wit::count_posts(taxonomy, term_taxonomy_ids)
+    }
+
+    /// Sets the `count` of the term taxonomy `term_taxonomy_id`, in the same
+    /// callback, as one does with `$wpdb->update()` of `term_taxonomy`.
+    pub fn set_count(taxonomy: &str, term_taxonomy_id: u64, count: u64) -> Result<(), SdkError> {
+        wit::set_count(taxonomy, term_taxonomy_id, count)
     }
 }
 

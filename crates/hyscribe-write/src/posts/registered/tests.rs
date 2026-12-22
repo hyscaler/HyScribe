@@ -44,6 +44,7 @@ async fn database_errors_end_every_step() {
                 name: "ext_kind".into(),
                 hierarchical: false,
                 object_types: vec!["ext_item".into()],
+                counter: None,
             };
             given.registered_terms = vec![(kind, Value::String(b"Red".to_vec()))];
             let prepared = wp_insert_post_data(w, &admin(), given, &post_type).await?;
@@ -411,6 +412,7 @@ async fn registered_terms_come_from_texts_and_lists() {
         name: name.into(),
         hierarchical: false,
         object_types: vec!["ext_item".into()],
+        counter: None,
     };
     // An ID of no term of the taxonomy is skipped, as PHP skips it.
     let green = Value::Array(vec![

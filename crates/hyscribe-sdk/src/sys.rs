@@ -379,6 +379,12 @@ pub mod content {
                 .push((name.into(), object_types, args.into()));
         })
     }
+
+    pub fn register_post_status(name: &str, args: &str) -> Result<(), SdkError> {
+        registering("content.register-post-status", |state| {
+            state.post_statuses.push((name.into(), args.into()));
+        })
+    }
 }
 
 pub mod query {
@@ -2152,6 +2158,14 @@ pub mod terms {
     ) -> Result<Result<Vec<u64>, (String, u64)>, SdkError> {
         let done = format!("set {object} {terms} {taxonomy} {append}");
         kept(done).map(|place| Ok(alloc::vec![place]))
+    }
+
+    pub fn count_posts(taxonomy: &str, tt_ids: &[u64]) -> Result<(), SdkError> {
+        kept(format!("count {taxonomy} {tt_ids:?}")).map(drop)
+    }
+
+    pub fn set_count(taxonomy: &str, tt_id: u64, count: u64) -> Result<(), SdkError> {
+        kept(format!("set-count {taxonomy} {tt_id} {count}")).map(drop)
     }
 }
 

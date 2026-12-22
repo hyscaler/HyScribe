@@ -503,6 +503,9 @@ fn activation_asks_the_shape_of_a_table() -> Result<(), Fault> {
     Ok(())
 }
 
+/// What a count write outside its taxonomy's callback is refused with.
+const OUTSIDE: &str = "counts are written by the taxonomy's own update_count_callback, of the terms it was given";
+
 /// What the `ext_db` filter's shop round answers.
 fn shop_round(request: &Request) -> String {
     let answered = request.filter("ext_db", text("shop"), &[]);
@@ -557,10 +560,12 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
         "Ok(7)".into(),
         invalid("post_author is not served"),
         failed("a page is inserted in activate and upgrade only"),
+        denied(OUTSIDE),
+        denied(OUTSIDE),
     ];
     assert_eq!(shop_round(&request), expected.join(" "));
     let logged = site.logged();
-    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"] }"#;
+    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"], counter: None }"#;
     let calls = [
         format!(r#"Insert({own}, [116, 97, 107, 101, 110], Array([]))"#),
         format!("Update({own}, 9, Array([]))"),
@@ -579,6 +584,58 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
     let skipped =
         r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}} as {"public":true} []"#;
     assert!(site.logged().contains(&skipped.to_string()));
+    Ok(())
+}
+
+/// A taxonomy's `update_count_callback` runs the extension's action of that
+/// name in an instance of its own, and may count or set the counts of the
+/// term taxonomy IDs it was handed and no others.
+#[test]
+fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let own = |counter: &str, name: &str| {
+        format!(
+            r#"OwnTaxonomy {{ name: "{name}", hierarchical: false, object_types: ["ext_note"], counter: Some("{counter}") }}"#
+        )
+    };
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5, 6]));
+    let counted = format!("Count({}, [5, 6])", own("ext_tally_count", "ext_tally"));
+    assert!(site.logged().contains(&counted), "{:?}", site.logged());
+    assert!(request.term_count("ext_tally_set", "ext_tally_set", &[5]));
+    let set = "SetCount(5, 7)".to_string();
+    assert!(site.logged().contains(&set));
+    assert_eq!(
+        site.option("ext_ran"),
+        Some(text("ext_tally:2;ext_tally_set:1;"))
+    );
+    // A callback the taxonomy does not name, a taxonomy no extension has.
+    assert!(!request.term_count("ext_tally", "ext_other", &[5]));
+    assert!(!request.term_count("ext_cat", "ext_tally_count", &[5]));
+    assert!(!request.term_count("nothing", "ext_tally_count", &[5]));
+    Ok(())
+}
+
+/// A count callback counts neither a term it was not handed, nor another
+/// taxonomy's, nor sets the counts its own taxonomy's callback does not.
+#[test]
+fn a_count_callback_counts_no_other_term() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "stray");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let denied = format!("Err(SdkError::Denied({OUTSIDE:?}))");
+    let other = r#"Err(SdkError::Denied("taxonomy category is not in the manifest"))"#;
+    let expected = format!("[{denied}, {denied}, {denied}, {other}]");
+    assert_eq!(site.option("ext_ran"), None);
+    assert!(
+        !site.logged().iter().any(|call| call.starts_with("Count")),
+        "{:?}",
+        site.logged()
+    );
+    assert_eq!(site.option("ext_locale"), Some(text(&expected)));
     Ok(())
 }
 

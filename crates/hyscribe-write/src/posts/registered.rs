@@ -34,6 +34,9 @@ pub struct PostType {
     rewrite: bool,
     /// The taxonomies registered for it, whose terms its writes leave unported.
     taxonomies: Vec<String>,
+    /// The post statuses the extension registered, besides core's draft,
+    /// publish and future, which its posts may have.
+    statuses: Vec<String>,
 }
 
 impl PostType {
@@ -73,6 +76,7 @@ impl PostType {
             query_var,
             rewrite: lookup(entries, "rewrite") != Some(&Value::Bool(false)),
             taxonomies: Vec::new(),
+            statuses: Vec::new(),
         })
     }
 
@@ -80,6 +84,18 @@ impl PostType {
     #[must_use]
     pub fn with_taxonomies(self, taxonomies: Vec<String>) -> PostType {
         PostType { taxonomies, ..self }
+    }
+
+    /// The type with the post statuses its extension registered.
+    #[must_use]
+    pub fn with_statuses(self, statuses: Vec<String>) -> PostType {
+        PostType { statuses, ..self }
+    }
+
+    /// Whether the type's posts may have `status`: a draft, published or
+    /// scheduled, or one its extension registered.
+    pub(super) fn serves(&self, status: &str) -> bool {
+        ["draft", "publish", "future"].contains(&status) || self.statuses.iter().any(|s| s == status)
     }
 
     /// Whether post `id` is there to write, refused when it is of another

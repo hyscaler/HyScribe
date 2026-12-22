@@ -184,6 +184,8 @@ hyscribe_sdk::callbacks! {
         PageTemplate => page_template,
         TemplateInclude => template_include,
         PartRound => part_round,
+        Tally => tally,
+        TallySet => tally_set,
     }
 }
 
@@ -245,7 +247,105 @@ fn core_round(_: Vec<Value>) -> Answer {
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 5),
         &hooks::restore_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 0),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 0),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 10),
+        &hooks::remove_core("publish_post", "_delete_option_fresh_site", 0),
+        &hooks::restore_core("publish_page", "_delete_option_fresh_site", 0),
     ])
+}
+
+/// The term taxonomy IDs a count callback is handed, from the JSON list.
+fn handed(args: &[Value]) -> Vec<u64> {
+    match args.first() {
+        Some(Value::Json(list)) => list
+            .trim_matches(['[', ']'])
+            .split(',')
+            .filter_map(|id| id.trim().parse().ok())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a count callback ran for, appended to `ext_ran`.
+fn counted(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
+    let ran = match options::get("ext_ran")? {
+        Some(Value::Text(ran)) => ran,
+        _ => String::new(),
+    };
+    options::set("ext_ran", &Value::Text(format!("{ran}{taxonomy}:{};", ids.len())), None).map(drop)
+}
+
+/// `ext_tally`'s `update_count_callback`: core's count of the posts.
+fn tally(args: Vec<Value>) -> Answer {
+    let ids = handed(&args);
+    // A term it was not handed, and another taxonomy's, as its callback must not count.
+    if switched().as_deref() == Some("stray") {
+        let strays = [
+            terms::count_posts("ext_tally", &[9_999]),
+            terms::count_posts("ext_tally_set", &ids),
+            terms::set_count("ext_tally", ids.first().copied().unwrap_or_default(), 1),
+            terms::count_posts("category", &ids),
+        ];
+        options::add("ext_locale", &Value::Text(format!("{strays:?}")), None).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    terms::count_posts("ext_tally", &ids).map_err(why)?;
+    counted("ext_tally", &ids).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `ext_tally_set`'s `update_count_callback`: a count of its own, as
+/// WooCommerce writes its recounted totals.
+fn tally_set(args: Vec<Value>) -> Answer {
+    let ids = handed(&args);
+    for id in &ids {
+        terms::set_count("ext_tally_set", *id, 7).map_err(why)?;
+    }
+    counted("ext_tally_set", &ids).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The writes of the `counts` state: terms written and set on a post of
+/// taxonomies whose counts the extension's callbacks make.
+fn count_terms() -> Result<(), SdkError> {
+    let note = posts::insert(
+        r#"{"post_type":"ext_note","post_status":"publish","post_title":"Counted","tax_input":{"ext_tally":["Red"],"ext_tally_set":["Blue"]}}"#,
+    )?;
+    terms::set_object_terms(note, r#"["Green"]"#, "ext_tally", true)?;
+    terms::set_object_terms(note, "[]", "ext_tally_set", false)?;
+    let (term, _) = terms::insert("ext_tally", "Gone", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    terms::delete("ext_tally", term).map(drop)
+}
+
+/// The writes of the `statuses` state: a post of a status the extension
+/// registered, moved to another and back to the trash and out of it.
+fn hold_note() -> Result<(), SdkError> {
+    let note = posts::insert(r#"{"post_type":"ext_note","post_status":"ext_hold","post_title":"Held"}"#)?;
+    posts::update(&format!(r#"{{"ID":{note},"post_status":"ext_closed"}}"#))?;
+    posts::trash(note)?;
+    let untrashed = posts::untrash(note)?;
+    options::add("ext_locale", &Value::Text(untrashed.to_string()), None).map(drop)
+}
+
+/// The page of `ext_probe` taken out of the trash, as an installer reuses
+/// the page it made before.
+fn untrash_page() -> Result<(), SdkError> {
+    let id = match options::get("ext_probe")? {
+        Some(Value::Text(id)) => id.parse().unwrap_or_default(),
+        Some(Value::Int(id)) => u64::try_from(id).unwrap_or_default(),
+        _ => 0,
+    };
+    let done = posts::untrash(id)?;
+    options::add("ext_locale", &Value::Text(done.to_string()), None).map(drop)
+}
+
+/// Core's `fresh_site` flag, left as the activation finds it: its callback
+/// taken off both publish hooks, then a page published.
+fn keep_fresh() -> Result<(), SdkError> {
+    hooks::remove_core("publish_post", "_delete_option_fresh_site", 0)?;
+    hooks::remove_core("publish_page", "_delete_option_fresh_site", 0)?;
+    shop_page("shop", "Shop", "").map(drop)
 }
 
 fn trap(_: Vec<Value>) -> Answer {
@@ -683,6 +783,8 @@ fn shop_round() -> Answer {
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"category":[1]}}"#),
         &posts::insert(r#"{"post_type":"ext_item","post_author":1}"#),
         &posts::insert(r#"{"post_type":"page"}"#),
+        &terms::count_posts("ext_tally", &[5]),
+        &terms::set_count("ext_tally_set", 5, 7),
     ])
 }
 
@@ -4622,6 +4724,9 @@ fn in_init() -> String {
         &content::register_taxonomy("category", &[], "{}"),
         &content::register_taxonomy("ext_kind", &["page".into()], "{}"),
         &content::register_taxonomy("ext_kind", &["ext_item".into()], "{"),
+        &content::register_post_status("publish", "{}"),
+        &content::register_post_status("ext_hold", "{"),
+        &content::register_post_status("ext_hold", r#"{"public":1}"#),
         &meta::register(ObjectKind::Post, "ext_item", "_wp_x", "{}"),
         &meta::register(ObjectKind::Post, "ext_item", "_ext", "{"),
         &shortcodes::register("gallery", Cb::Shortcode),
@@ -4720,6 +4825,9 @@ Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("taxonomy category is not in the manifest"))
 Err(SdkError::Denied("post type page is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
+Err(SdkError::Denied("post status publish is not in the manifest"))
+Err(SdkError::Invalid("not JSON"))
+Err(SdkError::Invalid("public is of another type"))
 Err(SdkError::Denied("meta key _wp_x is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("shortcode gallery is not in the manifest"))
@@ -4930,6 +5038,11 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        hooks::on_action("ext_tally_count", Cb::Tally, 10, 2).map_err(why)?;
+        hooks::on_action("ext_tally_set", Cb::TallySet, 10, 2).map_err(why)?;
+        let held = r#"{"label":"Held","public":false,"exclude_from_search":true,"show_in_admin_all_list":false,"show_in_admin_status_list":false,"label_count":["Held (%s)","Held (%s)"]}"#;
+        content::register_post_status("ext_hold", held).map_err(why)?;
+        content::register_post_status("ext_closed", r#"{"label":"Closed"}"#).map_err(why)?;
         hooks::on_action("ext_event", Cb::Event, 10, 1).map_err(why)?;
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
@@ -5012,6 +5125,11 @@ impl Plugin for Guest {
             // A store's own categories, which its term writes reach.
             let hierarchical = r#"{"hierarchical":true}"#;
             content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical).map_err(why)?;
+            // Taxonomies whose counts the extension's own callbacks make.
+            let tally = r#"{"update_count_callback":"ext_tally_count"}"#;
+            content::register_taxonomy("ext_tally", &["ext_note".into()], tally).map_err(why)?;
+            let set = r#"{"update_count_callback":"ext_tally_set"}"#;
+            content::register_taxonomy("ext_tally_set", &["ext_note".into()], set).map_err(why)?;
             // One whose term writes are not ported, for its `tax_input`.
             let odd = r#"{"default_term":"none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
@@ -5107,6 +5225,10 @@ impl Plugin for Guest {
                     Some("roles") => add_roles().map_err(why),
                     Some("uploads") => place_uploads().map_err(why),
                     Some("shop") => open_shop().map_err(why),
+                    Some("counts") => count_terms().map_err(why),
+                    Some("statuses") => hold_note().map_err(why),
+                    Some("untrash") => untrash_page().map_err(why),
+                    Some("fresh") => keep_fresh().map_err(why),
                     // The lifecycle's refusals: a page that is not a draft or
                     // published, or with fields the grants do not reach.
                     Some("page-refusals") => {

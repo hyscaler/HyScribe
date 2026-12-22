@@ -34,6 +34,7 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("widgets.registers", |g| &mut g.widgets),
+    ("post_statuses.registers", |g| &mut g.post_statuses),
     ("templates.own", |g| &mut g.templates),
     ("capabilities.block_templates", |g| &mut g.block_templates),
     ("hooks.sensitive", |g| &mut g.sensitive),
@@ -167,6 +168,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("widgets.registers", "Widgets it registers"),
+    ("post_statuses.registers", "Post statuses it registers"),
     ("templates.own", "Page templates it may take over"),
     (
         "templates.theme_part",
@@ -400,6 +402,7 @@ fn every_field(grants: Grants, tables: Tables) {
         profiles: _,
         logins: _,
         widgets: _,
+        post_statuses: _,
         templates: _,
         theme_part: _,
         user_meta: _,

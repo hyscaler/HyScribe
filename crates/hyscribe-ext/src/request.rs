@@ -200,6 +200,12 @@ pub(crate) struct Shared {
     slots: Vec<Mutex<Instance>>,
     /// A theme's instance for `render`.
     renders: Vec<Mutex<Instance>>,
+    /// Each extension's instance for its `update_count_callback`, which
+    /// runs while the extension's own is in the host call that counts.
+    counters: Vec<Mutex<Instance>>,
+    /// The count callback running: its extension, taxonomy and the term
+    /// taxonomy IDs it was handed, which are all it may count.
+    counting: Mutex<Option<Counting>>,
     ledgers: Vec<Mutex<Ledger>>,
     current: Mutex<Vec<String>>,
     did: Mutex<BTreeMap<String, u32>>,
@@ -269,6 +275,10 @@ pub struct Included {
     pub file: String,
 }
 
+/// An `update_count_callback` running: the extension, the taxonomy and the
+/// term taxonomy IDs it was handed.
+pub(crate) type Counting = (usize, String, Vec<u64>);
+
 /// The active extensions in one request.
 pub struct Request(pub(crate) Arc<Shared>);
 
@@ -283,6 +293,8 @@ impl Request {
             me: me.clone(),
             slots: each(),
             renders: each(),
+            counters: each(),
+            counting: Mutex::default(),
             ledgers: extensions.list.iter().map(|_| Mutex::default()).collect(),
             current: Mutex::default(),
             did: Mutex::default(),
@@ -453,6 +465,13 @@ impl Request {
                 .flat_map(|e| e.post_types().iter().cloned())
                 .collect(),
         )
+    }
+
+    /// Whether a running extension registered the post status `name`.
+    pub fn post_status_registered(&self, name: &str) -> bool {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let mut statuses = running.flat_map(|e| e.post_statuses());
+        statuses.any(|(status, _)| status == name)
     }
 
     /// The taxonomies the request's extensions registered, but a disabled
@@ -732,6 +751,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
         core: &mut dyn FnMut(Option<i32>, Value) -> Value,
     ) -> Value {
         Request::filtering(self, hook, value, args, core)
+    }
+
+    fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+        self.0.count_terms(taxonomy, callback, tt_ids)
     }
 
     fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
@@ -1109,8 +1132,20 @@ impl Shared {
         args: &[Value],
         registered: Registered<'_>,
     ) -> Option<Value> {
+        self.call_in(&self.slots, (ext, callback), hook, args, registered)
+    }
+
+    /// [`Shared::call`] in the instance `slots` keeps for the extension.
+    fn call_in(
+        &self,
+        slots: &[Mutex<Instance>],
+        (ext, callback): (usize, u32),
+        hook: &str,
+        args: &[Value],
+        registered: Registered<'_>,
+    ) -> Option<Value> {
         // A slot held is the extension running: it is never entered twice.
-        let slot = self.slots.get(ext).and_then(|slot| slot.try_lock().ok());
+        let slot = slots.get(ext).and_then(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
             return None;
         };
@@ -1144,6 +1179,51 @@ impl Shared {
         };
         self.report(extension, hook, Some(callback), fault);
         None
+    }
+
+    /// `call_user_func( $taxonomy->update_count_callback, $terms, $taxonomy )`:
+    /// the first callback on `callback` of the extension that registered
+    /// `taxonomy`, in an instance of its own, so it runs also while the
+    /// extension is in the call that counts. Whether it ran.
+    pub(crate) fn count_terms(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+        let owner = self.extensions.list.iter().enumerate();
+        let owner = owner.into_iter().find(|(_, extension)| {
+            let registered = &extension.registered;
+            registered.taxonomies.iter().any(|t| t.name == taxonomy)
+        });
+        let hook = owner.and_then(|(ext, extension)| {
+            let hooks = extension.registered.hooks.iter();
+            let hook = hooks.filter(|hook| hook.action && hook.hook == callback);
+            hook.min_by_key(|hook| hook.priority).map(|hook| (ext, hook))
+        });
+        let Some((ext, hook)) = hook else {
+            return false;
+        };
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let ids = tt_ids.iter().zip(0..);
+        let ids = ids.map(|(id, n)| (Key::Int(n), Value::Int(id.cast_signed())));
+        let properties = [("name", text(taxonomy))];
+        let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
+        let taxonomy_object = Value::Object {
+            class: b"WP_Taxonomy".to_vec(),
+            properties: properties.into(),
+        };
+        let args = [Value::Array(ids.collect()), taxonomy_object];
+        *lock(&self.counting) = Some((ext, taxonomy.to_string(), tt_ids.to_vec()));
+        let answer = self.call_in(
+            &self.counters,
+            (ext, hook.callback),
+            callback,
+            &args,
+            Registered::Other,
+        );
+        *lock(&self.counting) = None;
+        answer.is_some()
+    }
+
+    /// The `update_count_callback` running, if any.
+    pub(crate) fn counting(&self) -> Option<Counting> {
+        lock(&self.counting).clone()
     }
 
     /// The active theme: its place, itself and its `render`.

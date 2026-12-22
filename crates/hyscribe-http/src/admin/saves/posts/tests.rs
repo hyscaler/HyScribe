@@ -65,7 +65,7 @@ async fn answered(
 }
 
 /// User 1's context, as the setups write.
-fn admin() -> Context {
+pub(in crate::admin) fn admin() -> Context {
     Context {
         can_publish: true,
         ..crate::admin::saves::dashboard::context(1, SITE, SITE, Default::default())

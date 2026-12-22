@@ -186,6 +186,8 @@ pub struct State {
     pub post_types: Vec<(String, String)>,
     /// `register_taxonomy()`: name, object types and arguments.
     pub taxonomies: Vec<(String, Vec<String>, String)>,
+    /// `register_post_status()`: name and arguments.
+    pub post_statuses: Vec<(String, String)>,
     /// The posts `get_post()` and the loop read.
     pub posts: Vec<Post>,
     /// What every query answers.

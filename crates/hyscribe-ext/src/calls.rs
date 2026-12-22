@@ -26,7 +26,7 @@ use crate::extension::{
     Block, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaKey, PageTemplate, Registered,
     Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
 };
-use crate::grants::{relative, secret_user_meta};
+use crate::grants::{MAX_POST_STATUSES, relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::manifest::replaced_folder;
 use crate::random;
@@ -416,9 +416,9 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
-/// Core's `the_content` and `wp_head` callbacks an extension may take off
-/// and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 12] = [
+/// Core's `the_content`, `wp_head` and publish callbacks an extension may
+/// take off and put back, at PHP's priorities: none of them a check.
+const CORE_FILTERS: [(&str, &str, i32); 14] = [
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
     ("wp_head", "rel_canonical", 10),
@@ -431,7 +431,12 @@ const CORE_FILTERS: [(&str, &str, i32); 12] = [
     ("the_content", "capital_p_dangit", 11),
     ("the_content", "wp_filter_content_tags", 12),
     ("the_content", "convert_smilies", 20),
+    ("publish_post", "_delete_option_fresh_site", 0),
+    ("publish_page", "_delete_option_fresh_site", 0),
 ];
+
+/// The hooks of [`CORE_FILTERS`] that are actions, granted as such.
+const CORE_ACTIONS: [&str; 3] = ["wp_head", "publish_post", "publish_page"];
 
 /// Core's callbacks (hook, function) WordPress no longer adds, which
 /// plugins still take off: `remove_filter()` answers false, and adding one
@@ -445,10 +450,9 @@ fn core_filter(
     (hook, function, priority): (String, String, i32),
     remove: bool,
 ) -> Result<bool, SdkError> {
-    // `wp_head` is an action, granted as one.
     state
         .grants
-        .hook(&hook, hook == "wp_head")
+        .hook(&hook, CORE_ACTIONS.contains(&hook.as_str()))
         .map_err(denied)?;
     if remove && DETACHED.contains(&(hook.as_str(), function.as_str())) {
         return Ok(false);
@@ -1026,6 +1030,60 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
     Ok(())
 }
 
+/// The longest label of a post status, in bytes.
+const MAX_LABEL: usize = 200;
+
+/// `register_post_status( $name, $args )` of a status the manifest names
+/// under `[post_statuses] registers`, in `init`: `label` and the plural
+/// forms of `label_count` texts, the other arguments booleans. A name
+/// registered again takes the first one's place. The statuses stay
+/// non-public whatever `public` says: no page, feed, search or REST answer
+/// shows a post by its status.
+fn register_post_status(
+    state: &mut State,
+    (name, args): (String, String),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.post_status(&name))? {
+        return state.dropped();
+    }
+    let args = json(&args)?;
+    let Value::Array(entries) = &args else {
+        return Err(SdkError::Invalid("the arguments are an object".into()));
+    };
+    let short = |text: &Value| matches!(text, Value::String(text) if text.len() <= MAX_LABEL);
+    for (key, value) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        let fits = match key.as_str() {
+            "label" => short(value),
+            "label_count" => {
+                matches!(value, Value::Array(forms) if forms.len() == 2 && forms.iter().all(|(_, form)| short(form)))
+            }
+            "public" | "exclude_from_search" | "show_in_admin_all_list"
+            | "show_in_admin_status_list" => matches!(value, Value::Bool(_)),
+            _ => return Err(SdkError::Invalid(format!("{key} is not served"))),
+        };
+        if !fits {
+            return Err(SdkError::Invalid(format!("{key} is of another type")));
+        }
+    }
+    let registered = state.registering()?;
+    if let Some(kept) = registered
+        .post_statuses
+        .iter_mut()
+        .find(|(kept, _)| *kept == name)
+    {
+        kept.1 = args;
+        return Ok(());
+    }
+    if registered.post_statuses.len() >= MAX_POST_STATUSES {
+        return Err(SdkError::Invalid(format!(
+            "an extension registers at most {MAX_POST_STATUSES} post statuses"
+        )));
+    }
+    registered.post_statuses.push((name, args));
+    Ok(())
+}
+
 fn register_taxonomy(
     state: &mut State,
     (name, mut object_types, args): (String, Vec<String>, String),
@@ -1521,10 +1579,14 @@ fn own_type(
         .into_iter()
         .flat_map(|registered| &registered.taxonomies);
     let taxonomies = taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
+    let statuses = registered
+        .into_iter()
+        .flat_map(|registered| &registered.post_statuses);
     Ok(OwnType {
         name: name.to_string(),
         args: args.clone(),
         taxonomies: taxonomies.map(|taxonomy| taxonomy.name.clone()).collect(),
+        statuses: statuses.map(|(status, _)| status.clone()).collect(),
     })
 }
 
@@ -1548,22 +1610,32 @@ fn own_taxonomy(
         .into_iter()
         .flat_map(|registered| &registered.post_types);
     let types: Vec<&str> = types.map(|(name, _)| name.as_str()).collect();
-    ported(taxonomy, &types)
+    let hooks = registered.map_or(&[][..], |registered| &registered.hooks);
+    ported(taxonomy, (&types, hooks))
 }
 
 /// A registered taxonomy as the term writes take it, and the capability
 /// that assigns its terms: one over post types the extension registered
-/// (`types`), its terms counted as core counts them, and without a default
-/// term, as only those are ported.
-fn ported(taxonomy: &Taxonomy, types: &[&str]) -> Result<(OwnTaxonomy, String), SdkError> {
+/// (`types`), its terms counted as core counts them or by a callback the
+/// extension added as an action (`hooks`), and without a default term, as
+/// only those are ported.
+fn ported(
+    taxonomy: &Taxonomy,
+    (types, hooks): (&[&str], &[Hook]),
+) -> Result<(OwnTaxonomy, String), SdkError> {
     let args = taxonomy.args.as_array().unwrap_or_default();
     let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
     if lookup(args, "default_term").is_some_and(|term| !term.is_empty()) {
         return unported("a taxonomy with a default term");
     }
     let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
-    if counter.is_some_and(|counter| counter.to_php_string() != b"_update_post_term_count") {
-        return unported("a count callback of its own");
+    let counter = counter.map(|counter| counter.to_php_string());
+    let counter = counter.filter(|counter| counter != b"_update_post_term_count");
+    let counter = counter.map(|name| String::from_utf8_lossy(&name).into_owned());
+    // The callable's name is the action its callback is added on.
+    let added = |name: &str| hooks.iter().any(|hook| hook.action && hook.hook == name);
+    if counter.as_deref().is_some_and(|name| !added(name)) {
+        return unported("a count callback the extension did not add as an action");
     }
     if !taxonomy
         .object_types
@@ -1579,6 +1651,7 @@ fn ported(taxonomy: &Taxonomy, types: &[&str]) -> Result<(OwnTaxonomy, String), 
         name: taxonomy.name.clone(),
         hierarchical: lookup(args, "hierarchical").is_some_and(|value| !value.is_empty()),
         object_types: taxonomy.object_types.clone(),
+        counter,
     };
     Ok((own, String::from_utf8_lossy(&assign).into_owned()))
 }
@@ -1687,14 +1760,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         return site.insert_post(&postarr, &new).map_err(failed);
     }
     state.grants.core_post(&post_type).map_err(denied)?;
-    let creating = [Lifecycle::Activate, Lifecycle::Upgrade];
-    if !state
-        .lifecycle
-        .is_some_and(|which| creating.contains(&which))
-    {
-        let why = "a page is inserted in activate and upgrade only";
-        return Err(SdkError::Failed(why.into()));
-    }
+    creating(state, "inserted")?;
     let postarr = self::postarr(postarr, &["post_author"])?;
     let entries = postarr.as_array().unwrap_or_default();
     let status = lookup(entries, "post_status").map(Value::to_php_string);
@@ -1844,6 +1910,54 @@ fn set_object_terms(
     termed(write_terms(state, &taxonomy, call)?, set)
 }
 
+/// The term taxonomy IDs `update_count_callback` of `taxonomy` was handed,
+/// while it runs: the only terms its counts may be of.
+fn counting(state: &State, taxonomy: &str, tt_ids: &[u64]) -> Result<(), SdkError> {
+    let (_, shared, me) = state.live()?;
+    own_taxonomy(state, (&shared, me), taxonomy)?;
+    let running = shared.counting();
+    let handed = running.is_some_and(|(owner, name, handed)| {
+        owner == me && name == taxonomy && tt_ids.iter().all(|id| handed.contains(id))
+    });
+    match handed {
+        true => Ok(()),
+        false => Err(SdkError::Denied(
+            "counts are written by the taxonomy's own update_count_callback, of the terms it was given"
+                .into(),
+        )),
+    }
+}
+
+/// A count write of the taxonomy `taxonomy`, run by `call`.
+fn write_counts(
+    state: &State,
+    (taxonomy, tt_ids): (&str, &[u64]),
+    call: impl FnOnce(OwnTaxonomy) -> TermCall,
+) -> Result<(), SdkError> {
+    counting(state, taxonomy, tt_ids)?;
+    let (site, shared, me) = state.live()?;
+    let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    wrote(state);
+    let counted = site.write_terms(&call(own)).map_err(failed)?;
+    termed(counted, |counted| matches!(counted, Termed::Counted).then_some(()))?.map_err(|(code, _)| SdkError::Failed(code))
+}
+
+/// `_update_post_term_count( $terms, $taxonomy )`, which a count callback
+/// of the extension's own may run for the terms it was given.
+fn count_posts(state: &State, (taxonomy, tt_ids): (String, Vec<u64>)) -> Result<(), SdkError> {
+    let counts = |own| TermCall::Count(own, tt_ids.clone());
+    write_counts(state, (&taxonomy, &tt_ids), counts)
+}
+
+/// The `count` of the term taxonomy `tt_id`, set by a count callback.
+fn set_count(
+    state: &State,
+    (taxonomy, tt_id, count): (String, u64, u64),
+) -> Result<(), SdkError> {
+    let set = |_| TermCall::SetCount(tt_id, count);
+    write_counts(state, (&taxonomy, &[tt_id]), set)
+}
+
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
 /// and its manifest grants, never of another type: 0 for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
@@ -1875,10 +1989,36 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(false);
     };
+    if post.post_type == "page" && removal == Removal::Untrash {
+        return untrash_page(state, site.as_ref(), id);
+    }
     let own = own_type(state, (&shared, me), &post.post_type)?;
     served(state, site.as_ref())?;
     wrote(state);
     site.remove_post(id, &own, removal).map_err(failed)
+}
+
+/// `wp_untrash_post()` of a page, which an activation or an upgrade of an
+/// extension whose `[capabilities] core_posts` names `page` may do, as it
+/// may insert one: a trashed page of its own is found and reused.
+fn untrash_page(state: &State, site: &dyn Site, id: u64) -> Result<bool, SdkError> {
+    state.grants.core_post("page").map_err(denied)?;
+    creating(state, "untrashed")?;
+    served(state, site)?;
+    wrote(state);
+    site.untrash_page(id).map_err(failed)
+}
+
+/// Refuses the calls that only an activation or an upgrade makes, where
+/// an extension creates the pages it needs.
+fn creating(state: &State, done: &str) -> Result<(), SdkError> {
+    let creating = [Lifecycle::Activate, Lifecycle::Upgrade];
+    match state.lifecycle {
+        Some(which) if creating.contains(&which) => Ok(()),
+        _ => Err(SdkError::Failed(format!(
+            "a page is {done} in activate and upgrade only"
+        ))),
+    }
 }
 
 /// What a user write answers the guest: the user's ID, or PHP's `WP_Error`
@@ -3813,6 +3953,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "content", 0, {
             func_wrap "register-post-type" => |mut cx: Cx<'_>, args| answer(register_post_type(cx.data_mut(), args)),
             func_wrap "register-taxonomy" => |mut cx: Cx<'_>, args| answer(register_taxonomy(cx.data_mut(), args)),
+            func_wrap "register-post-status" => |mut cx: Cx<'_>, args| answer(register_post_status(cx.data_mut(), args)),
         }),
         interface!(linker, "query", 0, {
             func_new "posts" => dynamic(|state, params| {
@@ -4159,6 +4300,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
             func_wrap "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
+            func_wrap "count-posts" => |cx: Cx<'_>, args| answer(count_posts(cx.data(), args)),
+            func_wrap "set-count" => |cx: Cx<'_>, args| answer(set_count(cx.data(), args)),
         }),
         interface!(linker, "transactions", 7, {
             func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),

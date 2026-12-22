@@ -54,6 +54,8 @@ pub struct OwnType {
     pub args: Value,
     /// The taxonomies whose `$object_type` names it.
     pub taxonomies: Vec<String>,
+    /// The post statuses the extension registered, which its posts may have.
+    pub statuses: Vec<String>,
 }
 
 /// A taxonomy the calling extension registered, as its term writes read it.
@@ -65,6 +67,10 @@ pub struct OwnTaxonomy {
     pub hierarchical: bool,
     /// `$object_type`: post types the extension registered.
     pub object_types: Vec<String>,
+    /// Its `update_count_callback` where it is not
+    /// `_update_post_term_count()`: the name of an action the extension
+    /// added, whose callback counts.
+    pub counter: Option<String>,
 }
 
 /// The new post a `posts.insert` writes.
@@ -91,6 +97,12 @@ pub enum TermCall {
     /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )`,
     /// each term an ID or a text.
     SetObject(OwnTaxonomy, u64, Vec<Value>, bool),
+    /// `_update_post_term_count( $terms, $taxonomy )`, in the taxonomy's
+    /// `update_count_callback`.
+    Count(OwnTaxonomy, Vec<u64>),
+    /// A `count` set by a taxonomy's `update_count_callback`: the term
+    /// taxonomy ID and the count.
+    SetCount(u64, u64),
 }
 
 /// What a term write answered.
@@ -102,6 +114,8 @@ pub enum Termed {
     Deleted(bool),
     /// The term taxonomy IDs an object has of those given.
     Set(Vec<u64>),
+    /// Counts written.
+    Counted,
     /// PHP's `WP_Error`: its code, and the ID of the term it names.
     Error(String, u64),
 }
@@ -596,6 +610,9 @@ pub trait Site: Send + Sync {
     /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
     /// `id` of `own`: false for no such post.
     fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String>;
+    /// `wp_untrash_post()` of the page `id`, to a draft: false for no such
+    /// page.
+    fn untrash_page(&self, id: u64) -> Result<bool, String>;
     /// A date function's answer as PHP's value.
     fn date(&self, call: &DateCall) -> Result<Value, String>;
     /// `get_user_option( $option )` of the current user: none for `false`.

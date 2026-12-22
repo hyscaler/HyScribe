@@ -192,8 +192,16 @@ pub(crate) enum Seen {
 /// passes; a visitor sees nothing else; a protected one (a draft, pending
 /// or scheduled post) is previewed by who may edit it, a private one shown
 /// to who may read it, another registered one never, and an unregistered
-/// one shown to who may edit it.
+/// one shown to who may edit it. A status an extension registered is
+/// shown to nobody, whatever it says of itself.
 pub(crate) async fn seen(site: &Arc<Site>, viewer: Option<&Arc<Viewer>>, post: &Post) -> Seen {
+    let extended = site
+        .running
+        .as_ref()
+        .is_some_and(|running| running.request.post_status_registered(&post.status));
+    if extended {
+        return Seen::Hidden;
+    }
     let flags = post_status_flags(&post.status);
     if flags.is_some_and(|(public, _)| public) {
         return Seen::Shown;

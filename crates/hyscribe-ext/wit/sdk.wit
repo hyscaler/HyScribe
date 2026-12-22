@@ -147,6 +147,14 @@ interface content {
 
     register-post-type: func(name: string, args: string) -> result<_, sdk-error>;
     register-taxonomy: func(name: string, object-types: list<string>, args: string) -> result<_, sdk-error>;
+    /// `register_post_status( $name, $args )` of a status the manifest names
+    /// under `[post_statuses] registers` (0.9), never a status of core's,
+    /// at most 16: `args` a JSON object of `label`, `label_count` (the
+    /// singular and plural forms), `public`, `exclude_from_search`,
+    /// `show_in_admin_all_list` and `show_in_admin_status_list`. The posts
+    /// of the extension's own types may have the status; the host shows no
+    /// post by it to anyone, whatever `public` says.
+    register-post-status: func(name: string, args: string) -> result<_, sdk-error>;
 }
 
 /// `WP_Query` and `get_post()`, through the host's typed queries.
@@ -838,6 +846,8 @@ interface post-writes {
     /// `wp_trash_post( $id )`: false for no such post or one in the trash.
     trash: func(id: u64) -> result<bool, sdk-error>;
     /// `wp_untrash_post( $id )`, to a draft: false for a post not in the trash.
+    /// A page, which the manifest's `[capabilities] core_posts` names, is
+    /// untrashed in `activate` and `upgrade` only, as one is inserted there.
     untrash: func(id: u64) -> result<bool, sdk-error>;
     /// `wp_delete_post( $id, $force_delete )`: a post of a type of its own
     /// is deleted, not trashed, unless forced or not.
@@ -1108,6 +1118,21 @@ interface terms {
     /// post of a type the extension registered, `terms` a JSON ID, text or
     /// list of them: the term taxonomy IDs.
     set-object-terms: func(object-id: u64, terms: string, taxonomy: string, append: bool) -> result<result<list<u64>, term-error>, sdk-error>;
+
+    /// What a taxonomy's `update_count_callback` of the extension's own may
+    /// do (0.9), PHP's `call_user_func( $callback, $terms, $taxonomy )` run
+    /// where `wp_update_term_count_now()` runs it, in the write that counts:
+    /// the taxonomy's `args` name the callback, an action the extension
+    /// added on the hook of that name with `hooks.add`, which is handed the
+    /// term taxonomy IDs and the taxonomy as arguments. Both calls are
+    /// `denied` anywhere else, for a taxonomy that is not the callback's and
+    /// for a term it was not handed.
+    ///
+    /// `_update_post_term_count( $terms, $taxonomy )`.
+    count-posts: func(taxonomy: string, term-taxonomy-ids: list<u64>) -> result<_, sdk-error>;
+    /// Sets the `count` of one term of the taxonomy, as a callback does with
+    /// `$wpdb->update( $wpdb->term_taxonomy, array( 'count' => $count ), ... )`.
+    set-count: func(taxonomy: string, term-taxonomy-id: u64, count: u64) -> result<_, sdk-error>;
 }
 
 /// A transaction across statements (0.9, ADR 0025), for an extension whose

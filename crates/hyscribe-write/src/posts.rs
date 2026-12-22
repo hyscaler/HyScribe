@@ -37,7 +37,7 @@ pub use registered::{
 };
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
-    wp_trash_post, wp_untrash_post,
+    wp_trash_post, wp_untrash_page, wp_untrash_post,
 };
 
 /// Who writes and where: what the PHP functions read from the request and
@@ -803,10 +803,9 @@ async fn prepare(
     };
     // An extension's post goes to the trash from an update only.
     let trashed = status == "trash" && before.is_some();
-    let served = ["draft", "publish", "future"].contains(&status.as_str()) || trashed;
-    if registered.is_some() && !served {
+    if registered.is_some_and(|post_type| !post_type.serves(&status)) && !trashed {
         return Err(Error::Unported(
-            "an extension's post neither a draft nor published",
+            "an extension's post of a status the extension did not register",
         ));
     }
     let kept = ["inherit", "private", "trash", "auto-draft"];

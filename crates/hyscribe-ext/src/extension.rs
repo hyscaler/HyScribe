@@ -347,6 +347,8 @@ pub(crate) struct Registrations {
     pub(crate) fields: Vec<Field>,
     pub(crate) hooks: Vec<Hook>,
     pub(crate) post_types: Vec<(String, Value)>,
+    /// `register_post_status()`: the name and the arguments (SDK 0.9).
+    pub(crate) post_statuses: Vec<(String, Value)>,
     pub(crate) taxonomies: Vec<Taxonomy>,
     pub(crate) meta: Vec<MetaKey>,
     pub(crate) routes: Vec<Route>,
@@ -655,6 +657,11 @@ impl Extension {
     /// The post types it registered, with their arguments.
     pub fn post_types(&self) -> &[(String, Value)] {
         &self.registered.post_types
+    }
+
+    /// The post statuses it registered, with their arguments.
+    pub fn post_statuses(&self) -> &[(String, Value)] {
+        &self.registered.post_statuses
     }
 
     /// The taxonomies it registered.

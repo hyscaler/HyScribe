@@ -276,7 +276,12 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         ("post_format", 0),
     ]
     .iter()
-    .filter_map(|(taxonomy, ep)| Some((links.term_structure(taxonomy)?, Mask::at(*ep))))
+    .filter_map(|(taxonomy, ep)| {
+        let mask = Mask::at(*ep);
+        links
+            .term_structure(taxonomy)
+            .map(|structure| (structure, mask))
+    })
     .chain(permastructs)
     .map(|(structure, mask)| rewrite.generate(&structure, mask))
     .collect();
@@ -671,13 +676,18 @@ fn random_rules(
             archives.push((format!("%{}%", taxonomy.name), &rewrite.slug));
         }
     }
-    for (tag, slug) in archives {
-        if let Some((_, regex, query)) = tags.iter().find(|(seen, ..)| *seen == tag) {
-            rules.set(
-                format!("{base}/{slug}/{regex}/?$"),
-                format!("{INDEX}?{query}$matches[1]&random=1"),
-            );
-        }
+    // Each archive's tag is registered: core's always, a taxonomy's with
+    // its permastruct.
+    let found = archives.iter().filter_map(|(tag, slug)| {
+        tags.iter()
+            .find(|(seen, ..)| seen == tag)
+            .map(|(_, regex, query)| (regex, query, slug))
+    });
+    for (regex, query, slug) in found {
+        rules.set(
+            format!("{base}/{slug}/{regex}/?$"),
+            format!("{INDEX}?{query}$matches[1]&random=1"),
+        );
     }
     for (name, slug) in settings.random_types {
         rules.set(

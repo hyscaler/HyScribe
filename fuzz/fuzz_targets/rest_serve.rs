@@ -13,7 +13,9 @@
 
 use std::sync::OnceLock;
 
-use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery};
+use hyscribe_model::{
+    Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery,
+};
 use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_render::theme::{Theme, twentytwentyfive};
 use hyscribe_rest::{Answer, Outcome, Request, Site, answer, written};
@@ -41,9 +43,18 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             headers: vec!["Nonce".into()],
         };
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
-        vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
+        vec![
+            made(format!("/ext/v1/{route}"), args),
+            made("/ext/v1/x".into(), fixed),
+        ]
     }
-    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64) -> Option<Value> {
+    fn call(
+        &self,
+        _: &hyscribe_rest::PluginRoute,
+        callback: u32,
+        _: &[Value],
+        _: u64,
+    ) -> Option<Value> {
         let answer = hyscribe_phpser::json_decode(self.content);
         match callback {
             1 => Some(Value::Bool(self.content.len() % 3 != 0)),
@@ -221,7 +232,11 @@ impl hyscribe_render::site::Site for Fuzzed<'_> {
     }
     fn query(&self, query: &PostQuery) -> Vec<Post> {
         let found = query.post_types.iter().any(|t| t == "post") && query.offset == 0;
-        found.then(|| hyscribe_render::site::Site::post(self, 4)).flatten().into_iter().collect()
+        found
+            .then(|| hyscribe_render::site::Site::post(self, 4))
+            .flatten()
+            .into_iter()
+            .collect()
     }
 }
 

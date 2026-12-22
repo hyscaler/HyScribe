@@ -12,8 +12,9 @@ use std::sync::Arc;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
-    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
-    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Opened, Outgoing,
+    OwnType, Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall,
+    Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -194,6 +195,9 @@ impl Site for Empty {
     }
     fn attachment(&self, _: &AttachmentCall) -> Result<Value, Unread> {
         Err(Unread::Hidden("read only".into()))
+    }
+    fn open_upload(&self, _: &str) -> Option<Opened> {
+        None
     }
     fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
         Err("read only".into())

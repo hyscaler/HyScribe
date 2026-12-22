@@ -15,7 +15,10 @@ const EPSILON: f64 = 1e-9;
 fuzz_target!(|data: &[u8]| {
     if let Some([r, g, b, a]) = parse_color(data) {
         for channel in [r, g, b] {
-            assert!((-EPSILON..=255.0 + EPSILON).contains(&channel), "{channel} in {data:?}");
+            assert!(
+                (-EPSILON..=255.0 + EPSILON).contains(&channel),
+                "{channel} in {data:?}"
+            );
         }
         assert!((0.0..=1.0).contains(&a), "{a} in {data:?}");
     }

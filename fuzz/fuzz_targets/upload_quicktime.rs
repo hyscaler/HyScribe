@@ -24,7 +24,11 @@ fn atom(name: &[u8], body: &[u8]) -> Vec<u8> {
 /// the size below which no file is read.
 fn compressed(stream: &[u8]) -> Vec<u8> {
     let cmvd = atom(b"cmvd", &[&[0; 4][..], stream].concat());
-    [atom(b"moov", &atom(b"cmov", &cmvd)), atom(b"free", &[0; 512])].concat()
+    [
+        atom(b"moov", &atom(b"cmov", &cmvd)),
+        atom(b"free", &[0; 512]),
+    ]
+    .concat()
 }
 
 fuzz_target!(|data: &[u8]| {

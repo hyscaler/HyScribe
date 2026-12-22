@@ -10,8 +10,8 @@ use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url};
 use hyscribe_model::hooks;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, User};
 use hyscribe_phpser::{
-    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, lookup,
-    maybe_unserialize, remove_query_arg, urldecode,
+    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, maybe_unserialize,
+    remove_query_arg, urldecode,
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{convert_chars, ent2ncr, sanitize_text_field, wptexturize};
@@ -1667,6 +1667,11 @@ fn sortable_columns(kind: &PostType, ordered: bool) -> Value {
     )
 }
 
+/// The most columns, and the most sortable columns, an extension's answer
+/// keeps, and the longest label of a column: one longer is dropped.
+const MAX_COLUMNS: usize = 50;
+const MAX_COLUMN_LABEL: usize = 1000;
+
 /// The columns of a list of `kind` in the view of `filter`, without
 /// comments before publishing, as `get_column_info()` answers them after
 /// the extensions' filters; a page title's caption says if `ordered`.
@@ -1708,7 +1713,9 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
         Vec::new,
     );
     let screen = format!("edit-{}", kind.name);
-    let pairs = filtered_entries(&format!("manage_{screen}_columns"), pairs, Vec::new);
+    let mut pairs = filtered_entries(&format!("manage_{screen}_columns"), pairs, Vec::new);
+    pairs.retain(|(_, label)| label.len() <= MAX_COLUMN_LABEL);
+    pairs.truncate(MAX_COLUMNS);
     let has = |key: &str| pairs.iter().any(|(name, _)| name == key);
     let default = if has("title") {
         "title".to_string()
@@ -1738,11 +1745,17 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
     let sortable_hook = format!("manage_{screen}_sortable_columns");
     let sortables =
         hooks::apply_filters_taking_any(&sortable_hook, sortable_columns(kind, ordered), Vec::new);
-    let sortables = sortables.as_array().unwrap_or_default();
+    let sortables: HashMap<Vec<u8>, &Value> = sortables
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .take(MAX_COLUMNS)
+        .map(|(key, value)| (key.to_php_string(), value))
+        .collect();
     pairs
         .into_iter()
         .map(|(key, label)| Column {
-            sort: lookup(sortables, &key).and_then(sortable),
+            sort: sortables.get(key.as_bytes()).copied().and_then(sortable),
             primary: key == primary,
             key,
             label,

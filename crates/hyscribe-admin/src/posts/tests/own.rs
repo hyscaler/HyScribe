@@ -640,3 +640,35 @@ fn the_parent_selector_is_bounded_and_needs_page_attributes() {
     );
     assert!(!options.contains(&format!("{deepest}&nbsp;")), "{options}");
 }
+
+#[test]
+fn columns_and_sortable_columns_are_bounded() {
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let many: Vec<String> = (0..80).map(|n| format!(r#""k{n}":"Label {n}""#)).collect();
+    let long = "x".repeat(MAX_COLUMN_LABEL + 1);
+    let columns_json: &'static str = Box::leak(
+        format!(r#"{{"title":"Title","long":"{long}",{}}}"#, many.join(",")).into_boxed_str(),
+    );
+    // The entries past the bound are not read, whatever columns they name.
+    let sorts: Vec<String> = (0..MAX_COLUMNS)
+        .map(|n| format!(r#""z{n}":"s{n}""#))
+        .chain(["\"k0\":\"late\"".to_string()])
+        .collect();
+    let sorts_json: &'static str = Box::leak(format!("{{{}}}", sorts.join(",")).into_boxed_str());
+    let listed = with(
+        &[
+            ("manage_edit-ext_item_columns", columns_json),
+            ("manage_edit-ext_item_sortable_columns", sorts_json),
+        ],
+        || columns(&kind, "", false),
+    );
+    assert_eq!(listed.len(), MAX_COLUMNS);
+    assert!(listed.iter().all(|column| column.key != "long"));
+    assert_eq!(listed[0].key, "title");
+    let sorted: Vec<&str> = listed
+        .iter()
+        .filter(|column| column.sort.is_some())
+        .map(|column| column.key.as_str())
+        .collect();
+    assert!(sorted.is_empty(), "{sorted:?}");
+}

@@ -18,7 +18,7 @@ mod context;
 mod item;
 mod nav_menu;
 
-pub use nav_menu::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};
+pub use nav_menu::{NavMenu, NavMenuArgs, Printed, privacy_policy_url, wp_nav_menu};
 
 use item::Skip;
 

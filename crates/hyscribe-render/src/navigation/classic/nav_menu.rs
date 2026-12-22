@@ -418,7 +418,7 @@ fn number_at_end(id: &[u8]) -> Option<(&[u8], &str)> {
 }
 
 /// `get_privacy_policy_url()`: the published privacy policy page's link.
-fn privacy_policy_url(site: &dyn Site) -> Vec<u8> {
+pub fn privacy_policy_url(site: &dyn Site) -> Vec<u8> {
     let option = site
         .option("wp_page_for_privacy_policy")
         .unwrap_or_default();

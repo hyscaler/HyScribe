@@ -1224,7 +1224,7 @@ fn pre_kses_less_than(text: &[u8]) -> Vec<u8> {
 
 /// `sanitize_title_with_dashes( $title, '', $context )`, in the save
 /// context when `save` is set, else in the query context.
-pub(crate) fn sanitize_title_with_dashes(title: &[u8], save: bool) -> Vec<u8> {
+pub fn sanitize_title_with_dashes(title: &[u8], save: bool) -> Vec<u8> {
     let stripped = hyscribe_kses::strip_tags(title);
     // A `%` that does not start an escaped octet goes.
     let mut text = Vec::with_capacity(stripped.len());

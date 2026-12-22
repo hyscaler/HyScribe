@@ -93,8 +93,19 @@ const WITHHELD: [&[u8]; 5] = [
     b"user_activation_key",
 ];
 
-/// What an extension is given of an action: nothing of a secret option or
-/// user meta key, and the arguments without the withheld fields.
+/// The meta of a personal data request that holds its export: a person's
+/// data while it is put together, and the file it is in.
+const EXPORT_META: [&[u8]; 5] = [
+    b"_export_data_raw",
+    b"_export_data_grouped",
+    b"_export_file_name",
+    b"_export_file_path",
+    b"_export_file_url",
+];
+
+/// What an extension is given of an action: nothing of a secret option,
+/// user meta key or personal data export, and the arguments without the
+/// withheld fields.
 pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let text = |n: usize| args.get(n).and_then(Value::as_bytes).unwrap_or_default();
     let option = matches!(hook, "added_option" | "updated_option" | "deleted_option");
@@ -107,7 +118,8 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
         || key == b"_application_passwords"
         || key.ends_with(b"capabilities")
         || key.ends_with(b"user_level");
-    if user_meta && secret_key {
+    let export = hook.ends_with("_post_meta") && EXPORT_META.contains(&key);
+    if user_meta && secret_key || export {
         return None;
     }
     let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));

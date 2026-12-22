@@ -34,7 +34,8 @@ pub use embed::embeds_own_site;
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{
-    Classic, Fallback, NavMenu, NavMenuArgs, Printed, navigation_fallback, wp_nav_menu,
+    Classic, Fallback, NavMenu, NavMenuArgs, Printed, navigation_fallback, privacy_policy_url,
+    wp_nav_menu,
 };
 mod custom_css;
 pub mod export;

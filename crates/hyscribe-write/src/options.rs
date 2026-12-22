@@ -17,7 +17,7 @@ mod sanitize;
 
 pub use hyscribe_db::Meta;
 pub(crate) use meta::delete_object_meta;
-pub use meta::{add_metadata, delete_metadata, get_metadata, update_metadata};
+pub use meta::{add_metadata, delete_metadata, get_metadata, unslash, update_metadata};
 pub use sanitize::{INVALID_ZONE, Sanitized, is_zone, sanitize_option};
 
 /// An `$autoload` argument other than `null`.

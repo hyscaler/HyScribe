@@ -577,6 +577,7 @@ fn requests_page(
     tool_page(site, &tool, request)
 }
 
+pub mod personal_data;
 mod requests;
 
 pub use requests::RequestsArgs;

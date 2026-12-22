@@ -2399,3 +2399,38 @@ async fn an_action_knows_the_server_version() {
     write.fail_after(0);
     assert!(write.server_version().await.is_err());
 }
+
+/// Only who wrote the comment goes, of that comment alone.
+#[tokio::test]
+async fn an_anonymized_comment_keeps_its_text() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let given = CommentFields {
+        author: b"Name".to_vec(),
+        author_email: b"a@example.test".to_vec(),
+        author_url: b"http://a.test".to_vec(),
+        author_ip: b"203.0.113.7".to_vec(),
+        agent: b"Agent".to_vec(),
+        user_id: 1,
+        ..commenter()
+    };
+    let id = write.insert_comment(&given).await.unwrap();
+    let other = write.insert_comment(&given).await.unwrap();
+    let stored = write.comment(id).await.unwrap().unwrap();
+    let changed = write
+        .anonymize_comment(id, "Anonymous", b"203.0.113.0")
+        .await;
+    assert_eq!(changed.unwrap(), 1);
+    let ours = CommentFields {
+        author: b"Anonymous".to_vec(),
+        author_email: Vec::new(),
+        author_url: Vec::new(),
+        author_ip: b"203.0.113.0".to_vec(),
+        agent: Vec::new(),
+        user_id: 0,
+        ..stored.clone()
+    };
+    assert_eq!(write.comment(id).await.unwrap().unwrap(), ours);
+    assert_eq!(write.comment(other).await.unwrap().unwrap(), stored);
+}

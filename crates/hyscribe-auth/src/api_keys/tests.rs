@@ -127,6 +127,10 @@ fn oauth_signatures_are_checked() {
     let get = signed("HMAC-SHA1", "x");
     let wrong = refused("Invalid signature - provided signature does not match.");
     assert_eq!(run(&asked(&get, &none), b"").0, wrong);
+    let mut get = signed("HMAC-SHA1", SHA1);
+    get[5].1 = Value::Array(pairs(&[("0", SHA1)]));
+    let wrong = refused("Invalid signature - provided signature does not match.");
+    assert_eq!(run(&asked(&get, &none), b"").0, wrong);
     let get = signed("PLAINTEXT", SHA1);
     let method = refused("Invalid signature - signature method is invalid.");
     assert_eq!(run(&asked(&get, &none), b"").0, method);
@@ -172,6 +176,48 @@ fn oauth_headers_are_read() {
         "Missing OAuth parameter oauth_signature_method".into(),
     );
     assert_eq!(run(&asked(&get, &post), b"").0, one);
+}
+
+/// `parse_header()`'s pattern: a quoted value past an optional colon, one
+/// up to a comma without its closing quote, the last of a name, and an
+/// empty or `0` quoted value as none.
+#[test]
+fn header_parameters_as_the_pattern_finds_them() {
+    let header = b"OAuth oauth_a=:\"x%20y\",oauth_b=\"open, oauth_c=\"\",oauth_d=\"0\",oauth_e x,oauth_f=1,oauth_f=2,oauth_g-h=:3";
+    let expected = [
+        ("oauth_a", "x y"),
+        ("oauth_b", "open, oauth_c="),
+        ("oauth_d", ""),
+        ("oauth_f", "2"),
+        ("oauth_g-h", ":3"),
+    ];
+    assert_eq!(parse_header(header), pairs(&expected));
+    assert_eq!(
+        parse_header(b"OAuth oauth_a=x,"),
+        pairs(&[("oauth_a", "x")])
+    );
+    assert_eq!(parse_header(b"OAuth oauth_"), []);
+}
+
+/// The URL signed is the home URL's with the path past its own.
+#[test]
+fn the_url_signed_is_the_home_url_s() {
+    let none = Vec::new();
+    let url = |home: &str, path: &[u8]| {
+        let ask = Asked {
+            home,
+            path,
+            ..asked(&none, &none)
+        };
+        String::from_utf8(base_uri(&ask)).unwrap()
+    };
+    assert_eq!(url("https://a.test", b"/x//y"), "http://a.test/x//y");
+    assert_eq!(url("https://a.test/b", b"/b/x"), "http://a.test/b/x");
+    assert_eq!(url("https://a.test/b", b"/c"), "http://a.test/b/c");
+    assert_eq!(url("https://a.test", b"/"), "http://a.test");
+    assert_eq!(url("https://a.test", b"/0"), "http://a.test");
+    assert_eq!(url("https://a.test", b"///"), "http://a.test/");
+    assert_eq!(url("a.test", b"/x"), "http://a.test/x");
 }
 
 /// Timestamps within 15 minutes of now, compared as PHP compares them, and

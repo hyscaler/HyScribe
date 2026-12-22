@@ -801,3 +801,147 @@ fn many_routes_are_each_served() {
         body(&core)
     );
 }
+
+/// The callback no extension of [`linking`] answers.
+const SILENT: u32 = 900;
+
+/// An extension whose `/l/v1/links` answers with `links`, beside the routes
+/// they name.
+fn linking(links: &str) -> Oracle {
+    static LINKS: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
+    static ROUTES: std::sync::OnceLock<Guest> = std::sync::OnceLock::new();
+    *LINKS.lock().unwrap() = hyscribe_phpser::json_decode(links.as_bytes()).unwrap();
+    let guest = ROUTES.get_or_init(|| {
+        let at = |path: &str, permission, args: &str| {
+            let path = format!("/l/v1{path}");
+            route(("l/v1", &path), &["GET"], (permission, ECHO), args)
+        };
+        let checked = format!(
+            r#"{{"n":{{"type":"integer"}},"c":{{"validate_callback":{VALID}}},"s":{{"sanitize_callback":{UPPER}}}}}"#
+        );
+        let silent = format!(r#"{{"c":{{"validate_callback":{SILENT}}},"s":{{"sanitize_callback":{SILENT}}}}}"#);
+        let routes = vec![
+            route(("l/v1", "/l/v1/links"), &["GET"], (OPEN, FAIL), "{}"),
+            at("/checked", OPEN, &checked),
+            at("/closed", CLOSED, "{}"),
+            at("/silent", OPEN, &silent),
+            at("/mute", SILENT, "{}"),
+            at("/list", OPEN, r#"{"per_page":{"type":"integer","maximum":7}}"#),
+        ];
+        Guest(routes, |callback, args, user| match callback {
+            SILENT => None,
+            FAIL => {
+                let links = LINKS.lock().unwrap().clone();
+                Some(object([("data", object([("a", Value::Int(1))])), ("links", links)]))
+            }
+            UPPER if args.first() == Some(&text("odd")) => Some(Value::String(vec![0xff])),
+            _ => test_extension(callback, args, user),
+        })
+    });
+    with(guest, false)
+}
+
+/// A `self` link gets the methods its route allows the user, unless it says
+/// them itself; one that names no route, a route that allows nothing or
+/// parameters it refuses gets none. Links not of `add_links()`'s shape and
+/// a target that does not answer are fatal errors.
+#[test]
+fn links_are_checked_and_hinted() {
+    let _one = LINKING.lock().unwrap();
+    let hinted = |href: &str| {
+        let links = format!(r#"{{"self":{{"href":"http://a.test/{href}"}}}}"#);
+        get(&linking(&links), "/?rest_route=/l/v1/links")
+    };
+    for (href, wanted) in [
+        ("?rest_route=/l/v1/checked&n=1&c=ok&s=x", true),
+        ("?rest_route=/l/v1/checked&n=x", false),
+        ("?rest_route=/l/v1/checked&c=no", false),
+        ("?rest_route=/l/v1/closed", false),
+        ("?rest_route=/l/v1/none", false),
+        ("?rest_route=/l/v1", true),
+        ("?rest_route=/wp/v2/types", true),
+        ("page?x=1", false),
+    ] {
+        let served = hinted(href);
+        assert_eq!(served.status, 200, "{href}");
+        let hints = body(&served).contains(r#""targetHints":{"allow":["GET"]}"#);
+        assert_eq!(hints, wanted, "{href} {}", body(&served));
+    }
+    // Text that cannot cross, as given and as sanitized.
+    for query in ["n=%FF", "s=odd"] {
+        let href = format!("?rest_route=/l/v1/checked&{query}");
+        assert_eq!(hinted(&href).status, 501, "{query}");
+    }
+    for silent in ["silent&c=a", "silent&s=a", "mute"] {
+        let href = format!("?rest_route=/l/v1/{silent}");
+        assert_eq!(hinted(&href).status, 500, "{silent}");
+    }
+    let given = r#"{"self":[{"href":"http://a.test/?rest_route=/l/v1/list","targetHints":{"allow":["PUT"]}},
+        {"href":"http://a.test/?rest_route=/l/v1/list","targetHints":{"allow":null}}],
+        "next":{"href":"http://a.test/?rest_route=/l/v1/list","title":"b"}}"#;
+    let served = body(&get(&linking(given), "/?rest_route=/l/v1/links"));
+    let link = r#"http:\/\/a.test\/?rest_route=\/l\/v1\/list"#;
+    let wanted = format!(
+        r#"{{"a":1,"_links":{{"self":[{{"targetHints":{{"allow":["PUT"]}},"href":"{link}"}},"#
+    );
+    assert!(served.starts_with(&wanted), "{served}");
+    let next = format!(r#""next":[{{"title":"b","href":"{link}"}}]"#);
+    assert!(served.contains(&next), "{served}");
+    for odd in [
+        "5",
+        r#"{"self":{"title":"a"}}"#,
+        r#"{"self":5}"#,
+        r#"{"self":[{"href":null}]}"#,
+    ] {
+        let served = get(&linking(odd), "/?rest_route=/l/v1/links");
+        assert_eq!(served.status, 500, "{odd}");
+    }
+}
+
+static LINKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `_embed` asks a collection of an extension for its largest page, and any
+/// other route for none; an embedded request has no body or content type.
+#[test]
+fn links_are_embedded_at_their_largest_page() {
+    let _one = LINKING.lock().unwrap();
+    for (route, wanted) in [
+        (
+            "/l/v1/list",
+            r#""params":{"context":"embed","per_page":7},"content_type":null,"body":null"#,
+        ),
+        ("/l/v1/checked", r#""params":{"context":"embed"},"#),
+        ("/l/v1", r#""namespace":"l\/v1""#),
+        ("/l/v1/none", r#""code":"rest_no_route""#),
+    ] {
+        let links =
+            format!(r#"{{"up":{{"embeddable":true,"href":"http://a.test/?rest_route={route}"}}}}"#);
+        let served = body(&get(&linking(&links), "/?rest_route=/l/v1/links&_embed=1"));
+        let embedded = served.split_once(r#""_embedded":{"up":["#).unwrap().1;
+        assert!(embedded.contains(wanted), "{route} {served}");
+    }
+}
+
+/// A route's schema is the last one given on it, shown to `OPTIONS` and to
+/// an index in the `help` context alone.
+#[test]
+fn a_route_s_schema_is_shown_for_help() {
+    static TWICE: std::sync::OnceLock<Guest> = std::sync::OnceLock::new();
+    let twice = TWICE.get_or_init(|| {
+        let schemas = [Some(r#"{"title":"a"}"#), Some(r#"{"title":"b"}"#), None];
+        let each = schemas.map(|schema| PluginRoute {
+            schema: schema.map(std::sync::Arc::from),
+            ..route(("s/v1", "/s/v1/x"), &["GET"], (OPEN, ECHO), "{}")
+        });
+        Guest(each.into(), test_extension)
+    });
+    let site = with(twice, false);
+    let schema = r#""schema":{"title":"b"}"#;
+    let described = asked(&site, ("visitor", "OPTIONS"), "/?rest_route=/s/v1/x", "");
+    assert!(body(&described).contains(schema), "{}", body(&described));
+    for target in ["/?rest_route=/s/v1", "/?rest_route=/"] {
+        assert!(!body(&get(&site, target)).contains(schema), "{target}");
+        let help = get(&site, &format!("{target}&context=help"));
+        assert!(body(&help).contains(schema), "{target}");
+    }
+}

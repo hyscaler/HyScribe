@@ -1160,9 +1160,14 @@ fn walker_selected(chosen: bool) -> &'static str {
     if chosen { " selected=\"selected\"" } else { "" }
 }
 
-/// The published posts of `kind` by order and title, as `wp_dropdown_pages()` asks.
-pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
-    let query = PostQuery {
+/// The most pages a parent selector lists, and the deepest level it indents.
+const MAX_PARENT_OPTIONS: u32 = 1000;
+const MAX_PARENT_INDENT: usize = 20;
+
+/// What `wp_dropdown_pages()` asks: the published posts of `kind` by order
+/// and title, up to [`MAX_PARENT_OPTIONS`].
+fn published_query(kind: &PostType) -> PostQuery {
+    PostQuery {
         post_types: vec![kind.name.to_string()],
         statuses: vec![StatusFilter {
             status: "publish".into(),
@@ -1170,10 +1175,14 @@ pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
             post_type: None,
         }],
         order: vec![(OrderBy::MenuOrder, true), (OrderBy::Title, true)],
-        limit: u32::MAX,
+        limit: MAX_PARENT_OPTIONS,
         ..PostQuery::default()
-    };
-    site.list_posts(&query).0
+    }
+}
+
+/// The pages of the parent selector of `kind`.
+pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
+    site.list_posts(&published_query(kind)).0
 }
 
 /// `wp_dropdown_pages()`'s options for `pages` as a tree, without pages
@@ -1199,7 +1208,7 @@ pub(crate) fn page_options(pages: &[Post], selected: &str) -> String {
             "\t<option class=\"level-{depth}\" value=\"{}\"{}>{}{}</option>\n",
             page.id,
             walker_selected(page.id.to_string() == selected),
-            "&nbsp;".repeat(depth * 3),
+            "&nbsp;".repeat(depth.min(MAX_PARENT_INDENT) * 3),
             esc_html(title.as_bytes())
         ));
         stack.extend(below(page.id, depth + 1));
@@ -1301,7 +1310,7 @@ fn inline_edit(
             )
         })
         .collect();
-    let options = if kind.hierarchical() {
+    let options = if kind.hierarchical() && kind.supports("page-attributes") {
         page_options(&published(site, kind), "0")
     } else {
         String::new()

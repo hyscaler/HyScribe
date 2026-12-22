@@ -598,3 +598,42 @@ fn registered_labels_print_as_text() {
     }
     assert!(list.contains("colspanchange"), "{list}");
 }
+
+#[test]
+fn the_parent_selector_is_bounded_and_needs_page_attributes() {
+    let own = kind(r#"{"show_ui":true,"hierarchical":true}"#, Vec::new());
+    assert_eq!(published_query(&own).limit, MAX_PARENT_OPTIONS);
+    let site = Role("administrator");
+    let editor = |args: &str| {
+        let kind = kind(args, Vec::new());
+        inline_edit(
+            &site,
+            &kind,
+            &item(),
+            (&columns(&kind, "", false), 3),
+            "",
+            false,
+        )
+    };
+    let with =
+        editor(r#"{"show_ui":true,"hierarchical":true,"supports":["title","page-attributes"]}"#);
+    let without = editor(r#"{"show_ui":true,"hierarchical":true,"supports":["title"]}"#);
+    assert!(with.contains("name='post_parent'"), "{with}");
+    assert!(!without.contains("post_parent"), "{without}");
+    // A chain of parents indents only so far.
+    let chain: Vec<Post> = (1..=40)
+        .map(|id| Post {
+            id,
+            parent: id - 1,
+            title: b"p".to_vec(),
+            ..item()
+        })
+        .collect();
+    let options = page_options(&chain, "");
+    let deepest = "&nbsp;".repeat(MAX_PARENT_INDENT * 3);
+    assert!(
+        options.contains(&format!("level-39\" value=\"40\">{deepest}p")),
+        "{options}"
+    );
+    assert!(!options.contains(&format!("{deepest}&nbsp;")), "{options}");
+}

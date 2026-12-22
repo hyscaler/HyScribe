@@ -713,10 +713,8 @@ fn parsed(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
-/// The request's superglobals as the PHP plugin shows them, each file's
-/// `tmp_name` as `TMP:` and its bytes.
-fn form() -> String {
-    let post = superglobals::post().unwrap_or_default();
+/// `$_FILES` as JSON, each file's `tmp_name` as `TMP:` and its bytes.
+fn shown_files() -> String {
     let mut files = superglobals::files().unwrap_or_default();
     let strings: Vec<String> = files.split('"').skip(1).step_by(2).map(String::from).collect();
     for tmp in strings {
@@ -725,6 +723,14 @@ fn form() -> String {
             files = files.replace(&json::string(&tmp), &json::string(&shown));
         }
     }
+    files
+}
+
+/// The request's superglobals as the PHP plugin shows them, each file's
+/// `tmp_name` as `TMP:` and its bytes.
+fn form() -> String {
+    let post = superglobals::post().unwrap_or_default();
+    let files = shown_files();
     // PHP's JSON escapes `/`.
     let server = |name: &str| match superglobals::server(name) {
         Ok(Some(value)) => json::string(&String::from_utf8_lossy(&value)).replace('/', "\\/"),
@@ -887,6 +893,8 @@ fn admin_print(markup: String) -> Answer {
 /// `wp_safe_redirect()` while `ext_hooks` asks for one.
 fn load_page(_: Vec<Value>) -> Answer {
     let answered = match switched().as_deref() {
+        Some("forms") => return forms_load(),
+        Some("settings-errors") => return settings_errors_round(),
         Some("die") => admin::wp_die("<p>Not <em>now</em>.</p>", "Stopped", 403),
         Some("die-plain") => admin::wp_die("Plain.", "", 500),
         Some("redirect") => {
@@ -898,6 +906,90 @@ fn load_page(_: Vec<Value>) -> Answer {
     };
     answered.map_err(why)?;
     Ok(Value::Null)
+}
+
+/// The string `name` holds in `json`, an object of strings as PHP writes
+/// it: `\/` and `\"` read back, no other escape.
+fn json_field(json: &str, name: &str) -> Option<String> {
+    let key = format!("\"{name}\":\"");
+    let rest = json.get(json.find(&key)? + key.len()..)?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// The top page's form posted while `ext_hooks` is `forms` (SDK 0.9), in
+/// its `load-{$page_hook}` as the PHP plugin handles it: its own nonce and
+/// capability checked, a note saved with a settings notice, and back to the
+/// page with a redirect unless the form says to stay.
+fn forms_load() -> Answer {
+    let post = superglobals::post().map_err(why)?;
+    if json_field(&post, "ext_form").is_none() {
+        return Ok(Value::Null);
+    }
+    let nonce = json_field(&post, "_wpnonce").unwrap_or_default();
+    if auth::verify_nonce(&nonce, "ext-form") == 0 {
+        let message = "<p>The link you followed has expired.</p>";
+        admin::wp_die(message, "Link Expired", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    if !auth::can("manage_options", &[]) {
+        admin::wp_die("<p>Sorry, you are not allowed to do that.</p>", "", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let note = json_field(&post, "ext_note").unwrap_or_default();
+    options::set("ext_form_note", &Value::Text(note), None).map_err(why)?;
+    admin::add_settings_error("ext_form_note", "ext_saved", "Note saved.", "success").map_err(why)?;
+    if json_field(&post, "ext_stay").is_none() {
+        let to = urls::admin_url("admin.php?page=hyscribe-test-top&saved=1", None).map_err(why)?;
+        admin::wp_safe_redirect(&to, 302).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// While `ext_hooks` is `settings-errors`: what `add_settings_error()` takes
+/// and refuses (SDK 0.9), kept as `ext_ran`.
+fn settings_errors_round() -> Answer {
+    let first = admin::add_settings_error("hyscribe_test", "g", "<b>m</b>", "info");
+    let unknown = admin::add_settings_error("ext_nope", "n", "m", "error");
+    let exact = admin::add_settings_error("ext_form_note", "edge", &"x".repeat(4096), "error");
+    let long = admin::add_settings_error("ext_form_note", "big", &"x".repeat(4097), "error");
+    let mut over = Ok(());
+    for n in 0..33 {
+        over = admin::add_settings_error("ext_form_note", &format!("c{n}"), "m", "error");
+    }
+    let (own, all) = (admin::get_settings_errors("hyscribe_test"), admin::get_settings_errors(""));
+    let printed = String::from_utf8_lossy(&admin::settings_errors("hyscribe_test")).into_owned();
+    let none = admin::settings_errors("ext_nope").len();
+    let ran = rounds(&[&first, &unknown, &exact, &long, &over, &own, &all.len(), &printed, &none])?;
+    options::set("ext_ran", &ran, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What the top page prints while `ext_hooks` is `forms`: the notices, the
+/// note, the request's `$_GET`, `$_POST` and `$_FILES`, and a form posting
+/// to the page.
+fn forms_page() -> Result<String, SdkError> {
+    let notices = String::from_utf8_lossy(&admin::settings_errors("ext_form_note")).into_owned();
+    let note = match options::get("ext_form_note")? {
+        Some(Value::Text(note)) => note,
+        _ => String::new(),
+    };
+    let (get, post) = (superglobals::get()?, superglobals::post()?);
+    let request = json::object(&[("get", &get), ("post", &post), ("files", &shown_files())]);
+    let nonce = auth::create_nonce("ext-form");
+    Ok(format!(
+        "{notices}<p id=\"ext-note\">{}</p><pre id=\"ext-request\">{}</pre><form method=\"post\" enctype=\"multipart/form-data\"><input type=\"hidden\" name=\"_wpnonce\" value=\"{nonce}\" /></form>",
+        format::esc_html(&note),
+        format::esc_html(&request),
+    ))
 }
 
 fn admin_head(_: Vec<Value>) -> Answer {
@@ -3628,7 +3720,11 @@ fn rounds(steps: &[&dyn Debug]) -> Answer {
 /// referer's (SDK 0.8).
 fn top_page(_: Vec<Value>) -> Answer {
     let field = hyscribe_sdk::wp::wp_nonce_field("hyscribe_test-options", "_wpnonce", true).map_err(why)?;
-    text(format!("<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{field}</div>"))
+    let forms = match switched().as_deref() {
+        Some("forms") => forms_page().map_err(why)?,
+        _ => String::new(),
+    };
+    text(format!("<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{field}{forms}</div>"))
 }
 
 /// Its submenu page.
@@ -4665,6 +4761,8 @@ impl Plugin for Guest {
     fn init() -> Result<(), String> {
         // As a runtime seeds its hashes before anything else runs.
         random::random_bytes(16).map_err(why)?;
+        // There are no settings errors before a request.
+        let _ = (admin::get_settings_errors(""), admin::settings_errors(""));
         for &(hook, callback, priority, accepted) in FILTERS {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }

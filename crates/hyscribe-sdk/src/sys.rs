@@ -1302,6 +1302,39 @@ pub mod admin {
             state.answer = Some(died);
         })
     }
+
+    pub fn add_settings_error(
+        setting: &str,
+        code: &str,
+        message: &str,
+        kind: &str,
+    ) -> Result<(), SdkError> {
+        live("admin.add-settings-error", |state| {
+            let error = (setting.into(), code.into(), message.into(), kind.into());
+            state.settings_errors.push(error);
+        })
+    }
+
+    pub fn get_settings_errors(setting: &str) -> Vec<(String, String, String, String)> {
+        with(|state| {
+            let errors = state.settings_errors.iter();
+            let named = errors.filter(|error| setting.is_empty() || error.0 == setting);
+            named.cloned().collect()
+        })
+    }
+
+    pub fn settings_errors(setting: &str) -> Vec<u8> {
+        with(|state| {
+            let any = state
+                .settings_errors
+                .iter()
+                .any(|error| setting.is_empty() || error.0 == setting);
+            match any {
+                true => state.settings_notice.clone().into_bytes(),
+                false => Vec::new(),
+            }
+        })
+    }
 }
 
 pub mod image_sizes {

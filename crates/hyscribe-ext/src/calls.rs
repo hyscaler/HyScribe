@@ -2689,6 +2689,46 @@ fn not_found(cx: Cx<'_>, (): ()) -> Answer<()> {
     answer(set_404(cx.data()))
 }
 
+/// `add_settings_error()` (SDK 0.9): a setting of its own, an option the
+/// manifest grants or a settings group it registered.
+fn add_settings_error(
+    state: &State,
+    (setting, code, message, kind): (String, String, String, String),
+) -> Result<(), SdkError> {
+    let (_, shared, me) = state.live()?;
+    let list = &shared.extensions.list;
+    let group = list
+        .get(me)
+        .is_some_and(|extension| extension.settings().iter().any(|s| s.group == setting));
+    if !group {
+        state.grants.option(&setting).map_err(denied)?;
+    }
+    shared
+        .add_settings_error(me, (setting, code, message, kind))
+        .map_err(SdkError::Invalid)
+}
+
+/// `get_settings_errors( $setting )` (SDK 0.9) of the extension's own.
+fn get_settings_errors(state: &State, setting: &str) -> Vec<(String, String, String, String)> {
+    let live = state.live();
+    live.map_or_else(
+        |_| Vec::new(),
+        |(_, shared, me)| shared.settings_errors(me, setting),
+    )
+}
+
+/// `settings_errors( $setting )` (SDK 0.9): the notices the host prints.
+fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
+    let Ok((site, shared, me)) = state.live() else {
+        return Vec::new();
+    };
+    let errors = shared.settings_errors(me, setting);
+    match errors.is_empty() {
+        true => Vec::new(),
+        false => site.settings_notices(&errors),
+    }
+}
+
 fn set_404(state: &State) -> Result<(), SdkError> {
     let shared = answering(state, &["template_redirect"])?;
     answer_request(&shared, Reply::NotFound)
@@ -3828,6 +3868,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "admin", 7, {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
+        }),
+        interface!(linker, "admin", 8, {
+            func_wrap "add-settings-error" => |cx: Cx<'_>, args| answer(add_settings_error(cx.data(), args)),
+            func_wrap "get-settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((get_settings_errors(cx.data(), &setting),)),
+            func_wrap "settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((settings_errors(cx.data(), &setting),)),
         }),
         interface!(linker, "rewrite", 5, {
             func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),

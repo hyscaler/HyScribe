@@ -397,7 +397,8 @@ impl Site for TestSite {
     /// Only `edit_posts`, and nothing while the option `ext_hooks` is
     /// `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
-        capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
+        let manages = capability == "manage_options" && self.option("ext_manage").is_some();
+        manages || capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
     }
 
     fn create_nonce(&self, action: &str) -> String {
@@ -597,6 +598,16 @@ impl Site for TestSite {
             return Err(FAIL.into());
         }
         Ok(format!("<fields {group}>").into_bytes())
+    }
+
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8> {
+        let notices: Vec<String> = errors
+            .iter()
+            .map(|(setting, code, message, kind)| {
+                format!("<notice {setting} {code} {kind}>{message}")
+            })
+            .collect();
+        notices.concat().into_bytes()
     }
 
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
@@ -2198,6 +2209,97 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
     site.set_option("ext_hooks", "off");
     request.action(load, &[]);
     assert_eq!(request.answer(), None);
+    Ok(())
+}
+
+/// A form posted to a page (SDK 0.9) is read in its load action: its own
+/// nonce and the user's capability checked, a note saved with a settings
+/// error the page prints, and a redirect back unless the form stays.
+#[test]
+fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "forms");
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    let post = |fields: &[(&str, &str)]| {
+        let fields = fields.iter().map(|(name, value)| {
+            let name = Key::String(name.as_bytes().to_vec());
+            (name, text(value))
+        });
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(fields.collect()),
+            files: Value::Array(Vec::new()),
+            ..Superglobals::default()
+        });
+    };
+    let died = |message: &str, title: &str| Some(Answer::Died(message.into(), title.into(), 403));
+    request.action(load, &[]);
+    assert_eq!(request.answer(), None);
+    post(&[("ext_form", "1"), ("_wpnonce", "0123456789")]);
+    request.action(load, &[]);
+    let expired = died("<p>The link you followed has expired.</p>", "Link Expired");
+    assert_eq!(request.answer(), expired);
+    let form = [("ext_form", "1"), ("_wpnonce", "nonce-ext-form")];
+    post(&form);
+    request.action(load, &[]);
+    let refused = died("<p>Sorry, you are not allowed to do that.</p>", "");
+    assert_eq!(request.answer(), refused);
+    assert_eq!(site.option("ext_form_note"), None);
+    site.set_option("ext_manage", "1");
+    let stay = [
+        form[0],
+        form[1],
+        ("ext_note", "Hello /you"),
+        ("ext_stay", "1"),
+    ];
+    post(&stay);
+    request.action(load, &[]);
+    assert_eq!(request.answer(), None);
+    assert_eq!(site.option("ext_form_note"), Some(text("Hello /you")));
+    let printed = String::from_utf8(request.page(0, "hyscribe-test-top")).unwrap_or_default();
+    assert!(
+        printed.contains("<notice ext_form_note ext_saved success>Note saved."),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("<p id=\"ext-note\">Hello /you</p>"),
+        "{printed}"
+    );
+    post(&form);
+    request.action(load, &[]);
+    let sent = request.answer();
+    let to = |answer: &Option<Answer>| match answer {
+        Some(Answer::Redirect(to, 302, by)) if by == "WordPress" => to.clone(),
+        other => format!("{other:?}"),
+    };
+    assert!(
+        to(&sent).contains("admin.php?page=hyscribe-test-top&saved=1"),
+        "{sent:?}"
+    );
+    Ok(())
+}
+
+/// `add_settings_error()` (SDK 0.9) takes a settings group the extension
+/// registered or an option it holds, refuses another, and keeps 32 entries
+/// of 4096 bytes of message to a request; `get_settings_errors()` and
+/// `settings_errors()` read the extension's own.
+#[test]
+fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "settings-errors");
+    let request = loaded.request(&site);
+    request.action("load-toplevel_page_hyscribe-test-top", &[]);
+    let denied = r#"Err(SdkError::Denied("option ext_nope is not in the manifest"))"#;
+    let bound = r#"Err(SdkError::Invalid("at most 32 settings errors a request, of 4096 bytes of message"))"#;
+    let own = r#"[("hyscribe_test", "g", "<b>m</b>", "info")]"#;
+    let printed = r#""<notice hyscribe_test g info><b>m</b>""#;
+    let ran = [
+        "Ok(())", denied, "Ok(())", bound, bound, own, "32", printed, "0",
+    ]
+    .join(" ");
+    assert_eq!(site.option("ext_ran"), Some(text(&ran)));
     Ok(())
 }
 

@@ -3694,6 +3694,35 @@ fn only_settings_pages_take_settings_updated() {
     assert_eq!(page_argument("admin", query), None);
     assert_eq!(page_argument("tools", query), None);
     assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+    // Any other argument is the page's own to read.
+    let query = "page=ext&tab=general&list%5B%5D=1";
+    assert_eq!(page_argument("admin", query).as_deref(), Some("ext"));
+    assert_eq!(
+        page_argument("tools", "tab=general&page=ext").as_deref(),
+        Some("ext")
+    );
+    // No page, one that is a list, or one that is not text, is no page.
+    for query in ["tab=general", "page%5B%5D=ext", "page=%FF"] {
+        assert_eq!(page_argument("admin", query), None, "{query}");
+    }
+}
+
+/// A form is read for an admin screen asked with a page, as an extension's
+/// own page may be; any other asks the screen's own actions.
+#[test]
+fn only_a_screen_asked_with_a_page_takes_a_form() {
+    for (uri, takes) in [
+        ("/hs-admin/admin?page=ext", true),
+        ("/hs-admin/tools?page=ext&tab=a", true),
+        ("/hs-admin/admin?page=", false),
+        ("/hs-admin/admin?page%5B%5D=ext", false),
+        ("/hs-admin/admin", false),
+        ("/hs-admin/admin.php?page=ext", false),
+        ("/elsewhere?page=ext", false),
+    ] {
+        let uri: Uri = uri.parse().unwrap();
+        assert_eq!(takes_page_form(&uri), takes, "{uri}");
+    }
 }
 
 /// The export screen's download as the administrator: the headers

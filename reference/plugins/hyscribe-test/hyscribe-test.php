@@ -1373,6 +1373,9 @@ add_action(
 			function () {
 				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p>';
 				wp_nonce_field( 'hyscribe_test-options' );
+				if ( 'forms' === get_option( 'ext_hooks' ) ) {
+					hyscribe_test_forms_page();
+				}
 				echo '</div>';
 			}
 		);
@@ -1411,6 +1414,54 @@ add_action(
 	}
 );
 
+// The top page's form posted while `ext_hooks` is `forms` (SDK 0.9), in its
+// load action: its own nonce and capability checked, a note saved with a
+// settings notice, and back to the page with a redirect unless the form says
+// to stay.
+function hyscribe_test_forms_load() {
+	if ( ! isset( $_POST['ext_form'] ) ) {
+		return;
+	}
+	$nonce = isset( $_POST['_wpnonce'] ) ? wp_unslash( $_POST['_wpnonce'] ) : '';
+	if ( ! wp_verify_nonce( $nonce, 'ext-form' ) ) {
+		wp_die( '<p>The link you followed has expired.</p>', 'Link Expired', array( 'response' => 403 ) );
+	}
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( '<p>Sorry, you are not allowed to do that.</p>', '', array( 'response' => 403 ) );
+	}
+	update_option( 'ext_form_note', isset( $_POST['ext_note'] ) ? wp_unslash( $_POST['ext_note'] ) : '' );
+	add_settings_error( 'ext_form_note', 'ext_saved', 'Note saved.', 'success' );
+	if ( ! isset( $_POST['ext_stay'] ) ) {
+		wp_safe_redirect( admin_url( 'admin.php?page=hyscribe-test-top&saved=1' ) );
+		exit;
+	}
+}
+
+// What the top page prints while `ext_hooks` is `forms`: the notices, the
+// note, the request's $_GET, $_POST and $_FILES, and a form posting to it.
+function hyscribe_test_forms_page() {
+	settings_errors( 'ext_form_note' );
+	$note  = get_option( 'ext_form_note' );
+	$files = $_FILES;
+	foreach ( $files as &$file ) {
+		$file['tmp_name'] = hyscribe_test_tmp( $file['tmp_name'] );
+	}
+	unset( $file );
+	$request = json_encode(
+		array(
+			'get'   => wp_unslash( $_GET ),
+			'post'  => wp_unslash( $_POST ),
+			'files' => $files,
+		)
+	);
+	printf(
+		'<p id="ext-note">%s</p><pre id="ext-request">%s</pre><form method="post" enctype="multipart/form-data"><input type="hidden" name="_wpnonce" value="%s" /></form>',
+		esc_html( is_string( $note ) ? $note : '' ),
+		esc_html( $request ),
+		wp_create_nonce( 'ext-form' )
+	);
+}
+
 // Its top level page's load action (SDK 0.8): wp_die() or
 // wp_safe_redirect() while `ext_hooks` asks for one.
 add_action(
@@ -1429,6 +1480,9 @@ add_action(
 			case 'away':
 				wp_safe_redirect( 'https://evil.test/x', 301 );
 				exit;
+			case 'forms':
+				hyscribe_test_forms_load();
+				break;
 		}
 	}
 );

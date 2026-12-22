@@ -254,6 +254,25 @@ fn notices(errors: &[(Key, Value)]) -> String {
     out
 }
 
+/// `settings_errors()`'s notices of an extension's `add_settings_error()`
+/// entries, each its setting, code, message and type.
+pub fn extension_notices(errors: &[(String, String, String, String)]) -> String {
+    let entries = errors.iter().map(|(setting, code, message, kind)| {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        object(vec![
+            ("setting", text(setting)),
+            ("code", text(code)),
+            ("message", text(message)),
+            ("type", text(kind)),
+        ])
+    });
+    let entries: Vec<(Key, Value)> = entries
+        .enumerate()
+        .map(|(at, entry)| (Key::Int(at as i64), entry))
+        .collect();
+    notices(&entries)
+}
+
 /// What `options-head.php`'s `settings_errors()` prints after the screen's
 /// own `errors`: on the screen a save sends back to (`settings-updated`),
 /// the notices it kept. Only read here: the page view's writes delete

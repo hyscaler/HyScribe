@@ -1778,13 +1778,12 @@ async fn the_extension_s_admin_pages_are_php_s() {
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
-    // A page no active extension has, and one asked with more, are not served.
-    for asked in [
-        "/hs-admin/admin?page=nope",
-        "/hs-admin/admin?page=hyscribe-test-top&x=1",
-    ] {
-        assert_eq!(live(&site, asked, &cookies).await.status(), 501, "{asked}");
-    }
+    // A page no active extension has is not served, and one asked with more
+    // arguments is, which its callbacks read.
+    let unknown = live(&site, "/hs-admin/admin?page=nope", &cookies).await;
+    assert_eq!(unknown.status(), 501);
+    let more = "/hs-admin/admin?page=hyscribe-test-top&x=1";
+    assert_eq!(live(&site, more, &cookies).await.status(), 200);
     // Under another menu, its parent is that menu's, whose page it is not:
     // refused, as `user_can_access_admin_page()` refuses it.
     let refused = live(&site, "/hs-admin/tools?page=hyscribe-test", &cookies).await;
@@ -1821,15 +1820,23 @@ async fn posted(
     cookies: &str,
     body: String,
 ) -> axum::response::Response {
+    let kind = "application/x-www-form-urlencoded";
+    posted_as(site, uri, cookies, (kind, body.into_bytes())).await
+}
+
+/// A POST of `body` of the content type `kind`.
+async fn posted_as(
+    site: &std::sync::Arc<crate::Site>,
+    uri: &str,
+    cookies: &str,
+    (kind, body): (&str, Vec<u8>),
+) -> axum::response::Response {
     let request = axum::http::Request::builder()
         .method("POST")
         .uri(uri)
         .header(axum::http::header::HOST, "127.0.0.1:8081")
         .header(axum::http::header::COOKIE, cookies)
-        .header(
-            axum::http::header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded",
-        )
+        .header(axum::http::header::CONTENT_TYPE, kind)
         .body(axum::body::Body::from(body))
         .unwrap();
     tower::ServiceExt::oneshot(crate::live(site.clone()), request)
@@ -1940,6 +1947,109 @@ async fn the_extension_s_settings_save_as_php() {
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
     assert_eq!(seen, 5);
+}
+
+/// Forms posted to the test extension's top page (`x31` of
+/// `reference/plugins/golden.sh`, `ext_hooks` forms), as the plugin it
+/// stands in for serves them: the page's `$_GET`, `$_POST` and `$_FILES`
+/// read in its load action and its callback, its own nonce and capability
+/// checked, the note saved with a settings error the page prints, and the
+/// redirect back with its `Location`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_page_serves_posted_forms_as_php() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let forms = Value::String(b"forms".to_vec());
+    update_option(&mut write, "ext_hooks", &forms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let golden = include_str!("../../../../tests/golden/extension-admin.tsv");
+    let note = "ext_note=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+";
+    let mut seen = 0;
+    for line in golden.lines().filter(|line| line.starts_with("x31")) {
+        let [variant, path, role, status, php] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        crate::admin::media::tests::as_role(&config, role).await;
+        let mut write = writer.begin().await.unwrap();
+        delete_option(&mut write, "ext_form_note").await.unwrap();
+        write.commit().await.unwrap();
+        let uri = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let given = match variant {
+            "x31expired" => "0123456789".to_string(),
+            _ => session_nonce(&site, &cookies, "ext-form").await,
+        };
+        let form = |extra: &str| format!("ext_form=1&_wpnonce={given}&{note}{extra}");
+        let response = match variant {
+            "x31get" => live(&site, &uri, &cookies).await,
+            "x31stay" => posted(&site, &uri, &cookies, form("&ext_stay=1")).await,
+            "x31redirect" | "x31expired" | "x31editor" => {
+                posted(&site, &uri, &cookies, form("")).await
+            }
+            "x31other" => {
+                let other = "other=1&list%5B%5D=a&list%5B%5D=b".to_string();
+                posted(&site, &uri, &cookies, other).await
+            }
+            "x31upload" => {
+                let field = |name: &str, value: &str| {
+                    format!(
+                        "--B\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                    )
+                };
+                let file = "--B\r\nContent-Disposition: form-data; name=\"ext_file\"; filename=\"notes.txt\"\r\nContent-Type: text/plain\r\n\r\nPlain notes.\r\n--B--\r\n";
+                let body = field("ext_form", "1")
+                    + &field("_wpnonce", &given)
+                    + &field("ext_stay", "1")
+                    + &field("ext_note", "With+file")
+                    + file;
+                let kind = "multipart/form-data; boundary=B";
+                posted_as(&site, &uri, &cookies, (kind, body.into_bytes())).await
+            }
+            other => panic!("{other}"),
+        };
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let location = response.headers().get(axum::http::header::LOCATION);
+        let location = location.map(|to| format!("Location: {}\n", to.to_str().unwrap()));
+        let ours = location.unwrap_or_default() + &page_of(response).await;
+        let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        same(&compared(&php), &compared(&ours), variant);
+        // A save is kept, as the note it saved says; the others write nothing.
+        let sql = "SELECT option_value FROM wp_options WHERE option_name = 'ext_form_note'";
+        let saved = rows_of(&config, sql).await;
+        let kept = match variant {
+            "x31stay" | "x31redirect" => vec![" Hello <b>World</b>! ".to_string()],
+            "x31upload" => vec!["With+file".to_string()],
+            _ => Vec::new(),
+        };
+        let saved: Vec<String> = saved.into_iter().flatten().flatten().collect();
+        assert_eq!(saved, kept, "{variant}");
+        seen += 1;
+    }
+    crate::admin::media::tests::as_role(&config, "administrator").await;
+    assert_eq!(seen, 7);
 }
 
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it

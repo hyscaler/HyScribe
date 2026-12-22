@@ -1609,8 +1609,17 @@ async fn page(
         let multipart = (uploads::takes_upload(&inner) || package)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
+        // A multipart POST to an extension's page, read as the front end's.
+        let held = match (post, multipart.is_some(), admin::takes_page_form(&inner)) {
+            (true, false, true) => extensions::form(&site, &headers, &body),
+            _ => None,
+        };
         let (form, files) = match multipart {
             Some((form, files)) => (Some(form), files),
+            None if held.is_some() => {
+                let form = held.as_ref().map(|(form, _, _)| form.clone());
+                (form, Vec::new())
+            }
             None => {
                 // `$_POST`, unless the body is one only PHP reads.
                 let form = if post {
@@ -1623,7 +1632,8 @@ async fn page(
                 (read.then_some(form), Vec::new())
             }
         };
-        return admin::respond(&site, inner, headers, (post, peer), (form, files)).await;
+        let held = held.map(|(_, files, uploads)| (files, uploads));
+        return admin::respond(&site, inner, headers, (post, peer), (form, files, held)).await;
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.
     let original = uri.clone();

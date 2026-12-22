@@ -287,6 +287,8 @@ pub struct State {
     pub image_sizes: Vec<(String, u32, u32, Value)>,
     /// Block templates registered: name and arguments.
     pub block_templates: Vec<(String, crate::block_templates::TemplateArgs)>,
+    /// Block template parts registered: name and arguments.
+    pub block_template_parts: Vec<(String, crate::block_templates::PartArgs)>,
     /// `set_post_thumbnail_size()`.
     pub thumbnail: Option<(u32, u32, Value)>,
     /// Editor styles.

@@ -87,7 +87,10 @@
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
  *   `ext_ctx=types` prints their conditional tags and links; while the
  *   option `ext_templates` is set, it registers the block templates of
- *   `templates/`, as a shop registers its own
+ *   `templates/`, as a shop registers its own, and while `ext_parts` is set
+ *   its template parts of `parts/` through the filters a store plugin uses
+ *   (`get_block_templates`, `pre_get_block_file_template`, and a render
+ *   callback of `core/template-part` for its own theme)
  * - while `ext_hooks` is `shop`, activation adds its role holding core
  *   capabilities, gives its own capability to the administrator, creates
  *   two pages as a store plugin creates its own, and writes terms, term meta
@@ -1873,6 +1876,114 @@ add_action(
 		}
 	}
 );
+
+// The template parts the extension registers while `ext_parts` is set (the
+// SDK's block_templates::register_part), put in as a store plugin puts in
+// its own: WordPress has no call for them, so the plugin answers
+// `pre_get_block_file_template` for its own theme `hyscribe-test/hyscribe-test`
+// (a plugin's `folder/file`), adds its parts to `get_block_templates` where
+// the theme has none of the slug, and renders `core/template-part` of its
+// theme itself, in a `div` unless the block names a tag.
+function hyscribe_test_parts() {
+	return array(
+		'checkout-header' => array( 'Checkout Header', 'The checkout page\'s header.', 'header' ),
+		'mini-cart'       => array( 'Mini Cart', 'The cart in the header.', 'uncategorized' ),
+		'footer-note'     => array( 'Footer Note', 'A note in the footer.', 'footer' ),
+		'nested-part'     => array( 'Nested Part', 'A part that holds another.', 'uncategorized' ),
+		'loop-part'       => array( 'Loop Part', 'A part that holds itself.', 'uncategorized' ),
+		'site-part'       => array( 'Site Part', 'A part the site saves its own of.', 'uncategorized' ),
+	);
+}
+
+function hyscribe_test_part( $slug ) {
+	$parts    = hyscribe_test_parts();
+	$content  = file_get_contents( __DIR__ . '/parts/' . $slug . '.html' );
+	$template = new WP_Block_Template();
+
+	$template->id             = 'hyscribe-test/hyscribe-test//' . $slug;
+	$template->theme          = 'hyscribe-test/hyscribe-test';
+	$template->content        = traverse_and_serialize_blocks( parse_blocks( $content ), '_inject_theme_attribute_in_template_part_block' );
+	$template->source         = 'plugin';
+	$template->slug           = $slug;
+	$template->type           = 'wp_template_part';
+	$template->title          = $parts[ $slug ][0];
+	$template->description    = $parts[ $slug ][1];
+	$template->status         = 'publish';
+	$template->has_theme_file = true;
+	$template->origin         = 'plugin';
+	$template->is_custom      = false;
+	$template->post_types     = array();
+	$template->area           = $parts[ $slug ][2];
+	return $template;
+}
+
+function hyscribe_test_render_part( $attributes ) {
+	static $seen = array();
+	if ( isset( $attributes['theme'], $attributes['slug'] ) && 'hyscribe-test/hyscribe-test' === $attributes['theme'] ) {
+		$id = $attributes['theme'] . '//' . $attributes['slug'];
+		if ( isset( $seen[ $id ] ) ) {
+			return '';
+		}
+		$part = get_block_template( $id, 'wp_template_part' );
+		if ( $part && ! empty( $part->content ) ) {
+			$seen[ $id ] = true;
+			$content     = do_blocks( $part->content );
+			unset( $seen[ $id ] );
+			if ( empty( $attributes['tagName'] ) || tag_escape( $attributes['tagName'] ) !== $attributes['tagName'] ) {
+				$html_tag = 'div';
+			} else {
+				$html_tag = esc_attr( $attributes['tagName'] );
+			}
+			$wrapper_attributes = get_block_wrapper_attributes();
+			return "<$html_tag $wrapper_attributes>" . str_replace( ']]>', ']]&gt;', $content ) . "</$html_tag>";
+		}
+	}
+	return render_block_core_template_part( $attributes );
+}
+
+if ( get_option( 'ext_parts' ) ) {
+	add_filter(
+		'pre_get_block_file_template',
+		function ( $template, $id, $type ) {
+			$names = explode( '//', $id );
+			if ( 'wp_template_part' !== $type || count( $names ) < 2 || 'hyscribe-test/hyscribe-test' !== $names[0] || ! isset( hyscribe_test_parts()[ $names[1] ] ) ) {
+				return $template;
+			}
+			return hyscribe_test_part( $names[1] );
+		},
+		10,
+		3
+	);
+	add_filter(
+		'get_block_templates',
+		function ( $result, $query, $type ) {
+			if ( 'wp_template_part' !== $type ) {
+				return $result;
+			}
+			foreach ( array_keys( hyscribe_test_parts() ) as $slug ) {
+				$fits_slug = ! isset( $query['slug__in'] ) || in_array( $slug, $query['slug__in'], true );
+				$fits_area = ! isset( $query['area'] ) || hyscribe_test_parts()[ $slug ][2] === $query['area'];
+				if ( $fits_slug && $fits_area && ! in_array( $slug, wp_list_pluck( $result, 'slug' ), true ) ) {
+					$result[] = hyscribe_test_part( $slug );
+				}
+			}
+			return $result;
+		},
+		10,
+		3
+	);
+	add_filter(
+		'block_type_metadata_settings',
+		function ( $settings, $metadata ) {
+			if ( isset( $metadata['name'], $settings['render_callback'] ) && 'core/template-part' === $metadata['name'] && 'render_block_core_template_part' === $settings['render_callback'] ) {
+				$settings['render_callback'] = 'hyscribe_test_render_part';
+			}
+			return $settings;
+		},
+		10,
+		2
+	);
+}
 
 // The image sizes the extension adds (the SDK's image_sizes).
 add_action(

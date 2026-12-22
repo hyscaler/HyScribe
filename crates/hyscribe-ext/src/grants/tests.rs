@@ -42,6 +42,7 @@ fn grants() -> Grants {
         templates: set(&["templates/form.php"]),
         theme_part: true,
         block_templates: set(&["single-wpcf7_form"]),
+        block_template_parts: set(&["wpcf7-header"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
@@ -811,6 +812,7 @@ fn lists_what_it_asks_for() {
             "Page templates it may take over",
             "Page templates with the theme's header and footer",
             "Block templates it adds",
+            "Block template parts it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -875,6 +877,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Block templates it adds"),
         ["single-wpcf7_form"]
+    );
+    assert_eq!(
+        named(&listed, "Block template parts it adds"),
+        ["wpcf7-header"]
     );
     assert_eq!(named(&listed, "Database tables it creates"), ["cf7_log"]);
     assert_eq!(
@@ -1366,6 +1372,17 @@ fn block_templates_are_named() {
     assert_eq!(
         grants.block_template("single"),
         Err("block template single is not in the manifest".into())
+    );
+}
+
+/// A plugin registers the template parts its manifest names, by slug.
+#[test]
+fn block_template_parts_are_named() {
+    let grants = grants();
+    assert_eq!(grants.block_template_part("wpcf7-header"), Ok(()));
+    assert_eq!(
+        grants.block_template_part("header"),
+        Err("block template part header is not in the manifest".into())
     );
 }
 

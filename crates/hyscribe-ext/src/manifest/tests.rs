@@ -510,6 +510,16 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[capabilities]\nblock_templates = ['single-product']\n",
+            "[capabilities] block_templates",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nblock_template_parts = ['mini-cart']\n",
+            "[capabilities] block_template_parts",
+            ("0.8", "0.9"),
+        ),
+        (
             "[request]\nset_cookies = ['cart']\n",
             "[request] set_cookies",
             ("0.8", "0.9"),

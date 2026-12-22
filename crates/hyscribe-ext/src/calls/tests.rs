@@ -1649,7 +1649,7 @@ fn block_templates_are_granted_and_bounded() {
     );
     assert_eq!(
         register(state, "ext//t0", template_args(None, 256 * 1024)),
-        invalid("a block template is at most 256 KiB")
+        invalid("a block template or template part is at most 256 KiB")
     );
     let registered = &state.registered.block_templates;
     assert_eq!(registered[0].title, b"ext//single-product");
@@ -1668,7 +1668,7 @@ fn block_templates_are_granted_and_bounded() {
     }
     assert_eq!(
         register(state, "ext//t62", template_args(None, 1)),
-        invalid("an extension registers at most 64 block templates")
+        invalid("an extension registers at most 64 block templates and 64 template parts")
     );
     assert_eq!(unregister_block_template(state, "ext//t0"), Ok(()));
     assert_eq!(
@@ -1712,4 +1712,128 @@ fn a_withheld_block_template_is_dropped() {
     assert!(state.registered.block_templates.is_empty());
     let foreign = register_block_template(state, ("ext-test//tpl".into(), template_args(None, 1)));
     assert!(matches!(foreign, Err(SdkError::Denied(_))), "{foreign:?}");
+}
+
+/// A part's arguments: titled `title` or not, in an area or not.
+fn part_args(title: Option<&str>, area: Option<&str>, content: usize) -> PartArgs {
+    PartArgs {
+        title: title.map(Into::into),
+        description: Some("About".into()),
+        area: area.map(Into::into),
+        content: vec![b'x'; content],
+    }
+}
+
+/// A plugin registers the template parts its manifest names, in its own
+/// namespace or that of the plugin it stands in for, in a known area, each
+/// once, at most 64 of at most 256 KiB, in `init` only.
+#[test]
+fn block_template_parts_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let slugs = (0..70).map(|n| format!("p{n}"));
+    let grants = Arc::new(crate::Grants {
+        block_template_parts: slugs.chain(["checkout-header".into()]).collect(),
+        plugin_file: Some("shop/shop.php".into()),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let register = |state: &mut State, name: &str, args| {
+        register_block_template_part(state, (name.to_string(), args))
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        register(state, "Ext//p0", part_args(None, None, 1)),
+        invalid("Template names must not contain uppercase characters.")
+    );
+    assert_eq!(
+        register(state, "other//p0", part_args(None, None, 1)),
+        Err(SdkError::Denied(
+            "other is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//header", part_args(None, None, 1)),
+        Err(SdkError::Denied(
+            "block template part header is not in the manifest".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//p0", part_args(None, Some("sidebar"), 1)),
+        invalid("a template part's area is uncategorized, header, footer or navigation-overlay")
+    );
+    assert_eq!(
+        register(
+            state,
+            "ext//checkout-header",
+            part_args(Some("Header"), Some("header"), 2)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        register(state, "shop//checkout-header", part_args(None, None, 2)),
+        Ok(())
+    );
+    assert_eq!(
+        register(state, "ext//checkout-header", part_args(None, None, 2)),
+        invalid("The template is already registered.")
+    );
+    assert_eq!(
+        register(state, "ext//p0", part_args(None, None, 256 * 1024 + 1)),
+        invalid("a block template or template part is at most 256 KiB")
+    );
+    let parts = &state.registered.block_template_parts;
+    assert_eq!(parts[0].title, b"Header");
+    assert_eq!(parts[0].area, "header");
+    assert_eq!(parts[0].description, b"About");
+    assert_eq!(parts[0].content, b"xx");
+    assert_eq!(parts[1].plugin, "shop");
+    assert_eq!(parts[1].title, b"checkout-header");
+    assert_eq!(parts[1].area, "uncategorized");
+    for n in 0..62 {
+        let name = format!("ext//p{n}");
+        assert_eq!(
+            register(state, &name, part_args(None, None, 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    assert_eq!(
+        register(state, "ext//p62", part_args(None, None, 1)),
+        invalid("an extension registers at most 64 block templates and 64 template parts")
+    );
+    // Past init, not.
+    state.phase = Phase::Live {
+        site: crate::tests::TestSite::new(),
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(
+        register(state, "ext//p63", part_args(None, None, 1)),
+        Err(SdkError::Denied("registered in init only".into()))
+    );
+}
+
+/// A part the manifest declares but the site withheld answers as
+/// registered and is not.
+#[test]
+fn a_withheld_block_template_part_is_dropped() {
+    let declared = crate::Grants {
+        block_template_parts: ["part".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    let args = part_args(None, None, 1);
+    assert_eq!(
+        register_block_template_part(state, ("ext//part".into(), args)),
+        Ok(())
+    );
+    assert!(state.registered.block_template_parts.is_empty());
 }

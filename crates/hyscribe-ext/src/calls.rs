@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
-use hyscribe_model::block_templates::{self, RegisteredTemplate};
+use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
@@ -2635,6 +2635,40 @@ fn register_block_template(
         .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
+/// `block-templates.part-args`.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct PartArgs {
+    title: Option<String>,
+    description: Option<String>,
+    area: Option<String>,
+    content: Vec<u8>,
+}
+
+/// A template part of `namespace//slug` in `init`: a name of its own
+/// namespace whose slug the manifest names, at most 64 of them.
+fn register_block_template_part(
+    state: &mut State,
+    (name, args): (String, PartArgs),
+) -> Result<(), SdkError> {
+    let (plugin, slug) = own_template(state, &name)?;
+    if !state.admit(|grants| grants.block_template_part(slug))? {
+        return state.dropped();
+    }
+    let part = RegisteredPart {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: args.title.unwrap_or_else(|| slug.into()).into_bytes(),
+        description: args.description.unwrap_or_default().into_bytes(),
+        area: args.area.unwrap_or_else(|| "uncategorized".into()),
+        content: args.content,
+        author: Vec::new(),
+    };
+    let registered = state.registering()?;
+    block_templates::register_part(&mut registered.block_template_parts, part)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
 /// `unregister_block_template( $template_name )` of one it registered.
 fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkError> {
     own_template(state, name)?;
@@ -4193,6 +4227,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "block-templates", 8, {
             func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block_template(cx.data_mut(), args)),
             func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
+            func_wrap "register-part" => |mut cx: Cx<'_>, args| answer(register_block_template_part(cx.data_mut(), args)),
         }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),

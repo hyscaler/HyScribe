@@ -36,6 +36,7 @@ fn every_grant_is_an_item() {
         "templates.own:templates/ext-archive.php",
         "templates.theme_part",
         "capabilities.block_templates:404",
+        "capabilities.block_template_parts:checkout-header",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -214,6 +215,7 @@ fn marked() -> Grants {
         templates: one(),
         theme_part: true,
         block_templates: one(),
+        block_template_parts: one(),
         database: Tables {
             own: one(),
             read: one(),

@@ -36,6 +36,9 @@ const LISTS: &[(&str, List)] = &[
     ("widgets.registers", |g| &mut g.widgets),
     ("templates.own", |g| &mut g.templates),
     ("capabilities.block_templates", |g| &mut g.block_templates),
+    ("capabilities.block_template_parts", |g| {
+        &mut g.block_template_parts
+    }),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -173,6 +176,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "Page templates with the theme's header and footer",
     ),
     ("capabilities.block_templates", "Block templates it adds"),
+    (
+        "capabilities.block_template_parts",
+        "Block template parts it adds",
+    ),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
@@ -408,6 +415,7 @@ fn every_field(grants: Grants, tables: Tables) {
         hash_schemes: _,
         image_sizes: _,
         block_templates: _,
+        block_template_parts: _,
         database: _,
         read_options: _,
         cookies: _,

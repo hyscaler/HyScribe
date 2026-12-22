@@ -187,9 +187,8 @@ fn an_activation_error_gives_a_vouched_reason() {
         ) else {
             panic!("{query}");
         };
-        let start = page.find("id=\"message\"").unwrap();
-        let end = page[start..].find("</div>").unwrap();
-        page[start..start + end].to_string()
+        let (_, notice) = page.split_once("id=\"message\"").unwrap();
+        notice.split_once("</div>").unwrap().0.to_string()
     };
     let vouched = "error=true&plugin=a%2Fb.php&_error_nonce=x&reason=it%20%3Cb%3Eran%20out&_reason_nonce=%25nonce%3Aplugin-activation-reason_a%2Fb.php_it%20%3Cb%3Eran%20out%25";
     let said = notice(vouched);

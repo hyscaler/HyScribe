@@ -1019,10 +1019,18 @@ async fn a_failed_activation_writes_nothing() {
         let path = Some(dir.path().to_path_buf());
         let failed = answer((&writer, &mut *conn), b"activate", &get, path).await;
         let to = format!(
-            "{SITE}/hs-admin/plugins?error=true&plugin=hyscribe-test%2Fhyscribe-test.php&_error_nonce=nonce-plugin-activation-error_{FILE}"
+            "{SITE}/hs-admin/plugins?error=true&plugin=hyscribe-test%2Fhyscribe-test.php&_error_nonce=nonce-plugin-activation-error_{FILE}&reason="
         );
+        // The reason is in the redirect, with a nonce for exactly it.
+        let reasoned = |at: &str| -> Option<String> {
+            let rest = at.strip_prefix(&to)?;
+            let (reason, nonce) = rest.split_once("&_reason_nonce=")?;
+            let reason = String::from_utf8(hyscribe_phpser::urldecode(reason.as_bytes())).ok()?;
+            let action = hyscribe_admin::plugins::reason_action(FILE, &reason);
+            (nonce == format!("nonce-{action}")).then_some(reason)
+        };
         assert!(
-            matches!(failed, Ok(Answer::Redirect(ref at)) if *at == to),
+            matches!(failed, Ok(Answer::Redirect(ref at)) if reasoned(at).is_some_and(|why| why.starts_with("it "))),
             "{failed:?}"
         );
         // Its component refused: the same answer, nothing run.
@@ -1031,7 +1039,7 @@ async fn a_failed_activation_writes_nothing() {
         let path = Some(dir.path().to_path_buf());
         let refused = answer((&writer, &mut *conn), b"activate", &get, path).await;
         assert!(
-            matches!(refused, Ok(Answer::Redirect(ref at)) if *at == to),
+            matches!(refused, Ok(Answer::Redirect(ref at)) if reasoned(at).is_some_and(|why| why.starts_with("it was not loaded: "))),
             "{refused:?}"
         );
         Ok(())
@@ -4033,4 +4041,36 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     }
     hooks(None).await;
     assert_eq!(seen, 9);
+}
+
+/// Every fault is put in words for the Plugins screen, a long detail cut.
+#[test]
+fn faults_are_described_for_the_screen() {
+    let described = |fault: Fault| describe(&fault);
+    let text = |why: &str| why.to_string();
+    for (fault, said) in [
+        (Fault::Refused(text("bad")), "it was not loaded: bad"),
+        (Fault::Trap(text("boom")), "it trapped: boom"),
+        (Fault::Timeout, "it ran past its time limit"),
+        (
+            Fault::Stalled,
+            "it was kept waiting past its wall time limit",
+        ),
+        (Fault::Memory, "it asked for more memory than its limit"),
+        (Fault::Guest(text("no")), "it answered an error: no"),
+        (
+            Fault::Value(text("big")),
+            "a value of its could not cross to the host: big",
+        ),
+        (Fault::Disabled, "it was disabled after too many faults"),
+        (Fault::Revoked(text("old")), "it was revoked: old"),
+        (
+            Fault::Unrecorded(text("disk")),
+            "its fault record could not be written: disk",
+        ),
+    ] {
+        assert_eq!(described(fault), said);
+    }
+    let long = described(Fault::Trap("x".repeat(REASON_LIMIT + 50)));
+    assert_eq!(long.len(), "it trapped: ".len() + REASON_LIMIT);
 }

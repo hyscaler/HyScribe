@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: A failed activation says why on the Plugins screen
+
+- The notice of an activation that ended in a fatal error now ends with the reason the extension gave (it was not loaded and why, it trapped, it ran past its time or memory limit), cut to 300 characters and escaped. The redirect carries the reason with a nonce made for that reason alone, so a link someone else wrote cannot put words in the notice; without a valid nonce the notice reads as PHP's does
+- Tests: the redirect of a failed activation names the reason and the nonce vouching for it, every fault has its wording, and the screen shows a vouched reason escaped and ignores a forged one
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

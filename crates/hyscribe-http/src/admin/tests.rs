@@ -1492,6 +1492,25 @@ async fn the_plugins_screen_is_php_s() {
     assert_eq!(with_values(&php, &page), page);
     assert!(page.contains("<code>hyscribe plugin install</code>"));
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
+    // An activation error's reason shows with the nonce made for it, and
+    // not under another's.
+    let (file, why) = ("a/b.php", "it trapped: <boom>");
+    let action = hyscribe_admin::plugins::reason_action(file, why);
+    let nonce = session_nonce(&site, &cookies, &action).await;
+    let other = session_nonce(&site, &cookies, "another").await;
+    let enc = |text: &str| String::from_utf8(hyscribe_phpser::urlencode(text.as_bytes())).unwrap();
+    let uri = |nonce: &str| {
+        format!(
+            "/hs-admin/plugins?error=true&plugin={}&_error_nonce=x&reason={}&_reason_nonce={nonce}",
+            enc(file),
+            enc(why)
+        )
+    };
+    let shown = page_of(get(&site, &uri(&nonce), "127.0.0.1:8081", &cookies).await).await;
+    assert!(shown.contains("fatal error</strong>. Reason: it trapped: &lt;boom&gt;"));
+    let hidden = page_of(get(&site, &uri(&other), "127.0.0.1:8081", &cookies).await).await;
+    assert!(hidden.contains("fatal error</strong>."));
+    assert!(!hidden.contains("Reason:"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();
     Arc::make_mut(&mut odd.options).insert("active_plugins".into(), b"abc".to_vec());

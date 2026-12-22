@@ -2,11 +2,17 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Plugin block templates saved, reset and chosen for a page
+
+- The site editor saves a template a plugin registered as the site's own, resets it (the saved copy is deleted and the plugin's shows again) and deletes it, as WordPress 7.2 does, and keeps the saved copy after the plugin is deactivated
+- Quick Edit and the page editor list the registered templates that name the post type, and the site's saved custom templates; a page saved with one is shown with it, and a Quick Edit template not listed is stored as `default`
+- Tests: the steps of `reference/block-templates/saves.list` against PHP's answers, rows and pages, and the editor refused
+
 ## 2026-12-22: Block templates registered by a plugin
 
 - A plugin registers block templates with `register_block_template()` (SDK 0.9, the `block-templates` interface): a template named `namespace//slug` in its own namespace, its slug listed under the manifest's `[capabilities] block_templates`, at most 64 an extension of at most 256 KiB each
 - A block theme serves one where its template hierarchy names the slug and neither the site's saved templates nor the theme's files have it, as PHP resolves them; the template routes list and answer them with their `plugin`, `origin` and author as PHP does
-- Decided: a plugin's namespace is its own id or the folder of the plugin it stands in for, a stricter rule than PHP's, so one plugin cannot register under another's name; saving a registered template as the site's own is answered 501 until it is recorded against PHP
+- Decided: a plugin's namespace is its own id or the folder of the plugin it stands in for, a stricter rule than PHP's, so one plugin cannot register under another's name
 - Tests: the pages and template routes of the test extension's templates against PHP's (`reference/block-templates/golden.sh`), and the name checks, bounds and grant
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve

@@ -76,7 +76,7 @@ pub(crate) fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
 /// The settings `edit-form-blocks.php` gives `get_block_editor_settings()`.
 pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
     let post = editing.post;
-    let templates = site.active_theme().page_templates(&post.post_type);
+    let templates = site.page_templates(&post.post_type);
     let templates = if templates.is_empty() {
         Value::Array(Vec::new())
     } else {

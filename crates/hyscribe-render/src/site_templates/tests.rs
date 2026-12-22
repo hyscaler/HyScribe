@@ -484,3 +484,121 @@ fn hooks_are_handed_the_whole_template() {
         assert!(context.get_str("area").is_some());
     });
 }
+
+/// The saved templates (each with whether it is a suggestion) of
+/// `wp_template` for Twenty Twenty-Five, and the extensions' templates.
+struct Listed(Vec<(Post, bool)>, Vec<RegisteredTemplate>);
+
+impl Site for Listed {
+    fn option(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        vec![Term {
+            name: "twentytwentyfive".into(),
+            ..Term::default()
+        }]
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        let (_, suggestion) = self.0.iter().find(|(post, _)| post.id == post_id)?;
+        (key == "is_wp_suggestion" && *suggestion).then(|| b"1".to_vec())
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        assert!(query.names.is_empty());
+        let posts = self.0.iter().map(|(post, _)| post.clone());
+        posts
+            .filter(|post| query.post_types == [post.post_type.clone()])
+            .collect()
+    }
+    fn registered_templates(&self) -> Vec<RegisteredTemplate> {
+        self.1.clone()
+    }
+}
+
+fn titled(slug: &str, title: &str, post_types: &[&str]) -> RegisteredTemplate {
+    RegisteredTemplate {
+        plugin: "shop".into(),
+        slug: slug.into(),
+        title: title.into(),
+        post_types: post_types.iter().map(ToString::to_string).collect(),
+        ..RegisteredTemplate::default()
+    }
+}
+
+fn pair(slug: &str, title: &str) -> (String, String) {
+    (slug.into(), title.into())
+}
+
+/// `get_page_templates()` with the extensions' block templates: those that
+/// name the post type and that neither a theme file nor a saved template
+/// hides, then the saved custom templates of no theme file for every type
+/// (a title of its own, else the registered one), by title.
+#[test]
+fn extension_templates_join_the_page_templates() {
+    let theme = twentytwentyfive();
+    let mut untitled = saved(3, "wp_template", "ext-untitled", "");
+    untitled.title = b"ext-untitled".to_vec();
+    let mut mine = saved(4, "wp_template", "ext-mine", "");
+    mine.title = b"Mine".to_vec();
+    let site = Listed(
+        vec![
+            (untitled, false),
+            (mine, false),
+            // A suggestion, a default type and a theme file are not custom
+            // templates of no file.
+            (saved(5, "wp_template", "ext-suggested", ""), true),
+            (saved(6, "wp_template", "404", ""), false),
+            (saved(7, "wp_template", "single", ""), false),
+            // Saved over a registered template of the slug, which it hides.
+            (saved(8, "wp_template", "ext-over", ""), false),
+            (saved(9, "wp_part", "ext-part", ""), false),
+        ],
+        vec![
+            titled("ext-landing", "Landing", &["page"]),
+            titled("ext-post-only", "Post only", &["post"]),
+            titled("ext-untitled", "Untitled one", &["post"]),
+            titled("single", "Hidden by the theme's file", &["page"]),
+            titled("ext-over", "Hidden by the saved", &["page"]),
+        ],
+    );
+    let listed = || vec![pair("page-no-title", "Page No Title")];
+    let page = extension_page_templates(&theme, &site, listed(), "page");
+    assert_eq!(
+        page,
+        [
+            pair("ext-over", "Hidden by the saved"),
+            pair("ext-landing", "Landing"),
+            pair("ext-mine", "Mine"),
+            pair("page-no-title", "Page No Title"),
+            pair("ext-untitled", "Untitled one"),
+        ]
+    );
+    let post = extension_page_templates(&theme, &site, listed(), "post");
+    assert_eq!(
+        post,
+        [
+            pair("ext-over", "Hidden by the saved"),
+            pair("ext-mine", "Mine"),
+            pair("page-no-title", "Page No Title"),
+            pair("ext-post-only", "Post only"),
+            pair("ext-untitled", "Untitled one"),
+        ]
+    );
+    // A template listed already is retitled, not repeated.
+    let listed = vec![pair("ext-mine", "Old")];
+    let again = extension_page_templates(&theme, &site, listed, "attachment");
+    assert_eq!(
+        again,
+        [
+            pair("ext-over", "Hidden by the saved"),
+            pair("ext-mine", "Mine"),
+            pair("ext-untitled", "Untitled one"),
+        ]
+    );
+}

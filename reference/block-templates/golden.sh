@@ -14,6 +14,16 @@
 #   target/pages/block-templates), then
 #   state<TAB>rest<TAB>target<TAB>status<TAB>body for the administrator
 #   (rest.php)
+# A third state, `saved`, runs the steps of saves.list in order, each a
+# request of its own as the administrator or an editor (saves.php), over the
+# same content, reference/rest/users.sql and the AUTO_INCREMENT of the posts,
+# meta, terms and taxonomies set to 2001, into
+# crates/hyscribe-http/tests/golden/block-templates-saves.tsv:
+#   step<TAB>answer<TAB>status<TAB>body, step<TAB>choices<TAB>post type<TAB>
+#   the page template choices as JSON by slug, step<TAB>row<TAB>label<TAB>
+#   a row of rows.sql after the step, and, for a step flagged `pages`,
+#   step<TAB>page<TAB>path<TAB>status<TAB>Content-Type<TAB>SHA-256 of each
+#   page of saves-pages.list (kept in target/pages/block-templates-saves)
 # The plugin is put in the container's plugins folder and cron is off for
 # the run; the content is deleted and the options table put back after
 # each state. Needs php.sh up over a fresh db.sh up; HYSCRIBE_PHP_PORT
@@ -40,13 +50,20 @@ DELETE FROM wp_posts WHERE ID BETWEEN 951 AND 990;
 DELETE FROM wp_postmeta WHERE meta_id BETWEEN 981 AND 990;
 DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 951 AND 990;
 DELETE FROM wp_terms WHERE term_id BETWEEN 951 AND 990;
+DELETE FROM wp_posts WHERE ID >= 2001;
+DELETE FROM wp_postmeta WHERE meta_id >= 2001;
+DELETE FROM wp_term_relationships WHERE object_id >= 2001;
+DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id >= 2001;
+DELETE FROM wp_terms WHERE term_id >= 2001;
+DELETE FROM wp_users WHERE ID BETWEEN 701 AND 704;
+DELETE FROM wp_usermeta WHERE user_id BETWEEN 701 AND 704;
 SQL
   sql < "$OPTIONS"
 }
 cleanup() {
   remove
   rm -f "$TMP" "$TMP.h" "$OPTIONS"
-  "$DOCKER" exec "$NAME" rm -rf "$PLUGINS/hyscribe-test" "$MU/hyscribe-no-cron.php"
+  "$DOCKER" exec "$NAME" rm -rf "$PLUGINS/hyscribe-test" "$MU/hyscribe-no-cron.php" /tmp/bt-rows.sql
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$PLUGINS/hyscribe-test/templates" "$MU"
@@ -83,3 +100,36 @@ SQL
   remove
 done
 wc -l "$OUT"
+# The steps of saves.list, one request each.
+SAVES="$ROOT/crates/hyscribe-http/tests/golden/block-templates-saves.tsv"
+mkdir -p "$PAGES-saves"
+sql < "$ROOT/reference/rest/users.sql"
+sql < "$ROOT/reference/catalog/content.sql"
+sql < "$HERE/content.sql"
+sql <<'SQL'
+UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}' WHERE option_name = 'active_plugins';
+INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_templates', '1', 'auto');
+ALTER TABLE wp_posts AUTO_INCREMENT = 2001;
+ALTER TABLE wp_postmeta AUTO_INCREMENT = 2001;
+ALTER TABLE wp_terms AUTO_INCREMENT = 2001;
+ALTER TABLE wp_term_taxonomy AUTO_INCREMENT = 2001;
+SQL
+"$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/bt-rows.sql' < "$HERE/rows.sql"
+: > "$SAVES"
+grep -v '^#' "$HERE/saves.list" | while IFS=$'\t' read -r step who kind method route body flags; do
+  "$DOCKER" exec -i "$NAME" php /dev/stdin "$step" "$who" "$kind" "$method" "$route" "$body" < "$HERE/saves.php" \
+    | sed "s/^/$step\t/" >> "$SAVES"
+  [ "$flags" = pages ] || continue
+  n=0
+  grep -v '^#' "$HERE/saves-pages.list" | while read -r path; do
+    : > "$TMP"
+    : > "$TMP.h"
+    curl -s -o "$TMP" -D "$TMP.h" --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" "http://127.0.0.1:8081$path"
+    n=$((n + 1))
+    perl -0pi -e 's#<link rel="EditURI".*?/>\n##gs' "$TMP"
+    cp "$TMP" "$PAGES-saves/$step-$n.html"
+    printf '%s\tpage\t%s\t%s\t%s\tsha256:%s\n' "$step" "$path" "$(head -1 "$TMP.h" | cut -d' ' -f2)" \
+      "$(header Content-Type)" "$(sha256sum "$TMP" | cut -d' ' -f1)" >> "$SAVES"
+  done
+done
+wc -l "$SAVES"

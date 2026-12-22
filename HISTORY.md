@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The media modal, upload folders and page arguments for extensions
+
+- An extension calls `admin::enqueue_media( $post )` (SDK 0.9) from `admin_enqueue_scripts` or its page's `load-{$page_hook}` and its page gets the media modal as hs-admin's own screens have it, once a request, with no grant; the page's scripts open `wp.media()`. Checked against PHP with the plugin the test extension stands in for, with and without a post
+- `upload_dir` and `wp_unique_filename` reach an extension for every upload, and an answer counts only inside a folder the extension is granted under `[uploads] folders`: the subfolder moves, `path` and `url` follow it, the base never changes, and a name stays a plain one with its extension. A downloadable file posted with `type=downloadable_product` lands where PHP puts it (`upload-dir.tsv`). Decided: `post_data` of `async-upload.php` still answers 501, as the plugin that needs this sends its `type` as a form field of its own
+- An extension's admin page takes arguments beside `page` as its own, as `admin.php` does, so a screen whose script reads a `path` is served
+- Not built: a data registry for scripts to read before they load, and the `wp-api-fetch` nonce on admin screens
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

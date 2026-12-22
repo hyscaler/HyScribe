@@ -148,6 +148,12 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
+    /// the media scripts it enqueued, set on `assets`, and the media
+    /// templates the footer prints; empty when none called it.
+    fn extension_media(&self, _assets: &mut Assets, _browser: &Browser) -> String {
+        String::new()
+    }
     /// The script modules of the entity actions and fields the user may use
     /// (`wp_get_all_registered_entity_action_modules()` and the fields'), in
     /// the order the editor script declares them.
@@ -479,6 +485,7 @@ pub fn admin_page_with(
     for (handle, data) in page.script_data {
         assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
     }
+    let media = site.extension_media(&mut assets, browser);
     for (handle, script) in page.script_after {
         let after = Value::Array(vec![(Key::Int(0), text(script))]);
         assets.set_script_data(handle, "after", after);
@@ -550,7 +557,7 @@ pub fn admin_page_with(
         )));
     }
     html.push_str(page.content);
-    html.push_str(&footer(site, (page, extras), &mut assets));
+    html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
     Some(clean_links(&html))
 }
 
@@ -990,7 +997,11 @@ fn screen_meta(page: &Page) -> String {
 
 /// From the end of the screen's markup to `</html>`; `update_footer` names
 /// HyScribe's version (ADR 0008).
-fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut Assets) -> String {
+fn footer(
+    site: &dyn PageSite,
+    (page, extras): (&Page, &Extras),
+    (assets, media): (&mut Assets, &str),
+) -> String {
     let urls: &dyn Urls = site;
     let thanks = format!(
         "<span id=\"footer-thankyou\">Thank you for creating with HyScribe. HyScribe is developed and supported by <a href=\"https://hyscaler.com\">HyScaler</a>. Need help porting your site or plugins? <a href=\"{}\">Contact us</a>.</span>",
@@ -1009,6 +1020,7 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
     let footer = do_action_printing("admin_footer", &[&Vec::<u8>::new()], Vec::new());
     out.push_str(&String::from_utf8_lossy(&footer));
     out.push_str(page.admin_footer);
+    out.push_str(media);
     let login = site.login_url();
     let same_domain = login.starts_with(page.origin);
     let src = String::from_utf8_lossy(&add_query_arg(

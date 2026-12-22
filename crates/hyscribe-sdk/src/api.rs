@@ -1169,6 +1169,14 @@ pub mod admin {
         wit::wp_die(message, title, status)
     }
 
+    /// `wp_enqueue_media( array( 'post' => $post ) )` (SDK 0.9) in an
+    /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
+    /// pages: the media modal for the page's own scripts, once a request.
+    /// A post the user may not edit is left out of its settings.
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        wit::enqueue_media(post)
+    }
+
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
     /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
     /// off the site's host goes to the admin.

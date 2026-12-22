@@ -171,6 +171,9 @@ impl Site for Empty {
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {
         Err("read only".into())
     }
+    fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
         Err("read only".into())
     }

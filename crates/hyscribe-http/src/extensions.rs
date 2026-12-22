@@ -1442,6 +1442,10 @@ impl hyscribe_ext::Site for Live {
         self.2.asset_call(call)
     }
 
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        self.2.enqueue_media(post)
+    }
+
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
         self.2.answer(call)
     }

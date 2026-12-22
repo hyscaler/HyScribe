@@ -501,15 +501,22 @@ impl MenuUser for Admin<'_> {
     }
 }
 
-/// The `page` an extension's admin page is asked with, alone, or under
-/// Settings also with the `settings-updated` a save sends it back with.
-fn page_argument(screen: &str, query: &str) -> Option<String> {
+/// The `featuredImageId` of the media settings: the post's thumbnail, `-1`
+/// for none (PHP's empty: no meta, `""` or `"0"`).
+fn featured_image(thumbnail: Option<Vec<u8>>) -> Value {
+    thumbnail
+        .filter(|id| !Value::String(id.clone()).is_empty())
+        .map_or(Value::Int(-1), Value::String)
+}
+
+/// The `page` an extension's admin page is asked with: any other argument
+/// is the page's own, as in PHP, which an extension reads in `$_GET` (a
+/// React screen's `path`, SDK 0.9).
+fn page_argument(query: &str) -> Option<String> {
     let mut page = None;
     for (key, value) in query_strings(query)? {
-        match key.as_str() {
-            "page" => page = Some(value),
-            "settings-updated" if screen == "options-general" => {}
-            _ => return None,
+        if key == "page" {
+            page = Some(value);
         }
     }
     page
@@ -527,7 +534,7 @@ fn extension_screen(
 ) -> Option<Response> {
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, plugin_page_hook};
-    let slug = page_argument(screen, query)?;
+    let slug = page_argument(query)?;
     let running = admin.site.running.as_ref()?;
     let pages = running.request.pages();
     let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
@@ -657,6 +664,31 @@ impl PageSite for Admin<'_> {
         if let Some(running) = &self.site.running {
             running.theme.admin_assets(assets, styles);
         }
+    }
+    fn extension_media(
+        &self,
+        assets: &mut hyscribe_admin::assets::Assets,
+        browser: &Browser,
+    ) -> String {
+        let Some(asked) = self.site.running.as_ref().and_then(|r| r.theme.media()) else {
+            return String::new();
+        };
+        // The post's ID, nonce and featured image only for a post the user may edit.
+        let post = asked
+            .and_then(|id| PostsSite::post(self, id))
+            .filter(|post| PostsSite::can_post(self, "edit_post", post))
+            .map(|post| {
+                let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
+                (post.id, featured_image(thumbnail))
+            });
+        let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
+        for (handle, data) in &data {
+            assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
+        }
+        if browser.isolated {
+            assets.enqueue_script("media-frame-upload");
+        }
+        templates
     }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         self.reads.user_option(self.user.id, name)

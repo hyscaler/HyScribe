@@ -1200,7 +1200,7 @@ pub mod admin {
     use alloc::vec::Vec;
 
     use super::types::SdkError;
-    use super::{live, registering};
+    use super::{failing, live, registering};
     use crate::test::{Field, Section, Setting, with};
 
     /// `page`.
@@ -1297,6 +1297,20 @@ pub mod admin {
         live("admin.wp-die", |state| {
             let died = crate::test::Answer::Died(message.into(), title.into(), status);
             state.answer = Some(died);
+        })
+    }
+
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        with(|state| {
+            if state.registering {
+                return Err(SdkError::Failed("runs in a request, not in init".into()));
+            }
+            failing(state, "admin.enqueue-media")?;
+            if state.media.is_some() {
+                return Err(SdkError::Failed("the media modal is enqueued".into()));
+            }
+            state.media = Some(post);
+            Ok(())
         })
     }
 }

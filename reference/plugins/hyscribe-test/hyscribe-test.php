@@ -74,6 +74,13 @@
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
  *   into the uploads folder with its attachment, marks `ext_locale`, and
  *   keeps two folders from the web, as WooCommerce's installer does
+ * - while `ext_hooks` is `media` or `media-post`, `admin_enqueue_scripts`
+ *   calls `wp_enqueue_media()` (for post 1 in `media-post`), as WooCommerce
+ *   does on its product and category screens (SDK 0.9)
+ * - while `ext_hooks` is `downloads`, `upload_dir` and `wp_unique_filename`
+ *   move a file posted with `type=downloadable_product` into `ext_uploads`
+ *   and name it with `-ext123`, as WooCommerce's filters do with
+ *   `woocommerce_uploads` (`downloads-bad` aims outside the folder)
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores; while the option `ext_catalog` is set,
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
@@ -2290,6 +2297,56 @@ add_action(
 			wp_enqueue_script( 'ext-admin' );
 		}
 	}
+);
+add_action(
+	'admin_enqueue_scripts',
+	function () {
+		$on = get_option( 'ext_hooks' );
+		if ( 'media' === $on ) {
+			wp_enqueue_media();
+		} elseif ( 'media-post' === $on ) {
+			wp_enqueue_media( array( 'post' => 1 ) );
+		}
+	}
+);
+$hyscribe_test_downloading = function () {
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing
+	return in_array( get_option( 'ext_hooks' ), array( 'downloads', 'downloads-bad' ), true ) && isset( $_POST['type'] ) && 'downloadable_product' === $_POST['type'];
+};
+add_filter(
+	'upload_dir',
+	function ( $pathdata ) use ( $hyscribe_test_downloading ) {
+		if ( ! $hyscribe_test_downloading() ) {
+			return $pathdata;
+		}
+		$folder = 'downloads-bad' === get_option( 'ext_hooks' ) ? '/ext_other' : '/ext_uploads';
+		if ( empty( $pathdata['subdir'] ) ) {
+			$pathdata['path']   = $pathdata['path'] . $folder;
+			$pathdata['url']    = $pathdata['url'] . $folder;
+			$pathdata['subdir'] = $folder;
+		} else {
+			$new_subdir         = $folder . $pathdata['subdir'];
+			$pathdata['path']   = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['path'] );
+			$pathdata['url']    = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['url'] );
+			$pathdata['subdir'] = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['subdir'] );
+		}
+		return $pathdata;
+	}
+);
+add_filter(
+	'wp_unique_filename',
+	function ( $full_filename, $ext, $dir ) use ( $hyscribe_test_downloading ) {
+		if ( ! $hyscribe_test_downloading() || ! strpos( $dir, 'ext_uploads' ) ) {
+			return $full_filename;
+		}
+		$filename = $full_filename;
+		if ( strlen( $ext ) > 0 ) {
+			$filename = substr( $filename, 0, strlen( $filename ) - strlen( $ext ) );
+		}
+		return str_replace( $filename, "$filename-ext123", $full_filename );
+	},
+	10,
+	3
 );
 add_action(
 	'admin_head',

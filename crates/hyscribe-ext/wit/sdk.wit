@@ -424,6 +424,17 @@ interface admin {
     /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
     /// with core's error page, `message` markup and `title` core's when empty.
     wp-die: func(message: string, title: string, status: u16) -> result<_, sdk-error>;
+
+    /// `wp_enqueue_media( array( 'post' => $post ) )` (0.9) in an
+    /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
+    /// own pages: the media modal's scripts, styles, settings and templates,
+    /// as hs-admin prints them for its own screens, so the page's scripts can
+    /// call `wp.media()`. Once a request, as PHP's `did_action()` guard: a
+    /// second call fails. With a post the user may edit, its ID, `update-post_`
+    /// nonce and featured image go in the settings; a post that is missing or
+    /// the user may not edit is left out. Needs no grant: it prints host
+    /// markup on a page the extension already owns.
+    enqueue-media: func(post: option<u64>) -> result<_, sdk-error>;
 }
 
 /// What an extension reads of the page a request renders, and the

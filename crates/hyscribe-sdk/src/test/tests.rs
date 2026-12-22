@@ -1209,6 +1209,22 @@ fn admin_pages_and_settings() {
     assert!(admin::SUBMIT_BUTTON.contains("value=\"Save Changes\"  />"));
 }
 
+/// `admin::enqueue_media` (SDK 0.9): once a request, in a request only, and
+/// a failure the test sets.
+#[test]
+fn enqueue_media_is_once_in_a_request() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.registering = false);
+    host.state(|state| state.fails.insert("admin.enqueue-media"));
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.fails.clear());
+    assert_eq!(admin::enqueue_media(Some(7)), Ok(()));
+    host.state(|state| assert_eq!(state.media, Some(Some(7))));
+    assert!(admin::enqueue_media(None).is_err());
+}
+
 /// A route's answers (SDK 0.5): a response of a status, headers and data,
 /// and an error of a code, a message and a status, as the host reads them.
 #[test]

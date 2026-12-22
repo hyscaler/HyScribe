@@ -222,6 +222,11 @@ pub(crate) struct Shared {
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
 
+/// The filters of where an upload goes and what it is named (SDK 0.8's
+/// `[uploads] folders`), whose answers each extension's folders bound.
+const UPLOAD_DIR: &str = "upload_dir";
+const UNIQUE_FILENAME: &str = "wp_unique_filename";
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -752,6 +757,9 @@ impl Shared {
             );
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
+                Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
+                    self.keeps_to_folders(ext, hook, args, answer.as_ref())
+                }
                 Fired::Filter => true,
                 Fired::Action => false,
                 Fired::Print => {
@@ -768,6 +776,26 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// Whether an answer of extension `ext` to `upload_dir` or
+    /// `wp_unique_filename` is one its manifest's folders let it give.
+    fn keeps_to_folders(
+        &self,
+        ext: usize,
+        hook: &str,
+        args: &[Value],
+        answer: Option<&Value>,
+    ) -> bool {
+        let (Some(extension), Some(answer)) = (self.extensions.list.get(ext), answer) else {
+            return false;
+        };
+        let grants = &extension.grants;
+        match (hook, args) {
+            (UPLOAD_DIR, [given, ..]) => grants.upload_dir(given, answer),
+            (_, [_, ext, dir, ..]) => grants.unique_filename(ext, dir, answer),
+            _ => false,
+        }
     }
 
     /// Whether `cap` is a capability of extension `ext`'s own.

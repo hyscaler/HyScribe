@@ -3662,19 +3662,31 @@ fn unviewed(php: &str) -> String {
     php.replacen(view, "</span>", 1)
 }
 
-/// An extension's page takes `settings-updated` beside `page` only under
-/// Settings, where a save sends it back; elsewhere the extra argument
-/// leaves the page to the screen, as `admin.php` does.
+/// An extension's page takes the arguments beside `page` as its own, as
+/// `admin.php` does: `settings-updated` after a save, a React screen's `path`.
 #[test]
-fn only_settings_pages_take_settings_updated() {
+fn pages_take_other_arguments_as_their_own() {
     let query = "page=ext&settings-updated=true";
+    assert_eq!(page_argument(query).as_deref(), Some("ext"));
     assert_eq!(
-        page_argument("options-general", query).as_deref(),
+        page_argument("path=%2Fhome&page=ext").as_deref(),
         Some("ext")
     );
-    assert_eq!(page_argument("admin", query), None);
-    assert_eq!(page_argument("tools", query), None);
-    assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+    assert_eq!(page_argument("page=ext").as_deref(), Some("ext"));
+    assert_eq!(page_argument("path=%2Fhome"), None);
+    assert_eq!(page_argument(""), None);
+}
+
+/// The media settings' `featuredImageId`: the thumbnail, `-1` for none.
+#[test]
+fn the_featured_image_of_the_media_settings_is_the_thumbnail_or_minus_one() {
+    assert_eq!(featured_image(None), Value::Int(-1));
+    assert_eq!(featured_image(Some(Vec::new())), Value::Int(-1));
+    assert_eq!(featured_image(Some(b"0".to_vec())), Value::Int(-1));
+    assert_eq!(
+        featured_image(Some(b"5".to_vec())),
+        Value::String(b"5".to_vec())
+    );
 }
 
 /// The export screen's download as the administrator: the headers

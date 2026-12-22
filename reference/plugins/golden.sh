@@ -18,6 +18,9 @@
 # - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
 #   extension's page and the Plugins screen, into the same
 #   extension-admin.tsv
+# - the media modal its `admin_enqueue_scripts` enqueues (SDK 0.9) in x31media
+#   and x31mediapost, and its page asked with arguments of its own in x31path,
+#   into the same extension-admin.tsv
 # - its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 #   x29redirect and x29away (ext_hooks die and so on): wp_die() and
 #   wp_safe_redirect(), the page column led by the Location header sent
@@ -115,6 +118,8 @@ state() {
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
+    x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
+    x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
     x13fail) hooks=trap ;;
     x32refuse) hooks=refuse ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
@@ -215,6 +220,21 @@ for path in admin.php?page=hyscribe-test-top plugins.php; do
   printf '%s\t%s\t%s\t%s\t%s\n' x28admin "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
+# The media modal an extension's `admin_enqueue_scripts` enqueues (SDK 0.9)
+# on its page, with and without a post (x31media, x31mediapost).
+for variant in x31media x31mediapost; do
+  state "$variant"
+  : > "$TMP"
+  status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
+  printf '%s\t%s\t%s\t%s\t%s\n' "$variant" admin.php?page=hyscribe-test-top administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# Its page asked with arguments of its own (x31path), as a React screen's `path`.
+state x14page
+: > "$TMP"
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x14page" "$BASE/wp-admin/admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a")
+printf '%s\t%s\t%s\t%s\t%s\n' x31path 'admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a' administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+sql < "$OPTIONS"
 # Its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 # x29redirect and x29away: the Location header, if one is sent, then the page.
 for variant in x29die x29die-plain x29redirect x29away; do

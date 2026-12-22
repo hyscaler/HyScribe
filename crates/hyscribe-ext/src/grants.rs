@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use hyscribe_phpser::Value;
 pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
@@ -1178,6 +1179,82 @@ impl Grants {
         allow(granted && uploaded(path), || {
             format!("{path} is not a file the manifest's [uploads] grants")
         })
+    }
+
+    /// Whether `subdir` (`/woocommerce_uploads/2026/12`) is a granted folder
+    /// or below one: steps of letters, digits, `.`, `_` and `-`, none
+    /// hidden, at most 512 bytes.
+    fn upload_subdir(&self, subdir: &[u8]) -> bool {
+        let Some(path) = std::str::from_utf8(subdir)
+            .ok()
+            .and_then(|subdir| subdir.strip_prefix('/'))
+        else {
+            return false;
+        };
+        let plain = |step: &str| {
+            let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+            !step.starts_with('.') && step.bytes().all(safe)
+        };
+        let named =
+            path.len() <= 512 && path.split('/').all(|step| !step.is_empty() && plain(step));
+        let folder = |folder: &String| {
+            let inside = path.strip_prefix(folder.as_str());
+            inside.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        named && self.upload_folders.iter().any(folder)
+    }
+
+    /// Whether `answer` to `apply_filters( 'upload_dir', $given )` is one
+    /// the extension may give (SDK 0.8's `[uploads] folders`): the same
+    /// array with `subdir` moved into a folder it is granted, `path` and
+    /// `url` the base ones with that `subdir`; anything else it left as it
+    /// was, so a filter cannot send an upload where the manifest does not
+    /// name, nor change the base the files are kept under.
+    pub(crate) fn upload_dir(&self, given: &Value, answer: &Value) -> bool {
+        let field = |array: &Value, name: &str| -> Option<Vec<u8>> {
+            array.get_str(name)?.as_bytes().map(<[u8]>::to_vec)
+        };
+        let (Some(basedir), Some(baseurl)) = (field(given, "basedir"), field(given, "baseurl"))
+        else {
+            return false;
+        };
+        let (Some(subdir), Some(path), Some(url)) = (
+            field(answer, "subdir"),
+            field(answer, "path"),
+            field(answer, "url"),
+        ) else {
+            return false;
+        };
+        let same = |name: &str, kept: &[u8]| field(answer, name).is_some_and(|value| value == kept);
+        same("basedir", &basedir)
+            && same("baseurl", &baseurl)
+            && answer.get_str("error") == given.get_str("error")
+            && path == [&basedir[..], &subdir].concat()
+            && url == [&baseurl[..], &subdir].concat()
+            && self.upload_subdir(&subdir)
+    }
+
+    /// Whether `answer` to `apply_filters( 'wp_unique_filename', $name, $ext,
+    /// $dir )` is one the extension may give: for a file in a folder it is
+    /// granted, a plain name that keeps the extension.
+    pub(crate) fn unique_filename(&self, ext: &Value, dir: &Value, answer: &Value) -> bool {
+        let (Some(ext), Some(dir), Some(name)) =
+            (ext.as_bytes(), dir.as_bytes(), answer.as_bytes())
+        else {
+            return false;
+        };
+        let (Ok(dir), Ok(name)) = (std::str::from_utf8(dir), std::str::from_utf8(name)) else {
+            return false;
+        };
+        let granted = self.upload_folders.iter().any(|folder| {
+            dir.ends_with(&format!("/{folder}")) || dir.contains(&format!("/{folder}/"))
+        });
+        let plain = !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\', '\0'])
+            && !name.chars().any(char::is_control);
+        granted && plain && name.as_bytes().ends_with(ext)
     }
 
     /// A folder of its own, `[uploads] folders`.

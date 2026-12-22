@@ -2481,6 +2481,7 @@ async fn rest_queries_read_every_clause() {
         types: vec![String::new(), "comment".into()],
         excluded_types: vec!["note".into()],
         include: vec![1, 2],
+        by_id: false,
         exclude: vec![2],
         parents: vec![0],
         excluded_parents: vec![5],

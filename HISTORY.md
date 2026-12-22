@@ -6,7 +6,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A plugin lists the comment types it keeps private under `[comments] private_types` (SDK 0.9), such as a shop's order notes. While the plugin is active the database layer leaves them out of the comment template, the comment feeds, the latest comments block, the admin comment list with its counts and views, the admin bar's moderation count and the REST comments list and its totals, as it leaves out notes and reactions, so a note holding a customer's details never reaches a feed or a list. The declaration is a restriction, not a permission, so it is not an item to approve and holds whether or not the plugin is approved
 - Decided: only types of its own are accepted (not `comment`, `review`, `pingback`, `trackback`, `note` or `reaction`), a theme declares none, and the name is checked again before it is written into a statement, which holds no other text
-- Reads by a comment's ID, `get_comment_count()` and a post's stored `comment_count` stay as PHP has them
+- Reads by a comment's ID (the REST route of one comment too) and a post's stored `comment_count` stay as PHP has them
+- Checked against PHP with the plugin's own query filters: the post's page (as a visitor, as the author of held comments and as the administrator), the Latest Comments block, seven feeds, the REST comments list and its totals, the comments screen with its counts and searches, the dashboard and the posts list (`reference/plugins/private-comments-golden.sh`)
 - Tests: every list, feed, count and query over a committed private comment, set, ignored for a name that is not a bare type name, and cleared; the manifest's names, SDK and theme refusals; the runtime following the manifest; the site's reload setting and clearing the types with the plugin's activation
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent

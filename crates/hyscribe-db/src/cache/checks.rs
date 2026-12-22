@@ -765,6 +765,14 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
     assert_eq!(after.9, [1]);
     assert_eq!(after.10, 1);
     assert!(after.11.is_empty());
+    // Asked for by its ID, `get_comment()` finds it.
+    let one = |by_id| CommentQuery {
+        include: vec![kept],
+        by_id,
+        ..CommentQuery::default()
+    };
+    assert_eq!(db.comment_query(&one(true)).await.unwrap().len(), 1);
+    assert!(db.comment_query(&one(false)).await.unwrap().is_empty());
     // A name that is not a bare type name is dropped, with the rest kept.
     db.set_private_comment_types(&[
         "x' OR '1'='1".into(),

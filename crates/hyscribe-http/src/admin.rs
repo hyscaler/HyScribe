@@ -2121,7 +2121,8 @@ fn screen(
                 admin,
                 &request,
                 (&installed, stale),
-                &PluginArgs::parse(query)?,
+                &PluginArgs::parse(query)?
+                    .vouched(|nonce, action| ActionSite::verify_nonce(admin, nonce, action)),
             )?
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),

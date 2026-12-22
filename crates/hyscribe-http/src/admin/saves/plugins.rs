@@ -109,7 +109,7 @@ async fn activation(
     (runtime, extension): (&Runtime, &Installed),
     (current, posting): (&[(Key, Value)], Posting),
     file: &str,
-) -> Result<Acted, Option<String>> {
+) -> Result<Acted, Refusal> {
     let active = files(current);
     let made = Acted::new(
         write,
@@ -128,7 +128,9 @@ async fn activation(
         };
         log(&[report], &mut std::io::stderr());
     };
-    let mut acted = made.inspect_err(loaded).map_err(|_| None)?;
+    let mut acted = made
+        .inspect_err(loaded)
+        .map_err(|fault| Refusal::Failed(describe(&fault)))?;
     let file = file.to_string();
     let run: Run = Box::new(move |request| {
         do_action("activate_plugin", &[&file, &false]);
@@ -140,20 +142,57 @@ async fn activation(
         refused => {
             log(&acted.reports(), &mut std::io::stderr());
             Err(match refused {
-                Some(Err(Fault::Guest(why))) => Some(why),
-                _ => None,
+                Some(Err(Fault::Guest(why))) => Refusal::Died(why),
+                Some(Err(fault)) => Refusal::Failed(describe(&fault)),
+                _ => Refusal::Failed("its component has no activation to run".into()),
             })
         }
     }
 }
 
+/// How an activation ended without the plugin active.
+enum Refusal {
+    /// The extension's `activate` export refused with this reason, as a
+    /// plugin's `wp_die()`.
+    Died(String),
+    /// A fatal error in PHP's terms: why, for the notice the redirect leads to.
+    Failed(String),
+}
+
+/// The longest reason a notice carries.
+const REASON_LIMIT: usize = 300;
+
+/// A fault in words for the Plugins screen.
+fn describe(fault: &Fault) -> String {
+    let (kind, detail) = match fault {
+        Fault::Refused(why) => ("it was not loaded", why.as_str()),
+        Fault::Trap(why) => ("it trapped", why.as_str()),
+        Fault::Timeout => return "it ran past its time limit".into(),
+        Fault::Stalled => return "it was kept waiting past its wall time limit".into(),
+        Fault::Memory => return "it asked for more memory than its limit".into(),
+        Fault::Guest(why) => ("it answered an error", why.as_str()),
+        Fault::Value(why) => ("a value of its could not cross to the host", why.as_str()),
+        Fault::Disabled => return "it was disabled after too many faults".into(),
+        Fault::Revoked(why) => ("it was revoked", why.as_str()),
+        Fault::Unrecorded(why) => ("its fault record could not be written", why.as_str()),
+    };
+    let detail: String = detail.chars().take(REASON_LIMIT).collect();
+    format!("{kind}: {detail}")
+}
+
 /// `activate_plugin()`'s first redirect, which no later one replaced when
-/// the activation ended in a fatal error or `wp_die()`.
-fn error_url(site: &dyn Acting, file: &str) -> String {
+/// the activation ended in a fatal error or `wp_die()`, with `reason` when
+/// the extension's fault is known, vouched for by a nonce of its own.
+fn error_url(site: &dyn Acting, file: &str, reason: Option<&str>) -> String {
     let nonce = site.create_nonce(&format!("plugin-activation-error_{file}"));
     let plugin = text(&urlencode(file.as_bytes()));
+    let why = reason.map_or_else(String::new, |reason| {
+        let nonce = site.create_nonce(&hyscribe_admin::plugins::reason_action(file, reason));
+        let reason = text(&urlencode(reason.as_bytes()));
+        format!("&reason={reason}&_reason_nonce={nonce}")
+    });
     site.admin_url(&format!(
-        "plugins.php?error=true&plugin={plugin}&_error_nonce={nonce}"
+        "plugins.php?error=true&plugin={plugin}&_error_nonce={nonce}{why}"
     ))
 }
 
@@ -201,13 +240,15 @@ pub(super) fn activate<'a>(
             let posting = posting(asked, site);
             let mut acted = match activation(write, found, (&current, posting), &file).await {
                 Ok(acted) => acted,
-                Err(None) => return Ok(Answer::Redirect(error_url(site, &file))),
+                Err(Refusal::Failed(why)) => {
+                    return Ok(Answer::Redirect(error_url(site, &file, Some(&why))));
+                }
                 // `wp_die( esc_html( $why ) )`, the redirect already sent.
                 // A statement of its that failed fails the action first.
-                Err(Some(why)) => {
+                Err(Refusal::Died(why)) => {
                     write.failure()?;
                     let why = hyscribe_kses::esc_html(why.as_bytes());
-                    let to = error_url(site, &file);
+                    let to = error_url(site, &file, None);
                     return Err(Stop::Died(Answer::DiedRedirecting(to, why)));
                 }
             };

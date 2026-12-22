@@ -571,6 +571,8 @@ fn comment_inserts_and_what_their_grants_refuse() -> Result<(), Fault> {
         "Ok(9)".into(),
         invalid("comment_author is of another type"),
         invalid("comment_parent is of another type"),
+        invalid("comment_post_ID is of another type"),
+        invalid("comment_date is of another type"),
     ];
     assert_eq!(answered, expected.join(" "));
     let logged = site.logged();

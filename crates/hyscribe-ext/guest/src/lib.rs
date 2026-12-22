@@ -652,6 +652,8 @@ fn comments_round() -> Answer {
         &comments::insert(&review(r#","comment_date":"2026-12-01 10:00:00","comment_karma":-3"#)),
         &comments::insert(&review(&format!(r#","comment_author":"{long}""#))),
         &comments::insert(&review(r#","comment_parent":-1"#)),
+        &comments::insert(r#"{"comment_post_ID":"","comment_type":"review"}"#),
+        &comments::insert(&review(r#","comment_date":"2026-12-01""#)),
     ])
 }
 

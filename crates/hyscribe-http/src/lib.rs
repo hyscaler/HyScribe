@@ -65,6 +65,7 @@ mod mail;
 mod multipart;
 mod outbound;
 mod page_cache;
+mod post_types;
 mod preview_nonce;
 use preview_nonce::Entry;
 pub mod query;
@@ -73,13 +74,14 @@ mod reads;
 mod redirect;
 mod rest;
 mod rewrite;
+mod sending;
 mod sitemaps;
 mod trackback;
 mod uploads;
 mod viewer;
 
 pub use page_cache::PageCache;
-pub use uploads::{Uploads, sync as uploads_sync};
+pub use uploads::{CronFiles, Uploads, sync as uploads_sync};
 
 pub use hyscribe_admin::site_health::Install;
 
@@ -106,6 +108,7 @@ pub mod fuzzing {
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
+    pub use crate::uploads::htaccess::denies_all as htaccess_denies_all;
     pub use crate::uploads::range::fuzz as upload_range;
 }
 
@@ -529,9 +532,19 @@ impl Site {
     }
 
     /// The site whose plugins are installed in `plugins` and whose themes
-    /// are installed in `themes`.
-    pub fn with_extensions(self, plugins: &std::path::Path, themes: &std::path::Path) -> Site {
-        let runtime = hyscribe_ext::Runtime::new(plugins, themes);
+    /// are installed in `themes`, its extensions given no constants: for
+    /// tests, the service builds its runtime with [`Site::with_runtime`].
+    #[cfg(test)]
+    pub(crate) fn with_extensions(
+        self,
+        plugins: &std::path::Path,
+        themes: &std::path::Path,
+    ) -> Site {
+        self.with_runtime(hyscribe_ext::Runtime::new(plugins, themes))
+    }
+
+    /// The site whose extensions `runtime` runs.
+    pub fn with_runtime(self, runtime: hyscribe_ext::Runtime) -> Site {
         Site {
             extensions: Some(Arc::new(runtime)),
             ..self
@@ -662,8 +675,9 @@ impl Site {
             for installed in hyscribe_ext::installed::list(runtime.plugins()) {
                 let replaces = installed.manifest.replaces.as_ref();
                 let on = replaces.is_some_and(|file| active.contains(file));
-                let approved = hyscribe_ext::installed::approval(&installed).filter(|_| on);
-                let tables = approved.map(|manifest| manifest.grants.database);
+                let granted = on.then(|| hyscribe_ext::decisions::effective(&installed));
+                let granted = granted.and_then(|granted| granted.ok().flatten());
+                let tables = granted.map(|(grants, _)| grants.database);
                 let id = &installed.manifest.id;
                 let made = extensions::account(accounts, id, &tables.unwrap_or_default()).await;
                 if let Err(why) = made {
@@ -755,8 +769,8 @@ impl Site {
     /// the running extensions' own.
     fn build_rewriter(&mut self) {
         let running = self.running.as_ref();
-        let added = running.map(|running| rewrite::added(&running.request.rules()));
-        let added = added.unwrap_or_default();
+        let registered = running.map(|running| rewrite::registered(&running.request.rewritten()));
+        let registered = registered.unwrap_or_default();
         let base = hyscribe_render::rewrite_rules::random_base(self.raw_option("wp_random_base"));
         let types = running.map(|running| random::rule_types(running.request.post_types()));
         let types = types.unwrap_or_default();
@@ -771,7 +785,7 @@ impl Site {
                 tag_base: &tag_base,
                 page_on_front: &self.option("page_on_front"),
                 home_path: home_path(&self.home),
-                added: &added,
+                registered: &registered,
                 random_base: enabled.then_some(base.as_str()),
                 random_types: &types,
             })
@@ -871,7 +885,13 @@ impl Site {
                 ))
             })
             .collect();
-        self.read(plain, move |reads| {
+        // An extension's type's plain link is its query var's.
+        let types = &self.rewriter.post_types;
+        let registered = posts
+            .iter()
+            .any(|p| types.iter().any(|k| k.name == p.post_type));
+        let needed = registered || self.permalinks().pretty();
+        self.read_if(needed, plain, move |reads| {
             posts
                 .iter()
                 .map(|post| lossy(&permalinks::permalink(reads, post)))
@@ -886,8 +906,10 @@ impl Site {
             .iter()
             .map(|term| lossy(&link::term_link(self.home.as_bytes(), taxonomy, term)))
             .collect();
+        let registered = self.rewriter.taxonomy(taxonomy).is_some();
+        let needed = registered || self.permalinks().pretty();
         let taxonomy = taxonomy.to_string();
-        self.read(plain, move |reads| {
+        self.read_if(needed, plain, move |reads| {
             terms
                 .iter()
                 .map(|term| lossy(&permalinks::term_link(reads, &taxonomy, term)))
@@ -920,7 +942,17 @@ impl Site {
         plain: T,
         read: impl FnOnce(&Reads) -> T + Send + 'static,
     ) -> T {
-        if !self.permalinks().pretty() {
+        self.read_if(self.permalinks().pretty(), plain, read).await
+    }
+
+    /// `read`'s result when `needed`, else `plain`, as when a read fails.
+    async fn read_if<T: Clone + Send + 'static>(
+        self: &Arc<Self>,
+        needed: bool,
+        plain: T,
+        read: impl FnOnce(&Reads) -> T + Send + 'static,
+    ) -> T {
+        if !needed {
             return plain;
         }
         let (site, fallback) = (Arc::clone(self), plain.clone());
@@ -1185,10 +1217,12 @@ async fn current(
                 running.theme.read_from(&site.0);
             }
             let setup = running.clone();
+            let identified = page_cache::identified(&headers);
+            let asked = Arc::clone(&site.0);
             let served = async move {
                 let site = match setup {
                     Some(running) => {
-                        extensions::after_setup_theme();
+                        extensions::after_setup_theme(&running.theme);
                         switched(site, running).await
                     }
                     None => site,
@@ -1198,10 +1232,13 @@ async fn current(
             let response =
                 hyscribe_model::hooks::within(running.as_ref().map(extensions::dispatch), served)
                     .await;
-            if let Some(running) = running {
-                extensions::log(&running.request.reports(), &mut std::io::stderr());
+            match running {
+                Some(running) => {
+                    extensions::log(&running.request.reports(), &mut std::io::stderr());
+                    sending::finished(&asked, &running, identified, response)
+                }
+                None => response,
             }
-            response
         }
         Err(err) => html(database_error(&site, &err)),
     }
@@ -1451,6 +1488,8 @@ enum Outcome {
     Trackback(i64, StatusCode),
     /// What an extension answered on `template_redirect`.
     Answered(Response),
+    /// The status `error` asked for, with no body.
+    Refused(StatusCode),
 }
 
 /// One page to render: the status, the document title, and the request
@@ -1495,7 +1534,7 @@ async fn page(
     let page_method = method == Method::GET || head || post;
     if !post && page_method {
         let now = now() as u64;
-        let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
+        let upload = uploads::serve::serve(&site, inner.path(), &headers, (now, head)).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
             .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))
@@ -1597,6 +1636,18 @@ async fn page(
     if let Some(refused) = preview_nonce::refuse(&site, &headers, uri.query(), post, entry).await {
         return refused;
     }
+    // `IXR_Server::serve()` refuses any other method before WordPress's own
+    // canonical redirect could run, `?rsd` being `xmlrpc.php`'s own answer.
+    if rpc && !post && page_method && get.get_str("rsd").is_none() {
+        let kind = (header::CONTENT_TYPE, "text/plain;charset=UTF-8");
+        let body = "XML-RPC server accepts POST requests only.";
+        let answer = (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [kind, (header::ALLOW, "POST")],
+            body,
+        );
+        return answer.into_response();
+    }
     let (uri, query) = match pretty_request(&site, uri, query).await {
         Ok(request) => request,
         Err(err) => return html(database_error(&site, &err)),
@@ -1639,35 +1690,39 @@ async fn page(
         .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
         .flatten();
     if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
-        return answered;
+        return sending::answered(answered);
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
     let handled = site
         .running
         .as_ref()
         .is_some_and(|r| r.request.attached("parse_request"));
-    // `WP::send_headers()` sends the status `error` asks for; these end the
-    // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
     // The front end lists no users to anyone, but a user reads their own meta.
     if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
         running.viewer.log_in(viewer.seen.user, false);
         running.viewer.session(&viewer.token);
     }
-    let status = error_status(&query);
-    if let Some(status) = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503)) {
-        let response = (status, [(header::CONTENT_TYPE, "text/html; charset=UTF-8")]);
-        return uncached(response.into_response(), viewer.is_some());
-    }
     let file = trackback::is_file(uri.path());
     let routed = if file {
-        trackback::outcome(&site, &uri, &query)
-            .await
-            .map(|outcome| (outcome, Vec::new()))
+        let asked = Asked {
+            uri: (&uri, &original),
+            query: &query,
+            viewer: viewer.as_ref(),
+        };
+        let routed = trackback::outcome(&site, &asked, &headers).await;
+        routed.map(|(outcome, closed)| (outcome, Vec::new(), closed))
     } else {
-        outcome(&site, (&uri, &original), &query, viewer.as_ref(), read).await
+        outcome(
+            &site,
+            (&uri, &original),
+            (&query, &headers),
+            viewer.as_ref(),
+            read,
+        )
+        .await
     };
-    let (outcome, links) = match routed {
+    let (outcome, links, closed) = match routed {
         Ok(routed) => routed,
         Err(err) => return html(database_error(&site, &err)),
     };
@@ -1682,7 +1737,13 @@ async fn page(
         };
     let mut response = match outcome {
         // Its own headers stand over `WP::send_headers()`'s, and its status.
-        Outcome::Answered(response) => return response,
+        Outcome::Answered(response) => {
+            return sending::answered(response);
+        }
+        Outcome::Refused(status) => {
+            let content_type = [(header::CONTENT_TYPE, "text/html; charset=UTF-8")];
+            (status, content_type).into_response()
+        }
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
             [(header::CONTENT_TYPE, "text/html; charset=UTF-8")].into_response()
@@ -1704,7 +1765,7 @@ async fn page(
             .into_response(),
         Outcome::Feed(page, feed) => {
             let page = requested(*page, &original, &uri);
-            feed::respond(site.clone(), page, feed, (&headers, viewer.clone())).await
+            feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
         Outcome::Xml(body) => {
             let content_type = [(header::CONTENT_TYPE, "application/xml; charset=UTF-8")];
@@ -1738,7 +1799,7 @@ async fn page(
     };
     // Redirects and failures keep their own.
     let own = response.status().is_redirection() || response.status().is_server_error();
-    if let Some(status) = status.filter(|_| !own) {
+    if let Some(status) = error_status(&query).filter(|_| !own) {
         *response.status_mut() = status;
     }
     for link in links
@@ -1750,19 +1811,14 @@ async fn page(
     if cacheable && !post && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
     }
-    uncached(response, viewer.is_some())
+    uncached(response, closed)
 }
 
-/// `response` with `nocache_headers()` when a user is logged in, as
-/// `WP::send_headers()` sends them, so no shared cache keeps their view.
-fn uncached(mut response: Response, logged_in: bool) -> Response {
-    if logged_in {
-        let headers = login::nocache().into_iter();
-        for (name, value) in
-            headers.filter_map(|(n, v)| HeaderValue::try_from(v).ok().map(|v| (n, v)))
-        {
-            response.headers_mut().insert(name, value);
-        }
+/// `response` with `nocache_headers()` when `closed`, for a user or where
+/// WordPress sends them to all, so no shared cache keeps it.
+fn uncached(mut response: Response, closed: bool) -> Response {
+    if closed {
+        sending::close(response.headers_mut());
     }
     response
 }
@@ -1854,29 +1910,48 @@ async fn pretty_request(
 
 /// What a request gets, from the route through `redirect_canonical()`,
 /// sitemaps and robots.txt, and the `Link` headers `template_redirect`
-/// sends after `redirect_canonical()`, which a sitemap never reaches.
+/// sends after `redirect_canonical()`, which a sitemap never reaches, then
+/// whether WordPress sends `nocache_headers()`: to a user, and for the 404
+/// page and a post behind a password, whatever the request ends as.
 async fn outcome(
     site: &Arc<Site>,
     (uri, original): (&Uri, &Uri),
-    query: &HashMap<String, String>,
+    (query, headers): (&HashMap<String, String>, &HeaderMap),
     viewer: Option<&Arc<viewer::Viewer>>,
     read: bool,
-) -> Result<(Outcome, Vec<String>), DbError> {
-    // `WP::handle_random()`, which runs before the main query.
-    let outcome = match random::request(site, original, query, read).await? {
+) -> Result<(Outcome, Vec<String>, bool), DbError> {
+    // A redirect to random content goes out after `WP::send_headers()`,
+    // whose hooks read the main query.
+    let random = random::request(site, original, query, read).await?;
+    let (found, random) = match random {
+        Some(Outcome::Answered(redirect)) => (None, Some(redirect)),
+        found => (found, None),
+    };
+    let outcome = match found {
         Some(outcome) => outcome,
         None => route(site, uri.path(), uri.query(), query, viewer).await?,
     };
-    // `template_redirect`, the extensions' callbacks before 10 running
-    // before `redirect_canonical()`, the rest after it.
-    let sent = || viewer.map_or_else(Vec::new, |_| login::nocache());
     let asked = Asked {
         uri: (uri, original),
         query,
         viewer,
     };
+    let (outcome, closed) = match begun(site, outcome, &asked, headers) {
+        ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
+        ControlFlow::Continue(begun) => begun,
+    };
+    // Core adds its random redirect at 100 in `WP::main()`, after the
+    // extensions' callbacks of that priority, and exits.
+    let last = if random.is_some() { 100 } else { i32::MAX };
+    let outcome = random.map_or(outcome, Outcome::Answered);
+    let sent = || match closed {
+        true => login::nocache(),
+        false => Vec::new(),
+    };
+    // `template_redirect`, the extensions' callbacks before 10 running
+    // before `redirect_canonical()`, the rest after it.
     let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
-        ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
     let links = link_headers(
@@ -1906,8 +1981,8 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, (10, i32::MAX), (sent(), &asked)) {
-            ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+        match redirected(site, outcome, (10, last), (sent(), &asked)) {
+            ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
@@ -1917,7 +1992,53 @@ async fn outcome(
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
         _ => true,
     };
-    Ok((outcome, if sent { links } else { Vec::new() }))
+    Ok((outcome, if sent { links } else { Vec::new() }, closed))
+}
+
+/// `WP::send_headers()` over what the main query found: the extensions'
+/// hooks, and whether the answer carries `nocache_headers()`. It ends the
+/// request for a feed the client has, a 304, and for an `error` of 403,
+/// 500, 502 or 503.
+fn begun(
+    site: &Arc<Site>,
+    outcome: Outcome,
+    asked: &Asked<'_>,
+    headers: &HeaderMap,
+) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+    let missing = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        _ => false,
+    };
+    let status = error_status(asked.query);
+    let asks_404 = status == Some(StatusCode::NOT_FOUND);
+    let closed = asked.viewer.is_some() || missing || asks_404 || protected(&outcome);
+    let refused = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503));
+    // An `error` query var comes before the conditional GET, as in PHP.
+    let error = asked.query.get("error");
+    let plain = error.is_none_or(|error| is_empty_string(error.as_bytes()));
+    let mut outcome = outcome;
+    let current = match &mut outcome {
+        Outcome::Feed(_, feed) => plain && feed.current(headers),
+        _ => false,
+    };
+    let ends = refused.is_some() || current;
+    headers_sent(site, &outcome, asked, (plain, asks_404), ends);
+    match refused {
+        Some(status) => ControlFlow::Break((Outcome::Refused(status), closed)),
+        None if current => ControlFlow::Break((outcome, closed)),
+        None => ControlFlow::Continue((outcome, closed)),
+    }
+}
+
+/// Whether `outcome` is a single post behind a password.
+fn protected(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => {
+            let post = page.request.posts.first();
+            page.request.singular && post.is_some_and(|post| !post.password.is_empty())
+        }
+        _ => false,
+    }
 }
 
 /// What a front end request asked for: the URI it routes and the URI as
@@ -1926,6 +2047,84 @@ struct Asked<'a> {
     uri: (&'a Uri, &'a Uri),
     query: &'a HashMap<String, String>,
     viewer: Option<&'a Arc<viewer::Viewer>>,
+}
+
+/// Runs `run` with the extensions' `context` calls answered over the main
+/// query `outcome` found.
+fn over<T>(
+    (site, running): (&Arc<Site>, &extensions::Running),
+    outcome: &Outcome,
+    asked: &Asked<'_>,
+    run: impl FnOnce() -> T,
+) -> T {
+    let found = match outcome {
+        Outcome::Page(page) => Some((false, page)),
+        Outcome::Feed(page, _) => Some((true, page)),
+        _ => None,
+    };
+    if let Some((feed, page)) = found {
+        let (routed, original) = asked.uri;
+        let request = Request {
+            feed,
+            embed: embeds(asked.query, routed, page.request.singular),
+            ..as_requested(&page.request, original, routed)
+        };
+        let viewer = asked.viewer.cloned();
+        running.theme.begin_request((site, &request), viewer);
+    }
+    let answer = run();
+    running.theme.end_request();
+    answer
+}
+
+/// `WP::send_headers()` for the extensions: the `wp_headers` filter over
+/// the headers of `outcome` WordPress sends there, `plain` with no `error`
+/// query var and `missing` for one of 404, but the `X-Pingback` HyScribe
+/// has no server for, then the `send_headers` action unless the answer
+/// `ends` before it.
+fn headers_sent(
+    site: &Arc<Site>,
+    outcome: &Outcome,
+    asked: &Asked<'_>,
+    (plain, missing): (bool, bool),
+    ends: bool,
+) {
+    let attached = |r: &&extensions::Running| {
+        let hooks = ["wp_headers", "send_headers"];
+        hooks.iter().any(|hook| r.request.attached(hook))
+    };
+    let Some(running) = site.running.as_ref().filter(attached) else {
+        return;
+    };
+    let text = |value: String| Value::String(value.into_bytes());
+    let charset = site.option("blog_charset");
+    let mut core: Vec<(&str, Value)> = Vec::new();
+    if asked.viewer.is_some() || missing || protected(outcome) {
+        for ((_, value), name) in login::nocache()
+            .into_iter()
+            .zip(["Expires", "Cache-Control"])
+        {
+            core.push((name, text(value)));
+        }
+        core.push(("Last-Modified", Value::Bool(false)));
+    }
+    match outcome {
+        // `error` leaves a feed's headers out, and any but 404 the type.
+        Outcome::Feed(_, feed) if plain => {
+            for (name, value) in feed.sent.clone() {
+                core.retain(|(known, _)| *known != name);
+                core.push((name, text(value)));
+            }
+        }
+        _ if plain || missing => {
+            let kind = site.option("html_type");
+            core.push(("Content-Type", text(format!("{kind}; charset={charset}"))));
+        }
+        _ => {}
+    }
+    over((site, running), outcome, asked, || {
+        tokio::task::block_in_place(|| sending::fire(running, core, ends))
+    });
 }
 
 /// `template_redirect`'s extension callbacks of `priorities`, their
@@ -1941,26 +2140,9 @@ fn redirected(
     let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
         return ControlFlow::Continue(outcome);
     };
-    let (feed, page) = match &outcome {
-        Outcome::Page(page) => (false, Some(page)),
-        Outcome::Feed(page, _) => (true, Some(page)),
-        _ => (false, None),
-    };
-    // `WP::handle_404()` sent `nocache_headers()` before the hook fires.
-    let missing = page.is_some_and(|page| page.request.not_found);
-    let sent = if missing { login::nocache() } else { sent };
-    if let Some(page) = page {
-        let (routed, original) = asked.uri;
-        let request = Request {
-            feed,
-            embed: embeds(asked.query, routed, page.request.singular),
-            ..as_requested(&page.request, original, routed)
-        };
-        let viewer = asked.viewer.cloned();
-        running.theme.begin_request((site, &request), viewer);
-    }
-    let answer = front::fire(site, "template_redirect", priorities);
-    running.theme.end_request();
+    let answer = over((site, running), &outcome, asked, || {
+        front::fire(site, "template_redirect", priorities)
+    });
     let Some(answer) = answer else {
         return ControlFlow::Continue(outcome);
     };
@@ -2718,6 +2900,12 @@ async fn route(
         }
         return redirect_to(site, attachment, raw_query, not_found(site, false)).await;
     }
+    let feeds = (format, redirect.clone());
+    if let Some(outcome) =
+        post_types::outcome(site, (query, raw_query), viewer, feeds, &current).await?
+    {
+        return Ok(outcome);
+    }
     let single = match single_post(query) {
         Some(single) => Some(single),
         None => match by_slug(site, raw_query, query, viewer).await? {
@@ -2796,7 +2984,12 @@ async fn route(
             let hidden = post
                 .as_ref()
                 .is_some_and(|p| hides(p, format.is_some()) && !readable);
-            let found = match post.filter(|p| matches!(p.post_type.as_str(), "post" | "page")) {
+            // An extension's type's post is only redirected to.
+            let shown_type = |p: &Post| {
+                matches!(p.post_type.as_str(), "post" | "page")
+                    || site.rewriter.viewable(&p.post_type).is_some()
+            };
+            let found = match post.filter(shown_type) {
                 // Of the other type, it is only redirected to.
                 Some(p) if p.post_type != post_type => {
                     (readable || viewable(&p, &[&p.post_type])).then_some((p, false))
@@ -3420,8 +3613,13 @@ async fn list(
     // An archive with nothing in it is a 404 unless it is of a term or an
     // author that exists, a search only when paged.
     let is_archive = dated || term_archive.is_some();
+    // An extension's type or term is the queried object.
+    let registered = matches!(
+        term_archive,
+        Some(Archive::PostType(..) | Archive::Custom(..))
+    );
     let empty_404 = paging.is_paged()
-        || is_archive && search.is_none() && term.is_none() && !terms.author_exists;
+        || is_archive && search.is_none() && term.is_none() && !registered && !terms.author_exists;
     if empty_404 && posts.is_empty() {
         let mut page = not_found(site, feed && !paging.is_paged());
         page.request.search_query = search.map_or_else(Vec::new, |s| s.as_bytes().to_vec());
@@ -3437,6 +3635,13 @@ async fn list(
         Some(
             user.as_ref()
                 .map_or_else(String::new, |user| esc_html(&user.display_name)),
+        )
+    } else if let Some(Archive::PostType(_, object)) = &term_archive {
+        Some(term_title(&object.label))
+    } else if let Some(Archive::Custom(_, _, term)) = &term_archive {
+        Some(
+            term.as_ref()
+                .map_or_else(String::new, |term| term_title(&term.name)),
         )
     } else if term_archive.is_some() {
         Some(
@@ -3479,6 +3684,7 @@ async fn list(
     // that compare it with posts' as well.
     let queried_object_id = match &term_archive {
         Some(Archive::Author(id, _)) => u64::try_from(*id).unwrap_or_default(),
+        Some(Archive::Custom(_, _, term)) => term.as_ref().map_or(0, |term| term.id),
         _ => term.map_or(0, |term| term.id),
     };
     let archive = term_archive.or(dated.then(|| date.kind.clone().unwrap_or(Archive::Date)));
@@ -3557,6 +3763,18 @@ fn list_templates(
                 templates.push(format!("author-{}", user.id));
             }
             templates.push("author".into());
+        }
+        // get_post_type_archive_template() and get_taxonomy_template().
+        match term_archive {
+            Some(Archive::PostType(kind, _)) => templates.push(format!("archive-{kind}")),
+            Some(Archive::Custom(taxonomy, _, term)) => {
+                templates.extend(
+                    term.as_ref()
+                        .map(|term| format!("taxonomy-{taxonomy}-{}", lossy(&term.slug))),
+                );
+                templates.extend([format!("taxonomy-{taxonomy}"), "taxonomy".into()]);
+            }
+            _ => {}
         }
         if date {
             templates.push("date".into());
@@ -3978,7 +4196,12 @@ fn single_feed_location(
 
 /// A post's link, where `redirect_canonical()` sends a request for it.
 fn post_location(link: &str, post: &Post, raw_query: Option<&str>) -> String {
-    tack(link, raw_query, &singular_args_but(id_var(post)))
+    // An extension's type's link names its post by slug, so no ID stays.
+    let kept = match post.post_type.as_str() {
+        "post" | "page" | "attachment" => id_var(post),
+        _ => "",
+    };
+    tack(link, raw_query, &singular_args_but(kept))
 }
 
 /// The query var that asks for `post` by ID.

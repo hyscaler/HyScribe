@@ -35,10 +35,7 @@ async fn an_extension_s_public_type_makes_its_authors_listed() {
     execute(&db, active).await;
     hyscribe_db::cache::flush(&db);
     let plugins = dir.path().join("plugins");
-    let package = crate::extensions::tests::install(&plugins);
-    let found =
-        hyscribe_ext::installed::find(package.parent().unwrap(), crate::extensions::tests::FILE);
-    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    crate::extensions::tests::install(&plugins);
     let extended = Arc::into_inner(site(&db, dir.path(), "").await)
         .unwrap()
         .with_extensions(&plugins, &plugins);

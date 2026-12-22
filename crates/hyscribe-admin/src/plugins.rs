@@ -37,9 +37,6 @@ const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\
 /// HyScribe folder, in place of PHP's `WP_PLUGIN_DIR`.
 const PLUGIN_DIR: &str = "hyscribe/plugins/";
 
-/// PHP's message for a site without plugins.
-pub const NONE_AVAILABLE: &str = "No plugins are currently available.";
-
 /// The empty list's message: PHP's, then where extensions come from, as
 /// the screen has no Add Plugin button (they are installed on the server).
 pub const NONE_INSTALLED: &str = "No plugins are currently available. Extensions are installed on the server with <code>hyscribe plugin install</code>; see <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/service.md\">HyScribe&#8217;s commands</a>.";
@@ -111,8 +108,13 @@ pub struct Plugin {
     /// Its limits, when it asks for more than the defaults: a call's and a
     /// request's milliseconds, and an instance's MiB.
     pub limits: Option<(u64, u64, u64)>,
-    /// Whether what it asks for was approved at its activation.
+    /// Whether it runs with the permissions decided for it (ADR 0032), or,
+    /// for a theme, whether what it asks for was approved.
     pub approved: bool,
+    /// How many of its permissions are not decided yet.
+    pub pending: usize,
+    /// How many of its permissions are refused.
+    pub refused: usize,
     /// Whether HyScribe stopped running it after its faults.
     pub disabled: bool,
     /// Where its package came from.
@@ -325,19 +327,19 @@ fn plugin_counts(lists: &Lists<'_>) -> String {
 fn plugin_columns() -> [Column; 3] {
     [
         Column {
-            key: "cb",
+            key: "cb".into(),
             label: String::new(),
             sort: None,
             primary: false,
         },
         Column {
-            key: "name",
+            key: "name".into(),
             label: "Plugin".into(),
             sort: None,
             primary: true,
         },
         Column {
-            key: "description",
+            key: "description".into(),
             label: "Description".into(),
             sort: None,
             primary: false,
@@ -412,7 +414,7 @@ impl Listing<'_> {
         };
         let shown = columns
             .iter()
-            .filter(|c| !self.hidden.contains(&c.key))
+            .filter(|c| !self.hidden.contains(&c.key.as_str()))
             .count();
         let total = u64::try_from(self.items.len()).unwrap_or_default();
         let mut actions = Vec::new();
@@ -864,24 +866,52 @@ fn origin_line(origin: Origin) -> &'static str {
 }
 
 /// HyScribe's own part of a row, where `after_plugin_row_meta` prints:
-/// where an unsigned or operator-signed package came from, what an
-/// extension asks for until its activation approves it, and why HyScribe
-/// stopped one. Nothing more for an active, approved extension.
+/// where an unsigned or operator-signed package came from, why HyScribe
+/// stopped it, and where its permissions stand (ADR 0032), with the link
+/// to its permissions screen.
 pub fn grants(plugin: &Plugin, active: bool) -> String {
     let mut out = origin_line(plugin.origin).to_string();
     if plugin.disabled {
         out.push_str("<p><strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it.</p>");
     }
-    if active && plugin.approved {
+    let link = |label: &str| {
+        let plugin = text(&urlencode(plugin.file.as_bytes()));
+        format!("<a href=\"plugin-permissions.php?plugin={plugin}\">{label}</a>")
+    };
+    let pending = match plugin.pending {
+        1 => "1 permission is".to_string(),
+        n => format!("{n} permissions are"),
+    };
+    let refused = match plugin.refused {
+        1 => "1 permission".to_string(),
+        n => format!("{n} permissions"),
+    };
+    let warned = match (active, plugin.approved, plugin.pending) {
+        (true, false, _) => format!(
+            "<strong>This plugin does not run until its permissions are decided.</strong> {}",
+            link("Decide its permissions")
+        ),
+        (true, true, 0) => String::new(),
+        (true, true, _) => format!(
+            "<strong>{pending} not decided yet, and withheld until decided.</strong> {}",
+            link("Decide its permissions")
+        ),
+        (false, _, 0) => String::new(),
+        (false, _, _) => format!(
+            "{pending} not decided yet: activating it asks you to decide. {}",
+            link("Review its permissions")
+        ),
+    };
+    if !warned.is_empty() {
+        out.push_str(&format!("<p>{warned}</p>"));
         return wrap(out);
     }
-    out.push_str(if active {
-        "<p><strong>This plugin asks for more than was approved, and does not run until it is approved.</strong> Deactivate and activate it again to approve:</p>"
-    } else {
-        "<p><strong>Activating this plugin allows it:</strong></p>"
-    });
-    out.push_str(&asked(plugin));
-    wrap(out)
+    let shown = match plugin.refused {
+        0 => link("Permissions"),
+        _ => format!("Runs with {refused} refused. {}", link("Permissions")),
+    };
+    let warning = wrap(out);
+    format!("{warning}<div class=\"hyscribe-grants plugin-permissions\"><p>{shown}</p></div>")
 }
 
 /// The notice of the active theme `name` (HTML) that does not run: what it

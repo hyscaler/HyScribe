@@ -88,6 +88,9 @@ impl Acting for Unfiltered {
     fn create_nonce(&self, _: &str) -> String {
         NONCE.into()
     }
+    fn added_image_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn constants(&self) -> hyscribe_config::Constants {
         hyscribe_config::Constants {
             disallow_unfiltered_html: false,
@@ -110,6 +113,9 @@ impl Acting for Unfiltered {
         unreachable!()
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
+        unreachable!()
+    }
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         unreachable!()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {

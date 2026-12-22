@@ -61,9 +61,33 @@ $plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plu
 				unset( $fatal );
 			}
 			unlink( WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php' );
+			array_map( 'unlink', glob( WP_PLUGIN_DIR . '/hyscribe-test/assets/*' ) );
+			is_dir( WP_PLUGIN_DIR . '/hyscribe-test/assets' ) && rmdir( WP_PLUGIN_DIR . '/hyscribe-test/assets' );
 			rmdir( WP_PLUGIN_DIR . '/hyscribe-test' );
 		},
 	);
+};
+
+// A case whose plugin has its placeholder image, a picture of the corpus,
+// and whose files in the uploads folder are deleted after.
+$plugins_uploads = function ( $case ) {
+	$setup          = $case['setup'];
+	$action         = $case['action'];
+	$case['setup']  = function () use ( $setup ) {
+		$setup();
+		wp_mkdir_p( WP_PLUGIN_DIR . '/hyscribe-test/assets' );
+		copy( __DIR__ . '/corpus/large.png', WP_PLUGIN_DIR . '/hyscribe-test/assets/placeholder.png' );
+	};
+	$case['action'] = function () use ( $action ) {
+		$action();
+		$base = wp_upload_dir()['basedir'];
+		array_map( 'unlink', glob( "$base/ext-placeholder*.png" ) );
+		foreach ( array( 'ext_uploads', 'ext-logs' ) as $folder ) {
+			array_map( 'unlink', glob( "$base/$folder/{,.}*[!.]", GLOB_BRACE ) );
+			rmdir( "$base/$folder" );
+		}
+	};
+	return $case;
 };
 
 // A case run by a user with a locale of their own, with the locale switcher
@@ -128,6 +152,8 @@ return array(
 	'admin-plugins-activate-hash'       => $plugins_fixed_key( $plugins_case( array(), null, 'activate', 'hash' ) ),
 	'admin-plugins-activate-usermeta'   => $plugins_case( array(), null, 'activate', 'usermeta-write' ),
 	'admin-plugins-activate-roles'      => $plugins_case( array(), null, 'activate', 'roles' ),
+	'admin-plugins-activate-uploads'    => $plugins_uploads( $plugins_case( array(), null, 'activate', 'uploads' ) ),
+	'admin-plugins-activate-shop'       => $plugins_case( array(), null, 'activate', 'shop' ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),

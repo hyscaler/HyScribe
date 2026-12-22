@@ -1358,6 +1358,31 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             }
             Ok(())
         }
+        // `wp_ajax_image_editor()`: a post the user may edit, then its nonce.
+        "image-editor" => {
+            let id = post_int(asked, "postid");
+            allowed(id != 0 && can_for(site, "edit_post", id))?;
+            ajax_referer(site, asked, &format!("image_editor-{id}"), None)
+        }
+        // `wp_ajax_imgedit_preview()`, registered for `$_GET`.
+        "imgedit-preview" => {
+            let id = asked.get("postid").map_or(0, Value::to_int);
+            allowed(id != 0 && can_for(site, "edit_post", id))?;
+            ajax_referer(site, asked, &format!("image_editor-{id}"), None)
+        }
+        // `wp_ajax_crop_image()`: the nonce of `nonce` alone, then a post the
+        // user may edit, which `wp_send_json_error()` refuses.
+        "crop-image" => {
+            let id = asked.post("id").map_or(0, absint);
+            let nonce = asked.request("nonce");
+            if !verified(site, nonce, &format!("image_editor-{id}")) {
+                return Err(ajax(403, "-1"));
+            }
+            match id != 0 && can_for(site, "edit_post", id.cast_signed()) {
+                true => Ok(()),
+                false => Err(site_health_error()),
+            }
+        }
         "delete-post" => {
             let id = post_int(asked, "id");
             ajax_referer(site, asked, &format!("delete-post_{id}"), None)?;

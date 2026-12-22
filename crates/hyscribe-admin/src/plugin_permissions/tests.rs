@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use crate::tests::{BROWSER, Role, SITE, request};
+
+const FILE: &str = "hyscribe-test/hyscribe-test.php";
+
+fn permission(item: &str, heading: &'static str, standing: Standing) -> Permission {
+    Permission {
+        item: item.into(),
+        heading,
+        words: item.split_once(':').map_or(item, |(_, name)| name).into(),
+        required: false,
+        standing,
+        cautious: false,
+    }
+}
+
+fn permissions(activate: bool) -> Permissions {
+    Permissions {
+        name: "HyScribe <Test>".into(),
+        version: "0.1.0".into(),
+        file: FILE.into(),
+        sha256: "ab".repeat(32),
+        items: vec![
+            Permission {
+                words: "its actions, filters and shortcodes".into(),
+                required: true,
+                ..permission("hooks", "Hooks", Standing::Pending)
+            },
+            permission(
+                "hooks.sensitive:map_meta_cap",
+                "Sensitive hooks",
+                Standing::Approved,
+            ),
+            permission("capabilities.options:ext", "Options", Standing::Refused),
+            permission(
+                "capabilities.options:ext_more",
+                "Options",
+                Standing::Pending,
+            ),
+            Permission {
+                cautious: true,
+                ..permission(
+                    "http.hosts:api.test",
+                    "Sends requests to",
+                    Standing::Pending,
+                )
+            },
+        ],
+        stopped: None,
+        activate,
+    }
+}
+
+fn page(role: &'static str, plugin: &Permissions, said: Said) -> Answer {
+    let path = format!("/hs-admin/plugin-permissions?plugin={FILE}");
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, &path, &BROWSER);
+    plugin_permissions(&Role(role), &request, plugin, said)
+}
+
+fn shown(plugin: &Permissions, said: Said) -> String {
+    match page("x30on:administrator", plugin, said) {
+        Answer::Page(page) => page,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Each group a row, each permission a checkbox: required ones checked and
+/// disabled, undecided ones checked unless cautious, decided ones as
+/// decided; the posted SHA-256 and the nonce of the plugin's save.
+#[test]
+fn the_screen_lists_each_permission() {
+    let page = shown(&permissions(false), Said::Nothing);
+    assert!(
+        page.contains("<title>Plugin Permissions &lsaquo;"),
+        "{page}"
+    );
+    assert!(page.contains("<h1>Permissions for HyScribe &lt;Test&gt;</h1>"));
+    assert!(page.contains("<p>HyScribe &lt;Test&gt; 0.1.0 asks for the permissions below."));
+    let rows = [
+        "<tr>\n<th scope=\"row\">Hooks</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Hooks</span></legend><label for=\"permission-0\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-0\" value=\"hooks\" checked='checked' disabled='disabled' /> its actions, filters and shortcodes</label> <span class=\"description\">Required by this plugin</span></fieldset></td>\n</tr>\n",
+        "<tr>\n<th scope=\"row\">Sensitive hooks</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Sensitive hooks</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"hooks.sensitive:map_meta_cap\" checked='checked' /> map_meta_cap</label></fieldset><div class=\"notice notice-warning inline\"><p>They can change who is logged in, what they may do, or what is filtered.</p></div></td>\n</tr>\n",
+        "<tr>\n<th scope=\"row\">Options</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Options</span></legend><label for=\"permission-2\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-2\" value=\"capabilities.options:ext\" /> ext</label><br />\n<label for=\"permission-3\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-3\" value=\"capabilities.options:ext_more\" checked='checked' /> ext_more</label> <span class=\"description\">Not yet decided</span></fieldset></td>\n</tr>\n",
+        "<tr>\n<th scope=\"row\">Sends requests to</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Sends requests to</span></legend><label for=\"permission-4\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-4\" value=\"http.hosts:api.test\" /> api.test</label> <span class=\"description\">Not yet decided</span></fieldset></td>\n</tr>\n",
+    ];
+    let table = format!(
+        "<table class=\"form-table\" role=\"presentation\">\n{}",
+        rows.concat()
+    );
+    assert!(page.contains(&table), "{page}");
+    let sha = "ab".repeat(32);
+    assert!(page.contains(&format!(
+        "<input type=\"hidden\" name=\"package\" value=\"{sha}\" />"
+    )));
+    assert!(page.contains(
+        "<form method=\"post\" action=\"http://127.0.0.1:8081/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php\">\n<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\""
+    ));
+    assert!(page.contains("value=\"Save Changes\""));
+    assert!(page.contains("<input type=\"password\" name=\"pwd\" id=\"pass\""));
+    // Under Plugins in the menu.
+    assert!(
+        page.contains(
+            "class=\"wp-has-submenu wp-has-current-submenu wp-menu-open menu-top menu-icon-plugins"
+        ),
+        "{page}"
+    );
+}
+
+/// Before an activation the button says so and the form keeps it; why it
+/// does not run and what a save said are told.
+#[test]
+fn the_screen_tells_what_it_does() {
+    let plugin = Permissions {
+        stopped: Some("hooks is required".into()),
+        ..permissions(true)
+    };
+    let page = shown(&plugin, Said::Saved);
+    assert!(page.contains("value=\"Activate with these permissions\""));
+    assert!(
+        page.contains(
+            "plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php&#038;activate=1\""
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains("<p><strong>This plugin does not run:</strong> hooks is required.</p>"),
+        "{page}"
+    );
+    assert!(page.contains("<p>Permissions saved.</p>"));
+    let page = shown(&permissions(false), Said::Refused("the <password>"));
+    assert!(
+        page.contains("<p>Nothing was changed: the &lt;password&gt;.</p>"),
+        "{page}"
+    );
+    assert!(!page.contains("does not run:"));
+}
+
+/// The screen is under Plugins: one who may not reach Plugins is refused.
+#[test]
+fn an_editor_is_refused() {
+    let answer = page("x30on:editor", &permissions(false), Said::Nothing);
+    assert!(matches!(answer, Answer::Denied(_)), "{answer:?}");
+}
+
+#[test]
+fn the_url_and_nonce_name_the_plugin() {
+    let site = Role("x30on:administrator");
+    assert_eq!(
+        url(&site, FILE, true),
+        "http://127.0.0.1:8081/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php&activate=1"
+    );
+    assert_eq!(
+        nonce_action(FILE),
+        "plugin-permissions_hyscribe-test/hyscribe-test.php"
+    );
+}

@@ -340,7 +340,7 @@ fn shown_staged(
 
 /// Whether `password` is the user's, checked as a login checks it: on the
 /// client's turn, within the login limits, a wrong one counted as a failure.
-fn password_matches(admin: &Admin, password: &[u8], client: Option<IpAddr>) -> bool {
+pub(super) fn password_matches(admin: &Admin, password: &[u8], client: Option<IpAddr>) -> bool {
     let (user, now, limiter) = (&admin.user, admin.reads.now, &admin.site.limiter);
     if password.is_empty() || !limiter.allows(client, user.id, now) {
         return false;

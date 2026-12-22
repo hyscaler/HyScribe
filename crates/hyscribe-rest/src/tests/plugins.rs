@@ -44,6 +44,7 @@ fn route(
         permission,
         callback,
         args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+        headers: Vec::new(),
     }
 }
 
@@ -136,6 +137,9 @@ impl Plugins for Guest {
     }
     fn call(&self, _: &PluginRoute, callback: u32, args: &[Value], user: u64) -> Option<Value> {
         (self.1)(callback, args, user)
+    }
+    fn cors(&self, _: &str, core: &[&str]) -> Vec<String> {
+        core.iter().map(|name| (*name).to_string()).collect()
     }
 }
 

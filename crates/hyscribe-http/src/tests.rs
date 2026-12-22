@@ -434,11 +434,13 @@ async fn database_errors_show_no_details() {
     let reply = trackback::respond(&site, 1, StatusCode::OK, &Value::Array(Vec::new())).await;
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let uri = Uri::from_static("/wp-trackback.php");
-    assert!(
-        trackback::outcome(&site, &uri, &HashMap::new())
-            .await
-            .is_err()
-    );
+    let asked = Asked {
+        uri: (&uri, &uri),
+        query: &HashMap::new(),
+        viewer: None,
+    };
+    let headers = HeaderMap::new();
+    assert!(trackback::outcome(&site, &asked, &headers).await.is_err());
     // With author archives on, the author archive's own queries fail first.
     let site = Arc::new(Arc::into_inner(site).unwrap().with_author_archives(true));
     for uri in ["/?author=1", "/?author_name=admin"] {
@@ -869,6 +871,7 @@ async fn canonical_redirects_match_wordpress() {
         ("/?year=2026&monthnum=13&day=5", "/?m=202613"),
         ("/?year=2026&monthnum=4&day=31", "/?m=202604"),
         ("/?year=40000&monthnum=1&day=1", "/?m=4000001"),
+        ("/?year=4294967297&monthnum=1&day=1", "/?m=429496729701"),
         ("/?year=2026&monthnum=2&day=29", "/?m=202602"),
         ("/?year=1900&monthnum=2&day=29", "/?m=190002"),
         // A `name` or `pagename` that finds nothing goes where
@@ -1394,14 +1397,17 @@ async fn reads_give_every_post_meta_value() {
     .unwrap();
 }
 
-/// A read that fails answers its type's default and keeps the error; the
-/// site's global styles fail to load.
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_reads_answer_defaults() {
-    use hyscribe_render::site::Site as _;
+/// A site whose tables do not exist, so each of its reads fails, with
+/// `rewriter` as its rewriter.
+pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
-    let site = Arc::new(Site {
+    site_over(rewriter, config).await
+}
+
+/// A bare site over `config`, with `rewriter` as its rewriter.
+pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Database) -> Arc<Site> {
+    Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),
         home: String::new(),
@@ -1412,7 +1418,7 @@ async fn failed_reads_answer_defaults() {
             None,
             Arc::new(hyscribe_render::theme::twentytwentyfive()),
         ))),
-        rewriter: Arc::default(),
+        rewriter: Arc::new(rewriter),
         compiled: Arc::default(),
         salts: Vec::new(),
         salt_warning: Arc::default(),
@@ -1443,7 +1449,15 @@ async fn failed_reads_answer_defaults() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-    });
+    })
+}
+
+/// A read that fails answers its type's default and keeps the error; the
+/// site's global styles fail to load.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reads_answer_defaults() {
+    use hyscribe_render::site::Site as _;
+    let site = missing_tables(Default::default()).await;
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
     let handle = tokio::runtime::Handle::current();
@@ -3441,6 +3455,45 @@ async fn pretty_permalinks_under_a_folder() {
     assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
 }
 
+/// `xmlrpc.php` answers a GET or a HEAD as `IXR_Server::serve()` does, before
+/// any canonical redirect: `405`, `Allow: POST`, a plain text body (PHP sends
+/// no body to a HEAD), whether or not the permalinks are pretty and under a
+/// folder or not. A POST and the `rsd` description are not this answer (a POST keeps its
+/// own, empty one).
+#[tokio::test]
+async fn xmlrpc_refuses_a_get_as_php_does() {
+    let blog = Some("http://example.test/blog");
+    let mut site = Arc::into_inner(site_at(blog, blog).await).unwrap();
+    Arc::make_mut(&mut site.options).insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    site.build_rewriter();
+    let site = Arc::new(site);
+    for (method, uri) in [("GET", "/blog/xmlrpc.php"), ("HEAD", "/blog/xmlrpc.php")] {
+        let reply = request(&site, method, uri).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        assert_eq!(reply.headers[header::ALLOW], "POST");
+        assert_eq!(
+            reply.headers[header::CONTENT_TYPE],
+            "text/plain;charset=UTF-8"
+        );
+        let body = if method == "GET" {
+            "XML-RPC server accepts POST requests only."
+        } else {
+            ""
+        };
+        assert_eq!(reply.body, body, "{method}");
+    }
+    let site = pretty_site("/%postname%/", None).await;
+    let reply = request(&site, "GET", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "XML-RPC server accepts POST requests only.");
+    let reply = request(&site, "GET", "/xmlrpc.php?rsd").await;
+    assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    // A POST keeps its own answer, with no body.
+    let reply = request(&site, "POST", "/xmlrpc.php").await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.body, "");
+}
+
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
 /// redirects under pretty permalinks. A row's fifth column is the SHA-256
 /// of the page PHP sent (empty where it sent no body), or, on a row whose
@@ -4857,6 +4910,179 @@ async fn author_pages_match_php() {
     assert_eq!(golden.lines().count(), 73);
 }
 
+/// The lines of an export file, with each run of terms of one name, as a
+/// category, tag or term block or as a post's `<category>` line, put in
+/// one fixed order. The server orders terms of equal names as it happens
+/// to: the same statement answers them in another order on another
+/// execution (tried on MariaDB 11.8 by running one statement repeatedly),
+/// and the goldens themselves order the same post's terms of one name in
+/// opposite ways in `all` and in `post`. Nothing else is left to chance.
+fn export_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let name_of = |line: &str| -> Option<String> {
+        let start = line.find("<![CDATA[")? + 9;
+        let tagged = line.contains("_name>") || line.starts_with("<category ");
+        let text = line.get(start..)?.split("]]>").next()?;
+        tagged.then(|| text.to_lowercase())
+    };
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    // Units: a block of a term, a `<category>` line or any other line; the
+    // tabs a run's first line starts with stay at its place.
+    let mut units: Vec<(Option<String>, Vec<Vec<u8>>)> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = String::from_utf8_lossy(lines[index]).into_owned();
+        let open = line.trim_start_matches('\t');
+        let close = ["<wp:term>", "<wp:category>", "<wp:tag>"]
+            .contains(&open)
+            .then(|| open.replace('<', "</"));
+        match close {
+            Some(close) => {
+                let mut block = vec![lines[index].to_vec()];
+                let mut name = None;
+                while index + 1 < lines.len() {
+                    index += 1;
+                    let next = String::from_utf8_lossy(lines[index]).into_owned();
+                    name = name.or_else(|| name_of(next.trim_start_matches('\t')));
+                    block.push(lines[index].to_vec());
+                    if next.trim_start_matches('\t') == close {
+                        break;
+                    }
+                }
+                units.push((name, block));
+            }
+            None => {
+                let name = open
+                    .starts_with("<category ")
+                    .then(|| name_of(open))
+                    .flatten();
+                units.push((name, vec![lines[index].to_vec()]));
+            }
+        }
+        index += 1;
+    }
+    let strip = |line: &[u8]| -> Vec<u8> {
+        let tabs = line.iter().take_while(|b| **b == b'\t').count();
+        line.get(tabs..).unwrap_or_default().to_vec()
+    };
+    let tabs =
+        |line: &[u8]| -> Vec<u8> { line.iter().take_while(|b| **b == b'\t').copied().collect() };
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut run: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
+    let mut run_name: Option<String> = None;
+    let flush = |run: &mut Vec<(Vec<u8>, Vec<Vec<u8>>)>, out: &mut Vec<Vec<u8>>| {
+        let prefixes: Vec<Vec<u8>> = run.iter().map(|(prefix, _)| prefix.clone()).collect();
+        run.sort_by(|a, b| a.1.cmp(&b.1));
+        for ((_, mut block), prefix) in run.drain(..).zip(prefixes) {
+            block[0].splice(0..0, prefix);
+            out.extend(block);
+        }
+    };
+    for (name, mut block) in units {
+        if name.is_none() || name != run_name {
+            flush(&mut run, &mut out);
+            run_name.clone_from(&name);
+        }
+        if name.is_none() {
+            out.extend(block);
+        } else {
+            let prefix = tabs(&block[0]);
+            block[0] = strip(&block[0]);
+            run.push((prefix, block));
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// `export()`'s bytes against the files PHP's `export_wp()` wrote, the
+/// channel's `<pubDate>` and the generator line masked on both sides.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_matches_php() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("default-all", "wordpress", "all"),
+        ("default-post", "wordpress", "post"),
+        ("default-page", "wordpress", "page"),
+        ("ttd-all", "wordpress_ttd", "all"),
+        ("ttd-post", "wordpress_ttd", "post"),
+        ("ttd-page", "wordpress_ttd", "page"),
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    for (name, database, content) in cases {
+        let mut config = fixture_config();
+        config.name = (*database).into();
+        let db = Db::connect(&config)
+            .await
+            .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+        let home = Some("http://127.0.0.1:8081".to_string());
+        let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
+        let handle = tokio::runtime::Handle::current();
+        let content = (*content).to_string();
+        let ours = tokio::task::spawn_blocking(move || {
+            let args = crate::admin::export::Args::of(&content);
+            let start = (b"en_US".as_slice(), None);
+            let download =
+                crate::admin::export::start(&site, &handle, &args, start, Default::default());
+            let mut download = download.unwrap();
+            let mut file = download.head;
+            for _ in 0..1000 {
+                if download.posts.ended() {
+                    break;
+                }
+                file.extend(download.posts.batch(&site, &handle).unwrap());
+            }
+            assert!(download.posts.ended());
+            file
+        })
+        .await
+        .unwrap();
+        let golden: &[u8] = match *name {
+            "default-all" => include_bytes!("../tests/golden/export/default-all.xml"),
+            "default-post" => include_bytes!("../tests/golden/export/default-post.xml"),
+            "default-page" => include_bytes!("../tests/golden/export/default-page.xml"),
+            "ttd-all" => include_bytes!("../tests/golden/export/ttd-all.xml"),
+            "ttd-post" => include_bytes!("../tests/golden/export/ttd-post.xml"),
+            "ttd-page" => include_bytes!("../tests/golden/export/ttd-page.xml"),
+            _ => unreachable!(),
+        };
+        let mask = |bytes: &[u8]| -> Vec<Vec<u8>> {
+            let lines = export_lines(bytes);
+            lines
+                .into_iter()
+                .map(|line| {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if text.starts_with("\t<pubDate>")
+                        || text.contains("<!-- generator=")
+                        || text.ends_with("</generator>")
+                    {
+                        b"<masked>".to_vec()
+                    } else {
+                        line
+                    }
+                })
+                .collect()
+        };
+        let (ours, theirs) = (mask(&ours), mask(golden));
+        let cut =
+            |line: &[u8]| -> String { String::from_utf8_lossy(line).chars().take(300).collect() };
+        let first = ours.iter().zip(theirs.iter()).position(|(o, t)| o != t);
+        if let Some(line) = first {
+            failures.push(format!(
+                "{name} line {}:\n ours: {}\n  php: {}",
+                line + 1,
+                cut(&ours[line]),
+                cut(&theirs[line])
+            ));
+        } else if ours.len() != theirs.len() {
+            failures.push(format!(
+                "{name}: {} lines against PHP's {}",
+                ours.len(),
+                theirs.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Every case of `reference/term-template/golden.sh` over the Theme Test
 /// Data fixture's database: `WP_Term_Query`'s terms and whole terms query
 /// blocks, by hash, as the fixture's content is not ours to commit.
@@ -5653,4 +5879,55 @@ async fn a_site_names_the_salts_it_cannot_sign_with() {
         missing_salts_warning(&all)
     );
     assert_eq!(bare.missing_salts_once(|_| None), None);
+}
+
+/// `WP::send_headers()` tests `empty( $this->query_vars['error'] )`, so an
+/// `error` of `0` is none: the feed is answered as without it, with its
+/// type, `Last-Modified` and `ETag`, and a 304 for the `ETag` it sent.
+#[tokio::test]
+async fn an_error_of_zero_is_no_error_for_a_feed() {
+    let site = fixture_site(None).await;
+    let plain = request(&site, "GET", "/?feed=rss2").await;
+    assert_eq!(plain.status, StatusCode::OK);
+    for uri in ["/?feed=rss2&error=0", "/?feed=rss2&error="] {
+        let reply = request(&site, "GET", uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        for name in [header::CONTENT_TYPE, header::LAST_MODIFIED, header::ETAG] {
+            assert_eq!(reply.headers[&name], plain.headers[&name], "{uri} {name}");
+        }
+        let etag = plain.headers[header::ETAG].clone();
+        let asked = Request::get(uri).header(header::IF_NONE_MATCH, etag);
+        let again = router(site.clone())
+            .oneshot(asked.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED, "{uri}");
+    }
+    // A real `error` still comes before the conditional GET.
+    let etag = plain.headers[header::ETAG].clone();
+    let asked = Request::get("/?feed=rss2&error=1").header(header::IF_NONE_MATCH, etag);
+    let again = router(site.clone())
+        .oneshot(asked.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
+#[test]
+fn a_day_the_month_does_not_have_is_an_invalid_date() {
+    let invalid = |query: &str| {
+        let query = query
+            .split('&')
+            .map(|pair| pair.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        query::date_query(&query).invalid
+    };
+    assert!(invalid("year=2026&monthnum=2&day=30"));
+    assert!(invalid("year=2026&monthnum=4&day=31"));
+    assert!(invalid("year=1900&monthnum=2&day=29"));
+    assert!(invalid("year=4294967297&monthnum=1&day=1"));
+    assert!(!invalid("year=2024&monthnum=2&day=29"));
+    assert!(!invalid("year=2026&monthnum=12&day=31"));
+    assert!(!invalid("year=2026&day=31"));
 }

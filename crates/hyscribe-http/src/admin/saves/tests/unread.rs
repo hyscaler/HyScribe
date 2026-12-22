@@ -13,12 +13,14 @@ use super::SITE;
 
 /// A site any other read of fails the test: the write oracle's
 /// `admin_url()`, its constants, by default HyScribe's, whether it has no
-/// uploads folder, and its plugins folder.
+/// uploads folder, its plugins folder and the uploads its extensions place
+/// files in.
 #[derive(Default)]
 pub(in crate::admin::saves) struct Unread(
     pub Constants,
     pub bool,
     pub Option<hyscribe_ext::Runtime>,
+    pub Option<std::sync::Arc<crate::Uploads>>,
 );
 
 impl CapabilityData for Unread {
@@ -90,6 +92,9 @@ impl Acting for Unread {
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")
     }
+    fn added_image_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn constants(&self) -> Constants {
         self.0
     }
@@ -110,6 +115,9 @@ impl Acting for Unread {
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.2.as_ref()
+    }
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
+        self.3.clone()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         None

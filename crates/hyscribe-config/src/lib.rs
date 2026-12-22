@@ -7,17 +7,23 @@
 //! `DATABASE_URL` in the environment means the site is not set up yet, and
 //! the binary starts in setup mode.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+mod constants;
 mod database_url;
 pub mod new_site;
 pub mod proxies;
 pub mod setup;
 pub mod storage;
 pub mod wpconfig;
+
+pub use constants::{
+    PLAIN_SETTINGS, REFUSED_SETTINGS, constant_name, extension_constants, secret_constant,
+    secret_value,
+};
 
 /// The file name looked up next to the binary.
 pub const ENV_FILE: &str = ".env";
@@ -362,6 +368,10 @@ pub struct Config {
     pub page_cache: PageCache,
     /// The object cache of database reads (ADR 0026).
     pub object_cache: ObjectCache,
+    /// What an extension reads of the constants its manifest's `[constants]
+    /// read` names: the site's `.env` file's own keys, secrets left out
+    /// (empty from `from_map`, which does not know the file).
+    pub extension_constants: BTreeMap<String, String>,
     /// Where uploads are kept (ADR 0029).
     pub storage: storage::Storage,
 }
@@ -500,9 +510,12 @@ impl std::error::Error for ConfigError {}
 ///
 /// Returns `Ok(None)` when the site has not been set up yet.
 pub fn load(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Config>, ConfigError> {
-    load_values(dir, env)?
-        .map(|values| from_map(&values))
-        .transpose()
+    let Some((file, values)) = load_both(dir, env)? else {
+        return Ok(None);
+    };
+    let mut config = from_map(&values)?;
+    config.extension_constants = extension_constants(&file);
+    Ok(Some(config))
 }
 
 /// The keys and values [`load`] builds the configuration from: `.env`, the
@@ -512,6 +525,14 @@ pub fn load_values(
     dir: &Path,
     env: &HashMap<String, String>,
 ) -> Result<Option<HashMap<String, String>>, ConfigError> {
+    Ok(load_both(dir, env)?.map(|(_, values)| values))
+}
+
+/// The keys of the `.env` file alone, and with the environment over them.
+type Loaded = (HashMap<String, String>, HashMap<String, String>);
+
+/// [`load_values`] with the keys of the `.env` file alone beside them.
+fn load_both(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Loaded>, ConfigError> {
     let path = dir.join(ENV_FILE);
     let url = env.get("DATABASE_URL").filter(|url| !url.is_empty());
     let mut values = HashMap::new();
@@ -528,11 +549,12 @@ pub fn load_values(
     } else if !env.contains_key("DB_NAME") && url.is_none() {
         return Ok(None);
     }
+    let file = values.clone();
     values.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
     if let Some(url) = url {
         database_url::apply(&mut values, url)?;
     }
-    Ok(Some(values))
+    Ok(Some((file, values)))
 }
 
 /// Builds a configuration from key and value pairs.
@@ -746,6 +768,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         image_limits,
         page_cache,
         object_cache: object_cache(values)?,
+        extension_constants: BTreeMap::new(),
         storage: storage::storage(values)?,
     })
 }

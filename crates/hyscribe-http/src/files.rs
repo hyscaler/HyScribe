@@ -112,7 +112,10 @@ impl Statics {
         // The screens' `.php` names are redirected by the page's route.
         let inner = under_folder(&folder, path).filter(|inner| !inner.ends_with(".php"))?;
         let now = now() as u64;
-        if let Some(upload) = crate::uploads::serve::serve(&self.site, inner, headers, now).await {
+        if let Some(upload) =
+            crate::uploads::serve::serve(&self.site, inner, headers, (now, method == Method::HEAD))
+                .await
+        {
             return Some(upload);
         }
         let file = static_file(inner, headers, now)

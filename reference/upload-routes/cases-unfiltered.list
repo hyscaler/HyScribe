@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The uploads of golden.sh run with HYSCRIBE_UPLOAD_UNFILTERED=1, PHP's
+# DISALLOW_UNFILTERED_HTML false: as there, each is sent as a visitor and as
+# each role, so the administrator and the editor (who then hold
+# unfiltered_html) are told from the author, who does not. Same columns and
+# flags as cases.list. HTML and script files, named as what they are and as
+# what they are not.
+POST	/wp-admin/async-upload.php	form,nonce	page.html	action=upload-attachment&name=page.html
+POST	/wp-admin/async-upload.php	form,nonce	page.html:page.htm	action=upload-attachment&name=page.htm
+POST	/wp-admin/async-upload.php	form,nonce	page.html:PAGE.HTML	action=upload-attachment&name=PAGE.HTML
+POST	/wp-admin/async-upload.php	form,nonce	doctype.html	action=upload-attachment&name=doctype.html
+POST	/wp-admin/async-upload.php	form,nonce	lead.html	action=upload-attachment&name=lead.html
+POST	/wp-admin/async-upload.php	form,nonce	app.js	action=upload-attachment&name=app.js
+POST	/wp-admin/async-upload.php	form,nonce	node.js	action=upload-attachment&name=node.js
+POST	/wp-admin/async-upload.php	form,nonce	page.html:page.js	action=upload-attachment&name=page.js
+POST	/wp-admin/async-upload.php	form,nonce	app.js:app.html	action=upload-attachment&name=app.html
+POST	/wp-admin/async-upload.php	form,nonce	notes.txt:notes.html	action=upload-attachment&name=notes.html
+POST	/wp-admin/async-upload.php	form,nonce	evil.php:evil.html	action=upload-attachment&name=evil.html
+POST	/wp-admin/async-upload.php	form,nonce	page.html:page.txt	action=upload-attachment&name=page.txt
+POST	/wp-admin/async-upload.php	form,nonce	small.jpg:page.html	action=upload-attachment&name=page.html
+POST	/wp-admin/async-upload.php	form,nonce	page.html:page.jpg	action=upload-attachment&name=page.jpg
+POST	/wp-admin/async-upload.php	form,nonce	evil.php	action=upload-attachment&name=evil.php
+POST	/wp-admin/async-upload.php	form,nonce	notes.txt	action=upload-attachment&name=notes.txt
+POST	/wp-admin/async-upload.php	form,nonce	small.jpg	action=upload-attachment&name=small.jpg
+POST	/wp-admin/async-upload.php	form,nonce	page.html	short=1
+POST	/wp-admin/media-new.php	form,nonce	page.html	html-upload=Upload&post_id=0
+POST	/wp-admin/media-new.php	form,nonce	app.js	html-upload=Upload&post_id=0
+POST	/wp-admin/media-new.php	form,wrongnonce	page.html	html-upload=Upload
+POST	/wp-admin/async-upload.php	form	page.html	action=upload-attachment&name=page.html
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	page.html	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	page.html	title=Raw+page&alt_text=An+alt&caption=A+caption&description=Described&post=1
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	doctype.html	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/plain	page.html	-
+POST	/?rest_route=/wp/v2/media	raw,type=application/javascript	app.js	-
+POST	/?rest_route=/wp/v2/media	raw,type=application/javascript	node.js	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	page.html:page.htm	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	evil.php:evil.html	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/html	page.html:page.jpg	-
+POST	/?rest_route=/wp/v2/media	raw,type=text/html,nodisposition	page.html	-
+POST	/?rest_route=/wp/v2/media	restfile	page.html	-
+POST	/?rest_route=/wp/v2/media	restfile	app.js	-
+POST	/?rest_route=/wp/v2/media	restfile	page.html	title=A+form+upload&alt_text=Alt&post=1

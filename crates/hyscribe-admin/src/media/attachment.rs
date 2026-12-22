@@ -49,7 +49,7 @@ const WORD_COUNT: &str = "var wordCountL10n = {\"type\":\"words\",\"shortcodes\"
 const ALT: &str = "\t\t\t<p class=\"attachment-alt-text\">\n\t\t\t<label for=\"attachment_alt\"><strong>Alternative Text</strong></label><br />\n\t\t\t<textarea class=\"widefat\" name=\"_wp_attachment_image_alt\" id=\"attachment_alt\" aria-describedby=\"alt-text-description\">%alt%</textarea>\n\t\t</p>\n\t\t<p class=\"attachment-alt-text-description\" id=\"alt-text-description\">\n\t\t<a href=\"https://www.w3.org/WAI/tutorials/images/decision-tree/\" target=\"_blank\">Learn how to describe the purpose of the image<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a>. Leave empty if the image is purely decorative.\t\t</p>\n\t\n";
 
 /// The image types the oracle's image editor, Imagick, edits.
-const EDITABLE: [&str; 9] = [
+pub const EDITABLE: [&str; 9] = [
     "image/jpeg",
     "image/png",
     "image/gif",

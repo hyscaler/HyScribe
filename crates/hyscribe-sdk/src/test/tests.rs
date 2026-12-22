@@ -13,13 +13,14 @@ use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
 use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
+use crate::headers;
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
-    meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals,
-    template, transients, urls, user_options, users, widgets,
+    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
+    http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
+    superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -522,6 +523,29 @@ fn own_tables_and_the_lifecycle() {
     let plain = Host::<Plain>::new();
     assert_eq!(plain.upgrade("0.1.0"), Ok(()));
     assert_eq!(plain.uninstall(), Ok(()));
+}
+
+#[test]
+fn term_writes_are_kept() {
+    let host = host();
+    assert_eq!(terms::insert("ext_cat", "Shoes", "{}"), Ok(Ok((1, 1))));
+    assert_eq!(terms::update("ext_cat", 4, "{}"), Ok(Ok((4, 4))));
+    assert_eq!(terms::delete("ext_cat", 4), Ok(true));
+    assert_eq!(
+        terms::set_object_terms(7, "[1]", "ext_cat", true),
+        Ok(Ok(vec![4]))
+    );
+    host.state(|state| {
+        let terms = [
+            "insert ext_cat Shoes {}",
+            "update ext_cat 4 {}",
+            "delete ext_cat 4",
+            "set 7 [1] ext_cat true",
+        ];
+        assert_eq!(state.terms, terms);
+        state.fails.insert("terms");
+    });
+    assert_eq!(terms::delete("ext_cat", 4), Err(failed("terms")));
 }
 
 /// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.
@@ -1628,6 +1652,24 @@ fn basics_are_the_host_s() {
     assert_eq!(superglobals::request(), Ok("{\"a\":\"2\"}".into()));
     assert_eq!(superglobals::cookie("ext_pref"), Ok(Some(b"dark".to_vec())));
     assert_eq!(superglobals::cookie("other"), Ok(None));
+    let nonce = ("Nonce".to_string(), b"n1".to_vec());
+    host.state(|state| state.request_headers.push(nonce));
+    assert_eq!(headers::get_header("nonce"), Ok(Some(b"n1".to_vec())));
+    assert_eq!(headers::get_header("other"), Ok(None));
+    assert_eq!(headers::set_cookie("ext_pref", b"dark", 9), Ok(()));
+    assert_eq!(headers::clear_cookie("ext_c_1"), Ok(()));
+    assert_eq!(headers::header("Vary", "Cookie"), Ok(()));
+    assert!(!host.state(|state| state.nocache));
+    assert_eq!(headers::nocache_headers(), Ok(()));
+    host.state(|state| {
+        let set = [
+            ("ext_pref".into(), b"dark".to_vec(), 9),
+            ("ext_c_1".into(), Vec::new(), 0),
+        ];
+        assert_eq!(state.set_cookies, set);
+        assert_eq!(state.sent_headers, [("Vary".into(), "Cookie".into())]);
+        assert!(state.nocache);
+    });
     let values = [
         ("get_bloginfo[Text(\"name\")]", text("Site")),
         (
@@ -1893,6 +1935,79 @@ fn an_unheld_answer_is_an_error() {
     assert!(crate::wp::wp_referer_field().is_err());
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
+}
+
+/// The random values and the clock, while registering too, and a failing call.
+#[test]
+fn random_values_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        state.registering = true;
+        state.now = 7;
+    });
+    assert_eq!(random::random_bytes(3), Ok(vec![0, 1, 2]));
+    assert_eq!(random::random_bytes(2), Ok(vec![3, 4]));
+    fn over<T>() -> Result<T, SdkError> {
+        Err(SdkError::Invalid("at most 65536 at once".into()))
+    }
+    assert_eq!(random::random_bytes(65_537), over());
+    assert_eq!(
+        random::random_bytes(65_536).map(|bytes| bytes.len()),
+        Ok(65_536)
+    );
+    assert_eq!(random::wp_rand(-5, -3), Ok(5));
+    assert_eq!(
+        random::wp_generate_password(3, true, true),
+        Ok("xxx".into())
+    );
+    assert_eq!(random::wp_generate_password(65_537, false, false), over());
+    let uuid = random::wp_generate_uuid4();
+    assert_eq!(uuid, Ok("00000000-0000-4000-8000-000000000000".into()));
+    assert_eq!(random::microtime(), (7, 0));
+    assert_eq!(random::hrtime(), 7_000_000_000);
+    host.state(|state| state.fails.insert("random.wp-rand"));
+    assert_eq!(random::wp_rand(1, 2), Err(failed("random.wp-rand")));
+}
+
+/// A constant the host holds, one it does not, and a failing call.
+#[test]
+fn constants_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        let key = "constant[WC_REMOVE_ALL_DATA]".into();
+        state.values.insert(key, Value::Bool(true))
+    });
+    assert_eq!(
+        constants::get("WC_REMOVE_ALL_DATA"),
+        Ok(Some(Value::Bool(true)))
+    );
+    assert_eq!(constants::get("EXT_UNSET"), Ok(None));
+    host.state(|state| state.fails.insert("constants.get"));
+    assert_eq!(constants::get("EXT_UNSET"), Err(failed("constants.get")));
+}
+
+/// The uploads calls reach the host with their arguments, in a request.
+#[test]
+fn uploads_are_placed_by_the_host() {
+    let host = host();
+    assert_eq!(uploads::copy_file("a.png", "b.png"), Ok(true));
+    assert_eq!(uploads::insert_attachment("{}", "b.png"), Ok(2));
+    assert_eq!(
+        uploads::generate_attachment_metadata(2, "b.png"),
+        Ok(Value::Int(2))
+    );
+    assert_eq!(uploads::protect_folder("logs", "deny from all"), Ok(()));
+    let calls = host.state(|state| state.placed.clone());
+    let expected = [
+        "copy a.png b.png",
+        "insert b.png {}",
+        "generate 2 b.png",
+        "protect logs deny from all",
+    ];
+    assert_eq!(calls, expected);
+    host.state(|state| state.fails.insert("uploads.protect-folder"));
+    let refused = uploads::protect_folder("logs", "deny from all");
+    assert_eq!(refused, Err(failed("uploads.protect-folder")));
 }
 
 /// `db::transaction()` of `work`.

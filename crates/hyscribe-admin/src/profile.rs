@@ -5,6 +5,7 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw, parse_url};
 use hyscribe_model::User;
+use hyscribe_model::hooks::do_action_printing;
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, is_empty_string, maybe_unserialize, remove_query_arg,
 };
@@ -767,6 +768,21 @@ fn form(
             ("sessions", sessions),
             ("caps", additional_caps(&capabilities, &keys)),
             ("apps", apps),
+            (
+                "user_hooks",
+                // `show_user_profile` or `edit_user_profile`: the user as its
+                // ID, as no `WP_User` crosses to an extension yet.
+                String::from_utf8_lossy(&do_action_printing(
+                    if profile {
+                        "show_user_profile"
+                    } else {
+                        "edit_user_profile"
+                    },
+                    &[&id],
+                    Vec::new(),
+                ))
+                .into_owned(),
+            ),
             ("templates", templates),
             ("user_id", id.to_string()),
             ("submit", either("Update Profile", "Update User")),

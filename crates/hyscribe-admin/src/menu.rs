@@ -23,6 +23,11 @@ pub trait MenuUser {
     fn transient(&self, name: &str) -> Option<Vec<u8>>;
     /// The active extensions' admin pages, in the order added.
     fn plugin_pages(&self) -> Vec<PluginPage>;
+    /// Whether the active theme has the classic Widgets screen, which
+    /// [`crate::widgets::classic_screen`] answers.
+    fn classic_widgets(&self) -> bool {
+        false
+    }
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
@@ -532,6 +537,14 @@ impl Registry {
         ));
         self.submenu
             .add("themes.php", sub("Themes ", appearance, "themes.php"));
+        // `wp_widgets_add_menu()`, at 8 for a classic theme: after Themes,
+        // as the Customizer's link is left out.
+        if user.classic_widgets() {
+            self.submenu.add(
+                "themes.php",
+                sub("Widgets", "edit_theme_options", "widgets.php"),
+            );
+        }
         // The Customizer, a classic theme's site editor and Add Theme answer
         // 501, so hs-admin leaves out their links.
         if let Look::Block = look {

@@ -12,8 +12,8 @@ use std::sync::Arc;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
-    Fault, Found, Grants, Host, Incoming, Limits, Message, ObjectKind, Outgoing, OwnType, Package,
-    Post, Removal, Request, Site, Superglobals, ThemeCall, Unmade, Unread,
+    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
+    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -195,17 +195,35 @@ impl Site for Empty {
     fn attachment(&self, _: &AttachmentCall) -> Result<Value, Unread> {
         Err(Unread::Hidden("read only".into()))
     }
+    fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn insert_attachment(&self, _: &Value, _: &str) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn attachment_metadata(&self, _: u64, _: &str) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Err("read only".into())
     }
     fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
         Err("read only".into())
     }
-    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+    fn insert_post(&self, _: &Value, _: &NewPost) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn write_terms(&self, _: &TermCall) -> Result<Termed, String> {
         Err("read only".into())
     }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Err("read only".into())
+    }
+    fn answers(&self) -> bool {
+        true
     }
     fn superglobals(&self) -> Arc<Superglobals> {
         Arc::default()

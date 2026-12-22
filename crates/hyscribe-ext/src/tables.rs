@@ -35,7 +35,7 @@ const MAX_INDEXES: usize = 8;
 const MAX_NAME: usize = 48;
 
 /// What reading the core table `name` shows, none for another table.
-fn shows(name: &str) -> Option<&'static str> {
+pub(crate) fn shows(name: &str) -> Option<&'static str> {
     let core = WHOLE_CORE.iter().chain(&SCOPED_CORE);
     core.into_iter()
         .find(|(core, _)| *core == name)
@@ -44,7 +44,7 @@ fn shows(name: &str) -> Option<&'static str> {
 
 /// Whether `name` is one of WordPress's tables, a single site's or a
 /// network's.
-fn core(name: &str) -> bool {
+pub(crate) fn core(name: &str) -> bool {
     shows(name).is_some() || NETWORK_CORE.contains(&name)
 }
 

@@ -302,14 +302,25 @@ impl Uploads {
         ctx: &Context,
         prepared: &Prepared,
     ) -> Result<u64, Refused> {
-        let inserted = inserted(actions.begin().await, ctx, prepared).await;
-        let id = inserted.map_err(|err| {
+        let inserted = self.insert_keeping_file(actions, ctx, prepared).await;
+        inserted.map_err(|err| {
             // PHP leaves the file where wpdb refuses the row's text.
             if !matches!(err, hyscribe_write::Error::InvalidText(_)) {
                 self.discard(&prepared.handled);
             }
             Refused::from(err)
-        })?;
+        })
+    }
+
+    /// [`Uploads::insert`] that leaves the file where the insert stops, as
+    /// the attachments controller's `edit_media_item()` does.
+    pub(crate) async fn insert_keeping_file(
+        &self,
+        actions: &mut Actions<'_>,
+        ctx: &Context,
+        prepared: &Prepared,
+    ) -> Result<u64, hyscribe_write::Error> {
+        let id = inserted(actions.begin().await, ctx, prepared).await?;
         self.added(id);
         Ok(id)
     }

@@ -109,11 +109,6 @@ impl Tables {
         Tables(self.0 | table.bit())
     }
 
-    /// The set with every table of `other` added.
-    pub fn union(self, other: Tables) -> Tables {
-        Tables(self.0 | other.0)
-    }
-
     /// Whether `table` is in the set.
     pub fn contains(self, table: Table) -> bool {
         self.0 & table.bit() != 0
@@ -873,12 +868,6 @@ impl Site {
 /// processes hear of every table.
 pub fn flush(config: &Database) {
     Site::of(config).changed(&Changes::everything());
-}
-
-/// Calls `listener` with what each commit or flush of `config`'s site
-/// changed, as [`crate::Db::on_change`] does, for a process with no reader.
-pub fn on_change(config: &Database, listener: Listener) {
-    Site::of(config).listen(listener);
 }
 
 #[cfg(test)]

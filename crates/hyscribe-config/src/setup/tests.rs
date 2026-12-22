@@ -279,7 +279,10 @@ fn env_is_written_owner_only_and_round_trips() {
         .iter()
         .map(|(k, v)| (k.to_string(), v.clone()))
         .collect();
-    assert_eq!(loaded, crate::from_map(&map).unwrap());
+    // The file's own keys are the constants an extension may read.
+    let mut expected = crate::from_map(&map).unwrap();
+    expected.extension_constants = crate::extension_constants(&map);
+    assert_eq!(loaded, expected);
     assert_eq!(loaded.database.password.expose(), "p\"$'\\#w");
     assert!(!loaded.constants.disallow_unfiltered_html);
     // Only the new file remains.

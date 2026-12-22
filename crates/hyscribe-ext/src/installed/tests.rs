@@ -7,6 +7,7 @@ use hyscribe_testkit::hyx::zip;
 use hyscribe_testkit::minisign::Key;
 
 use super::*;
+use crate::decisions::tests::approve_every;
 use crate::tests::{component, theme_component};
 
 const MANIFEST: &str = include_str!("../../guest/hyscribe.ext.toml");
@@ -51,10 +52,10 @@ fn installs_lists_and_approves() {
     assert_eq!(found, installed[0]);
     assert_eq!(found.manifest, manifest);
     assert!(!found.approved && !found.disabled);
-    approve(&found).unwrap();
+    approve_every(&found);
     let approved = find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap();
     assert!(approved.approved);
-    // An update keeps the approval file, and asks again for more.
+    // An update keeps the decisions; what it adds waits for one.
     let more = MANIFEST
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
         .replace(
@@ -65,11 +66,12 @@ fn installs_lists_and_approves() {
     install((&plugins, &packages), &package(&more), Vouch::Unsigned).unwrap();
     let updated = find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap();
     assert_eq!(updated.manifest.version, "0.2.0");
-    assert!(!updated.approved && updated.disabled);
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
-    revoke(&updated).unwrap();
-    revoke(&updated).unwrap();
-    assert!(!folder.join(APPROVED).exists());
+    assert!(updated.approved && updated.disabled);
+    assert!(folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file());
+    let (states, unread) = decisions::states(&updated);
+    assert_eq!(unread, None);
+    assert_eq!(states["rest.namespaces:ext/v2"], decisions::State::Pending);
+    assert_eq!(states["rest.namespaces:ext/v1"], decisions::State::Approved);
     assert_eq!(entries(&plugins), [LOCK, "hyscribe-test"]);
 }
 
@@ -95,7 +97,7 @@ fn writes_for_its_owner_alone_whatever_the_umask() {
     install((&plugins, &packages), &bytes, vouch).unwrap();
     let folder = plugins.join("hyscribe-test");
     let installed = list(&plugins).remove(0);
-    approve(&installed).unwrap();
+    approve_every(&installed);
     mark_upgraded(&folder, "0.1.0").unwrap();
     for path in [&plugins, &packages, &folder, &folder.join("public/css")] {
         assert_eq!(mode(path), 0o700, "{path:?}");
@@ -109,7 +111,7 @@ fn writes_for_its_owner_alone_whatever_the_umask() {
         folder.join(COMPONENT),
         folder.join("public/css/a.css"),
         folder.join(origin::FILE),
-        folder.join(APPROVED),
+        folder.join(decisions::FILE),
         folder.join(UPGRADED),
     ];
     for path in &files {
@@ -237,13 +239,16 @@ fn refuses_and_changes_nothing() {
     assert!(error.contains("cannot install into"), "{error}");
 }
 
+/// An update that makes an approved item mandatory drops its decision: the
+/// owner approved it as one they could refuse later, so it waits again and,
+/// being mandatory, the plugin waits with it.
 #[test]
 fn an_update_changing_only_what_it_requires_needs_approving() {
     let dir = tempfile::tempdir().unwrap();
     let (plugins, packages) = folders(dir.path());
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
     let id = "hyscribe-test/hyscribe-test.php";
-    approve(&find(&plugins, id).unwrap()).unwrap();
+    approve_every(&find(&plugins, id).unwrap());
     assert!(find(&plugins, id).unwrap().approved);
     let requiring = MANIFEST
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
@@ -257,13 +262,16 @@ fn an_update_changing_only_what_it_requires_needs_approving() {
     assert_eq!(updated.manifest.version, "0.2.0");
     assert!(!updated.approved);
     assert_eq!(approval(&updated), None);
-    approve(&updated).unwrap();
+    let (states, _) = decisions::states(&updated);
+    assert_eq!(states["http.hosts:api.test"], decisions::State::Pending);
+    assert_eq!(states["request.client"], decisions::State::Approved);
+    approve_every(&updated);
     let approved = find(&plugins, id).unwrap();
     assert!(approved.approved);
-    assert_eq!(
-        approval(&approved).unwrap().requires,
-        approved.manifest.requires
-    );
+    // A plugin runs with its items, never with a copy of its manifest.
+    assert_eq!(approval(&approved), None);
+    fs::write(approved.folder.join(APPROVED), MANIFEST).unwrap();
+    assert_eq!(approval(&find(&plugins, id).unwrap()), None);
 }
 
 #[test]
@@ -278,7 +286,6 @@ fn an_approval_needs_its_manifest() {
     assert!(approve(&installed).is_err());
     fs::create_dir(&installed.folder).unwrap();
     fs::create_dir(installed.folder.join(APPROVED)).unwrap();
-    assert!(revoke(&installed).is_err());
     fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();
     assert!(approve(&installed).is_err());
 }
@@ -820,10 +827,11 @@ fn refuses_a_second_claim_on_a_folder() {
     );
 }
 
-/// An update to another plugin file asks for approval again: the file is
-/// what activation approved, as `plugin_file` among the grants.
+/// An update to another plugin file keeps its decisions, as the file is no
+/// item (ADR 0032); `active_plugins` names the old file, so it runs only
+/// once activated under the new one.
 #[test]
-fn an_update_to_another_file_needs_approving() {
+fn an_update_to_another_file_keeps_its_decisions() {
     let dir = tempfile::tempdir().unwrap();
     let (plugins, packages) = folders(dir.path());
     let to = (plugins.as_path(), packages.as_path());
@@ -833,7 +841,7 @@ fn an_update_to_another_file_needs_approving() {
         Vouch::Unsigned,
     )
     .unwrap();
-    approve(&find(&plugins, CF7).unwrap()).unwrap();
+    approve_every(&find(&plugins, CF7).unwrap());
     assert!(find(&plugins, CF7).unwrap().approved);
     let elsewhere = "akismet/akismet.php";
     install(
@@ -843,7 +851,7 @@ fn an_update_to_another_file_needs_approving() {
     )
     .unwrap();
     assert_eq!(find(&plugins, CF7), None);
-    assert!(!find(&plugins, elsewhere).unwrap().approved);
+    assert!(find(&plugins, elsewhere).unwrap().approved);
 }
 
 /// `plugin delete` refuses a renamed port while `active_plugins` names its
@@ -895,7 +903,7 @@ fn refuses_while_any_file_of_its_folders_is_active() {
         Vouch::Unsigned,
     )
     .unwrap();
-    approve(&find(&plugins, CF7).unwrap()).unwrap();
+    approve_every(&find(&plugins, CF7).unwrap());
     let moved = renamed("hyscribe-forms", "akismet/akismet.php");
     install(to, &package(&moved), Vouch::Unsigned).unwrap();
     let refused = |active: &'static str| {
@@ -911,7 +919,7 @@ fn refuses_while_any_file_of_its_folders_is_active() {
     ] {
         assert!(refused(active), "{active}");
     }
-    // The approved copy alone, left aside by a crash, still counts.
+    // The decided permissions alone, left aside by a crash, still count.
     fs::remove_file(plugins.join("hyscribe-forms").join(manifest::FILE)).unwrap();
     let aside = plugins.join(".hyscribe-forms.deleting");
     fs::rename(plugins.join("hyscribe-forms"), &aside).unwrap();
@@ -970,6 +978,38 @@ fn installs_one_at_a_time() {
     let error = install((&plugins, &packages), &port, Vouch::Unsigned).unwrap_err();
     assert!(error.starts_with("cannot install into"), "{error}");
     assert!(!plugins.join("other").exists());
+}
+
+/// An install that must be new finds, under the lock, the folder another
+/// install made, and replaces nothing; one that need not be new still does.
+#[test]
+fn an_install_that_must_be_new_refuses_a_folder_made_while_it_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = fs::File::create(plugins.join(LOCK)).unwrap();
+    held.lock().unwrap();
+    let waiting = {
+        let (plugins, packages) = (plugins.clone(), packages.clone());
+        std::thread::spawn(move || {
+            install_new((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned)
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let first = plugins.join("hyscribe-test");
+    fs::create_dir(&first).unwrap();
+    fs::write(first.join("first"), "kept").unwrap();
+    held.unlock().unwrap();
+    let refused = waiting.join().unwrap().unwrap_err();
+    assert_eq!(refused, "hyscribe-test is already installed");
+    assert_eq!(entries(&first), ["first"]);
+    assert!(!packages.exists() || entries(&packages).is_empty());
+    // The CLI's install keeps replacing.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    assert!(!first.join("first").exists());
+    // And a new id installs with the flag.
+    let other = package(&renamed("other", "other/other.php"));
+    install_new((&plugins, &packages), &other, Vouch::Unsigned).unwrap();
 }
 
 /// A link planted at the lock's path is not followed: no file is made at its

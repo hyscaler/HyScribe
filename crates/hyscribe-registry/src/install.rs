@@ -5,6 +5,7 @@
 //! applied), a version chosen from the extension's version document, its
 //! package downloaded and verified, then installed as a local file is.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hyscribe_ext::hyx::Hyx;
@@ -12,6 +13,7 @@ use hyscribe_ext::installed::{self, Installed, Vouch};
 use hyscribe_ext::manifest::{self, Kind, Manifest};
 use hyscribe_ext::origin::{self, Signer};
 use hyscribe_ext::signature::{self, PublicKey, Signature};
+use hyscribe_ext::{decisions, items};
 
 use crate::index::Index;
 use crate::keys::{KeyList, package_key};
@@ -44,7 +46,8 @@ impl Site<'_> {
 pub struct Allow {
     /// `--downgrade`: a version older than the installed one.
     pub downgrade: bool,
-    /// `--allow-new-grants`: grants or limits other than those approved.
+    /// `--allow-new-grants`: an update whose new mandatory items (ADR 0032)
+    /// stop the plugin until they are approved.
     pub new_grants: bool,
     /// `--replace-local`: replacing a plugin installed from a local file.
     pub replace_local: bool,
@@ -250,18 +253,30 @@ impl One<'_> {
         } = &fetched;
         let vouch = Vouch::Signed(Signer::Registry, key, file);
         let packages = self.site.home.join("packages");
+        let new = installed.as_ref().map(|old| new_items(old, manifest));
         installed::install((&plugins, &packages), bytes, vouch)?;
         let mut text = format!(
-            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}.\nIt asks for:\n",
+            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}.\n",
             manifest.name,
             manifest.version,
             key.id(),
             manifest.replaces.as_deref().unwrap_or_default(),
         );
-        for line in asks(manifest, None) {
-            text.push_str(&format!("  {line}\n"));
+        match &new {
+            None => {
+                text.push_str("It asks for:\n");
+                text.push_str(&item_lines(manifest, &items::of(manifest)));
+                text.push_str("It runs once its permissions are decided and it is activated from the Plugins screen.\n");
+            }
+            Some(new) if new.is_empty() => text.push_str("It asks for nothing new.\n"),
+            Some(new) => {
+                text.push_str(&format!(
+                    "It asks for {} new permission(s), withheld until decided with `hyscribe plugin grants {name}` or on its Permissions screen:\n",
+                    new.len()
+                ));
+                text.push_str(&item_lines(manifest, new));
+            }
         }
-        text.push_str("It runs once activated from the Plugins screen.\n");
         Ok(text)
     }
 
@@ -304,20 +319,19 @@ impl One<'_> {
                 chosen.version
             ));
         }
-        let approved = installed.and_then(installed::approval);
-        let changed = approved.as_ref().filter(|approved| {
-            (&approved.grants, approved.limits) != (&manifest.grants, manifest.limits)
+        // A running plugin that the update would stop: a mandatory item of
+        // the new version its decisions do not keep approved (ADR 0032).
+        let running = installed.filter(|installed| installed.approved);
+        let kept = running.map(|installed| decisions::kept_through(installed, &manifest));
+        let stops: Vec<String> = kept.map_or_else(Vec::new, |kept| {
+            let mandatory = items::mandatory(&manifest);
+            mandatory.difference(&kept).cloned().collect()
         });
-        if let Some(approved) = changed.filter(|_| !allow.new_grants) {
-            let new = asks(&manifest, Some(approved));
-            let new = if new.is_empty() {
-                "fewer".into()
-            } else {
-                new.join("; ")
-            };
+        if !stops.is_empty() && !allow.new_grants {
             return Err(format!(
-                "{name} {} asks for other grants or limits than those approved ({new}); --allow-new-grants installs it, and it runs again once activated from the Plugins screen",
-                chosen.version
+                "{name} {} requires {}, not approved, so it would stop; --allow-new-grants installs it, and it runs again once they are approved",
+                chosen.version,
+                stops.join(", ")
             ));
         }
         Ok(Fetched {
@@ -430,28 +444,44 @@ fn choose<'v>(
     }
 }
 
-/// What `manifest` asks for, as lines; beside `approved`, only what is new
-/// to it, and its limits only when they differ.
-pub fn asks(manifest: &Manifest, approved: Option<&Manifest>) -> Vec<String> {
-    let before = approved.map(listed).unwrap_or_default();
+/// The items of `new` that `old`'s decisions do not settle: those it did not
+/// ask for, and those the update renews (ADR 0032).
+fn new_items(old: &Installed, new: &Manifest) -> BTreeSet<String> {
+    let settled = &items::of(&old.manifest) - &decisions::renewed(Some(&old.manifest), new);
+    &items::of(new) - &settled
+}
+
+/// The items `listed` of `manifest`, a line each: its name, its heading and
+/// words, and whether the plugin requires it.
+pub fn item_lines(manifest: &Manifest, listed: &BTreeSet<String>) -> String {
+    let mandatory = items::mandatory(manifest);
+    let mut text = String::new();
+    for item in listed {
+        let (heading, words) = items::described(manifest, item).unwrap_or_default();
+        let required = if mandatory.contains(item) {
+            " (required)"
+        } else {
+            ""
+        };
+        text.push_str(&format!("  {item}: {heading}, {words}{required}\n"));
+    }
+    text
+}
+
+/// What `manifest` asks for, as lines: each grant with its names, then
+/// its limits.
+pub fn asks(manifest: &Manifest) -> Vec<String> {
     let mut lines: Vec<String> = listed(manifest)
         .into_iter()
-        .filter_map(|(label, names)| {
-            let had = before.iter().find(|(was, _)| *was == label);
-            let had = had.map(|(_, names)| names.as_slice()).unwrap_or_default();
-            let new: Vec<String> = names.into_iter().filter(|n| !had.contains(n)).collect();
-            (!new.is_empty()).then(|| format!("{label}: {}", new.join(", ")))
-        })
+        .map(|(label, names)| format!("{label}: {}", names.join(", ")))
         .collect();
     let limits = manifest.limits;
-    if approved.is_none_or(|approved| approved.limits != limits) {
-        lines.push(format!(
-            "limits of {} ms a call, {} ms a request and {} MiB",
-            limits.call().as_millis(),
-            limits.request().as_millis(),
-            limits.memory() >> 20
-        ));
-    }
+    lines.push(format!(
+        "limits of {} ms a call, {} ms a request and {} MiB",
+        limits.call().as_millis(),
+        limits.request().as_millis(),
+        limits.memory() >> 20
+    ));
     lines
 }
 

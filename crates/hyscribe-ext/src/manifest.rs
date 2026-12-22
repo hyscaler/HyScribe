@@ -40,6 +40,10 @@ pub const BASICS: &str = "0.8";
 /// without, `[extension] requires` (ADR 0032).
 pub const REQUIRES: &str = "0.9";
 
+/// The first SDK with the `headers` interface: cookies it sets and the
+/// request and response headers of `[headers]`.
+pub const HEADERS: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -90,7 +94,7 @@ pub struct Manifest {
     pub requires: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
-    /// `[request]`, `[users]` and `[database]`.
+    /// `[request]`, `[users]`, `[database]` and `[constants]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -123,6 +127,9 @@ impl Manifest {
         let mut users = taken("users");
         let mut database = taken("database");
         let mut options = taken("options");
+        let mut constants = taken("constants");
+        let mut uploads = taken("uploads");
+        let mut headers = taken("headers");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -171,9 +178,19 @@ impl Manifest {
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
+                core_capabilities: roles.names("core_capabilities"),
+                copy_from: roles.names("copy_from"),
+                core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
+                constants: constants.names("read"),
+                upload_files: uploads.names("files"),
+                upload_folders: uploads.names("folders"),
+                set_cookies: request.names("set_cookies"),
+                script_cookies: request.names("script_cookies"),
+                read_headers: headers.names("read"),
+                send_headers: headers.names("send"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -216,6 +233,9 @@ impl Manifest {
             users,
             database,
             options,
+            constants,
+            uploads,
+            headers,
         ] {
             keys.done()?;
         }
@@ -273,19 +293,36 @@ impl Manifest {
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
         }
-        if !self.grants.database.indexes.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!("[database] indexes needs SDK {BASICS} or later"));
+        let keys = [
+            ("[database] indexes", &self.grants.database.indexes, BASICS),
+            (
+                "[capabilities] image_sizes",
+                &self.grants.image_sizes,
+                BASICS,
+            ),
+            ("[request] cookies", &self.grants.cookies, BASICS),
+            ("[options] read", &self.grants.read_options, BASICS),
+            ("[request] set_cookies", &self.grants.set_cookies, HEADERS),
+            (
+                "[request] script_cookies",
+                &self.grants.script_cookies,
+                HEADERS,
+            ),
+            ("[headers] read", &self.grants.read_headers, HEADERS),
+            ("[headers] send", &self.grants.send_headers, HEADERS),
+        ];
+        let early = keys
+            .iter()
+            .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
+        if let Some((key, _, sdk)) = early {
+            return Err(format!("{key} needs SDK {sdk} or later"));
         }
-        if !self.grants.image_sizes.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!(
-                "[capabilities] image_sizes needs SDK {BASICS} or later"
-            ));
+        if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[constants] read needs SDK {BASICS} or later"));
         }
-        if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!("[request] cookies needs SDK {BASICS} or later"));
-        }
-        if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!("[options] read needs SDK {BASICS} or later"));
+        let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
+        if uploads > 0 && !since(&self.sdk, BASICS) {
+            return Err(format!("[uploads] needs SDK {BASICS} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

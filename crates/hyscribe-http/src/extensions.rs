@@ -1414,6 +1414,15 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue_module(id)
     }
 
+    fn interactivity(
+        &self,
+        store: hyscribe_ext::Store,
+        namespace: &str,
+        data: Option<Value>,
+    ) -> Result<Value, String> {
+        self.2.seed(store, namespace, data)
+    }
+
     /// `wp_add_inline_script()` or `wp_add_inline_style()`; a style has no
     /// position, so `before` is a script's only.
     fn add_inline(

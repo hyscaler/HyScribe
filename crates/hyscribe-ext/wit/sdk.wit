@@ -263,6 +263,26 @@ interface assets {
     enqueue-module: func(id: string) -> result<_, sdk-error>;
 }
 
+/// `wp_interactivity_state()` and `wp_interactivity_config()` (0.9), while a
+/// page renders: the Interactivity API's server state and configuration of a
+/// store, merged as `array_replace_recursive()` merges them, printed in the
+/// page's `@wordpress/interactivity` data and read by the directives the
+/// host processes in the extension's blocks. A store is named for the
+/// extension or for the plugin it replaces, `<name>` or `<name>/<more>`; any
+/// other, `core` stores among them, is refused. Data is a JSON object or list
+/// of at most 256 KiB, 32 levels deep, and a request holds at most 256 KiB
+/// of it. A derived state that PHP gives as a closure is not carried: the
+/// extension sends the value.
+interface interactivity {
+    use types.{sdk-error};
+
+    /// The state of `namespace` after merging `data` (JSON) into it, or as it
+    /// is when `data` is none, as JSON.
+    state: func(namespace: string, data: option<string>) -> result<string, sdk-error>;
+    /// The configuration of `namespace`, the same way.
+    config: func(namespace: string, data: option<string>) -> result<string, sdk-error>;
+}
+
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.
 interface cron {
     use types.{value, sdk-error};
@@ -676,6 +696,7 @@ world plugin {
     import shortcodes;
     import blocks;
     import assets;
+    import interactivity;
     import cron;
     import mail;
     import auth;

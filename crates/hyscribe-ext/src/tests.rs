@@ -444,6 +444,17 @@ impl Site for TestSite {
         Ok(())
     }
 
+    fn interactivity(
+        &self,
+        store: Store,
+        namespace: &str,
+        data: Option<Value>,
+    ) -> Result<Value, String> {
+        fails(namespace)?;
+        self.note(format!("interactivity {store:?} {namespace}"));
+        Ok(data.unwrap_or(Value::Array(Vec::new())))
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         fails(handle)?;
         self.note(format!("enqueue {kind:?} {handle}"));
@@ -1034,6 +1045,46 @@ fn round(request: &Request, hook: &str) -> String {
     }
 }
 
+/// A store is named for the extension or for the plugin it replaces; core's,
+/// another's, one that is only a prefix, an empty name and data that is no
+/// array, too deep or too big are refused, and a site's failure is told.
+#[test]
+fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let denied =
+        |name: &str| format!(r#"Err(SdkError::Denied("{name} is not a store of this extension"))"#);
+    let invalid = "Err(SdkError::Invalid(\"data is a JSON object or list of at most 262144 \
+        bytes nesting at most 32 levels\"))";
+    let wanted = [
+        r#"Ok("[1,[2]]")"#.to_string(),
+        r#"Ok("[]")"#.into(),
+        r#"Ok("[3]")"#.into(),
+        r#"Ok("[]")"#.into(),
+        denied("core/router"),
+        denied("extension"),
+        denied("ext/"),
+        r#"Err(SdkError::Invalid("a store has a namespace"))"#.into(),
+        invalid.into(),
+        invalid.into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
+    ];
+    assert_eq!(round(&request, "ext_interactivity"), wanted.join(" "));
+    let logged = site.logged();
+    for line in [
+        "interactivity State ext/cart",
+        "interactivity Config hyscribe-test/cart",
+    ] {
+        assert!(logged.contains(&line.to_string()), "{logged:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn filters_by_priority_in_a_fresh_instance() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -1079,9 +1130,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 129);
+    assert_eq!(extension.hooks().len(), 131);
     assert_eq!(
-        extension.hooks().get(82),
+        extension.hooks().get(84),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,

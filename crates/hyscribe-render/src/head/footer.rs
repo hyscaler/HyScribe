@@ -10,6 +10,7 @@ use super::{
     Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
     script_source, tag,
 };
+use crate::interactivity::array_replace_recursive;
 use crate::site::Site;
 
 const EMOJI_LOADER: &str =
@@ -89,7 +90,10 @@ pub(crate) fn footer_actions(
     } else {
         modules.footer()
     });
-    out.extend(modules.data(&assets.config, &assets.state));
+    let seeded = site.extension_interactivity();
+    let config = array_replace_recursive(assets.config.clone(), seeded.config);
+    let state = array_replace_recursive(assets.state.clone(), seeded.state);
+    out.extend(modules.data(&config, &state));
     let overlay = assets.overlay.as_deref().unwrap_or_default();
     if assets.overlay_first {
         out.extend_from_slice(overlay);

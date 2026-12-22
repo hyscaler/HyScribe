@@ -1028,16 +1028,49 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
         );
         theme.enqueue(AssetKind::Script, "s").unwrap();
         assert_eq!(theme.modules().imports, ["a", "b"]);
-        // The admin's screens print no modules.
+        // The admin's screens take modules too, which they print in their
+        // footer, and a script's `module_dependencies`, replayed on theirs.
         let admin = Theme::new(true);
+        let versioned = hyscribe_ext::ScriptModule {
+            version: Some(String::new()),
+            fetchpriority: "high".into(),
+            ..module("a", "js/a.js")
+        };
+        admin.register_module("x", &versioned).unwrap();
+        admin
+            .register_module("y", &module("a", "other.js"))
+            .unwrap();
+        admin.register_module("x", &module("none", "")).unwrap();
+        admin.enqueue_module("a").unwrap();
+        admin.enqueue_module("a").unwrap();
+        let (own, queue) = admin.admin_modules();
+        assert_eq!(queue, ["a"]);
+        assert_eq!(own.len(), 2);
+        let first = &own[0];
+        assert_eq!(first.src, "/wp-content/plugins/x/js/a.js");
+        assert_eq!(first.version.as_deref(), Some(""));
+        assert_eq!(first.fetchpriority, "high");
         assert_eq!(
-            admin.register_module("x", &module("a", "")),
-            Err(UNSERVED.into())
+            first.dependencies,
+            [("b".to_string(), "dynamic".to_string())]
         );
-        assert_eq!(admin.enqueue_module("a"), Err(UNSERVED.into()));
-        let data =
-            |handle: &str| admin.add_data(AssetKind::Script, handle, ("module_dependencies", "[]"));
-        assert_eq!(data("s"), Err(UNSERVED.into()));
+        assert!(own[1].src.is_empty());
+        admin.register_asset("x", &script).unwrap();
+        admin.enqueue(AssetKind::Script, "s").unwrap();
+        let listed =
+            |json: &str| admin.add_data(AssetKind::Script, "s", ("module_dependencies", json));
+        assert_eq!(listed(r#"["a",{"id":"b"},7]"#), Ok(true));
+        assert_eq!(listed("5"), Ok(false));
+        assert_eq!(
+            listed("{"),
+            Err("module_dependencies is a JSON list".into())
+        );
+        let mut assets = Assets::new();
+        admin.admin_assets(&mut assets, false);
+        assert_eq!(assets.module_dependencies(), ["a", "b"]);
+        // A page seeds no state or configuration where none renders, nor the
+        // admin's screens.
+        assert_eq!(admin.seed(Store::State, "x", None), Err(UNSERVED.into()));
         // A request registers and enqueues a bounded number.
         let many = Theme::default();
         for at in 0..MODULES {
@@ -1052,6 +1085,57 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
         }
         assert!(many.enqueue_module("m").is_err());
         many.enqueue_module("m0").unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+/// The Interactivity API's state and configuration an extension seeds while
+/// a page renders are merged as `array_replace_recursive()` merges them and
+/// kept for the page, at most 256 KiB of both; before a page and in
+/// hs-admin there is nothing to seed.
+#[tokio::test(flavor = "multi_thread")]
+async fn interactivity_is_seeded_while_a_page_renders() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        assert_eq!(theme.seed(Store::State, "x/a", None), Err(NO_PAGE.into()));
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let seed = |store, namespace: &str, data: Option<&str>| {
+            theme.seed(store, namespace, data.map(json))
+        };
+        assert_eq!(seed(Store::State, "x/a", None), Ok(json("[]")));
+        assert_eq!(
+            seed(Store::State, "x/a", Some(r#"{"n":1,"l":{"a":1}}"#)),
+            Ok(json(r#"{"n":1,"l":{"a":1}}"#))
+        );
+        assert_eq!(
+            seed(Store::State, "x/a", Some(r#"{"l":{"b":2},"n":2}"#)),
+            Ok(json(r#"{"n":2,"l":{"a":1,"b":2}}"#))
+        );
+        // Data that is no array leaves the store as it is.
+        assert_eq!(
+            seed(Store::State, "x/a", Some("5")),
+            Ok(json(r#"{"n":2,"l":{"a":1,"b":2}}"#))
+        );
+        assert_eq!(
+            seed(Store::Config, "x/a", Some(r#"{"c":1}"#)),
+            Ok(json(r#"{"c":1}"#))
+        );
+        assert_eq!(seed(Store::State, "x/b", Some("[7]")), Ok(json("[7]")));
+        let seeded = theme.seeded();
+        assert_eq!(seeded.state.len(), 2);
+        assert_eq!(seeded.config.len(), 1);
+        // Past the bound a call fails and the store stays as it was.
+        let big = |bytes: usize| format!("[\"{}\"]", "a".repeat(bytes));
+        let over = seed(Store::State, "x/c", Some(&big(STORE_BYTES)));
+        assert!(over.unwrap_err().contains("at most 262144 bytes"));
+        assert_eq!(theme.seeded(), seeded);
+        // The bound is of state and configuration together.
+        assert!(seed(Store::State, "x/c", Some(&big(STORE_BYTES / 2))).is_ok());
+        assert!(seed(Store::Config, "x/c", Some(&big(STORE_BYTES / 2))).is_err());
+        assert!(seed(Store::Config, "x/c", Some(&big(STORE_BYTES / 4))).is_ok());
     })
     .await
     .unwrap();
@@ -1652,6 +1736,119 @@ async fn hello_s_head_and_footer_print_as_php() {
 async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
     let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone.tsv");
     heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
+}
+
+/// What the test extension's plugin does in `wp_enqueue_scripts` while its
+/// `ext_hooks` is `modules`: script modules registered and enqueued, and a
+/// classic script naming some of them.
+struct ModulesPort(Arc<Theme>);
+
+impl hyscribe_model::hooks::Dispatch for ModulesPort {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_enqueue_scripts"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn printing(
+        &self,
+        _: &str,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let mut printed = core(Some(10));
+        let theme = &self.0;
+        let module = |id: &str, src: &str, deps: &[(&str, bool)], version: Option<&str>| {
+            hyscribe_ext::ScriptModule {
+                id: id.into(),
+                src: src.into(),
+                deps: deps
+                    .iter()
+                    .map(|(dep, lazy)| ((*dep).into(), *lazy))
+                    .collect(),
+                version: version.map(Into::into),
+                in_footer: false,
+                fetchpriority: "auto".into(),
+            }
+        };
+        let register = |module: &hyscribe_ext::ScriptModule| {
+            theme.register_module("hyscribe-test", module).unwrap();
+        };
+        register(&module("ext/base", "js/base.js", &[], Some("1.0")));
+        register(&module("ext/base", "js/other.js", &[], Some("9.0")));
+        let deps = [
+            ("ext/base", false),
+            ("ext/lazy", true),
+            ("@wordpress/interactivity", false),
+        ];
+        register(&hyscribe_ext::ScriptModule {
+            fetchpriority: "high".into(),
+            ..module("ext/view", "js/view.js", &deps, Some("2.0"))
+        });
+        register(&module("ext/lazy", "js/lazy.js", &[], None));
+        register(&module("ext/bare", "js/bare.js", &[], Some("")));
+        register(&hyscribe_ext::ScriptModule {
+            in_footer: true,
+            fetchpriority: "low".into(),
+            ..module(
+                "ext/footer",
+                "js/footer.js",
+                &[("ext/bare", false)],
+                Some("3.0"),
+            )
+        });
+        register(&module(
+            "ext/broken",
+            "js/broken.js",
+            &[("ext/nowhere", false)],
+            None,
+        ));
+        register(&module("ext/alias", "", &[], None));
+        let classic = Asset {
+            kind: AssetKind::Script,
+            handle: "ext-classic".into(),
+            src: "js/classic.js".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: String::new(),
+        };
+        theme.register_asset("hyscribe-test", &classic).unwrap();
+        let wanted = r#"["ext/lazy",{"id":"ext/bare"},"ext/missing",7]"#;
+        let data = ("module_dependencies", wanted);
+        theme
+            .add_data(AssetKind::Script, "ext-classic", data)
+            .unwrap();
+        theme.enqueue(AssetKind::Script, "ext-classic").unwrap();
+        for id in [
+            "ext/view",
+            "ext/footer",
+            "ext/broken",
+            "ext/alias",
+            "ext/unknown",
+            "@wordpress/a11y",
+        ] {
+            theme.enqueue_module(id).unwrap();
+        }
+        printed.extend(core(None));
+        printed
+    }
+}
+
+/// A classic theme's head and footer print the extension's script modules,
+/// their import map, preloads and the classic script that names some, as PHP
+/// prints them (`reference/classic-head/golden.sh twentytwentyone core
+/// modules`): Twenty Twenty-One's core output with the plugin's modules.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_footer_prints_the_extension_s_modules_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone-modules.tsv");
+    let port = |theme: Arc<Theme>| -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+        Arc::new(ModulesPort(theme))
+    };
+    heads_print_as_php(golden, (None, &TT1_SUPPORTS), Some(port), 5).await;
 }
 
 /// The toolbar of a classic theme's pages as each role logged in sees it,

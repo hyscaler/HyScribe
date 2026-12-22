@@ -9,7 +9,7 @@ use std::sync::{OnceLock, PoisonError};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw, strip_tags, wp_strip_all_tags};
 use hyscribe_model::Term;
-use hyscribe_model::hooks::{Core, CoreFilter, apply_filters_among, do_action_printing};
+use hyscribe_model::hooks::{self, Core, CoreFilter, apply_filters_among, do_action_printing};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_decode, urlencode};
 
 use crate::comment_pages::{comments_pagenum_link, cpage};
@@ -1630,10 +1630,13 @@ impl Modules<'_> {
                 .any(|d| self.queue.contains(d) && self.module(d).is_some_and(|m| m.in_footer))
     }
 
-    /// `print_script_module_data()`: the Interactivity API's server state,
-    /// for a page that loads it; namespaces with an empty state are left
-    /// out. The router, which a query block with enhanced pagination loads
-    /// on a client side navigation, brings its translated messages.
+    /// `print_script_module_data()`: each loadable module's data, filtered
+    /// by `script_module_data_{$id}` and printed when it is not empty. The
+    /// Interactivity API's server state and configuration are the data of
+    /// its module, for a page that loads it; namespaces with an empty state
+    /// are left out. The router, which a query block with enhanced
+    /// pagination loads on a client side navigation, brings its translated
+    /// messages.
     fn data(&self, config: &[(Key, Value)], state: &[(Key, Value)]) -> Vec<u8> {
         let id = "@wordpress/interactivity";
         let loaded_ids = self.dependencies(self.queue, false);
@@ -1646,32 +1649,49 @@ impl Modules<'_> {
                 .collect()
         };
         let (config, state) = (kept(config), kept(state));
-        if !loaded || (state.is_empty() && config.is_empty()) {
-            return Vec::new();
+        let mut core: Vec<(&str, Value)> = Vec::new();
+        if loaded && !(state.is_empty() && config.is_empty()) {
+            let data = Value::Array(
+                [("config", config), ("state", state)]
+                    .into_iter()
+                    .filter(|(_, entries)| !entries.is_empty())
+                    .map(|(name, entries)| {
+                        (Key::String(name.as_bytes().to_vec()), Value::Array(entries))
+                    })
+                    .collect(),
+            );
+            core.push((id, data));
+            if loaded_ids.iter().any(|d| d == ROUTER_MODULE) {
+                let messages = Value::Array(vec![
+                    (
+                        Key::String(b"loading".to_vec()),
+                        Value::String(b"Loading page, please wait.".to_vec()),
+                    ),
+                    (
+                        Key::String(b"loaded".to_vec()),
+                        Value::String(b"Page Loaded.".to_vec()),
+                    ),
+                ]);
+                let data = Value::Array(vec![(Key::String(b"i18n".to_vec()), messages)]);
+                core.push((ROUTER_MODULE, data));
+            }
         }
-        let data = Value::Array(
-            [("config", config), ("state", state)]
-                .into_iter()
-                .filter(|(_, entries)| !entries.is_empty())
-                .map(|(name, entries)| {
-                    (Key::String(name.as_bytes().to_vec()), Value::Array(entries))
-                })
-                .collect(),
-        );
-        let mut out = Self::data_tag(id, &data);
-        if loaded_ids.iter().any(|d| d == ROUTER_MODULE) {
-            let messages = Value::Array(vec![
-                (
-                    Key::String(b"loading".to_vec()),
-                    Value::String(b"Loading page, please wait.".to_vec()),
-                ),
-                (
-                    Key::String(b"loaded".to_vec()),
-                    Value::String(b"Page Loaded.".to_vec()),
-                ),
-            ]);
-            let data = Value::Array(vec![(Key::String(b"i18n".to_vec()), messages)]);
-            out.extend(Self::data_tag(ROUTER_MODULE, &data));
+        // `get_loadable_script_module_ids()`: the queue, then the import map's.
+        let mut ids: Vec<String> = self.queue.to_vec();
+        for id in self.map_ids() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let mut out = Vec::new();
+        for id in ids {
+            let own = core.iter().find(|(known, _)| *known == id);
+            let base = own.map_or_else(|| Value::Array(Vec::new()), |(_, data)| data.clone());
+            let hook = format!("script_module_data_{id}");
+            let data = hooks::apply_filters_taking_any(&hook, base, Vec::new);
+            if matches!(&data, Value::Array(entries) if !entries.is_empty()) {
+                out.extend(Self::data_tag(&id, &data));
+            }
         }
         out
     }
@@ -1812,18 +1832,18 @@ pub fn admin_script_modules(
 ) -> (Vec<u8>, bool) {
     let mut registry = registered_modules(siteurl);
     registry.extend(own.iter().map(|module| {
+        let src = Some(&module.src).filter(|src| !src.is_empty());
         Module {
             id: module.id.clone(),
-            src: format!("{siteurl}{}", module.src),
-            version: module
-                .version
-                .as_ref()
-                .map_or(Value::Bool(false), |version| {
-                    Value::String(version.clone().into_bytes())
-                }),
+            src: src.map_or(String::new(), |src| format!("{siteurl}{src}")),
+            version: match &module.version {
+                None => Value::Bool(false),
+                Some(version) if version.is_empty() => Value::Null,
+                Some(version) => Value::String(version.clone().into_bytes()),
+            },
             dependencies: module.dependencies.clone(),
             in_footer: false,
-            fetchpriority: "auto".into(),
+            fetchpriority: module.fetchpriority.clone(),
         }
     }));
     let modules = Modules {
@@ -1864,13 +1884,17 @@ pub fn admin_script_modules(
 /// A script module a screen registers for itself with
 /// `wp_register_script_module()`, as the screens of WordPress's boot package
 /// do for each route.
+#[derive(Clone)]
 pub struct PageModule {
     /// The module's ID.
     pub id: String,
-    /// Its source below the site URL, `/wp-includes/build/...`.
+    /// Its source below the site URL, `/wp-includes/build/...`, empty for a
+    /// module with no file.
     pub src: String,
-    /// Its version, none for the WordPress version.
+    /// Its version, none for the WordPress version and empty for none.
     pub version: Option<String>,
+    /// Its `fetchpriority`: `auto`, `low` or `high`.
+    pub fetchpriority: String,
     /// Each dependency's ID and import type, `static` or `dynamic`.
     pub dependencies: Vec<(String, String)>,
     /// What `wp_script_module_data()` gives the module, printed with it.

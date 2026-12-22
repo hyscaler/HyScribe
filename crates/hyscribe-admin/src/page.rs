@@ -148,6 +148,11 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// The script modules the extensions registered and the ids they
+    /// enqueued, which the footer prints with the screen's own.
+    fn extension_modules(&self) -> (Vec<PageModule>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
     /// The script modules of the entity actions and fields the user may use
     /// (`wp_get_all_registered_entity_action_modules()` and the fields'), in
     /// the order the editor script declares them.
@@ -1040,8 +1045,15 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
         assets.enqueue_script(script);
     }
     let imports = assets.module_dependencies();
-    let (mut tail, a11y) =
-        admin_script_modules(&siteurl, &imports, extras.modules, extras.own_modules);
+    let (more_own, more_queue) = site.extension_modules();
+    let own: Vec<PageModule> = extras.own_modules.iter().cloned().chain(more_own).collect();
+    let mut queue = extras.modules.to_vec();
+    for id in more_queue {
+        if !queue.contains(&id) {
+            queue.push(id);
+        }
+    }
+    let (mut tail, a11y) = admin_script_modules(&siteurl, &imports, &queue, &own);
     for style in page.late_styles {
         assets.enqueue_style(style);
     }

@@ -119,7 +119,7 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
 impl Renderer<'_> {
     /// The block type an extension registered as `name`, found once for the
     /// render.
-    fn ext_type(&mut self, name: &str) -> Option<Rc<ExtType>> {
+    pub(crate) fn ext_type(&mut self, name: &str) -> Option<Rc<ExtType>> {
         if !hooks::has_dispatch() {
             return None;
         }

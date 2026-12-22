@@ -1212,6 +1212,7 @@ fn the_admin_registers_a_screen_s_own_modules() {
                 Key::String(b"a".to_vec()),
                 Value::Bool(true),
             )])),
+            fetchpriority: "auto".into(),
         },
         PageModule {
             id: "later".into(),
@@ -1219,6 +1220,7 @@ fn the_admin_registers_a_screen_s_own_modules() {
             version: Some("v1".into()),
             dependencies: Vec::new(),
             data: None,
+            fetchpriority: "auto".into(),
         },
     ];
     let (printed, a11y) = admin_script_modules("http://h", &[], &["page".to_string()], &own);
@@ -1280,7 +1282,11 @@ fn an_embed_card_escapes_a_class_a_callback_adds() {
 }
 
 /// A site whose extensions registered script modules.
-struct Modular(Options, crate::site::ExtensionModules);
+struct Modular(
+    Options,
+    crate::site::ExtensionModules,
+    crate::site::Interactivity,
+);
 
 impl Site for Modular {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -1303,6 +1309,9 @@ impl Site for Modular {
     }
     fn extension_modules(&self) -> crate::site::ExtensionModules {
         self.1.clone()
+    }
+    fn extension_interactivity(&self) -> crate::site::Interactivity {
+        self.2.clone()
     }
 }
 
@@ -1345,7 +1354,7 @@ fn extension_modules_join_the_page_s_script_modules() {
             .map(String::from)
             .to_vec(),
     };
-    let site = Modular(oracle_site(), modules);
+    let site = Modular(oracle_site(), modules, Default::default());
     let theme = crate::theme::twentytwentyfive();
     let request = site.0.base.request("p=1");
     let head = wp_head(
@@ -1403,7 +1412,108 @@ fn extension_modules_join_the_page_s_script_modules() {
             imports: vec!["ext/base".into()],
             ..Default::default()
         },
+        Default::default(),
     );
     let map = footer::footer_actions(&only, "http://127.0.0.1:8081", &assets, true);
     assert!(String::from_utf8(map).unwrap().contains(r#""ext/base":"#));
+}
+
+/// Filters of `script_module_data_{$id}`, which an extension attaches.
+struct ModuleData;
+
+impl hyscribe_model::hooks::Dispatch for ModuleData {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("script_module_data_")
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        let add = |value: Value, key: &str, with: Value| match value {
+            Value::Array(mut entries) => {
+                entries.push((hyscribe_phpser::Key::String(key.as_bytes().to_vec()), with));
+                Value::Array(entries)
+            }
+            other => other,
+        };
+        match hook {
+            "script_module_data_ext/view" => add(value, "who", Value::String(b"all".to_vec())),
+            "script_module_data_@wordpress/interactivity" => add(value, "extra", Value::Bool(true)),
+            "script_module_data_ext/late" => Value::Null,
+            _ => value,
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// What extensions seeded the Interactivity API with is the page's state
+/// and configuration beside core's, and `script_module_data_{$id}` filters
+/// each loadable module's data, the queued modules and the imports, printing
+/// what is an array and not empty.
+#[test]
+fn extension_state_and_module_data_join_the_page_s() {
+    let key = |name: &str| hyscribe_phpser::Key::String(name.as_bytes().to_vec());
+    let store = |name: &str, field: &str, value: Value| {
+        (key(name), Value::Array(vec![(key(field), value)]))
+    };
+    let mut view = extension_module("ext/view", "/wp-content/plugins/x/view.js", false);
+    view.dependencies = vec![
+        ("@wordpress/interactivity".into(), "static".into()),
+        ("ext/base".into(), "static".into()),
+    ];
+    let late = extension_module("ext/late", "/wp-content/plugins/x/late.js", true);
+    let base = extension_module("ext/base", "/wp-content/plugins/x/base.js", false);
+    let modules = crate::site::ExtensionModules {
+        registered: vec![view, late, base],
+        queue: vec!["ext/view".into(), "ext/late".into()],
+        imports: Vec::new(),
+    };
+    let seeded = crate::site::Interactivity {
+        state: vec![store("ext/cart", "count", Value::Int(1))],
+        config: vec![store("ext/cart", "url", Value::String(b"/c".to_vec()))],
+    };
+    let site = Modular(oracle_site(), modules, seeded);
+    let assets = Assets {
+        state: vec![store("core/x", "open", Value::Bool(true))],
+        ..Assets::default()
+    };
+    let footer = |assets: &Assets| {
+        let footer = footer::footer_actions(&site, "http://127.0.0.1:8081", assets, true);
+        String::from_utf8(footer).unwrap()
+    };
+    let plain = footer(&assets);
+    assert!(
+        plain.contains(r#"{"config":{"ext/cart":{"url":"/c"}},"state":{"core/x":{"open":true},"ext/cart":{"count":1}}}"#),
+        "{plain}"
+    );
+    assert!(!plain.contains("wp-script-module-data-ext/view"), "{plain}");
+    let filters: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(ModuleData);
+    let filtered = hyscribe_model::hooks::scoped(&filters, || footer(&assets));
+    assert!(filtered.contains(r#""extra":true}"#), "{filtered}");
+    let own = r#"<script id="wp-script-module-data-ext/view" type="application/json">
+{"who":"all"}
+</script>"#;
+    assert!(filtered.contains(own), "{filtered}");
+    // A filter's answer that is not an array prints nothing, nor does a
+    // module with no data.
+    assert!(!filtered.contains("data-ext/late"), "{filtered}");
+    assert!(!filtered.contains("data-ext/base"), "{filtered}");
+    // The queue's modules go before the import map's.
+    let at = |id: &str| {
+        filtered
+            .find(&format!("wp-script-module-data-{id}\""))
+            .unwrap()
+    };
+    assert!(
+        at("ext/view") < at("@wordpress/interactivity"),
+        "{filtered}"
+    );
+    // A page without the Interactivity API prints no state of extensions'.
+    let bare = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules::default(),
+        site.2.clone(),
+    );
+    let none = footer::footer_actions(&bare, "http://127.0.0.1:8081", &Assets::default(), true);
+    assert!(!String::from_utf8(none).unwrap().contains("ext/cart"));
 }

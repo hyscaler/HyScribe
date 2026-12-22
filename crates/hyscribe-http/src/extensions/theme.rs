@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, TemplateFile,
-    ThemeCall, Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, Store,
+    TemplateFile, ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -23,12 +23,13 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
-use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
+use hyscribe_render::head::{DocumentTitle, PageModule};
+use hyscribe_render::merge_store;
 use hyscribe_render::rest::Rendering;
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
-use hyscribe_render::site::{ExtensionModules, Request};
+use hyscribe_render::site::{ExtensionModules, Interactivity, Request};
 use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
@@ -95,6 +96,10 @@ const NO_PAGE: &str = "no page is being rendered";
 
 /// The most script modules a request registers, and the most it enqueues.
 const MODULES: usize = 512;
+
+/// The most bytes of the Interactivity API's state and configuration a
+/// request holds, as JSON.
+const STORE_BYTES: usize = 256 << 10;
 
 /// What a read of the site answers where no request serves it: the
 /// Plugins screen's actions.
@@ -252,6 +257,8 @@ struct State {
     modules: Vec<ScriptModule>,
     /// The script modules enqueued, in order.
     module_queue: Vec<String>,
+    /// The Interactivity API's state and configuration the extensions seeded.
+    stores: Interactivity,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
     /// `register_nav_menus()`' locations, in the order first registered.
@@ -920,9 +927,14 @@ impl Theme {
             (AssetKind::Script, "strategy" | "fetchpriority") => {
                 Ok(state.scripts.add_script_data(handle, key, value))
             }
-            (AssetKind::Script, "module_dependencies") if !state.admin => {
+            (AssetKind::Script, "module_dependencies") => {
                 let list = hyscribe_phpser::json_decode(value.as_bytes());
                 let list = list.ok_or_else(|| "module_dependencies is a JSON list".to_string())?;
+                if state.admin {
+                    let call = AdminAsset::Data(handle.into(), key.into(), value.into());
+                    state.admin_assets.push(call);
+                    return Ok(list.as_array().is_some());
+                }
                 Ok(state.scripts.set_module_dependencies(handle, &list))
             }
             (AssetKind::Style, "rtl" | "suffix") => {
@@ -937,9 +949,6 @@ impl Theme {
     /// most [`MODULES`].
     pub(crate) fn register_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String> {
         let mut state = lock(&self.0);
-        if state.admin {
-            return Err(UNSERVED.into());
-        }
         if state.modules.iter().any(|known| known.id == module.id) {
             return Ok(());
         }
@@ -962,10 +971,7 @@ impl Theme {
     /// unregistered one prints nothing, as in PHP).
     pub(crate) fn enqueue_module(&self, id: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
-        if state.admin {
-            return Err(UNSERVED.into());
-        }
-        if state.page.as_ref().is_none_or(|page| page.request_only) {
+        if !state.admin && state.page.as_ref().is_none_or(|page| page.request_only) {
             return Err(NO_PAGE.into());
         }
         if !state.module_queue.iter().any(|queued| queued == id) {
@@ -1004,6 +1010,80 @@ impl Theme {
             queue: state.module_queue.clone(),
             imports: state.scripts.module_dependencies(),
         }
+    }
+
+    /// The script modules the extensions registered and enqueued on an
+    /// hs-admin screen, which prints them in its footer: the modules, and
+    /// the ids queued.
+    pub(crate) fn admin_modules(&self) -> (Vec<PageModule>, Vec<String>) {
+        let state = lock(&self.0);
+        let own = state.modules.iter().map(|module| {
+            let kind = |dynamic: &bool| if *dynamic { "dynamic" } else { "static" };
+            PageModule {
+                id: module.id.clone(),
+                src: module.src.clone(),
+                version: module.version.clone(),
+                dependencies: (module.deps.iter())
+                    .map(|(id, dynamic)| (id.clone(), kind(dynamic).into()))
+                    .collect(),
+                data: None,
+                fetchpriority: module.fetchpriority.clone(),
+            }
+        });
+        (own.collect(), state.module_queue.clone())
+    }
+
+    /// `wp_interactivity_state()` or `wp_interactivity_config()` of a store
+    /// of an extension: `data` merged into it as `array_replace_recursive()`
+    /// merges it, the store after. A page that renders holds at most
+    /// [`STORE_BYTES`] of both.
+    pub(crate) fn seed(
+        &self,
+        store: Store,
+        namespace: &str,
+        data: Option<Value>,
+    ) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        if state.admin {
+            return Err(UNSERVED.into());
+        }
+        if state.page.as_ref().is_none_or(|page| page.request_only) {
+            return Err(NO_PAGE.into());
+        }
+        let key = Key::from_php_string(namespace.as_bytes().to_vec());
+        let (mine, other) = match store {
+            Store::State => (&state.stores.state, &state.stores.config),
+            Store::Config => (&state.stores.config, &state.stores.state),
+        };
+        let held = |entries: &[(Key, Value)]| {
+            let found = entries.iter().find(|(name, _)| *name == key);
+            found.map_or_else(|| Value::Array(Vec::new()), |(_, held)| held.clone())
+        };
+        let Some(Value::Array(data)) = data else {
+            return Ok(held(mine));
+        };
+        let merged = merge_store(mine.clone(), namespace, data);
+        let size = |entries: &[(Key, Value)]| {
+            let json = hyscribe_phpser::json_encode(&Value::Array(entries.to_vec()));
+            json.map_or(usize::MAX, |json| json.len())
+        };
+        if size(&merged).saturating_add(size(other)) > STORE_BYTES {
+            return Err(format!(
+                "a page holds at most {STORE_BYTES} bytes of interactivity state and configuration"
+            ));
+        }
+        let answer = held(&merged);
+        match store {
+            Store::State => state.stores.state = merged,
+            Store::Config => state.stores.config = merged,
+        }
+        Ok(answer)
+    }
+
+    /// What the extensions seeded the Interactivity API with, for the
+    /// page's directives and its data.
+    pub(crate) fn seeded(&self) -> Interactivity {
+        lock(&self.0).stores.clone()
     }
 
     /// `wp_set_script_translations()` of a script an extension registered,
@@ -1075,6 +1155,10 @@ impl Theme {
                     let css = Value::String(without_tags(data, "style").into_bytes());
                     let after = Value::Array(vec![(Key::Int(0), css)]);
                     assets.set_style_data(handle, "after", after);
+                }
+                AdminAsset::Data(handle, key, value) if key == "module_dependencies" => {
+                    let list = hyscribe_phpser::json_decode(value.as_bytes());
+                    assets.set_module_dependencies(handle, &list.unwrap_or(Value::Null));
                 }
                 AdminAsset::Data(handle, key, value) => {
                     assets.add_script_data(handle, key, value);

@@ -515,6 +515,91 @@ pub mod assets {
     }
 }
 
+/// `wp_interactivity_state()`, `wp_interactivity_config()` and
+/// `wp_interactivity_data_wp_context()` (SDK 0.9).
+pub mod interactivity {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::format::esc_attr;
+    use crate::sys::interactivity as wit;
+
+    /// `wp_interactivity_state( $store_namespace, $state )` while a page
+    /// renders: `data`, a JSON object or list, is merged into the store's
+    /// state as `array_replace_recursive()` merges it, and the answer is the
+    /// state as JSON; without `data` it is the state as it is. The store is
+    /// named for the extension or for the plugin it replaces; another, and
+    /// every `core` store, is refused. A derived state PHP gives as a closure
+    /// is sent as its value.
+    pub fn state(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
+        wit::state(namespace, data)
+    }
+
+    /// `wp_interactivity_config( $store_namespace, $config )`, the same way.
+    pub fn config(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
+        wit::config(namespace, data)
+    }
+
+    /// `wp_interactivity_data_wp_context( $context, $store_namespace )`:
+    /// the `data-wp-context` attribute of `context`, JSON, in single quotes
+    /// with `<`, `>`, `&`, `'` and `"` of its strings escaped as PHP's
+    /// `JSON_HEX_*` flags escape them, and the namespace first, escaped, when
+    /// there is one. An empty object, list or text is `{}`.
+    pub fn data_wp_context(context: &str, namespace: &str) -> String {
+        let mut out = String::from("data-wp-context='");
+        if !namespace.is_empty() {
+            out.push_str(&esc_attr(namespace));
+            out.push_str("::");
+        }
+        let json = context.trim();
+        if matches!(json, "" | "{}" | "[]" | "null" | "false" | "0" | "\"\"") {
+            out.push_str("{}");
+        } else {
+            out.push_str(&hex_escaped(json));
+        }
+        out.push('\'');
+        out
+    }
+
+    /// `json` with the characters PHP's `JSON_HEX_TAG`, `JSON_HEX_AMP`,
+    /// `JSON_HEX_APOS` and `JSON_HEX_QUOT` escape inside its strings escaped
+    /// the same way.
+    fn hex_escaped(json: &str) -> String {
+        let mut out = String::with_capacity(json.len());
+        let (mut quoted, mut escaped) = (false, false);
+        for c in json.chars() {
+            if !quoted {
+                quoted = c == '"';
+                out.push(c);
+            } else if escaped {
+                escaped = false;
+                if c == '"' {
+                    out.push_str("u0022");
+                } else {
+                    out.push(c);
+                }
+            } else {
+                match c {
+                    '\\' => {
+                        escaped = true;
+                        out.push(c);
+                    }
+                    '"' => {
+                        quoted = false;
+                        out.push(c);
+                    }
+                    '<' => out.push_str("\\u003C"),
+                    '>' => out.push_str("\\u003E"),
+                    '&' => out.push_str("\\u0026"),
+                    '\'' => out.push_str("\\u0027"),
+                    _ => out.push(c),
+                }
+            }
+        }
+        out
+    }
+}
+
 /// `wp_schedule_event()` and friends, for hooks the manifest declares.
 pub mod cron {
     use super::{SdkError, to_wit};

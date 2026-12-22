@@ -1328,6 +1328,34 @@ pub mod admin {
     }
 }
 
+pub mod interactivity {
+    //! `interactivity`.
+
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// What the test host answers: the data given, `[]` for a read.
+    fn kept(kind: &str, namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
+        let call = alloc::format!("interactivity.{kind}");
+        live(&call, |state| {
+            state
+                .interactivity
+                .push((kind.into(), namespace.into(), data.map(Into::into)));
+            data.unwrap_or("[]").into()
+        })
+    }
+
+    pub fn state(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
+        kept("state", namespace, data)
+    }
+
+    pub fn config(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
+        kept("config", namespace, data)
+    }
+}
+
 pub mod image_sizes {
     //! `image-sizes`.
 

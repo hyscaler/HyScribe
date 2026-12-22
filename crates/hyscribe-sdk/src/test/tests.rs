@@ -2099,3 +2099,66 @@ fn image_sizes_are_added_in_init() {
         );
     });
 }
+
+/// The Interactivity API's state and configuration are kept by the test
+/// host as sent, and a read answers an empty list.
+#[test]
+fn interactivity_calls_reach_the_host() {
+    use crate::interactivity;
+    let host = host();
+    assert_eq!(
+        interactivity::state("demo/cart", Some("[1]")),
+        Ok("[1]".into())
+    );
+    assert_eq!(interactivity::state("demo/cart", None), Ok("[]".into()));
+    assert_eq!(
+        interactivity::config("demo/cart", Some("{}")),
+        Ok("{}".into())
+    );
+    host.state(|state| {
+        let seen = |kind: &str, data: Option<&str>| {
+            (
+                kind.to_string(),
+                "demo/cart".to_string(),
+                data.map(Into::into),
+            )
+        };
+        assert_eq!(
+            state.interactivity,
+            [
+                seen("state", Some("[1]")),
+                seen("state", None),
+                seen("config", Some("{}"))
+            ]
+        );
+    });
+    host.state(|state| state.fails.insert("interactivity.config"));
+    assert_eq!(
+        interactivity::config("demo/cart", None),
+        Err(failed("interactivity.config"))
+    );
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        interactivity::state("demo/cart", None),
+        Err(SdkError::Failed("runs in a request, not in init".into()))
+    );
+}
+
+/// `wp_interactivity_data_wp_context()`: the namespace escaped and first,
+/// the context's strings escaped as the `JSON_HEX_*` flags escape them, and
+/// an empty context `{}`.
+#[test]
+fn the_context_attribute_is_escaped_as_php_escapes_it() {
+    use crate::interactivity::data_wp_context;
+    assert_eq!(
+        data_wp_context(r#"{"a":1}"#, "x/y"),
+        "data-wp-context='x/y::{\"a\":1}'"
+    );
+    assert_eq!(
+        data_wp_context(r#"{"n":"a\"b'c<d>e&f\\gé"}"#, "a\"b"),
+        r#"data-wp-context='a&quot;b::{"n":"a"b'c<d>e&f\\gé"}'"#
+    );
+    for empty in ["", "{}", "[]", " null "] {
+        assert_eq!(data_wp_context(empty, ""), "data-wp-context='{}'");
+    }
+}

@@ -270,6 +270,11 @@ impl RenderSite for Reads<'_> {
         running.map_or_else(Default::default, |running| running.theme.modules())
     }
 
+    fn extension_interactivity(&self) -> hyscribe_render::site::Interactivity {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Default::default, |running| running.theme.seeded())
+    }
+
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()
     }
@@ -405,6 +410,13 @@ impl RenderSite for Reads<'_> {
             self.primed_meta(post_id, key)
                 .unwrap_or_else(|| self.wait(self.site.db.post_meta(post_id, key)))
         })
+    }
+
+    fn page_id_by_path(&self, path: &str, post_type: &str) -> Option<u64> {
+        let parts = hyscribe_render::rewrite_rules::page_path(path);
+        let found = self.wait(self.site.db.named_of(&parts, post_type));
+        hyscribe_render::rewrite_rules::page_by_path_of(&parts, &found, post_type)
+            .map(|post| post.id)
     }
 
     fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The Interactivity API for extensions, script modules in hs-admin, pages named by path
+
+- SDK 0.9 `interactivity::state` and `interactivity::config` are `wp_interactivity_state()` and `wp_interactivity_config()` while a page renders, merged as `array_replace_recursive()` merges them, and `interactivity::data_wp_context` is `wp_interactivity_data_wp_context()`. The state is read by the directives of an extension's block (one with `supports.interactivity`) and printed with core's in the page's script module data, and `script_module_data_{$id}` filters run for every loadable module.
+- Decided: an extension writes only stores named for it (its slug or the plugin it replaces); `core` stores are refused. A call holds at most 256 KiB nested 32 levels, and a page 256 KiB of state and configuration together. A state made from a cookie, a request header or the client address keeps the whole answer out of the page cache, as those reads already do.
+- Script modules registered and enqueued by an extension print in hs-admin screens' footers; `is_page( 'a/b' )` and `is_single( 'a/b' )` look the path up as `get_page_by_path()` does instead of being refused.
+- Tests: goldens recorded from PHP for the block's directives, the data and the import map (`extension-interactivity.tsv`), the modules in a classic theme's footer (`classic-head-twentytwentyone-modules.tsv`) and the conditional tags with paths (the catalog golden); a test that a visitor's state is never kept for the next.
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

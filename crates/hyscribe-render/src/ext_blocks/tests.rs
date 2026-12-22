@@ -54,6 +54,14 @@ impl Site for Posts {
         (id == 101 && key == "_wp_ignored_hooked_blocks").then(|| br#"["ext\/card"]"#.to_vec())
     }
 
+    fn extension_interactivity(&self) -> crate::site::Interactivity {
+        let label = Value::Array(vec![(Key::String(b"label".to_vec()), text("Seeded"))]);
+        crate::site::Interactivity {
+            state: vec![(Key::String(b"ext/live".to_vec()), label)],
+            config: Vec::new(),
+        }
+    }
+
     fn query(&self, _: &PostQuery) -> Vec<Post> {
         vec![
             self.post(11).unwrap_or_default(),
@@ -134,6 +142,16 @@ impl Dispatch for Ext {
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
         match name {
             "ext/card" | "ext/plain" | "ext/lone" | "core/code" => card(name, ""),
+            "ext/live" | "ext/dead" => {
+                let supports = if name == "ext/live" { "true" } else { "false" };
+                let metadata =
+                    format!(r#"{{"name":"{name}","supports":{{"interactivity":{supports}}}}}"#);
+                Some(ExtBlock {
+                    name: name.into(),
+                    metadata: json_decode(metadata.as_bytes())?,
+                    dynamic: true,
+                })
+            }
             _ => None,
         }
     }
@@ -148,7 +166,11 @@ impl Dispatch for Ext {
         }
     }
 
-    fn render_block(&self, _: &str, args: [Value; 3]) -> Option<Value> {
+    fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
+        if name.starts_with("ext/live") || name == "ext/dead" {
+            let html = r#"<p data-wp-interactive="ext/live" data-wp-text="state.label">x</p>"#;
+            return Some(text(html));
+        }
         let block = &args[2];
         let context = block.get_str("context")?.as_array()?;
         let context: Vec<String> = context
@@ -479,4 +501,23 @@ fn a_provided_attribute_the_block_lacks_is_not_provided() {
     let markup = r#"<!-- wp:ext/lone --><!-- wp:ext/card {"label":"B"} /--><!-- /wp:ext/lone -->"#;
     let html = render(Ext::default(), markup);
     assert!(html.contains("<i>postId=1</i><b>0</b><u>B</u>"), "{html}");
+}
+
+/// A block of an extension that supports the Interactivity API has its
+/// directives processed against the state extensions seeded; one that does
+/// not keeps its markup, and a block of core's keeps its own rules.
+#[test]
+fn an_interactive_block_s_directives_read_the_seeded_state() {
+    let live = render(Ext::default(), "<!-- wp:ext/live /-->");
+    assert!(
+        live.contains(r#"data-wp-text="state.label">Seeded</p>"#),
+        "{live}"
+    );
+    let dead = render(Ext::default(), "<!-- wp:ext/dead /-->");
+    assert!(
+        dead.contains(r#"data-wp-text="state.label">x</p>"#),
+        "{dead}"
+    );
+    let unknown = render(Ext::default(), "<!-- wp:ext/none /-->");
+    assert!(!unknown.contains("Seeded"), "{unknown}");
 }

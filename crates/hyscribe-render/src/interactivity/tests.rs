@@ -4,6 +4,11 @@ use hyscribe_testkit::unhex;
 
 use super::*;
 
+/// `process_directives()` over no state of extensions'.
+fn process_directives(html: &[u8]) -> Directed {
+    process_directives_with(html, &[])
+}
+
 /// Every case of `reference/interactivity/golden.sh`.
 #[test]
 fn matches_php() {
@@ -205,4 +210,40 @@ fn an_attribute_that_is_not_a_directive_is_passed_over() {
     let expected = String::from_utf8(process_directives(plain).html).unwrap();
     let ours = String::from_utf8(process_directives(marked).html).unwrap();
     assert_eq!(ours.replace(" data-wp-a.b=\"1\"", ""), expected);
+}
+
+/// The state extensions seeded answers `state.` paths of its namespace, and
+/// an unseeded namespace or path answers nothing; `merge_store()` merges as
+/// `array_replace_recursive()` does.
+#[test]
+fn seeded_state_answers_the_directives() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let entry = |name: &str, value: Value| (key(name), value);
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let first = vec![
+        entry("label", text("Cart")),
+        entry(
+            "items",
+            Value::Array(vec![(Key::Int(0), text("a")), (Key::Int(1), text("b"))]),
+        ),
+    ];
+    let more = vec![entry("items", Value::Array(vec![(Key::Int(1), text("c"))]))];
+    let store = merge_store(Vec::new(), "x/store", first);
+    let store = merge_store(store, "x/store", more);
+    let store = merge_store(store, "y/other", vec![entry("label", text("Other"))]);
+    let markup = br#"<div data-wp-interactive="x/store"><b data-wp-text="state.label">z</b><i data-wp-text="state.items.1">z</i><u data-wp-text="state.none">z</u></div><div data-wp-interactive="y/other"><b data-wp-text="state.label">z</b></div><div data-wp-interactive="n/none"><b data-wp-text="state.label">z</b></div>"#;
+    let html = String::from_utf8(process_directives_with(markup, &store).html).unwrap();
+    assert_eq!(
+        html,
+        r#"<div data-wp-interactive="x/store"><b data-wp-text="state.label">Cart</b><i data-wp-text="state.items.1">c</i><u data-wp-text="state.none"></u></div><div data-wp-interactive="y/other"><b data-wp-text="state.label">Other</b></div><div data-wp-interactive="n/none"><b data-wp-text="state.label"></b></div>"#
+    );
+    // Core's derived state wins over a seeded store of the accordion.
+    let seeded = merge_store(
+        Vec::new(),
+        "core/accordion",
+        vec![entry("isOpen", Value::Bool(false))],
+    );
+    let markup = br#"<div data-wp-interactive="core/accordion" data-wp-context='{"openByDefault":true}'><b data-wp-class--open="state.isOpen">z</b></div>"#;
+    let html = String::from_utf8(process_directives_with(markup, &seeded).html).unwrap();
+    assert!(html.contains("open"), "{html}");
 }

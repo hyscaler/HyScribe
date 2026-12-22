@@ -9,7 +9,7 @@ use hyscribe_phpser::json_decode;
 use super::*;
 
 /// The extensions' callbacks: each filter's answer; each action prints its
-/// name. An answer of `same` is the value as it came.
+/// name. An answer of `first` keeps the first entry of what it is handed.
 struct Answers(Vec<(&'static str, &'static str)>);
 
 impl Dispatch for Answers {
@@ -18,7 +18,7 @@ impl Dispatch for Answers {
     }
     fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
         match self.0.iter().find(|(name, _)| *name == hook).unwrap().1 {
-            "same" => value,
+            "first" => Value::Array(value.as_array().unwrap()[..1].to_vec()),
             answer => json_decode(answer.as_bytes()).unwrap(),
         }
     }
@@ -105,10 +105,10 @@ fn columns_take_what_fits_of_an_answer() {
         let listed = of(&[("list_table_primary_column", answer)]);
         assert_eq!(primary(&listed), Some(column), "{answer}");
     }
-    // A callback is handed the columns, and may leave them.
-    let same = of(&[("manage_posts_columns", "same")]);
-    assert_eq!(keys(&same), ["cb", "title", "date"]);
-    assert_eq!(same.last().unwrap().label, "Date");
+    // A callback is handed the columns.
+    let first = of(&[("manage_posts_columns", "first")]);
+    assert_eq!(keys(&first), ["cb"]);
+    assert_eq!(first[0].label, "<input type=\"checkbox\" />");
     // No array sorts nothing.
     let unsorted = of(&[("manage_edit-ext_item_sortable_columns", "null")]);
     assert!(unsorted.iter().all(|column| column.sort.is_none()));

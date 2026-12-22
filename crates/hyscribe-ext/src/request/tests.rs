@@ -213,6 +213,7 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
         list: loaded.extensions.list.clone(),
         chains: std::collections::BTreeMap::new(),
         block_names: std::collections::BTreeMap::new(),
+        widget_names: std::collections::BTreeMap::new(),
         block_hooks: Vec::new(),
         others: Vec::new(),
     });

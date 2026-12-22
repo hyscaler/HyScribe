@@ -5985,3 +5985,59 @@ fn a_day_the_month_does_not_have_is_an_invalid_date() {
     assert!(!invalid("year=2026&monthnum=12&day=31"));
     assert!(!invalid("year=2026&day=31"));
 }
+
+/// What an extension's page template is offered for: the post type of a
+/// single post or of a post type's archive, the taxonomy of a term archive
+/// of an extension's, and nothing for any other page.
+#[test]
+fn the_template_loader_s_request_names_its_type_or_taxonomy() {
+    use hyscribe_render::site::{Archive, PostTypeObject, Request as Page};
+    let of = |page: &Page| {
+        let queried = queried(page);
+        (queried.post_type, queried.taxonomy)
+    };
+    let post = hyscribe_model::Post {
+        post_type: "ext_product".into(),
+        ..Default::default()
+    };
+    let single = Page {
+        singular: true,
+        posts: vec![post.clone()],
+        ..Default::default()
+    };
+    assert_eq!(of(&single), (Some("ext_product".into()), None));
+    // A list of posts is no single post.
+    let list = Page {
+        posts: vec![post],
+        ..Default::default()
+    };
+    assert_eq!(of(&list), (None, None));
+    let empty = Page {
+        singular: true,
+        ..Default::default()
+    };
+    assert_eq!(of(&empty), (None, None));
+    let archive = Page {
+        archive: Some(Archive::PostType(
+            "ext_product".into(),
+            PostTypeObject {
+                label: Vec::new(),
+                has_archive: Vec::new(),
+                hierarchical: false,
+                public: true,
+            },
+        )),
+        ..Default::default()
+    };
+    assert_eq!(of(&archive), (Some("ext_product".into()), None));
+    let custom = Page {
+        archive: Some(Archive::Custom("ext_product_cat".into(), Vec::new(), None)),
+        ..Default::default()
+    };
+    assert_eq!(of(&custom), (None, Some("ext_product_cat".into())));
+    let year = Page {
+        archive: Some(Archive::Year),
+        ..Default::default()
+    };
+    assert_eq!(of(&year), (None, None));
+}

@@ -2141,3 +2141,49 @@ fn image_sizes_are_added_in_init() {
         );
     });
 }
+
+/// A plugin's widgets and page templates: added in `init` only; the
+/// theme's parts are what the host printed.
+#[test]
+fn widgets_and_page_templates_are_added_in_init() {
+    use crate::plugin_templates::{self, ThemePartKind};
+    use crate::widgets;
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(widgets::register("w", "W", "widget_w", "d", 3u32), denied);
+    assert_eq!(plugin_templates::add("t.php", 4u32), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(widgets::register("w", "W", "widget_w", "d", 3u32), Ok(()));
+    assert_eq!(plugin_templates::add("t.php", 4u32), Ok(()));
+    host.state(|state| {
+        let widget = ("w".into(), "W".into(), "widget_w".into(), "d".into(), 3);
+        assert_eq!(state.widgets, [widget]);
+        assert_eq!(state.page_templates, [("t.php".into(), 4)]);
+        state
+            .printed
+            .insert("theme-part[header]".into(), b"<h>".to_vec());
+        state
+            .printed
+            .insert("theme-part[footer-big]".into(), b"<f>".to_vec());
+    });
+    let early = plugin_templates::theme_part(ThemePartKind::Header, None);
+    assert_eq!(
+        early,
+        Err(SdkError::Failed("runs in a request, not in init".into()))
+    );
+    host.state(|state| state.registering = false);
+    let header = plugin_templates::theme_part(ThemePartKind::Header, None);
+    assert_eq!(header, Ok(b"<h>".to_vec()));
+    let footer = plugin_templates::theme_part(ThemePartKind::Footer, Some("big"));
+    assert_eq!(footer, Ok(b"<f>".to_vec()));
+    let none = plugin_templates::theme_part(ThemePartKind::Footer, None);
+    assert_eq!(none, Ok(Vec::new()));
+    assert_eq!(
+        format!("{:?}", ThemePartKind::Header),
+        "ThemePartKind::Header"
+    );
+    assert_eq!(
+        format!("{:?}", ThemePartKind::Footer),
+        "ThemePartKind::Footer"
+    );
+}

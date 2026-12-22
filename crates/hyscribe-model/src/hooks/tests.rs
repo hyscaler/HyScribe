@@ -667,6 +667,11 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     );
     assert!(bare.block_type("ext/card").is_none());
     assert!(bare.block_hooks().is_empty());
+    assert!(bare.widget_type("ext_widget").is_none());
+    assert!(
+        bare.render_widget("ext_widget", [Value::Null, Value::Null])
+            .is_none()
+    );
 }
 
 /// An extension with one block type, one hooked block and a render
@@ -703,6 +708,18 @@ impl Dispatch for Blocks {
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
         (name == "ext/card").then(|| args[1].clone())
     }
+
+    fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
+        (id_base == "ext_widget").then(|| ExtWidget {
+            id_base: id_base.into(),
+            name: "Ext".into(),
+            class_name: "widget_ext".into(),
+        })
+    }
+
+    fn render_widget(&self, id_base: &str, _: [Value; 2]) -> Option<Vec<u8>> {
+        (id_base == "ext_widget").then(|| b"printed".to_vec())
+    }
 }
 
 #[test]
@@ -710,6 +727,8 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(!has_dispatch() && !has_block_hooks() && !has_filter("maybe_null"));
     assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
     assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
+    assert!(widget_type("ext_widget").is_none());
+    assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
         assert!(has_dispatch() && has_block_hooks() && has_filter("maybe_null"));
@@ -726,6 +745,17 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         let args = [Value::Null, Value::Int(5), Value::Null];
         assert_eq!(render_block("ext/card", args.clone()), Some(Value::Int(5)));
         assert!(render_block("ext/other", args).is_none());
+        assert_eq!(
+            widget_type("ext_widget").map(|w| w.class_name),
+            Some("widget_ext".into())
+        );
+        assert!(widget_type("other").is_none());
+        let both = [Value::Null, Value::Null];
+        assert_eq!(
+            render_widget("ext_widget", both.clone()),
+            Some(b"printed".to_vec())
+        );
+        assert!(render_widget("other", both).is_none());
         // An answer of `null` is taken, where `apply_filters` keeps the value.
         let answer = apply_filters_taking_any("maybe_null", Value::Int(1), Vec::new);
         assert_eq!(answer, Value::Null);

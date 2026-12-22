@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    hooks, http, i18n, image_sizes, json, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -180,6 +180,10 @@ hyscribe_sdk::callbacks! {
         LifeShutdown => life_shutdown,
         LifeShutdown0 => life_shutdown0,
         Users => users_round,
+        WidgetRender => widget_render,
+        PageTemplate => page_template,
+        TemplateInclude => template_include,
+        PartRound => part_round,
     }
 }
 
@@ -3269,6 +3273,126 @@ fn shop() -> Result<(), SdkError> {
     )
 }
 
+/// The widget and the page template the plugin it stands in for adds.
+fn widget_and_template() -> Result<(), SdkError> {
+    widgets::register(
+        "ext_widget",
+        "Ext Widget",
+        "widget_ext",
+        "A widget of the test extension",
+        Cb::WidgetRender,
+    )?;
+    plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate)
+}
+
+/// What `init` fails with when the option `ext_probe` names `widgets` or
+/// `templates`: the answers of registrations the host refuses or bounds,
+/// which a test reads from the report of the load.
+fn probe(mode: &str) -> String {
+    let register = |base: &str, name: &str| {
+        let answer = widgets::register(base, name, "c", "d", Cb::WidgetRender);
+        format!("{answer:?}")
+    };
+    let add = |file: &str| format!("{:?}", plugin_templates::add(file, Cb::PageTemplate));
+    let mut steps = Vec::new();
+    match mode {
+        "widgets" => {
+            steps.push(register("Bad", "n"));
+            steps.push(register("", "n"));
+            steps.push(register(&"a".repeat(65), "n"));
+            steps.push(register("ext_widget", "n"));
+            steps.push(register("ext_w1", &"x".repeat(1001)));
+            steps.push(register("ext_w1", &"x".repeat(1000)));
+            steps.push(register("ext_other", "n"));
+            for n in 2..=15 {
+                steps.push(register(&format!("ext_w{n}"), "n"));
+            }
+            steps.push(register("ext_w16", "n"));
+        }
+        _ => {
+            steps.push(add("../x.php"));
+            steps.push(add("x.html"));
+            steps.push(add("templates/ext-archive.php"));
+            steps.push(add("templates/other.php"));
+            for n in 0..127 {
+                steps.push(add(&format!("templates/t{n}.php")));
+            }
+            steps.push(add("templates/t127.php"));
+        }
+    }
+    // Each run of successes as one step, `Ok(())x14`.
+    let mut out: Vec<String> = Vec::new();
+    let mut run = 0;
+    for step in steps {
+        if step == "Ok(())" {
+            run += 1;
+            continue;
+        }
+        if run > 0 {
+            out.push(format!("Ok(())x{run}"));
+            run = 0;
+        }
+        out.push(step);
+    }
+    if run > 0 {
+        out.push(format!("Ok(())x{run}"));
+    }
+    out.join(" ")
+}
+
+/// `WP_Widget::widget( $args, $instance )`: the widget's wrappers and its
+/// instance as JSON, between marks.
+fn widget_render(args: Vec<Value>) -> Answer {
+    let json = |value: Option<&Value>| match value {
+        Some(Value::Json(json)) => json.clone(),
+        _ => "null".into(),
+    };
+    let [wrappers, instance] = [0, 1].map(|n| json(args.get(n)));
+    text(format!("<b class=\"ext-widget\">{wrappers}|{instance}</b>"))
+}
+
+/// A template of the package: the theme's header and footer around a mark
+/// naming the file, or what the call answered where the grant is refused.
+fn page_template(args: Vec<Value>) -> Answer {
+    let file = first(&args);
+    // The option `ext_part` names the theme's part, `header-{name}.php`,
+    // and then the page shows what each part weighs.
+    let named = match options::get("ext_part") {
+        Ok(Some(Value::Text(name))) => Some(name),
+        _ => None,
+    };
+    let part = |kind| match plugin_templates::theme_part(kind, named.as_deref()) {
+        Ok(printed) if named.is_some() => format!("[{}]", printed.len()),
+        Ok(printed) => String::from_utf8_lossy(&printed).into_owned(),
+        Err(e) => format!("{e:?}"),
+    };
+    let head = part(plugin_templates::ThemePartKind::Header);
+    let foot = part(plugin_templates::ThemePartKind::Footer);
+    text(format!("{head}<main class=\"ext-template\">{file}</main>{foot}"))
+}
+
+/// The theme's parts as an extension that is not in a page asks for them.
+fn part_round(_: Vec<Value>) -> Answer {
+    use plugin_templates::{ThemePartKind::{Footer, Header}, theme_part};
+    rounds(&[
+        &theme_part(Header, None),
+        &theme_part(Header, Some("bytes")),
+        &theme_part(Footer, Some("x")),
+        &theme_part(Header, Some("fail")),
+        &theme_part(Header, Some(&"x".repeat(255))),
+        &theme_part(Footer, Some(&"x".repeat(256))),
+    ])
+}
+
+/// `template_include`: the file named by the option `ext_template`, as the
+/// template of every request; the pick when it is not set.
+fn template_include(args: Vec<Value>) -> Answer {
+    match options::get("ext_template").map_err(why)? {
+        Some(Value::Text(name)) if !name.is_empty() => Ok(Value::Text(name)),
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
 /// The image sizes the plugin it stands in for adds: a width with any
 /// height, a square crop and one cropped from a corner.
 fn image_size_list() -> Result<(), SdkError> {
@@ -4431,6 +4555,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("wp_headers", Cb::WpHeaders, 10, 1),
     ("rest_exposed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
+    ("template_include", Cb::TemplateInclude, 10, 1),
+    ("ext_part", Cb::PartRound, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -4597,6 +4723,10 @@ impl Plugin for Guest {
         routes().map_err(why)?;
         front_routes().map_err(why)?;
         image_size_list().map_err(why)?;
+        widget_and_template().map_err(why)?;
+        if let Ok(Some(Value::Text(mode))) = options::get("ext_probe") {
+            return Err(probe(&mode));
+        }
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),

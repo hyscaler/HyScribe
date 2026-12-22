@@ -1771,10 +1771,74 @@ pub mod widgets {
         })
     }
 
+    /// `register_widget()`.
+    pub fn register(
+        id_base: &str,
+        name: &str,
+        class_name: &str,
+        description: &str,
+        render: u32,
+    ) -> Result<(), SdkError> {
+        super::registering("widgets.register", |state| {
+            let text = |text: &str| alloc::string::String::from(text);
+            state.widgets.push((
+                text(id_base),
+                text(name),
+                text(class_name),
+                text(description),
+                render,
+            ));
+        })
+    }
+
     /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
     pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
         let key = format!("dynamic_sidebar[{}]", index.3);
         live("widgets.dynamic-sidebar", |state| {
+            state.printed.get(&key).cloned().unwrap_or_default()
+        })
+    }
+}
+
+pub mod plugin_templates {
+    //! `plugin-templates`: a template is added while registering, the
+    //! theme's parts are `printed`'s `theme-part[header]` and
+    //! `theme-part[footer]`, each with its name's `-{name}` after the kind
+    //! when one is given.
+
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use super::types::SdkError;
+    use super::{live, registering};
+
+    /// `theme-part-kind`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ThemePartKind {
+        /// `get_header()`.
+        Header,
+        /// `get_footer()`.
+        Footer,
+    }
+
+    wire_debug!(ThemePartKind { Header, Footer });
+
+    pub fn add(file: &str, render: u32) -> Result<(), SdkError> {
+        registering("plugin-templates.add", |state| {
+            state.page_templates.push((file.into(), render));
+        })
+    }
+
+    pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        let kind = match kind {
+            ThemePartKind::Header => "header",
+            ThemePartKind::Footer => "footer",
+        };
+        let key = match name {
+            Some(name) => format!("theme-part[{kind}-{name}]"),
+            None => format!("theme-part[{kind}]"),
+        };
+        live("plugin-templates.theme-part", |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
         })
     }

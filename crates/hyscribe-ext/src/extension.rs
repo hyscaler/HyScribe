@@ -171,6 +171,37 @@ pub(crate) enum Registered {
     Taxonomy,
 }
 
+/// The most widgets an extension registers.
+pub const MAX_WIDGETS: usize = 16;
+
+/// The most page templates an extension adds.
+pub const MAX_PAGE_TEMPLATES: usize = 128;
+
+/// `register_widget()`: a widget class of an extension (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    /// `$id_base`.
+    pub id_base: String,
+    /// `$name`.
+    pub name: String,
+    /// `$widget_options['classname']`.
+    pub class_name: String,
+    /// `$widget_options['description']`.
+    pub description: String,
+    /// The callback that prints `widget( $args, $instance )`.
+    pub render: u32,
+}
+
+/// A template file of a plugin's package and the callback that prints it
+/// (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageTemplate {
+    /// Its path in the package.
+    pub file: String,
+    /// The callback that prints it.
+    pub render: u32,
+}
+
 /// `register_block_type()` from the package's `block.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -321,6 +352,10 @@ pub(crate) struct Registrations {
     pub(crate) shortcodes: Vec<(String, u32)>,
     pub(crate) blocks: Vec<Block>,
     pub(crate) templates: Vec<TemplateFile>,
+    /// The widgets it registered (SDK 0.9).
+    pub(crate) widgets: Vec<Widget>,
+    /// The page templates it added (SDK 0.9).
+    pub(crate) page_templates: Vec<PageTemplate>,
     pub(crate) rules: Vec<Rule>,
     /// The order rules, post types and taxonomies were registered in.
     pub(crate) order: Vec<Registered>,
@@ -648,6 +683,30 @@ impl Extension {
         &self.registered.query_vars
     }
 
+    /// Whether the request `queried` is of a post type or taxonomy this
+    /// extension registered.
+    pub(crate) fn owns(&self, queried: &crate::request::Queried) -> bool {
+        let post_type = queried.post_type.as_ref();
+        let taxonomy = queried.taxonomy.as_ref();
+        post_type.is_some_and(|name| {
+            self.registered
+                .post_types
+                .iter()
+                .any(|(own, _)| own == name)
+        }) || taxonomy
+            .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+    }
+
+    /// The widgets it registered, in the order registered.
+    pub fn widgets(&self) -> &[Widget] {
+        &self.registered.widgets
+    }
+
+    /// The page templates it added, in the order added.
+    pub fn page_templates(&self) -> &[PageTemplate] {
+        &self.registered.page_templates
+    }
+
     /// Its shortcodes and their callbacks.
     pub fn shortcodes(&self) -> &[(String, u32)] {
         &self.registered.shortcodes
@@ -741,6 +800,9 @@ pub struct Extensions {
     /// `block_hooks` of the blocks: anchor, position, hooked block, in the
     /// order the blocks were registered.
     pub(crate) block_hooks: Vec<(String, String, String)>,
+    /// Each widget's place: the extension, then its `registered.widgets`,
+    /// the first registered of an `id_base`.
+    pub(crate) widget_names: BTreeMap<String, (usize, usize)>,
     /// The tables of the active plugins, whose indexes one that is
     /// uninstalled leaves.
     pub(crate) others: Vec<Tables>,
@@ -800,11 +862,20 @@ impl Extensions {
                 }
             }
         }
+        let mut widget_names = BTreeMap::new();
+        for (ext, extension) in list.iter().enumerate() {
+            for (n, widget) in extension.registered.widgets.iter().enumerate() {
+                widget_names
+                    .entry(widget.id_base.clone())
+                    .or_insert((ext, n));
+            }
+        }
         Extensions {
             list,
             chains,
             block_names,
             block_hooks,
+            widget_names,
             others: Vec::new(),
         }
     }

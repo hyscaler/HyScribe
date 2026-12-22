@@ -80,6 +80,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The notice of an activation that ended in a fatal error now ends with the reason the extension gave (it was not loaded and why, it trapped, it ran past its time or memory limit), cut to 300 characters and escaped. The redirect carries the reason with a nonce made for that reason alone, so a link someone else wrote cannot put words in the notice; without a valid nonce the notice reads as PHP's does
 - Tests: the redirect of a failed activation names the reason and the nonce vouching for it, every fault has its wording, and the screen shows a vouched reason escaped and ignores a forged one
 
+## 2026-12-22: Widgets and page templates from a plugin (SDK 0.9)
+
+- A plugin can register a widget class (`widgets::register`, `[widgets] registers`) that a classic theme's `dynamic_sidebar()` prints for the instances saved under its `id_base`, with the wrappers PHP gives a widget and its stored instance, and add page templates (`plugin_templates::add`, `[templates] own`) that `template_include` may name for the requests of its own post types and taxonomies, with the theme's header and footer through `plugin_templates::theme_part` (`[templates] theme_part`). Each is a permission item of its own (ADR 0032); a refused one is dropped as if the plugin were not active
+- Decided: a name crosses, never a path, and a plugin's template replaces the theme's only for requests of a post type or taxonomy the plugin registered; core's widgets keep their `id_base`s, as PHP keeps the first of a base. A widget's stored option row, which PHP writes when a widget class first loads, is not written yet
+- Tests: the widget and the template of the test extension over Twenty Twenty-One's recordings from PHP, an unlisted, foreign or refused template left alone, a failing callback skipped, the grants, the items and the manifest's SDK checks
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

@@ -103,6 +103,13 @@ script_cookies = ["cf7_seen"]           # SDK 0.9: those of them the page's scri
 read = ["Cart-Token"]                   # request headers it reads in REST requests, never a credential, a cookie or the client's address
 send = ["X-Robots-Tag", "Cart-Token"]   # response headers it sends, never a cookie, a security header or an Access-Control one
 
+[widgets]                               # SDK 0.9
+registers = ["woocommerce_widget_cart"] # the id_base of each widget it registers with register_widget()
+
+[templates]                             # SDK 0.9
+own = ["templates/archive-product.php"] # template files of its package that template_include may name, for requests of its own post types and taxonomies
+theme_part = true                       # its templates include the theme's header and footer
+
 [options]                               # SDK 0.8
 read = ["blog_public"]                  # options it only reads, never writes
 
@@ -141,7 +148,7 @@ db_rows = 20000                         # 10000 to 100000: the rows a statement 
 db_mib = 16                             # 8 to 32: the bytes of its values
 ```
 
-The host only grants what the manifest declares and the administrator approved, item by item, on the plugin's Permissions screen (ADR 0032). The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `[capabilities] db_tables`, refuses the package. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), 0.6 `[request]` and `[users]`, 0.7 `[database]`, 0.8 `[request] cookies`, `set_cookies` and `script_cookies`, `[headers]`, `[options] read`, `[capabilities] core_posts`, `[roles] core_capabilities`, `[constants] read` and `[uploads]`, and 0.9 `[extension] requires` and `[users] write` and `login_write`; a component's imports must be of the SDK its manifest names.
+The host only grants what the manifest declares and the administrator approved, item by item, on the plugin's Permissions screen (ADR 0032). The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `[capabilities] db_tables`, refuses the package. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), 0.6 `[request]` and `[users]`, 0.7 `[database]`, 0.8 `[request] cookies`, `set_cookies` and `script_cookies`, `[headers]`, `[options] read`, `[capabilities] core_posts`, `[roles] core_capabilities`, `[constants] read` and `[uploads]`, and 0.9 `[extension] requires`, `[users] write` and `login_write`, `[widgets]` and `[templates]`; a component's imports must be of the SDK its manifest names.
 
 `[extension] requires` (SDK 0.9) lists the grant items the extension does not run without, named as ADR 0032 names them (`hyscribe_ext::items`): `<table>.<key>:<name>` for a name of a list (`capabilities.options:wpcf7`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`), `<table>.<key>` for a flag (`capabilities.mail`, `request.client`, `database.personal`), `hooks` for the plain actions, filters and shortcodes together, and `limits` for `[limits]`, which is required whenever it asks for more than the defaults. An item the manifest does not ask for refuses the package, as does `requires` under an earlier SDK.
 
@@ -293,6 +300,24 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - Uploads, the REST media routes, the media screen's settings and the editor's `imageSizes` make the registered sizes and write the attachment metadata PHP writes; `wp_get_attachment_image()`, the srcset, featured images and the media widget find a size by name, and an image uploaded before the size existed answers with its full file at the size's constrained dimensions, as PHP does. `intermediate_image_sizes_advanced` reaches extensions as an array of `width`, `height` and `crop` by name, its answer held to the same bounds
 - Checked against PHP's `wp_get_registered_image_subsizes()`, `get_intermediate_image_sizes()`, `wp_get_additional_image_sizes()` and `image_constrain_size_for_editor()` after a theme's, a plugin's and the media options' changes (`reference/image-sizes/golden.sh`)
 - Not yet: generating a size for an image that has none (`WC_Regenerate_Images` resizing on first view through `image_get_intermediate_size`), the `intermediate_image_sizes` filter, and image edits that remake sizes
+
+### Widgets from a plugin (SDK 0.9)
+
+- `widgets::register( $id_base, $name, $class_name, $description, $callback )` (the `widgets` interface) is `register_widget()` of a `WP_Widget` subclass, in `init`, for an `id_base` the manifest lists under `[widgets] registers` (a grant of its own, shown on the Plugins screen as "Widgets it registers"). An `id_base` is at most 64 of `a-z`, `0-9`, `_` and `-`; an extension registers at most 16, each once; a base that core registers (`search`, `text` and the rest) is core's, as PHP registers core's widgets first and keeps the first of a base, so an extension's of that name is never shown
+- A page's `dynamic_sidebar()` finds a saved `{id_base}-{number}` after core's widgets: the host reads the stored instance from `widget_{id_base}` itself, wraps `before_widget` with the widget's ID and class as `dynamic_sidebar()` does, and calls the callback with the arguments (`before_widget`, `after_widget`, `before_title`, `after_title`, `widget_id`, `widget_name`) and the instance as arrays; its text is the widget's output. An ID no extension registered, an ID with no stored instance, and a callback that fails or prints no text are skipped, as PHP skips the widgets of a plugin that is not active, and an instance that is `false` prints nothing
+- The widget's markup is the plugin's own and crosses as bytes, as a `the_content` filter's does; the area's 8 MiB bound holds. A widget that reads the query string reads `$_GET` through `superglobals`, whose pages the page cache never keeps (only a fixed list of query variables is cached), and one that reads a cookie marks the page personal, so a cached page never shows another visitor's widget
+- With the item refused the registration is dropped and every saved instance reads as a widget of a plugin that is not active (ADR 0032)
+- Checked against PHP through the plugin the test extension stands in for, with Twenty Twenty-One active, which prints the arguments and the instance it is handed (`reference/plugins/templates-golden.sh`)
+- Not yet: `update()` and `form()` (the widgets screens), `the_widget()`, the `dynamic_sidebar_params`, `dynamic_sidebar` and `widget_display_callback` hooks, and the `widget_{id_base}` option PHP writes when a widget class first loads
+
+### Page templates from a plugin (SDK 0.9)
+
+- `plugin_templates::add( $file, $callback )` (the `plugin-templates` interface) lists a template file of the package that `template_include` may name, in `init`, for a file the manifest lists under `[templates] own` (shown as "Page templates it may take over"); at most 128 files. The callback prints the page as the file would, handed the file name, and may include the theme's chrome with `plugin_templates::theme_part( header | footer, $name )`, which needs `[templates] theme_part` and answers what the theme's `header.php` or `footer.php` prints (with its `wp_head()` and `wp_footer()`), after the `get_header` or `get_footer` action as PHP fires it
+- On a classic theme's page the host picks the theme's template as before, then fires `template_include` with its file name (a name, not a path: no path crosses). A callback of the extension that answers another name changes the page only when the name is a template that extension added, and only for a request of a post type or taxonomy the extension registered (a post of its type, the archive of its type, a term of its taxonomy), so an extension cannot take another's pages or core's. Any other answer leaves the theme's template in place, and a name no extension listed is ignored
+- The template runs in the extension's instance for rendering, under its limits; a part of the theme is refused while the theme is printing, so templates cannot nest. `current_theme_supports( 'woocommerce' )` is what the `context` conditional answers, so a callback can leave a theme that does not support the plugin to the theme
+- A block theme has no PHP templates, and the filter does not run on its pages. A theme's own copies of a plugin's templates (a `woocommerce/` folder) are PHP and never run
+- Checked against PHP through the plugin the test extension stands in for (`reference/plugins/templates-golden.sh`)
+- Not yet: the shop page (a page, not a post type's archive) as the plugin's own request, which needs the plugin's own conditionals, the template tags (the loop and the title) inside a plugin's template, and `get_sidebar()` and `get_template_part()` from it
 
 ### REST routes (SDK 0.5)
 

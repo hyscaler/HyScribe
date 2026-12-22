@@ -1305,6 +1305,71 @@ async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
     assert_eq!(sidebars, php);
 }
 
+/// A plugin's widget class prints in the theme's sidebar and its page
+/// template takes the pages of its own post type, around the theme's header
+/// and footer, as `reference/plugins/templates-golden.sh` recorded them
+/// from PHP: the theme's own markup differs, so the template's mark, the
+/// widget's id, name and instance are compared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_widget_and_page_template_print_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+    let content = include_str!("../../../../../reference/plugins/templates.sql");
+    let db = content_db(&format!("{content}\n{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/extension-templates.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let (path, marks) = line.split_once('\t').unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(marks)).unwrap();
+        let page = crate::admin::tests::page_of(served(&site, path).await).await;
+        assert_eq!(kept(&page), kept(&php), "{path}");
+        seen += 1;
+    }
+    assert_eq!(seen, 3);
+}
+
+/// The marks of a page, as the golden keeps them, with the sidebar's own
+/// wrappers dropped from the widget's.
+fn kept(page: &str) -> Vec<String> {
+    let marks = [
+        ("<b class=\"ext-widget\">", "</b>"),
+        ("<main class=\"ext-template\">", "</main>"),
+    ];
+    let mut out = Vec::new();
+    let mut rest = page;
+    loop {
+        let next = marks
+            .iter()
+            .filter_map(|(open, close)| Some((rest.find(open)?, *open, *close)))
+            .min();
+        let Some((_, open, close)) = next else {
+            return out;
+        };
+        let (_, tail) = rest.split_once(open).unwrap_or_default();
+        let (found, after) = tail.split_once(close).unwrap_or_default();
+        out.push(match found.rsplit_once("}|") {
+            Some((wrappers, instance)) => {
+                let id = wrappers.split("\"widget_id\":").nth(1).unwrap_or_default();
+                let id = id.split(',').take(2).collect::<Vec<_>>().join(",");
+                format!("widget {id} {instance}")
+            }
+            None => found.to_string(),
+        });
+        rest = after;
+    }
+}
+
 /// The front end's answer to `uri`, over the site as the database has it.
 async fn served(site: &Arc<Site>, uri: &str) -> axum::response::Response {
     use tower::ServiceExt;

@@ -138,6 +138,8 @@ impl Manifest {
         let mut constants = taken("constants");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
+        let mut widgets = taken("widgets");
+        let mut templates = taken("templates");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -208,6 +210,9 @@ impl Manifest {
                 login_write: users.flag("login_write"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
+                widgets: widgets.names("registers"),
+                templates: templates.names("own"),
+                theme_part: templates.flag("theme_part"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -247,6 +252,8 @@ impl Manifest {
             constants,
             uploads,
             headers,
+            widgets,
+            templates,
         ] {
             keys.done()?;
         }
@@ -327,6 +334,8 @@ impl Manifest {
                 POST_WRITES,
             ),
             ("[users] write", &self.grants.user_writes, USER_WRITES),
+            ("[widgets] registers", &self.grants.widgets, HEADERS),
+            ("[templates] own", &self.grants.templates, HEADERS),
         ];
         let early = keys
             .iter()
@@ -337,6 +346,11 @@ impl Manifest {
         if self.grants.login_write && !since(&self.sdk, USER_WRITES) {
             return Err(format!(
                 "[users] login_write needs SDK {USER_WRITES} or later"
+            ));
+        }
+        if self.grants.theme_part && !since(&self.sdk, HEADERS) {
+            return Err(format!(
+                "[templates] theme_part needs SDK {HEADERS} or later"
             ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {

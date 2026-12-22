@@ -1787,6 +1787,48 @@ add_action(
 	}
 );
 
+// The widget the extension registers (the SDK's widgets::register): its
+// wrappers and its instance as JSON, between marks.
+class Hyscribe_Test_Widget extends WP_Widget {
+	public function __construct() {
+		parent::__construct(
+			'ext_widget',
+			'Ext Widget',
+			array(
+				'classname'   => 'widget_ext',
+				'description' => 'A widget of the test extension',
+			)
+		);
+	}
+
+	public function widget( $args, $instance ) {
+		$keys = array_flip( array( 'before_widget', 'after_widget', 'before_title', 'after_title', 'widget_id', 'widget_name' ) );
+		echo '<b class="ext-widget">' . wp_json_encode( array_intersect_key( $args, $keys ) ) . '|' . wp_json_encode( $instance ) . '</b>';
+	}
+}
+
+add_action(
+	'widgets_init',
+	function () {
+		register_widget( 'Hyscribe_Test_Widget' );
+	}
+);
+
+// The page template the extension adds (the SDK's plugin_templates): the
+// template of the requests of its own post types and taxonomies, when the
+// option ext_template names it. The file is the package's own.
+add_filter(
+	'template_include',
+	function ( $template ) {
+		$name = get_option( 'ext_template' );
+		if ( 'templates/ext-archive.php' !== $name ) {
+			return $template;
+		}
+		$own = is_singular( 'ext_product' ) || is_post_type_archive( 'ext_product' ) || is_tax( 'ext_product_cat' ) || is_tax( 'ext_product_tag' );
+		return $own ? __DIR__ . '/templates/ext-archive.php' : $template;
+	}
+);
+
 // The front end URLs the extension answers (the SDK's rewrite): its rules,
 // core's own coming first, and query vars on init, answered on
 // parse_request and template_redirect as the extension answers, with core's

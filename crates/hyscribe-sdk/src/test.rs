@@ -257,6 +257,11 @@ pub struct State {
     pub nav_menus: Vec<(String, String)>,
     /// Each `register_sidebar()`'s arguments.
     pub sidebars: Vec<String>,
+    /// `register_widget()`s: `id_base`, name, class name, description and
+    /// render callback.
+    pub widgets: Vec<(String, String, String, String, u32)>,
+    /// Page templates a plugin added: file and render callback.
+    pub page_templates: Vec<(String, u32)>,
     /// Image sizes: name, width, height and crop.
     pub image_sizes: Vec<(String, u32, u32, Value)>,
     /// `set_post_thumbnail_size()`.

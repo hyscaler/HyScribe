@@ -87,6 +87,8 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
                 file("single.php", None, &[]),
                 file("page-wide.php", Some("Wide"), &["page", "post"]),
                 file("template-parts/header.php", None, &[]),
+                file("header.php", None, &[]),
+                file("footer.php", None, &[]),
                 file("front-page.php", None, &[]),
                 file("search.php", None, &[]),
                 file("searchform.php", None, &[]),

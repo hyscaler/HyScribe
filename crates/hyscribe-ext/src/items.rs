@@ -33,6 +33,8 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
+    ("widgets.registers", |g| &mut g.widgets),
+    ("templates.own", |g| &mut g.templates),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -73,6 +75,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.logins", |g| &mut g.logins),
     ("users.login_write", |g| &mut g.login_write),
     ("database.personal", |g| &mut g.database.personal),
+    ("templates.theme_part", |g| &mut g.theme_part),
 ];
 
 /// The lists of the plain hooks, which make the one item [`HOOKS`].
@@ -162,6 +165,12 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.login_write", "Sign in names it changes"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
+    ("widgets.registers", "Widgets it registers"),
+    ("templates.own", "Page templates it may take over"),
+    (
+        "templates.theme_part",
+        "Page templates with the theme's header and footer",
+    ),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
@@ -195,6 +204,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.logins" => "sign in names".into(),
         "users.write" => format!("{name} of any user"),
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
+        "templates.theme_part" => {
+            "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+        }
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -385,6 +397,9 @@ fn every_field(grants: Grants, tables: Tables) {
         client: _,
         profiles: _,
         logins: _,
+        widgets: _,
+        templates: _,
+        theme_part: _,
         user_meta: _,
         user_writes: _,
         login_write: _,

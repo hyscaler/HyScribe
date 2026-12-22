@@ -174,6 +174,12 @@ fn refuses_what_the_format_does_not_allow() {
             "filesystem ../x is not a folder",
         ),
         ("[constants]\nwrite = []\n", "[constants] has no key write"),
+        ("[widgets]\nother = []\n", "[widgets] has no key other"),
+        ("[templates]\nother = []\n", "[templates] has no key other"),
+        (
+            "[widgets]\nregisters = ['Bad Name']\n",
+            "[widgets] registers must be a list of names without spaces",
+        ),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
             "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
@@ -479,6 +485,21 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.7", "0.8"),
         ),
         (
+            "[widgets]\nregisters = ['woocommerce_widget']\n",
+            "[widgets] registers",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\nown = ['templates/shop.php']\n",
+            "[templates] own",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\ntheme_part = true\n",
+            "[templates] theme_part",
+            ("0.8", "0.9"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),
@@ -519,6 +540,11 @@ fn the_basics_and_headers_need_their_sdk() {
         let new = sdk(&plugin(extra), &format!("sdk = \"{since}\""));
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
+    let template = plugin("[templates]\nown = ['../shop.php']\n");
+    assert_eq!(
+        refused(&sdk(&template, "sdk = \"0.9\"")),
+        "[templates] own ../shop.php is not a PHP file inside the package"
+    );
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
     let own = sdk(&own, "sdk = \"0.8\"");
     assert_eq!(

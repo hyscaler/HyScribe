@@ -22,6 +22,8 @@
 /// - `rewrite`'s `set-not-found`, which 0.8 and earlier name `set-404`
 ///   (still linked for them)
 /// - `users`: the profile fields and sign in names it writes
+/// - `widgets.register` and `plugin-templates`: the widgets and page
+///   templates a plugin supplies
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -700,6 +702,7 @@ world plugin {
     import core-indexes;
     import image-sizes;
     import users;
+    import plugin-templates;
     export guest;
 }
 
@@ -911,6 +914,48 @@ interface widgets {
     /// by its ID, with its name, ID, class and wrappers, in the order
     /// registered; `[]` for none, as a block theme registers none.
     registered-sidebars: func() -> result<string, sdk-error>;
+
+    /// `register_widget( $class )` of a `WP_Widget` subclass (0.9), in
+    /// `init`: the widget's `id_base`, its name, its `classname` and its
+    /// description, and the callback (`guest.invoke`) that prints its
+    /// `widget( $args, $instance )`. The callback is handed `$args` as JSON
+    /// (`before_widget` with the widget's ID and class filled in,
+    /// `after_widget`, `before_title`, `after_title`, `widget_id` and
+    /// `widget_name`) and the stored instance as JSON, and answers the
+    /// bytes the widget prints. The `id_base` must be one of the manifest's
+    /// `[widgets] registers`, at most 64 of `a-z`, `0-9`, `_` and `-`, and
+    /// not one of core's; at most 16 widgets an extension. Widgets are saved
+    /// and edited by the Widgets screen, which this does not serve.
+    register: func(id-base: string, name: string, class-name: string, description: string, render: u32) -> result<_, sdk-error>;
+}
+
+/// A plugin's own page templates (0.9): the files of its package that the
+/// template loader may include in place of the theme's, for the requests
+/// of its own post types and taxonomies, and the theme's `header.php` and
+/// `footer.php` for them to include.
+interface plugin-templates {
+    use types.{sdk-error};
+
+    /// A part of the theme's page.
+    enum theme-part-kind {
+        header,
+        footer,
+    }
+
+    /// `template_include`'s candidates, in `init`: a template file of the
+    /// package (`templates/archive-product.php`), package-relative, and the
+    /// callback (`guest.invoke`) that prints it, as the file would print
+    /// when included. It is included only when a `template_include`
+    /// callback of the extension answers its name for a request of a post
+    /// type or taxonomy the extension registers; the name must be one of
+    /// the manifest's `[templates] own`, at most 128 files.
+    add: func(file: string, render: u32) -> result<_, sdk-error>;
+
+    /// `get_header( $name )` and `get_footer( $name )` as the theme prints
+    /// them, from a plugin's template (needs `[templates] theme_part`):
+    /// the bytes, which include the theme's `wp_head()` and `wp_footer()`.
+    /// A part of the theme cannot be asked for while one is printing.
+    theme-part: func(kind: theme-part-kind, name: option<string>) -> result<list<u8>, sdk-error>;
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in

@@ -1258,17 +1258,11 @@ pub mod rewrite {
     pub const EP_AUTHORS: u32 = 2048;
     /// `EP_PAGES`: pages.
     pub const EP_PAGES: u32 = 4096;
-    /// `EP_ALL_ARCHIVES`: every archive.
-    pub const EP_ALL_ARCHIVES: u32 =
-        EP_DATE | EP_YEAR | EP_MONTH | EP_DAY | EP_CATEGORIES | EP_TAGS | EP_AUTHORS;
-    /// `EP_ALL`: every place.
-    pub const EP_ALL: u32 = EP_PERMALINK
-        | EP_ATTACHMENT
-        | EP_ROOT
-        | EP_COMMENTS
-        | EP_SEARCH
-        | EP_PAGES
-        | EP_ALL_ARCHIVES;
+    /// `EP_ALL_ARCHIVES`: every archive, the date, year, month, day,
+    /// category, tag and author bits.
+    pub const EP_ALL_ARCHIVES: u32 = 3644;
+    /// `EP_ALL`: every place, the 13 bits.
+    pub const EP_ALL: u32 = 8191;
 
     /// `add_rewrite_endpoint( $name, $places, $query_var )` (SDK 0.9):
     /// `places` the `EP_*` bits, `query_var` `None` for `false` and the

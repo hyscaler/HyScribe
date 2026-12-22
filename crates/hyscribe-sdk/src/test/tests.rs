@@ -1274,7 +1274,11 @@ fn front_end_rules_and_answers() {
     assert_eq!(rewrite::respond(410, &[("X-A", "b")], b"gone"), Ok(()));
     let headers = vec![("X-A".to_string(), "b".to_string())];
     let sent = Answer::Sent(410, headers, b"gone".to_vec());
-    assert_eq!((rewrite::EP_ALL, rewrite::EP_ALL_ARCHIVES), (8191, 3644));
+    use rewrite::*;
+    let archives = EP_DATE | EP_YEAR | EP_MONTH | EP_DAY | EP_CATEGORIES | EP_TAGS | EP_AUTHORS;
+    assert_eq!(EP_ALL_ARCHIVES, archives);
+    let all = EP_PERMALINK | EP_ATTACHMENT | EP_ROOT | EP_COMMENTS | EP_SEARCH | EP_PAGES;
+    assert_eq!(EP_ALL, all | archives);
     assert_eq!(host.state(|state| state.answer.clone()), Some(sent));
     host.state(|state| state.fails.insert("rewrite.respond"));
     assert_eq!(

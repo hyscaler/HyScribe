@@ -37,52 +37,65 @@ pub trait TermsSite: PostsSite {
 }
 
 /// A taxonomy the lists show, as `register_taxonomy()` labels it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taxonomy {
     /// Its name.
-    name: &'static str,
+    name: String,
     /// `labels->name` and `labels->singular_name`.
-    plural: &'static str,
-    singular: &'static str,
+    plural: String,
+    singular: String,
     /// Its query var, which the count links filter the posts list by.
-    query_var: &'static str,
+    query_var: String,
+    /// `hierarchical`.
+    hierarchical: bool,
+    /// `cap->manage_terms`.
+    manage_cap: String,
 }
 
-/// Categories, which nest.
-pub(crate) const CATEGORY: Taxonomy = Taxonomy {
-    name: "category",
-    plural: "Categories",
-    singular: "Category",
-    query_var: "category_name",
-};
-
-/// Tags.
-pub(crate) const POST_TAG: Taxonomy = Taxonomy {
-    name: "post_tag",
-    plural: "Tags",
-    singular: "Tag",
-    query_var: "tag",
-};
-
 impl Taxonomy {
+    /// Categories, which nest.
+    pub(crate) fn category() -> Taxonomy {
+        Taxonomy {
+            name: "category".into(),
+            plural: "Categories".into(),
+            singular: "Category".into(),
+            query_var: "category_name".into(),
+            hierarchical: true,
+            manage_cap: "manage_categories".into(),
+        }
+    }
+
+    /// Tags.
+    pub(crate) fn post_tag() -> Taxonomy {
+        Taxonomy {
+            name: "post_tag".into(),
+            plural: "Tags".into(),
+            singular: "Tag".into(),
+            query_var: "tag".into(),
+            hierarchical: false,
+            manage_cap: "manage_post_tags".into(),
+        }
+    }
+
     /// The taxonomy the lists show by `name`, if any.
     pub fn named(name: &[u8]) -> Option<Self> {
-        [CATEGORY, POST_TAG]
+        [Taxonomy::category(), Taxonomy::post_tag()]
             .into_iter()
             .find(|taxonomy| taxonomy.name.as_bytes() == name)
     }
 
-    fn hierarchical(self) -> bool {
-        self == CATEGORY
+    /// Whether it is `category`, whose screens and notes differ from the others'.
+    fn is_category(&self) -> bool {
+        self.name == "category"
+    }
+
+    fn hierarchical(&self) -> bool {
+        self.hierarchical
     }
 
     /// Its `manage_terms` capability.
-    fn manage_cap(self) -> &'static str {
-        if self == CATEGORY {
-            "manage_categories"
-        } else {
-            "manage_post_tags"
-        }
+    fn manage_cap(&self) -> &str {
+        &self.manage_cap
     }
 }
 
@@ -105,8 +118,8 @@ pub struct TermArgs {
 }
 
 /// `edit-tag-messages.php`'s `$message` for `$_REQUEST['message']`, if one.
-fn term_message(taxonomy: Taxonomy, message: Option<&str>) -> Option<String> {
-    let (singular, plural) = (taxonomy.singular, taxonomy.plural);
+fn term_message(taxonomy: &Taxonomy, message: Option<&str>) -> Option<String> {
+    let (singular, plural) = (&taxonomy.singular, &taxonomy.plural);
     let message = match Value::String(message?.into()).to_int() {
         1 => format!("{singular} added."),
         2 => format!("{singular} deleted."),
@@ -122,7 +135,7 @@ fn term_message(taxonomy: Taxonomy, message: Option<&str>) -> Option<String> {
 /// `edit-tag-messages.php`'s notice of `args`, if one: the message of an
 /// action on the taxonomy's terms.
 fn term_notice(args: &TermArgs) -> Option<String> {
-    let message = term_message(args.taxonomy, args.message.as_deref())?;
+    let message = term_message(&args.taxonomy, args.message.as_deref())?;
     let class = if args.error { "error" } else { "updated" };
     let classes = format!("is-dismissible {class}");
     Some(wp_admin_notice(&message, "message", &classes, true, ""))
@@ -163,7 +176,7 @@ fn column_description(text: &[u8]) -> String {
 /// The list being printed: its taxonomy, every term and the request.
 struct Listing<'a> {
     site: &'a dyn TermsSite,
-    taxonomy: Taxonomy,
+    taxonomy: &'a Taxonomy,
     /// The terms listed, and the taxonomy's by ID where their parents count.
     terms: &'a [Term],
     by_id: HashMap<u64, &'a Term>,
@@ -314,7 +327,7 @@ impl Listing<'_> {
             "view",
             format!(
                 "<a href=\"{}\" aria-label=\"{}\">View</a>",
-                self.site.term_link(term, self.taxonomy.name),
+                self.site.term_link(term, &self.taxonomy.name),
                 esc_attr(format!("View &#8220;{name}&#8221; archive").as_bytes())
             ),
         ));
@@ -401,12 +414,12 @@ pub struct Added {
 /// screen `edit-{$taxonomy}`; edit links come back to `referer`.
 fn ajax_row(
     site: &dyn TermsSite,
-    taxonomy: Taxonomy,
+    taxonomy: &Taxonomy,
     term: &Term,
     level: Option<usize>,
     referer: &str,
 ) -> String {
-    let terms = site.terms(taxonomy.name);
+    let terms = site.terms(&taxonomy.name);
     let hidden = hidden_columns(site, &format!("edit-{}", taxonomy.name));
     let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
     let columns = columns(false);
@@ -426,7 +439,7 @@ fn ajax_row(
 
 /// `wp_ajax_inline_save_tax()`'s answer: the row of the term saved, at
 /// the depth of its parents.
-pub fn saved_row(site: &dyn TermsSite, taxonomy: Taxonomy, term: &Term, referer: &str) -> String {
+pub fn saved_row(site: &dyn TermsSite, taxonomy: &Taxonomy, term: &Term, referer: &str) -> String {
     ajax_row(site, taxonomy, term, None, referer)
 }
 
@@ -441,13 +454,13 @@ pub fn add_failed(code: &str, message: &str) -> String {
 /// and the term.
 pub fn term_added(
     site: &dyn TermsSite,
-    taxonomy: Taxonomy,
+    taxonomy: &Taxonomy,
     added: &Added,
     referer: &str,
 ) -> String {
     let term = &added.term;
     let level = if taxonomy.hierarchical() {
-        let terms = site.terms(taxonomy.name);
+        let terms = site.terms(&taxonomy.name);
         let by_id = terms.iter().map(|term| (term.id, term)).collect();
         ancestors(&by_id, term).len()
     } else {
@@ -584,8 +597,8 @@ const HELP_PARENT: &str = "<li><strong>Parent</strong> &mdash; Categories, unlik
 const HELP_DESCRIPTION: &str = "<li><strong>Description</strong> &mdash; The description is not prominent by default; however, some themes may display it.</li></ul><p>You can change the display of this screen using the Screen Options tab to set how many items are displayed per screen and to display/hide columns in the table.</p>";
 
 /// `edit-tags.php`'s help tabs for `taxonomy` and its sidebar.
-fn help(taxonomy: Taxonomy) -> ([String; 2], String) {
-    let categories = taxonomy == CATEGORY;
+fn help(taxonomy: &Taxonomy) -> ([String; 2], String) {
+    let categories = taxonomy.is_category();
     let (overview, lower, parent, article) = if categories {
         (
             HELP_CATEGORIES,
@@ -616,10 +629,10 @@ fn help(taxonomy: Taxonomy) -> ([String; 2], String) {
 
 /// The notes under the list: the default category's, and the converter
 /// for those who may import.
-fn notes(site: &dyn TermsSite, taxonomy: Taxonomy, terms: &[Term]) -> String {
+fn notes(site: &dyn TermsSite, taxonomy: &Taxonomy, terms: &[Term]) -> String {
     let import = site.can("import");
     let converter = BarSite::admin_url(site, "import.php");
-    if taxonomy != CATEGORY {
+    if !taxonomy.is_category() {
         if !import {
             return String::new();
         }
@@ -667,10 +680,10 @@ fn page_terms(
     start: u64,
     per_page: u64,
 ) -> Vec<Term> {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     let descending = descending(args);
     let base = TermQuery {
-        taxonomy: taxonomy.name.into(),
+        taxonomy: taxonomy.name.clone(),
         search,
         ..TermQuery::default()
     };
@@ -746,7 +759,7 @@ fn list_table(
 }
 
 /// The add form's parent field of a hierarchical taxonomy, over `terms`.
-fn parent_field(taxonomy: Taxonomy, terms: &[Term]) -> String {
+fn parent_field(taxonomy: &Taxonomy, terms: &[Term]) -> String {
     if !taxonomy.hierarchical() {
         return String::new();
     }
@@ -760,7 +773,7 @@ fn parent_field(taxonomy: Taxonomy, terms: &[Term]) -> String {
 /// `edit-tags.php` for `args`: the terms of a taxonomy and the form to add
 /// one, refused to a user who may not manage them.
 pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> Answer {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     if !site.can(taxonomy.manage_cap()) {
         return Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to manage terms in this taxonomy.</p>",
@@ -783,7 +796,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
         .iter()
         .filter(|column| !hidden_keys.contains(&column.key.as_str()))
         .count();
-    let total = site.count_terms(taxonomy.name, search.as_deref());
+    let total = site.count_terms(&taxonomy.name, search.as_deref());
     let pages = total.div_ceil(per_page);
     // `get_pagenum()`, and the last page for one past it.
     let page = crate::list_table::pagenum(args.paged.as_deref());
@@ -810,7 +823,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let terms = if tree && searching.is_none() && !descending(args) {
         items.clone()
     } else if hierarchical || items.iter().any(|term| term.parent > 0) {
-        site.terms(taxonomy.name)
+        site.terms(&taxonomy.name)
     } else {
         Vec::new()
     };
@@ -846,10 +859,10 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let content = fill(
         PAGE,
         &[
-            ("title", taxonomy.plural.into()),
+            ("title", taxonomy.plural.clone()),
             ("subtitle", search_subtitle(requested)),
             ("notice", notice.unwrap_or_default()),
-            ("taxonomy", taxonomy.name.into()),
+            ("taxonomy", taxonomy.name.clone()),
             ("screen", screen_id.clone()),
             (
                 "search",
@@ -903,7 +916,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
 /// The admin page of the terms list around `content`.
 fn tags_page(
     site: &dyn TermsSite,
-    taxonomy: Taxonomy,
+    taxonomy: &Taxonomy,
     request: &Request<'_>,
     screen_id: &str,
     content: &str,
@@ -927,13 +940,13 @@ fn tags_page(
         screen: Screen {
             pagenow: "edit-tags.php",
             typenow: "post",
-            taxonomy: taxonomy.name,
+            taxonomy: &taxonomy.name,
             parent_file: Some("edit.php"),
             submenu_file: Some(&submenu),
             plugin_page: None,
         },
         id: screen_id,
-        title: taxonomy.plural,
+        title: &taxonomy.plural,
         help: &help,
         sidebar: &sidebar,
         screen_options,

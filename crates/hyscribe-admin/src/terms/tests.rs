@@ -116,7 +116,7 @@ fn ancestors_stop_at_a_missing_or_repeated_term() {
 #[test]
 fn phones_get_no_focus_script() {
     let args = TermArgs {
-        taxonomy: POST_TAG,
+        taxonomy: Taxonomy::post_tag(),
         paged: None,
         search: None,
         orderby: None,
@@ -161,7 +161,7 @@ fn uneditable_terms_have_no_edit_links() {
     };
     let listing = Listing {
         site: &role,
-        taxonomy: CATEGORY,
+        taxonomy: Taxonomy::category(),
         terms: &[],
         by_id: HashMap::new(),
         cached: None,
@@ -178,7 +178,7 @@ fn uneditable_terms_have_no_edit_links() {
 #[test]
 fn a_stale_hierarchy_cache_hides_children() {
     let args = TermArgs {
-        taxonomy: CATEGORY,
+        taxonomy: Taxonomy::category(),
         paged: None,
         search: None,
         orderby: None,
@@ -208,8 +208,8 @@ fn names_go_through_kses() {
 /// Each taxonomy names its own capability, which `map_meta_cap()` maps.
 #[test]
 fn taxonomies_name_their_capabilities() {
-    assert_eq!(CATEGORY.manage_cap(), "manage_categories");
-    assert_eq!(POST_TAG.manage_cap(), "manage_post_tags");
+    assert_eq!(Taxonomy::category().manage_cap(), "manage_categories");
+    assert_eq!(Taxonomy::post_tag().manage_cap(), "manage_post_tags");
 }
 
 /// The cached hierarchy's parents are its integer keys; anything but an
@@ -250,14 +250,20 @@ fn what_is_read_for_a_page() {
         message: None,
         error: false,
     };
-    let (queries, read) = asked("paged:administrator", &args(CATEGORY, Some("2")));
+    let (queries, read) = asked(
+        "paged:administrator",
+        &args(Taxonomy::category(), Some("2")),
+    );
     assert_eq!((queries[0].limit, queries[0].offset, read), (None, 0, true));
-    let (queries, read) = asked("paged:administrator", &args(POST_TAG, None));
+    let (queries, read) = asked("paged:administrator", &args(Taxonomy::post_tag(), None));
     assert_eq!(
         (queries[0].limit, queries[0].offset, read),
         (Some(3), 0, false)
     );
-    let (queries, read) = asked("paged:administrator", &args(POST_TAG, Some("2")));
+    let (queries, read) = asked(
+        "paged:administrator",
+        &args(Taxonomy::post_tag(), Some("2")),
+    );
     assert_eq!(
         (queries[0].limit, queries[0].offset, read),
         (Some(3), 3, true)
@@ -277,7 +283,7 @@ fn a_search_pages_what_it_found() {
         .collect();
     let listing = Listing {
         site: &role,
-        taxonomy: CATEGORY,
+        taxonomy: Taxonomy::category(),
         terms: &terms,
         by_id: HashMap::new(),
         cached: None,
@@ -308,9 +314,14 @@ fn ajax_rows_are_php_s() {
         let terms = crate::posts::PostsSite::terms(&saved, taxonomy);
         terms.into_iter().find(|term| term.id == id).unwrap()
     };
-    let unchanged = saved_row(&Role("administrator"), CATEGORY, &term("category", 1), "");
+    let unchanged = saved_row(
+        &Role("administrator"),
+        &Taxonomy::category(),
+        &term("category", 1),
+        "",
+    );
     assert_eq!(unchanged, saved_answer("ajax-inline-unchanged"));
-    let renamed = saved_row(&saved, POST_TAG, &term("post_tag", 801), "");
+    let renamed = saved_row(&saved, &Taxonomy::post_tag(), &term("post_tag", 801), "");
     assert_eq!(renamed, saved_answer("ajax-inline-rename"));
     let added = |id, term_taxonomy_id| Added {
         term: term(if id == 803 { "category" } else { "post_tag" }, id),
@@ -319,12 +330,12 @@ fn ajax_rows_are_php_s() {
     };
     let tag = term_added(
         &saved,
-        POST_TAG,
+        &Taxonomy::post_tag(),
         &added(802, 802),
         "/hs-admin/edit-tags?taxonomy=post_tag",
     );
     assert_eq!(tag, saved_answer("ajax-add-tag"));
-    let child = term_added(&saved, CATEGORY, &added(803, 803), "");
+    let child = term_added(&saved, &Taxonomy::category(), &added(803, 803), "");
     assert_eq!(child, saved_answer("ajax-add-child"));
     for (case, code, message) in [
         (

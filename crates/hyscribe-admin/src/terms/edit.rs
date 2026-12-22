@@ -5,7 +5,7 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw};
 use hyscribe_phpser::{Value, absint, add_query_arg, remove_query_arg, urldecode};
 
-use super::{CATEGORY, Taxonomy, TermsSite, term_message};
+use super::{Taxonomy, TermsSite, term_message};
 use crate::admin_bar::{BarSite, BarView};
 use crate::list_table::{fill, wp_nonce_field};
 use crate::menu::Screen;
@@ -67,7 +67,7 @@ const PAGE: &str = include_str!("edit.html");
 
 /// The parent field of a category: every other category but those under it.
 fn parent_field(site: &dyn TermEditSite, id: u64, parent: u64) -> String {
-    let mut terms = site.terms(CATEGORY.name);
+    let mut terms = site.terms("category");
     // `exclude_tree`: the term and every term under it.
     let mut excluded = vec![id];
     while let Some(at) = terms
@@ -89,7 +89,7 @@ fn parent_field(site: &dyn TermEditSite, id: u64, parent: u64) -> String {
 
 /// The notice of `args`' message, with a link back to the list it came from.
 fn notice(site: &dyn TermEditSite, args: &TermEditArgs) -> String {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     let Some(message) = term_message(taxonomy, args.message.as_deref()) else {
         return String::new();
     };
@@ -112,7 +112,7 @@ fn notice(site: &dyn TermEditSite, args: &TermEditArgs) -> String {
 /// `term.php` for `args`: the form to edit a term, refused to a user who
 /// may not edit it.
 pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request) -> Answer {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     let given = args.tag_id.as_deref().unwrap_or_default();
     if Value::String(given.into()).is_empty() {
         let list = BarSite::admin_url(site, "edit-tags.php");
@@ -123,7 +123,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
         return Answer::Redirect(text(&to));
     }
     let id = absint(&Value::String(given.into()));
-    let terms = site.terms(taxonomy.name);
+    let terms = site.terms(&taxonomy.name);
     let Some(term) = terms.iter().find(|term| term.id == id) else {
         return Answer::Died(
             "You attempted to edit an item that does not exist. Perhaps it was deleted?",
@@ -134,7 +134,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this item.</p>",
         );
     }
-    let parent = if taxonomy == CATEGORY {
+    let parent = if taxonomy.is_category() {
         parent_field(site, id, term.parent)
     } else {
         String::new()
@@ -163,7 +163,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             ("title", title.clone()),
             ("notice", notice(site, args)),
             ("id", id.to_string()),
-            ("taxonomy", taxonomy.name.into()),
+            ("taxonomy", taxonomy.name.clone()),
             (
                 "original",
                 esc_attr(original.unwrap_or_default().as_bytes()),
@@ -191,14 +191,14 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
     let screen_id = format!("edit-{}", taxonomy.name);
     let (view, link) = (
         format!("View {}", taxonomy.singular),
-        site.term_link(term, taxonomy.name),
+        site.term_link(term, &taxonomy.name),
     );
     let submenu = format!("edit-tags.php?taxonomy={}", taxonomy.name);
     let page = Page {
         screen: Screen {
             pagenow: "term.php",
             typenow: "post",
-            taxonomy: taxonomy.name,
+            taxonomy: &taxonomy.name,
             parent_file: Some("edit.php"),
             submenu_file: Some(&submenu),
             plugin_page: None,

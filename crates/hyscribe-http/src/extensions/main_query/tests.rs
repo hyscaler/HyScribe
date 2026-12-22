@@ -192,6 +192,20 @@ fn an_archive_holds_the_tags_of_its_kind() {
         kinds(Some(Archive::Author(1, None)), Some(Archive::Year)),
         ["is_author", "is_year"]
     );
+    let object = hyscribe_render::site::PostTypeObject {
+        label: Vec::new(),
+        has_archive: Vec::new(),
+        hierarchical: false,
+        public: true,
+    };
+    assert_eq!(
+        kinds(Some(Archive::PostType("ext_item".into(), object)), None),
+        ["is_post_type_archive"]
+    );
+    assert_eq!(
+        kinds(Some(Archive::Custom("ext_kind".into(), Vec::new(), None)), None),
+        ["is_tax"]
+    );
     assert_eq!(kinds(None, Some(Archive::Month)), ["is_month"]);
     assert_eq!(kinds(None, Some(Archive::Day)), ["is_day"]);
     assert_eq!(kinds(None, Some(Archive::Date)), Vec::<&str>::new());

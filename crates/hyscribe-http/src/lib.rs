@@ -3743,6 +3743,8 @@ fn archive_kinds(term_archive: Option<&Archive>, date: Option<&Archive>) -> Vec<
         Archive::Year => Some("is_year"),
         Archive::Month => Some("is_month"),
         Archive::Day => Some("is_day"),
+        Archive::PostType(..) => Some("is_post_type_archive"),
+        Archive::Custom(..) => Some("is_tax"),
         Archive::Date => None,
     };
     term_archive

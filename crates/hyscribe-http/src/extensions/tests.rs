@@ -75,6 +75,16 @@ async fn reader() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&saves()).await.unwrap()
 }
 
+/// A read connection to a site no other test shares, by its table prefix,
+/// so what its object cache hears of is this test's alone.
+async fn own_site() -> hyscribe_db::Db {
+    let config = Database {
+        prefix: hyscribe_config::Prefix::new("counted_").unwrap(),
+        ..saves()
+    };
+    hyscribe_db::Db::connect(&config).await.unwrap()
+}
+
 fn saves() -> Database {
     Database {
         name: "wordpress_saves".into(),
@@ -1858,7 +1868,7 @@ async fn a_page_view_reads_on_the_read_session() {
 async fn an_extension_s_writes_are_counted() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let live = Live(
-        Through::Own(None, reader().await, None, Handle::current()),
+        Through::Own(None, own_site().await, None, Handle::current()),
         None,
         Arc::new(Theme::new(false)),
         Arc::default(),

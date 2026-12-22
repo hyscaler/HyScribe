@@ -4,7 +4,7 @@
 //! `WP_Taxonomy::set_props()` and `get_taxonomy_labels()`, with the
 //! capabilities and the menu they give a screen.
 
-use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_phpser::{Key, Value, is_empty_string, lookup, urlencode};
 
 use crate::text;
 
@@ -80,7 +80,7 @@ impl TaxLabels {
             |flat: &str, nested: &str| (if hierarchical { nested } else { flat }).to_string();
         // `_get_custom_object_labels()`: `label` stands for an empty name.
         let custom_name = label("name")
-            .filter(|name| !Value::String(name.clone().into_bytes()).is_empty())
+            .filter(|name| !is_empty_string(name.as_bytes()))
             .or_else(|| given(args, "label").map(|value| text(&value.to_php_string())));
         let custom_singular = label("singular_name").or_else(|| custom_name.clone());
         let pick = |key: &str, fallback: String| label(key).unwrap_or(fallback);
@@ -185,13 +185,12 @@ impl TaxonomyScreen {
         {
             return None;
         }
+        let name = text(&urlencode(self.name.as_bytes()));
         let file = if post_type == "post" {
-            format!("edit-tags.php?taxonomy={}", self.name)
+            format!("edit-tags.php?taxonomy={name}")
         } else {
-            format!(
-                "edit-tags.php?taxonomy={}&amp;post_type={post_type}",
-                self.name
-            )
+            let post_type = text(&urlencode(post_type.as_bytes()));
+            format!("edit-tags.php?taxonomy={name}&amp;post_type={post_type}")
         };
         Some((
             hyscribe_kses::esc_attr(self.labels.menu_name.as_bytes()),

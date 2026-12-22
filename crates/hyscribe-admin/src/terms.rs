@@ -107,7 +107,8 @@ impl Taxonomy {
     /// A taxonomy an extension registered, on the screen of `post_type`
     /// when it is one the taxonomy is registered for.
     pub fn registered(screen: &TaxonomyScreen, post_type: Option<&str>) -> Taxonomy {
-        let asked = post_type.filter(|asked| screen.object_types.iter().any(|t| t == asked));
+        let asked = post_type
+            .filter(|&asked| asked == "post" || screen.object_types.iter().any(|t| t == asked));
         let typenow = match asked {
             Some(asked) => asked,
             None if screen.object_types.iter().any(|t| t == "post") => "post",
@@ -131,9 +132,11 @@ impl Taxonomy {
 
     /// The core taxonomy the lists show by `name`, if any.
     pub fn named(name: &[u8]) -> Option<Self> {
-        [Taxonomy::category(), Taxonomy::post_tag()]
-            .into_iter()
-            .find(|taxonomy| taxonomy.name.as_bytes() == name)
+        match name {
+            b"category" => Some(Self::category()),
+            b"post_tag" => Some(Self::post_tag()),
+            _ => None,
+        }
     }
 
     /// The taxonomy `name`, a core one or one of `own` with a screen, on
@@ -150,6 +153,16 @@ impl Taxonomy {
             .iter()
             .find(|screen| screen.show_ui && screen.name.as_bytes() == name)?;
         Some(Taxonomy::registered(screen, post_type))
+    }
+
+    /// `WP_Screen::get()` defaults a term screen to posts when no
+    /// `post_type` was sent, including the screen of an Ajax row.
+    pub fn for_screen(
+        name: &[u8],
+        own: &[TaxonomyScreen],
+        post_type: Option<&str>,
+    ) -> Option<Self> {
+        Self::find(name, own, post_type.or(Some("post")))
     }
 
     /// Whether it is `category`, whose screens and notes differ from the others'.
@@ -222,15 +235,18 @@ fn regions(template: &str, edit: bool) -> String {
     let mut page = template.to_string();
     for (name, kept) in [("edit", edit), ("noedit", !edit)] {
         let (open, close) = (format!("{{{{{name}}}}}"), format!("{{{{/{name}}}}}"));
-        while let Some(start) = page.find(&open) {
-            let end = page[start..]
-                .find(&close)
-                .map_or(page.len(), |at| start + at);
-            let inner = page[start + open.len()..end].to_string();
-            let after = (end + close.len()).min(page.len());
-            let replacement = if kept { inner } else { String::new() };
-            page.replace_range(start..after, &replacement);
+        let mut rest = page.as_str();
+        let mut out = String::new();
+        while let Some((before, body)) = rest.split_once(&open) {
+            out.push_str(before);
+            let (inner, after) = body.split_once(&close).unwrap_or((body, ""));
+            if kept {
+                out.push_str(inner);
+            }
+            rest = after;
         }
+        out.push_str(rest);
+        page = out;
     }
     page
 }
@@ -456,7 +472,7 @@ impl Listing<'_> {
                     // `wp_nonce_url()` escapes for HTML only.
                     link(&format!(
                         "edit-tags.php?action=delete&amp;taxonomy={}&amp;tag_ID={}&amp;_wpnonce={nonce}",
-                        self.taxonomy.name, term.id
+                        crate::text(&urlencode(self.taxonomy.name.as_bytes())), term.id
                     )),
                     quoted("Delete")
                 ),
@@ -468,7 +484,9 @@ impl Listing<'_> {
                 "view",
                 format!(
                     "<a href=\"{}\" aria-label=\"{}\">View</a>",
-                    self.site.term_link(term, &self.taxonomy.name),
+                    crate::text(&esc_url(
+                        self.site.term_link(term, &self.taxonomy.name).as_bytes()
+                    )),
                     esc_attr(format!("View &#8220;{name}&#8221; archive").as_bytes())
                 ),
             ));
@@ -790,7 +808,7 @@ fn notes(site: &dyn TermsSite, taxonomy: &Taxonomy, terms: &[Term]) -> String {
     let import = site.can("import");
     let converter = BarSite::admin_url(site, "import.php");
     if !taxonomy.is_category() {
-        if !import {
+        if !taxonomy.is_post_tag() || !import {
             return String::new();
         }
         return format!(
@@ -888,14 +906,17 @@ fn list_table(
         orderby: args.orderby.as_deref(),
         desc: args.order.as_deref() == Some("desc"),
     };
-    // Deleting these terms takes the capability that managing them does.
-    let actions = [("delete", "Delete")];
-    let heading = taxonomy.labels.items_list_navigation.clone();
+    let actions: &[(&str, &str)] = if site.can(&taxonomy.delete_cap) {
+        &[("delete", "Delete")]
+    } else {
+        &[]
+    };
+    let heading = esc_html(taxonomy.labels.items_list_navigation.as_bytes());
     let tablenav = |which| {
         format!(
             "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
             if empty { " hidden" } else { "" },
-            bulk_actions(which, &actions),
+            bulk_actions(which, actions),
             paging.nav(which, &heading, request.canonical)
         )
     };
@@ -904,7 +925,7 @@ fn list_table(
         "{}{}<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped table-view-list tags\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t data-wp-lists='list:tag'\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
         wp_nonce_field(site, "bulk-tags", "_wpnonce", listing.request_uri),
         tablenav("top"),
-        taxonomy.labels.items_list,
+        esc_html(taxonomy.labels.items_list.as_bytes()),
         table_description(columns, &order),
         column_headers(columns, listing.hidden, &order, &unpaged, 1, true),
         column_headers(columns, listing.hidden, &order, &unpaged, 2, false)
@@ -925,6 +946,7 @@ fn parent_field(taxonomy: &Taxonomy, terms: &[Term]) -> String {
     } else {
         &taxonomy.labels.parent_field_description
     };
+    let description = esc_html(description.as_bytes());
     format!(
         "\t<div class=\"form-field term-parent-wrap\">\n\t<label for=\"parent\">{}</label>\n\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n\t<option value='-1'>None</option>\n{}</select>\n\t\t\t\t<p id=\"parent-description\">{description}</p>\n\t</div>\n",
         esc_html(taxonomy.labels.parent_item.as_bytes()),
@@ -1008,7 +1030,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let rows = if empty {
         format!(
             "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{}</td></tr>",
-            taxonomy.labels.not_found
+            esc_html(taxonomy.labels.not_found.as_bytes())
         )
     } else if tree {
         listing.tree(start, start.saturating_add(per_page), searching.is_some())
@@ -1026,30 +1048,30 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
             ("post_type", esc_attr(taxonomy.post_type.as_bytes())),
             (
                 "name_description",
-                taxonomy.labels.name_field_description.clone(),
+                esc_html(taxonomy.labels.name_field_description.as_bytes()),
             ),
             (
                 "slug_description",
-                taxonomy.labels.slug_field_description.clone(),
+                esc_html(taxonomy.labels.slug_field_description.as_bytes()),
             ),
             (
                 "description_description",
-                taxonomy.labels.desc_field_description.clone(),
+                esc_html(taxonomy.labels.desc_field_description.as_bytes()),
             ),
             ("subtitle", search_subtitle(requested)),
             ("notice", notice.unwrap_or_default()),
-            ("taxonomy", taxonomy.name.clone()),
-            ("screen", screen_id.clone()),
+            ("taxonomy", esc_attr(taxonomy.name.as_bytes())),
+            ("screen", esc_attr(screen_id.as_bytes())),
             (
                 "search",
                 ordered_search_box(
-                    (&taxonomy.labels.search_items, "tag"),
+                    (&esc_html(taxonomy.labels.search_items.as_bytes()), "tag"),
                     requested,
                     (args.orderby.as_deref(), args.order.as_deref()),
                     empty,
                 ),
             ),
-            ("add", taxonomy.labels.add_new_item.clone()),
+            ("add", esc_html(taxonomy.labels.add_new_item.as_bytes())),
             (
                 "add_attr",
                 esc_attr(taxonomy.labels.add_new_item.as_bytes()),
@@ -1070,7 +1092,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
                 },
             ),
             ("columns", visible.to_string()),
-            ("update", taxonomy.labels.update_item.clone()),
+            ("update", esc_html(taxonomy.labels.update_item.as_bytes())),
             ("nonce:taxinlineeditnonce", site.nonce("taxinlineeditnonce")),
         ],
     );
@@ -1121,7 +1143,7 @@ fn tags_page(
             content: &adding,
         },
     ];
-    let help = if taxonomy.own { &help[..0] } else { &help[..] };
+    let help: &[HelpTab] = if taxonomy.own { &[] } else { &help };
     let (parent, submenu) = taxonomy.files(&taxonomy.post_type);
     let page = Page {
         screen: Screen {

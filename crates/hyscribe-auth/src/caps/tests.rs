@@ -393,4 +393,8 @@ fn an_extension_s_taxonomy_maps_its_term_capabilities() {
     assert_eq!(own("a", "b").get("bogus"), "");
     assert_eq!(own("a", "b").get("manage_terms"), "manage_categories");
     assert_eq!(own("a", "b").get("delete_terms"), "b");
+    for cap in ["edit_term", "delete_term", "assign_term"] {
+        data.own = Some(("ext_brand".into(), own(cap, "manage_categories")));
+        assert!(!admin.has_cap(&data, "edit_term", &term(5000)));
+    }
 }

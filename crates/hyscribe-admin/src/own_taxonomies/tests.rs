@@ -193,6 +193,11 @@ fn the_menu_item_is_under_each_post_type_of_the_taxonomy() {
         "edit-tags.php?taxonomy=ext_brand"
     );
     assert_eq!(brand.menu_item("page"), None);
+    let quoted = screen("ext_'brand", &["a&b"], "{}");
+    assert_eq!(
+        quoted.menu_item("a&b").unwrap().2,
+        "edit-tags.php?taxonomy=ext_%27brand&amp;post_type=a%26b"
+    );
     let hidden = screen("ext_hidden", &["post"], r#"{"show_ui":false}"#);
     assert_eq!(hidden.menu_item("post"), None);
     let outside = screen("ext_outside", &["post"], r#"{"show_in_menu":false}"#);

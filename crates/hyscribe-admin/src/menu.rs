@@ -531,7 +531,7 @@ impl Registry {
 
     /// The menus of the extensions' post types with a menu of their own,
     /// at their positions, else after Comments, as `wp-admin/menu.php`
-    /// adds them; their taxonomies' screens are not served.
+    /// adds them, with the submenus of their taxonomies.
     fn own_post_types(&mut self, user: &dyn MenuUser) {
         let taxonomies = user.own_taxonomies();
         let mut last = 25;

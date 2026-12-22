@@ -1342,7 +1342,7 @@ fn term_args(query: &str, own: &[TaxonomyScreen]) -> Option<TermArgs> {
         }
     }
     Some(TermArgs {
-        taxonomy: Terms::find(taxonomy?.as_bytes(), own, post_type.as_deref())?,
+        taxonomy: Terms::for_screen(taxonomy?.as_bytes(), own, post_type.as_deref())?,
         paged,
         search,
         orderby,
@@ -2297,7 +2297,15 @@ fn screen(
         }
         "/hs-admin/edit-tags" => {
             let own = MenuUser::own_taxonomies(admin);
-            edit_tags(admin, &term_args(query, &own)?, &request)
+            if let Some(args) = term_args(query, &own) {
+                edit_tags(admin, &args, &request)
+            } else {
+                let fields = parse_str(query.as_bytes());
+                let name = fields.get_str("taxonomy")?.as_bytes()?;
+                own.iter()
+                    .find(|tax| !tax.show_ui && tax.name.as_bytes() == name)?;
+                Answer::Died("Sorry, you are not allowed to edit terms in this taxonomy.")
+            }
         }
         "/hs-admin/term" => {
             let args = TermEditArgs::parse(

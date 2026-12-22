@@ -2859,7 +2859,8 @@ async fn term_ajax_answers_are_sent_once_committed() {
         };
         let category = Terms::named(b"category").unwrap();
         let term = admin.terms("category").into_iter().next().unwrap();
-        let row = saves::ajax_served(&admin, &asked, saves::Ajax::TermRow(category, term.clone()));
+        let row = saves::Ajax::TermRow(category.clone(), term.clone());
+        let row = saves::ajax_served(&admin, &asked, row);
         let added = hyscribe_admin::terms::Added {
             term,
             term_group: 0,

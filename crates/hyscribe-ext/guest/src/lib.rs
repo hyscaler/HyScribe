@@ -3956,16 +3956,19 @@ fn term_screens() -> Result<(), SdkError> {
 
 /// A shop's post types and taxonomies, taxonomies first, as WooCommerce
 /// registers its own.
-fn shop() -> Result<(), SdkError> {
+fn shop(screens: bool) -> Result<(), SdkError> {
     let product = ["ext_product".to_string()];
-    content::register_taxonomy(
+    // The lists fixture omits the taxonomy submenus, as hyscribe-look.php does.
+    let register = |name: &str, args: &str| {
+        let args = args.replacen('{', &format!(r#"{{"show_in_menu":{screens},"#), 1);
+        content::register_taxonomy(name, &product, &args)
+    };
+    register(
         "ext_product_cat",
-        &product,
         r#"{"hierarchical":true,"labels":{"name":"Product categories","singular_name":"Category"},"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
     )?;
-    content::register_taxonomy(
+    register(
         "ext_product_tag",
-        &product,
         r#"{"labels":{"name":"Product tags","singular_name":"Tag"},"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
     )?;
     for (name, args) in [
@@ -3979,7 +3982,7 @@ fn shop() -> Result<(), SdkError> {
             r#"{"rewrite":{"slug":"ext-flat-path","hierarchical":true}}"#,
         ),
     ] {
-        content::register_taxonomy(name, &product, args)?;
+        register(name, args)?;
     }
     content::register_post_type(
         "ext_product",
@@ -5315,11 +5318,9 @@ impl Plugin for Guest {
         if constants::get("EXT_LIMIT").map_err(why)? == Some(Value::Int(42)) {
             content::register_post_type("ext_limited", "{}").map_err(why)?;
         }
-        if matches!(options::get("ext_term_screens"), Ok(Some(_))) {
-            term_screens().map_err(why)?;
-        }
+        let screens = matches!(options::get("ext_term_screens"), Ok(Some(_)));
         if catalog {
-            shop().map_err(why)?;
+            shop(screens).map_err(why)?;
         } else {
             content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
             // A store's own categories, which its term writes reach.
@@ -5329,6 +5330,9 @@ impl Plugin for Guest {
             // One whose term writes are not ported, for its `tax_input`.
             let odd = r#"{"default_term":"none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
+        }
+        if screens {
+            term_screens().map_err(why)?;
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;

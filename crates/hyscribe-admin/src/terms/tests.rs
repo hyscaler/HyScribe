@@ -398,6 +398,9 @@ fn an_extension_s_taxonomy_is_found_by_its_screen() {
     let solo = [own_screen("{}", &["ext_a"])];
     let typed = Taxonomy::find(b"ext_brand", &solo, None).unwrap();
     assert_eq!(typed.typenow, "");
+    let default = Taxonomy::for_screen(b"ext_brand", &solo, None).unwrap();
+    assert_eq!(default.typenow, "post");
+    assert_eq!(default.link_post_type(), "post");
     assert_eq!(typed.link_post_type(), "ext_a");
     assert_eq!(typed.files("ext_a").0, "edit.php?post_type=ext_a");
     assert_eq!(Taxonomy::category().link_post_type(), "post");

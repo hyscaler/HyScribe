@@ -59,7 +59,7 @@ impl TermEditArgs {
             }
         }
         Some(TermEditArgs {
-            taxonomy: Taxonomy::find(taxonomy?.as_bytes(), own, post_type.as_deref())?,
+            taxonomy: Taxonomy::for_screen(taxonomy?.as_bytes(), own, post_type.as_deref())?,
             tag_id,
             back,
             message,
@@ -93,6 +93,7 @@ fn parent_field(site: &dyn TermEditSite, taxonomy: &Taxonomy, id: u64, parent: u
     } else {
         &taxonomy.labels.parent_field_description
     };
+    let description = esc_html(description.as_bytes());
     format!(
         "\t\t<tr class=\"form-field term-parent-wrap\">\n\t\t\t<th scope=\"row\"><label for=\"parent\">{}</label></th>\n\t\t\t<td>\n\t\t\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n{options}</select>\n\t\t\t\t\t\t\t\t\t<p class=\"description\" id=\"parent-description\">{description}</p>\n\t\t\t\t\t\t\t</td>\n\t\t</tr>\n",
         esc_html(taxonomy.labels.parent_item.as_bytes())
@@ -178,10 +179,10 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
     let content = fill(
         PAGE,
         &[
-            ("title", title.clone()),
+            ("title", esc_html(title.as_bytes())),
             ("notice", notice(site, args)),
             ("id", id.to_string()),
-            ("taxonomy", taxonomy.name.clone()),
+            ("taxonomy", esc_attr(taxonomy.name.as_bytes())),
             (
                 "original",
                 esc_attr(original.unwrap_or_default().as_bytes()),
@@ -192,15 +193,15 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             ),
             (
                 "name_description",
-                taxonomy.labels.name_field_description.clone(),
+                esc_html(taxonomy.labels.name_field_description.as_bytes()),
             ),
             (
                 "slug_description",
-                taxonomy.labels.slug_field_description.clone(),
+                esc_html(taxonomy.labels.slug_field_description.as_bytes()),
             ),
             (
                 "description_description",
-                taxonomy.labels.desc_field_description.clone(),
+                esc_html(taxonomy.labels.desc_field_description.as_bytes()),
             ),
             ("name", esc_attr(&term.name)),
             ("slug", esc_attr(&urldecode(&term.slug))),
@@ -220,7 +221,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
     );
     let screen_id = format!("edit-{}", taxonomy.name);
     let (view, link) = (
-        taxonomy.labels.view_item.clone(),
+        esc_html(taxonomy.labels.view_item.as_bytes()),
         site.term_link(term, &taxonomy.name),
     );
     let (parent_file, submenu) = taxonomy.files(taxonomy.link_post_type());
@@ -250,7 +251,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: Some(BarView::view(&view, &link)),
+        view: taxonomy.viewable.then(|| BarView::view(&view, &link)),
     };
     Answer::from_page(admin_page(site, &page, request.browser))
 }

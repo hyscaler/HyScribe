@@ -18,7 +18,7 @@ use hyscribe_write::terms::{
     wp_insert_term, wp_update_term,
 };
 
-use super::{Acting, Ajax, Saving, Stop, id_of, read, referer};
+use super::{Acting, Ajax, Saving, Stop, id_of, referer};
 
 /// The taxonomy of a write: core's, or one an extension registered.
 enum Written {
@@ -48,9 +48,13 @@ impl Written {
 
 /// The taxonomy `name`, if the admin lists it and hyscribe-write writes its
 /// terms: core's categories and tags, or one of `own` with a screen.
-fn written(name: &[u8], own: &[TaxonomyScreen]) -> Result<(Written, Listed), Error> {
-    let listed =
-        Listed::find(name, own, None).ok_or(Error::Unported("the terms of this taxonomy"))?;
+fn written(
+    name: &[u8],
+    own: &[TaxonomyScreen],
+    post_type: Option<&str>,
+) -> Result<(Written, Listed), Error> {
+    let listed = Listed::for_screen(name, own, post_type)
+        .ok_or(Error::Unported("the terms of this taxonomy"))?;
     let taxonomy = match name {
         b"category" => Written::Core(Taxonomy::Category),
         b"post_tag" => Written::Core(Taxonomy::PostTag),
@@ -184,8 +188,8 @@ fn sent(asked: &Asked, location: &[u8]) -> Answer {
 /// The terms of `edit-tags.php` are those of `$_REQUEST['taxonomy']`.
 fn listed_taxonomy(asked: &Asked, acting: &dyn Acting) -> Result<Written, Error> {
     let name = asked.request("taxonomy").and_then(Value::as_bytes);
-    let own = read(|| acting.registered_taxonomies());
-    Ok(written(name.unwrap_or_default(), &own)?.0)
+    let own = acting.registered_taxonomies();
+    Ok(written(name.unwrap_or_default(), &own, None)?.0)
 }
 
 /// `add-tag`: the term of the list's form added, then the list with
@@ -301,6 +305,12 @@ fn posted_taxonomy(asked: &Asked) -> Result<Vec<u8>, Error> {
     }
 }
 
+/// The post type of the terms table whose row Ajax returns.
+fn row_type<'a>(asked: &'a Asked) -> Option<&'a str> {
+    let name = asked.request("post_type")?.as_bytes()?;
+    std::str::from_utf8(name).ok()
+}
+
 /// `wp_ajax_add_tag()`: the term of the list's form added, answered with
 /// its rows, or the error.
 pub(super) fn ajax_add_tag<'a>(
@@ -309,8 +319,8 @@ pub(super) fn ajax_add_tag<'a>(
     acting: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
-        let own = read(|| acting.registered_taxonomies());
-        let (taxonomy, listed) = written(&posted_taxonomy(asked)?, &own)?;
+        let own = acting.registered_taxonomies();
+        let (taxonomy, listed) = written(&posted_taxonomy(asked)?, &own, row_type(asked))?;
         // The rows are the list's of the screen posted, its own here.
         let screen = format!("edit-{}", taxonomy.name());
         if lookup(asked.post, "screen").and_then(Value::as_bytes) != Some(screen.as_bytes()) {
@@ -348,9 +358,13 @@ pub(super) fn inline_save_tax<'a>(
     acting: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
-        let own = read(|| acting.registered_taxonomies());
+        let own = acting.registered_taxonomies();
         let name = lookup(asked.post, "taxonomy").and_then(Value::as_bytes);
-        let (taxonomy, listed) = written(sanitize_key(name.unwrap_or_default()).as_bytes(), &own)?;
+        let (taxonomy, listed) = written(
+            sanitize_key(name.unwrap_or_default()).as_bytes(),
+            &own,
+            row_type(asked),
+        )?;
         let id = id_of(lookup(asked.post, "tax_ID"));
         let mut fields = Fields::read(asked)?;
         // `$_POST['description'] = $tag->description`, unslashed.
@@ -378,11 +392,11 @@ pub(super) fn ajax_delete_tag<'a>(
         let id = id_of(lookup(asked.post, "tag_ID"));
         let name = posted_taxonomy(asked)?;
         let name = String::from_utf8_lossy(&name);
-        let own = read(|| acting.registered_taxonomies());
+        let own = acting.registered_taxonomies();
         // `get_term()` fails for a taxonomy not registered, or a term not in it.
         let registered = taxonomy_cap_of(acting, &name, "delete_terms").is_some();
         let taxonomy = match registered {
-            true => Some(written(name.as_bytes(), &own)?.0),
+            true => Some(written(name.as_bytes(), &own, None)?.0),
             false => None,
         };
         let term = match &taxonomy {

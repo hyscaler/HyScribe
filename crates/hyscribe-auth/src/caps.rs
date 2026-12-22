@@ -567,13 +567,16 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             let Some(taxonomy) = taxonomy else {
                 return deny();
             };
-            let tax_cap = match registry.taxonomies.get(&taxonomy) {
-                Some(tax) => tax.cap.get(&format!("{cap}s")).cloned().unwrap_or_default(),
-                None => match data.own_taxonomy_caps(&taxonomy) {
-                    Some(own) => own.get(&format!("{cap}s")).to_string(),
-                    None => return deny(),
-                },
+            let Some(tax_cap) = taxonomy_cap_of(data, &taxonomy, &format!("{cap}s")) else {
+                return deny();
             };
+            // A registered term capability cannot recursively name a term check.
+            if matches!(
+                tax_cap.as_str(),
+                "edit_term" | "delete_term" | "assign_term"
+            ) {
+                return deny();
+            }
             let default = [
                 format!("default_{taxonomy}"),
                 format!("default_term_{taxonomy}"),

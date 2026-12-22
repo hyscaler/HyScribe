@@ -4128,7 +4128,7 @@ const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
-    ("ext_db", Cb::Db, 10, 1),
+    ("ext_db", Cb::Db, 10, 3),
     ("ext_sql", Cb::Sql, 10, 4),
     ("ext_fields", Cb::Fields, 10, 7),
     ("render_block", Cb::Block, 10, 2),

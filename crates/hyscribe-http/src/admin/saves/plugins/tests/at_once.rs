@@ -16,6 +16,8 @@ const LIMIT: Duration = Duration::from_secs(90);
 /// wait for them, all served on one worker.
 #[test]
 fn page_views_at_once_wait_for_the_extensions_off_the_worker() {
+    // Taken before the limit starts, as the other saves may hold it longer.
+    let _saves = crate::admin::tests::SAVES.blocking_lock();
     let (done, finished) = std::sync::mpsc::channel();
     let viewing = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -41,7 +43,6 @@ fn page_views_at_once_wait_for_the_extensions_off_the_worker() {
 }
 
 async fn views_at_once() {
-    let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let config = hyscribe_config::Database {
         name: "wordpress_saves".into(),

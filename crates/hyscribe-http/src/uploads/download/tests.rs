@@ -10,7 +10,7 @@ use std::os::windows::fs::{symlink_dir as link_dir, symlink_file as link_file};
 use hyscribe_config::ImageLimits;
 
 use super::*;
-use crate::Uploads;
+use crate::{Site, Uploads};
 
 /// The fixture's site with the uploads in `dir`.
 async fn serving(dir: &std::path::Path) -> Site {

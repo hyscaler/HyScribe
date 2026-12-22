@@ -45,10 +45,8 @@ fn number(text: &str) -> Option<u64> {
     let text = text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let text = text.strip_prefix('+').unwrap_or(text);
     let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    if plain {
-        if let Ok(value) = text.parse() {
-            return Some(value);
-        }
+    if plain && let Ok(value) = text.parse() {
+        return Some(value);
     }
     let shaped = text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'))
         && text

@@ -518,12 +518,9 @@ fn comment_states_map_both_ways() {
 #[test]
 fn extension_widgets_are_listed_by_priority() {
     let uri = "/hs-admin/index";
+    let canonical = format!("{}{uri}", crate::tests::SITE);
     let page = |role: &'static str| {
-        let request = crate::tests::request(
-            &format!("{}{uri}", crate::tests::SITE),
-            uri,
-            &crate::tests::BROWSER,
-        );
+        let request = crate::tests::request(&canonical, uri, &crate::tests::BROWSER);
         dashboard(&Role(role), &request).unwrap()
     };
     let plain = page("administrator");

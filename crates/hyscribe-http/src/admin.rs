@@ -2092,11 +2092,11 @@ fn screen(
                 "/hs-admin/options-permalink" => settings_more::permalink,
                 _ => settings_more::privacy,
             };
-            if path == "/hs-admin/options-permalink" {
-                if let Some(running) = &admin.site.running {
-                    let hook = "load-options-permalink.php";
-                    tokio::task::block_in_place(|| running.request.action(hook, &[]));
-                }
+            if let (true, Some(running)) =
+                (path == "/hs-admin/options-permalink", &admin.site.running)
+            {
+                let hook = "load-options-permalink.php";
+                tokio::task::block_in_place(|| running.request.action(hook, &[]));
             }
             screen(admin, &request)
         }

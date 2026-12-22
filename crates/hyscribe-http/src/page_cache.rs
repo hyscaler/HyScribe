@@ -491,6 +491,16 @@ impl PageCache {
         }
     }
 
+    /// Makes a change's second purge at once, for tests that then count what
+    /// is kept: on a busy machine it would come due between two of their
+    /// requests.
+    #[cfg(test)]
+    pub(crate) fn settle(&self) {
+        let mut index = self.lock();
+        index.repurge = None;
+        self.purge_locked(&mut index);
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Index> {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }

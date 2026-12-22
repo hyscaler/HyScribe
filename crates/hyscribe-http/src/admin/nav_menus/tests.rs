@@ -316,6 +316,25 @@ fn difference(ours: &str, php: &str) -> String {
     format!("at {at}\n--- ours\n{}\n--- php\n{}", near(ours), near(php))
 }
 
+/// Whether a request changes nothing but what the user's view keeps.
+fn only_reads(method: &str, target: &str, body: &str) -> bool {
+    let kept = ["action=edit", "action=locations"];
+    let views =
+        method == "GET" && (!target.contains("action=") || kept.iter().any(|a| target.contains(a)));
+    let reads = ["action=menu-get-metabox", "action=menu-quick-search"];
+    views || reads.iter().any(|action| body.starts_with(action))
+}
+
+/// Forgets what user 1's views kept, for a case on a site already loaded.
+async fn forget_views() {
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let views = "DELETE FROM wp_usermeta WHERE meta_key LIKE '%nav-menus%' OR meta_key = 'nav_menu_recently_edited'";
+    run_sql(&db, views.into()).await.unwrap();
+}
+
 /// Each request of `cases.list` answers as PHP answers it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_menus_screen_is_php_s() {
@@ -323,6 +342,7 @@ async fn the_menus_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
     let mut failures = Vec::new();
     let mut golden = GOLDEN.lines();
+    let mut loaded: Option<([&str; 3], Arc<Site>, String)> = None;
     for case in CASES.lines().filter(|line| !line.starts_with('#')) {
         let case: Vec<&str> = case.split('\t').collect();
         let [name, variant, state, role, method, target, body] = case[..] else {
@@ -330,7 +350,19 @@ async fn the_menus_screen_is_php_s() {
         };
         let php: Vec<&str> = golden.next().unwrap().split('\t').collect();
         assert_eq!(php[0], name);
-        let (site, cookies) = site(dir.path(), [variant, state, role]).await;
+        let wanted = [variant, state, role];
+        let kept_site = loaded.take().filter(|(of, ..)| *of == wanted);
+        let (site, cookies) = match kept_site {
+            Some((_, site, cookies)) => {
+                forget_views().await;
+                (site, cookies)
+            }
+            None => site(dir.path(), wanted).await,
+        };
+        // The state `front` has views of its own.
+        if only_reads(method, target, body) && !state.contains("front") {
+            loaded = Some((wanted, Arc::clone(&site), cookies.clone()));
+        }
         let uri = nonced(&site, &cookies, format!("/hs-admin/{}", hs(target))).await;
         let body = nonced(&site, &cookies, body.to_string()).await;
         let (status, location, page) =

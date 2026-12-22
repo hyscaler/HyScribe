@@ -370,6 +370,8 @@ fn front_bars() {
     for item in ["themes", "plugins"] {
         assert!(bar.contains(&format!("id='wp-admin-bar-{item}'")), "{item}");
     }
+    // Nor Menus, which this theme has none of.
+    assert!(!bar.contains("id='wp-admin-bar-menus'"));
     assert!(bar.contains(
         "site-editor?postType=wp_template&#038;postId=theme//single&#038;canvas=edit'><span class=\"ab-icon svg-icon\""
     ));

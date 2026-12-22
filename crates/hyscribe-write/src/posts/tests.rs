@@ -2877,3 +2877,16 @@ async fn a_trashed_suffix_ends_with_each_database_error() {
     )
     .await;
 }
+
+/// `current_time( 'mysql' )` in the site's time zone.
+#[tokio::test]
+async fn the_current_time_is_the_site_s() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let times = rolled_back(async |w, _| {
+        let utc = super::current_time(w, 0).await?;
+        set(w, "gmt_offset", b"2").await?;
+        Ok([utc, super::current_time(w, 0).await?])
+    });
+    let times = times.await.unwrap();
+    assert_eq!(times, ["1970-01-01 00:00:00", "1970-01-01 02:00:00"]);
+}

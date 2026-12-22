@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Hosts the owner names, cron recurrences and background time for extensions (SDK 0.9)
+
+- A plugin that sets `[http] dynamic` may send requests to hosts the site's owner names after install, such as the address a shop's user gives a webhook. The Permissions screen takes them in a field and each is approved with the administrator's password like any permission, or refused by unchecking it; `hyscribe plugin grants` records them too. They are kept in the plugin's `grants.txt`, never written by an extension. Every request to one still runs the outbound client's address rules, so private, loopback and reserved addresses stay refused, within 30 seconds and 4 MiB. `http::host_approved` and `http::host_pending` tell an extension whether a host is granted or awaits approval
+- A plugin adds cron recurrences under `[hooks] schedules` (`every_minute=60`), each an item the owner approves: `cron::schedule` takes them, `cron::schedules` lists them with core's, and the cron runs their events, at most 256 waiting for one plugin. A name two plugins declare, or one of WordPress's own, is refused; the rows match PHP's `cron` option with a plugin's `cron_schedules` filter
+- A plugin that sets `[hooks] background` has its cron events run for up to 30 seconds where a page takes at most 2, the time a queue of scheduled actions is given, never in a page request
+- Tests: the new items, the stored hosts and their grants, the form and its refusals, the recurrences against the write oracle, the budget of a background event, the command line
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

@@ -182,6 +182,9 @@ impl Manifest {
                 copy_from: roles.names("copy_from"),
                 core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
+                dynamic_hosts: http.flag("dynamic"),
+                schedules: hooks.names("schedules"),
+                background: hooks.flag("background"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
@@ -316,6 +319,16 @@ impl Manifest {
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        let cron = [
+            ("[http] dynamic", self.grants.dynamic_hosts),
+            ("[hooks] schedules", !self.grants.schedules.is_empty()),
+            ("[hooks] background", self.grants.background),
+        ];
+        if let Some((key, _)) = cron.iter().find(|(_, asked)| *asked)
+            && !since(&self.sdk, HEADERS)
+        {
+            return Err(format!("{key} needs SDK {HEADERS} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

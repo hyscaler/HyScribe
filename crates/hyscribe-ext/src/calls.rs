@@ -771,6 +771,16 @@ fn url_host(url: &str) -> Option<String> {
     String::from_utf8(host).ok()
 }
 
+/// The host of `url` where the owner may still approve it for a request:
+/// the manifest asks for hosts the site names and the host is not one it
+/// allows yet. Whether the flag itself is approved does not matter, as the
+/// owner approves it beside the host.
+fn host_pending(state: &State, url: &str) -> Option<String> {
+    let host = url_host(url)?.to_ascii_lowercase();
+    let asked = state.declared.dynamic_hosts;
+    (asked && !state.grants.host(&host) && crate::grants::host_name(&host)).then_some(host)
+}
+
 /// A header an extension may send: a token for a name, not one of the
 /// client's own, and a value without line breaks or NUL.
 fn header((name, value): &(String, String)) -> bool {
@@ -2491,10 +2501,51 @@ fn schedule(
     (timestamp, recurrence, hook, args): (i64, Option<String>, String, Vec<Lifted>),
 ) -> Result<(), SdkError> {
     state.grants.cron(&hook).map_err(denied)?;
+    // A recurrence the manifest adds and the owner withheld is denied; one
+    // nobody knows is the site's to refuse, as `wp_get_schedules()` has none.
+    if let Some(name) = recurrence.as_deref()
+        && state
+            .declared
+            .recurrences()
+            .iter()
+            .any(|(own, _)| own == name)
+        && !state
+            .grants
+            .recurrences()
+            .iter()
+            .any(|(own, _)| own == name)
+    {
+        return Err(denied(format!("recurrence {name} is not approved")));
+    }
     let site = state.site()?;
     let args = lifted_all(args)?;
-    site.schedule(timestamp, recurrence.as_deref(), &hook, &args)
-        .map_err(failed)
+    site.schedule(
+        &state.grants,
+        timestamp,
+        recurrence.as_deref(),
+        &hook,
+        &args,
+    )
+    .map_err(failed)
+}
+
+/// `wp_get_schedules()`: WordPress's own recurrences and the extension's,
+/// each with its interval in seconds.
+fn schedules(state: &State) -> Vec<(String, u32)> {
+    let own = state.grants.recurrences();
+    let core = [
+        ("hourly", 3_600),
+        ("twicedaily", 43_200),
+        ("daily", 86_400),
+        ("weekly", 604_800),
+    ];
+    let core = core
+        .iter()
+        .map(|(name, seconds)| ((*name).to_owned(), *seconds));
+    let own = own
+        .into_iter()
+        .map(|(name, seconds)| (name, u32::try_from(seconds).unwrap_or(u32::MAX)));
+    core.chain(own).collect()
 }
 
 fn unschedule(state: &State, (hook, args): (String, Vec<Lifted>)) -> Result<u32, SdkError> {
@@ -3506,6 +3557,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
             func_wrap "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),
             func_wrap "next" => |cx: Cx<'_>, args| Ok((next_scheduled(cx.data(), args),)),
+            func_wrap "schedules" => |cx: Cx<'_>, (): ()| Ok((schedules(cx.data()),)),
         }),
         interface!(linker, "mail", 0, {
             func_new "send" => dynamic(|state, params| {
@@ -3536,6 +3588,12 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "http", 1, {
             func_wrap "send" => |cx: Cx<'_>, args| answer(request(cx.data(), args)),
+            func_wrap "host-approved" => |cx: Cx<'_>, (url,): (String,)| {
+                Ok((url_host(&url).is_some_and(|host| cx.data().grants.host(&host)),))
+            },
+            func_wrap "host-pending" => |cx: Cx<'_>, (url,): (String,)| {
+                Ok((host_pending(cx.data(), &url),))
+            },
         }),
         interface!(linker, "roles", 1, {
             func_wrap "get" => |cx: Cx<'_>, (role,): (String,)| answer(get_role(cx.data(), &role)),

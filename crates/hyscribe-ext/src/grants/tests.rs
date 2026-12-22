@@ -29,6 +29,9 @@ fn grants() -> Grants {
         copy_from: set(&["editor"]),
         core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
+        dynamic_hosts: true,
+        schedules: set(&["wpcf7_minute=60"]),
+        background: true,
         client: true,
         profiles: true,
         logins: true,
@@ -757,6 +760,9 @@ fn lists_what_it_asks_for() {
             "Roles it copies",
             "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
+            "Sends requests to hosts the site names",
+            "Cron recurrences it adds",
+            "Runs its cron events in the background",
             "Reads of the request",
             "Constants it reads",
             "Cookies it sets",
@@ -781,35 +787,35 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[11].1, ["wp_mail()"]);
     assert_eq!(listed[19].1, ["editor"]);
     assert_eq!(
-        listed[22].1,
+        listed[25].1,
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[23].1, ["WC_REMOVE_ALL_DATA"]);
-    assert_eq!(listed[24].1, ["wpcf7_*"]);
-    assert_eq!(listed[25].1, ["wpcf7_seen"]);
-    assert_eq!(listed[26].1, ["Nonce"]);
-    assert_eq!(listed[27].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(listed[26].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[27].1, ["wpcf7_*"]);
+    assert_eq!(listed[28].1, ["wpcf7_seen"]);
+    assert_eq!(listed[29].1, ["Nonce"]);
+    assert_eq!(listed[30].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[28].1,
+        listed[31].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[30].1, ["wpcf7_submission"]);
-    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
+    assert_eq!(listed[32].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[33].1, ["wpcf7_submission"]);
+    assert_eq!(listed[34].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[35].1, ["cf7_log"]);
     assert_eq!(
-        listed[33].1,
+        listed[36].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(listed[37].1, ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[38].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -818,7 +824,10 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[39].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[22].1, [DYNAMIC_HOSTS]);
+    assert_eq!(listed[23].1, ["wpcf7_minute=60"]);
+    assert_eq!(listed[24].1, [BACKGROUND_WORDS]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -1191,4 +1200,60 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+#[test]
+fn recurrences_and_host_names() {
+    let some = |name: &str, seconds| Some((name.to_owned(), seconds));
+    assert_eq!(recurrence("every_minute=60"), some("every_minute", 60));
+    assert_eq!(recurrence("w1=604800"), some("w1", 604_800));
+    for bad in [
+        "",
+        "a",
+        "a=",
+        "=60",
+        "a=59",
+        "a=604801",
+        "a=+60",
+        "a=060",
+        "a=6 0",
+        "A=60",
+        "a-b=60",
+        "a=99999999999999999999",
+    ] {
+        assert_eq!(recurrence(bad), None, "{bad}");
+    }
+    assert_eq!(recurrence(&format!("{}=60", "a".repeat(65))), None);
+    assert!(host_name("hooks.example") && host_name("a-b.c1.example") && host_name("localhost"));
+    assert!(host_name("93.184.216.34"));
+    for bad in [
+        "",
+        "Hooks.example",
+        "a..b",
+        ".a",
+        "a.",
+        "-a.example",
+        "a-.example",
+        "a b",
+        "a_b.example",
+        "a:80",
+        "[::1]",
+        "a/b",
+        "ex\u{e4}mple.test",
+    ] {
+        assert!(!host_name(bad), "{bad}");
+    }
+    assert!(!host_name(&format!("{}.example", "a".repeat(64))));
+    assert!(!host_name(&["a"; 130].join(".")));
+    assert!(host_name(&format!("{}.example", "a".repeat(63))));
+}
+
+#[test]
+fn the_recurrences_and_cron_hooks_of_a_grant() {
+    let grants = grants();
+    assert_eq!(grants.recurrences(), [("wpcf7_minute".to_owned(), 60)]);
+    let hooks: Vec<&String> = grants.cron_hooks().collect();
+    assert!(hooks.iter().any(|hook| *hook == "wpcf7_event"));
+    assert!(hooks.iter().any(|hook| *hook == "map_meta_cap"));
+    assert!(!hooks.iter().any(|hook| *hook == "the_content"));
 }

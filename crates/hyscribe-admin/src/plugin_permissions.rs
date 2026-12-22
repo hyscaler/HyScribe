@@ -62,6 +62,9 @@ pub struct Permissions {
     pub stopped: Option<String>,
     /// Whether the save activates it.
     pub activate: bool,
+    /// Whether it lets the owner name hosts it sends requests to, which the
+    /// form then takes (`[http] dynamic`).
+    pub names_hosts: bool,
 }
 
 /// What the screen says above the form.
@@ -202,6 +205,9 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
             boxes.join("<br />\n"),
         ));
         at += group.len();
+    }
+    if plugin.names_hosts {
+        rows.push_str("<tr>\n<th scope=\"row\"><label for=\"new-hosts\">Hosts to add</label></th>\n<td><textarea name=\"new_hosts\" id=\"new-hosts\" class=\"large-text code\" rows=\"3\" cols=\"50\" spellcheck=\"false\" aria-describedby=\"new-hosts-description\"></textarea>\n<p class=\"description\" id=\"new-hosts-description\">Hosts this plugin may send requests to, such as the address a webhook is delivered to, one on each line. Everything it sends to them, customer data included, leaves this site. Only public addresses are reached: private, loopback and reserved ones are refused whatever is listed here.</p></td>\n</tr>\n");
     }
     let button = if plugin.activate {
         "Activate with these permissions"

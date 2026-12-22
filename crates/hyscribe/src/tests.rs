@@ -1752,6 +1752,32 @@ fn plugin_grants() {
     let decided = grants(&["hyscribe-test", "--approve", "hooks"]);
     assert_eq!(decided.code, 0, "{}", decided.err);
     assert!(!decided.out.contains("does not read"), "{}", decided.out);
+    // A host the operator names, which the manifest does not list, is
+    // kept and listed beside the permissions, and refused the same way.
+    let hosts = grants(&[
+        "hyscribe-test",
+        "--approve",
+        "http.dynamic-hosts",
+        "http.hosts:hooks.example",
+    ]);
+    assert_eq!(hosts.code, 0, "{}", hosts.err);
+    assert!(
+        hosts
+            .out
+            .contains("\napproved http.hosts:hooks.example: Sends requests to, hooks.example\n"),
+        "{}",
+        hosts.out
+    );
+    let refused = grants(&["hyscribe-test", "--refuse", "http.hosts:hooks.example"]);
+    assert!(
+        refused
+            .out
+            .contains("\nrefused  http.hosts:hooks.example: Sends requests to, hooks.example\n"),
+        "{}",
+        refused.out
+    );
+    let bad = grants(&["hyscribe-test", "--approve", "http.hosts:Hooks Example"]);
+    assert_eq!(bad.code, 1, "{}", bad.err);
     assert!(
         decided.out.contains("\npending  capabilities.mail: "),
         "{}",

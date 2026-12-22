@@ -259,6 +259,10 @@ interface cron {
     schedule: func(timestamp: s64, recurrence: option<string>, hook: string, args: list<value>) -> result<_, sdk-error>;
     unschedule: func(hook: string, args: list<value>) -> result<u32, sdk-error>;
     next: func(hook: string, args: list<value>) -> option<s64>;
+    /// `wp_get_schedules()` (0.9): WordPress's own recurrences and those the
+    /// manifest's `[hooks] schedules` adds and the site approved, each a name
+    /// and its interval in seconds. `schedule` takes any of them.
+    schedules: func() -> list<tuple<string, u32>>;
 }
 
 /// `wp_mail()`, when the manifest grants mail.
@@ -365,6 +369,17 @@ interface http {
 
     /// `$args`' `method`, `headers`, `body` and `timeout` (seconds).
     send: func(method: string, url: string, headers: list<header>, body: list<u8>, timeout: u32) -> result<response, sdk-error>;
+
+    /// Whether a request to `url` may go out (0.9): its host is one the
+    /// manifest names under `[http] hosts` or one the site's owner approved
+    /// for an extension that sets `[http] dynamic`. The address rules of
+    /// the client apply to either, and `send` still checks them.
+    host-approved: func(url: string) -> bool;
+    /// The host of `url` when it awaits the owner's approval (0.9): the
+    /// manifest sets `[http] dynamic` and the host is not yet approved. The
+    /// guest cannot approve it: the owner does, on the plugin's permissions
+    /// screen or with `hyscribe plugin grants`, which asks for a password.
+    host-pending: func(url: string) -> option<string>;
 }
 
 /// Admin pages and the settings API (0.4): registered in `init`, shown in

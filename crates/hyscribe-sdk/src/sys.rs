@@ -615,6 +615,9 @@ pub mod assets {
 pub mod cron {
     //! `cron`.
 
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use super::types::{SdkError, Value as Wire};
     use super::{live, values};
     use crate::test::Event;
@@ -644,6 +647,19 @@ pub mod cron {
                 .retain(|event| event.hook != hook || event.args != args);
             u32::try_from(before - state.events.len()).unwrap_or(u32::MAX)
         })
+    }
+
+    pub fn schedules() -> Vec<(String, u32)> {
+        let core = [
+            ("hourly", 3_600),
+            ("twicedaily", 43_200),
+            ("daily", 86_400),
+            ("weekly", 604_800),
+        ];
+        let mut all: Vec<(String, u32)> = core.iter().map(|(n, s)| ((*n).into(), *s)).collect();
+        let own = live("cron.schedules", |state| state.schedules.clone());
+        all.extend(own.unwrap_or_default());
+        all
     }
 
     pub fn next(hook: &str, args: &[Wire]) -> Option<i64> {
@@ -871,6 +887,32 @@ pub mod http {
             state.responses.get(url).cloned()
         })?;
         answer.ok_or(SdkError::Failed(format!("no answer for {url}")))
+    }
+
+    /// The host of `url`, in lower case, when it is an HTTP or HTTPS URL.
+    fn host_of(url: &str) -> Option<String> {
+        let rest = url
+            .strip_prefix("http://")
+            .or_else(|| url.strip_prefix("https://"))?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        let host = authority.rsplit('@').next()?.split(':').next()?;
+        (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    }
+
+    pub fn host_approved(url: &str) -> bool {
+        let host = host_of(url);
+        let approved = live("http.host-approved", |state| {
+            host.is_some_and(|host| state.hosts.contains(&host))
+        });
+        approved.unwrap_or(false)
+    }
+
+    pub fn host_pending(url: &str) -> Option<String> {
+        let host = host_of(url)?;
+        let waiting = live("http.host-pending", |state| {
+            state.dynamic_hosts && !state.hosts.contains(&host)
+        });
+        waiting.unwrap_or(false).then_some(host)
     }
 }
 

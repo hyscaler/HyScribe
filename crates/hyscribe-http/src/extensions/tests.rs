@@ -1879,14 +1879,30 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (_writer, live) = scratch(Theme::new(false), None).await;
     let one = [text("x")];
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let grants = hyscribe_ext::Grants {
+        actions: names(&["ext_event"]),
+        schedules: names(&["ext_minute=60"]),
+        ..hyscribe_ext::Grants::default()
+    };
+    let own = grants.clone();
     let answers = asked(&live, move |live| {
         (
-            live.schedule(0, None, "ext_event", &[]),
-            live.schedule(1, Some("often"), "ext_event", &[]),
-            live.schedule(4_102_444_800, Some("weekly"), "ext_event", &one),
+            live.schedule(&own, 0, None, "ext_event", &[]),
+            live.schedule(&own, 1, Some("often"), "ext_event", &[]),
+            live.schedule(&own, 4_102_444_800, Some("weekly"), "ext_event", &one),
             live.next_scheduled("ext_event", &one),
             live.unschedule("ext_event", &one),
             live.next_scheduled("ext_event", &one),
+            // A recurrence of its own is known to its extension alone.
+            live.schedule(&own, 4_102_444_800, Some("ext_minute"), "ext_event", &[]),
+            live.schedule(
+                &hyscribe_ext::Grants::default(),
+                4_102_444_800,
+                Some("ext_minute"),
+                "ext_event",
+                &[],
+            ),
         )
     })
     .await;
@@ -1897,6 +1913,34 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
     assert_eq!(answers.3, Some(4_102_444_800));
     assert_eq!(answers.4, Ok(1));
     assert_eq!(answers.5, None);
+    assert_eq!(answers.6, Ok(()));
+    assert_eq!(answers.7, refused("ext_minute is not a recurrence"));
+    // No more events of its hooks wait than the cap lets it keep.
+    let own = grants.clone();
+    let filled = asked(&live, move |live| {
+        let at = 4_102_444_800;
+        let scheduled = (0..hyscribe_ext::MAX_PENDING_EVENTS as i64 + 1)
+            .map(|n| live.schedule(&own, at, None, "ext_event", &[Value::Int(n)]));
+        scheduled.collect::<Vec<_>>()
+    })
+    .await;
+    // One was waiting already, the recurring event of `ext_minute`.
+    let last = filled.last().cloned();
+    assert_eq!(filled.iter().filter(|answer| answer.is_ok()).count(), 255);
+    assert_eq!(
+        last,
+        Some(refused("too many events of this extension wait to run"))
+    );
+    // Another extension's hook does not count against it.
+    let other = hyscribe_ext::Grants {
+        actions: names(&["other_event"]),
+        ..hyscribe_ext::Grants::default()
+    };
+    let answer = asked(&live, move |live| {
+        live.schedule(&other, 4_102_444_800, None, "other_event", &[])
+    })
+    .await;
+    assert_eq!(answer, Ok(()));
     let read_only = Live(
         Through::Own(None, reader().await, None, Handle::current()),
         None,

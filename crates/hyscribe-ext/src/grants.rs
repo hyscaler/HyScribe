@@ -66,6 +66,16 @@ pub struct Grants {
     pub core_posts: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
+    /// `[http] dynamic`: the site's owner may name more hosts than the
+    /// manifest does, on the plugin's permissions screen or the command
+    /// line, for an address the site's own users type (SDK 0.9).
+    pub dynamic_hosts: bool,
+    /// `[hooks] schedules`: the cron recurrences it adds to
+    /// `wp_get_schedules()`, each `<name>=<seconds>` (SDK 0.9).
+    pub schedules: BTreeSet<String>,
+    /// `[hooks] background`: its cron events run in the background
+    /// envelope of [`crate::limits::BACKGROUND`] (SDK 0.9).
+    pub background: bool,
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
@@ -113,6 +123,57 @@ pub struct Grants {
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
+}
+
+/// What the grant of `[http] dynamic` says in words.
+pub(crate) const DYNAMIC_HOSTS: &str =
+    "the hosts the site's owner names, such as an address a user types";
+
+/// What the grant of `[hooks] background` says in words.
+pub(crate) const BACKGROUND_WORDS: &str =
+    "up to 30 seconds a cron event, where a page takes at most 2";
+
+/// The recurrences WordPress's `wp_get_schedules()` has of its own, which
+/// no extension names.
+pub(crate) const CORE_SCHEDULES: [&str; 4] = ["hourly", "twicedaily", "daily", "weekly"];
+
+/// The most recurrences one extension adds.
+pub(crate) const MAX_SCHEDULES: usize = 8;
+
+/// The shortest and longest interval a recurrence may have, in seconds.
+pub(crate) const INTERVALS: std::ops::RangeInclusive<i64> = 60..=604_800;
+
+/// The most events of its hooks an extension has waiting in the `cron`
+/// option, which one row holds for them all.
+pub const MAX_PENDING_EVENTS: usize = 256;
+
+/// The recurrence `entry`, `<name>=<seconds>`: a lowercase name of letters,
+/// digits and `_`, at most 64, and an interval within [`INTERVALS`].
+pub fn recurrence(entry: &str) -> Option<(String, i64)> {
+    let (name, seconds) = entry.split_once('=')?;
+    let named = (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let plain = !seconds.starts_with('0') && seconds.bytes().all(|b| b.is_ascii_digit());
+    let seconds: i64 = seconds.parse().ok().filter(|_| plain)?;
+    (named && INTERVALS.contains(&seconds)).then(|| (name.to_owned(), seconds))
+}
+
+/// Whether `host` is a name a site's owner may approve: lowercase letters,
+/// digits and `-` in labels joined by `.`, at most 253 bytes. An address
+/// literal is a name of digits and dots, which the outbound client's rules
+/// (ADR 0019) refuse where they are not public.
+pub fn host_name(host: &str) -> bool {
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    host.len() <= 253 && host.split('.').all(label)
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -656,6 +717,24 @@ impl Grants {
                 self.core_posts.iter().cloned().collect(),
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
+            (
+                "Sends requests to hosts the site names",
+                self.dynamic_hosts
+                    .then(|| DYNAMIC_HOSTS.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Cron recurrences it adds",
+                self.schedules.iter().cloned().collect(),
+            ),
+            (
+                "Runs its cron events in the background",
+                self.background
+                    .then(|| BACKGROUND_WORDS.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
@@ -708,6 +787,47 @@ impl Grants {
             .chain(self.database.listed())
             .filter(|(_, names): &(_, Vec<String>)| !names.is_empty())
             .collect()
+    }
+
+    /// The recurrences it adds, `[hooks] schedules`, as name and seconds.
+    pub fn recurrences(&self) -> Vec<(String, i64)> {
+        self.schedules
+            .iter()
+            .filter_map(|entry| recurrence(entry))
+            .collect()
+    }
+
+    /// The hooks its cron events may fire.
+    pub fn cron_hooks(&self) -> impl Iterator<Item = &String> {
+        self.actions.iter().chain(&self.sensitive)
+    }
+
+    /// The checks of `[hooks] schedules`: each a recurrence of its own, not
+    /// one of WordPress's names, its name given once, and no more than
+    /// [`MAX_SCHEDULES`].
+    fn check_cron(&self) -> Result<(), String> {
+        let mut names = BTreeSet::new();
+        for entry in &self.schedules {
+            let Some((name, _)) = recurrence(entry) else {
+                return Err(format!(
+                    "[hooks] schedules {entry} is not <name>=<seconds>: a lowercase name and from 60 to 604800 seconds"
+                ));
+            };
+            if CORE_SCHEDULES.contains(&name.as_str()) {
+                return Err(format!(
+                    "[hooks] schedules {name} is WordPress's own recurrence"
+                ));
+            }
+            if !names.insert(name.clone()) {
+                return Err(format!("[hooks] schedules names {name} twice"));
+            }
+        }
+        if self.schedules.len() > MAX_SCHEDULES {
+            return Err(format!(
+                "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
+            ));
+        }
+        Ok(())
     }
 
     /// The checks the manifest passes before anything loads: a sensitive
@@ -763,6 +883,7 @@ impl Grants {
             ));
         }
         self.check_headers()?;
+        self.check_cron()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }

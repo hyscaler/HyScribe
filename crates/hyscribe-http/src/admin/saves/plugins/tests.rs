@@ -249,6 +249,20 @@ async fn an_activation_schedules_events_as_php() {
     case(&writer, "activate-cron", cron, activate, Some(dir.path())).await;
 }
 
+/// An activation scheduling events of the recurrences the manifest adds
+/// writes PHP's `cron` option with their intervals, and refuses a name
+/// nobody added as `wp_schedule_event()` does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_schedules_recurrences_of_its_own_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let recurrence = (&[][..], None, Some("recurrence"));
+    let activate = (b"activate".as_slice(), "activate");
+    let at = Some(dir.path());
+    case(&writer, "activate-recurrence", recurrence, activate, at).await;
+}
+
 /// An activation updating, trashing and deleting the extension's posts
 /// writes PHP's rows: revisions, old slugs, trash meta and deletes.
 #[tokio::test(flavor = "multi_thread")]

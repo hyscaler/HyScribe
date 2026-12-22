@@ -499,6 +499,13 @@ pub mod cron {
     pub fn next(hook: &str, args: &[Value]) -> Option<i64> {
         wit::next(hook, &to_wit(args))
     }
+
+    /// `wp_get_schedules()` (SDK 0.9): WordPress's recurrences and those the
+    /// manifest's `[hooks] schedules` adds and the site approved, each a name
+    /// and its interval in seconds.
+    pub fn schedules() -> alloc::vec::Vec<(alloc::string::String, u32)> {
+        wit::schedules()
+    }
 }
 
 /// `wp_mail()`, when the manifest grants mail.
@@ -692,6 +699,20 @@ pub mod http {
             .map(|(name, value)| (String::from(*name), String::from(*value)))
             .collect();
         wit::send(method, url, &headers, body, timeout)
+    }
+
+    /// Whether `url`'s host is one a request may go to (SDK 0.9): named in
+    /// the manifest's `[http] hosts`, or approved by the site's owner for a
+    /// manifest that sets `[http] dynamic`.
+    pub fn host_approved(url: &str) -> bool {
+        wit::host_approved(url)
+    }
+
+    /// The host of `url` when it awaits the site's owner (SDK 0.9): the
+    /// manifest sets `[http] dynamic` and the host is not approved yet. The
+    /// owner approves it on the plugin's permissions screen.
+    pub fn host_pending(url: &str) -> Option<String> {
+        wit::host_pending(url)
     }
 }
 

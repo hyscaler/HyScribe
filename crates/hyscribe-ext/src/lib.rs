@@ -45,7 +45,7 @@ pub use extension::{
     AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
     Setting, Taxonomy, TemplateFile,
 };
-pub use grants::{Grants, ROLE_CEILING};
+pub use grants::{Grants, MAX_PENDING_EVENTS, ROLE_CEILING};
 
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).

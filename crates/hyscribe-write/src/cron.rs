@@ -8,6 +8,7 @@
 //! fired, in one action (ADR 0015, ADR 0017). Events of any other hook stay
 //! in the option, untouched, for PHP WordPress.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -110,6 +111,10 @@ impl Hook {
 pub trait Extensions {
     /// Whether an active extension answers the events of `hook`.
     fn answers(&self, hook: &str) -> bool;
+    /// The recurrences the active extensions add to `wp_get_schedules()`.
+    fn schedules(&self) -> Vec<Schedule> {
+        Vec::new()
+    }
     /// `do_action_ref_array( $hook, $args )` over the extensions' callbacks,
     /// with no user, their database calls in `write`.
     fn fire<'a>(
@@ -176,7 +181,13 @@ pub fn cron_schedules(schedules: Vec<Schedule>) -> Vec<Schedule> {
 
 /// `wp_get_schedules()`: the filter's recurrences, then core's.
 pub fn wp_get_schedules() -> Vec<Schedule> {
-    with_core_schedules(cron_schedules(Vec::new()))
+    wp_get_schedules_with(&[])
+}
+
+/// `wp_get_schedules()` where the `cron_schedules` filter adds `added`, the
+/// recurrences the active extensions declare.
+pub fn wp_get_schedules_with(added: &[Schedule]) -> Vec<Schedule> {
+    with_core_schedules(cron_schedules(added.to_vec()))
 }
 
 /// `array_merge( $filtered, $core )`: a core name keeps the filter's place
@@ -404,7 +415,17 @@ pub async fn wp_schedule_event(
     hook: &str,
     args: &Value,
 ) -> Result<bool> {
-    let schedules = wp_get_schedules();
+    wp_schedule_event_among(write, &wp_get_schedules(), (at, recurrence), hook, args).await
+}
+
+/// [`wp_schedule_event`] where `schedules` are the recurrences known.
+pub async fn wp_schedule_event_among(
+    write: &mut Write<'_>,
+    schedules: &[Schedule],
+    (at, recurrence): (i64, &str),
+    hook: &str,
+    args: &Value,
+) -> Result<bool> {
     let every = schedules.iter().find(|(name, _)| name == recurrence);
     let Some((name, interval)) = every.filter(|_| at > 0) else {
         return Ok(false);
@@ -412,6 +433,21 @@ pub async fn wp_schedule_event(
     let mut crons = _get_cron_array(write).await?;
     put_recurring(&mut crons, at, hook, args.clone(), (name, *interval));
     _set_cron_array(write, crons).await
+}
+
+/// How many events of `hooks` wait in the `cron` option, which holds every
+/// event in one row.
+pub async fn pending_events(write: &mut Write<'_>, hooks: &BTreeSet<String>) -> Result<usize> {
+    let mut count = 0;
+    for (_, stamped) in _get_cron_array(write).await? {
+        for (hook, events) in stamped.as_array().unwrap_or_default() {
+            let named = String::from_utf8_lossy(&hook.to_php_string()).into_owned();
+            if hooks.contains(&named) {
+                count += events.as_array().map_or(0, <[_]>::len);
+            }
+        }
+    }
+    Ok(count)
 }
 
 /// `if ( ! wp_next_scheduled( $hook ) ) wp_schedule_event( $now, $recurrence, $hook )`:
@@ -511,7 +547,7 @@ pub async fn wp_get_ready_cron_jobs(
     now: i64,
     (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<Vec<Event>> {
-    let schedules = wp_get_schedules();
+    let schedules = wp_get_schedules_with(&extensions.map(|e| e.schedules()).unwrap_or_default());
     let mut due = Vec::new();
     for (stamp, hooks) in _get_cron_array(write).await? {
         // A timestamp is an integer key; others sort after them.

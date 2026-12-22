@@ -334,6 +334,25 @@ fn schedule_events() -> Result<(), SdkError> {
     options::add("ext_locale", &Value::Text(format!("{cleared} {next}")), None).map(drop)
 }
 
+/// The events activation schedules while `ext_hooks` is `recurrence`, as the
+/// PHP plugin does: one of each recurrence the manifest adds, one of a
+/// recurrence nobody added, which is refused, then which of them the site
+/// knows, in a name order.
+fn schedule_recurrences() -> Result<(), SdkError> {
+    let one = [Value::Text("x".into())];
+    cron::schedule(4_102_444_800, Some("ext_minute"), "ext_event", &[])?;
+    cron::schedule(4_102_444_860, Some("ext_week"), "ext_event", &one)?;
+    let missing = cron::schedule(4_102_444_920, Some("ext_missing"), "ext_event", &[]);
+    let mut known: Vec<String> = cron::schedules()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("ext_"))
+        .map(|(name, seconds)| format!("{name}={seconds}"))
+        .collect();
+    known.sort();
+    let kept = if missing.is_ok() { "scheduled" } else { "refused" };
+    options::add("ext_locale", &Value::Text(format!("{kept} {}", known.join(" "))), None).map(drop)
+}
+
 /// Fires `ext_chain` from inside a chain: run as another extension's step,
 /// the extension that fired the outer chain is running and is skipped.
 fn nest(args: Vec<Value>) -> Answer {
@@ -3603,6 +3622,12 @@ fn http_round(_: Vec<Value>) -> Answer {
         &with("", "x"),
         &with("a b", "x"),
         &get("https://api.test/fail"),
+        &http::host_approved("https://API.test/x"),
+        &http::host_approved("https://hooks.example/x"),
+        &http::host_approved("ftp://api.test/"),
+        &http::host_pending("https://api.test/x"),
+        &http::host_pending("https://Hooks.example/x"),
+        &http::host_pending("ftp://hooks.example/x"),
     ])
 }
 
@@ -3721,6 +3746,9 @@ fn cron_round(_: Vec<Value>) -> Answer {
         &cron::schedule(1, None, "ext_event", &bad),
         &cron::unschedule("ext_event", &bad),
         &cron::next("ext_event", &bad),
+        &cron::schedule(80, Some("ext_minute"), "ext_event", &[]),
+        &cron::schedule(80, Some("ext_missing"), "ext_event", &[]),
+        &cron::schedules(),
     ])
 }
 
@@ -4376,6 +4404,7 @@ impl Plugin for Guest {
                     Some("usermeta-write") => write_user_meta().map_err(why),
                     Some("unsent") => options::set("ext_ran", &unsent(), None).map(drop).map_err(why),
                     Some("cron") => schedule_events().map_err(why),
+                    Some("recurrence") => schedule_recurrences().map_err(why),
                     Some("roles") => add_roles().map_err(why),
                     Some("uploads") => place_uploads().map_err(why),
                     Some("shop") => open_shop().map_err(why),

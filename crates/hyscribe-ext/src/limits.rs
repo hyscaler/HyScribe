@@ -38,6 +38,15 @@ pub(crate) const CEILING: Limits = Limits {
     db_mib: 32,
 };
 
+/// What a cron event of an extension granted `[hooks] background` may run
+/// for, a call or the whole event: a constant of the host, never raised by
+/// `[limits]`, and the time WooCommerce's Action Scheduler gives a batch.
+pub(crate) const BACKGROUND: Duration = Duration::from_secs(30);
+
+/// The wall time that ends a background event whose own time was not
+/// counted: twice [`BACKGROUND`].
+pub(crate) const BACKGROUND_WALL: Duration = Duration::from_secs(60);
+
 /// Wall time bounds a budget at this many times it, so a call a busy
 /// machine keeps waiting ends too: a constant of the host, not a setting.
 pub(crate) const BACKSTOP: u32 = 10;

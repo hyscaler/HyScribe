@@ -810,3 +810,96 @@ async fn the_weekly_site_health_check_needs_its_host() {
     })
     .await;
 }
+
+/// `Answering`, adding the recurrence `ext_minute`.
+struct Recurring(Answering);
+
+impl Extensions for Recurring {
+    fn answers(&self, hook: &str) -> bool {
+        self.0.answers(hook)
+    }
+
+    fn schedules(&self) -> Vec<Schedule> {
+        vec![("ext_minute".to_string(), 60)]
+    }
+
+    fn fire<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        hook: &'a str,
+        args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        self.0.fire(write, hook, args)
+    }
+}
+
+/// A recurrence an extension declares is one `wp_get_schedules()` knows: an
+/// event of it is stored with its interval, found due and moved on by it;
+/// without the extension's recurrence the event is left for PHP, and an
+/// unknown name is refused, as is a name core owns.
+#[tokio::test]
+async fn a_recurrence_an_extension_adds_is_scheduled_and_run() {
+    let recurring = Recurring(Answering::default());
+    let ctx = Context { now: NOW, ..cron() };
+    let none = Value::Array(Vec::new());
+    assert_eq!(
+        wp_get_schedules_with(&[("ext_minute".to_string(), 60)])[0],
+        ("ext_minute".to_string(), 60)
+    );
+    let schedules = wp_get_schedules_with(&recurring.schedules());
+    rolled_back(async |w| {
+        _set_cron_array(w, Vec::new()).await.unwrap();
+        let known = |every| (NOW - 30, every);
+        assert!(
+            !wp_schedule_event_among(w, &schedules, known("ext_other"), "ext_event", &none)
+                .await
+                .unwrap()
+        );
+        assert!(
+            wp_schedule_event_among(w, &schedules, known("ext_minute"), "ext_event", &none)
+                .await
+                .unwrap()
+        );
+        // PHP's own function does not know the recurrence.
+        assert!(
+            !wp_schedule_event(w, NOW - 40, "ext_minute", "ext_event", &none)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            pending_events(w, &["ext_event".to_string()].into())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(pending_events(w, &BTreeSet::new()).await.unwrap(), 0);
+        // Without the extension's recurrence the event is left for PHP.
+        let answering = Answering::default();
+        let due = wp_get_ready_cron_jobs(w, NOW, (Some(&answering), None)).await;
+        assert_eq!(due.unwrap(), []);
+        let due = wp_get_ready_cron_jobs(w, NOW, (Some(&recurring), None)).await;
+        let due = due.unwrap();
+        let expected = Event {
+            at: NOW - 30,
+            hook: Hook::Extension("ext_event".into()),
+            args: none.clone(),
+            recurrence: Some(("ext_minute".to_string(), 60)),
+        };
+        assert_eq!(due, std::slice::from_ref(&expected));
+        run(
+            w,
+            (&ctx, no_uploads().as_path().into()),
+            &expected,
+            (Some(&recurring), None),
+        )
+        .await
+        .unwrap();
+        // Moved on by its interval, past now.
+        assert_eq!(
+            wp_next_scheduled(w, "ext_event", &none).await.unwrap(),
+            Some(NOW + 30)
+        );
+    })
+    .await;
+    assert_eq!(recurring.0.0.into_inner().unwrap().len(), 1);
+}

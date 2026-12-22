@@ -515,3 +515,7 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - The `terms` interface is a new import in the plugin world, and no existing function changed
 - Tests: each refusal of the grants and the lifecycle over the test extension (`crates/hyscribe-ext/src/tests/database.rs`), the activation's role, pages, terms, term meta and `tax_input` against PHP's rows (`reference/writes/golden.sh admin-plugins-activate-shop`)
 
+
+## Amendment: background time for cron events (2026-12-22)
+
+- `[hooks] background = true` (SDK 0.9, item `hooks.background`, decided like any item) lets the events the cron runs for the extension use a host-fixed envelope of 30 seconds a call and for the event, with a wall limit of 60 seconds, where a page request has at most the 500 ms and 2000 ms of `[limits]` at their ceiling. It is what a batch of queued actions, such as WooCommerce's Action Scheduler, runs in: its own time limit is 30 seconds. `[limits]` never raises it, the memory limit and the table, row and byte limits are the extension's own as before, and a page, a REST request or an action never has it: only the cron runner makes its request a background one. A timeout in it counts as a fault toward `faults.txt` as any other. With the item refused the extension runs its events in its page limits

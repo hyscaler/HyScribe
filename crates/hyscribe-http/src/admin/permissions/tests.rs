@@ -317,3 +317,115 @@ fn a_save_is_logged() {
         "plugin x: permissions decided by user 3: approved hooks, limits; refused none"
     );
 }
+
+/// A plugin that asks to have hosts named gets them from the form's
+/// textarea: each approved with the password, shown beside the manifest's
+/// hosts, refused by unchecking it, and bounded in number and in form; one
+/// that does not ask takes none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
+    let _saves = SAVES.lock().await;
+    let (site, cookies, plugins, _dir) = served().await;
+    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let all = items::of(&found(&plugins).manifest);
+    let approve: Vec<&str> = all.iter().map(String::as_str).collect();
+    let screen = SCREEN.to_string();
+    let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
+    assert!(page.contains("<textarea name=\"new_hosts\""), "{page}");
+    let with = async |typed: &str, password: &str, checked: &[&str]| {
+        let form = body(&site, &cookies, (checked, &sha, password)).await;
+        let form = format!("{form}&new_hosts={typed}");
+        let response = send(&site, "POST", &screen, &cookies, Some((FORM, &form))).await;
+        (response.status(), page_of_or_location(response).await)
+    };
+    // What is not a host name refuses the save and changes nothing.
+    let (status, said) = with("hooks.example%0A%2Fbad", PASSWORD, &approve).await;
+    assert_eq!(status, 200);
+    assert!(said.contains("/bad is not a host name"), "{said}");
+    assert!(
+        !plugins
+            .path()
+            .join("hyscribe-test")
+            .join(decisions::FILE)
+            .exists()
+    );
+    // The password is asked for a new host.
+    let (_, said) = with("hooks.example", "wrong", &approve).await;
+    assert!(said.contains("the password is not yours"), "{said}");
+    // Two hosts, one in capitals, separated as the textarea allows.
+    let (status, to) = with(
+        "Hooks.Example%2C+other.example%0D%0A%0D%0A",
+        PASSWORD,
+        &approve,
+    )
+    .await;
+    assert_eq!(status, 302, "{to}");
+    let hosts = decisions::named_hosts(&found(&plugins));
+    let named: Vec<&str> = hosts.keys().map(String::as_str).collect();
+    assert_eq!(
+        named,
+        ["http.hosts:hooks.example", "http.hosts:other.example"]
+    );
+    let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
+    assert!(
+        page.contains(
+            "value=\"http.hosts:hooks.example\" checked='checked' /> hooks.example</label>"
+        ),
+        "{page}"
+    );
+    // Unchecked, a host is refused, and needs no password for it.
+    let fewer: Vec<&str> = approve
+        .iter()
+        .copied()
+        .chain(["http.hosts:other.example"])
+        .collect();
+    let (status, _) = with("", "", &fewer).await;
+    assert_eq!(status, 302);
+    let hosts = decisions::named_hosts(&found(&plugins));
+    assert_eq!(
+        hosts["http.hosts:hooks.example"].decision,
+        decisions::Decision::Refuse
+    );
+    assert_eq!(
+        hosts["http.hosts:other.example"].decision,
+        decisions::Decision::Approve
+    );
+    let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
+    assert!(
+        page.contains("value=\"http.hosts:hooks.example\" /> hooks.example</label>"),
+        "{page}"
+    );
+    // The most hosts.
+    let many: Vec<String> = (0..65).map(|n| format!("h{n}.example")).collect();
+    let (_, said) = with(&many.join("%0A"), PASSWORD, &approve).await;
+    assert!(
+        said.contains("no more than 64 hosts may be named"),
+        "{said}"
+    );
+    // A plugin that does not ask to have hosts named takes none.
+    let manifest = plugins
+        .path()
+        .join("hyscribe-test")
+        .join(hyscribe_ext::manifest::FILE);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replacen("dynamic = true\n", "", 1)).unwrap();
+    let site = Arc::new(site.reloaded().await.unwrap());
+    let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
+    assert!(!page.contains("new_hosts"), "{page}");
+    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let form = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let form = format!("{form}&new_hosts=hooks.example");
+    let page = page_of(send(&site, "POST", &screen, &cookies, Some((FORM, &form))).await).await;
+    assert!(
+        page.contains("names no hosts of its own to approve"),
+        "{page}"
+    );
+}
+
+/// The page of an answer, or where it redirects to.
+async fn page_of_or_location(response: axum::response::Response) -> String {
+    if response.status() == 302 {
+        return location(&response).to_string();
+    }
+    page_of(response).await
+}

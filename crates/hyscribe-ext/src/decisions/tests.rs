@@ -371,6 +371,7 @@ fn a_decision_is_refused_and_changes_nothing() {
     let (dir, folder) = plugin(
         MANIFEST
             .replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1)
+            .replacen("dynamic = true", "", 1)
             .as_str(),
     );
     let plugins = dir.path();
@@ -478,7 +479,7 @@ fn subsets(all: &BTreeSet<String>, count: usize) -> Vec<BTreeSet<String>> {
 /// item of its manifest.
 #[test]
 fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
-    let text = format!("{MANIFEST}personal = true\n");
+    let text = format!("{MANIFEST}personal = true\n").replacen("dynamic = true", "", 1);
     let (dir, folder) = plugin(&text);
     let manifest = found(dir.path()).manifest;
     let all = items::of(&manifest);
@@ -594,4 +595,61 @@ fn a_swap_carries_what_an_update_keeps() {
 #[test]
 fn now_is_after_the_files_were_first_written() {
     assert!(now() > 1_765_000_000);
+}
+
+/// A host the owner names, which the manifest does not list, is recorded
+/// beside the manifest's items, granted while its flag is approved, listed
+/// by [`named_hosts`] and dropped with the flag's table in the manifest.
+#[test]
+fn hosts_the_owner_names_are_recorded_and_granted() {
+    let (dir, folder) = plugin(MANIFEST);
+    let installed = found(dir.path());
+    let plugins = dir.path();
+    assert!(named_hosts(&installed).is_empty());
+    let named = "http.hosts:hooks.example";
+    let approve = set(&[named, "http.dynamic-hosts", "hooks"]);
+    decide(plugins, "hyscribe-test", asked(&approve, &BTreeSet::new())).unwrap();
+    let hosts = named_hosts(&installed);
+    assert_eq!(hosts.keys().collect::<Vec<_>>(), [named]);
+    assert_eq!(hosts[named].decision, Decision::Approve);
+    assert_eq!((hosts[named].at, hosts[named].user), (7, 1));
+    assert!(approved(&installed).unwrap().unwrap().contains(named));
+    let (grants, _) = effective(&installed).unwrap().unwrap();
+    assert!(grants.host("hooks.example") && grants.host("HOOKS.example"));
+    // An item that is neither the manifest's nor a host is refused.
+    let wrong = set(&["http.hosts:Hooks Example"]);
+    let why = decide(plugins, "hyscribe-test", asked(&wrong, &BTreeSet::new()));
+    assert_eq!(
+        why.unwrap_err(),
+        "http.hosts:Hooks Example is not a permission hyscribe-test asks for"
+    );
+    // Refused, it is kept and no longer granted.
+    decide(
+        plugins,
+        "hyscribe-test",
+        asked(&BTreeSet::new(), &set(&[named])),
+    )
+    .unwrap();
+    assert_eq!(named_hosts(&installed)[named].decision, Decision::Refuse);
+    let (grants, _) = effective(&installed).unwrap().unwrap();
+    assert!(!grants.host("hooks.example"));
+    // A manifest that no longer asks to have hosts named drops them.
+    fs::write(
+        folder.join(manifest::FILE),
+        MANIFEST.replace("dynamic = true\n", ""),
+    )
+    .unwrap();
+    let plain = found(dir.path());
+    assert!(named_hosts(&plain).is_empty());
+    decide(
+        plugins,
+        "hyscribe-test",
+        asked(&set(&["hooks"]), &BTreeSet::new()),
+    )
+    .unwrap();
+    let text = fs::read_to_string(folder.join(FILE)).unwrap();
+    assert!(!text.contains("hooks.example"), "{text}");
+    // An unreadable file names none.
+    fs::write(folder.join(FILE), "x").unwrap();
+    assert!(named_hosts(&found(dir.path())).is_empty());
 }

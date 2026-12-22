@@ -354,6 +354,7 @@ impl Site for TestSite {
 
     fn schedule(
         &self,
+        _: &Grants,
         timestamp: i64,
         recurrence: Option<&str>,
         hook: &str,
@@ -1408,6 +1409,9 @@ fn cron_hooks_are_checked_against_their_grant() -> Result<(), Fault> {
         invalid,
         invalid,
         "None",
+        "Ok(())",
+        "Ok(())",
+        r#"[("hourly", 3600), ("twicedaily", 43200), ("daily", 86400), ("weekly", 604800), ("ext_minute", 60), ("ext_week", 604800)]"#,
     ];
     assert_eq!(round(&request, "ext_cron"), expected.join(" "));
     Ok(())
@@ -2521,6 +2525,12 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
         invalid(" is not a header it sends"),
         invalid("a b is not a header it sends"),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        "true".into(),
+        "false".into(),
+        "false".into(),
+        "None".into(),
+        r#"Some("hooks.example")"#.into(),
+        "None".into(),
     ];
     assert_eq!(round(&request, "ext_http"), expected.join(" "));
     let logged = site.logged();

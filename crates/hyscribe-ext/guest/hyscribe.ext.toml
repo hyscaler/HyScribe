@@ -61,6 +61,8 @@ filters = [
   "ext_headers", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
 ]
 shortcodes = ["ext", "ext_gone"]
+schedules = ["ext_week=604800", "ext_minute=60"]
+background = true
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
 
 [options]
@@ -105,6 +107,7 @@ copy_from = ["author", "administrator"]
 
 [http]
 hosts = ["api.test", "redirect.test"]
+dynamic = true
 
 [request]
 client = true

@@ -1278,10 +1278,13 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
-    /// recurrence: refused for a timestamp below 1 or a recurrence
-    /// `wp_get_schedules()` does not know, where PHP answers false.
+    /// recurrence: refused for a timestamp below 1, a recurrence
+    /// `wp_get_schedules()` does not know (core's and the extension's own),
+    /// or when the extension has [`MAX_PENDING_EVENTS`] events waiting, where
+    /// PHP answers false or keeps them all.
     fn schedule(
         &self,
+        grants: &hyscribe_ext::Grants,
         at: i64,
         recurrence: Option<&str>,
         hook: &str,
@@ -1290,18 +1293,29 @@ impl hyscribe_ext::Site for Live {
         if at <= 0 {
             return Err(format!("{at} is not a timestamp"));
         }
-        let schedules = cron::wp_get_schedules();
+        let own = grants.recurrences();
+        let schedules = cron::wp_get_schedules_with(&own);
         if let Some(recurrence) = recurrence.filter(|r| !schedules.iter().any(|(n, _)| n == r)) {
             return Err(format!("{recurrence} is not a recurrence"));
         }
         let (recurrence, hook) = (recurrence.map(str::to_string), hook.to_string());
         let (args, now) = (listed(args), crate::now());
+        let hooks: std::collections::BTreeSet<String> = grants.cron_hooks().cloned().collect();
+        let waiting: Work<_, _> = Box::new(move |write| {
+            Box::pin(async move { cron::pending_events(write, &hooks).await })
+        });
+        if self.ask(waiting)? >= hyscribe_ext::MAX_PENDING_EVENTS {
+            return Err("too many events of this extension wait to run".into());
+        }
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 match recurrence {
-                    Some(every) => cron::wp_schedule_event(write, at, &every, &hook, &args)
-                        .await
-                        .map(drop),
+                    Some(every) => {
+                        let at = (at, every.as_str());
+                        cron::wp_schedule_event_among(write, &schedules, at, &hook, &args)
+                            .await
+                            .map(drop)
+                    }
                     None => cron::wp_schedule_single_event(write, (now, at), &hook, &args).await,
                 }
             })
@@ -2261,6 +2275,10 @@ impl cron::Extensions for Cron {
         self.hooks.answers(hook)
     }
 
+    fn schedules(&self) -> Vec<cron::Schedule> {
+        self.hooks.schedules()
+    }
+
     /// The hook's callbacks, each bounded by its extension's limits; one
     /// that faults is reported and the event counts as run, as a fatal
     /// error in a PHP callback leaves it unscheduled.
@@ -2276,7 +2294,7 @@ impl cron::Extensions for Cron {
                 |live| {
                     let (request, reports) = self.runtime.request(&self.active, None, live);
                     log(&reports, &mut std::io::stderr());
-                    request.ok_or(())
+                    request.map(hyscribe_ext::Request::in_background).ok_or(())
                 },
                 self.posting.clone(),
             );

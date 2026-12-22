@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::tests::{TestSite, load, load_stepping};
-use crate::{Limits, Rewritten};
+use crate::{Grants, Limits, Rewritten};
 
 fn ms(ran: u64, wall: u64) -> Times {
     Times {
@@ -32,13 +33,22 @@ fn a_call_gets_what_is_left_of_the_budget() -> Result<(), Fault> {
     let loaded = load_stepping(5, 5, Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let extension = &request.0.extensions.list[0];
-    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(50, 500));
+    assert_eq!(
+        request.0.budget(extension, request.0.ledger(0)),
+        ms(50, 500)
+    );
     // What is left of the request's, less than the call's own, on each
     // clock apart: wall time at ten times the budget.
     spend(&request, ms(240, 2_100));
-    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(10, 400));
+    assert_eq!(
+        request.0.budget(extension, request.0.ledger(0)),
+        ms(10, 400)
+    );
     spend(&request, ms(240, 240));
-    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(10, 500));
+    assert_eq!(
+        request.0.budget(extension, request.0.ledger(0)),
+        ms(10, 500)
+    );
     assert_eq!(
         request.filter("ext_loop", Value::Int(2), &[]),
         Value::Int(2)
@@ -416,4 +426,65 @@ fn a_name_registered_by_two_extensions_keeps_the_last() {
         types,
         vec![("ext_a".into(), args(true)), ("ext_b".into(), args(false))]
     );
+}
+
+/// A cron event's request gives an extension granted `[hooks] background`
+/// 30 seconds, less what it spent; one without the grant, and any request
+/// that is not a cron event's, keeps the limits of a page.
+#[test]
+fn a_cron_event_runs_in_the_background_envelope() -> Result<(), Fault> {
+    let loaded = load_stepping(5, 5, Limits::default())?;
+    let page = loaded.request(&TestSite::new());
+    let extension = &page.0.extensions.list[0];
+    assert!(extension.grants.background);
+    assert_eq!(page.0.budget(extension, page.0.ledger(0)), ms(50, 500));
+    let event = loaded.request(&TestSite::new()).in_background();
+    assert_eq!(
+        event.0.budget(extension, event.0.ledger(0)),
+        ms(30_000, 60_000)
+    );
+    spend(&event, ms(1_000, 2_000));
+    assert_eq!(
+        event.0.budget(extension, event.0.ledger(0)),
+        ms(29_000, 58_000)
+    );
+    // The same extension without the grant.
+    let host = crate::Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let grants = Grants {
+        background: false,
+        ..crate::tests::grants()
+    };
+    let plain = host.load(crate::Package {
+        kind: crate::manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: crate::tests::component(),
+        grants,
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let set = Arc::new(crate::Extensions::new(vec![Arc::new(plain)]));
+    let site: Arc<dyn crate::Site> = TestSite::new();
+    let event = Request::new(&host, &set, site).in_background();
+    let extension = &event.0.extensions.list[0];
+    assert_eq!(event.0.budget(extension, event.0.ledger(0)), ms(50, 500));
+    Ok(())
+}
+
+/// A hook a cron event fires sends its requests as a page's hook does: to a
+/// granted host through the site's client, and not to another.
+#[test]
+fn a_cron_event_sends_http_requests() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let event = loaded.request(&site).in_background();
+    event.action("ext_http", &[]);
+    let logged = site.logged();
+    assert!(
+        logged.first().is_some_and(|line| line
+            .starts_with("fetch Outgoing { method: \"POST\", url: \"https://api.test/verify\"")),
+        "{logged:?}"
+    );
+    Ok(())
 }

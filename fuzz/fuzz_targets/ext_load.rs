@@ -96,10 +96,10 @@ impl Site for Empty {
     fn user_can(&self, _: &str, _: &[Value]) -> bool {
         false
     }
-    fn create_nonce(&self, _: &str) -> String {
+    fn create_nonce(&self, _: &str, _: Option<&str>) -> String {
         String::new()
     }
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
+    fn verify_nonce(&self, _: &str, _: &str, _: Option<&str>) -> u8 {
         0
     }
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {

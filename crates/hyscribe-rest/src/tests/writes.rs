@@ -1510,8 +1510,8 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
         let asked = Asked::new(who, "POST", "/wp/v2/media/9131", body);
         on(&media(who), &asked, Outcome::Written(9131))
     };
-    // `featured_media`, and a negative parent.
-    for body in [r#"{"featured_media":1}"#, r#"{"post":-5}"#] {
+    // `featured_media`, and a negative parent (even the negative of an attachment ID).
+    for body in [r#"{"featured_media":1}"#, r#"{"post":-5}"#, r#"{"post":-9132}"#] {
         let (plan, served) = sent(body);
         assert!(
             plan.is_none() && served.status == 501 && served.body.is_empty(),
@@ -2431,6 +2431,36 @@ fn an_edit_plans_its_modifiers_in_order() {
     );
     let (edit, _, _) = edit_of(&rooted, 9131, modifiers);
     assert_eq!(edit.unwrap().root, 9133);
+    // A negative `post` keeps its sign, as `(int) $request['post']` does in PHP.
+    let (edit, status, text) = edit_of(&site, 9131, &format!(r#"{modifiers},"post":-5"#));
+    let edit = edit.unwrap_or_else(|| panic!("{status} {text}"));
+    assert_eq!(edit.post, Some(-5));
+}
+
+/// An unknown or missing modifier `type` is ignored, as PHP's `switch`
+/// ignores it, rather than falling into a zeroed crop.
+#[test]
+fn unknown_edit_modifiers_are_ignored() {
+    use crate::posts::write::new_modifiers;
+    let raw = concat!(
+        r#"[{"type":"blur","args":{}},"#,
+        r#"{"args":{}},"#,
+        r#"{"type":"rotate","args":{"angle":90}},"#,
+        r#"{"type":"crop","args":{"left":1,"top":2,"width":3,"height":4}}]"#,
+    );
+    let given = hyscribe_phpser::json_decode(raw.as_bytes()).unwrap();
+    assert_eq!(
+        new_modifiers(&given),
+        [
+            Modifier::Rotate { angle: 90.0 },
+            Modifier::Crop {
+                left: 1.0,
+                top: 2.0,
+                width: 3.0,
+                height: 4.0,
+            },
+        ]
+    );
 }
 
 /// The older fields give modifiers in PHP's order, `flip` first and `rotation`

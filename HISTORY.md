@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Image edit negative parents and explicit modifier handling
+
+- `POST /wp/v2/media/<id>/edit` now keeps a negative `post` parameter signed as `(int) $request['post']` in its edit plan and clamps it to 0 for the unsigned `wp_posts.post_parent` column (matching MariaDB and MySQL under WordPress's non-strict SQL mode), instead of taking its absolute value; `checked_parent` no longer takes `unsigned_abs()` on a negative parent either, while `POST /wp/v2/media` already refuses a negative `post` through `edit_post`
+- Leaving the `-edited` file in uploads when an image edit's attachment insert fails is kept as PHP does (only users holding `upload_files` and `edit_post` on the attachment can reach the route, never a visitor), and is now also covered for `InvalidText` refusals
+- `new_modifiers()` now matches `"crop"` explicitly and ignores any other or missing modifier type, as PHP's `switch` ignores it, instead of silently falling into a zeroed crop
+- Tests: signed negative `post` in edit plans and clamped to 0 in `Uploads::edited`, negative attachment ID in `checked_parent`, invalid UTF-8 edit insert keeping the `-edited` file, and unknown or missing modifier types ignored by `new_modifiers()`
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

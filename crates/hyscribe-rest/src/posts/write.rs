@@ -151,7 +151,7 @@ pub struct Edit {
     /// `_wp_attachment_image_alt`, from `alt_text`.
     pub alt_text: Option<Vec<u8>>,
     /// `post_parent`, from `post`.
-    pub post: Option<u64>,
+    pub post: Option<i64>,
     /// `wp_get_original_image_path()` within the uploads folder.
     pub file: String,
     /// The attachment's post, whose title, caption and description the new
@@ -384,7 +384,7 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
 
 /// An attachment's `post`, its parent: neither a revision nor an attachment.
 fn checked_parent(context: &Context, params: &Params) -> Result<u64, RestError> {
-    let post = params.get("post").map_or(0, Value::to_int).unsigned_abs();
+    let post = u64::try_from(params.get("post").map_or(0, Value::to_int)).unwrap_or(0);
     let parent = (post != 0).then(|| context.site.post(post)).flatten();
     if parent.is_some_and(|parent| ["revision", "attachment"].contains(&parent.post_type.as_str()))
     {
@@ -454,7 +454,7 @@ fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
         caption: raw(params, "caption")?,
         description: raw(params, "description")?,
         alt_text: params.get("alt_text").map(Value::to_php_string),
-        post: params.get("post").map(|post| post.to_int().unsigned_abs()),
+        post: params.get("post").map(Value::to_int),
         file,
         original: post,
         alt: alt.unwrap_or_default(),
@@ -482,16 +482,16 @@ fn too_many(given: &Value) -> Result<(), RestError> {
     invalid.check()
 }
 
-/// The `modifiers` param as [`Modifier`]s, in the order given. The
-/// schema's `oneOf` left only entries of the editor's three kinds, each
-/// with the `args` of its own.
-fn new_modifiers(given: &Value) -> Vec<Modifier> {
+/// The `modifiers` param as [`Modifier`]s, in the order given. Entries
+/// whose `type` is not one of the editor's three kinds are ignored, as
+/// PHP's `switch` ignores them (the schema's `oneOf` refuses them first).
+pub(crate) fn new_modifiers(given: &Value) -> Vec<Modifier> {
     let number = |args: &Value, name: &str| args.get_str(name).map_or(0.0, Value::to_float);
     let mut modifiers = Vec::new();
     for (_, entry) in given.as_array().unwrap_or_default() {
         let kind = entry.get_str("type").map(Value::to_php_string);
         let args = entry.get_str("args").unwrap_or(&Value::Null);
-        modifiers.push(match kind.as_deref() {
+        let modifier = match kind.as_deref() {
             Some(b"flip") => {
                 let on = |name| args.get_path(&["flip", name]) == Some(&Value::Bool(true));
                 Modifier::Flip {
@@ -502,13 +502,15 @@ fn new_modifiers(given: &Value) -> Vec<Modifier> {
             Some(b"rotate") => Modifier::Rotate {
                 angle: number(args, "angle"),
             },
-            _ => Modifier::Crop {
+            Some(b"crop") => Modifier::Crop {
                 left: number(args, "left"),
                 top: number(args, "top"),
                 width: number(args, "width"),
                 height: number(args, "height"),
             },
-        });
+            _ => continue,
+        };
+        modifiers.push(modifier);
     }
     modifiers
 }

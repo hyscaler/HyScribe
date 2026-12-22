@@ -59,6 +59,7 @@ Each item, refused:
 | `meta.keys` | reads answer empty, writes `false`; `register_meta()` of it is dropped |
 | `rest.namespaces` | every route of the namespace is dropped; a request answers `rest_no_route` (404), as PHP without the plugin |
 | `capabilities.mail` | `wp_mail()` answers `false`, as PHP answers when `pre_wp_mail` returns `false`; nothing is sent and `wp_mail_failed` does not fire |
+| `capabilities.serve_folders` | `files::serve` of a file in it answers `denied` and nothing is sent, as PHP without the plugin has no such download |
 | `capabilities.filesystem` | a mail naming an attachment under the folder answers `false`, as PHP's `wp_mail()` answers when PHPMailer cannot attach the file |
 | `transients.names`, `transients.site` | `get_transient()` answers `false`, `set_transient()` and `delete_transient()` answer `false` |
 | `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |

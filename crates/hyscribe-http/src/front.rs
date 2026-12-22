@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyscribe_ext::Answer;
 
+use crate::uploads::download::{Served, download};
 use crate::{Site, redirect, rewrite};
 
 /// The query vars the active extensions added (`query_vars`), and those
@@ -59,8 +60,22 @@ pub(crate) fn response(
     site: &Site,
     answer: Answer,
     sent: Vec<(HeaderName, String)>,
+    headers: &HeaderMap,
 ) -> Option<Response> {
     let (status, own, body): (u16, Vec<(String, String)>, Vec<u8>) = match answer {
+        // Sent as WooCommerce sends a download, on `init`, before core's headers.
+        Answer::File(path, filename, kind, inline) => {
+            let served = Served {
+                path: &path,
+                filename: &filename,
+                kind: kind.as_deref(),
+                inline,
+            };
+            let range = headers
+                .get(header::RANGE)
+                .and_then(|range| range.to_str().ok());
+            return Some(download(site, &served, range));
+        }
         Answer::Sent(status, own, body) => {
             let own = own.into_iter().filter(|(name, _)| sendable(name));
             (status, own.collect(), body)

@@ -435,7 +435,7 @@ async fn actions_and_events_send_nothing() {
     let folder = plugins.path();
     let runtime = Arc::new(Runtime::new(folder, folder));
     let mut write = writer.begin().await.unwrap();
-    let given = (hyscribe_config::Constants::default(), None);
+    let given = (hyscribe_config::Constants::default(), None, None);
     let cron = crate::extensions::cron_extensions(&mut write, runtime, given);
     let cron = cron.await.unwrap();
     cron.fire(&mut write, "ext_event", Vec::new())
@@ -447,6 +447,91 @@ async fn actions_and_events_send_nothing() {
         Some(denied.as_str()),
         "a cron event"
     );
+}
+
+/// The messages `pre_wp_mail` saw, as the relay would have: who and what.
+#[derive(Default)]
+struct Relay(std::sync::Mutex<Vec<(String, String)>>);
+
+impl hyscribe_mail::Hooks for Relay {
+    fn pre_wp_mail(&self, atts: &hyscribe_mail::Mail) -> Option<bool> {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let sent = (text(&atts.to), text(&atts.subject));
+        self.0.lock().unwrap().push(sent);
+        Some(true)
+    }
+}
+
+/// A cron event's extensions mail once their callbacks have run, as PHP's
+/// callbacks mail inside the event: in the order they mailed, none when the
+/// callback faults, at most 50 messages and 2 MiB of them, and none where the
+/// cron has no transport.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cron_event_mails_when_its_callbacks_end() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_site, _, plugins, config) = active(dir.path(), false).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let folder = plugins.path();
+    let runtime = Arc::new(Runtime::new(folder, folder));
+    let fire = async |state: &str, relay: Option<&Arc<Relay>>| {
+        hooks(&config, state).await;
+        let mailer = relay.map(|relay| {
+            let mail = hyscribe_config::Mail {
+                smtp: None,
+                from: None,
+            };
+            let home = b"http://127.0.0.1:8081";
+            let (mailer, _) = hyscribe_mail::Mailer::new(&mail, home, relay.clone());
+            Arc::new(mailer)
+        });
+        let mut write = writer.begin().await.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, mailer);
+        let cron = crate::extensions::cron_extensions(&mut write, runtime.clone(), given);
+        let cron = cron.await.unwrap();
+        cron.fire(&mut write, "ext_event", Vec::new())
+            .await
+            .unwrap();
+        let ran = write.option_value("ext_ran").await.unwrap();
+        delete_option(&mut write, "ext_ran").await.unwrap();
+        write.commit().await.unwrap();
+        ran.map(|ran| String::from_utf8(ran).unwrap())
+    };
+    let seen = |relay: &Arc<Relay>| {
+        let mut seen = relay.0.lock().unwrap().clone();
+        seen.sort();
+        seen
+    };
+    let relay = Arc::new(Relay::default());
+    let ran = fire("mail", Some(&relay)).await;
+    assert_eq!(ran.as_deref(), Some("Ok(true)\nOk(true)"));
+    let sent = |n: usize| (format!("n{n}@example.test"), format!("Event {n}"));
+    assert_eq!(seen(&relay), [sent(0), sent(1)]);
+    // The callback faulted after it mailed: nothing is sent.
+    let relay = Arc::new(Relay::default());
+    assert_eq!(fire("mail-fault", Some(&relay)).await, None);
+    assert!(seen(&relay).is_empty());
+    // Sixty are asked for and fifty kept.
+    let relay = Arc::new(Relay::default());
+    let ran = fire("mail-many", Some(&relay)).await.unwrap();
+    let answers: Vec<&str> = ran.lines().collect();
+    assert_eq!(answers.iter().filter(|a| **a == "Ok(true)").count(), 50);
+    assert!(
+        answers[50..]
+            .iter()
+            .all(|a| a.starts_with("Err(SdkError::Failed("))
+    );
+    assert_eq!(seen(&relay).len(), 50);
+    // A message of 3 MiB is more than the outbox holds.
+    let relay = Arc::new(Relay::default());
+    let ran = fire("mail-big", Some(&relay)).await.unwrap();
+    assert!(ran.starts_with("Err(SdkError::Failed("), "{ran}");
+    assert!(seen(&relay).is_empty());
+    // Without a transport the mail is not served, as in an activation.
+    let ran = fire("mail", None).await.unwrap();
+    let unserved = "Err(SdkError::Failed(\"not served by this host yet\"))";
+    assert_eq!(ran, format!("{unserved}\n{unserved}"));
 }
 
 /// A feed the client has ends at `send_headers`, as in PHP: the

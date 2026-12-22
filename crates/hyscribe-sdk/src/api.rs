@@ -1257,6 +1257,27 @@ pub mod rewrite {
     }
 }
 
+/// A file of the uploads folder sent as the request's answer (SDK 0.9).
+pub mod files {
+    use super::SdkError;
+    use crate::sys::files as wit;
+
+    /// The file `path` of the uploads folder, below a folder the manifest's
+    /// `[capabilities] serve_folders` names, sent as WooCommerce's download
+    /// handler sends it: saved as `filename`, typed `content_type` or by its
+    /// extension, shown in the browser when `inline`. The host streams it,
+    /// answers a `Range` request and ends the request, on `parse_request`
+    /// and `template_redirect`.
+    pub fn serve(
+        path: &str,
+        filename: &str,
+        content_type: Option<&str>,
+        inline: bool,
+    ) -> Result<(), SdkError> {
+        wit::serve(path, filename, content_type, inline)
+    }
+}
+
 /// What an extension reads of the page a request renders (SDK 0.6), as a
 /// theme's templates read it: the conditional tags and the values that
 /// name the request, by WordPress's names. They answer on a front end page

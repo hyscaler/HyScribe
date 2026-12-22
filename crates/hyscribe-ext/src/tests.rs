@@ -1898,6 +1898,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         r#"Err(SdkError::Invalid("at most 64 capabilities"))"#,
         init,
+        &denied("parse_request or template_redirect"),
     ];
     assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
     let asked = |vars: &[(&str, &str)]| {
@@ -1960,6 +1961,57 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(fired(early), Some(Answer::Sent(200, Vec::new(), checked)));
     let again = r#"Err(SdkError::Invalid("the request is answered"))"#;
     assert_eq!(site.option("ext"), Some(text(again)));
+    // A file the host sends: the call's arguments are the answer, a call it
+    // refuses is printed, and a second call after the first is refused.
+    let file = |path: &str, name: &str, kind: Option<&str>, inline| {
+        Answer::File(path.into(), name.into(), kind.map(String::from), inline)
+    };
+    let pdf = |name: &str, kind, inline| file("ext_downloads/a.pdf", name, kind, inline);
+    for (which, sent) in [
+        ("plain", pdf("a.pdf", None, false)),
+        ("inline", pdf("a.pdf", None, true)),
+        ("typed", pdf("a.pdf", Some("application/x-ext"), false)),
+        ("page", pdf("a.html", Some("text/html"), true)),
+        ("quote", pdf("a\"b\\c.pdf", None, false)),
+        (
+            "deep",
+            file("ext_downloads/2026/12/deep.txt", "deep.txt", None, false),
+        ),
+        ("twice", pdf("a.pdf", None, false)),
+    ] {
+        asked(&[("ext_file", which)]);
+        assert_eq!(fired(early), Some(sent), "{which}");
+    }
+    assert_eq!(site.option("ext_ran"), Some(text(again)));
+    let refusal = |why: &str| {
+        let plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
+        Some(Answer::Sent(200, plain, why.as_bytes().to_vec()))
+    };
+    let outside = "other/a.pdf";
+    let not_granted = |path: &str| {
+        format!(
+            "Err(SdkError::Denied(\"{path} is not in a folder the manifest's serve_folders grants\"))"
+        )
+    };
+    for (which, why) in [
+        ("outside", not_granted(outside)),
+        ("hidden", not_granted("ext_downloads/.htaccess")),
+        (
+            "name",
+            r#"Err(SdkError::Invalid("a file name of 1 to 255 bytes with no control character"))"#
+                .into(),
+        ),
+        (
+            "type",
+            r#"Err(SdkError::Invalid("a type of the form type/subtype of at most 255 bytes"))"#
+                .into(),
+        ),
+    ] {
+        asked(&[("ext_file", which)]);
+        assert_eq!(fired(early), refusal(&why), "{which}");
+    }
+    asked(&[("ext_file", "unlisted")]);
+    assert_eq!(fired(early), None);
     asked(&[("ext_early", "round")]);
     request.action_between("parse_request", &[], all);
     let refused = denied("template_redirect").into_bytes();

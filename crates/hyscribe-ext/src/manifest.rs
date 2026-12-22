@@ -40,6 +40,10 @@ pub const BASICS: &str = "0.8";
 /// without, `[extension] requires` (ADR 0032).
 pub const REQUIRES: &str = "0.9";
 
+/// The first SDK with the `files` interface and `[capabilities]
+/// serve_folders`.
+pub const FILES: &str = "0.9";
+
 /// The first SDK with the `headers` interface: cookies it sets and the
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
@@ -187,6 +191,7 @@ impl Manifest {
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
                 upload_folders: uploads.names("folders"),
+                serve_folders: capabilities.names("serve_folders"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -310,6 +315,11 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            (
+                "[capabilities] serve_folders",
+                &self.grants.serve_folders,
+                FILES,
+            ),
         ];
         let early = keys
             .iter()

@@ -18,9 +18,9 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
-    http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
-    superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
+    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, files, format,
+    hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes,
+    site, superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -1267,6 +1267,24 @@ fn front_end_rules_and_answers() {
     assert_eq!(
         rewrite::respond(200, &[], b""),
         Err(failed("rewrite.respond"))
+    );
+}
+
+/// A file of the uploads folder is the request's answer, with the name and
+/// type it is sent as and whether it is shown inline.
+#[test]
+fn a_file_is_the_answer() {
+    let host = host();
+    assert_eq!(files::serve("dl/a.pdf", "a.pdf", None, false), Ok(()));
+    let plain = Answer::File("dl/a.pdf".into(), "a.pdf".into(), None, false);
+    assert_eq!(host.state(|state| state.answer.clone()), Some(plain));
+    assert_eq!(files::serve("dl/b", "b.bin", Some("text/x"), true), Ok(()));
+    let typed = Answer::File("dl/b".into(), "b.bin".into(), Some("text/x".into()), true);
+    assert_eq!(host.state(|state| state.answer.clone()), Some(typed));
+    host.state(|state| state.fails.insert("files.serve"));
+    assert_eq!(
+        files::serve("dl/a.pdf", "a.pdf", None, false),
+        Err(failed("files.serve"))
     );
 }
 

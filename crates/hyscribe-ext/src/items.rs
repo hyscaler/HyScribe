@@ -27,10 +27,11 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 34] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
+    ("capabilities.serve_folders", |g| &mut g.serve_folders),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -125,6 +126,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("rest.namespaces", "REST namespaces"),
     ("capabilities.mail", "Mail"),
     ("capabilities.filesystem", "Mail attachments from"),
+    ("capabilities.serve_folders", "Folders whose files it sends"),
     ("transients.names", "Transients"),
     ("transients.site", "Site transients"),
     ("roles.names", "Roles it adds"),
@@ -381,6 +383,7 @@ fn every_field(grants: Grants, tables: Tables) {
         constants: _,
         upload_files: _,
         upload_folders: _,
+        serve_folders: _,
         set_cookies: _,
         script_cookies: _,
         read_headers: _,

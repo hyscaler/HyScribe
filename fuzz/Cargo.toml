@@ -576,3 +576,10 @@ path = "fuzz_targets/upload_range.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "download_range"
+path = "fuzz_targets/download_range.rs"
+test = false
+doc = false
+bench = false

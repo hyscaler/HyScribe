@@ -10,6 +10,9 @@ use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
 use crate::Tables;
 
+/// The folder of the personal data exports in the uploads folder.
+const EXPORTS: &str = "wp-personal-data-exports";
+
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
 /// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]`, 0.6's
 /// `[request]` and `[users]`, 0.7's `[database]` and 0.9's `[headers]`, once
@@ -98,6 +101,10 @@ pub struct Grants {
     /// `[uploads] folders`: folders of its own in the uploads folder, which
     /// it makes, keeps from the web and places files in.
     pub upload_folders: BTreeSet<String>,
+    /// `[capabilities] serve_folders`: folders of the uploads folder whose
+    /// files it sends as its answers, one step, never a folder of core's
+    /// (SDK 0.9).
+    pub serve_folders: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
     /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
@@ -671,6 +678,10 @@ impl Grants {
                 self.upload_folders.iter().cloned().collect(),
             ),
             (
+                "Folders whose files it sends",
+                self.serve_folders.iter().cloned().collect(),
+            ),
+            (
                 "Cookies it sets",
                 self.set_cookies.iter().cloned().collect(),
             ),
@@ -760,6 +771,11 @@ impl Grants {
         if let Some(path) = uploads.find(|path| !uploaded(path)) {
             return Err(format!(
                 "[uploads] {path} is not a path within the uploads folder"
+            ));
+        }
+        if let Some(folder) = self.serve_folders.iter().find(|name| !servable(name)) {
+            return Err(format!(
+                "[capabilities] serve_folders {folder} is not one folder of the uploads folder of its own"
             ));
         }
         self.check_headers()?;
@@ -1180,6 +1196,19 @@ impl Grants {
         })
     }
 
+    /// The file `path` of the uploads folder, `serve_folders`' folder and
+    /// any depth below it, never a hidden step.
+    pub(crate) fn serve(&self, path: &str) -> Result<(), String> {
+        let inside = |folder: &String| {
+            path.strip_prefix(folder.as_str())
+                .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+        };
+        allow(
+            uploaded(path) && self.serve_folders.iter().any(inside),
+            || format!("{path} is not in a folder the manifest's serve_folders grants"),
+        )
+    }
+
     /// A folder of its own, `[uploads] folders`.
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
@@ -1255,6 +1284,14 @@ fn kept(name: &str) -> bool {
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+}
+
+/// Whether `folder` is one folder of its own in the uploads folder: one
+/// plain step, never a year's of the dated uploads, the sites' or the
+/// personal data exports'.
+fn servable(folder: &str) -> bool {
+    let year = folder.bytes().all(|b| b.is_ascii_digit());
+    uploaded(folder) && !folder.contains('/') && !year && !matches!(folder, "sites" | EXPORTS)
 }
 
 /// A path within the uploads folder an extension may name: relative, no

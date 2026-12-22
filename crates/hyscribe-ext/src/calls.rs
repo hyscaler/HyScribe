@@ -2406,6 +2406,46 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
+/// The longest name or type a served file is given.
+const MAX_NAME: usize = 255;
+
+/// Whether `text` is of at most [`MAX_NAME`] bytes with no control byte.
+fn plain(text: &str) -> bool {
+    text.len() <= MAX_NAME && !text.chars().any(char::is_control)
+}
+
+/// Whether `kind` is a media type, `type/subtype` of the characters a
+/// header token holds.
+fn media_type(kind: &str) -> bool {
+    let token = |part: &str| {
+        let known = |b: u8| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b);
+        !part.is_empty() && part.bytes().all(known)
+    };
+    kind.split_once('/')
+        .is_some_and(|(main, sub)| token(main) && token(sub))
+}
+
+/// `files.serve` (SDK 0.9): a file of a folder `[capabilities]
+/// serve_folders` names is the request's answer, the host streaming it.
+fn serve(
+    state: &State,
+    (path, filename, kind, inline): (String, String, Option<String>, bool),
+) -> Result<(), SdkError> {
+    state.grants.serve(&path).map_err(denied)?;
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if filename.is_empty() || !plain(&filename) {
+        return invalid("a file name of 1 to 255 bytes with no control character");
+    }
+    if kind
+        .as_deref()
+        .is_some_and(|kind| !plain(kind) || !media_type(kind))
+    {
+        return invalid("a type of the form type/subtype of at most 255 bytes");
+    }
+    let shared = answering(state, &ANSWERED_ON)?;
+    answer_request(&shared, Reply::File(path, filename, kind, inline))
+}
+
 fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Result<(), SdkError> {
     if !(300..400).contains(&status) || location.len() + by.len() > MAX_TEXT {
         let why = "a redirection status, and a location and name of at most 1024 bytes";
@@ -3752,6 +3792,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "constants", 7, {
             func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(constant(cx.data(), &name)),
+        }),
+        interface!(linker, "files", 8, {
+            func_wrap "serve" => |cx: Cx<'_>, args| answer(serve(cx.data(), args)),
         }),
         interface!(linker, "headers", 7, {
             func_wrap "set-cookie" => |cx: Cx<'_>, args| answer(set_cookie(cx.data(), args)),

@@ -50,6 +50,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         files,
         extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
+        mailer: None,
         health: hyscribe_http::HealthCron {
             home: home.to_path_buf(),
             home_url: config.home_url.clone(),
@@ -61,8 +62,16 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
 
 /// The service's cron task's settings, its log lines first: none when
 /// [`settings`] says so, in shadow mode, or with `DISABLE_WP_CRON`.
-pub(crate) fn service(config: &Config, home: &Path) -> (Vec<String>, Option<Settings>) {
+pub(crate) fn service(
+    config: &Config,
+    home: &Path,
+    mailer: Arc<hyscribe_mail::Mailer>,
+) -> (Vec<String>, Option<Settings>) {
     let (mut lines, settings) = settings(config, home);
+    let settings = settings.map(|settings| Settings {
+        mailer: Some(mailer),
+        ..settings
+    });
     let disabled = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     let settings = settings.and_then(|settings| match (config.mode, config.disable_wp_cron) {
         (Mode::Shadow, _) => Err(SHADOW.to_string()),
@@ -84,6 +93,9 @@ pub(crate) struct Settings {
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
     secret: Option<hyscribe_config::Secret>,
+    /// The mail transport an event's extensions mail through; none and their
+    /// mail is not served.
+    mailer: Option<Arc<hyscribe_mail::Mailer>>,
     /// The host of the weekly Site Health check, which reads this machine.
     health: hyscribe_http::HealthCron,
 }
@@ -92,7 +104,11 @@ pub(crate) struct Settings {
 /// it does not read, which the run then reports.
 async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::Cron> {
     let mut write = writer.begin().await.ok()?;
-    let given = (settings.constants, settings.secret.clone());
+    let given = (
+        settings.constants,
+        settings.secret.clone(),
+        settings.mailer.clone(),
+    );
     let runtime = settings.extensions.clone();
     hyscribe_http::cron_extensions(&mut write, runtime, given)
         .await
@@ -166,7 +182,7 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
     for line in lines {
         let _ = writeln!(out, "{line}");
     }
-    let settings = settings?;
+    let mut settings = settings?;
     // An extension's event runs its callbacks on a thread of their own.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -179,6 +195,15 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
             let Some(writer) = writer else {
                 return Err(SHADOW.to_string());
             };
+            // The default sender is the site's host; a failed read leaves it out.
+            let mut home = None;
+            if let Ok(mut read) = writer.begin().await {
+                home = read.option_value("home").await.unwrap_or_default();
+            }
+            let hooks = Arc::new(hyscribe_mail::NoHooks);
+            let home = home.unwrap_or_default();
+            let (mailer, _) = hyscribe_mail::Mailer::new(&config.mail, &home, hooks);
+            settings.mailer = Some(Arc::new(mailer));
             once(&writer, &settings, &microtime, out).await;
             Ok(String::new())
         })

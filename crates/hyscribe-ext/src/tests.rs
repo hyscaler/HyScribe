@@ -2625,7 +2625,7 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
 fn editable_roles_are_checked_ordered_and_translated() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
-    site.add_role("zeta", "Shop Manager|User role", &[("read", true)])
+    site.add_role("zeta", "Shop Manager|User role", &[("read".into(), true)])
         .unwrap();
     site.add_role("alpha", "A|B|User role", &[]).unwrap();
     let request = loaded.request(&site);

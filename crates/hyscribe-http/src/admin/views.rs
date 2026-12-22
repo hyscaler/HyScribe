@@ -4,7 +4,8 @@
 //! their cookie and a list's `?mode=`, the welcome panel's
 //! `?welcome=`, the Quick Draft form's auto-draft, the Settings
 //! saves' notices, deleted once a screen shows them, and the Permalinks
-//! screen's rewrite rules. They are kept with the page, and
+//! screen's rewrite rules, and the sidebars the Widgets screen maps after a
+//! theme or plugin changed them. They are kept with the page, and
 //! `?mode=`'s with the redirect past a list's last page.
 
 use axum::http::StatusCode;
@@ -16,9 +17,10 @@ use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
+use hyscribe_admin::widgets::to_retrieve;
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
@@ -28,7 +30,7 @@ use tokio::runtime::Handle;
 use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
-use super::saves::update_post_meta;
+use super::saves::{Acting, update_post_meta};
 use super::{Admin, Preloads, failed, with_cookies};
 use crate::Site;
 use crate::login::{Names, cookie, is_ssl, php_cookie};
@@ -53,6 +55,9 @@ pub(super) struct View {
     site_editor: bool,
     /// The attachment whose edit screen takes the user's edit lock.
     lock: Option<u64>,
+    /// Whether the view is the Widgets screen's, whose sidebars
+    /// `retrieve_widgets()` stores.
+    widgets: bool,
 }
 
 /// The Settings screens, whose `options-head.php` shows a save's notices.
@@ -123,6 +128,7 @@ pub(super) fn plan(
         lock: (path == "/hs-admin/post")
             .then(|| free_attachment(admin, query))
             .flatten(),
+        widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
 }
 
@@ -208,6 +214,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         editor: None,
         site_editor: false,
         lock: None,
+        widgets: false,
     }
 }
 
@@ -305,6 +312,17 @@ async fn site_editor_written(
     write.commit().await.map(|()| styles).map_err(Error::from)
 }
 
+/// The Widgets screen's `retrieve_widgets()`, written from `write` and
+/// committed: the sidebars it leaves.
+async fn widgets_retrieved(
+    write: Result<Write<'_>, DbError>,
+    site: &dyn Acting,
+) -> Result<Vec<(Key, Value)>, Error> {
+    let mut write = write?;
+    let sidebars = super::saves::widgets::retrieve(&mut write, site).await?;
+    write.commit().await.map(|()| sidebars).map_err(Error::from)
+}
+
 /// The page `render` answers with the view's writes: the dashboard's
 /// first, as the page shows its auto-draft, the others' after it.
 pub(super) fn viewed(
@@ -348,6 +366,14 @@ pub(super) fn viewed(
             handle.block_on(async { site_editor_written(writer.begin().await, &ctx, theme).await });
         match viewed {
             Ok(styles) => admin.styles = Some(styles),
+            Err(err) => return failed(admin, err),
+        }
+    }
+    if view.widgets {
+        let viewed =
+            handle.block_on(async { widgets_retrieved(writer.begin().await, &*admin).await });
+        match viewed {
+            Ok(sidebars) => admin.widgets = Some(sidebars),
             Err(err) => return failed(admin, err),
         }
     }

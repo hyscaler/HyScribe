@@ -16,7 +16,7 @@ use super::SITE;
 /// uploads folder, its plugins folder and the uploads its extensions place
 /// files in.
 #[derive(Default)]
-pub(in crate::admin::saves) struct Unread(
+pub(in crate::admin) struct Unread(
     pub Constants,
     pub bool,
     pub Option<hyscribe_ext::Runtime>,
@@ -74,12 +74,21 @@ impl ActionSite for Unread {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         unreachable!()
     }
+    fn classic_widgets_screen(&self) -> bool {
+        unreachable!()
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         unreachable!()
     }
 }
 
 impl Acting for Unread {
+    fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
+    fn feed_link(&self, _: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+        unreachable!()
+    }
     fn admin_url(&self, path: &str) -> String {
         format!("{SITE}/hs-admin/{}", hyscribe_admin::menu::link(path))
     }

@@ -26,6 +26,8 @@ use crate::response::{Response, RestError, list, object, text};
 use crate::types::context_arg;
 use crate::{Context, Endpoint, self_link, unserialized};
 
+pub(crate) mod update;
+
 const SIDEBARS: &str = "/wp/v2/sidebars";
 const SIDEBAR: &str = "/wp/v2/sidebars/(?P<id>[\\w-]+)";
 const WIDGETS: &str = "/wp/v2/widgets";

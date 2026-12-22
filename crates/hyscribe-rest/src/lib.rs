@@ -68,6 +68,7 @@ pub use request::is_json_media_type;
 pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};
+pub use widgets::update::{Updating, update_widget, widget_feed_url};
 
 /// What the REST API reads from the site.
 pub trait Site {

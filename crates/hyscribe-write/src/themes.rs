@@ -122,7 +122,7 @@ async fn set_theme_mod(
 
 /// `wp_get_sidebars_widgets()` in the admin: the `sidebars_widgets` option
 /// without its `array_version`.
-async fn sidebars_widgets(write: &mut Write<'_>) -> Result<Vec<(Key, Value)>, Error> {
+pub(crate) async fn sidebars_widgets(write: &mut Write<'_>) -> Result<Vec<(Key, Value)>, Error> {
     match get_option(write, "sidebars_widgets").await? {
         Value::Array(mut sidebars) => {
             sidebars.retain(|(known, _)| *known != key("array_version"));
@@ -236,13 +236,23 @@ fn text_value(text: &str) -> Value {
     Value::String(text.as_bytes().to_vec())
 }
 
+/// A widget as `WP_Widget::_register()` registers it.
+pub struct RegisteredWidget {
+    /// `{id_base}-{number}`.
+    pub id: Vec<u8>,
+    /// Its class's `id_base`.
+    pub base: &'static str,
+    /// Its instance's number, none for a class's template.
+    pub number: Option<i64>,
+}
+
 /// The widget instances PHP has registered: each core widget's numbered
 /// instances kept in its `widget_<base>` option, or its one template.
-async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<Vec<u8>>, Error> {
+pub async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<RegisteredWidget>, Error> {
     if !get_option(write, "link_manager_enabled").await?.is_empty() {
         return Err(Error::Unported("the Links widget"));
     }
-    let mut ids = Vec::new();
+    let mut widgets = Vec::new();
     for base in WIDGET_BASES {
         let settings = get_option(write, &format!("widget_{base}")).await?;
         let numbers: Vec<i64> = settings
@@ -255,15 +265,19 @@ async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<Vec<u8>>, Error
             })
             .collect();
         if numbers.is_empty() {
-            ids.push(format!("{base}-1").into_bytes());
+            widgets.push(RegisteredWidget {
+                id: format!("{base}-1").into_bytes(),
+                base,
+                number: None,
+            });
         }
-        ids.extend(
-            numbers
-                .iter()
-                .map(|number| format!("{base}-{number}").into_bytes()),
-        );
+        widgets.extend(numbers.into_iter().map(|number| RegisteredWidget {
+            id: format!("{base}-{number}").into_bytes(),
+            base,
+            number: Some(number),
+        }));
     }
-    Ok(ids)
+    Ok(widgets)
 }
 
 /// A sidebar's widgets: their keys kept, as `array_intersect()` keeps them.
@@ -285,17 +299,13 @@ fn lists(entries: &[(Key, Value)]) -> Result<Sidebars, Error> {
 }
 
 /// `_wp_remove_unregistered_widgets()`.
-fn remove_unregistered(sidebars: Sidebars, allowed: &[Vec<u8>]) -> Sidebars {
-    let registered = |widgets: Widgets| -> Widgets {
-        let kept = widgets
-            .into_iter()
-            .filter(|(_, widget)| allowed.contains(&widget.to_php_string()));
-        kept.collect()
-    };
-    let kept = sidebars
-        .into_iter()
-        .map(|(sidebar, widgets)| (sidebar, registered(widgets)));
-    kept.collect()
+fn remove_unregistered(mut sidebars: Vec<(Key, Value)>, allowed: &[Vec<u8>]) -> Vec<(Key, Value)> {
+    for (_, widgets) in &mut sidebars {
+        if let Value::Array(widgets) = widgets {
+            widgets.retain(|(_, widget)| allowed.contains(&widget.to_php_string()));
+        }
+    }
+    sidebars
 }
 
 /// `array_merge()` of numeric lists: values in order, renumbered.
@@ -327,7 +337,7 @@ fn place<T>(map: &[(Key, T)], wanted: &Key) -> Option<usize> {
 }
 
 /// `$map[ $key ] = $value`: in place, or last.
-fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
+pub(crate) fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
     match map.iter_mut().find(|(known, _)| *known == wanted) {
         Some(entry) => entry.1 = value,
         None => map.push((wanted, value)),
@@ -480,7 +490,7 @@ fn restore(
         .filter(|(sidebar, _)| !orphaned(sidebar))
         .cloned()
         .collect();
-    let mut old = remove_unregistered(lists(&old)?, allowed);
+    let mut old = lists(&remove_unregistered(old, allowed))?;
     let snapshot = old.clone();
     for (old_sidebar, old_widgets) in &snapshot {
         let seen = new.clone();
@@ -519,27 +529,31 @@ fn restore(
     Ok(())
 }
 
-/// `wp_set_sidebars_widgets()` of sidebars that have no version yet: the
-/// option, versioned.
-async fn set_sidebars_widgets(
+/// `wp_set_sidebars_widgets()`: the option, versioned where it is not.
+pub async fn set_sidebars_widgets(
     write: &mut Write<'_>,
     mut sidebars: Vec<(Key, Value)>,
 ) -> Result<(), Error> {
-    sidebars.push((key("array_version"), Value::Int(3)));
+    if entry(&sidebars, "array_version").is_none() {
+        sidebars.push((key("array_version"), Value::Int(3)));
+    }
     update_option(write, "sidebars_widgets", &Value::Array(sidebars), None).await?;
     Ok(())
 }
 
-/// `retrieve_widgets( true )` for the active theme `stylesheet` (named
-/// `name`), which registered the sidebars `registered`.
-async fn retrieve_widgets(
+/// `retrieve_widgets()` over `sidebars`, `$sidebars_widgets`, for the active
+/// theme `stylesheet` (named `name`) with the sidebars `registered`: what it
+/// leaves in `$sidebars_widgets`, stored unless the sidebars are unchanged.
+pub(crate) async fn retrieve_widgets(
     write: &mut Write<'_>,
     (stylesheet, name): (&str, &str),
     registered: &[Key],
-) -> Result<(), Error> {
+    sidebars: Vec<(Key, Value)>,
+) -> Result<Vec<(Key, Value)>, Error> {
     let allowed = registered_widgets(write).await?;
-    let sidebars = sidebars_widgets(write).await?;
+    let allowed: Vec<Vec<u8>> = allowed.into_iter().map(|widget| widget.id).collect();
     let previous = get_theme_mod(write, stylesheet, name, "sidebars_widgets").await?;
+    let sidebars = remove_unregistered(sidebars, &allowed);
     if !matches!(previous, Value::Array(_)) {
         let same = sidebars.len() == registered.len()
             && sidebars
@@ -547,10 +561,10 @@ async fn retrieve_widgets(
                 .all(|(sidebar, _)| registered.contains(sidebar));
         // Unchanged sidebars are kept as they are, and not saved.
         if sidebars.is_empty() || same {
-            return Ok(());
+            return Ok(sidebars);
         }
     }
-    let sidebars = remove_unregistered(lists(&sidebars)?, &allowed);
+    let sidebars = lists(&sidebars)?;
     let mapped = map_sidebars_widgets(sidebars, registered, previous.get_str("data"), &allowed)?;
     let shown: Vec<Vec<u8>> = mapped
         .iter()
@@ -573,7 +587,9 @@ async fn retrieve_widgets(
         };
         (sidebar, Value::Array(widgets))
     });
-    set_sidebars_widgets(write, sidebars.collect()).await
+    let sidebars: Vec<(Key, Value)> = sidebars.collect();
+    set_sidebars_widgets(write, sidebars.clone()).await?;
+    Ok(sidebars)
 }
 
 /// Whether a widget's ID ends in a number below 2, the template of a widget
@@ -705,7 +721,9 @@ pub async fn after_switch_theme(
         .is_empty()
     {
         menus_changed(write, (stylesheet, name), &keys(registered.menus)).await?;
-        retrieve_widgets(write, (stylesheet, name), &keys(registered.sidebars)).await?;
+        let sidebars = sidebars_widgets(write).await?;
+        let registered = keys(registered.sidebars);
+        retrieve_widgets(write, (stylesheet, name), &registered, sidebars).await?;
     } else {
         update_option(
             write,

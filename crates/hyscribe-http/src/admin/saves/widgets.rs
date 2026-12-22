@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The classic Widgets screen's saves: its forms without JavaScript
+//! (`widgets-form.php`) and the Ajax actions `save-widget`, `widgets-order`
+//! and `delete-inactive-widgets`.
+
+use hyscribe_admin::actions::Asked;
+use hyscribe_admin::posts::Answer;
+use hyscribe_db::Write;
+use hyscribe_phpser::{Key, Maybe, Value, addslashes, maybe_unserialize};
+use hyscribe_render::{IMAGE_SIZES, core_widgets};
+use hyscribe_rest::{Updating, update_widget, widget_feed_url};
+use hyscribe_write::Error;
+use hyscribe_write::actions::{apply_filters, do_action, fired};
+use hyscribe_write::options::get_option;
+use hyscribe_write::widgets::{
+    clear_inactive, delete_instance, get_settings, place, registered_widgets, save_instance,
+    set_sidebars_widgets, stored_sidebars, without,
+};
+
+use super::{Acting, Ajax, Saving, Stop, read, text};
+
+/// Keyed entries of an array, in order.
+type Entries = Vec<(Key, Value)>;
+
+/// What `wp_ajax_save_widget()` dies with.
+const ERROR: &str = "<p>An error has occurred. Please reload the page and try again.</p>";
+
+/// `widgets-form.php`'s sidebars once `retrieve_widgets()` ran.
+pub(in crate::admin) async fn retrieve(
+    write: &mut Write<'_>,
+    site: &dyn Acting,
+) -> Result<Entries, Error> {
+    let registered = site.registered_sidebars().into_iter();
+    let registered = registered
+        .map(|sidebar| Key::from_php_string(sidebar.id))
+        .collect();
+    let stylesheet = text(&get_option(write, "stylesheet").await?.to_php_string());
+    hyscribe_write::widgets::retrieve(write, &stylesheet, registered).await
+}
+
+/// `$_POST[ $name ]` as text, empty when not set.
+fn field(asked: &Asked, name: &str) -> Vec<u8> {
+    asked
+        .post(name)
+        .map(Value::to_php_string)
+        .unwrap_or_default()
+}
+
+/// `! empty( $_POST[ $name ] )`.
+fn filled(asked: &Asked, name: &str) -> bool {
+    asked.post(name).is_some_and(|value| !value.is_empty())
+}
+
+/// `(int) $_POST[ $name ]`, 0 when not set.
+fn int(asked: &Asked, name: &str) -> i64 {
+    asked.post(name).map_or(0, Value::to_int)
+}
+
+/// The sidebar a request names: PHP reads it slashed, and an array is no key.
+fn sidebar_key(asked: &Asked) -> Result<Key, Error> {
+    match asked.post("sidebar") {
+        Some(Value::Array(_)) => Err(Error::Unported("a sidebar that is an array")),
+        _ => Ok(Key::from_php_string(addslashes(&field(asked, "sidebar")))),
+    }
+}
+
+/// The core widget class `$_POST['id_base']` names, if any.
+fn class(asked: &Asked) -> Option<&'static str> {
+    let base = field(asked, "id_base");
+    core_widgets().find(|class| class.as_bytes() == base)
+}
+
+/// `preg_match( '/__i__|%i%/', key( $fields ) )` of an array.
+fn is_template(fields: &[(Key, Value)]) -> bool {
+    let first = fields.first().map(|(key, _)| key.to_php_string());
+    first.is_some_and(|key| {
+        hyscribe_kses::str_contains(&key, b"__i__") || hyscribe_kses::str_contains(&key, b"%i%")
+    })
+}
+
+/// The number and fields `WP_Widget::update_callback()` reads of `fields`,
+/// `$_POST[ "widget-$id_base" ]`: the first instance of an array, if it has
+/// one, else none of the number sent.
+fn sent(asked: &Asked, fields: Option<&Value>) -> Option<(Key, Value)> {
+    if let Some(Value::Array(fields)) = fields {
+        return fields.first().cloned();
+    }
+    let number = match filled(asked, "multi_number") {
+        true => int(asked, "multi_number"),
+        false => int(asked, "widget_number"),
+    };
+    Some((Key::Int(number), Value::Array(Vec::new())))
+}
+
+/// The feed of an RSS widget whose URL is not the stored one, fetched before
+/// the action writes, as its cache is stored in an action of its own.
+fn feed(site: &dyn Acting, number: &Key, fields: &Value) -> Option<Result<Vec<u8>, Vec<u8>>> {
+    let url = fields.get_str("url")?;
+    let stored = site.option("widget_rss").unwrap_or_default();
+    if let Maybe::Value(Value::Array(stored)) = maybe_unserialize(&stored) {
+        let old = stored.iter().find(|(known, _)| known == number);
+        if old.and_then(|(_, old)| old.get_str("url")) == Some(url) {
+            return None;
+        }
+    }
+    Some(site.feed_link(&widget_feed_url(Some(url))?))
+}
+
+/// `WP_Widget::update_callback()` of the class `base` with the instance
+/// `sent`: made by its `update()`, then `widget_update_callback`, whose
+/// `false` keeps the old one.
+async fn update(
+    write: &mut Write<'_>,
+    site: &dyn Acting,
+    base: &str,
+    sent: Option<(Key, Value)>,
+    feed: Option<Result<Vec<u8>, Vec<u8>>>,
+) -> Result<(), Error> {
+    let Some((number, new)) = sent else {
+        return save_instance(write, base, None).await;
+    };
+    let settings = get_settings(write, base).await?;
+    let old = settings.into_iter().find(|(known, _)| *known == number);
+    let old = match old.map(|(_, old)| old) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(old)) => old,
+        Some(_) => return Err(Error::Unported("a widget instance that is not an array")),
+    };
+    let siteurl = get_option(write, "siteurl").await?.to_php_string();
+    let sizes = IMAGE_SIZES.map(String::from).into_iter();
+    let (unfiltered_html, sizes) = read(|| {
+        let sizes = sizes.chain(site.added_image_names()).collect::<Vec<_>>();
+        (site.current_user_can("unfiltered_html", &[]), sizes)
+    });
+    let with = Updating {
+        unfiltered_html,
+        upload_host: &hyscribe_render::link::host(&siteurl),
+        sizes: &sizes,
+        feed,
+    };
+    let instance = update_widget(base, &new, old.clone(), &with)
+        .ok_or(Error::Unported("widget fields PHP does not take"))?;
+    let mut instance = Value::Array(instance);
+    let hook = "widget_update_callback";
+    if fired(hook) {
+        let class = Value::String(base.as_bytes().to_vec());
+        let args = vec![new, Value::Array(old), class];
+        instance = apply_filters(write, hook, instance, args);
+    }
+    let kept = (instance != Value::Bool(false)).then_some((number, instance));
+    save_instance(write, base, kept).await
+}
+
+/// `do_action( 'delete_widget', $widget_id, $sidebar_id, $id_base )`.
+fn deleted(write: &mut Write<'_>, asked: &Asked, widget: &[u8], sidebar: &Key) {
+    let args = [
+        widget.to_vec(),
+        sidebar.to_php_string(),
+        field(asked, "id_base"),
+    ];
+    do_action(write, "delete_widget", args.map(Value::String).to_vec());
+}
+
+/// The widgets of `sidebar`, none for one not listed.
+fn widgets_of(sidebars: &[(Key, Value)], sidebar: &Key) -> Result<Entries, Error> {
+    match sidebars.iter().find(|(known, _)| known == sidebar) {
+        None | Some((_, Value::Null)) => Ok(Vec::new()),
+        Some((_, Value::Array(widgets))) => Ok(widgets.clone()),
+        Some(_) => Err(Error::Unported("a sidebar that is not a list of widgets")),
+    }
+}
+
+/// `$sidebars[ $sidebar ] = $widgets`.
+fn set(sidebars: &mut Entries, sidebar: Key, widgets: Entries) {
+    let widgets = Value::Array(widgets);
+    match sidebars.iter_mut().find(|(known, _)| *known == sidebar) {
+        Some((_, held)) => *held = widgets,
+        None => sidebars.push((sidebar, widgets)),
+    }
+}
+
+/// `widgets-form.php`'s save, or deletion with `removewidget`, of a widget.
+pub(super) fn save_form<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a> {
+    Box::pin(async move {
+        let base = class(asked);
+        let widget = addslashes(&field(asked, "widget-id"));
+        let sent = base.and_then(|base| sent(asked, numbered(asked, base).as_ref()));
+        let removes = filled(asked, "removewidget");
+        let feed = match (&sent, base) {
+            (Some((number, fields)), Some("rss")) if !removes => {
+                read(|| feed(site, number, fields))
+            }
+            _ => None,
+        };
+        do_action(write, "sidebar_admin_setup", Vec::new());
+        let mut sidebars = retrieve(write, site).await?;
+        let sidebar = sidebar_key(asked)?;
+        let mut widgets = widgets_of(&sidebars, &sidebar)?;
+        if removes {
+            let listed = widgets.len();
+            without(&mut widgets, &widget);
+            if widgets.len() == listed {
+                return Ok(Answer::Redirect(site.admin_url("widgets.php?error=0")));
+            }
+            deleted(write, asked, &widget, &sidebar);
+            if let Some(base) = base {
+                delete_instance(write, base, &widget).await?;
+            }
+            set(&mut sidebars, sidebar, widgets);
+        } else {
+            if let Some(base) = base {
+                update(write, site, base, sent, feed).await?;
+            }
+            let position = format!("{}_position", text(&sidebar.to_php_string()));
+            let position = asked.post(&position).map_or(0, |at| at.to_int() - 1);
+            place(&mut sidebars, sidebar, position, &widget)?;
+        }
+        set_sidebars_widgets(write, sidebars).await?;
+        Ok(Answer::Redirect(site.admin_url("widgets.php?message=0")))
+    })
+}
+
+/// `$_POST[ "widget-$base" ]` once `widgets-form.php` gave the first
+/// template instance sent, of any field, the number of `multi_number`.
+fn numbered(asked: &Asked, base: &str) -> Option<Value> {
+    let name = Key::String(format!("widget-{base}").into_bytes());
+    let number = int(asked, "multi_number");
+    let template = asked
+        .post
+        .iter()
+        .find(|(_, fields)| matches!(fields, Value::Array(fields) if is_template(fields)));
+    if let Some((found, Value::Array(fields))) = template.filter(|_| number != 0)
+        && *found == name
+    {
+        let first = fields.first().map(|(_, fields)| fields.clone());
+        let first = first.map(|fields| (Key::Int(number), fields));
+        return Some(Value::Array(first.into_iter().collect()));
+    }
+    asked.post(&format!("widget-{base}")).cloned()
+}
+
+/// `widgets-form.php`'s Clear Inactive Widgets.
+pub(super) fn clear_form<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a> {
+    Box::pin(async move {
+        do_action(write, "sidebar_admin_setup", Vec::new());
+        let sidebars = retrieve(write, site).await?;
+        if filled(asked, "removeinactivewidgets") {
+            clear_inactive(write, sidebars).await?;
+        }
+        Ok(Answer::Redirect(site.admin_url("widgets.php?message=0")))
+    })
+}
+
+/// The actions the Ajax saves fire as the screen would.
+fn loaded(write: &mut Write<'_>) {
+    for hook in ["load-widgets.php", "widgets.php", "sidebar_admin_setup"] {
+        do_action(write, hook, Vec::new());
+    }
+}
+
+/// `wp_ajax_save_widget()`: a widget saved, added or deleted, answered with
+/// the form of a widget registered before.
+pub(super) fn save<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let base = class(asked);
+        let mut widget = field(asked, "widget-id");
+        let id_base = field(asked, "id_base");
+        let deletes = filled(asked, "delete_widget");
+        let fields = asked.post(&format!("widget-{}", text(&id_base)));
+        let mut sent = sent(asked, fields);
+        if let Some(Value::Array(fields)) = fields
+            && is_template(fields)
+            && !deletes
+        {
+            let number = int(asked, "multi_number");
+            if number == 0 {
+                return Err(Stop::Died(Ajax::Text(ERROR.into())));
+            }
+            widget = [&id_base, format!("-{number}").as_bytes()].concat();
+            sent = sent.map(|(_, fields)| (Key::Int(number), fields));
+        }
+        let feed = match (&sent, base) {
+            (Some((number, fields)), Some("rss")) if !deletes => {
+                read(|| feed(site, number, fields))
+            }
+            _ => None,
+        };
+        loaded(write);
+        let registered = registered_widgets(write).await?;
+        let registered = registered.into_iter().find(|known| known.id == widget);
+        let sidebar = sidebar_key(asked)?;
+        if deletes {
+            if registered.is_none() {
+                return Err(Stop::Died(Ajax::Text(ERROR.into())));
+            }
+            let mut sidebars = stored_sidebars(write).await?;
+            let mut widgets = widgets_of(&sidebars, &sidebar)?;
+            without(&mut widgets, &widget);
+            deleted(write, asked, &widget, &sidebar);
+            if let Some(base) = base {
+                delete_instance(write, base, &widget).await?;
+            }
+            set(&mut sidebars, sidebar, widgets);
+            set_sidebars_widgets(write, sidebars).await?;
+            return Ok(Ajax::Text(format!("deleted:{}", text(&widget))));
+        }
+        if let Some(base) = base {
+            update(write, site, base, sent, feed).await?;
+        }
+        let Some(shown) = registered.filter(|_| !filled(asked, "add_new")) else {
+            return Ok(Ajax::Text(String::new()));
+        };
+        let settings = get_settings(write, shown.base).await?;
+        let instance = shown.number.and_then(|number| {
+            let instance = settings
+                .iter()
+                .find(|(known, _)| *known == Key::Int(number));
+            instance.map(|(_, instance)| (number.to_string(), instance))
+        });
+        let instance = instance
+            .as_ref()
+            .map(|(number, instance)| (number.as_str(), *instance));
+        let form = read(|| site.widget_form(shown.base, instance, asked.agent));
+        let form = form.ok_or(Error::Unported("a widget form"))?;
+        Ok(Ajax::Text(form))
+    })
+}
+
+/// `wp_ajax_widgets_order()`: every sidebar's widgets, as dragged.
+pub(super) fn order<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let Some(Value::Array(sent)) = asked.post("sidebars") else {
+            return Ok(Ajax::Text("-1".into()));
+        };
+        let mut sidebars = Vec::new();
+        for (sidebar, ids) in sent {
+            let ids = match ids {
+                ids if ids.is_empty() => Vec::new(),
+                Value::Array(_) => {
+                    return Err(Error::Unported("a sidebar's order that is an array").into());
+                }
+                ids => dragged(&ids.to_php_string()),
+            };
+            sidebars.push((sidebar.clone(), Value::Array(ids)));
+        }
+        set_sidebars_widgets(write, sidebars).await?;
+        Ok(Ajax::Text("1".into()))
+    })
+}
+
+/// The widgets of a sidebar's `order`, its elements' IDs: what follows the
+/// first `_` of each, at its place among them.
+fn dragged(order: &[u8]) -> Entries {
+    let ids = (0..).zip(order.split(|byte| *byte == b','));
+    let ids = ids.filter(|(_, id)| hyscribe_kses::str_contains(id, b"widget-"));
+    ids.map(|(at, id)| {
+        // `strpos()`'s `false` counts as 0.
+        let under = id.iter().position(|byte| *byte == b'_').unwrap_or(0);
+        let id = id.get(under + 1..).unwrap_or_default();
+        (Key::Int(at), Value::String(id.to_vec()))
+    })
+    .collect()
+}
+
+/// `wp_ajax_delete_inactive_widgets()`.
+pub(super) fn delete_inactive<'a>(
+    write: &'a mut Write<'_>,
+    _: &'a Asked<'a>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        loaded(write);
+        let sidebars = stored_sidebars(write).await?;
+        clear_inactive(write, sidebars).await?;
+        Ok(Ajax::Text(String::new()))
+    })
+}
+
+#[cfg(test)]
+mod tests;

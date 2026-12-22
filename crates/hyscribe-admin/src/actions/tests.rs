@@ -104,6 +104,9 @@ impl ActionSite for Oracle {
     fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
         nonce == format!("%nonce:{action}%").as_bytes()
     }
+    fn classic_widgets_screen(&self) -> bool {
+        self.mode.is_some()
+    }
     fn validate_redirect(&self, location: &[u8]) -> Vec<u8> {
         let local = location.starts_with(b"http://127.0.0.1:8081/");
         if local { location.to_vec() } else { Vec::new() }
@@ -1347,4 +1350,63 @@ fn an_extension_s_settings_group_is_allowed() {
     );
     // Then the capability is checked, through `map_meta_cap`.
     assert_eq!(fired.first(), Some(&asked));
+}
+
+/// The saves of the Widgets screen in `reference/widgets/saves.list` are
+/// refused where PHP refuses them, with its answer; only the classic screen
+/// takes the form.
+#[test]
+fn widget_saves_are_checked_as_php_checks_them() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/widget-saves.tsv");
+    let cases = include_str!("../../../../reference/widgets/saves.list");
+    let mut refused = Vec::new();
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let [name, _, user, target, body, action, field] = case.split('\t').collect::<Vec<_>>()[..]
+        else {
+            panic!("{case}");
+        };
+        if body == "-" {
+            continue;
+        }
+        let body = format!("{body}&{field}=%nonce:{action}%");
+        let site = role(match user {
+            "editor" => "editor",
+            _ => "administrator",
+        });
+        let checked = check(&site, target, Some(&body), None).unwrap();
+        let answer = golden
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("answer\t{name}\t")));
+        let answer: Vec<&str> = answer.unwrap().split('\t').collect();
+        if let Err(refusal) = checked {
+            assert_eq!(refusal.status.to_string(), answer[0], "{name}");
+            let php = String::from_utf8(hyscribe_testkit::unhex(answer[2])).unwrap();
+            let ours = String::from_utf8(sent(&refusal)).unwrap();
+            assert_eq!(ours, hyscribe_testkit::hs_admin_page(&php), "{name}");
+            refused.push(name);
+        } else {
+            assert_eq!(answer[0].parse::<u16>().unwrap() / 200, 1, "{name}");
+        }
+    }
+    let expected = [
+        "form-bad-nonce",
+        "form-editor",
+        "form-clear-bad-nonce",
+        "form-clear-editor",
+        "save-no-base",
+        "save-bad-nonce",
+        "save-editor",
+        "order-bad-nonce",
+        "order-editor",
+        "clear-bad-nonce",
+        "clear-editor",
+    ];
+    assert_eq!(refused, expected);
+    let blocks = Oracle {
+        mode: None,
+        ..role("administrator")
+    };
+    assert!(check(&blocks, "widgets.php", Some("savewidget=1"), None).is_none());
+    let admin = role("administrator");
+    assert!(check(&admin, "widgets.php", Some("x=1"), None).is_none());
 }

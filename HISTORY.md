@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The classic Widgets screen saves
+
+- The Widgets screen of a classic theme now takes every save PHP's does: a widget saved, added, moved or deleted with the form without JavaScript, Clear Inactive Widgets, and the Ajax actions `save-widget`, `widgets-order` and `delete-inactive-widgets`, each past PHP's nonce and `edit_theme_options`. Every core widget class has its `update()` rules (text, Custom HTML and blocks through kses for a user without `unfiltered_html`, the media widgets by their schemas), and `widget_<id_base>` and `sidebars_widgets` are stored byte for byte as PHP stores them, so switching back to WordPress shows the same widgets
+- The screen's view stores what `retrieve_widgets()` changes when a theme or plugin changed the sidebars, where it answered 501 before; without a writer it still does
+- An RSS widget whose address changed fetches its feed as the RSS block does, only from the hosts of `RSS_ALLOWED_HOSTS`; for any other the widget keeps the error PHP gives for an address it cannot reach
+- `sidebar_admin_setup`, `delete_widget` and `widget_update_callback` fire to extensions with PHP's arguments, but the widget object, which crosses as its `id_base`
+- Not done: accessibility mode, the Customizer's widget saves, the Links widget, and settings from before WordPress 2.8, which answer 501
+- Tests: 101 requests recorded from PHP with the options each leaves (`reference/widgets/saves-golden.sh`), 67 cases of the `update()` rules, every statement of a save failing with nothing kept, and the hooks
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

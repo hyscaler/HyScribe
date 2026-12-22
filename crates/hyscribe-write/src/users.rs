@@ -25,7 +25,7 @@ use crate::{Error, MYSQL, name_filters, now, wp_filter_kses};
 mod register;
 mod roles;
 
-pub use register::{Rejected, register_new_user, registration_failed};
+pub use register::{Rejected, create_account, register_new_user, registration_failed};
 pub use roles::{add_role, set_role};
 
 /// The post types whose posts `wp_delete_user()` deletes with their author:
@@ -208,7 +208,8 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
         ("show_admin_bar_front", &data.show_admin_bar_front),
         ("locale", &data.locale),
     ];
-    let mut given = vec![("ID".to_string(), Value::Int(data.id.cast_signed()))];
+    let id = (data.id != 0).then(|| Value::Int(data.id.cast_signed()));
+    let mut given: Vec<_> = id.map(|id| ("ID".to_string(), id)).into_iter().collect();
     for (key, field) in fields {
         let field = field.as_ref().map(|value| Value::String(value.clone()));
         given.extend(field.map(|value| (key.to_string(), value)));
@@ -236,16 +237,21 @@ async fn profile_update(
     raw: Vec<(String, Value)>,
 ) {
     let Some(before) = before else { return };
-    let raw = raw
-        .into_iter()
-        .map(|(key, value)| (Key::String(key.into_bytes()), value));
-    let args = vec![
-        Value::Int(id.cast_signed()),
-        before,
-        Value::Array(raw.collect()),
-    ];
+    let args = vec![Value::Int(id.cast_signed()), before, array(raw)];
+    fire(steps, PROFILE_UPDATE, args).await;
+}
+
+/// `$userdata` as an action takes it.
+fn array(raw: Vec<(String, Value)>) -> Value {
+    let raw = raw.into_iter();
+    let raw = raw.map(|(key, value)| (Key::String(key.into_bytes()), value));
+    Value::Array(raw.collect())
+}
+
+/// `do_action( $hook, ...$args )` as a step of the action.
+async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
     let fire = async |w: &mut Write<'_>| {
-        crate::actions::do_action(w, PROFILE_UPDATE, args);
+        crate::actions::do_action(w, hook, args);
         Ok::<(), Error>(())
     };
     steps.run(fire).await;
@@ -372,6 +378,9 @@ async fn insert(
     if old.is_none() && step!(steps, user_id_by_login(&login)).is_some() {
         return Err(Error::Refused("existing_user_login"));
     }
+    if illegal(steps, &login).await {
+        return Err(Error::Refused("invalid_username"));
+    }
     let nicename = match &data.user_nicename {
         Some(name) if !is_empty_string(name) => sanitize_user_strict(name),
         _ => from_login(&login),
@@ -448,9 +457,12 @@ async fn insert(
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
     if old.is_none() {
+        let args = vec![Value::Int(id.cast_signed()), array(raw)];
+        fire(steps, "user_register", args).await;
         update_user_count(steps).await;
+    } else {
+        profile_update(steps, id, before, raw).await;
     }
-    profile_update(steps, id, before, raw).await;
     Ok(id)
 }
 

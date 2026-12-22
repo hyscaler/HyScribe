@@ -17,8 +17,8 @@
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
 /// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`, the
 /// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032), and the profile fields and sign in names it writes
-/// (`users`).
+/// (ADR 0032), and the profile fields and sign in names it writes, the
+/// accounts it creates and the visitor it signs in or out (`users`).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -1096,4 +1096,43 @@ interface users {
     /// where they were the old login, `profile_update` fires and every
     /// session of the user ends. The user's ID.
     update-login: func(id: u64, login: string) -> result<result<u64, string>, sdk-error>;
+
+    /// The calls below sign a visitor in or out or change their account:
+    /// each runs in a request still to be answered, its answer is kept by no
+    /// cache, and the extension checks its form's nonce before it, as PHP's
+    /// plugins do. No hash, key or session token is ever answered. Values are
+    /// as the visitor typed them, as `superglobals.post` answers them: the
+    /// host slashes them as WordPress's own forms do, so a password with a
+    /// quote is the same one at the login screen.
+    ///
+    /// `wp_insert_user( $userdata )` of a new account with `role`, one
+    /// `[users] create` names, which must exist and hold nothing beyond
+    /// `read` and the extension's own capabilities as the account is made.
+    /// `fields` are `user_login`, `user_pass`, `user_email`, `first_name`,
+    /// `last_name` and `display_name`. Without a `user_pass` the
+    /// host draws one nobody is told and sets `default_password_nag`. One
+    /// account a request, within the site's registration limits, past which
+    /// it answers `registerfail`. The user's ID.
+    insert-user: func(role: string, fields: list<tuple<string, string>>) -> result<result<u64, string>, sdk-error>;
+    /// `wp_update_user( $userdata )` of the current user's own account:
+    /// `fields` are those `[users] own` names. `password` is their current
+    /// password, which a new `user_pass` always needs, and a new `user_email` where the account may do more
+    /// than one `insert-user` creates: `empty_password` without it,
+    /// `incorrect_password` when it is wrong. A new password keeps the user
+    /// logged in here and nowhere else. The user's ID.
+    update-own: func(fields: list<tuple<string, string>>, password: option<string>) -> result<result<u64, string>, sdk-error>;
+    /// `wp_signon()` with a sign in name or address and a password, under
+    /// `[users] sign_in`, through the login screen's own checks and limits:
+    /// the session's cookies go with the answer, and the current user stays
+    /// who they were for the rest of the request. The user's ID, or each
+    /// error's code and message, as markup.
+    sign-on: func(login: string, password: string, remember: bool) -> result<result<u64, list<tuple<string, string>>>, sdk-error>;
+    /// `wp_set_current_user( $id )` and `wp_set_auth_cookie( $id, $remember )`
+    /// under `[users] sessions`, for the account this extension created with
+    /// `insert-user` in the same request, or for the current user. Any other
+    /// ID is `denied`.
+    start-session: func(id: u64, remember: bool) -> result<_, sdk-error>;
+    /// `wp_logout()` under `[users] log_out`: false where no one is logged
+    /// in.
+    log-out: func() -> result<bool, sdk-error>;
 }

@@ -1199,6 +1199,12 @@ async fn current(
                     under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
                 ),
             );
+            if let Some(running) = &running {
+                let peer = peer.as_ref().map(|axum::Extension(Peer(ip))| *ip);
+                running
+                    .viewer
+                    .visited(extensions::Visit::of(&now, &headers, peer));
+            }
             // `determine_locale()` reads the user's locale for such a query.
             let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");
             if let Some(running) = running.as_ref().filter(|_| user_locale) {

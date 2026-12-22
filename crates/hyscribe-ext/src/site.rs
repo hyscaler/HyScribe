@@ -6,10 +6,13 @@
 //! grant; the host has, before it calls any of these.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use hyscribe_phpser::Value;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
 use wasmtime::component::{ComponentType, Lift, Lower};
+
+use crate::Grants;
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
 #[derive(ComponentType, Lift, Clone, Copy, Debug, PartialEq, Eq)]
@@ -588,6 +591,36 @@ pub trait Site: Send + Sync {
     /// The user `id`'s sign in name changed to `login`, and their sessions
     /// ended: the ID, or the code of the check it failed.
     fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String>;
+    /// `wp_insert_user( $userdata )` of a new account with `role`, one
+    /// `grants` creates accounts with, which must hold no more than
+    /// [`Grants::modest`] lets it when the account is made; `fields` are
+    /// named by the host's list, their values as typed. Counted by the
+    /// registration limits. The ID, or the code of PHP's `WP_Error`.
+    fn insert_user(
+        &self,
+        role: &str,
+        fields: &[(String, String)],
+        grants: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone>;
+    /// `wp_update_user( $userdata )` of the current user with `fields`, each
+    /// one its grant names, its value as typed; `password` is their current one, checked before
+    /// a new password, and before a new address for an account that holds
+    /// more than [`Grants::modest`] gives.
+    fn update_own(
+        &self,
+        fields: &[(String, String)],
+        password: Option<&str>,
+        grants: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone>;
+    /// `wp_signon()` with a name and password as typed through the login
+    /// screen's checks and limits, the
+    /// cookies set on the request's answer.
+    fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone>;
+    /// `wp_set_current_user( $id )` and `wp_set_auth_cookie( $id, $remember )`;
+    /// the caller checks whose session it may start.
+    fn start_session(&self, id: u64, remember: bool) -> Result<(), NotDone>;
+    /// `wp_logout()`: false where no one is logged in.
+    fn log_out(&self) -> Result<bool, NotDone>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
     /// Whether a request's answer is still to be sent, so the cookies and
@@ -673,6 +706,19 @@ pub enum AttachmentCall {
     /// `wp_get_attachment_image( $id, $size, false, $attr )`, `$attr` the
     /// attributes' names and values.
     Image(u64, Value, Vec<(String, Vec<u8>)>),
+}
+
+/// What a sign in answers: the user's ID, or the code and the message, as
+/// markup, of each error of PHP's `WP_Error`.
+pub type SignedOn = Result<u64, Vec<(String, String)>>;
+
+/// Why an account call did nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotDone {
+    /// What the extension may not do (`sdk-error.denied`).
+    Denied(String),
+    /// The site could not do it (`sdk-error.failed`).
+    Failed(String),
 }
 
 /// Why a read the visitor's view bounds answered nothing.

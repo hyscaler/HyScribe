@@ -571,6 +571,45 @@ fn user_writes_are_kept() {
     );
 }
 
+#[test]
+fn account_calls_are_kept() {
+    let host = host();
+    let ann = [("user_login", "ann"), ("user_email", "ann@a.test")];
+    assert_eq!(users::wp_insert_user("customer", &ann), Ok(Ok(1)));
+    assert_eq!(users::start_session(1, true), Ok(()));
+    let name = [("first_name", "Ann")];
+    assert_eq!(users::update_own_account(&name, Some("old")), Ok(Ok(1)));
+    assert_eq!(users::wp_signon("ann", "secret", false), Ok(Ok(1)));
+    assert_eq!(users::wp_logout(), Ok(true));
+    host.state(|state| {
+        let writes = [
+            r#"insert customer [("user_login", "ann"), ("user_email", "ann@a.test")]"#,
+            "session 1 true",
+            r#"own [("first_name", "Ann")] Some("old")"#,
+            "sign on ann secret false",
+            "log out",
+        ];
+        assert_eq!(state.user_writes, writes);
+        state.user_refused = Some("incorrect_password".into());
+    });
+    let wrong = vec![("incorrect_password".to_string(), String::new())];
+    assert_eq!(users::wp_signon("ann", "x", false), Ok(Err(wrong)));
+    host.state(|state| {
+        for call in ["users.sign-on", "users.start-session", "users.log-out"] {
+            state.fails.insert(call);
+        }
+    });
+    assert_eq!(
+        users::wp_signon("ann", "x", false),
+        Err(failed("users.sign-on"))
+    );
+    assert_eq!(
+        users::start_session(1, false),
+        Err(failed("users.start-session"))
+    );
+    assert_eq!(users::wp_logout(), Err(failed("users.log-out")));
+}
+
 /// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.
 struct Plain;
 

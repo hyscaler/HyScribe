@@ -95,8 +95,8 @@ const WITHHELD: [&[u8]; 6] = [
     b"user_email",
 ];
 
-/// A user's roles and capabilities, which `profile_update` hands no
-/// extension, as none reads another user's.
+/// A user's roles and capabilities, which `profile_update` and
+/// `user_register` hand no extension, as none reads another user's.
 const ROLES: [&[u8]; 5] = [b"caps", b"cap_key", b"roles", b"allcaps", b"role"];
 
 /// `value` without the [`WITHHELD`] fields, nor with `user` a user's
@@ -138,7 +138,7 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    let user = hook == "profile_update";
+    let user = hook == "profile_update" || hook == "user_register";
     let args = args.into_iter().map(|arg| withheld(arg, user));
     Some(args.collect())
 }

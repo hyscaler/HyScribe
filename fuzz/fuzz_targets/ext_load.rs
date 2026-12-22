@@ -12,8 +12,9 @@ use std::sync::Arc;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
-    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
-    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, NotDone, ObjectKind, Outgoing,
+    OwnType, Package, Post, Removal, Request, SignedOn, Site, Superglobals, TermCall, Termed,
+    ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -191,6 +192,31 @@ impl Site for Empty {
     }
     fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, String> {
         Err("read only".into())
+    }
+    fn insert_user(
+        &self,
+        _: &str,
+        _: &[(String, String)],
+        _: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn update_own(
+        &self,
+        _: &[(String, String)],
+        _: Option<&str>,
+        _: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn sign_on(&self, _: &str, _: &str, _: bool) -> Result<SignedOn, NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn start_session(&self, _: u64, _: bool) -> Result<(), NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn log_out(&self) -> Result<bool, NotDone> {
+        Ok(false)
     }
     fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
         Ok(None)

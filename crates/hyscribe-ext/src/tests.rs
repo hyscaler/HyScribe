@@ -33,6 +33,8 @@ pub(crate) struct TestSite {
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
     pub(crate) unanswered: AtomicBool,
+    /// Its account calls fail.
+    failing: AtomicBool,
 }
 
 fn text(s: &str) -> Value {
@@ -63,6 +65,14 @@ fn fails(name: &str) -> Result<(), String> {
 }
 
 impl TestSite {
+    /// An account call's failure, while the site fails them.
+    fn failing(&self) -> Result<(), NotDone> {
+        match self.failing.load(Ordering::Relaxed) {
+            true => Err(NotDone::Failed(FAIL.into())),
+            false => Ok(()),
+        }
+    }
+
     pub(crate) fn new() -> Arc<TestSite> {
         let site = TestSite::default();
         held(&site.options).insert("ext_bytes".into(), Value::String(vec![0xff]));
@@ -653,6 +663,59 @@ impl Site for TestSite {
         Ok(Ok(id))
     }
 
+    /// The account calls are noted: a new user is 9, one named `taken` is
+    /// taken and `ext_shop` holds too much.
+    fn insert_user(
+        &self,
+        role: &str,
+        fields: &[(String, String)],
+        grants: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        self.failing()?;
+        if role == "ext_shop" {
+            return Err(NotDone::Denied("too much".into()));
+        }
+        if fields.iter().any(|(_, value)| value == "taken") {
+            return Ok(Err("existing_user_login".into()));
+        }
+        assert!(grants.modest("ext_cap"));
+        self.note(format!("insert {role} {fields:?}"));
+        Ok(Ok(9))
+    }
+
+    fn update_own(
+        &self,
+        fields: &[(String, String)],
+        password: Option<&str>,
+        _: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        self.failing()?;
+        self.note(format!("own {fields:?} {password:?}"));
+        Ok(Ok(7))
+    }
+
+    fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone> {
+        self.failing()?;
+        self.note(format!("sign on {login} {remember}"));
+        let wrong = ("incorrect_password".to_string(), "Wrong".to_string());
+        Ok(match password {
+            "secret" => Ok(9),
+            _ => Err(vec![wrong]),
+        })
+    }
+
+    fn start_session(&self, id: u64, remember: bool) -> Result<(), NotDone> {
+        self.failing()?;
+        self.note(format!("session {id} {remember}"));
+        Ok(())
+    }
+
+    fn log_out(&self) -> Result<bool, NotDone> {
+        self.failing()?;
+        self.note("log out".into());
+        Ok(true)
+    }
+
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
@@ -1083,7 +1146,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 130);
+    assert_eq!(extension.hooks().len(), 133);
     assert_eq!(
         extension.hooks().get(82),
         Some(&Hook {
@@ -2304,6 +2367,124 @@ fn users_are_written_as_granted() -> Result<(), Fault> {
     let refused = denied("[users] login_write is not in the manifest");
     assert!(round(&request, "ext_users").contains(&refused));
     assert_eq!(site.logged().len(), 1);
+    Ok(())
+}
+
+/// An account is created with a role `[users] create` names, once a request;
+/// a session starts for it or for the current user alone; each call answers
+/// for its own grant, and marks the answer as one visitor's.
+#[test]
+fn accounts_are_made_and_signed_in_as_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let whose = denied(
+        "a session starts for an account it created in this request, or for the current user",
+    );
+    assert!(!request.sending().personal);
+    let expected = [
+        whose.clone(),
+        denied("role editor is not under [users] create in the manifest"),
+        "Err(SdkError::Invalid(\"role is not a field of a new account\"))".into(),
+        "Ok(Ok(9))".into(),
+        "Ok(())".into(),
+        whose.clone(),
+        whose,
+        "Ok(())".into(),
+        denied("a request creates one account, in at most 10 tries"),
+        "Ok(Ok(7))".into(),
+        denied("user_url is not under [users] own in the manifest"),
+        "Ok(Ok(9))".into(),
+        "Ok(Err([(\"incorrect_password\", \"Wrong\")]))".into(),
+        "Ok(true)".into(),
+    ];
+    assert_eq!(round(&request, "ext_accounts"), expected.join(" "));
+    assert!(request.sending().personal);
+    let done = [
+        r#"insert ext_customer [("user_login", "ann"), ("user_pass", "secret")]"#,
+        "session 9 true",
+        "session 7 false",
+        r#"own [("first_name", "Ann"), ("user_pass", "new")] Some("old")"#,
+        "sign on ann true",
+        "sign on ann false",
+        "log out",
+    ];
+    assert_eq!(site.logged(), done);
+    // Ten tries of a name that is taken, no more.
+    let request = loaded.request(&TestSite::new());
+    let tried = request.filter("ext_accounts", text("tries"), &[]);
+    let tried = String::from_utf8_lossy(&tried.to_php_string()).into_owned();
+    assert_eq!(tried.matches("existing_user_login").count(), 10);
+    assert!(tried.ends_with(&format!(
+        "{}]",
+        denied("a request creates one account, in at most 10 tries")
+    )));
+    // The site's own failures and refusals.
+    let site = TestSite::new();
+    site.failing.store(true, Ordering::Relaxed);
+    let request = loaded.request(&site);
+    let failed = format!("Err(SdkError::Failed({FAIL:?}))");
+    let said = request.filter("ext_accounts", text("fail"), &[]);
+    let expected = [failed.as_str(); 6].join(" ");
+    assert_eq!(said, text(&expected));
+    site.failing.store(false, Ordering::Relaxed);
+    let request = loaded.request(&site);
+    let said = request.filter("ext_accounts", text("fail"), &[]);
+    let said = String::from_utf8_lossy(&said.to_php_string()).into_owned();
+    assert!(said.contains(&denied("too much")), "{said}");
+    assert!(site.logged().contains(&"session 7 false".to_string()));
+    Ok(())
+}
+
+/// Another extension's request never starts a session for the account one
+/// created: whose it is goes by the extension.
+#[test]
+fn an_account_is_its_creator_s_alone() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext2"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    request.0.created(1, 9);
+    assert!(request.0.created_by(1, 9));
+    assert!(!request.0.created_by(0, 9) && !request.0.created_by(1, 8));
+    Ok(())
+}
+
+/// Without its grant each account call is refused and reaches no site, and
+/// none runs where no answer is sent.
+#[test]
+fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            user_creates: Default::default(),
+            own_writes: Default::default(),
+            sign_in: false,
+            sessions: false,
+            log_out: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site = TestSite::new();
+    let request = Request::new(&host, &extensions, site.clone());
+    let said = round(&request, "ext_accounts");
+    assert_eq!(said.matches("Err(SdkError::Denied(").count(), 14, "{said}");
+    for key in ["sign_in", "sessions", "log_out"] {
+        assert!(said.contains(&format!("[users] {key} is not in the manifest")));
+    }
+    assert!(site.logged().is_empty());
+    let loaded = load(&["ext"], Limits::default())?;
+    site.unanswered.store(true, Ordering::Relaxed);
+    let said = round(&loaded.request(&site), "ext_accounts");
+    assert_eq!(said.matches("no answer is sent from here").count(), 14);
+    assert!(site.logged().is_empty());
     Ok(())
 }
 

@@ -1,0 +1,36 @@
+# jar	form: the visitor whose cookies the request sends and keeps (- for one
+# without any) and the fields posted, each `name=value` with ` & ` between
+# them, encoded as they are sent; SQL as the jar runs the form as SQL.
+-	op=role
+ann	op=join & user_login=ann & user_pass=It's "a\b" secret & user_email=ann@shop.test & first_name=Ann & last_name=O'Neil
+ann	op=who
+-	op=create & user_login=bea & user_email=bea@shop.test & first_name=Bea
+-	op=create & user_login=Cy <b>D</b>! & user_pass=0123 & user_email= cy@shop.test  & display_name=Cy "the \ cat" <i>D</i>
+-	op=create & user_login=other & user_pass=x & user_email=ANN@shop.test
+-	op=create & user_login=Ann & user_pass=x & user_email=free@shop.test
+-	op=create & user_login=<b> & user_pass=x & user_email=free@shop.test
+-	op=create & user_login=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa & user_pass=x & user_email=free@shop.test
+-	op=own & first_name=Nobody
+ann	op=own & first_name=Anne & last_name=O'Neil \ Jr & display_name=Anne O. & user_email=ann@shop.test
+SQL	UPDATE wp_users SET user_activation_key = '1:key' WHERE user_login = 'ann'
+ann	op=own & user_email=anne@shop.test
+ann	op=own & user_email=bea@shop.test
+ann	op=own & user_pass=new
+ann	op=own & user_pass=new & current=wrong
+ann	op=own & first_name=Ann & user_pass=N3w 'one' & current=It's "a\b" secret
+ann	op=who
+-	op=signon & log=ann & pwd=It's "a\b" secret
+-	op=signon & log=nobody & pwd=x
+-	op=signon & log=ann & pwd=
+SQL	UPDATE wp_users SET user_activation_key = '1:key' WHERE user_login = 'ann'
+two	op=signon & log=ann & pwd=N3w 'one' & remember=1
+two	op=who
+three	op=signon & log=anne@shop.test & pwd=N3w 'one'
+three	op=who
+three	op=own & user_pass=Third & current=N3w 'one'
+three	op=who
+two	op=who
+three	op=again & remember=1
+three	op=logout
+three	op=who
+-	op=logout

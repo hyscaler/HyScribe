@@ -75,7 +75,7 @@ async fn reader() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&saves()).await.unwrap()
 }
 
-fn saves() -> Database {
+pub(super) fn saves() -> Database {
     Database {
         name: "wordpress_saves".into(),
         ..fixture_database()
@@ -1318,7 +1318,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
 }
 
 /// `call` on a blocking thread, as an extension's host calls run.
-async fn asked<T: Send + 'static>(
+pub(super) async fn asked<T: Send + 'static>(
     live: &Arc<Live>,
     call: impl FnOnce(&Live) -> T + Send + 'static,
 ) -> T {

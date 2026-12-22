@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Plugins create a customer's account and sign them in
+
+- Built: SDK 0.9's `users` interface creates an account (`wp_insert_user()`), signs a user in with their password (`wp_signon()`), starts a session for the account just created (`wp_set_current_user()` and `wp_set_auth_cookie()`), lets the current user change their own names, address and password (`wp_update_user()`) and logs them out (`wp_logout()`), as a shop's checkout and account pages do. Each is a permission of its own, `[users] create`, `sign_in`, `sessions`, `own` and `log_out`, unchecked until approved
+- A session without a password starts only for the account the same plugin created in the same request, or for the current user. A new account's role is one approved for the plugin and is checked as the account is made: `read` and the plugin's own capabilities, nothing more
+- Passwords are hashed and checked by HyScribe, through the login screen's own code and limits; accounts count for their address with those made by registration, one a request. No hash, key or session token reaches a plugin, and an answer that signs someone in or out is kept by no cache
+- Deliberate differences: a new address of an account that may do more than a customer's needs the current password, which PHP leaves to the plugin, and an account with no role named is refused, where PHP takes the site's default one
+- `user_register` now fires for a new user, without the password, the address and the role, and the fields given as each plugin's grants read them; `illegal_user_logins` is asked for a new user's login and an updated one's
+- Tests: PHP's answers, login cookies and rows for 31 requests of a shop's account pages (`reference/accounts/golden.sh`), and each refusal
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

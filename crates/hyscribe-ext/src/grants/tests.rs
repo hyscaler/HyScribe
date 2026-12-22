@@ -35,6 +35,11 @@ fn grants() -> Grants {
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         user_writes: set(&["nickname", "description"]),
         login_write: true,
+        user_creates: set(&["wpseo_manager"]),
+        own_writes: set(&["user_email"]),
+        sign_in: true,
+        sessions: true,
+        log_out: true,
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
@@ -668,6 +673,7 @@ fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
         Err("[roles] core_capabilities needs [roles] names".into())
     );
     grants.core_capabilities = set(&[]);
+    grants.user_creates = set(&[]);
     assert_eq!(grants.check(), Ok(()));
 }
 
@@ -769,6 +775,11 @@ fn lists_what_it_asks_for() {
             "User meta it reads",
             "User fields it writes",
             "Sign in names it changes",
+            "Accounts it creates, by role",
+            "Fields of their own account a user changes with it",
+            "Signs users in",
+            "Starts sessions",
+            "Logs users out",
             "Signs with its schemes",
             "Image sizes it adds",
             "Database tables it creates",
@@ -803,19 +814,24 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
     assert_eq!(listed[30].1, ["description", "nickname"]);
     assert_eq!(listed[31].1, [crate::grants::LOGIN_WRITE]);
-    assert_eq!(listed[32].1, ["wpcf7_submission"]);
-    assert_eq!(listed[33].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[34].1, ["cf7_log"]);
+    assert_eq!(listed[32].1, ["wpseo_manager"]);
+    assert_eq!(listed[33].1, ["user_email"]);
+    assert_eq!(listed[34].1, [crate::grants::SIGN_IN]);
+    assert_eq!(listed[35].1, [crate::grants::SESSIONS]);
+    assert_eq!(listed[36].1, [crate::grants::LOG_OUT]);
+    assert_eq!(listed[37].1, ["wpcf7_submission"]);
+    assert_eq!(listed[38].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[39].1, ["cf7_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[40].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[36].1, ["shared_log"]);
+    assert_eq!(listed[41].1, ["shared_log"]);
     assert_eq!(
-        listed[37].1,
+        listed[42].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -824,7 +840,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[38].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[43].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -986,6 +1002,90 @@ fn users_are_written_as_granted() {
     let why = "user_registered is not a field [users] write names: display_name, \
                user_nicename, user_url, first_name, last_name, nickname, description";
     assert_eq!(other.check(), Err(why.into()));
+}
+
+/// `[users] create` names a role of its own or a subscriber's, never one
+/// that is a capability of WordPress's, as a role is a capability of its
+/// user; `[users] own` the fields a user changes of their own account.
+#[test]
+fn accounts_are_made_as_granted() {
+    let named = |creates: &[&str]| Grants {
+        roles: set(&["customer", "manage_options", "level_7"]),
+        user_creates: set(creates),
+        ..Grants::default()
+    };
+    let grants = named(&["customer", "subscriber"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.creates("customer"), Ok(()));
+    assert_eq!(
+        grants.creates("editor"),
+        Err("role editor is not under [users] create in the manifest".into())
+    );
+    for role in ["editor", "administrator", "contributor", "shop_manager"] {
+        let why = format!(
+            "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
+        );
+        assert_eq!(named(&[role]).check(), Err(why), "{role}");
+    }
+    for role in ["manage_options", "level_7"] {
+        let why = format!(
+            "{role} is WordPress's own capability: no account is created with a role of its name"
+        );
+        assert_eq!(named(&[role]).check(), Err(why), "{role}");
+    }
+    let own = |field: &str| Grants {
+        own_writes: set(&[field]),
+        ..Grants::default()
+    };
+    for field in OWN_FIELDS {
+        assert_eq!(own(field).check(), Ok(()));
+        assert_eq!(own(field).own_write(field), Ok(()));
+    }
+    assert_eq!(
+        own("user_email").own_write("user_pass"),
+        Err("user_pass is not under [users] own in the manifest".into())
+    );
+    assert_eq!(
+        own("role").check(),
+        Err(
+            "role is not a field [users] own names: first_name, last_name, display_name, \
+             user_email, user_pass"
+                .into()
+        )
+    );
+    assert_eq!(grants.users_flag(true, "sign_in"), Ok(()));
+    assert_eq!(
+        grants.users_flag(false, "sign_in"),
+        Err("[users] sign_in is not in the manifest".into())
+    );
+}
+
+/// What an account the extension creates may hold, and what one may do that
+/// counts as no more than that.
+#[test]
+fn a_modest_account_holds_read_and_its_own() {
+    let grants = Grants {
+        capabilities: set(&["shop_*", "edit_posts", "view_site_health_checks"]),
+        user_creates: set(&["customer"]),
+        ..Grants::default()
+    };
+    for cap in ["read", "level_0", "shop_buy"] {
+        assert!(grants.modest(cap) && grants.within(cap), "{cap}");
+    }
+    let more = [
+        "level_1",
+        "edit_posts",
+        "view_site_health_checks",
+        "other_cap",
+        "manage_options",
+    ];
+    for cap in more {
+        assert!(!grants.modest(cap) && !grants.within(cap), "{cap}");
+    }
+    for role in ["customer", "subscriber"] {
+        assert!(!grants.modest(role) && grants.within(role), "{role}");
+    }
+    assert!(!grants.within("editor"));
 }
 
 /// A constant is read only where the manifest names it.

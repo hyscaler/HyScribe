@@ -83,7 +83,15 @@ pub(crate) fn finished(
     for cookie in cookies.filter_map(|cookie| HeaderValue::try_from(cookie).ok()) {
         headers.append(header::SET_COOKIE, cookie);
     }
-    if sending.personal && !kept(headers) {
+    let session = running.viewer.cookies();
+    // A sign in or out is kept by no one, whatever the extension sent.
+    let private = !session.is_empty() || sending.personal && !kept(headers);
+    for cookie in session {
+        // A cookie's value is encoded and its path from the site's address.
+        let cookie = HeaderValue::try_from(cookie).unwrap_or(HeaderValue::from_static(""));
+        headers.append(header::SET_COOKIE, cookie);
+    }
+    if private {
         nocache(headers);
     }
     response

@@ -431,6 +431,21 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
+        "user-insert" => {
+            let data = crate::users::UserData {
+                user_login: Some(b"oracle-ann".to_vec()),
+                display_name: Some(b"Ann".to_vec()),
+                first_name: Some(b"Ann".to_vec()),
+                last_name: Some(b"O\\'Neil".to_vec()),
+                user_pass: Some(b"A pass phrase".to_vec()),
+                user_email: Some(b"ann@shop.test".to_vec()),
+                role: Some(b"subscriber".to_vec()),
+                ..crate::users::UserData::default()
+            };
+            crate::users::wp_insert_user(write, &data)
+                .await
+                .map_err(boxed)?;
+        }
         "user-update" => {
             let data = crate::users::UserData {
                 id: 1,
@@ -796,11 +811,24 @@ fn secrets_never_reach_an_extension() {
     let given = redacted("profile_update", args).unwrap();
     let expected = r#"[{"ID":"secret","data":{"ID":"secret"}},{"ID":"secret","data":{"ID":"secret"}},"user_pass"]"#;
     assert_eq!(json_list(given), expected);
-    // A user's roles are never read: `profile_update` leaves them out.
-    let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
+    // A user's roles are never read: the user actions leave them out, and
+    // the password a new account is given with them.
+    let names = [
+        "caps",
+        "cap_key",
+        "roles",
+        "allcaps",
+        "role",
+        "locale",
+        "user_pass",
+    ];
     let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
-    let given = redacted("profile_update", fields()).unwrap();
-    assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#);
+    for hook in ["profile_update", "user_register"] {
+        let given = redacted(hook, fields()).unwrap();
+        assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#, "{hook}");
+    }
+    let names = &names[..6];
+    let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
     assert_eq!(redacted("save_post", fields()), Some(fields()));
 }
 

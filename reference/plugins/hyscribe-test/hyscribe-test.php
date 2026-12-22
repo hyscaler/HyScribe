@@ -2729,6 +2729,97 @@ $hyscribe_test_cookie_ajax = function () {
 add_action( 'wp_ajax_ext_cookie', $hyscribe_test_cookie_ajax );
 add_action( 'wp_ajax_nopriv_ext_cookie', $hyscribe_test_cookie_ajax );
 
+// A new account from the form posted, as wc_create_new_customer() makes it:
+// without a password one is drawn, which the user is asked to change.
+function hyscribe_test_create_account() {
+	$data = array( 'role' => 'ext_customer' );
+	foreach ( array( 'user_login', 'user_pass', 'user_email', 'first_name', 'last_name', 'display_name' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$data[ $field ] = $_POST[ $field ];
+		}
+	}
+	$drawn = empty( $data['user_pass'] );
+	if ( $drawn ) {
+		$data['user_pass'] = wp_generate_password();
+	}
+	$id = wp_insert_user( $data );
+	if ( $drawn && ! is_wp_error( $id ) ) {
+		update_user_option( $id, 'default_password_nag', true, true );
+	}
+	return $id;
+}
+
+// The current user's account changed by the form posted, as WooCommerce's
+// save_account_details() changes it: a new password needs the current one.
+function hyscribe_test_change_account() {
+	$user = wp_get_current_user();
+	$data = array( 'ID' => $user->ID );
+	foreach ( array( 'user_pass', 'user_email', 'first_name', 'last_name', 'display_name' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$data[ $field ] = $_POST[ $field ];
+		}
+	}
+	if ( ! empty( $data['user_pass'] ) ) {
+		if ( empty( $_POST['current'] ) ) {
+			return new WP_Error( 'empty_password' );
+		}
+		if ( ! wp_check_password( $_POST['current'], $user->user_pass, $user->ID ) ) {
+			return new WP_Error( 'incorrect_password' );
+		}
+	}
+	return wp_update_user( $data );
+}
+
+// The Ajax action ext_account: what a shop does of a visitor's account.
+$hyscribe_test_account_ajax = function () {
+	$done = fn( $id ) => is_wp_error( $id ) ? implode( ',', $id->get_error_codes() ) : 'done';
+	switch ( $_POST['op'] ) {
+		case 'role':
+			add_role( 'ext_customer', 'Customer', array( 'read' => true ) );
+			$answer = 'done';
+			break;
+		case 'create':
+			$answer = $done( hyscribe_test_create_account() );
+			break;
+		case 'join':
+			$id     = hyscribe_test_create_account();
+			$answer = $done( $id );
+			if ( ! is_wp_error( $id ) ) {
+				wp_set_current_user( $id );
+				wp_set_auth_cookie( $id, true );
+				$answer .= get_current_user_id() === $id ? ' true' : ' false';
+			}
+			break;
+		case 'again':
+			wp_set_auth_cookie( get_current_user_id(), isset( $_POST['remember'] ) );
+			$answer = 'done';
+			break;
+		case 'signon':
+			$user   = wp_signon(
+				array(
+					'user_login'    => wp_unslash( $_POST['log'] ),
+					'user_password' => $_POST['pwd'],
+					'remember'      => isset( $_POST['remember'] ),
+				),
+				is_ssl()
+			);
+			$answer = is_wp_error( $user ) ? $done( $user ) : 'done ' . get_current_user_id();
+			break;
+		case 'own':
+			$answer = $done( hyscribe_test_change_account() );
+			break;
+		case 'logout':
+			wp_logout();
+			$answer = 'done ' . get_current_user_id();
+			break;
+		default:
+			$answer = is_user_logged_in() ? wp_get_current_user()->user_login : 'nobody';
+	}
+	wp_send_json( array( 'answer' => $answer ) );
+};
+add_action( 'wp_ajax_ext_account', $hyscribe_test_account_ajax );
+add_action( 'wp_ajax_nopriv_ext_account', $hyscribe_test_account_ajax );
+
 // The save actions of posts, terms, users, comments, meta and options, with
 // the post types, statuses and taxonomies their dynamic names take.
 function hyscribe_test_save_actions() {

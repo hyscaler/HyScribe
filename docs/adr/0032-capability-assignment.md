@@ -24,7 +24,7 @@ The owner decided capability assignment by the site's owner, in three parts: app
 A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
 
 - `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
-- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `users.login_write`, `database.personal`
+- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `users.login_write`, `users.sign_in`, `users.sessions`, `users.log_out`, `database.personal`
 - `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
 - `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
 
@@ -70,6 +70,11 @@ Each item, refused:
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `users.write:<field>` | `users::wp_update_user` naming the field answers `denied` and writes nothing (SDK 0.9) |
 | `users.login_write` | `users::update_login` answers `denied`; no login changes and no session ends (SDK 0.9) |
+| `users.create:<role>` | `users::wp_insert_user` with the role answers `denied` and no account is made (SDK 0.9) |
+| `users.own:<field>` | `users::update_own_account` naming the field answers `denied` and writes nothing (SDK 0.9) |
+| `users.sign_in` | `users::wp_signon` answers `denied`: no password is checked and no one is signed in (SDK 0.9) |
+| `users.sessions` | `users::start_session` answers `denied`: an account made at checkout signs in with its password afterwards (SDK 0.9) |
+| `users.log_out` | `users::wp_logout` answers `denied` and the session stays; WordPress's own logout link still ends it (SDK 0.9) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
@@ -81,7 +86,7 @@ Each item, refused:
 
 The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
 
-A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today there are two such rules. `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. A `request.script_cookies` name needs the `request.set_cookies` item that covers it, and goes the same way. The same holds for a plain hook that is plain only because an option is granted (`pre_option_ext` with `capabilities.options:ext`): refusing the option drops the hook, as the checks would otherwise refuse the plugin. A new rule of that kind is added in the grants' check and reaches the items with it.
+A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today there are three such rules. `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. A `request.script_cookies` name needs the `request.set_cookies` item that covers it, and a `users.create` role the `roles.names` item of that role (`subscriber` needs none), and each goes the same way. The same holds for a plain hook that is plain only because an option is granted (`pre_option_ext` with `capabilities.options:ext`): refusing the option drops the hook, as the checks would otherwise refuse the plugin. A new rule of that kind is added in the grants' check and reaches the items with it.
 
 A refused item never makes the host write anything of its own: the only data written is what the port writes through its approved items, which is data the PHP plugin writes when the same calls fail in PHP. The test plan below checks this against PHP.
 

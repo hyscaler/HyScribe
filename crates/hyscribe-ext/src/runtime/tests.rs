@@ -608,7 +608,13 @@ folders = [\"ext_uploads\", \"ext-logs\"]
     let earlier: String = earlier
         .split_inclusive('\n')
         .filter(|line| {
-            !line.starts_with("write = [\"user_nicename\"") && *line != "login_write = true\n"
+            let flags = ["login_write", "sign_in", "sessions", "log_out"];
+            !line.starts_with("write = [\"user_nicename\"")
+                && !line.starts_with("create = [\"ext_customer\"")
+                && !line.starts_with("own = [\"first_name\"")
+                && !flags
+                    .iter()
+                    .any(|flag| **line == format!("{flag} = true\n"))
         })
         .collect();
     let earlier = earlier.replace(

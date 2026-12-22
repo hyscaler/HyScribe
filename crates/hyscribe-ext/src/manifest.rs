@@ -45,7 +45,8 @@ pub const REQUIRES: &str = "0.9";
 pub const HEADERS: &str = "0.9";
 
 /// The first SDK with the `users` interface: the profile fields of
-/// `[users] write` and the sign in names of `[users] login_write`.
+/// `[users] write`, the sign in names of `[users] login_write` and the
+/// accounts of `[users] create`, `own`, `sign_in`, `sessions` and `log_out`.
 pub const USER_WRITES: &str = "0.9";
 
 /// The SDK versions without the `theme` world (ADR 0023).
@@ -201,6 +202,11 @@ impl Manifest {
                 user_meta: users.names("meta"),
                 user_writes: users.names("write"),
                 login_write: users.flag("login_write"),
+                user_creates: users.names("create"),
+                own_writes: users.names("own"),
+                sign_in: users.flag("sign_in"),
+                sessions: users.flag("sessions"),
+                log_out: users.flag("log_out"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
                 database: Tables {
@@ -317,6 +323,8 @@ impl Manifest {
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
             ("[users] write", &self.grants.user_writes, USER_WRITES),
+            ("[users] create", &self.grants.user_creates, USER_WRITES),
+            ("[users] own", &self.grants.own_writes, USER_WRITES),
         ];
         let early = keys
             .iter()
@@ -324,10 +332,15 @@ impl Manifest {
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
         }
-        if self.grants.login_write && !since(&self.sdk, USER_WRITES) {
-            return Err(format!(
-                "[users] login_write needs SDK {USER_WRITES} or later"
-            ));
+        let flags = [
+            ("login_write", self.grants.login_write),
+            ("sign_in", self.grants.sign_in),
+            ("sessions", self.grants.sessions),
+            ("log_out", self.grants.log_out),
+        ];
+        let early = flags.iter().find(|(_, on)| *on);
+        if let Some((key, _)) = early.filter(|_| !since(&self.sdk, USER_WRITES)) {
+            return Err(format!("[users] {key} needs SDK {USER_WRITES} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

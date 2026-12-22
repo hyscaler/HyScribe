@@ -144,6 +144,13 @@ pub struct Notice {
     info: bool,
 }
 
+impl Notice {
+    /// The error's code and its message, as markup.
+    pub fn error(&self) -> (&'static str, &str) {
+        (self.code, &self.text)
+    }
+}
+
 fn error(code: &'static str, text: String) -> Notice {
     Notice {
         code,
@@ -246,7 +253,7 @@ fn lost_password(site: &dyn Site, secure: bool) -> String {
 
 /// `wp_signon()` up to its cookies, which the caller sets: `wp_login` for
 /// the user the `authenticate` filters find.
-fn wp_signon(
+pub fn wp_signon(
     site: &dyn Site,
     session: &Session,
     (login, password): (&[u8], &[u8]),

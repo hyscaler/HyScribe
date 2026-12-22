@@ -948,6 +948,75 @@ async fn a_login_the_filter_lists_is_refused() {
     }
 }
 
+/// A new login the filter lists is refused as `wp_insert_user()` refuses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_login_the_filter_lists_is_refused() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Illegal(text("Root")));
+    rolled_back(async |write| {
+        let (listed, other) = hyscribe_model::hooks::within(Some(dispatch), async {
+            let listed = wp_insert_user(write, &new_user("root")).await;
+            (listed, wp_insert_user(write, &new_user("rooted")).await)
+        })
+        .await;
+        assert!(refused(listed, "invalid_username"));
+        assert!(other.is_ok());
+    })
+    .await;
+}
+
+/// An account is created with the password given, or with one nobody is
+/// told, which the admin asks its user to change.
+#[tokio::test]
+async fn an_account_is_created_with_or_without_a_password() {
+    rolled_back(async |write| {
+        let given = create_account(write, new_user("oracle-given"), false)
+            .await
+            .unwrap();
+        let mut others = Vec::new();
+        for (login, pass) in [("oracle-none", None), ("oracle-blank", some("0"))] {
+            let data = UserData {
+                user_pass: pass,
+                ..new_user(login)
+            };
+            others.push(create_account(write, data, true).await.unwrap());
+        }
+        let (_, row) = write.user(given).await.unwrap().unwrap();
+        assert!(check_password(b"A pass phrase", row.pass.as_bytes()));
+        let key = "default_password_nag";
+        let nag = get_metadata(write, Meta::User, given, key).await.unwrap();
+        assert!(nag.is_empty());
+        let pointers = "dismissed_wp_pointers";
+        let seen = get_metadata(write, Meta::User, given, pointers).await;
+        assert!(seen.unwrap().is_empty());
+        for id in others {
+            let (_, row) = write.user(id).await.unwrap().unwrap();
+            assert!(row.pass.starts_with("$wp$"));
+            assert!(!check_password(b"", row.pass.as_bytes()));
+            assert!(!check_password(b"0", row.pass.as_bytes()));
+            let nag = get_metadata(write, Meta::User, id, key).await.unwrap();
+            assert_eq!(nag, [text("1")]);
+            let seen = get_metadata(write, Meta::User, id, pointers).await;
+            assert_eq!(seen.unwrap(), [text("")]);
+        }
+        let taken = create_account(write, new_user("oracle-given"), false).await;
+        assert!(refused(taken, "existing_user_login"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_accounts_return_each_database_error() {
+    fails_at_each_step(nothing, async |write, ()| {
+        let data = UserData {
+            user_pass: None,
+            ..new_user("oracle-account")
+        };
+        create_account(write, data, true).await.map(drop)
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn login_changes_return_each_database_error() {
     let setup = async |write: &mut Write<'_>| insert_ok(write, new_user("oracle-change")).await;

@@ -4,7 +4,12 @@
 //! is personal data, behind `[users] profiles`; their meta is written only
 //! under the manifest's `[meta] keys`, never WordPress's own. Profile fields
 //! are written under `[users] write` and sign in names changed under
-//! `[users] login_write` (SDK 0.9).
+//! `[users] login_write`, accounts created under `[users] create`, the
+//! current user's own changed under `[users] own`, and the visitor signed in
+//! and out under `[users] sign_in`, `sessions` and `log_out` (SDK 0.9).
+
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::{ObjectKind, SdkError, Value, auth, context, meta};
 
@@ -48,15 +53,8 @@ pub fn get_user_by_email(email: &str) -> Result<Value, SdkError> {
 /// profile field `[users] write` names and its value slashed, as PHP takes
 /// it: the user's ID, or the code of PHP's `WP_Error`, as
 /// `invalid_user_id`.
-pub fn wp_update_user(
-    id: u64,
-    fields: &[(&str, &str)],
-) -> Result<Result<u64, alloc::string::String>, SdkError> {
-    let fields: alloc::vec::Vec<_> = fields
-        .iter()
-        .map(|(field, value)| ((*field).into(), (*value).into()))
-        .collect();
-    crate::sys::users::update_user(id, &fields)
+pub fn wp_update_user(id: u64, fields: &[(&str, &str)]) -> Result<Result<u64, String>, SdkError> {
+    crate::sys::users::update_user(id, &owned(fields))
 }
 
 /// The user `id`'s sign in name changed to `login` under `[users]
@@ -65,8 +63,67 @@ pub fn wp_update_user(
 /// `user_login_too_short`, `user_login_too_long`, `invalid_username` or
 /// `existing_user_login`, `empty_user_nicename` where nothing of it is left
 /// for a nicename that follows, or `invalid_user_id`.
-pub fn update_login(id: u64, login: &str) -> Result<Result<u64, alloc::string::String>, SdkError> {
+pub fn update_login(id: u64, login: &str) -> Result<Result<u64, String>, SdkError> {
     crate::sys::users::update_login(id, login)
+}
+
+fn owned(fields: &[(&str, &str)]) -> Vec<(String, String)> {
+    let fields = fields.iter();
+    fields
+        .map(|(field, value)| ((*field).into(), (*value).into()))
+        .collect()
+}
+
+/// `wp_insert_user( $userdata )` of a new account with `role`, one `[users]
+/// create` names, from `user_login`, `user_pass`, `user_email`,
+/// `first_name`, `last_name` and `display_name`, each as typed: the host
+/// slashes it, as WordPress's forms do. Without a
+/// `user_pass` the host draws one and sets `default_password_nag`. Check the
+/// form's nonce first. The user's ID, or the code of PHP's `WP_Error`, as
+/// `existing_user_email`, or `registerfail` past the site's registration
+/// limits.
+pub fn wp_insert_user(
+    role: &str,
+    fields: &[(&str, &str)],
+) -> Result<Result<u64, String>, SdkError> {
+    crate::sys::users::insert_user(role, &owned(fields))
+}
+
+/// `wp_update_user( $userdata )` of the current user's own account, each
+/// field one `[users] own` names, as typed. `password` is their current one, which a
+/// new `user_pass` needs, and a new `user_email` where the account may do
+/// more than a customer's: `empty_password` without it, `incorrect_password`
+/// when it is wrong. Check the form's nonce first.
+pub fn update_own_account(
+    fields: &[(&str, &str)],
+    password: Option<&str>,
+) -> Result<Result<u64, String>, SdkError> {
+    crate::sys::users::update_own(&owned(fields), password)
+}
+
+/// `wp_signon( $credentials )` as typed, under `[users] sign_in`: the cookies go with
+/// the answer, and the current user stays who they were until the next
+/// request. Check the form's nonce first. The user's ID, or each error's
+/// code and message, as markup.
+pub fn wp_signon(
+    login: &str,
+    password: &str,
+    remember: bool,
+) -> Result<Result<u64, Vec<(String, String)>>, SdkError> {
+    crate::sys::users::sign_on(login, password, remember)
+}
+
+/// `wp_set_current_user( $id )` and `wp_set_auth_cookie( $id, $remember )`
+/// under `[users] sessions`: for the account [`wp_insert_user`] created in
+/// this request, or the current user.
+pub fn start_session(id: u64, remember: bool) -> Result<(), SdkError> {
+    crate::sys::users::start_session(id, remember)
+}
+
+/// `wp_logout()` under `[users] log_out`: false where no one is logged in.
+/// Check the link's nonce first.
+pub fn wp_logout() -> Result<bool, SdkError> {
+    crate::sys::users::log_out()
 }
 
 /// `wp_rand( $min, $max )`, each bound at most 4294967295 from 0.

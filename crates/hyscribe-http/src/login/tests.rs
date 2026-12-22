@@ -39,13 +39,13 @@ async fn login_site(dir: Option<&std::path::Path>) -> Arc<Site> {
     })
 }
 
-pub(super) struct Reply {
-    pub(super) status: StatusCode,
-    pub(super) headers: HeaderMap,
-    pub(super) body: String,
+pub(crate) struct Reply {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: String,
 }
 
-pub(super) async fn send(
+pub(crate) async fn send(
     site: &Arc<Site>,
     method: &str,
     uri: &str,
@@ -467,7 +467,7 @@ async fn a_limited_guess_never_reaches_the_hash() {
 
 /// A clock that moves on by the whole wait each time it is read, so that a
 /// check waits for none.
-pub(super) fn hurried() -> std::time::Instant {
+pub(crate) fn hurried() -> std::time::Instant {
     static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let reads = READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

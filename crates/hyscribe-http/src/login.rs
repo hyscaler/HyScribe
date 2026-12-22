@@ -26,6 +26,7 @@ use hyscribe_render::site::Site as RenderSite;
 use hyscribe_write::users::{UserData, wp_set_password, wp_update_user};
 use tokio::runtime::Handle;
 
+use crate::comment_post::Unnamed;
 use crate::reads::Reads;
 use crate::redirect::{wp_safe_redirect, wp_sanitize_redirect, wp_validate_redirect};
 use crate::{Site, now};
@@ -176,7 +177,7 @@ pub(crate) struct LoginReads<'a> {
     pub(crate) action_post: Option<CapPost>,
     /// The client's address, which the login limits count; behind a proxy
     /// whose entry names none, no password is checked.
-    client: Result<Option<IpAddr>, crate::comment_post::Unnamed>,
+    client: Result<Option<IpAddr>, Unnamed>,
     /// The accounts whose password was checked, and whether it matched.
     checked: RefCell<Vec<(u64, bool)>>,
     /// The account and password of a match whose hash is in an old format,
@@ -324,6 +325,48 @@ impl<'a> LoginReads<'a> {
         let good = parsed.is_valid(&user.pass, &salt, self.now, post)
             && sessions.verify(user.id, parsed.token, self.now);
         good.then(|| (user.id, parsed.token.to_vec()))
+    }
+
+    /// The request comes from `client`, whom the login limits count.
+    pub(crate) fn counted_as(&mut self, client: Result<Option<IpAddr>, Unnamed>) {
+        self.client = client;
+    }
+
+    /// The request guesses a password: it takes its address's one turn to
+    /// check passwords.
+    fn guessing(&self) {
+        self.guess.set(true);
+        match &self.client {
+            Ok(client) => *self.turn.borrow_mut() = self.site.limiter.turn(*client),
+            // No turn: refused for this request alone, never as the proxy.
+            Err(unnamed) => eprintln!(
+                "login refused: the proxy's last X-Forwarded-For entry {:?} names no address",
+                unnamed.0
+            ),
+        }
+    }
+
+    /// Reads user `id` for their cookies and their password: whether they
+    /// are there.
+    pub(crate) fn find(&self, id: u64) -> bool {
+        let user = self.reads.wait(self.site.db.user(id));
+        user.and_then(|user| self.credentials(UserField::Login, &user.login))
+            .is_some_and(|found| found.id == id)
+    }
+
+    /// `wp_check_password()` of user `id`, found before, counted by the
+    /// login limits as a login's is.
+    pub(crate) fn confirms(&self, id: u64, password: &[u8]) -> bool {
+        self.guessing();
+        let user = self.user(self.found(id));
+        let matched = user.is_some_and(|user| self.check_password(&user, password));
+        if matched {
+            let checked = [(id, true)];
+            self.site.limiter.record(self.address(), &checked, self.now);
+        } else {
+            self.wp_login_failed(&[], &[]);
+        }
+        matched
     }
 
     /// Acts for a logged in user: their nonces.
@@ -489,15 +532,7 @@ impl LoginSite for LoginReads<'_> {
         let (name, priority) = LIMITS;
         let limits = move |user, _: &[u8], password: &[u8]| {
             if !hyscribe_phpser::is_empty_string(password) {
-                self.guess.set(true);
-                match &self.client {
-                    Ok(client) => *self.turn.borrow_mut() = self.site.limiter.turn(*client),
-                    // No turn: refused for this request alone, never as the proxy.
-                    Err(unnamed) => eprintln!(
-                        "login refused: the proxy's last X-Forwarded-For entry {:?} names no address",
-                        unnamed.0
-                    ),
-                }
+                self.guessing();
             }
             user
         };
@@ -823,7 +858,29 @@ fn logout(
             login::logout_confirmation(reads, request),
         );
     }
-    // `wp_destroy_current_session()`, then `wp_clear_auth_cookie()`.
+    let cleared = wp_logout(reads, names).into_iter();
+    headers.extend(cleared.map(|cookie| (header::SET_COOKIE, cookie)));
+    let redirect_to = match request
+        .request("redirect_to")
+        .and_then(Value::as_bytes)
+        .filter(|to| !hyscribe_phpser::is_empty_string(to))
+    {
+        Some(to) => addslashes(to),
+        None => {
+            let locale = reads.locale(reads.current.0);
+            let locale = String::from_utf8_lossy(&locale).into_owned();
+            reads
+                .login_url(&format!("?loggedout=true&wp_lang={locale}"))
+                .into_bytes()
+        }
+    };
+    let location = wp_safe_redirect(reads.site, &redirect_to, &reads.admin_url(""));
+    redirected(headers, location)
+}
+
+/// `wp_logout()` of the current user: `wp_destroy_current_session()`, then
+/// the cookies `wp_clear_auth_cookie()` sends.
+pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
     let (user, token) = &reads.current;
     // A visitor has no session token, so no session to end.
     if let Some(sessions) = reads.site.sessions.as_ref().filter(|_| !token.is_empty()) {
@@ -832,33 +889,11 @@ fn logout(
     }
     let expired = (reads.now - YEAR, reads.now);
     let admin_path = format!("{}hs-admin", names.site_path);
-    for name in [names.auth(false), names.auth(true)] {
-        headers.push((
-            header::SET_COOKIE,
-            set_cookie(&name, b" ", expired, &admin_path, false),
-        ));
-    }
-    for path in names.site_paths() {
-        headers.push((
-            header::SET_COOKIE,
-            set_cookie(&names.logged_in(), b" ", expired, path, false),
-        ));
-    }
-    let redirect_to = match request
-        .request("redirect_to")
-        .and_then(Value::as_bytes)
-        .filter(|to| !hyscribe_phpser::is_empty_string(to))
-    {
-        Some(to) => addslashes(to),
-        None => {
-            let locale = String::from_utf8_lossy(&reads.locale(*user)).into_owned();
-            reads
-                .login_url(&format!("?loggedout=true&wp_lang={locale}"))
-                .into_bytes()
-        }
-    };
-    let location = wp_safe_redirect(reads.site, &redirect_to, &reads.admin_url(""));
-    redirected(headers, location)
+    let auth = [names.auth(false), names.auth(true)];
+    let auth = auth.map(|name| set_cookie(&name, b" ", expired, &admin_path, false));
+    let paths = names.site_paths().into_iter();
+    let logged_in = paths.map(|path| set_cookie(&names.logged_in(), b" ", expired, path, false));
+    auth.into_iter().chain(logged_in).collect()
 }
 
 /// When a login's cookies and session expire: in two weeks when remembered,
@@ -972,16 +1007,25 @@ fn signon_writes(
     })
 }
 
-/// `wp_set_auth_cookie()` and the redirect after a login: the cookies and
-/// where to go, or `None` when the session cannot be kept.
-fn logged_in(
+/// How a login keeps its session: remembered or not, with secure cookies or
+/// not, and after `wp_signon()`'s writes or not.
+#[derive(Clone, Copy)]
+pub(crate) struct Keeping {
+    pub(crate) remember: bool,
+    pub(crate) secure: bool,
+    pub(crate) signon: bool,
+}
+
+/// `wp_set_auth_cookie()` of user `id`, found before, from the browser
+/// `agent`: a new session and its cookies, or `None` when it cannot be kept.
+pub(crate) fn wp_set_auth_cookie(
     reads: &LoginReads,
     names: &Names,
-    headers: &HeaderMap,
-    (id, remember, secure): (u64, bool, bool),
-    redirect_to: &[u8],
-) -> Option<(Vec<String>, String)> {
+    agent: &[u8],
+    (id, keeping): (u64, Keeping),
+) -> Option<Vec<String>> {
     let site = reads.site;
+    let (remember, secure) = (keeping.remember, keeping.secure);
     // The user was found by the check that let them in, and a site with no
     // sessions never lets anyone in, so neither is missing here.
     reads
@@ -996,28 +1040,54 @@ fn logged_in(
                 }
                 return None;
             };
-            let user = signon_writes(reads, user).ok()?;
+            let user = match keeping.signon {
+                true => signon_writes(reads, user).ok()?,
+                false => user,
+            };
             let expiration = expiration(reads.now, remember);
-            let agent = headers
-                .get(header::USER_AGENT)
-                .map_or(&b""[..], HeaderValue::as_bytes);
             let origin = Origin {
                 ip: b"",
                 ua: agent,
                 login: reads.now,
             };
             let token = sessions.create(id, expiration, &origin).ok()?;
-            let cookies = auth_cookies(
+            Some(auth_cookies(
                 reads,
                 names,
                 (&user, token.as_bytes()),
                 (remember, secure),
                 salts,
-            );
-            let caps = Capabilities::load(reads, site.db.prefix(), id);
-            let can = |cap: &str| caps.has_cap(reads, cap, &[]);
-            Some((cookies, location(reads, &can, (id, secure), redirect_to)))
+            ))
         })
+}
+
+/// The `User-Agent` a session records.
+pub(crate) fn agent(headers: &HeaderMap) -> &[u8] {
+    headers
+        .get(header::USER_AGENT)
+        .map_or(&b""[..], HeaderValue::as_bytes)
+}
+
+/// `wp_set_auth_cookie()` and the redirect after a login: the cookies and
+/// where to go, or `None` when the session cannot be kept.
+fn logged_in(
+    reads: &LoginReads,
+    names: &Names,
+    headers: &HeaderMap,
+    (id, remember, secure): (u64, bool, bool),
+    redirect_to: &[u8],
+) -> Option<(Vec<String>, String)> {
+    let keeping = Keeping {
+        remember,
+        secure,
+        signon: true,
+    };
+    let cookies = wp_set_auth_cookie(reads, names, agent(headers), (id, keeping));
+    cookies.map(|cookies| {
+        let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
+        let can = |cap: &str| caps.has_cap(reads, cap, &[]);
+        (cookies, location(reads, &can, (id, secure), redirect_to))
+    })
 }
 
 /// Where the login screen sends a user who logged in, who `can` what; with
@@ -1086,4 +1156,4 @@ pub(crate) mod limits;
 mod reset;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

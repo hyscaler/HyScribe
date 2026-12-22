@@ -82,6 +82,19 @@ pub struct Grants {
     pub user_writes: BTreeSet<String>,
     /// `[users] login_write`: it changes the names users sign in with.
     pub login_write: bool,
+    /// `[users] create`: the roles it creates accounts with, each one of
+    /// `[roles] names` or `subscriber` (SDK 0.9).
+    pub user_creates: BTreeSet<String>,
+    /// `[users] own`: the fields the logged in user changes of their own
+    /// account through it, each one of [`OWN_FIELDS`].
+    pub own_writes: BTreeSet<String>,
+    /// `[users] sign_in`: it signs a user in with their password.
+    pub sign_in: bool,
+    /// `[users] sessions`: it starts a session without a password, for an
+    /// account it created in the same request or the logged in user.
+    pub sessions: bool,
+    /// `[users] log_out`: it logs the current user out.
+    pub log_out: bool,
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
@@ -420,9 +433,29 @@ pub const USER_FIELDS: [&str; 7] = [
 /// what signs them in, reaches them or decides what they may do.
 const KEPT_USER_FIELDS: [&str; 5] = ["user_email", "user_pass", "user_login", "role", "roles"];
 
+/// The fields `[users] own` may name: what a shop's account page changes,
+/// the address and the password among them, of the logged in user alone.
+pub const OWN_FIELDS: [&str; 5] = [
+    "first_name",
+    "last_name",
+    "display_name",
+    "user_email",
+    "user_pass",
+];
+
+/// The one role of WordPress's own `[users] create` may name.
+const LEAST_ROLE: &str = "subscriber";
+
 /// What `[users] login_write` gives, as the screens say it.
 pub(crate) const LOGIN_WRITE: &str =
     "changes the names users sign in with, which signs them out everywhere";
+
+/// What `[users] sign_in`, `sessions` and `log_out` give, as the screens
+/// say it.
+pub(crate) const SIGN_IN: &str = "checks a user's password and signs them in";
+pub(crate) const SESSIONS: &str =
+    "signs in, without a password, an account it has just created or the current user again";
+pub(crate) const LOG_OUT: &str = "ends the current user's session";
 
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
@@ -628,6 +661,7 @@ impl Grants {
         });
         let logins = self.logins.then(|| "sign in names".to_string());
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
+        let flag = |on: bool, words: &str| on.then(|| words.to_string()).into_iter().collect();
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -729,6 +763,17 @@ impl Grants {
                 "Sign in names it changes",
                 login_write.into_iter().collect(),
             ),
+            (
+                "Accounts it creates, by role",
+                self.user_creates.iter().cloned().collect(),
+            ),
+            (
+                "Fields of their own account a user changes with it",
+                self.own_writes.iter().cloned().collect(),
+            ),
+            ("Signs users in", flag(self.sign_in, SIGN_IN)),
+            ("Starts sessions", flag(self.sessions, SESSIONS)),
+            ("Logs users out", flag(self.log_out, LOG_OUT)),
             (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
@@ -849,6 +894,7 @@ impl Grants {
         if !self.core_capabilities.is_empty() && self.roles.is_empty() {
             return Err("[roles] core_capabilities needs [roles] names".into());
         }
+        self.check_accounts()?;
         if let Some(post_type) = self
             .core_posts
             .iter()
@@ -900,6 +946,43 @@ impl Grants {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
         self.database.check()
+    }
+
+    /// The roles it creates accounts with, its own or a subscriber's, and
+    /// the fields of their account a user changes. A role is also a
+    /// capability of its user (`WP_User::get_role_caps()`), so one named as a
+    /// capability of WordPress's would give it.
+    fn check_accounts(&self) -> Result<(), String> {
+        if let Some(role) = self.unowned_role() {
+            return Err(format!(
+                "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
+            ));
+        }
+        if let Some(role) = self.user_creates.iter().find(|role| core_capability(role)) {
+            return Err(format!(
+                "{role} is WordPress's own capability: no account is created with a role of its name"
+            ));
+        }
+        if let Some(field) = self
+            .own_writes
+            .iter()
+            .find(|field| !OWN_FIELDS.contains(&field.as_str()))
+        {
+            return Err(format!(
+                "{field} is not a field [users] own names: {}",
+                OWN_FIELDS.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// A role `[users] create` names that is neither one it adds nor a
+    /// subscriber's, which [`Grants::check`] refuses and the items of ADR
+    /// 0032 never leave standing.
+    pub(crate) fn unowned_role(&self) -> Option<String> {
+        let mut roles = self.user_creates.iter();
+        let owned = |role: &str| role == LEAST_ROLE || self.roles.contains(role);
+        roles.find(|role| !owned(role)).cloned()
     }
 
     /// The cookies it sets and the headers it names: none of WordPress's or
@@ -1140,6 +1223,37 @@ impl Grants {
         allow(self.login_write, || {
             "[users] login_write is not in the manifest".into()
         })
+    }
+
+    /// An account created with the role `role`.
+    pub(crate) fn creates(&self, role: &str) -> Result<(), String> {
+        allow(self.user_creates.contains(role), || {
+            format!("role {role} is not under [users] create in the manifest")
+        })
+    }
+
+    /// The logged in user's own `field` changed.
+    pub(crate) fn own_write(&self, field: &str) -> Result<(), String> {
+        allow(self.own_writes.contains(field), || {
+            format!("{field} is not under [users] own in the manifest")
+        })
+    }
+
+    /// The flag `on` of `[users]`, named `key`.
+    pub(crate) fn users_flag(&self, on: bool, key: &str) -> Result<(), String> {
+        allow(on, || format!("[users] {key} is not in the manifest"))
+    }
+
+    /// Whether an account the extension creates may hold `cap`: `read`, the
+    /// lowest user level, or a capability of the extension's own.
+    pub fn modest(&self, cap: &str) -> bool {
+        cap == "read" || cap == "level_0" || self.own_capability(cap)
+    }
+
+    /// Whether an account that holds `name`, a capability or a role, may do
+    /// no more than one the extension creates.
+    pub fn within(&self, name: &str) -> bool {
+        self.modest(name) || name == LEAST_ROLE || self.user_creates.contains(name)
     }
 
     /// The user meta `key`: a profile's under `profiles`, its own under

@@ -168,6 +168,21 @@ return array(
 			delete_user_meta( 1, '_ext' );
 		},
 	),
+	'user-insert'           => array(
+		// Outside the admin, whose pointers' callback adds a meta of its own.
+		'setup'  => fn() => remove_action( 'user_register', array( 'WP_Internal_Pointers', 'dismiss_pointers_for_new_users' ) ),
+		'action' => fn() => wp_insert_user(
+			array(
+				'user_login'   => 'oracle-ann',
+				'display_name' => 'Ann',
+				'first_name'   => 'Ann',
+				'last_name'    => 'O\\\'Neil',
+				'user_pass'    => 'A pass phrase',
+				'user_email'   => 'ann@shop.test',
+				'role'         => 'subscriber',
+			)
+		),
+	),
 	'user-update'           => array(
 		'action' => fn() => wp_update_user(
 			array(

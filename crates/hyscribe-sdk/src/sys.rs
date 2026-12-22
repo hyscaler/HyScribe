@@ -1901,10 +1901,13 @@ pub mod headers {
 
 pub mod users {
     //! `users`: each write kept in `user_writes`, answering the user's ID
-    //! or the code of `user_refused`.
+    //! or the code of `user_refused`; a new account and the current user
+    //! are user 1.
 
     use alloc::format;
     use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
 
     use super::live;
     use super::types::SdkError;
@@ -1925,6 +1928,44 @@ pub mod users {
 
     pub fn update_login(id: u64, login: &str) -> Result<Result<u64, String>, SdkError> {
         kept("users.update-login", id, format!("login {id} {login}"))
+    }
+
+    pub fn insert_user(
+        role: &str,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, SdkError> {
+        kept("users.insert-user", 1, format!("insert {role} {fields:?}"))
+    }
+
+    pub fn update_own(
+        fields: &[(String, String)],
+        password: Option<&str>,
+    ) -> Result<Result<u64, String>, SdkError> {
+        let done = format!("own {fields:?} {password:?}");
+        kept("users.update-own", 1, done)
+    }
+
+    pub fn sign_on(
+        login: &str,
+        password: &str,
+        remember: bool,
+    ) -> Result<Result<u64, Vec<(String, String)>>, SdkError> {
+        let done = format!("sign on {login} {password} {remember}");
+        let answer = kept("users.sign-on", 1, done)?;
+        Ok(answer.map_err(|code| vec![(code, String::new())]))
+    }
+
+    pub fn start_session(id: u64, remember: bool) -> Result<(), SdkError> {
+        kept(
+            "users.start-session",
+            id,
+            format!("session {id} {remember}"),
+        )
+        .map(drop)
+    }
+
+    pub fn log_out() -> Result<bool, SdkError> {
+        kept("users.log-out", 0, "log out".into()).map(|_| true)
     }
 }
 

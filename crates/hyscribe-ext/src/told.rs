@@ -17,7 +17,7 @@ const LOGIN_FIRST: [&str; 3] = ["register_post", "retreive_password", "retrieve_
 /// meta as `[users] meta` names it. None where it is not told at all: a
 /// change of user meta it does not read.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
-    if hook == "profile_update" {
+    if hook == "profile_update" || hook == "user_register" {
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));
         return Some(Cow::Owned(args.collect()));
     }

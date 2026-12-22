@@ -302,7 +302,7 @@ pub trait Site {
     /// `register_block_template()`, in the order registered; none by
     /// default.
     fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
-        Vec::new()
+        vec![]
     }
 
     /// The sizes the active theme and the extensions add with

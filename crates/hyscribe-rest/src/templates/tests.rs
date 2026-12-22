@@ -479,18 +479,6 @@ fn registered_templates_are_answered() {
             "/?rest_route=/wp/v2/templates/twentytwentyfive//single-product",
         );
         assert_eq!(saved.status, 501);
-        // A theme's own template is planned as before.
-        let theme = ask(
-            content,
-            "POST",
-            "/?rest_route=/wp/v2/templates/twentytwentyfive//single",
-        );
-        assert_ne!(
-            theme.status,
-            501,
-            "{:?}",
-            String::from_utf8_lossy(&theme.body)
-        );
     });
 }
 

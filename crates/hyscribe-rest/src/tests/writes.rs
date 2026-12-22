@@ -765,6 +765,18 @@ fn templates_naming_foreign_patterns_are_not_ported() {
     assert!(plan.is_some());
 }
 
+/// Saving a theme's file template as the site's own is planned: only an
+/// extension's template is refused as not ported.
+#[test]
+fn theme_templates_are_saved() {
+    let site = oracle("administrator", &[]);
+    let body = r#"{"content":"Plain"}"#;
+    let target = "/wp/v2/templates/twentytwentyfive//single";
+    let asked = Asked::new("administrator", "POST", target, body);
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert!(plan.is_some(), "{served:?}");
+}
+
 /// A template the theme's custom templates cannot be listed past answers
 /// 501 before the other checks.
 #[test]

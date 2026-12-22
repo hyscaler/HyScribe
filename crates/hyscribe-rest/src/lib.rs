@@ -1081,8 +1081,10 @@ fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option
         get,
         ..Params::default()
     };
-    let sanitized = sanitize_params(context, &mut params, &endpoint.args).ok();
-    let allowed = sanitized.map(|()| allowed(context, &permissions, matched.methods, &params));
+    let checked = has_valid_params(context, &params, &endpoint.args)
+        .and_then(|()| sanitize_params(context, &mut params, &endpoint.args))
+        .ok();
+    let allowed = checked.map(|()| allowed(context, &permissions, matched.methods, &params));
     let allowed = allowed.filter(|allowed| !allowed.is_empty())?;
     let allow = allowed.into_iter().map(text).collect();
     Some(object([("allow", response::list(allow))]))

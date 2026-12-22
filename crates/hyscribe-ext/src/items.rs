@@ -76,6 +76,7 @@ const LISTS: &[(&str, List)] = &[
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
+    ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("users.login_write", |g| &mut g.login_write),
@@ -155,6 +156,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
+    ("init.reads", "Reads at load"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -208,6 +210,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         }
         "capabilities.mail" => "wp_mail()".into(),
         "request.client" => "the client's address, user agent and referer".into(),
+        "init.reads" => "its own transients and tables, as it loads".into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
@@ -413,6 +416,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_writes: _,
         hosts: _,
         client: _,
+        init_reads: _,
         profiles: _,
         logins: _,
         widgets: _,

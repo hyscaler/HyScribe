@@ -210,7 +210,19 @@ pub(crate) struct State {
     /// The extension's installed folder, its package's files.
     pub(crate) folder: PathBuf,
     /// The options `init` read and what each was.
-    pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
+    pub(crate) init_reads: Vec<InitRead>,
+}
+
+/// What `init` read, kept to load it again when the answer would differ.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum InitRead {
+    /// An option and what it was.
+    Option(String, Option<hyscribe_phpser::Value>),
+    /// A transient (or a site transient) and what it was.
+    Transient(String, bool, Option<hyscribe_phpser::Value>),
+    /// The extension's `slug` and the count of its writes to tables
+    /// when a statement of its own tables ran.
+    Writes(String, u64),
 }
 
 impl State {

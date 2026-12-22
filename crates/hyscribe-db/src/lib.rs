@@ -482,6 +482,13 @@ impl Db {
         self.site.refresh();
     }
 
+    /// How many writes of other HyScribe processes of the installation this
+    /// one has seen through the stamp file (ADR 0026), looking at it first;
+    /// it counts with the object cache off as well.
+    pub fn outside_writes(&self) -> u64 {
+        self.site.outside()
+    }
+
     /// Calls `listener` with what each committed action of any [`Writer`]
     /// of this site wrote, once it is committed, and on each flush. It runs
     /// on the committing task, so it must return quickly (ADR 0026).

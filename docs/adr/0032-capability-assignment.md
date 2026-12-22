@@ -24,7 +24,7 @@ The owner decided capability assignment by the site's owner, in three parts: app
 A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
 
 - `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
-- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `users.login_write`, `database.personal`
+- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `init.reads`, `users.profiles`, `users.logins`, `users.login_write`, `database.personal`
 - `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
 - `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
 
@@ -67,6 +67,7 @@ Each item, refused:
 | `roles.copy_from` | `roles::add_from` and `roles::sync` from it answer false and change nothing (amendment 2026-12-17) |
 | `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
+| `init.reads` | `transients::get` and `db::query` in `init` answer `failed` as they always did there ("runs in a request, not in init") |
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `users.write:<field>` | `users::wp_update_user` naming the field answers `denied` and writes nothing (SDK 0.9) |

@@ -72,3 +72,52 @@ fn another_process_s_write_shows_once_the_stamp_changes() {
     assert!(named(port, "Flushed"));
     assert_eq!(run(&["service", "stop"]).code, 0);
 }
+
+/// A command run in a process of its own, `hyscribe cron run` or `cache
+/// flush`, replaces the stamp file, which an extension's `init` that read its
+/// own tables is loaded again by, and which is written and looked at with the
+/// object cache off as well.
+#[test]
+fn a_command_of_another_process_counts_as_a_write_with_the_cache_off() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    saves_with(&[
+        "UPDATE wp_posts SET post_status = 'future' WHERE ID = 1".into(),
+        format!("UPDATE wp_options SET option_value = '{CRON}' WHERE option_name = 'cron'"),
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut env = site_env(home);
+    for (key, value) in [
+        ("MODE", "primary"),
+        ("DB_NAME", "wordpress_saves"),
+        ("DISABLE_WP_CRON", "true"),
+        ("OBJECT_CACHE", "off"),
+    ] {
+        env.insert(key.into(), value.into());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let database = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let db = runtime
+        .block_on(hyscribe_db::Db::connect(&database))
+        .unwrap();
+    db.configure_cache(Some(hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(home.join("cache/object-cache.stamp")),
+        clock: std::time::Instant::now,
+    }));
+    let before = db.outside_writes();
+    assert_eq!(db.outside_writes(), before);
+    child_run("cron run", &env, home);
+    assert_eq!(db.outside_writes(), before + 1);
+    child_run("cache flush", &env, home);
+    assert_eq!(db.outside_writes(), before + 2);
+    db.configure_cache(None);
+}

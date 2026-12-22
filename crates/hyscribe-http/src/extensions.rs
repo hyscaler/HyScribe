@@ -89,6 +89,32 @@ const NO_FETCHES: &str = "outbound requests are off";
 /// Database work of an extension's host call, run in an action's `Write`.
 use hyscribe_write::actions::Job;
 
+/// The writes extensions made to their tables in this process, by slug, and
+/// the table changes (`dbDelta()`, `DROP`, `TRUNCATE`) of any of them: what
+/// an `init` that read its own tables is loaded again by.
+static WRITES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts a write of the extension `slug`, or a table change for none.
+fn written(slug: Option<&str>) {
+    match slug {
+        Some(slug) => *lock(&WRITES).entry(slug.to_string()).or_default() += 1,
+        None => {
+            CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// A write of an extension's, counted by [`written`] when dropped.
+struct Counted(String);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        written(Some(&self.0));
+    }
+}
+
 /// Where an extension's database calls run.
 enum Through {
     /// Each in a transaction of its own, committed at once; an extension's
@@ -1781,6 +1807,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
+        written(None);
         let queries = queries.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let delta = self.ask(Box::new(move |write| {
@@ -1796,6 +1823,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn drop_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().drop_own(&name).await })
@@ -1803,6 +1831,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn truncate_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
@@ -1824,6 +1853,9 @@ impl hyscribe_ext::Site for Live {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
+        // Counted when the call ends, whichever way it does.
+        let _counted = (statement.kind() != Kind::Select || statement.locking())
+            .then(|| Counted(slug.to_string()));
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -1853,6 +1885,15 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
+
+    fn writes(&self, slug: &str) -> u64 {
+        let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
+        let outside = match &self.0 {
+            Through::Own(_, db, ..) => db.outside_writes(),
+            Through::Action(_) => 0,
+        };
+        own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A transaction on a connection of the writer's in a page view, none
@@ -2636,6 +2677,14 @@ impl Acted {
     /// What went wrong in the extensions so far.
     pub(crate) fn reports(&self) -> Vec<Report> {
         self.request.reports()
+    }
+}
+
+/// An action's writes land when it ends, which counts as a write of every
+/// extension, so one that read its own tables in `init` loads again.
+impl Drop for Acted {
+    fn drop(&mut self) {
+        written(None);
     }
 }
 

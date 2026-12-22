@@ -655,3 +655,20 @@ fn requires_names_what_it_asks_for_from_sdk_0_9() {
     }
     assert!(since("0.9", REQUIRES) && !since("0.8", REQUIRES));
 }
+
+/// `[init] reads` is a flag of SDK 0.9, and a key that is not it is refused.
+#[test]
+fn init_reads_are_a_flag_of_sdk_0_9() {
+    let asks = "[init]\nreads = true\n";
+    let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
+    let new = sdk(&plugin(asks), "sdk = \"0.9\"");
+    assert!(Manifest::parse(new.as_bytes()).unwrap().grants.init_reads);
+    let none = sdk(&plugin("[init]\nreads = false\n"), "sdk = \"0.9\"");
+    assert!(!Manifest::parse(none.as_bytes()).unwrap().grants.init_reads);
+    assert_eq!(
+        refused(&plugin(asks)),
+        "[init] reads needs SDK 0.9 or later"
+    );
+    let other = sdk(&plugin("[init]\nwrites = true\n"), "sdk = \"0.9\"");
+    assert!(refused(&other).contains("writes"));
+}

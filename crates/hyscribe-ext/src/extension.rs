@@ -416,7 +416,7 @@ pub struct Extension {
     /// Its blocks with a `block.json`.
     pub(crate) block_types: Vec<BlockType>,
     /// The options its `init` read and what each was.
-    pub(crate) init_reads: Vec<(String, Option<Value>)>,
+    pub(crate) init_reads: Vec<crate::host::InitRead>,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
     pub(crate) disabled: AtomicBool,

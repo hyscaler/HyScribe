@@ -91,6 +91,10 @@
  *   its template parts of `parts/` through the filters a store plugin uses
  *   (`get_block_templates`, `pre_get_block_file_template`, and a render
  *   callback of `core/template-part` for its own theme)
+ * - while the option `ext_init` is `taxonomies`, `init` registers a taxonomy
+ *   for the transient `ext_cache`'s value and one for the `level` of each row
+ *   of its own table, as WooCommerce registers its attribute taxonomies from
+ *   a transient and the table behind it
  * - while `ext_hooks` is `shop`, activation adds its role holding core
  *   capabilities, gives its own capability to the administrator, creates
  *   two pages as a store plugin creates its own, and writes terms, term meta
@@ -115,8 +119,28 @@ add_action(
 		if ( get_option( 'ext_catalog' ) ) {
 			hyscribe_test_catalog();
 		}
+		if ( 'taxonomies' === get_option( 'ext_init' ) ) {
+			hyscribe_test_init_taxonomies();
+		}
 	}
 );
+
+// Taxonomies named by what the plugin stored: a transient and its table's rows.
+function hyscribe_test_init_taxonomies() {
+	global $wpdb;
+	$names  = array();
+	$cached = get_transient( 'ext_cache' );
+	if ( is_string( $cached ) && '' !== $cached ) {
+		$names[] = $cached;
+	}
+	$table = $wpdb->prefix . 'ext_log';
+	foreach ( (array) $wpdb->get_col( "SELECT level FROM $table ORDER BY id" ) as $level ) {
+		$names[] = $level;
+	}
+	foreach ( $names as $name ) {
+		register_taxonomy( $name, array(), array( 'show_in_rest' => true ) );
+	}
+}
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
 function hyscribe_test_catalog() {

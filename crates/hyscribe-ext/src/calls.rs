@@ -27,7 +27,7 @@ use crate::extension::{
     Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
+use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
@@ -329,6 +329,24 @@ impl State {
         self.live().map(|(site, _, _)| site)
     }
 
+    /// The site a read of the extension's own data runs on: the request's,
+    /// or in `init`, with `[init] reads` approved, the site it loads on.
+    /// Where `init` has no such grant the call answers as every call that
+    /// runs in a request does.
+    fn reading_site(&self) -> Result<&Arc<dyn Site>, SdkError> {
+        match &self.phase {
+            Phase::Live { site, .. } => Ok(site),
+            Phase::Init => {
+                self.grants
+                    .init_read()
+                    .map_err(|_| SdkError::Failed(IN_REQUEST.into()))?;
+                self.init_site
+                    .as_ref()
+                    .ok_or(SdkError::Failed("init loads on no site".into()))
+            }
+        }
+    }
+
     fn registering(&mut self) -> Result<&mut Registrations, SdkError> {
         match self.phase {
             Phase::Init => Ok(&mut self.registered),
@@ -519,7 +537,8 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             let site = state.init_site.as_ref();
             let value = site.map(|site| site.get_option(name)).transpose();
             let value = value.map_err(failed)?.flatten();
-            state.init_reads.push((name.to_string(), value.clone()));
+            let read = InitRead::Option(name.to_string(), value.clone());
+            state.init_reads.push(read);
             value
         }
     };
@@ -622,9 +641,21 @@ fn transient(state: &State, name: &str, site: bool) -> Result<(), SdkError> {
     Ok(())
 }
 
-fn get_transient(state: &State, (name, site): (String, bool)) -> Result<Option<Lifted>, SdkError> {
+/// `get_transient( $name )`; in `init`, with `[init] reads`, the read kept so
+/// a change to the transient loads the extension again.
+fn get_transient(
+    state: &mut State,
+    (name, site): (String, bool),
+) -> Result<Option<Lifted>, SdkError> {
     transient(state, &name, site)?;
-    let value = state.site()?.get_transient(&name, site).map_err(failed)?;
+    let value = state
+        .reading_site()?
+        .get_transient(&name, site)
+        .map_err(failed)?;
+    if matches!(state.phase, Phase::Init) {
+        let read = InitRead::Transient(name, site, value.clone());
+        state.init_reads.push(read);
+    }
     value.as_ref().map(crossed).transpose()
 }
 
@@ -2077,7 +2108,7 @@ pub(crate) fn constant_value(text: String) -> Value {
 /// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
 fn database(state: &State) -> Result<(String, String), SdkError> {
     state
-        .site()
+        .reading_site()
         .and_then(|site| site.database().map_err(failed))
 }
 
@@ -2358,17 +2389,23 @@ fn query_db(
     state: &mut State,
     pieces: Vec<Fragment>,
 ) -> wasmtime::Result<Result<Answered, SdkError>> {
-    let site =
-        table_prefix(state).and_then(|prefix| state.site().cloned().map(|site| (prefix, site)));
+    let site = table_prefix(state)
+        .and_then(|prefix| state.reading_site().cloned().map(|site| (prefix, site)));
+    let loading = matches!(state.phase, Phase::Init);
     let ready = site.and_then(|(prefix, site)| {
-        let readers = readers(state, &site)?;
+        // In `init` only the extension's own tables are read, no user rows.
+        let readers = match loading {
+            true => Shown::Me(0),
+            false => readers(state, &site)?,
+        };
         let scopes = state.grants.scopes(readers);
         let tables = &state.grants.database;
+        let none = std::collections::BTreeSet::new();
         let policy = Policy {
             prefix: &prefix,
             own: &tables.own,
-            read: &tables.read,
-            write: &tables.write,
+            read: if loading { &none } else { &tables.read },
+            write: if loading { &none } else { &tables.write },
             personal: tables.personal,
             scopes: &scopes,
         };
@@ -2377,6 +2414,10 @@ fn query_db(
         let checked = checked?;
         if checked.kind() == Kind::Truncate {
             no_transaction(state)?;
+        }
+        if loading && (checked.kind() != Kind::Select || checked.locking()) {
+            let why = "init reads its own tables with a SELECT that locks nothing";
+            return Err(SdkError::Invalid(why.into()));
         }
         Ok((checked, site))
     });
@@ -2392,6 +2433,16 @@ fn query_db(
         bytes,
     };
     state.queried = true;
+    // Kept before the statement runs, so a write after it loads `init` again.
+    if loading
+        && !state
+            .init_reads
+            .iter()
+            .any(|read| matches!(read, InitRead::Writes(..)))
+    {
+        let writes = InitRead::Writes(state.slug.to_string(), site.writes(&state.slug));
+        state.init_reads.push(writes);
+    }
     let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
@@ -3962,7 +4013,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "translate-plural" => |cx: Cx<'_>, args| Ok((translate_plural(cx.data(), args),)),
         }),
         interface!(linker, "transients", 1, {
-            func_wrap "get" => |cx: Cx<'_>, args| answer(get_transient(cx.data(), args)),
+            func_wrap "get" => |mut cx: Cx<'_>, args| answer(get_transient(cx.data_mut(), args)),
             func_wrap "set" => |cx: Cx<'_>, args| answer(set_transient(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_transient(cx.data(), args)),
         }),

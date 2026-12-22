@@ -30,6 +30,8 @@ pub(crate) struct TestSite {
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
+    /// What `writes` counts, the tests' own to move.
+    pub(crate) writes: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
@@ -816,6 +818,10 @@ impl Site for TestSite {
             TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
         }
+    }
+
+    fn writes(&self, _: &str) -> u64 {
+        self.writes.load(Ordering::Relaxed)
     }
 
     /// Keeps each call in the log; `ext_sql` names what fails (`begin`,

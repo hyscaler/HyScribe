@@ -56,6 +56,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
         "request.client",
+        "init.reads",
         "request.cookies:ext_pref",
         "request.set_cookies:ext_pref",
         "request.script_cookies:ext_c_*",
@@ -205,6 +206,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         client: true,
+        init_reads: true,
         profiles: true,
         logins: true,
         user_meta: one(),
@@ -433,6 +435,13 @@ fn every_item_is_described() {
         (
             "Reads of the request",
             "the client's address, user agent and referer".into()
+        )
+    );
+    assert_eq!(
+        said("init.reads"),
+        (
+            "Reads at load",
+            "its own transients and tables, as it loads".into()
         )
     );
     assert!(said("users.profiles").1.starts_with("display names"));

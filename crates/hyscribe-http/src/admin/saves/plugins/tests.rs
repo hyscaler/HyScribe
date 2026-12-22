@@ -4572,3 +4572,116 @@ fn faults_are_described_for_the_screen() {
     let long = described(Fault::Trap("x".repeat(REASON_LIMIT + 50)));
     assert_eq!(long.len(), "it trapped: ".len() + REASON_LIMIT);
 }
+
+/// The taxonomies an extension registers in `init` from a transient and its
+/// own table, and which of them exist after each change, are PHP's
+/// (`reference/plugins/init-golden.sh`): a change of the transient shows at
+/// the next request, one of the table once the host has heard of a write
+/// (here another process's, through the stamp file of the object cache).
+#[tokio::test(flavor = "multi_thread")]
+async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let execute = async |sql: &str| crate::tests::private_views::execute(&config, sql).await;
+    execute(include_str!("../../../../../../reference/plugins/init.sql")).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let taxonomies = Value::String(b"taxonomies".to_vec());
+    update_option(&mut write, "ext_init", &taxonomies, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    // Another process's write is told by the stamp file, which the object
+    // cache keeps whether it is on or not.
+    let stamp = dir.path().join("object-cache.stamp");
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    db.configure_cache(Some(hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(stamp.clone()),
+        clock: std::time::Instant::now,
+    }));
+    let touch = |state: &str| {
+        let made = dir.path().join("stamp.new");
+        std::fs::write(&made, state).unwrap();
+        std::fs::rename(&made, &stamp).unwrap();
+    };
+    let golden = include_str!("../../../../tests/golden/extension-init.tsv");
+    let states = include_str!("../../../../../../reference/plugins/init-states.list");
+    let mut failures = Vec::new();
+    let mut seen = 0;
+    for (state, sql) in states
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('\t'))
+    {
+        execute(sql).await;
+        let rows: Vec<_> = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|row| row[0] == state)
+            .collect();
+        let observed = async |row: &Vec<&str>| {
+            let response = live(&site, row[1], "").await;
+            let status = response.status().as_str().to_string();
+            let page = page_of(response).await;
+            if row[1].starts_with("/?rest_route=") {
+                let names: Vec<&str> = page
+                    .split("\"slug\":\"")
+                    .skip(1)
+                    .filter_map(|part| part.split('"').next())
+                    .collect();
+                return (status, names.join(","), String::new());
+            }
+            let title = page.find("<title>").unwrap();
+            let title = page.get(title..page.find("</title>").unwrap() + 8).unwrap();
+            (status, title.to_string(), body_tag(&page))
+        };
+        let expected = |row: &Vec<&str>| {
+            let hex = |text: &str| String::from_utf8(hyscribe_testkit::unhex(text)).unwrap();
+            let mut first = hex(row[3]);
+            let second = hex(row[4]);
+            // The REST API lists core's taxonomies only, not an extension's,
+            // which PHP lists with `show_in_rest`.
+            if row[1].starts_with("/?rest_route=") {
+                let core: Vec<&str> = first
+                    .split(',')
+                    .filter(|name| !name.starts_with("ext_"))
+                    .collect();
+                first = core.join(",");
+            }
+            (row[2].to_string(), first, second)
+        };
+        touch(state);
+        for row in rows {
+            seen += 1;
+            let ours = observed(&row).await;
+            if ours != expected(&row) {
+                failures.push(format!("{state} {}: {ours:?}", row[1]));
+            }
+        }
+    }
+    db.configure_cache(None);
+    assert_eq!(seen, golden.lines().count());
+    assert_eq!(failures, Vec::<String>::new());
+}

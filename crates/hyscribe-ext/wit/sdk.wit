@@ -27,6 +27,9 @@
 /// - `block-templates`: the block templates a plugin registers
 /// - `admin`'s settings errors
 /// - `assets`' script modules
+/// - `terms`' `count-posts` and `set-count` for the count callback of a
+///   taxonomy of the plugin's own, `content`'s `register-post-status` and
+///   `post-writes`' `untrash` of a page
 package hyscribe:sdk@0.9.0;
 
 interface types {

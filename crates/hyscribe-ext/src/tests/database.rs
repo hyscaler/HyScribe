@@ -562,6 +562,7 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
         failed("a page is inserted in activate and upgrade only"),
         denied(OUTSIDE),
         denied(OUTSIDE),
+        failed("a page is untrashed in activate and upgrade only"),
     ];
     assert_eq!(shop_round(&request), expected.join(" "));
     let logged = site.logged();
@@ -684,6 +685,47 @@ fn activation_opens_a_shop() -> Result<(), Fault> {
     assert_eq!(request.uninstall(0), Ok(()));
     let refused = r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#;
     assert_eq!(site.option("ext_locale"), Some(text(refused)));
+    Ok(())
+}
+
+/// Activation takes a page out of the trash, as an installer reuses the
+/// page it made; no page of that ID answers false.
+#[test]
+fn activation_untrashes_a_page() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    for (probe, answer) in [("45", "true"), ("46", "false")] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", "untrash");
+        site.set_option("ext_probe", probe);
+        assert_eq!(loaded.request(&site).activate(0), Ok(()));
+        assert_eq!(site.option("ext_locale"), Some(text(answer)));
+        let logged = site.logged();
+        assert_eq!(
+            logged.contains(&"UntrashPage 45".to_string()),
+            answer == "true",
+            "{logged:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Activation takes core's `fresh_site` callback off both publish hooks
+/// before it publishes its page, for the request it runs in.
+#[test]
+fn activation_keeps_the_site_fresh() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "fresh");
+    let request = loaded.request(&site);
+    let fresh = "_delete_option_fresh_site";
+    assert!(!request.core_removed("publish_page", fresh, 0));
+    assert_eq!(request.activate(0), Ok(()));
+    assert!(request.core_removed("publish_page", fresh, 0));
+    assert!(request.core_removed("publish_post", fresh, 0));
+    assert!(!request.core_removed("publish_post", fresh, 10));
+    let logged = site.logged();
+    assert!(logged.iter().any(|call| call.starts_with("insert page")), "{logged:?}");
     Ok(())
 }
 

@@ -300,3 +300,6 @@ pub(crate) fn listing(mut query: PostQuery, viewer: Option<&Arc<Viewer>>) -> Pos
     }
     query
 }
+
+#[cfg(test)]
+mod tests;

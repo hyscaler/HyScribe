@@ -785,6 +785,7 @@ fn shop_round() -> Answer {
         &posts::insert(r#"{"post_type":"page"}"#),
         &terms::count_posts("ext_tally", &[5]),
         &terms::set_count("ext_tally_set", 5, 7),
+        &posts::untrash(45),
     ])
 }
 

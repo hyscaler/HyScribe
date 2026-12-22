@@ -997,8 +997,20 @@ fn quick_drafts_and_screen_options() {
             "{target} {body}"
         );
     }
-    let post = fields(&valid);
-    for (screen, expected) in [("edit", "screen-options"), ("admin-ajax", "")] {
+    let both = "removewidget=1&removeinactivewidgets=1";
+    for (screen, body, expected) in [
+        ("edit", valid.as_str(), "screen-options"),
+        ("admin-ajax", valid.as_str(), ""),
+        ("widgets", "savewidget=", "savewidget"),
+        ("widgets", both, "savewidget"),
+        (
+            "widgets",
+            "removeinactivewidgets=1",
+            "removeinactivewidgets",
+        ),
+        ("widgets", "action=savewidget", ""),
+    ] {
+        let post = fields(body);
         let asked = Asked {
             get: &[],
             post: &post,
@@ -1010,7 +1022,11 @@ fn quick_drafts_and_screen_options() {
             ip: b"",
             agent: b"",
         };
-        assert_eq!(action(screen, &asked), expected.as_bytes(), "{screen}");
+        assert_eq!(
+            action(screen, &asked),
+            expected.as_bytes(),
+            "{screen} {body}"
+        );
     }
 }
 

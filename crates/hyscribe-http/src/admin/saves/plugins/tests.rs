@@ -669,6 +669,73 @@ async fn a_view_keeps_the_last_week() {
     assert!(none.unwrap_err().contains("recently_activated"));
 }
 
+/// A view deactivates the active plugins no extension stands in for, as
+/// PHP's `validate_active_plugins()` does, silently, keeping the others'
+/// keys and every entry stored apart from its `plugin_basename()`; each
+/// statement of it can fail, and nothing is kept then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_deactivates_missing_plugins() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let gone = [
+        "gone/gone.php",
+        "../x.php",
+        " spaced/s.php",
+        "back\\slash.php",
+        "c:/y.php",
+        "/lead/l.php",
+        "a//b.php",
+        "trail/",
+        "gone/gone.php",
+    ];
+    let cases = [
+        ("missing", &gone[..], vec![]),
+        ("missing-kept", &["gone/gone.php", FILE][..], vec![FILE]),
+        ("valid", &[FILE][..], vec![FILE]),
+    ];
+    for (golden, active, present) in cases {
+        let present: Vec<String> = present.into_iter().map(String::from).collect();
+        let setup = async |conn: &mut Connection| {
+            let mut write = writer.begin_on(conn).await.unwrap();
+            update_option(&mut write, "active_plugins", &list(active), None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+            Ok::<(), String>(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let kept = super::super::tests::settled(async |budget| {
+                let mut write = writer.begin_on(conn).await?;
+                write.fail_after(budget);
+                keep_recent(&mut write, 2_000_000_000).await?;
+                validate_active(&mut write, &present).await?;
+                write.commit().await.map_err(hyscribe_write::Error::from)
+            });
+            kept.await.map_err(|err| format!("{err:?}"))
+        };
+        let golden = format!("admin-plugins-view-{golden}");
+        check_writes(&fixture_database(), &golden, setup, action)
+            .await
+            .unwrap();
+    }
+    // What the screen does not read as a list of file names is left as it is.
+    for stored in [
+        Value::String(b"x".to_vec()),
+        Value::Array(vec![(Key::Int(0), Value::Int(1))]),
+        Value::Array(vec![(Key::Int(0), Value::String(Vec::new()))]),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        update_option(&mut write, "active_plugins", &stored, None)
+            .await
+            .unwrap();
+        validate_active(&mut write, &[]).await.unwrap();
+        assert_eq!(
+            get_option(&mut write, "active_plugins").await.unwrap(),
+            stored
+        );
+    }
+}
+
 /// `reference/plugins/golden.sh`'s answers to the actions: a case, its
 /// status, its `Location`, its body in hexadecimal and the options after.
 const ACTIONS: &str = include_str!("../../../../tests/golden/plugin-actions.tsv");
@@ -918,6 +985,49 @@ async fn activation_and_deactivation_answer_as_php() {
             same(&compared(&php), &compared(&page), "activated");
         }
     }
+}
+
+/// An active plugin whose folder was deleted by hand shows PHP's notice on
+/// the first view of the screen and is deactivated by it, so the next view
+/// lists nothing of it; an installed one stays active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_plugin_is_deactivated_by_the_first_view() {
+    use crate::admin::tests::{page_of, send};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let active = list(&["gone/gone.php", FILE]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let notice = "<code>gone/gone.php</code> has been deactivated due to an error: Plugin file does not exist.";
+    let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
+    assert_eq!(response.status(), 200);
+    assert!(page_of(response).await.contains(notice));
+    let reloaded = std::sync::Arc::new(site.reloaded().await.unwrap());
+    let stored = reloaded.options.get("active_plugins").cloned();
+    let kept = text(&stored.unwrap_or_default());
+    assert_eq!(kept, format!("a:1:{{i:1;s:{}:\"{FILE}\";}}", FILE.len()));
+    let response = send(&reloaded, "GET", "/hs-admin/plugins", &cookies, None).await;
+    assert_eq!(response.status(), 200);
+    assert!(
+        !page_of(response)
+            .await
+            .contains("deactivated due to an error")
+    );
 }
 
 /// An activation the extension refuses with its reason answers as PHP's

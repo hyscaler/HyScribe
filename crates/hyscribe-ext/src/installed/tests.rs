@@ -854,6 +854,31 @@ fn an_update_to_another_file_keeps_its_decisions() {
     assert!(find(&plugins, elsewhere).unwrap().approved);
 }
 
+/// A plugin whose files were deleted by hand, its records left in the
+/// folder, is not installed: a package installed over it, from another
+/// source, is asked for its permissions again and inherits no record.
+#[test]
+fn a_plugin_deleted_by_hand_leaves_no_decisions_to_a_new_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let folder = plugins.join("hyscribe-test");
+    approve_every(&find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap());
+    fs::write(folder.join(faults::FILE), b"left\n").unwrap();
+    fs::write(folder.join(UPGRADED), b"0.1.0\n").unwrap();
+    assert!(folder.join(decisions::FILE).is_file());
+    fs::remove_file(folder.join(manifest::FILE)).unwrap();
+    fs::remove_file(folder.join(COMPONENT)).unwrap();
+    assert_eq!(list(&plugins), []);
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    for record in [decisions::FILE, faults::FILE, UPGRADED, APPROVED] {
+        assert!(!folder.join(record).exists(), "{record}");
+    }
+    let found = find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap();
+    assert!(!found.approved && !found.disabled);
+}
+
 /// `plugin delete` refuses a renamed port while `active_plugins` names its
 /// file, from its folder or the one a crash left aside; a file of a folder
 /// named as its id is another plugin's.

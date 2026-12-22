@@ -34,9 +34,19 @@ $plugins_run = function ( $action, $plugin ) use ( $admin_code, $admin_run ) {
 	$admin_run( fn() => eval( $vars . $code ) );
 };
 
+// A view of the Plugins screen: its list's prepare_items(), which keeps
+// what recently_activated holds of the last week, then, as plugins.php does
+// once its header is printed, validate_active_plugins(), which deactivates
+// the active plugins whose files are gone.
+$plugins_view = function () {
+	set_current_screen( 'plugins' );
+	_get_list_table( 'WP_Plugins_List_Table', array( 'screen' => 'plugins' ) )->prepare_items();
+	validate_active_plugins();
+};
+
 // A case: the plugin installed, the options as given, then the action; the
 // plugin's folder removed once the case has run.
-$plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plugins_file, $plugins_run ) {
+$plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plugins_file, $plugins_run, $plugins_view ) {
 	return array(
 		'setup'  => function () use ( $active, $recent, $hooks ) {
 			$folder = WP_PLUGIN_DIR . '/hyscribe-test';
@@ -51,12 +61,12 @@ $plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plu
 				update_option( 'ext_hooks', $hooks );
 			}
 		},
-		'action' => function () use ( $action, $active, $plugins_file, $plugins_run ) {
+		'action' => function () use ( $action, $active, $plugins_file, $plugins_run, $plugins_view ) {
 			if ( in_array( $plugins_file, $active, true ) ) {
 				include_once WP_PLUGIN_DIR . "/$plugins_file";
 			}
 			try {
-				$plugins_run( $action, $plugins_file );
+				'view' === $action ? $plugins_view() : $plugins_run( $action, $plugins_file );
 			} catch ( Error $fatal ) {
 				unset( $fatal );
 			}
@@ -125,13 +135,6 @@ $plugins_fixed_key = function ( $case ) {
 	return $case;
 };
 
-// A view of the Plugins screen: its list's prepare_items(), which keeps
-// what recently_activated holds of the last week.
-$plugins_view = function () {
-	set_current_screen( 'plugins' );
-	_get_list_table( 'WP_Plugins_List_Table', array( 'screen' => 'plugins' ) )->prepare_items();
-};
-
 $plugins_recent = array(
 	$plugins_file => 4102444800,
 	'old/old.php' => 1000000000,
@@ -159,6 +162,17 @@ return array(
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),
 	'admin-plugins-view'                => array( 'action' => $plugins_view ),
+	// Active plugins whose files are gone, or whose paths climb, are
+	// deactivated on the view; the others keep their places in the list,
+	// and an entry stored apart from its plugin_basename() is left listed.
+	'admin-plugins-view-missing'        => array(
+		'setup'  => function () {
+			update_option( 'active_plugins', array( 'gone/gone.php', '../x.php', ' spaced/s.php', 'back\\slash.php', 'c:/y.php', '/lead/l.php', 'a//b.php', 'trail/', 'gone/gone.php' ) );
+		},
+		'action' => $plugins_view,
+	),
+	'admin-plugins-view-missing-kept'   => $plugins_case( array( 'gone/gone.php', $plugins_file ), null, 'view' ),
+	'admin-plugins-view-valid'          => $plugins_case( array( $plugins_file ), null, 'view' ),
 	'admin-plugins-view-recent'         => array(
 		'setup'  => function () use ( $plugins_recent ) {
 			update_option( 'recently_activated', $plugins_recent + array( 'x/x.php' => 'soon' ), false );

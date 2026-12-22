@@ -387,6 +387,72 @@ pub(super) fn deactivate<'a>(
     })
 }
 
+/// `plugin_basename( trim( $plugin ) )` as `deactivate_plugins()` looks the
+/// entry up: backslashes as slashes, runs of slashes as one, a drive letter
+/// capitalised, no slash at either end. An entry stored in another form is
+/// never found, so PHP leaves it listed.
+fn basename(file: &[u8]) -> Vec<u8> {
+    let mut path: Vec<u8> = Vec::new();
+    for &byte in php_trim(file) {
+        let byte = if byte == b'\\' { b'/' } else { byte };
+        if byte != b'/' || path.last() != Some(&b'/') {
+            path.push(byte);
+        }
+    }
+    if path.get(1) == Some(&b':')
+        && let Some(first) = path.first_mut()
+    {
+        first.make_ascii_uppercase();
+    }
+    let mut kept: Vec<u8> = path.into_iter().skip_while(|&byte| byte == b'/').collect();
+    while kept.last() == Some(&b'/') {
+        kept.pop();
+    }
+    kept
+}
+
+/// What a view of the Plugins screen writes after its header, as
+/// `validate_active_plugins()` does: each active plugin that `present` does
+/// not hold, or whose path climbs out of its folder, is deactivated
+/// silently, with no hook and no `recently_activated`, the others keeping
+/// their keys. Nothing is written where all are valid, or where
+/// `active_plugins` is not a list of file names, which the screen does not
+/// answer.
+pub(in crate::admin) async fn validate_active(
+    write: &mut Write<'_>,
+    present: &[String],
+) -> Result<(), Error> {
+    let stored = write.option_value("active_plugins").await?;
+    let Some(listed) = hyscribe_admin::plugins::option_array(stored.as_deref()) else {
+        return Ok(());
+    };
+    let names: Option<Vec<&[u8]>> = listed
+        .iter()
+        .map(|(_, plugin)| match plugin {
+            Value::String(bytes) if !bytes.is_empty() => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .collect();
+    let Some(names) = names else {
+        return Ok(());
+    };
+    let gone = |file: &[u8]| {
+        let name = String::from_utf8_lossy(file).into_owned();
+        let valid = !hyscribe_admin::plugins::invalid_path(&name) && present.contains(&name);
+        !valid && basename(file) == file
+    };
+    let kept: Vec<(Key, Value)> = listed
+        .iter()
+        .zip(&names)
+        .filter(|(_, file)| !gone(file))
+        .map(|(entry, _)| entry.clone())
+        .collect();
+    if kept.len() != listed.len() {
+        update_option(write, "active_plugins", &Value::Array(kept), None).await?;
+    }
+    Ok(())
+}
+
 /// What a view of the Plugins screen writes, as `prepare_items()` does:
 /// `recently_activated` with the plugins of the last week alone. One the
 /// screen does not read is left as it is.

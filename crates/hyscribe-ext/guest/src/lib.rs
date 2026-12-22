@@ -137,6 +137,8 @@ hyscribe_sdk::callbacks! {
         ReadsFront => reads_front,
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
+        Client => client_route,
+        ClientCan => client_can,
         Db => db_round,
         Sql => sql_round,
         Fields => fields_round,
@@ -2229,6 +2231,58 @@ fn route(args: Vec<Value>) -> Answer {
     }
 }
 
+/// The routes an API client reaches with a key (SDK 0.9): one with a
+/// schema, one registered again over its first endpoints, and a collection
+/// whose `per_page` an embed sets to its maximum.
+fn client_routes() -> Result<(), SdkError> {
+    let schema = r#"{"$schema":"http://json-schema.org/draft-04/schema#","title":"ext_client","type":"object","properties":{"user":{"type":"integer","context":["view"]}}}"#;
+    let per_page = r#"{"per_page":{"type":"integer","maximum":5,"default":2}}"#;
+    let (client, open) = (u32::from(Cb::Client), u32::from(Cb::Permission));
+    let route = |path, methods, (callback, permission), args, schema, replace| rest::Route {
+        namespace: "wc-test/v1",
+        path,
+        methods,
+        callback,
+        permission,
+        args,
+        schema,
+        replace,
+    };
+    let can = u32::from(Cb::ClientCan);
+    let each = [
+        route("/items", &["GET", "POST"], (client, can), "{}", schema, false),
+        route("/items/(?P<id>\\d+)", &["GET"], (u32::from(Cb::Fail), open), "{}", "", false),
+        route("/items/(?P<id>\\d+)", &["GET"], (client, open), "{}", schema, true),
+        route("/list", &["GET"], (u32::from(Cb::Route), open), per_page, "", false),
+    ];
+    for route in &each {
+        rest::register(route)?;
+    }
+    Ok(())
+}
+
+/// An API client's answer: its user and request, linked to itself and to
+/// the collection, which `_embed` embeds.
+fn client_route(args: Vec<Value>) -> Answer {
+    let Some(Value::Json(request)) = args.first() else {
+        return Err("a request is JSON".into());
+    };
+    let href = |route: &str| {
+        let url = context::home_url(&format!("/?rest_route=/wc-test/v1/{route}")).map_err(why)?;
+        Ok::<_, String>(json::object(&[("href", &json::string(&url))]))
+    };
+    let list = href("list")?;
+    let list = format!("{},\"embeddable\":true}}", list.trim_end_matches('}'));
+    let links = json::object(&[("self", &href("items")?), ("https://api.w.org/items", &list)]);
+    let data = format!("{{\"user\":{},\"got\":{request}}}", auth::current_user());
+    Ok(rest::linked(200, &[], &data, &links))
+}
+
+/// `current_user_can( 'read' )`.
+fn client_can(_: Vec<Value>) -> Answer {
+    Ok(Value::Bool(auth::can("read", &[])))
+}
+
 /// `__return_true`, the permission callback of a public route.
 fn open(_: Vec<Value>) -> Answer {
     Ok(Value::Bool(true))
@@ -4298,6 +4352,10 @@ impl Plugin for Guest {
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
+        // An API client's routes, in a namespace whose keys the host checks.
+        if matches!(options::get("ext_clients"), Ok(Some(_))) {
+            client_routes().map_err(why)?;
+        }
         front_routes().map_err(why)?;
         image_size_list().map_err(why)?;
         match front_hooks() {

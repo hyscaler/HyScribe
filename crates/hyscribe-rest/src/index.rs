@@ -59,8 +59,8 @@ pub(crate) fn namespace_index(context: &Context, params: &Params) -> Result<Resp
             .map(|regex| (regex_key(regex), shown(describe(context, regex), help)))
             .collect()
     });
-    // An extension's namespace (ADR 0022), whose routes have no schema.
-    let routes = core.or_else(|| crate::plugins::namespace_routes(context, namespace));
+    // An extension's namespace (ADR 0022).
+    let routes = core.or_else(|| crate::plugins::namespace_routes(context, namespace, help));
     let Some(routes) = routes else {
         let message = "The specified namespace could not be found.";
         return Err(RestError::status("rest_invalid_namespace", message, 404));
@@ -114,7 +114,7 @@ fn namespaces_and_routes(context: &Context, help: bool) -> (Value, Value) {
         &url,
     );
     let mut routes = core.as_array().map(<[_]>::to_vec).unwrap_or_default();
-    for (key, description) in crate::plugins::all_routes(context) {
+    for (key, description) in crate::plugins::all_routes(context, help) {
         if !routes.iter().any(|(known, _)| *known == key) {
             routes.push((key, description));
         }

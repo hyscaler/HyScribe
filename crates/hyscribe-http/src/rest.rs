@@ -95,6 +95,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
             permission: route.permission,
             callback: route.callback,
             args: route.args,
+            schema: route.schema,
             headers: self
                 .running
                 .request
@@ -411,7 +412,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     };
     let remote = crate::comment_post::client_addr(site, &asked.headers, asked.peer);
     let postpass = cookie(&cookies, &format!("wp-postpass_{}", Names::new(site).hash)).is_some();
-    let request = hyscribe_rest::Request {
+    let mut request = hyscribe_rest::Request {
         method: asked.method.as_str(),
         route: &asked.route,
         uri: asked
@@ -431,7 +432,22 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         body,
         host: header("host"),
         now,
+        client: None,
     };
+    let given = clients::Given {
+        request: &request,
+        path: asked.uri.path().as_bytes(),
+        authorization: header("authorization"),
+    };
+    let client = clients::client(site, &given, &handle);
+    request.client = client.as_ref();
+    // A client's key acts as its user, with no session.
+    let (user, token) = match request.client {
+        Some(hyscribe_rest::Client::Key(key_user, _)) => (*key_user, Vec::new()),
+        _ => (user, token),
+    };
+    rest.user = user;
+    rest.reads.act_as(user, token.clone());
     rest.reads.render_as(request.user());
     let answered = hyscribe_rest::answer(&rest, &request);
     let unfiltered_upload = hyscribe_rest::Site::can(&rest, user, "unfiltered_upload", &[]);
@@ -571,6 +587,7 @@ fn sent(served: Served) -> Response {
     response
 }
 
+mod clients;
 mod uploads;
 mod writes;
 

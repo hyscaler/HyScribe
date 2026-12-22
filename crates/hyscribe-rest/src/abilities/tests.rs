@@ -22,7 +22,7 @@ fn context(oracle: &Oracle, user: u64) -> Context<'_> {
         user_agent: None,
         host: b"",
         now: 0,
-        given: (None, b""),
+        given: (None, None),
     }
 }
 

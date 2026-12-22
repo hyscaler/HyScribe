@@ -5,7 +5,8 @@ use super::*;
 const GUEST: &str = include_str!("../../guest/hyscribe.ext.toml");
 
 /// The test extension's manifest, which names every list and every flag
-/// but `[database] personal`, with that flag added and limits if `limits`.
+/// but `[database] personal` and `[rest] api_keys`, with those and the keys
+/// table added, and limits if `limits`.
 fn full(limits: bool) -> Manifest {
     let limits = if limits {
         "[limits]\ncall_ms = 100\n"
@@ -14,6 +15,9 @@ fn full(limits: bool) -> Manifest {
     };
     // A plain hook that is plain only for the option `ext` it is named after.
     let guest = GUEST.replacen("actions = [", "actions = [\n\"pre_option_ext\",", 1);
+    let guest = guest
+        .replacen("[rest]\n", "[rest]\napi_keys = true\n", 1)
+        .replacen("own = [", "own = [\"woocommerce_api_keys\", ", 1);
     let text = format!("{guest}personal = true\n{limits}");
     Manifest::parse(text.as_bytes()).unwrap()
 }
@@ -40,6 +44,7 @@ fn every_grant_is_an_item() {
         "taxonomies.read:category",
         "taxonomies.write:ext_kind",
         "rest.namespaces:ext/v1",
+        "rest.api_keys",
         "transients.names:ext_tmp_*",
         "transients.site:ext_site*",
         "roles.names:ext_manager",
@@ -195,6 +200,7 @@ fn marked() -> Grants {
         core_posts: one(),
         hosts: one(),
         client: true,
+        api_keys: true,
         profiles: true,
         logins: true,
         user_meta: one(),
@@ -250,6 +256,8 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
 fn everything_approved_gives_exactly_the_manifest() {
     let mut manifest = full(false);
     manifest.grants = marked();
+    let own = &mut manifest.grants.database.own;
+    own.insert(API_KEYS.to_owned());
     manifest.grants.plugin_file = Some("demo/demo.php".into());
     let mut items = BTreeSet::new();
     for (key, _) in LISTS {
@@ -257,6 +265,7 @@ fn everything_approved_gives_exactly_the_manifest() {
     }
     items.extend(FLAGS.iter().map(|(key, _)| (*key).to_owned()));
     items.insert(HOOKS.to_owned());
+    items.insert(format!("database.own:{API_KEYS}"));
     let (grants, _) = granted(&manifest, &items).unwrap();
     assert_eq!(grants, manifest.grants);
     let (none, _) = granted(&manifest, &BTreeSet::new()).unwrap();
@@ -353,6 +362,27 @@ fn core_capabilities_go_with_the_roles() {
     );
 }
 
+/// API clients are checked against the keys table, so the grant goes with
+/// it, and requiring the one without the other is refused.
+#[test]
+fn api_keys_go_with_their_table() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("database.own:woocommerce_api_keys");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(!grants.api_keys && !effective(&manifest, &items).api_keys);
+    let mut required = manifest.clone();
+    required.requires.insert("rest.api_keys".into());
+    assert_eq!(
+        granted(&required, &items),
+        Err(
+            "rest.api_keys is required but needs database.own:woocommerce_api_keys, which is not approved"
+                .into()
+        )
+    );
+    assert!(granted(&required, &of(&manifest)).unwrap().0.api_keys);
+}
+
 #[test]
 fn no_withheld_item_leaves_grants_the_checks_refuse() {
     let manifest = full(false);
@@ -416,6 +446,13 @@ fn every_item_is_described() {
             "the client's address, user agent and referer".into()
         )
     );
+    assert_eq!(
+        said("rest.api_keys"),
+        (
+            "Signs in API clients",
+            "WooCommerce REST API keys: their user acts in the wc/ and wc- namespaces".into()
+        )
+    );
     assert!(said("users.profiles").1.starts_with("display names"));
     assert_eq!(
         said("users.logins"),
@@ -461,6 +498,7 @@ fn the_cautious_items() {
         "http.hosts:api.test",
         "capabilities.mail",
         "request.client",
+        "rest.api_keys",
         "users.logins",
         "database.personal",
         "database.write:postmeta",

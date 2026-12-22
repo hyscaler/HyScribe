@@ -3049,6 +3049,6 @@ pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::Column;
 pub use write::{
-    CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,
+    ApiKey, CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,
     Unapproved, UserFields, Write, Writer,
 };

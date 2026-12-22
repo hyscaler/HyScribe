@@ -83,6 +83,9 @@
  *   two pages as a store plugin creates its own, and writes terms, term meta
  *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
  *   keeping what they answered in `ext_locale`
+ * - while `ext_clients` is set, it registers the routes of `wc-test/v1` an
+ *   API client reaches with a WooCommerce REST API key, which the host
+ *   checks for an extension granted `[rest] api_keys`
  */
 
 add_action(
@@ -1597,6 +1600,93 @@ add_action(
 					return array( 'values' => get_user_meta( (int) $request['id'], '_ext_bio' ) );
 				},
 				'permission_callback' => '__return_true',
+			)
+		);
+	}
+);
+
+// The routes an API client reaches with a key, while the option
+// `ext_clients` is set: one with a schema, one registered again with
+// `$override` over its first endpoints, and a collection whose `per_page`
+// an embed sets to its maximum.
+add_action(
+	'rest_api_init',
+	function () use ( $hyscribe_test_echo ) {
+		if ( ! get_option( 'ext_clients' ) ) {
+			return;
+		}
+		$schema = function () {
+			return array(
+				'$schema'    => 'http://json-schema.org/draft-04/schema#',
+				'title'      => 'ext_client',
+				'type'       => 'object',
+				'properties' => array(
+					'user' => array(
+						'type'    => 'integer',
+						'context' => array( 'view' ),
+					),
+				),
+			);
+		};
+		$client = function ( WP_REST_Request $request ) use ( $hyscribe_test_echo ) {
+			$response = rest_ensure_response( array( 'user' => get_current_user_id() ) + $hyscribe_test_echo( $request ) );
+			$response->add_link( 'self', home_url( '/?rest_route=/wc-test/v1/items' ) );
+			$response->add_link( 'https://api.w.org/items', home_url( '/?rest_route=/wc-test/v1/list' ), array( 'embeddable' => true ) );
+			return $response;
+		};
+		// The schema is a route's option beside its endpoints.
+		register_rest_route(
+			'wc-test/v1',
+			'/items',
+			array(
+				array(
+					'methods'             => array( 'GET', 'POST' ),
+					'callback'            => $client,
+					'permission_callback' => function () {
+						return current_user_can( 'read' );
+					},
+				),
+				'schema' => $schema,
+			)
+		);
+		register_rest_route(
+			'wc-test/v1',
+			'/items/(?P<id>\\d+)',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return new WP_Error( 'ext_failed', 'It failed.', array( 'status' => 409 ) );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'wc-test/v1',
+			'/items/(?P<id>\\d+)',
+			array(
+				array(
+					'methods'             => 'GET',
+					'callback'            => $client,
+					'permission_callback' => '__return_true',
+				),
+				'schema' => $schema,
+			),
+			true
+		);
+		register_rest_route(
+			'wc-test/v1',
+			'/list',
+			array(
+				'methods'             => 'GET',
+				'callback'            => $hyscribe_test_echo,
+				'permission_callback' => '__return_true',
+				'args'                => array(
+					'per_page' => array(
+						'type'    => 'integer',
+						'maximum' => 5,
+						'default' => 2,
+					),
+				),
 			)
 		);
 	}

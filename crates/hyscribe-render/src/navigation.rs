@@ -14,7 +14,7 @@
 use hyscribe_html::TagProcessor;
 use hyscribe_kses::{esc_attr, esc_url, safecss_filter_attr, wp_strip_all_tags};
 use hyscribe_model::{OrderBy, Post, PostQuery};
-use hyscribe_phpser::{Key, Value, is_empty_string, isset, php_trim, wp_array_set};
+use hyscribe_phpser::{Key, Value, is_empty_string, isset, php_trim, rawurldecode, wp_array_set};
 use hyscribe_theme_json::kebab_case;
 
 use crate::bindings::computed_attributes;
@@ -1424,29 +1424,6 @@ fn parse_str_values(query: &[u8]) -> Vec<Vec<u8>> {
         values.push((base, value));
     }
     values.into_iter().filter_map(|(_, value)| value).collect()
-}
-
-/// `rawurldecode()`: `%XX` sequences, in either case, become bytes.
-fn rawurldecode(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut at = 0;
-    while let Some(&b) = text.get(at) {
-        let digit = |offset| {
-            text.get(at + offset)
-                .and_then(|&d| char::from(d).to_digit(16))
-        };
-        match (b, digit(1), digit(2)) {
-            (b'%', Some(high), Some(low)) => {
-                out.extend(u8::try_from(high * 16 + low));
-                at += 3;
-            }
-            _ => {
-                out.push(b);
-                at += 1;
-            }
-        }
-    }
-    out
 }
 
 /// `urldecode()`: `rawurldecode()` with `+` as a space.

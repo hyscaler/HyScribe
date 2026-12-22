@@ -345,7 +345,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_clients",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -358,6 +358,7 @@ pub fn grants() -> Grants {
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
+        api_keys: false,
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),

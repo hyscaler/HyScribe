@@ -183,6 +183,7 @@ impl Manifest {
                 core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                api_keys: rest.flag("api_keys"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),

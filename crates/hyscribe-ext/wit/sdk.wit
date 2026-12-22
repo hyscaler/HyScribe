@@ -694,6 +694,7 @@ world plugin {
     import transactions;
     import core-indexes;
     import image-sizes;
+    import rest-routes;
     export guest;
 }
 
@@ -1072,4 +1073,18 @@ interface image-sizes {
     /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
     /// or a list of two positions. In `init` only.
     add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
+}
+
+/// `register_rest_route( $namespace, $route, $args, $override )` with the
+/// route's `schema` option (0.9). `schema` is the JSON object
+/// `get_public_item_schema()` answers, shown in the `help` context
+/// (`OPTIONS`, an index asked with `context=help`), empty for none; at
+/// most 256 KiB, and 4 MiB of distinct schemas an extension. `override`
+/// replaces the endpoints the extension registered on the route before;
+/// without it they are added to, and a schema replaces the one before.
+interface rest-routes {
+    use types.{sdk-error};
+    use rest.{route};
+
+    register: func(route: route, schema: string, override: bool) -> result<_, sdk-error>;
 }

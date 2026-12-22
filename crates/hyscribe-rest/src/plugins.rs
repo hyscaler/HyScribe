@@ -7,6 +7,9 @@
 //! `_fields`; and their namespaces' indexes. An extension that does not
 //! answer is a fatal error, as a PHP callback's would be.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use hyscribe_phpser::JsonError;
 use hyscribe_phpser::{Key, Pattern, Value, json_encode};
 
@@ -36,15 +39,18 @@ pub struct PluginRoute {
     /// The headers its extension's manifest lets it send beside those every
     /// extension may ([`settable`]).
     pub headers: Vec<String>,
+    /// The route option `schema`, the JSON object its callable answers.
+    pub schema: Option<Arc<str>>,
 }
 
 /// A route as `WP_REST_Server` keeps it: the endpoints of every
 /// registration of it, as `$override` false adds them, its namespace the
-/// last one's.
+/// last one's and its schema the last one given.
 struct Group<'a> {
     route: &'a str,
     namespace: &'a str,
     endpoints: Vec<&'a PluginRoute>,
+    schema: Option<&'a str>,
 }
 
 /// What a path is matched against, in the order registered: a
@@ -82,27 +88,29 @@ impl Entry<'_> {
 
 fn entries(routes: &[PluginRoute]) -> Vec<Entry<'_>> {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut indexed: HashSet<&str> = HashSet::new();
+    // Each route's entry, by its regex.
+    let mut groups: HashMap<&str, usize> = HashMap::new();
     for route in routes {
-        if !entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::Index(known) if *known == route.namespace))
-        {
+        if indexed.insert(&route.namespace) {
             entries.push(Entry::Index(&route.namespace));
         }
-        let known = entries.iter_mut().find_map(|entry| match entry {
-            Entry::Route(group) if group.route == route.route => Some(group),
-            _ => None,
-        });
-        match known {
-            Some(group) => {
+        let known = groups.get(route.route.as_str());
+        match known.and_then(|at| entries.get_mut(*at)) {
+            Some(Entry::Route(group)) => {
                 group.namespace = &route.namespace;
                 group.endpoints.push(route);
+                group.schema = route.schema.as_deref().or(group.schema);
             }
-            None => entries.push(Entry::Route(Group {
-                route: &route.route,
-                namespace: &route.namespace,
-                endpoints: vec![route],
-            })),
+            _ => {
+                groups.insert(&route.route, entries.len());
+                entries.push(Entry::Route(Group {
+                    route: &route.route,
+                    namespace: &route.namespace,
+                    endpoints: vec![route],
+                    schema: route.schema.as_deref(),
+                }));
+            }
         }
     }
     entries
@@ -212,7 +220,7 @@ pub(crate) fn options(
         url,
         ..params.clone()
     };
-    let response = Response::new(describe(context, entry), 200);
+    let response = Response::new(describe(context, entry, true), 200);
     let request = request(context, ("OPTIONS", path), &params);
     Some(finished(
         context,
@@ -248,8 +256,13 @@ fn namespace_index(
 }
 
 /// The descriptions of the routes of the extensions' namespace
-/// `namespace`, by route, in their order, if it is one.
-pub(crate) fn namespace_routes(context: &Context, namespace: &[u8]) -> Option<Vec<(Key, Value)>> {
+/// `namespace`, by route, in their order, if it is one; their schemas in
+/// the `help` context.
+pub(crate) fn namespace_routes(
+    context: &Context,
+    namespace: &[u8],
+    help: bool,
+) -> Option<Vec<(Key, Value)>> {
     let routes = registered(context);
     let entries = entries(&routes);
     let namespace = std::str::from_utf8(namespace).ok()?;
@@ -258,7 +271,7 @@ pub(crate) fn namespace_routes(context: &Context, namespace: &[u8]) -> Option<Ve
         .map(|entry| {
             (
                 Key::String(entry.route().into_bytes()),
-                describe(context, entry),
+                describe(context, entry, help),
             )
         })
         .collect();
@@ -266,12 +279,13 @@ pub(crate) fn namespace_routes(context: &Context, namespace: &[u8]) -> Option<Ve
 }
 
 /// The descriptions of every route the extensions register, namespace
-/// indexes included, in the order registered.
-pub(crate) fn all_routes(context: &Context) -> Vec<(Key, Value)> {
+/// indexes included, in the order registered; their schemas in the `help`
+/// context.
+pub(crate) fn all_routes(context: &Context, help: bool) -> Vec<(Key, Value)> {
     let routes = registered(context);
     let described = entries(&routes).into_iter().map(|entry| {
         let key = Key::String(entry.route().into_bytes());
-        (key, describe(context, &entry))
+        (key, describe(context, &entry, help))
     });
     described.collect()
 }
@@ -317,9 +331,8 @@ const KEYWORDS: [&str; 25] = [
     "oneOf",
 ];
 
-/// `get_data_for_route()`: an extension's route has no schema, so it is
-/// described the same in every context.
-fn describe(context: &Context, entry: &Entry) -> Value {
+/// `get_data_for_route()`: the route's schema in the `help` context only.
+fn describe(context: &Context, entry: &Entry, help: bool) -> Value {
     let route = entry.route();
     let (namespace, endpoints) = match entry {
         Entry::Index(namespace) => {
@@ -371,6 +384,15 @@ fn describe(context: &Context, entry: &Entry) -> Value {
         (Key::String(b"methods".to_vec()), list(methods.collect())),
         (Key::String(b"endpoints".to_vec()), list(endpoints)),
     ];
+    let schema = match entry {
+        Entry::Route(group) if help => group.schema,
+        _ => None,
+    };
+    // Checked as JSON when registered.
+    let schema = schema.and_then(|schema| hyscribe_phpser::json_decode(schema.as_bytes()));
+    if let Some(schema) = schema {
+        data.push((Key::String(b"schema".to_vec()), schema));
+    }
     if !variable(&route) {
         let href = object([("href", text(context.rest_url(&route)))]);
         let links = object([("self", list(vec![href]))]);
@@ -427,7 +449,7 @@ fn callback(schema: &Value, kind: &str) -> Option<u32> {
 /// where any of them is not UTF-8, which cannot cross.
 fn request(context: &Context, (method, path): (&str, &[u8]), params: &Params) -> Option<Value> {
     let (content_type, body) = context.given;
-    let content_type = content_type.map_or(Value::Null, |kind| Value::String(kind.to_vec()));
+    let text_or_null = |of: Option<&[u8]>| of.map_or(Value::Null, |of| Value::String(of.to_vec()));
     let mut merged = params.merged();
     // `rest_route` only under pretty permalinks.
     let plain = context.option("permalink_structure");
@@ -438,8 +460,8 @@ fn request(context: &Context, (method, path): (&str, &[u8]), params: &Params) ->
         ("method", text(method)),
         ("route", Value::String(path.to_vec())),
         ("params", Value::Array(merged)),
-        ("content_type", content_type),
-        ("body", Value::String(body.to_vec())),
+        ("content_type", text_or_null(content_type)),
+        ("body", text_or_null(body)),
     ]);
     let sources = [
         &params.json,
@@ -561,10 +583,12 @@ fn header_name(name: &[u8]) -> String {
 }
 
 /// `rest_ensure_response()` of a callback's answer: a `WP_Error`, a
-/// response of its `status`, `headers` and `data`, or else data sent 200.
-/// A status HTTP cannot send, or headers not an object, is a fatal error.
-/// A header neither [`settable`] nor one of `granted` is left out.
-fn response(answer: Value, granted: &[String]) -> Result<Response, Halt> {
+/// response of its `status`, `headers`, `data` and `links` (SDK 0.9, as
+/// `add_links()` takes them), or else data sent 200. A status HTTP cannot
+/// send, headers not an object or links not of `add_links()`'s shape is a
+/// fatal error. A header neither [`settable`] nor one of `granted` is left
+/// out.
+fn response(context: &Context, answer: Value, granted: &[String]) -> Result<Response, Halt> {
     if let Some(error) = wp_error(&answer) {
         return Ok(error_response(error));
     }
@@ -572,7 +596,7 @@ fn response(answer: Value, granted: &[String]) -> Result<Response, Halt> {
         let known = |key: &Key| {
             matches!(
                 key.to_php_string().as_slice(),
-                b"status" | b"headers" | b"data"
+                b"status" | b"headers" | b"data" | b"links"
             )
         };
         entries.iter().all(|(key, _)| known(key)) && answer.get_str("data").is_some()
@@ -599,7 +623,41 @@ fn response(answer: Value, granted: &[String]) -> Result<Response, Halt> {
         }
     }
     response.data = answer.get_str("data").cloned().unwrap_or_default();
+    if let Some(links) = answer.get_str("links") {
+        add_links(context, &mut response, links)?;
+    }
     Ok(response)
+}
+
+/// `add_links( $links )`: each relation's link, or list of links, each an
+/// object of its `href` and attributes; a `self` link is given the
+/// `targetHints` `get_response_links()` adds unless it has an `allow` hint.
+fn add_links(context: &Context, response: &mut Response, links: &Value) -> Result<(), Halt> {
+    for (rel, set) in links.as_array().ok_or(Halt::Fatal)? {
+        let rel = String::from_utf8_lossy(&rel.to_php_string()).into_owned();
+        let single = set.get_str("href").is_some_and(|href| *href != Value::Null);
+        let set = match set {
+            Value::Array(items) if !single => items.iter().map(|(_, link)| link).collect(),
+            link => vec![link],
+        };
+        for link in set {
+            let Some(Value::String(href)) = link.get_str("href") else {
+                return Err(Halt::Fatal);
+            };
+            let mut attributes: Vec<(Key, Value)> = link.as_array().unwrap_or_default().to_vec();
+            attributes.retain(|(key, _)| key.to_php_string() != b"href");
+            let allow = link.get_path(&["targetHints", "allow"]);
+            let hinted = allow.is_some_and(|allow| *allow != Value::Null);
+            let hints = match rel == "self" && !hinted {
+                true => crate::target_hints(context, href)?,
+                false => None,
+            };
+            attributes.push((Key::String(b"href".to_vec()), Value::String(href.clone())));
+            attributes.extend(hints.map(|hints| (Key::String(b"targetHints".to_vec()), hints)));
+            response.add_link_attributes(&rel, Value::Array(attributes));
+        }
+    }
+    Ok(())
 }
 
 /// `has_valid_params()` of an extension's endpoint: its required
@@ -692,14 +750,8 @@ fn answer(
     (entry, endpoint): (&Entry, &PluginRoute),
     (params, refused): (Params, Option<Option<JsonError>>),
 ) -> Result<Response, Halt> {
-    let defaults = arguments(&endpoint.args).filter_map(|(name, schema)| {
-        let default = schema
-            .get_str("default")
-            .filter(|value| **value != Value::Null)?;
-        Some((Key::String(name.into_bytes()), default.clone()))
-    });
     let mut params = Params {
-        defaults: defaults.collect(),
+        defaults: defaults(endpoint),
         ..params
     };
     let asked = request(context, (method, path), &params).ok_or(Halt::NotPorted)?;
@@ -724,7 +776,7 @@ fn answer(
             if permission == Value::Bool(true) {
                 let asked = std::slice::from_ref(&asked);
                 let answer = call(context, endpoint, endpoint.callback, asked)?;
-                response(answer, &endpoint.headers)?
+                response(context, answer, &endpoint.headers)?
             } else if let Some(error) = wp_error(&permission) {
                 error_response(error)
             } else {
@@ -746,6 +798,20 @@ fn finished(
     params: &Params,
     request: Option<&Value>,
 ) -> Result<Response, Halt> {
+    let allowed = allowed(context, entry, request)?;
+    if !allowed.is_empty() {
+        response.header("Allow", &allowed.join(", "));
+    }
+    if !response.is_error() {
+        response.data = fields::filter_fields(response.data, params);
+    }
+    Ok(response)
+}
+
+/// `rest_send_allow_header()` of `entry`: each method allowed as the last
+/// of its endpoints' permission callbacks answers `true` over `request`,
+/// in the order methods first appear.
+fn allowed(context: &Context, entry: &Entry, request: Option<&Value>) -> Result<Vec<String>, Halt> {
     let mut allowed: Vec<(String, bool)> = Vec::new();
     for (handler, methods) in endpoints(entry) {
         for method in methods {
@@ -763,16 +829,77 @@ fn finished(
             }
         }
     }
-    let allowed: Vec<String> = allowed
-        .into_iter()
-        .filter(|(_, allows)| *allows)
-        .map(|(m, _)| m)
-        .collect();
-    if !allowed.is_empty() {
-        response.header("Allow", &allowed.join(", "));
+    let allowed = allowed.into_iter().filter(|(_, allows)| *allows);
+    Ok(allowed.map(|(method, _)| method).collect())
+}
+
+/// `get_target_hints_for_link()` of a GET of the extensions' `route` with
+/// the query `get`: its URL parameters, arguments checked and sanitized as
+/// a request's, then the methods allowed, none where none is or a check
+/// fails.
+pub(crate) fn target_hints(
+    context: &Context,
+    route: &[u8],
+    get: Vec<(Key, Value)>,
+) -> Result<Option<Value>, Halt> {
+    let routes = registered(context);
+    let entries = entries(&routes);
+    let Some((entry, handler, url)) = found(&entries, ("GET", route)) else {
+        return Ok(None);
+    };
+    let params = Params {
+        url,
+        get,
+        ..Params::default()
+    };
+    let request = match handler {
+        Handler::Index(_) => None,
+        Handler::Endpoint(endpoint) => {
+            let mut params = Params {
+                defaults: defaults(endpoint),
+                ..params
+            };
+            let asked = request(context, ("GET", route), &params).ok_or(Halt::NotPorted)?;
+            let checked = match has_valid(context, endpoint, &params, &asked)? {
+                Ok(()) => sanitized(context, endpoint, &mut params, &asked)?,
+                Err(error) => Err(error),
+            };
+            if checked.is_err() {
+                return Ok(None);
+            }
+            Some(request(context, ("GET", route), &params).ok_or(Halt::NotPorted)?)
+        }
+    };
+    let allowed = allowed(context, entry, request.as_ref())?;
+    if allowed.is_empty() {
+        return Ok(None);
     }
-    if !response.is_error() {
-        response.data = fields::filter_fields(response.data, params);
-    }
-    Ok(response)
+    let allow = allowed.into_iter().map(text).collect();
+    Ok(Some(object([("allow", list(allow))])))
+}
+
+/// The `maximum` of the `per_page` argument of the extensions' endpoint a
+/// GET of `route` reaches, which an embedded collection is asked for.
+pub(crate) fn per_page_maximum(context: &Context, route: &[u8]) -> Option<i64> {
+    let routes = registered(context);
+    let entries = entries(&routes);
+    let (_, handler, _) = found(&entries, ("GET", route))?;
+    let Handler::Endpoint(endpoint) = handler else {
+        return None;
+    };
+    let schema = arguments(&endpoint.args)
+        .find(|(name, _)| name == "per_page")?
+        .1;
+    schema.get_str("maximum").map(Value::to_int)
+}
+
+/// An endpoint's arguments' defaults, those that are not null.
+fn defaults(endpoint: &PluginRoute) -> Vec<(Key, Value)> {
+    let defaults = arguments(&endpoint.args).filter_map(|(name, schema)| {
+        let default = schema
+            .get_str("default")
+            .filter(|value| **value != Value::Null)?;
+        Some((Key::String(name.into_bytes()), default.clone()))
+    });
+    defaults.collect()
 }

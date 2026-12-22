@@ -30,6 +30,7 @@ fn grants() -> Grants {
         core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
+        api_keys: false,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
@@ -1191,4 +1192,29 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// `[rest] api_keys` needs the keys table among its own, and the host
+/// checks keys only while both are granted.
+#[test]
+fn api_keys_need_their_table() {
+    let mut grants = Grants {
+        api_keys: true,
+        ..Grants::default()
+    };
+    assert_eq!(
+        grants.check(),
+        Err("[rest] api_keys needs [database] own to name woocommerce_api_keys".into())
+    );
+    assert!(!grants.checks_api_keys());
+    grants.database.own = set(&["woocommerce_api_keys"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert!(grants.checks_api_keys());
+    let listed = grants.listed();
+    let keys = listed
+        .iter()
+        .find(|(label, _)| *label == "Signs in API clients");
+    assert_eq!(keys.unwrap().1, [API_KEYS_WORDS]);
+    grants.api_keys = false;
+    assert!(!grants.checks_api_keys());
 }

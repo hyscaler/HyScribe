@@ -117,6 +117,9 @@ pub struct Route {
     /// `args`, decoded: each argument's schema by its name, a
     /// `validate_callback` or `sanitize_callback` by number.
     pub args: Value,
+    /// The route option `schema` (SDK 0.9): the JSON object its callable
+    /// answers, if it has one.
+    pub schema: Option<std::sync::Arc<str>>,
 }
 
 impl Route {

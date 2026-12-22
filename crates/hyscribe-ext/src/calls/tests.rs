@@ -302,11 +302,14 @@ fn a_page_s_icon_is_a_plain_class() {
 /// A route is refused at registration unless its namespace is granted,
 /// not empty, without a slash at either end and not core's, its route a
 /// regex REST routes use and its arguments' callbacks the extension's by
-/// number; an extension registers at most 256.
+/// number; an extension registers at most 256 in a namespace and 768 in
+/// all.
 #[test]
 fn routes_are_checked_when_registered() {
     let engine = wasmtime::Engine::default();
-    let namespaces = ["", "/ext", "ext/", "wp/v2", "ext/v1"];
+    let namespaces = [
+        "", "/ext", "ext/", "wp/v2", "ext/v1", "ext/v2", "ext/v3", "ext/v4",
+    ];
     let grants = crate::Grants {
         rest: namespaces.iter().map(|n| (*n).to_string()).collect(),
         ..crate::Grants::default()
@@ -322,6 +325,8 @@ fn routes_are_checked_when_registered() {
         callback: 1,
         permission: 2,
         args: args.into(),
+        schema: String::new(),
+        replace: false,
     };
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     let slashed = invalid("a namespace neither empty nor starting or ending with /");
@@ -362,10 +367,101 @@ fn routes_are_checked_when_registered() {
     for _ in 0..256 {
         assert_eq!(register_route(state, route("ext/v1", "/x", kept)), Ok(()));
     }
-    let many = invalid("an extension registers at most 256 routes");
-    assert_eq!(register_route(state, route("ext/v1", "/y", "{}")), many);
+    let full = invalid("a namespace holds at most 256 routes of an extension");
+    assert_eq!(register_route(state, route("ext/v1", "/y", "{}")), full);
     let first = state.registered.routes.first().map(|route| route.owns(7));
     assert_eq!((state.registered.routes.len(), first), (256, Some(true)));
+    for namespace in ["ext/v2", "ext/v3"] {
+        for _ in 0..256 {
+            assert_eq!(register_route(state, route(namespace, "/x", "{}")), Ok(()));
+        }
+    }
+    let many = invalid("an extension registers at most 768 routes");
+    assert_eq!(register_route(state, route("ext/v4", "/y", "{}")), many);
+    assert_eq!(register_route(state, route("ext/v1", "/y", "{}")), full);
+    assert_eq!(state.registered.routes.len(), 768);
+}
+
+/// A route's schema (SDK 0.9) is a JSON object within its bounds, shared
+/// by the routes that give the same; `override` puts a route in the place
+/// of those the extension registered on its path before.
+#[test]
+fn route_schemas_and_overrides() {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        rest: ["ext/v1".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let state = store.data_mut();
+    let route = |path: &str, callback: u32, schema: &str, replace: bool| RouteIn {
+        namespace: "ext/v1".into(),
+        path: path.into(),
+        methods: vec!["GET".into()],
+        callback,
+        permission: 2,
+        args: "{}".into(),
+        schema: schema.into(),
+        replace,
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let object = invalid("a route's schema is a JSON object");
+    for given in ["[1]", "\"x\"", "5"] {
+        assert_eq!(
+            register_route(state, route("/a", 1, given, false)),
+            object,
+            "{given}"
+        );
+    }
+    let json = invalid("not JSON");
+    assert_eq!(register_route(state, route("/a", 1, "{", false)), json);
+    let big = format!("{{\"t\":\"{}\"}}", "x".repeat(256 << 10));
+    let long = invalid("a route's schema is at most 256 KiB");
+    assert_eq!(register_route(state, route("/a", 1, &big, false)), long);
+    let schema = r#"{"title":"a"}"#;
+    for path in ["/a", "/b", "/c"] {
+        assert_eq!(register_route(state, route(path, 1, schema, false)), Ok(()));
+    }
+    let routes = &state.registered.routes;
+    let shared = |n: usize| routes[n].schema.clone().unwrap();
+    assert!(Arc::ptr_eq(&shared(0), &shared(2)));
+    assert_eq!(&*shared(1), schema);
+    // Fifteen distinct schemas of a quarter MiB and the first fill 4 MiB but
+    // a quarter MiB less 13 bytes; a sixteenth is refused, one given before
+    // is not.
+    let each = |n: usize| format!("{{\"t\":\"{n:02}{}\"}}", "x".repeat((256 << 10) - 10));
+    for n in 0..15 {
+        let path = format!("/s{n}");
+        assert_eq!(
+            register_route(state, route(&path, 1, &each(n), false)),
+            Ok(())
+        );
+    }
+    let full = invalid("an extension's route schemas are at most 4 MiB");
+    assert_eq!(
+        register_route(state, route("/t", 1, &each(99), false)),
+        full
+    );
+    assert_eq!(
+        register_route(state, route("/t", 1, &each(3), false)),
+        Ok(())
+    );
+    // `/b` again, then overridden: in the first one's place, alone.
+    assert_eq!(register_route(state, route("/b", 4, "", false)), Ok(()));
+    assert_eq!(register_route(state, route("/b", 5, "", true)), Ok(()));
+    assert_eq!(register_route(state, route("/d", 6, "", true)), Ok(()));
+    let routes = &state.registered.routes;
+    let callbacks: Vec<(String, u32)> = routes
+        .iter()
+        .filter(|r| ["/a", "/b", "/c", "/d"].contains(&r.path.as_str()))
+        .map(|r| (r.path.clone(), r.callback))
+        .collect();
+    let expected = [("/a", 1), ("/b", 5), ("/c", 1), ("/d", 6)];
+    let expected: Vec<(String, u32)> = expected.iter().map(|(p, c)| ((*p).into(), *c)).collect();
+    assert_eq!(callbacks, expected);
+    assert_eq!(routes[1].schema, None);
 }
 
 /// Rules, query vars and answers are checked and bounded before anything
@@ -754,6 +850,8 @@ fn a_withheld_registration_is_dropped() {
         callback: 1,
         permission: 2,
         args: "{}".into(),
+        schema: String::new(),
+        replace: false,
     };
     assert_eq!(register_route(state, route("ns/v1")), Ok(()));
     assert_eq!(add_shortcode(state, ("s".into(), 1)), Ok(()));

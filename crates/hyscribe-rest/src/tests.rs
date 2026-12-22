@@ -397,6 +397,7 @@ pub(super) fn serve_with(site: &dyn Site, case: &RestCase) -> Served {
             b"127.0.0.1:8081"
         }),
         now: 0,
+        client: None,
     };
     serve(site, &request)
 }
@@ -738,7 +739,7 @@ fn links_are_served_as_from_url_reads_them() {
         user_agent: None,
         host: b"",
         now: 0,
-        given: (None, b""),
+        given: (None, None),
     };
     let served = |href: &str| crate::embed::serve(&context, href.as_bytes()).ok().unwrap();
     let rest = "http://127.0.0.1:8081/index.php?rest_route=";
@@ -899,7 +900,7 @@ fn self_links_hint_what_their_route_allows() {
         user_agent: None,
         host: b"",
         now: 0,
-        given: (None, b""),
+        given: (None, None),
     };
     for route in [
         "/nope",
@@ -917,4 +918,57 @@ fn self_links_hint_what_their_route_allows() {
             "{route}"
         );
     }
+}
+
+/// `check_permissions()`: what a key's permissions allow of each method.
+#[test]
+fn keys_allow_methods_by_their_permissions() {
+    let read = "The API key provided does not have read permissions.";
+    let write = "The API key provided does not have write permissions.";
+    for (permissions, method, denied) in [
+        (&b"read"[..], "GET", None),
+        (b"read_write", "HEAD", None),
+        (b"write", "GET", Some(read)),
+        (b"write", "DELETE", None),
+        (b"read", "PATCH", Some(write)),
+        (b"read_write", "PUT", None),
+        (b"", "OPTIONS", None),
+        (b"read_write", "PURGE", Some("Unknown request method.")),
+    ] {
+        assert_eq!(key_denied(permissions, method), denied, "{method}");
+    }
+}
+
+/// A client's key is the request's user, without a nonce; a refused one
+/// leaves a visitor, whatever the cookie.
+#[test]
+fn a_client_is_the_request_s_user() {
+    let key = Client::Key(5, b"read".to_vec());
+    let refused = Client::Refused("code", "message".into());
+    let get = vec![(Key::String(b"_method".to_vec()), Value::Array(Vec::new()))];
+    let mut request = Request {
+        method: "GET",
+        route: b"/wc/v3",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 3,
+        origin: None,
+        nonce: Some(b"x"),
+        remote_addr: b"",
+        postpass: false,
+        user_agent: None,
+        method_override: Some(b"put"),
+        content_type: None,
+        body: b"",
+        host: None,
+        now: 0,
+        client: Some(&key),
+    };
+    assert_eq!(request.user(), 5);
+    assert_eq!(served_method(&request).as_deref(), Some("PUT"));
+    request.client = Some(&refused);
+    assert_eq!(request.user(), 0);
+    request.get = &get;
+    assert_eq!(served_method(&request), None);
 }

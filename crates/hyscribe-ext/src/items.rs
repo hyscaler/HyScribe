@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::grants::API_KEYS;
 use crate::{Grants, Limits, Manifest, Tables};
 
 /// The plain hooks, `[hooks] actions`, `filters` and `shortcodes`, as one
@@ -64,9 +65,10 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
+    ("rest.api_keys", |g| &mut g.api_keys),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("database.personal", |g| &mut g.database.personal),
@@ -112,7 +114,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -140,6 +142,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
+    ("rest.api_keys", "Signs in API clients"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -179,6 +182,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         }
         "capabilities.mail" => "wp_mail()".into(),
         "request.client" => "the client's address, user agent and referer".into(),
+        "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
@@ -223,6 +227,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     match key {
         "hooks.sensitive" | "http.hosts" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "rest.api_keys" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -267,6 +272,13 @@ pub fn granted(
     {
         return Err(format!(
             "{item} is required but needs users.profiles, which is not approved"
+        ));
+    }
+    // Likewise `[rest] api_keys` needs the keys table.
+    let item = "rest.api_keys";
+    if manifest.grants.api_keys && !grants.api_keys && mandatory(manifest).contains(item) {
+        return Err(format!(
+            "{item} is required but needs database.own:{API_KEYS}, which is not approved"
         ));
     }
     // A cookie scripts may read is one it sets, so it goes with its
@@ -338,6 +350,7 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if grants.reads_users_unseen() {
         grants.database.read.remove("users");
     }
+    grants.api_keys = grants.checks_api_keys();
     grants
 }
 
@@ -370,6 +383,7 @@ fn every_field(grants: Grants, tables: Tables) {
         core_posts: _,
         hosts: _,
         client: _,
+        api_keys: _,
         profiles: _,
         logins: _,
         user_meta: _,

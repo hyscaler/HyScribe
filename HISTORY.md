@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: REST API for API clients: WooCommerce's keys, route schemas, override and links
+
+- Decided: the host checks WooCommerce's REST API keys itself for an extension granted `[rest] api_keys` with the keys table `woocommerce_api_keys` among its own; no extension says who the user is. For a request with no logged in user to the `wc/` and `wc-` namespaces (never the Store API), HTTP Basic and query string keys over HTTPS, then OAuth 1.0a signatures (HMAC-SHA1 and HMAC-SHA256), are checked as `WC_REST_Authentication` checks them, the key's user acts with the cookie check skipped, its permissions allow its methods, and the key's nonces and last access are written as WooCommerce writes them. The grant is an ADR 0032 item, shown unchecked until approved
+- `rest::register` (SDK 0.9, the `rest-routes` interface) registers a route with its schema, shown to `OPTIONS` and to `context=help` indexes, and `$override`, which replaces the extension's own earlier endpoints on the route and never another extension's; `rest::linked` answers with links, given `curies` and a `self` link's `targetHints`, which `_embed` embeds, a collection of an extension's route embedded at its `per_page` maximum. A schema is at most 256 KiB and an extension's schemas at most 4 MiB
+- An extension registers at most 256 routes in a namespace and 768 in all, and the index lists each route once
+- Tests: PHP running WooCommerce's own authentication class, pinned by its archive's SHA-256, answers 32 requests over the test extension's `wc-test/v1` routes, with the keys' nonces and last access after each (`reference/clients/golden.sh`), and the HyScribe answers match; the checks of signatures, timestamps, nonces and scopes alone
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

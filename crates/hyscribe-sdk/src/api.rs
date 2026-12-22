@@ -310,7 +310,7 @@ pub mod rest {
     use super::SdkError;
     use crate::Value;
     use crate::json;
-    use crate::sys::rest::{self as wit, Route};
+    use crate::sys::rest::{self as wit, Route as WitRoute};
 
     /// `register_rest_route( $namespace, $route, $args )`, `$route` a
     /// regex as WordPress's: each callback gets the request as JSON, its
@@ -329,7 +329,7 @@ pub mod rest {
         permission: impl Into<u32>,
         args: &str,
     ) -> Result<(), SdkError> {
-        wit::register(&Route {
+        wit::register(&WitRoute {
             namespace: namespace.into(),
             path: path.into(),
             methods: methods.iter().map(|method| String::from(*method)).collect(),
@@ -339,11 +339,66 @@ pub mod rest {
         })
     }
 
+    /// A route as `register_rest_route()` takes it with its options (SDK
+    /// 0.9): [`route`]'s arguments, the route's `schema`, the JSON object
+    /// `get_public_item_schema()` answers (shown to `OPTIONS` and an index
+    /// asked with `context=help`; empty for none), and `$override`.
+    pub struct Route<'a> {
+        /// `$route_namespace`.
+        pub namespace: &'a str,
+        /// `$route`.
+        pub path: &'a str,
+        /// `methods`.
+        pub methods: &'a [&'a str],
+        /// `callback`.
+        pub callback: u32,
+        /// `permission_callback`.
+        pub permission: u32,
+        /// `args`, as JSON.
+        pub args: &'a str,
+        /// The route option `schema`, as JSON, or empty.
+        pub schema: &'a str,
+        /// `$override`: replaces the endpoints the extension registered
+        /// on the route before, which are otherwise added to.
+        pub replace: bool,
+    }
+
+    /// `register_rest_route()` of `route` with its schema and `$override`.
+    pub fn register(route: &Route) -> Result<(), SdkError> {
+        let wit_route = WitRoute {
+            namespace: route.namespace.into(),
+            path: route.path.into(),
+            methods: route
+                .methods
+                .iter()
+                .map(|method| String::from(*method))
+                .collect(),
+            callback: route.callback,
+            permission: route.permission,
+            args: route.args.into(),
+        };
+        crate::sys::rest_routes::register(&wit_route, route.schema, route.replace)
+    }
+
+    /// [`response`] with links, as `add_links()` takes them (SDK 0.9):
+    /// `links` a JSON object of each relation's link, or list of links,
+    /// each an object of its `href` and attributes such as `embeddable`.
+    /// A `self` link is given the methods its route allows, as WordPress
+    /// gives them.
+    pub fn linked(status: u16, headers: &[(&str, &str)], data: &str, links: &str) -> Value {
+        envelope(status, headers, &[("data", data), ("links", links)])
+    }
+
     /// `new WP_REST_Response( $data, $status, $headers )`, `data` as JSON:
     /// a callback's answer. A callback may answer any value instead, sent
     /// as data with 200. The host drops the headers an extension may not
     /// set (ADR 0022).
     pub fn response(status: u16, headers: &[(&str, &str)], data: &str) -> Value {
+        envelope(status, headers, &[("data", data)])
+    }
+
+    /// A response's status, headers and `rest`, each JSON.
+    fn envelope(status: u16, headers: &[(&str, &str)], rest: &[(&str, &str)]) -> Value {
         let headers: Vec<(&str, String)> = headers
             .iter()
             .map(|(name, value)| (*name, json::string(value)))
@@ -352,12 +407,10 @@ pub mod rest {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
-        let status = format!("{status}");
-        Value::Json(json::object(&[
-            ("status", &status),
-            ("headers", &json::object(&headers)),
-            ("data", data),
-        ]))
+        let (status, headers) = (format!("{status}"), json::object(&headers));
+        let mut fields = Vec::from([("status", status.as_str()), ("headers", headers.as_str())]);
+        fields.extend_from_slice(rest);
+        Value::Json(json::object(&fields))
     }
 
     /// `new WP_Error( $code, $message, array( 'status' => $status ) )`: an

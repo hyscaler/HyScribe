@@ -1,0 +1,37 @@
+# The requests of reference/clients/golden.sh, one a line:
+#   scheme<TAB>method<TAB>path<TAB>auth<TAB>body
+# The scheme is the site's URLs' (https is taken as HTTPS); auth as sign.php
+# takes it, '-' for none; a body is a form, '-' for none. %kN% and %sN% are
+# key N's consumer key and secret (keys.sql).
+http	GET	/wp-json/wc-test/v1/items	-	-
+http	GET	/wp-json/wc-test/v1/items?consumer_key=%k1%&consumer_secret=%s1%	-	-
+http	GET	/wp-json/wc-test/v1/items?a=b%20c	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/?rest_route=/wc-test/v1/items	oauth-query:%k1%:%s1%:HMAC-SHA256:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-header:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	POST	/wp-json/wc-test/v1/items	oauth-header:%k1%:%s1%:HMAC-SHA256:n1:0	a=b+c&d=e
+http	GET	/wp-json/wc-test/v1/items	oauth-wrong:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:ck_unknown:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-part:%k1%	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k1%:%s1%:PLAINTEXT:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:-1000	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k5%:%s5%:HMAC-SHA1:used:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k5%:%s5%:HMAC-SHA1:fresh:0	-
+http	POST	/wp-json/wc-test/v1/items	oauth-query:%k2%:%s2%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k3%:%s3%:HMAC-SHA1:n1:0	-
+http	OPTIONS	/wp-json/wc-test/v1/items	oauth-query:%k2%:%s2%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wp/v2/users/me	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items	oauth-query:%k4%:%s4%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items/5?_embed=1	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/list	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc/store/v1/cart	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1/items?_jsonp=a%28b	oauth-query:%k1%:%s1%:HMAC-SHA1:n1:0	-
+http	GET	/wp-json/wc-test/v1?context=help	-	-
+http	GET	/wp-json/wc-test/v1	-	-
+http	OPTIONS	/wp-json/wc-test/v1/items/5	-	-
+https	GET	/wp-json/wc-test/v1/items	basic:%k1%:%s1%	-
+https	GET	/wp-json/wc-test/v1/items	basic:%k1%:wrong	-
+https	GET	/wp-json/wc-test/v1/items?consumer_key=%k2%&consumer_secret=%s2%	-	-
+https	GET	/wp-json/wc-test/v1/items	basic:ck_unknown:%s1%	-
+https	HEAD	/wp-json/wc-test/v1/items	basic:%k2%:%s2%	-
+https	PATCH	/wp-json/wc-test/v1/items	basic:%k2%:%s2%	-
+https	GET	/wp-json/wc-test/v1/items	oauth-header:%k1%:%s1%:HMAC-SHA256:n1:0	-

@@ -46,8 +46,8 @@ pub use md5::{bin2hex, hash_equals, hash_hmac_md5, md5, md5_raw};
 pub use natcmp::strnatcasecmp;
 pub use preg::{Captures, Pattern};
 pub use query::{
-    add_query_arg, add_query_values, build_query, parse_str, rawurlencode, rawurlencode_deep,
-    remove_query_arg, urldecode, urlencode, urlencode_deep,
+    add_query_arg, add_query_values, build_query, parse_str, rawurldecode, rawurlencode,
+    rawurlencode_deep, remove_query_arg, urldecode, urlencode, urlencode_deep,
 };
 pub use value::{Key, Value, array_merge, lookup, wp_array_set};
 pub use wp::{

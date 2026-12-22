@@ -40,7 +40,7 @@ pub(crate) fn to_data(
         user_agent: context.user_agent,
         host: context.host,
         now: context.now,
-        given: context.given,
+        given: (None, None),
     };
     let mut cache = Vec::new();
     let mut embed = |item| embed_links(&inner, item, rels.as_deref(), &mut cache);
@@ -106,6 +106,40 @@ fn embed_links(
 /// in the `embed` context unless it asks for one, and a collection's
 /// largest page; nothing for a URL that is not the API's.
 pub(crate) fn serve(context: &Context, href: &[u8]) -> Result<Value, NotPorted> {
+    let Some((route, mut get)) = from_url(context, href) else {
+        return Ok(Value::Array(Vec::new()));
+    };
+    let route = &route[..];
+    if hyscribe_phpser::lookup(&get, "context").is_none_or(Value::is_empty) {
+        set(&mut get, "context", Value::String(b"embed".to_vec()));
+    }
+    if hyscribe_phpser::lookup(&get, "per_page").is_none_or(Value::is_empty) {
+        let maximum = match routes::match_request("GET", route) {
+            Some(matched) => ported(&matched).and_then(|(_, endpoint)| {
+                let arg = endpoint.args.iter().find(|arg| arg.name == "per_page")?;
+                arg.schema.get_str("maximum").map(Value::to_int)
+            }),
+            None => crate::plugins::per_page_maximum(context, route),
+        };
+        if let Some(maximum) = maximum {
+            set(&mut get, "per_page", Value::Int(maximum));
+        }
+    }
+    let params = Params {
+        get,
+        ..Params::default()
+    };
+    let response = dispatch(context, ("GET", route), (params, None), None)?;
+    Ok(response.into_data())
+}
+
+/// The route a link names and its query parameters.
+type Linked = (Vec<u8>, Vec<(Key, Value)>);
+
+/// `WP_REST_Request::from_url()`: the route and query of `href`, by the
+/// API's root under pretty permalinks, else by its `rest_route`; none for
+/// a URL that names no route.
+pub(crate) fn from_url(context: &Context, href: &[u8]) -> Option<Linked> {
     let mut parts = href.splitn(2, |&b| b == b'?');
     let url = parts.next().unwrap_or_default();
     let query = parts.next().unwrap_or_default();
@@ -123,30 +157,8 @@ pub(crate) fn serve(context: &Context, href: &[u8]) -> Result<Value, NotPorted> 
             .position(|(key, _)| key.to_php_string() == b"rest_route");
         at.map(|at| get.remove(at).1)
     };
-    let route = route.filter(|route| !route.is_empty());
-    let Some(route) = route.as_ref().and_then(Value::as_bytes) else {
-        return Ok(Value::Array(Vec::new()));
-    };
-    if hyscribe_phpser::lookup(&get, "context").is_none_or(Value::is_empty) {
-        set(&mut get, "context", Value::String(b"embed".to_vec()));
-    }
-    if hyscribe_phpser::lookup(&get, "per_page").is_none_or(Value::is_empty) {
-        let maximum = routes::match_request("GET", route)
-            .and_then(|matched| ported(&matched))
-            .and_then(|(_, endpoint)| {
-                let arg = endpoint.args.iter().find(|arg| arg.name == "per_page")?;
-                arg.schema.get_str("maximum").map(Value::to_int)
-            });
-        if let Some(maximum) = maximum {
-            set(&mut get, "per_page", Value::Int(maximum));
-        }
-    }
-    let params = Params {
-        get,
-        ..Params::default()
-    };
-    let response = dispatch(context, ("GET", route), (params, None), None)?;
-    Ok(response.into_data())
+    let route = route.filter(|route| !route.is_empty())?;
+    Some((route.as_bytes()?.to_vec(), get))
 }
 
 /// `$request[ $key ] = $value`: in place if set, else last.

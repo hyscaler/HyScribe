@@ -928,6 +928,7 @@ async fn as_user<T: Send + 'static>(
             nonce: Some(nonce.as_bytes()),
             host: None,
             now: 0,
+            client: None,
             remote_addr: client.0,
             postpass: false,
             user_agent: client.1,

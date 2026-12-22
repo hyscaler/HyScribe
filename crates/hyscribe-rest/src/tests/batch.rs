@@ -78,6 +78,7 @@ fn requests_not_ported_answer_the_batch_501() {
         user_agent: None,
         host: None,
         now: 0,
+        client: None,
     };
     let oracle = Oracle::over(retrieved, false);
     let answered = answer(&oracle, &request)
@@ -112,6 +113,7 @@ fn a_batch_resumes_write_after_write() {
         user_agent: None,
         host: None,
         now: 0,
+        client: None,
     };
     let oracle = Oracle::over(content::default_install(), false);
     let mut answered = answer(&oracle, &request);

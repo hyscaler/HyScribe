@@ -45,6 +45,7 @@ fn route(
         callback,
         args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
         headers: Vec::new(),
+        schema: None,
     }
 }
 
@@ -612,6 +613,7 @@ fn bodies_and_indexes() {
             body,
             host: None,
             now: 0,
+            client: None,
         };
         serve(&site, &request)
     };
@@ -760,4 +762,42 @@ fn the_index_lists_the_extension_s_routes() {
     }
     let at = |wanted: &str| routes.iter().position(|r| r == wanted);
     assert!(at("/one/v1/x") < at("/wp/v2/mine"));
+}
+
+/// Past the 256 routes an extension once held: 600 routes in three
+/// namespaces, each served, its namespace's index listing them in their
+/// order, and a core path still core's.
+#[test]
+fn many_routes_are_each_served() {
+    static MANY: std::sync::OnceLock<Guest> = std::sync::OnceLock::new();
+    let many = MANY.get_or_init(|| {
+        let each = (0..600).map(|n| {
+            let namespace = format!("many/v{}", n / 200 + 1);
+            let path = format!("/{namespace}/r{n}");
+            route((&namespace, &path), &["GET"], (OPEN, ECHO), "{}")
+        });
+        Guest(each.collect(), test_extension)
+    });
+    let site = with(many, false);
+    for n in [0, 256, 299, 599] {
+        let target = format!("/?rest_route=/many/v{}/r{n}", n / 200 + 1);
+        let got = asked(&site, ("visitor", "GET"), &target, "");
+        assert!(body(&got).starts_with("{\"got\":"), "{n}");
+    }
+    let index = asked(&site, ("visitor", "GET"), "/?rest_route=/many/v2", "");
+    let index = body(&index);
+    // Each route once as a key.
+    assert_eq!(index.matches("\"\\/many\\/v2\\/r").count(), 200);
+    assert!(index.find("r200\"").unwrap() < index.find("r399\"").unwrap());
+    let core = asked(
+        &site,
+        ("visitor", "GET"),
+        "/?rest_route=/wp/v2/types/post",
+        "",
+    );
+    assert!(
+        body(&core).starts_with("{\"description\":"),
+        "{}",
+        body(&core)
+    );
 }

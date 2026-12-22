@@ -17,12 +17,14 @@ use crate::dialect::{Access, Dialect};
 use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
 
+mod api_keys;
 mod cron;
 mod meta;
 mod posts;
 mod terms;
 mod upgrade;
 
+pub use api_keys::ApiKey;
 pub use meta::Meta;
 pub use terms::TermRow;
 

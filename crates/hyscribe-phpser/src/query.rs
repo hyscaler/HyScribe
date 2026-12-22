@@ -334,6 +334,29 @@ pub fn urldecode(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `rawurldecode()`: `%XX` sequences, in either case, become bytes.
+pub fn rawurldecode(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(&b) = text.get(at) {
+        let digit = |offset| {
+            text.get(at + offset)
+                .and_then(|&d| char::from(d).to_digit(16))
+        };
+        match (b, digit(1), digit(2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.extend(u8::try_from(high * 16 + low));
+                at += 3;
+            }
+            _ => {
+                out.push(b);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
 /// `urlencode()`: letters, digits and `-_.` kept, spaces as `+`.
 pub fn urlencode(text: &[u8]) -> Vec<u8> {
     percent_encode(text, false)

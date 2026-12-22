@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// PHP's `urlencode()`, `rawurlencode()` and `urldecode()` of the same
-/// strings.
+/// PHP's `urlencode()`, `rawurlencode()`, `urldecode()` and
+/// `rawurldecode()` of the same strings.
 #[test]
 fn encodes_like_php() {
     let text = b"http://Example.test/?p=1&x=a b~*";
@@ -17,6 +17,7 @@ fn encodes_like_php() {
     );
     assert_eq!(urlencode(b"AZaz09-_.!"), b"AZaz09-_.%21");
     assert_eq!(urldecode(b"a+b%41%4%zz%"), b"a bA%4%zz%");
+    assert_eq!(rawurldecode(b"a+b%41%4a%4%zz%"), b"a+bAJ%4%zz%");
 }
 
 /// `map_deep()` encodes every value, nested ones too, and no key.

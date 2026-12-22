@@ -373,6 +373,14 @@ async fn the_screen_needs_its_sidebars_stored() {
     let site = Arc::new(site);
     let page = live(&site, "/hs-admin/widgets", &cookies, None).await;
     assert_eq!(page.status(), 501);
+    // Another screen leaves them to the Widgets screen.
+    let writer = Writer::open(&stage.db, Mode::Primary).await.unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
+    let site = Arc::new(site);
+    let before = widgets(&stage.writer).await;
+    let page = live(&site, "/hs-admin/tools", &cookies, None).await;
+    assert_eq!(page.status(), 200);
+    assert_eq!(widgets(&stage.writer).await, before);
     let stuck = unwritable(site, "missing_").await;
     let page = live(&stuck, "/hs-admin/widgets", &cookies, None).await;
     assert_eq!(page.status(), 500);

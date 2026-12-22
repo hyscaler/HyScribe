@@ -68,6 +68,7 @@ hash_schemes = ["wpcf7_submission"]     # SDK 0.6: its own wp_hash() schemes, ne
 core_posts = []                         # SDK 0.8: WordPress post types it creates in activate and upgrade: page alone
 post_writes = ["rest"]                  # SDK 0.9: the requests its posts and terms are written in, besides the Plugins screen's actions and the cron: rest, page, admin
 image_sizes = ["wpcf7_thumb"]           # SDK 0.8: the image sizes it adds with add_image_size()
+block_templates = ["single-wpcf7_form"] # SDK 0.9: the slugs of the block templates it registers
 
 [meta]
 keys = ["_form", "_mail", "_messages"]  # a name, or a prefix ending in *
@@ -291,6 +292,15 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - On a classic theme's page, as the page's viewer sees it, the request's unique IDs counted on with the page's; `failed` off such a page (a block theme registers no sidebar), past 8 MiB, and for a widget whose output is not ported. An index that is neither a name nor a number is `invalid`
 - Checked against PHP through the plugin the test extension stands in for, whose `body_class` takes the default install's widgets with Twenty Twenty-One active, as the test theme registers its sidebar, and the sidebars registered (`reference/content-reads/golden.sh sidebar`)
 - Not yet: off a page (in a REST route or `template_redirect`), and the hooks with array arguments (`dynamic_sidebar_params`, `dynamic_sidebar`, `widget_display_callback`)
+
+### Block templates (SDK 0.9)
+
+- `block_templates::register( $template_name, $args )` (the `block-templates` interface) is `register_block_template()`, in `init`: a name `namespace//slug` checked as `WP_Block_Templates_Registry` checks it (no uppercase letter, a namespace prefix, not registered before), whose namespace is the extension's id or the folder of the plugin it stands in for, so one extension cannot register another's, and whose slug the manifest lists under `[capabilities] block_templates` (a grant of its own, shown on the Plugins screen as "Block templates it adds"). `$args` holds the title (the name when none), the description, the block markup and the post types. `block_templates::unregister()` takes back one of its own
+- At most 64 templates an extension, each at most 256 KiB of title, description, content and post types, held in memory for the requests
+- A block theme's page takes the template of the first slug of its hierarchy that has one, as `resolve_block_template()` does: the site's saved template of the slug first, then the theme's file, then the first extension's registration of it. A theme's own `templates/single-product.html` therefore wins over an extension's `single-product`, and a template the site saved wins over both
+- The template routes (`/wp/v2/templates`, its `lookup` and each template by `theme//slug`, also with `source=plugin`) list and answer the registered templates as `get_block_templates()` and `get_block_file_template()` give them: `source` and `origin` `plugin`, the `plugin` field, `original_source` `plugin` and the plugin's name as `author_text`; a theme file or a saved template of a registered slug takes the registration's title and description where it has none, and a saved one from an extension is answered after the extension is gone, naming the theme
+- Checked against PHP through the plugin the test extension stands in for, with a shop's post types and the option `ext_templates` set: the pages of a product, its archive, a category, a cart page, a page with the custom template, a page not found whose slug the plugin also registers, and the template routes, with and without a saved template of a registered slug (`reference/block-templates/golden.sh`)
+- Not yet: saving a registered template as the site's own through the template routes (answered 501), the `get_block_templates`, `get_block_template`, `get_block_file_template`, `pre_get_block_file_template` and `{$type}_template_hierarchy` filters, template parts a plugin keeps in its own folder, and listing the registered templates in the page editor's template choice
 
 ### Image sizes (SDK 0.8)
 

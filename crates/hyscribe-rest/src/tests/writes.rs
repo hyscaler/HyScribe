@@ -765,6 +765,18 @@ fn templates_naming_foreign_patterns_are_not_ported() {
     assert!(plan.is_some());
 }
 
+/// Saving a theme's file template as the site's own is planned: only an
+/// extension's template is refused as not ported.
+#[test]
+fn theme_templates_are_saved() {
+    let site = oracle("administrator", &[]);
+    let body = r#"{"content":"Plain"}"#;
+    let target = "/wp/v2/templates/twentytwentyfive//single";
+    let asked = Asked::new("administrator", "POST", target, body);
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert!(plan.is_some(), "{served:?}");
+}
+
 /// A template the theme's custom templates cannot be listed past answers
 /// 501 before the other checks.
 #[test]
@@ -772,9 +784,8 @@ fn templates_not_listed_are_not_ported() {
     let content = super::content::default_install_with(concat!(
         "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n",
         "INSERT INTO `wp_term_taxonomy` VALUES (761,761,'wp_theme','',0,1);\n",
-        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','Plugged','','publish','closed','closed','','plugged','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
+        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','','','publish','closed','closed','','single-book','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
         "INSERT INTO `wp_term_relationships` VALUES (762,761,0);\n",
-        "INSERT INTO `wp_postmeta` VALUES (761,762,'origin','plugin');\n",
     ));
     let site = Oracle {
         role: "administrator",

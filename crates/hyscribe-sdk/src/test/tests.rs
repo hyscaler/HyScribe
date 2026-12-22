@@ -2187,3 +2187,35 @@ fn widgets_and_page_templates_are_added_in_init() {
         "ThemePartKind::Footer"
     );
 }
+
+/// A plugin's block templates: registered and unregistered in `init` only.
+#[test]
+fn block_templates_are_registered_in_init() {
+    use crate::block_templates::{self, TemplateArgs};
+    let host = host();
+    let args = TemplateArgs {
+        title: Some("Product".into()),
+        content: b"<!-- wp:post-title /-->".to_vec(),
+        ..TemplateArgs::default()
+    };
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        block_templates::register("shop//single-product", &args),
+        denied
+    );
+    assert_eq!(block_templates::unregister("shop//single-product"), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        block_templates::register("shop//single-product", &args),
+        Ok(())
+    );
+    assert_eq!(block_templates::register("shop//page-cart", &args), Ok(()));
+    host.state(|state| assert_eq!(state.block_templates.len(), 2));
+    assert_eq!(block_templates::unregister("shop//single-product"), Ok(()));
+    host.state(|state| {
+        assert_eq!(
+            state.block_templates,
+            [("shop//page-cart".into(), args.clone())]
+        );
+    });
+}

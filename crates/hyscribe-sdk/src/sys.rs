@@ -1319,6 +1319,38 @@ pub mod image_sizes {
     }
 }
 
+pub mod block_templates {
+    //! `block-templates`.
+
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::registering;
+    use super::types::SdkError;
+
+    /// `template-args`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    #[allow(missing_docs)]
+    pub struct TemplateArgs {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        pub content: Vec<u8>,
+        pub post_types: Vec<String>,
+    }
+
+    pub fn register(name: &str, args: &TemplateArgs) -> Result<(), SdkError> {
+        registering("block-templates.register", |state| {
+            state.block_templates.push((name.into(), args.clone()));
+        })
+    }
+
+    pub fn unregister(name: &str) -> Result<(), SdkError> {
+        registering("block-templates.unregister", |state| {
+            state.block_templates.retain(|(known, _)| known != name);
+        })
+    }
+}
+
 pub mod rewrite {
     //! `rewrite`.
 

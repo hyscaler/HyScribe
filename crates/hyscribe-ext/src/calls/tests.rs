@@ -1531,3 +1531,143 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
+
+/// A template's arguments: titled `title`, or not at all.
+fn template_args(title: Option<&str>, content: usize) -> TemplateArgs {
+    TemplateArgs {
+        title: title.map(Into::into),
+        description: Some("About".into()),
+        content: vec![b'x'; content],
+        post_types: vec!["page".into()],
+    }
+}
+
+/// A plugin registers the block templates its manifest names, under its
+/// own namespace or the folder of the plugin it stands in for, with
+/// PHP's checks of a name, at most 64 of at most 256 KiB, in `init` only;
+/// it unregisters its own.
+#[test]
+fn block_templates_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let slugs = (0..70).map(|n| format!("t{n}"));
+    let grants = Arc::new(crate::Grants {
+        block_templates: slugs.chain(["single-product".into()]).collect(),
+        plugin_file: Some("shop/shop.php".into()),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let register = |state: &mut State, name: &str, args| {
+        register_block_template(state, (name.to_string(), args))
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        register(state, "Ext//t0", template_args(None, 1)),
+        invalid("Template names must not contain uppercase characters.")
+    );
+    assert_eq!(
+        register(state, "t0", template_args(None, 1)),
+        invalid(
+            "Template names must contain a namespace prefix. Example: my-plugin//my-custom-template"
+        )
+    );
+    assert_eq!(
+        register(state, "other//t0", template_args(None, 1)),
+        Err(SdkError::Denied(
+            "other is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//single", template_args(None, 1)),
+        Err(SdkError::Denied(
+            "block template single is not in the manifest".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//single-product", template_args(None, 2)),
+        Ok(())
+    );
+    assert_eq!(
+        register(
+            state,
+            "shop//single-product",
+            template_args(Some("Shop"), 2)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        register(state, "ext//single-product", template_args(None, 2)),
+        invalid("The template is already registered.")
+    );
+    assert_eq!(
+        register(state, "ext//t0", template_args(None, 256 * 1024)),
+        invalid("a block template is at most 256 KiB")
+    );
+    let registered = &state.registered.block_templates;
+    assert_eq!(registered[0].title, b"ext//single-product");
+    assert_eq!(registered[0].description, b"About");
+    assert_eq!(registered[0].content, b"xx");
+    assert_eq!(registered[0].post_types, ["page"]);
+    assert_eq!(registered[1].plugin, "shop");
+    assert_eq!(registered[1].title, b"Shop");
+    for n in 0..62 {
+        let name = format!("ext//t{n}");
+        assert_eq!(
+            register(state, &name, template_args(None, 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    assert_eq!(
+        register(state, "ext//t62", template_args(None, 1)),
+        invalid("an extension registers at most 64 block templates")
+    );
+    assert_eq!(unregister_block_template(state, "ext//t0"), Ok(()));
+    assert_eq!(
+        unregister_block_template(state, "ext//t0"),
+        invalid("The template is not registered.")
+    );
+    assert_eq!(
+        unregister_block_template(state, "else//t1"),
+        Err(SdkError::Denied(
+            "else is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(state.registered.block_templates.len(), 63);
+    // Past init, neither.
+    state.phase = Phase::Live {
+        site: crate::tests::TestSite::new(),
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let past = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(register(state, "ext//t62", template_args(None, 1)), past);
+    assert_eq!(unregister_block_template(state, "ext//t1"), past);
+}
+
+/// A template the manifest declares but the site withheld answers as
+/// registered and is not; a plugin that stands in for none has only its id
+/// as namespace.
+#[test]
+fn a_withheld_block_template_is_dropped() {
+    let declared = crate::Grants {
+        block_templates: ["tpl".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    let args = template_args(None, 1);
+    assert_eq!(
+        register_block_template(state, ("ext//tpl".into(), args)),
+        Ok(())
+    );
+    assert!(state.registered.block_templates.is_empty());
+    let foreign = register_block_template(state, ("ext-test//tpl".into(), template_args(None, 1)));
+    assert!(matches!(foreign, Err(SdkError::Denied(_))), "{foreign:?}");
+}

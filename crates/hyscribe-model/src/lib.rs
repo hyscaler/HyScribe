@@ -4,6 +4,7 @@
 //! `hyscribe-render` renders (ADR 0009), and the hook points every
 //! subsystem shares.
 
+pub mod block_templates;
 pub mod hooks;
 pub mod image_sizes;
 

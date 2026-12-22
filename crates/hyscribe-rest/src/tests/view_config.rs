@@ -51,7 +51,8 @@ INSERT INTO `wp_term_taxonomy` VALUES (9701,9701,'wp_pattern_category','',0,0),(
 }
 
 /// The views of the templates: one for each author, those the site's own
-/// users made after the registered ones; a plugin's template is not ported.
+/// users made after the registered ones; a template saved from a plugin
+/// that is gone is shown by the theme's slug, as PHP falls back to it.
 #[test]
 fn template_authors_are_views() {
     let custom = include_str!("../../../../reference/rest/templates-custom.sql");
@@ -68,5 +69,10 @@ fn template_authors_are_views() {
     let plugin =
         format!("{state}\nINSERT INTO `wp_postmeta` VALUES (9999,712,'origin','plugin');\n");
     let content = Box::leak(Box::new(super::content::default_install_with(&plugin)));
-    assert_eq!(view_list(content, "wp_template").0, 501);
+    let (status, text) = view_list(content, "wp_template");
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(r#""title":"twentytwentyfive","slug":"twentytwentyfive""#),
+        "{text}"
+    );
 }

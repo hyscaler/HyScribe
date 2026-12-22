@@ -24,6 +24,7 @@
 /// - `users`: the profile fields and sign in names it writes
 /// - `widgets.register` and `plugin-templates`: the widgets and page
 ///   templates a plugin supplies
+/// - `block-templates`: the block templates a plugin registers
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -703,6 +704,7 @@ world plugin {
     import image-sizes;
     import users;
     import plugin-templates;
+    import block-templates;
     export guest;
 }
 
@@ -1158,4 +1160,35 @@ interface users {
     /// where they were the old login, `profile_update` fires and every
     /// session of the user ends. The user's ID.
     update-login: func(id: u64, login: string) -> result<result<u64, string>, sdk-error>;
+}
+
+/// The block templates a plugin registers (0.9), as
+/// `register_block_template()` adds them to `WP_Block_Templates_Registry`:
+/// a block theme serves one where its hierarchy names its slug and neither
+/// the theme nor the site's own saved templates have that slug. Named
+/// `namespace//slug`, the namespace the extension's id or the folder of the
+/// plugin it stands in for, and the slug one of the manifest's
+/// `[capabilities] block_templates`; at most 64 templates an extension,
+/// each at most 256 KiB.
+interface block-templates {
+    use types.{sdk-error};
+
+    /// `register_block_template( $template_name, $args )`'s `$args`.
+    record template-args {
+        /// `title`: the template's name when none.
+        title: option<string>,
+        description: option<string>,
+        /// `content`: block markup.
+        content: list<u8>,
+        /// `post_types`: those a custom template is offered for.
+        post-types: list<string>,
+    }
+
+    /// `register_block_template( $template_name, $args )`, in `init` only:
+    /// `invalid` for a name PHP refuses (uppercase, no namespace, already
+    /// registered) or past the bounds.
+    register: func(name: string, args: template-args) -> result<_, sdk-error>;
+    /// `unregister_block_template( $template_name )` of one it registered,
+    /// in `init` only.
+    unregister: func(name: string) -> result<_, sdk-error>;
 }

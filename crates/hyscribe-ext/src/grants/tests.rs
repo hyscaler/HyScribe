@@ -41,6 +41,7 @@ fn grants() -> Grants {
         widgets: set(&["wpcf7_widget"]),
         templates: set(&["templates/form.php"]),
         theme_part: true,
+        block_templates: set(&["single-wpcf7_form"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
@@ -810,6 +811,7 @@ fn lists_what_it_asks_for() {
             "Widgets it registers",
             "Page templates it may take over",
             "Page templates with the theme's header and footer",
+            "Block templates it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -870,6 +872,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Page templates with the theme's header and footer"),
         ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
+    );
+    assert_eq!(
+        named(&listed, "Block templates it adds"),
+        ["single-wpcf7_form"]
     );
     assert_eq!(named(&listed, "Database tables it creates"), ["cf7_log"]);
     assert_eq!(
@@ -1351,6 +1357,17 @@ fn widgets_and_page_templates_are_named() {
         named.templates.insert(file.to_string());
         assert_eq!(named.check().is_ok(), ok, "{file}");
     }
+}
+
+/// A plugin registers the block templates its manifest names, by slug.
+#[test]
+fn block_templates_are_named() {
+    let grants = grants();
+    assert_eq!(grants.block_template("single-wpcf7_form"), Ok(()));
+    assert_eq!(
+        grants.block_template("single"),
+        Err("block template single is not in the manifest".into())
+    );
 }
 
 /// Every option core's installer writes and every one the manifest needs no

@@ -57,6 +57,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A package may carry `NOTICE` at its top beside `LICENSE`, for the notices of a runtime a component bundles ([ADR 0022](docs/adr/0022-extension-host.md))
 - Tests: components importing either name, `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
 
+## 2026-12-22: Block templates registered by a plugin
+
+- A plugin registers block templates with `register_block_template()` (SDK 0.9, the `block-templates` interface): a template named `namespace//slug` in its own namespace, its slug listed under the manifest's `[capabilities] block_templates`, at most 64 an extension of at most 256 KiB each
+- A block theme serves one where its template hierarchy names the slug and neither the site's saved templates nor the theme's files have it, as PHP resolves them; the template routes list and answer them with their `plugin`, `origin` and author as PHP does
+- Decided: a plugin's namespace is its own id or the folder of the plugin it stands in for, a stricter rule than PHP's, so one plugin cannot register under another's name; saving a registered template as the site's own is answered 501 until it is recorded against PHP
+- Tests: the pages and template routes of the test extension's templates against PHP's (`reference/block-templates/golden.sh`), and the name checks, bounds and grant
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

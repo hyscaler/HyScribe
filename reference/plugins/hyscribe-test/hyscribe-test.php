@@ -79,7 +79,9 @@
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores; while the option `ext_catalog` is set,
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
- *   `ext_ctx=types` prints their conditional tags and links
+ *   `ext_ctx=types` prints their conditional tags and links; while the
+ *   option `ext_templates` is set, it registers the block templates of
+ *   `templates/`, as a shop registers its own
  * - while `ext_hooks` is `shop`, activation adds its role holding core
  *   capabilities, gives its own capability to the administrator, creates
  *   two pages as a store plugin creates its own, and writes terms, term meta
@@ -1774,6 +1776,37 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+	}
+);
+
+// The block templates the extension registers while `ext_templates` is set
+// (the SDK's block_templates): a product, its catalog and its categories,
+// a cart page, a custom template and one of a slug the theme has.
+add_action(
+	'init',
+	function () {
+		if ( ! get_option( 'ext_templates' ) ) {
+			return;
+		}
+		$templates = array(
+			'single-ext_product'       => array( 'Single Product', 'Displays a single product.', array() ),
+			'archive-ext_product'      => array( 'Product Catalog', 'Displays the products.', array() ),
+			'taxonomy-ext_product_cat' => array( 'Products by Category', 'Displays the products of a category.', array() ),
+			'page-ext-cart'            => array( 'Page: Cart', 'The cart.', array( 'page' ) ),
+			'404'                      => array( 'Shop 404', 'Not shown: the theme has its own.', array() ),
+			'ext-landing'              => array( 'Landing', 'A landing page.', array( 'page', 'ext_product' ) ),
+		);
+		foreach ( $templates as $slug => list( $title, $description, $post_types ) ) {
+			register_block_template(
+				'hyscribe-test//' . $slug,
+				array(
+					'title'       => $title,
+					'description' => $description,
+					'content'     => file_get_contents( __DIR__ . '/templates/' . $slug . '.html' ),
+					'post_types'  => $post_types,
+				)
+			);
+		}
 	}
 );
 

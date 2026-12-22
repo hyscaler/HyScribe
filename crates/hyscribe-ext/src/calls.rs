@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::block_templates::{self, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
@@ -27,6 +28,7 @@ use crate::extension::{
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
+use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
@@ -2545,6 +2547,68 @@ fn add_image_size(
         .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
+/// `block-templates.template-args`.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct TemplateArgs {
+    title: Option<String>,
+    description: Option<String>,
+    content: Vec<u8>,
+    #[component(name = "post-types")]
+    post_types: Vec<String>,
+}
+
+/// The namespace and slug of `name`, as PHP's registry checks it, in a
+/// namespace of the extension's own: its id, or the folder of the plugin
+/// it stands in for.
+fn own_template<'a>(state: &State, name: &'a str) -> Result<(&'a str, &'a str), SdkError> {
+    let refused = |why: block_templates::Refused| SdkError::Invalid(why.why().into());
+    let (namespace, slug) = block_templates::split(name).map_err(refused)?;
+    let replaced = state
+        .grants
+        .plugin_file
+        .as_deref()
+        .and_then(replaced_folder);
+    if namespace != &*state.slug && Some(namespace) != replaced {
+        return Err(denied(format!(
+            "{namespace} is not the extension's own namespace"
+        )));
+    }
+    Ok((namespace, slug))
+}
+
+/// `register_block_template( $template_name, $args )` in `init`: a name of
+/// its own namespace whose slug the manifest names, at most 64 of them.
+fn register_block_template(
+    state: &mut State,
+    (name, args): (String, TemplateArgs),
+) -> Result<(), SdkError> {
+    let (plugin, slug) = own_template(state, &name)?;
+    if !state.admit(|grants| grants.block_template(slug))? {
+        return state.dropped();
+    }
+    let template = RegisteredTemplate {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: args.title.unwrap_or_else(|| name.clone()).into_bytes(),
+        description: args.description.unwrap_or_default().into_bytes(),
+        content: args.content,
+        post_types: args.post_types,
+        author: Vec::new(),
+    };
+    let registered = state.registering()?;
+    block_templates::register(&mut registered.block_templates, template)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
+/// `unregister_block_template( $template_name )` of one it registered.
+fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkError> {
+    own_template(state, name)?;
+    let registered = state.registering()?;
+    block_templates::unregister(&mut registered.block_templates, name)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
 /// The request an answer goes to, when one of `hooks` is running.
 fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
     let (_, shared, _) = state.live()?;
@@ -3986,6 +4050,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "core-indexes", 7, {
             func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
             func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "block-templates", 8, {
+            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block_template(cx.data_mut(), args)),
+            func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
         }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),

@@ -35,6 +35,7 @@ fn every_grant_is_an_item() {
         "widgets.registers:ext_widget",
         "templates.own:templates/ext-archive.php",
         "templates.theme_part",
+        "capabilities.block_templates:404",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -212,6 +213,7 @@ fn marked() -> Grants {
         widgets: one(),
         templates: one(),
         theme_part: true,
+        block_templates: one(),
         database: Tables {
             own: one(),
             read: one(),

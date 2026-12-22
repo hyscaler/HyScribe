@@ -41,7 +41,8 @@ pub const BASICS: &str = "0.8";
 pub const REQUIRES: &str = "0.9";
 
 /// The first SDK with the `headers` interface: cookies it sets and the
-/// request and response headers of `[headers]`.
+/// request and response headers of `[headers]`; and with
+/// `block-templates` and `[capabilities] block_templates`.
 pub const HEADERS: &str = "0.9";
 
 /// The first SDK with `[capabilities] post_writes`: posts written in REST
@@ -213,6 +214,7 @@ impl Manifest {
                 widgets: widgets.names("registers"),
                 templates: templates.names("own"),
                 theme_part: templates.flag("theme_part"),
+                block_templates: capabilities.names("block_templates"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -336,6 +338,11 @@ impl Manifest {
             ("[users] write", &self.grants.user_writes, USER_WRITES),
             ("[widgets] registers", &self.grants.widgets, HEADERS),
             ("[templates] own", &self.grants.templates, HEADERS),
+            (
+                "[capabilities] block_templates",
+                &self.grants.block_templates,
+                HEADERS,
+            ),
         ];
         let early = keys
             .iter()

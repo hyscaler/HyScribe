@@ -275,7 +275,10 @@ impl Runtime {
             };
             let declared = manifest.grants.clone();
             let prepared = host.prepare_declared(package, declared);
-            prepared.map(|prepared| (prepared, host))
+            prepared.map(|mut prepared| {
+                prepared.name = manifest.name.clone();
+                (prepared, host)
+            })
         })
     }
 

@@ -23,6 +23,7 @@ use crate::admin::saves::posts::tests::unnonced;
 use crate::extensions::tests::{FILE, MANIFEST, install};
 
 mod at_once;
+mod block_templates;
 
 /// A plugins folder with the test extension installed, and its own folder.
 fn plugins() -> (tempfile::TempDir, PathBuf) {

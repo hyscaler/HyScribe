@@ -1223,6 +1223,28 @@ pub mod image_sizes {
     }
 }
 
+/// The block templates a plugin registers in `init` (0.9), which a block
+/// theme serves where its template hierarchy names their slug and neither
+/// the theme nor the site's saved templates have it.
+pub mod block_templates {
+    use super::SdkError;
+    use crate::sys::block_templates as wit;
+    pub use crate::sys::block_templates::TemplateArgs;
+
+    /// `register_block_template( $template_name, $args )`: the name is
+    /// `namespace//slug`, the namespace the extension's id or the folder of
+    /// the plugin it stands in for, the slug one the manifest's
+    /// `[capabilities] block_templates` lists.
+    pub fn register(name: &str, args: &TemplateArgs) -> Result<(), SdkError> {
+        wit::register(name, args)
+    }
+
+    /// `unregister_block_template( $template_name )`.
+    pub fn unregister(name: &str) -> Result<(), SdkError> {
+        wit::unregister(name)
+    }
+}
+
 /// Front end URLs the WordPress way: rewrite rules and query
 /// vars added in `init`, the request answered from a callback on
 /// `parse_request` or `template_redirect`.

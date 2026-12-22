@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::hooks::{ExtBlock, ExtWidget};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
@@ -458,6 +459,20 @@ impl Request {
         running
             .flat_map(|e| e.image_sizes().iter().cloned())
             .collect()
+    }
+
+    /// The block templates the request's extensions registered, but a
+    /// disabled one's, in load order: a name registered again is left out,
+    /// as PHP's registry refuses it.
+    pub fn block_templates(&self) -> Vec<RegisteredTemplate> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let mut all: Vec<RegisteredTemplate> = Vec::new();
+        for template in running.flat_map(|e| e.block_templates()) {
+            if !all.iter().any(|known| known.name() == template.name()) {
+                all.push(template.clone());
+            }
+        }
+        all
     }
 
     /// The query vars the request's extensions added, but a disabled one's.

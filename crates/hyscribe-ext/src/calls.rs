@@ -967,7 +967,7 @@ const CORE_TAXONOMIES: [&str; 8] = [
 /// case: rows of a core type would meet an extension's under a database
 /// collation that ignores case.
 fn own_name(name: &str, what: &str, core: &[&str]) -> Result<(), SdkError> {
-    let canonical = hyscribe_kses::sanitize_key(name.as_bytes()) == name.as_bytes();
+    let canonical = hyscribe_kses::sanitize_key(name.as_bytes()) == name;
     if !canonical || core.iter().any(|core| core.eq_ignore_ascii_case(name)) {
         return Err(SdkError::Invalid(format!(
             "{what} names are lower case letters, digits, _ and -, and none is a core name."

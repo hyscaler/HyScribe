@@ -1084,6 +1084,34 @@ fn uploads_are_placed_as_granted() {
     assert_eq!(grants.upload_folder("logs"), Ok(()));
     let why = "x is not a folder the manifest's [uploads] grants".to_string();
     assert_eq!(grants.upload_folder("x"), Err(why));
+    // The site's own folders are nobody's to keep files in, list or empty:
+    // the exports of personal data, a year's uploads, the sites'.
+    let exports = "wp-personal-data-exports";
+    let with = |files: &[&str], folders: &[&str]| {
+        let grants = Grants {
+            upload_files: set(files),
+            upload_folders: set(folders),
+            ..Grants::default()
+        };
+        grants.check()
+    };
+    for folder in [exports, "WP-Personal-Data-Exports", "2026", "sites"] {
+        let inside = format!("{folder}/a.png");
+        let deeper = format!("{folder}/12");
+        for (files, folders, named) in [
+            (&[][..], &[folder][..], folder),
+            (&[][..], &[deeper.as_str()][..], deeper.as_str()),
+            (&[inside.as_str()][..], &[][..], inside.as_str()),
+        ] {
+            let why = format!("[uploads] {named} is in a folder of the site's own uploads");
+            assert_eq!(with(files, folders), Err(why), "{named}");
+        }
+    }
+    let own = with(
+        &["2026.png", "a.png", "x/b.png"],
+        &["2026x", "a/b", "a/2026"],
+    );
+    assert_eq!(own, Ok(()));
     let listed = grants.listed();
     let files = vec!["a.png".to_string(), "x/b.png".into()];
     assert_eq!(listed[0], ("Files it places in the uploads folder", files));

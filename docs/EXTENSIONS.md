@@ -110,7 +110,7 @@ read = ["WC_REMOVE_ALL_DATA"]           # wp-config.php constants it reads, neve
 
 [uploads]                               # SDK 0.8
 files = ["woocommerce-placeholder.png"] # files it places in the uploads folder, paths within it
-folders = ["woocommerce_uploads", "wc-logs"] # folders of its own there, kept from the web, and the files right inside them
+folders = ["woocommerce_uploads", "wc-logs"] # folders of its own there, kept from the web, and the files right inside them; never a year's, `sites` or `wp-personal-data-exports`
 
 [users]                                 # SDK 0.6
 profiles = true                         # display names, nicenames, URLs, biographies, contact methods and published posts: personal data

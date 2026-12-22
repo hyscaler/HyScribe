@@ -773,6 +773,19 @@ impl Grants {
                 "[uploads] {path} is not a path within the uploads folder"
             ));
         }
+        // A folder of its own is listed, read and emptied by the extension, and
+        // a file is placed in one: neither is the site's own.
+        let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
+        let first = |path: &str| path.split('/').next().unwrap_or_default().to_string();
+        let taken = |path: &&String| {
+            let own = self.upload_folders.contains(*path) || path.contains('/');
+            own && !servable(&first(path))
+        };
+        if let Some(path) = uploads.find(taken) {
+            return Err(format!(
+                "[uploads] {path} is in a folder of the site's own uploads"
+            ));
+        }
         if let Some(folder) = self.serve_folders.iter().find(|name| !servable(name)) {
             return Err(format!(
                 "[capabilities] serve_folders {folder} is not one folder of the uploads folder of its own"
@@ -1321,7 +1334,11 @@ pub fn kept_name(name: &str) -> bool {
 /// personal data exports'.
 fn servable(folder: &str) -> bool {
     let year = folder.bytes().all(|b| b.is_ascii_digit());
-    uploaded(folder) && !folder.contains('/') && !year && !matches!(folder, "sites" | EXPORTS)
+    // Some file systems answer a name in any case.
+    let kept = ["sites", EXPORTS]
+        .iter()
+        .any(|kept| folder.eq_ignore_ascii_case(kept));
+    uploaded(folder) && !folder.contains('/') && !year && !kept
 }
 
 /// A path within the uploads folder an extension may name: relative, no

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: An extension reads its own transients and tables while it loads
+
+- A plugin that registers what its stored rows describe (WooCommerce's product attribute taxonomies, which come from a cached copy of a table of its own) can now read them in `init`: a new item `init.reads`, `[init] reads = true` in the manifest, lets `transients::get` of a transient it names and a `SELECT` of one of its own tables run while it loads. The statement is checked as in a request, but only its own tables are readable and nothing is written or locked
+- What `init` read is kept: the extension loads again at the next request when a transient it read changed, was deleted or ran out, or when it or another extension has written to a table of its own since, so a changed attribute shows without a restart. Without the item, approved, the calls answer as before
+- Options of a plugin by prefix (`woocommerce_*`, `widget_woocommerce_*`) were already accepted under `[capabilities] options`, with the same refusals as for transients' prefixes; nothing changed there
+- Tests: a transient and a statement read in `init`, each loading again after a change and not before, a write and another table refused in `init`, the item refused, its manifest key and SDK version, and its heading and words on the Plugins screen
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

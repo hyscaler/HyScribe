@@ -130,6 +130,7 @@ impl Manifest {
         let mut constants = taken("constants");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
+        let mut init = taken("init");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -183,6 +184,7 @@ impl Manifest {
                 core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                init_reads: init.flag("reads"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
@@ -236,6 +238,7 @@ impl Manifest {
             constants,
             uploads,
             headers,
+            init,
         ] {
             keys.done()?;
         }
@@ -323,6 +326,9 @@ impl Manifest {
         let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
         if uploads > 0 && !since(&self.sdk, BASICS) {
             return Err(format!("[uploads] needs SDK {BASICS} or later"));
+        }
+        if self.grants.init_reads && !since(&self.sdk, REQUIRES) {
+            return Err(format!("[init] reads needs SDK {REQUIRES} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

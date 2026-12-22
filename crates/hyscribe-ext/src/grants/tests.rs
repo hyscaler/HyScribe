@@ -30,6 +30,7 @@ fn grants() -> Grants {
         core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
+        init_reads: false,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
@@ -1191,4 +1192,28 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// `[init] reads` is listed before activation and is the one grant that
+/// lets `init` read its own data.
+#[test]
+fn init_reads_are_listed_and_granted() {
+    let none = Grants::default();
+    assert_eq!(
+        none.init_read(),
+        Err("[init] reads is not in the manifest".into())
+    );
+    assert!(none.listed().is_empty());
+    let grants = Grants {
+        init_reads: true,
+        ..Grants::default()
+    };
+    assert_eq!(grants.init_read(), Ok(()));
+    assert_eq!(
+        grants.listed(),
+        vec![(
+            "Reads at load",
+            vec!["its own transients and tables, as it loads".to_string()]
+        )]
+    );
 }

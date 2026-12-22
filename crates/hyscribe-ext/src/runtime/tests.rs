@@ -604,7 +604,14 @@ files = [\"ext-placeholder.png\"]
 folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
-    let earlier = earlier.replace(constants, "").replace(uploads, "");
+    let init = "[init]
+reads = true
+
+";
+    let earlier = earlier
+        .replace(constants, "")
+        .replace(uploads, "")
+        .replace(init, "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
@@ -759,6 +766,114 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
     let (failed, reports) = runtime.request(&active, None, on.clone());
     assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
     assert!(runtime.request(&active, None, on).1.is_empty());
+}
+
+/// The folder, runtime and site of a load, and its first request's answer.
+type Loaded = (
+    tempfile::TempDir,
+    Runtime,
+    Arc<TestSite>,
+    (Option<Request>, Vec<Report>),
+);
+
+/// A request over `site` with the option `ext_init` set to `from`.
+fn loaded_from(from: &str, refuse: bool) -> Loaded {
+    let (dir, _, runtime) = installed();
+    approve(&runtime);
+    if refuse {
+        let found = installed::find(runtime.plugins(), FILE).unwrap();
+        let refuse = std::collections::BTreeSet::from(["init.reads".to_string()]);
+        let approve = &items::of(&found.manifest) - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    }
+    let site = TestSite::new();
+    site.update_option("ext_init", text(from), None).unwrap();
+    let on: Arc<dyn Site> = site.clone();
+    let first = runtime.request(&files(&[FILE]), None, on);
+    (dir, runtime, site, first)
+}
+
+/// The statements the site ran.
+fn statements(site: &TestSite) -> usize {
+    let log = site.log.lock().unwrap();
+    log.iter()
+        .filter(|line| line.starts_with("statement"))
+        .count()
+}
+
+/// A transient `init` read, as WooCommerce reads the one holding its
+/// attribute rows, registers what it names and loads again once it
+/// changes, is deleted or runs out; and the same without `[init] reads`
+/// is refused as a call in `init` always was.
+#[test]
+fn a_transient_init_read_loads_it_again_when_it_changes() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("transient", false);
+    assert_eq!(reports, Vec::new());
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let first = first.unwrap();
+    assert!(!types(&first).contains(&"ext_stored".to_string()));
+    site.set_transient("ext_cache", text("ext_stored"), 0, false)
+        .unwrap();
+    let stored = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(types(&stored).contains(&"ext_stored".to_string()));
+    let same = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(set_of(&stored), set_of(&same));
+    site.delete_transient("ext_cache", false).unwrap();
+    let gone = runtime.request(&active, None, on).0.unwrap();
+    assert!(!types(&gone).contains(&"ext_stored".to_string()));
+}
+
+/// A transient read in `init` answers as before where the site withheld
+/// `[init] reads`.
+#[test]
+fn a_transient_init_read_is_refused_without_its_grant() {
+    let (_dir, _, _, (request, reports)) = loaded_from("transient", true);
+    assert!(request.is_none());
+    let said = format!("{reports:?}");
+    assert!(said.contains("runs in a request, not in init"), "{said}");
+}
+
+/// A `SELECT` of its own table in `init` runs once and again after a write
+/// of the host's, never a write nor another table.
+#[test]
+fn a_statement_init_read_loads_it_again_after_a_write() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("rows", false);
+    assert_eq!(reports, Vec::new());
+    let first = first.unwrap();
+    assert!(types(&first).contains(&"ext_stored".to_string()));
+    assert_eq!(statements(&site), 1);
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let again = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!((set_of(&first), statements(&site)), (set_of(&again), 1));
+    site.writes
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let after = runtime.request(&active, None, on).0.unwrap();
+    assert_ne!(set_of(&again), set_of(&after));
+    assert_eq!(statements(&site), 2);
+}
+
+/// Neither a write of its own table nor a read of another is let through
+/// in `init`.
+#[test]
+fn a_statement_in_init_reads_only_its_own_tables() {
+    for (from, kept) in [("write", "ext_doc"), ("posts", "ext_gadget")] {
+        let (_dir, _, site, (request, reports)) = loaded_from(from, false);
+        assert_eq!(reports, Vec::new());
+        assert!(
+            types(&request.unwrap()).contains(&kept.to_string()),
+            "{from}"
+        );
+        assert_eq!(statements(&site), 0, "{from}");
+    }
 }
 
 /// The cron fires a hook to the approved active extensions that name it

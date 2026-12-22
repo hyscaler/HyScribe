@@ -389,6 +389,40 @@ fn db_round(args: Vec<Value>) -> Answer {
     ])
 }
 
+/// What `init` reads of its own data: `transient` registers the type its
+/// transient `ext_cache` names, `rows` one type when its own table has any
+/// rows; `write` and `posts` register a type when a `DELETE` of its own
+/// table and a `SELECT` of `posts` are refused at load.
+fn init_rows(from: &str) -> Result<(), SdkError> {
+    let mut wpdb = db::Db::default();
+    let refused = match from {
+        "transient" => {
+            if let Some(Value::Text(name)) = transients::get("ext_cache")? {
+                content::register_post_type(&name, "{}")?;
+            }
+            return Ok(());
+        }
+        "rows" => {
+            let rows = wpdb.get_results(format!("SELECT id FROM {}", db::table("ext_log")?), db::Output::ArrayN);
+            return match rows {
+                db::Results::Numbered(rows) if !rows.is_empty() => {
+                    content::register_post_type("ext_stored", "{}")
+                }
+                _ => Ok(()),
+            };
+        }
+        "write" => wpdb.query(format!("DELETE FROM {}", db::table("ext_log")?)).is_none(),
+        _ => matches!(
+            wpdb.get_results(format!("SELECT ID FROM {}", db::table("posts")?), db::Output::ArrayN),
+            db::Results::Numbered(rows) if rows.is_empty()
+        ),
+    };
+    match refused {
+        true => content::register_post_type(if from == "write" { "ext_doc" } else { "ext_gadget" }, "{}"),
+        false => Ok(()),
+    }
+}
+
 /// What `$wpdb` kept of a statement, its rows as text.
 fn kept(wpdb: &db::Db, returned: &dyn Debug, rows: &[Vec<db::Field>]) -> String {
     let field = |field: &db::Field| field.as_ref().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
@@ -3861,12 +3895,11 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 93] = [
+    let steps: [&dyn Debug; 92] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
         &options::get("ext_secret"),
-        &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
         &transients::delete("ext_cache"),
         &roles::get("ext_manager"),
@@ -3964,7 +3997,6 @@ const IN_INIT: &str = r#"Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Denied("option ext_secret is not in the manifest"))
-Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
@@ -4280,6 +4312,10 @@ impl Plugin for Guest {
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
             content::register_post_type(&stored, "{}").map_err(why)?;
+        }
+        // What its own stored data names, read as it loads (`[init] reads`).
+        if let Ok(Some(Value::Text(from))) = options::get("ext_init") {
+            init_rows(&from).map_err(why)?;
         }
         // A post type a constant turns on, as configured.
         if constants::get("EXT_LIMIT").map_err(why)? == Some(Value::Int(42)) {

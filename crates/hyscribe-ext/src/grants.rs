@@ -69,6 +69,10 @@ pub struct Grants {
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
+    /// `[init] reads`: in `init`, reads of the transients it names and
+    /// `SELECT`s of its own tables, as a plugin registers what its own
+    /// stored rows describe (WooCommerce's attribute taxonomies).
+    pub init_reads: bool,
     /// `[users] profiles`: what an author archive shows of a user, personal
     /// data: the display name, nicename, URL and published posts (SDK 0.6).
     pub profiles: bool,
@@ -596,6 +600,9 @@ impl Grants {
         let client = self
             .client
             .then(|| "the client's address, user agent and referer".to_string());
+        let init = self
+            .init_reads
+            .then(|| "its own transients and tables, as it loads".to_string());
         let profiles = self.profiles.then(|| {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
@@ -657,6 +664,7 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            ("Reads at load", init.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Constants it reads",
@@ -1100,6 +1108,13 @@ impl Grants {
     pub(crate) fn shortcode(&self, tag: &str) -> Result<(), String> {
         allow(self.shortcodes.contains(tag), || {
             format!("shortcode {tag} is not in the manifest")
+        })
+    }
+
+    /// Reading its transients and own tables in `init`.
+    pub(crate) fn init_read(&self) -> Result<(), String> {
+        allow(self.init_reads, || {
+            "[init] reads is not in the manifest".into()
         })
     }
 

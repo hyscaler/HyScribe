@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::extension::Prepared;
+use crate::host::InitRead;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
 use crate::manifest::Kind;
@@ -168,10 +169,15 @@ pub struct Upgrade {
 }
 
 /// Whether `extension` stands as loaded on `site`: disabled, so left as it
-/// is, or, where its `init` read options, changed in none of them.
+/// is, or, where its `init` read options, transients or its own tables,
+/// changed in none of them.
 fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
-    let read = |(name, value): &(String, Option<hyscribe_phpser::Value>)| {
-        site.get_option(name).as_ref() == Ok(value)
+    let read = |read: &InitRead| match read {
+        InitRead::Option(name, value) => site.get_option(name).as_ref() == Ok(value),
+        InitRead::Transient(name, shared, value) => {
+            site.get_transient(name, *shared).as_ref() == Ok(value)
+        }
+        InitRead::Writes(slug, count) => site.writes(slug) == *count,
     };
     extension.disabled() || extension.init_reads.iter().all(read)
 }

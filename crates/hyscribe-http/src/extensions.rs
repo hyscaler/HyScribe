@@ -83,6 +83,23 @@ const NO_FETCHES: &str = "outbound requests are off";
 /// Database work of an extension's host call, run in an action's `Write`.
 use hyscribe_write::actions::Job;
 
+/// The writes extensions made to their tables in this process, by slug, and
+/// the table changes (`dbDelta()`, `DROP`, `TRUNCATE`) of any of them: what
+/// an `init` that read its own tables is loaded again by.
+static WRITES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts a write of the extension `slug`, or a table change for none.
+fn written(slug: Option<&str>) {
+    match slug {
+        Some(slug) => *lock(&WRITES).entry(slug.to_string()).or_default() += 1,
+        None => {
+            CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Where an extension's database calls run.
 enum Through {
     /// Each in a transaction of its own, committed at once; an extension's
@@ -1645,6 +1662,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
+        written(None);
         let queries = queries.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let delta = self.ask(Box::new(move |write| {
@@ -1660,6 +1678,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn drop_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().drop_own(&name).await })
@@ -1667,6 +1686,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn truncate_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
@@ -1688,35 +1708,46 @@ impl hyscribe_ext::Site for Live {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
-        if let Some((reader, accounts, handle)) = self.read_session() {
-            // A row scoped table's rows are the checker's alone to hold.
-            let accounts = accounts.as_ref().filter(|_| !statement.scoped());
-            let own = accounts.map(|accounts| accounts.db(slug));
-            let (closed, holds) = {
-                let opened = lock(&self.9);
-                (opened.closed(), opened.holds(slug))
-            };
-            let on = match (own, statement.kind()) {
-                (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
-                (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
-                _ if !closed => None,
-                // DDL, which the main account runs.
-                (Some(Some(_)), Kind::Truncate) => None,
-                (Some(Some(own)), _) => Some(own),
-                // The read session is read only, and locks nothing.
-                (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
-                (None, _) => None,
-            };
-            if let Some(db) = on {
-                let ran = db.extension(statement, bounds);
-                return tokio::task::block_in_place(|| handle.block_on(ran));
+        let answer = (|| -> Result<Rows, Unanswered> {
+            if let Some((reader, accounts, handle)) = self.read_session() {
+                // A row scoped table's rows are the checker's alone to hold.
+                let accounts = accounts.as_ref().filter(|_| !statement.scoped());
+                let own = accounts.map(|accounts| accounts.db(slug));
+                let (closed, holds) = {
+                    let opened = lock(&self.9);
+                    (opened.closed(), opened.holds(slug))
+                };
+                let on = match (own, statement.kind()) {
+                    (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                    (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
+                    _ if !closed => None,
+                    // DDL, which the main account runs.
+                    (Some(Some(_)), Kind::Truncate) => None,
+                    (Some(Some(own)), _) => Some(own),
+                    // The read session is read only, and locks nothing.
+                    (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
+                    (None, _) => None,
+                };
+                if let Some(db) = on {
+                    let ran = db.extension(statement, bounds);
+                    return tokio::task::block_in_place(|| handle.block_on(ran));
+                }
             }
+            let statement = statement.clone();
+            let ran = self.ask(Box::new(move |write| {
+                Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
+            }));
+            ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+        })();
+        if statement.kind() != Kind::Select || statement.locking() {
+            written(Some(slug));
         }
-        let statement = statement.clone();
-        let ran = self.ask(Box::new(move |write| {
-            Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
-        }));
-        ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+        answer
+    }
+
+    fn writes(&self, slug: &str) -> u64 {
+        let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
+        own + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A transaction on a connection of the writer's in a page view, none
@@ -2402,6 +2433,14 @@ impl Acted {
     /// What went wrong in the extensions so far.
     pub(crate) fn reports(&self) -> Vec<Report> {
         self.request.reports()
+    }
+}
+
+/// An action's writes land when it ends, which counts as a write of every
+/// extension, so one that read its own tables in `init` loads again.
+impl Drop for Acted {
+    fn drop(&mut self) {
+        written(None);
     }
 }
 

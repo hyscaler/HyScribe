@@ -659,8 +659,8 @@ fn init_reads_granted_options_and_keeps_each_read() {
     state.init_site = Some(site.clone());
     assert_eq!(get_option(state, "o").map(|got| got.is_some()), Ok(true));
     let read = vec![
-        ("o".to_string(), None),
-        ("o".to_string(), Some(Value::Int(7))),
+        InitRead::Option("o".to_string(), None),
+        InitRead::Option("o".to_string(), Some(Value::Int(7))),
     ];
     assert_eq!(state.init_reads, read);
     state.init_reads.clear();
@@ -1504,4 +1504,39 @@ fn image_sizes_are_granted_and_bounded() {
     );
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
+}
+
+/// A read in `init` of the extension's own data is for an extension with
+/// `[init] reads`, loading on a site: else it answers as every call that
+/// runs in a request does, or says it loads on none.
+#[test]
+fn a_read_in_init_needs_its_grant_and_a_site() {
+    let engine = wasmtime::Engine::default();
+    let clock = crate::clock::machine();
+    let store = |init_reads| {
+        let grants = crate::Grants {
+            transients: strings(["ext_cache"]),
+            init_reads,
+            ..crate::Grants::default()
+        };
+        let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+        State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+    };
+    let read = |state: &mut State| get_transient(state, ("ext_cache".into(), false));
+    let request = || SdkError::Failed(IN_REQUEST.into());
+    let mut without = store(false);
+    assert_eq!(read(without.data_mut()), Err(request()));
+    assert_eq!(database(without.data()), Err(request()));
+    let mut alone = store(true);
+    let none = || SdkError::Failed("init loads on no site".into());
+    assert_eq!(read(alone.data_mut()), Err(none()));
+    assert_eq!(database(alone.data()), Err(none()));
+    assert_eq!(alone.data().init_reads, Vec::new());
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    alone.data_mut().init_site = Some(site);
+    assert_eq!(read(alone.data_mut()), Ok(None));
+    assert_eq!(
+        alone.data().init_reads,
+        vec![InitRead::Transient("ext_cache".into(), false, None)]
+    );
 }

@@ -64,9 +64,10 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
+    ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("database.personal", |g| &mut g.database.personal),
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -140,6 +141,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
+    ("init.reads", "Reads at load"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -179,6 +181,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         }
         "capabilities.mail" => "wp_mail()".into(),
         "request.client" => "the client's address, user agent and referer".into(),
+        "init.reads" => "its own transients and tables, as it loads".into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
@@ -370,6 +373,7 @@ fn every_field(grants: Grants, tables: Tables) {
         core_posts: _,
         hosts: _,
         client: _,
+        init_reads: _,
         profiles: _,
         logins: _,
         user_meta: _,

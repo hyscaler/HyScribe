@@ -247,6 +247,9 @@ impl Site for Empty {
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn writes(&self, _: &str) -> u64 {
+        0
+    }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())
     }

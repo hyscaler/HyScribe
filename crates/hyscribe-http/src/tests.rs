@@ -5954,15 +5954,30 @@ async fn search_page_costs() {
         .await
         .unwrap();
     let site = fixture_site(None).await;
-    for uri in ["/", "/?s=post+42", "/?s=lorem", "/?s=zzzz"] {
-        let _ = request(&site, "GET", uri).await;
-        let runs = 20u32;
-        let started = std::time::Instant::now();
-        for _ in 0..runs {
-            let reply = request(&site, "GET", uri).await;
-            assert_eq!(reply.status, StatusCode::OK, "{uri}");
+    for cache in [false, true] {
+        hyscribe_db::cache::configure(hyscribe_db::cache::Settings::new(
+            hyscribe_config::ObjectCache {
+                on: Some(cache),
+                size_mib: 64,
+                ttl_seconds: 60,
+            },
+            hyscribe_config::Mode::Primary,
+            None,
+        ));
+        for uri in ["/", "/?s=post+42", "/?s=lorem", "/?s=zzzz"] {
+            let _ = request(&site, "GET", uri).await;
+            let runs = 20u32;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                let reply = request(&site, "GET", uri).await;
+                assert_eq!(reply.status, StatusCode::OK, "{uri}");
+            }
+            println!(
+                "object cache {cache} {uri}: {:?} a page",
+                started.elapsed() / runs
+            );
+            println!("{uri}: cache {:?}", site.db.cache_stats());
         }
-        println!("{uri}: {:?} a page", started.elapsed() / runs);
     }
     hyscribe_testkit::writes::run_sql(
         &fixture_config(),

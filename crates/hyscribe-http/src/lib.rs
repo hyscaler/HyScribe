@@ -3598,8 +3598,13 @@ async fn list(
             None => Ok(None),
         }
     };
-    let (counted, posts_page) = tokio::join!(site.db.posts_counted(&post_query), posts_page);
-    let ((posts, found), posts_page) = counted.and_then(|counted| Ok((counted, posts_page?)))?;
+    let (posts, found, posts_page) = tokio::join!(
+        site.db.posts(&post_query),
+        site.db.count_posts(&post_query),
+        posts_page
+    );
+    let (posts, found, posts_page) = posts
+        .and_then(|posts| found.and_then(|found| posts_page.map(|page| (posts, found, page))))?;
     let paging = Paging::of(query);
     let term = match &term_archive {
         Some(Archive::Term(_, term)) => term.as_ref(),

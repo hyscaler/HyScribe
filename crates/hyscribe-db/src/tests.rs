@@ -2950,84 +2950,6 @@ fn texts_are_not_named_as_their_columns() {
     }
 }
 
-/// A search's count, taken from a short page or counted apart, equals the
-/// statement's: on a page, past the last page, with nothing found, and
-/// where the query is no search or keeps sticky posts.
-#[tokio::test]
-async fn a_search_is_counted_with_its_page() {
-    let db = fixture().await;
-    let search = |text: &str, offset| PostQuery {
-        post_types: vec!["post".into(), "page".into()],
-        search: text.split(' ').map(String::from).collect(),
-        sentence: text.into(),
-        search_count: text.split(' ').count(),
-        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
-        limit: 10,
-        offset,
-        ..PostQuery::default()
-    };
-    let plain = PostQuery {
-        post_types: vec!["post".into()],
-        limit: 10,
-        ..PostQuery::default()
-    };
-    let sticky = PostQuery {
-        sticky: vec![1],
-        ..search("hello", 0)
-    };
-    for query in [
-        search("hello", 0),
-        search("e", 0),
-        search("e", 1),
-        search("e", 1000),
-        PostQuery {
-            limit: 1,
-            ..search("e", 0)
-        },
-        search("nothing matches this text", 0),
-        plain,
-        sticky,
-    ] {
-        let (posts, found) = db.posts_counted(&query).await.unwrap();
-        let ids = |posts: Vec<Post>| {
-            posts
-                .iter()
-                .map(|post| post.id)
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        assert_eq!(
-            ids(posts),
-            ids(db.posts(&query).await.unwrap()),
-            "{query:?}"
-        );
-        assert_eq!(found, db.count_posts(&query).await.unwrap(), "{query:?}");
-    }
-    assert!(db.count_posts(&search("e", 0)).await.unwrap() > 1);
-}
-
-/// A search is read before it is counted, unless it keeps sticky posts; a
-/// short page gives the count, but not one past the matches.
-#[test]
-fn a_short_page_gives_the_count() {
-    let query = |search: &[&str], sticky: &[u64], limit, offset| PostQuery {
-        search: search.iter().map(|term| term.to_string()).collect(),
-        sticky: sticky.to_vec(),
-        limit,
-        offset,
-        ..PostQuery::default()
-    };
-    assert!(page_first(&query(&["a"], &[], 10, 0)));
-    assert!(!page_first(&query(&[], &[], 10, 0)));
-    assert!(!page_first(&query(&["a"], &[1], 10, 0)));
-    assert_eq!(known_count(&query(&["a"], &[], 10, 0), 3), Some(3));
-    assert_eq!(known_count(&query(&["a"], &[], 10, 20), 3), Some(23));
-    assert_eq!(known_count(&query(&["a"], &[], 10, 0), 0), Some(0));
-    assert_eq!(known_count(&query(&["a"], &[], 10, 20), 0), None);
-    assert_eq!(known_count(&query(&["a"], &[], 10, 0), 9), Some(9));
-    assert_eq!(known_count(&query(&["a"], &[], 10, 0), 10), None);
-    assert_eq!(known_count(&query(&["a"], &[], 1, 20), 1), None);
-}
-
 /// Where a search's time goes, over 5,000 added posts of about 2 KB; the
 /// rows are deleted after. `cargo test --release -p hyscribe-db --lib --
 /// --ignored --nocapture search_costs`.
@@ -3087,11 +3009,6 @@ async fn search_costs() {
             b.unwrap();
         }
         println!("{name} both at once: {:?}", started.elapsed() / runs);
-        let started = std::time::Instant::now();
-        for _ in 0..runs {
-            db.posts_counted(&query).await.unwrap();
-        }
-        println!("{name} posts_counted: {:?}", started.elapsed() / runs);
         println!("{}", posts_sql(&query).text);
     }
     sqlx::raw_sql("DELETE FROM wp_posts WHERE post_name LIKE 'cost-post-%'")

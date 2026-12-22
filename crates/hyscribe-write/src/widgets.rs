@@ -138,21 +138,16 @@ pub fn without(widgets: &mut Entries, id: &[u8]) {
     widgets.retain(|(_, widget)| widget.to_php_string() != id);
 }
 
-/// The widget `id` taken out of every sidebar and put in `sidebar` at
-/// `position`, from the end where it is negative, as `array_splice()` puts it.
-pub fn place(sidebars: &mut Entries, sidebar: Key, position: i64, id: &[u8]) -> Result<(), Error> {
-    if !sidebars.iter().any(|(known, _)| *known == sidebar) {
-        sidebars.push((sidebar.clone(), Value::Array(Vec::new())));
-    }
+/// The widget `id` taken out of every sidebar and put in the list of
+/// `sidebar` at `position`, from the end where it is negative, as
+/// `array_splice()` puts it.
+pub fn place(sidebars: &mut Entries, sidebar: &Key, position: i64, id: &[u8]) {
     for (known, widgets) in sidebars {
         let Value::Array(widgets) = widgets else {
-            if *known == sidebar {
-                return Err(Error::Unported("a sidebar that is not a list of widgets"));
-            }
             continue;
         };
         without(widgets, id);
-        if *known == sidebar {
+        if known == sidebar {
             let count = widgets.len();
             let from = usize::try_from(position.unsigned_abs()).unwrap_or(usize::MAX);
             let at = match position < 0 {
@@ -163,7 +158,6 @@ pub fn place(sidebars: &mut Entries, sidebar: Key, position: i64, id: &[u8]) -> 
             *widgets = array_merge(std::mem::take(widgets), Vec::new());
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

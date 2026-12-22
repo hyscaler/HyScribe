@@ -246,9 +246,14 @@ async fn saves_fail_whole() {
     }
     let deleted = "widget-id=block-2&id_base=block&sidebar=sidebar-1&delete_widget=1";
     let form = "widget-id=block-2&id_base=block&sidebar=sidebar-1&widget-block[2][content]=x";
-    for post in [deleted, form] {
+    let feedless = "widget-id=rss-2&id_base=rss&sidebar=sidebar-1&widget-rss[2][title]=x";
+    for post in [deleted, form, feedless] {
         assert!(acted(&stage, ("-", post), save).await.is_ok(), "{post}");
     }
+    // Settings that are text hold no address to compare.
+    let feed = "widget-id=rss-2&id_base=rss&sidebar=x&widget-rss[2][url]=http://nowhere.invalid/";
+    let saved = acted(&stage, ("saves-text", feed), save).await;
+    assert!(saved.is_ok());
     let inactive = "removeinactivewidgets=1";
     assert!(
         acted(&stage, ("w84three", inactive), clear_form)
@@ -265,6 +270,15 @@ async fn saves_fail_whole() {
         (
             "-",
             "widget-id=block-2&id_base=block&sidebar=sidebar-1&widget-block[2]=x",
+        ),
+        (
+            "-",
+            "widget-id=rss-2&id_base=rss&sidebar=sidebar-1&widget-rss[2][url][]=x",
+        ),
+        // A sidebar that is not a list of widgets.
+        (
+            "saves-text",
+            "widget-id=block-2&id_base=block&sidebar=sidebar-1&delete_widget=1",
         ),
         (
             "saves-string",

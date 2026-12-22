@@ -50,8 +50,8 @@ $three = array(
 );
 // The states of reference/widgets/saves.list: a sidebar the theme registers
 // that no widget list has, the widgets the theme had when it was last
-// active, a null instance, one that is text, and inactive widgets no class has, and lists
-// without the inactive widgets.
+// active, a null instance, one that is text, and inactive widgets no class has, a sidebar
+// that is no list, and lists without the inactive widgets.
 $gone = array(
 	'sidebars_widgets' => array(
 		'wp_inactive_widgets' => array( 'block-6' ),
@@ -73,8 +73,9 @@ $string = array(
 	'widget_block' => array( 2 => 'x', '_multiwidget' => 1 ),
 	'sidebars_widgets' => array( 'wp_inactive_widgets' => array( 'block-2' ), 'array_version' => 3 ),
 );
+$text = array( 'widget_rss' => 'x', 'sidebars_widgets' => array( 'wp_inactive_widgets' => array(), 'sidebar-1' => 'x', 'array_version' => 3 ) );
 $bare = array( 'sidebars_widgets' => array( 'sidebar-1' => array( 'block-2' ), 'array_version' => 3 ) );
-foreach ( array( 'w84all' => $all, 'w84three' => $three, 'saves-gone' => $gone, 'saves-mods' => $mods, 'saves-odd' => $odd, 'saves-string' => $string, 'saves-bare' => $bare ) as $variant => $options ) {
+foreach ( array( 'w84all' => $all, 'w84three' => $three, 'saves-gone' => $gone, 'saves-mods' => $mods, 'saves-odd' => $odd, 'saves-string' => $string, 'saves-text' => $text, 'saves-bare' => $bare ) as $variant => $options ) {
 	foreach ( $options as $name => $value ) {
 		echo $variant, "\t", $name, "\t", bin2hex( serialize( $value ) ), "\n";
 	}

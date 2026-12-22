@@ -69,6 +69,12 @@ async fn a_changed_theme_s_sidebars_are_stored() {
         assert_eq!(shown.last(), Some(&(key("old"), list(&["block-2"]))));
         assert!(shown.contains(&(key("sidebar-2"), list(&[]))));
         assert_eq!(stored_sidebars(write).await.unwrap(), shown);
+        // Without the option each of the theme's sidebars starts empty.
+        delete_option(write, "sidebars_widgets").await.unwrap();
+        let shown = retrieve(write, "twentytwentyfive", registered()).await;
+        let all = ["block-2", "block-3", "block-4", "block-5", "block-6"];
+        let empty = sidebars(&[("wp_inactive_widgets", &all), ("sidebar-1", &[])]);
+        assert_eq!(shown.unwrap(), empty);
         // No theme sidebar and no list: nothing to retrieve.
         delete_option(write, "sidebars_widgets").await.unwrap();
         let none = retrieve(write, "twentytwentyfive", Vec::new()).await;
@@ -91,6 +97,10 @@ async fn settings_php_would_convert_are_not_ported() {
         assert_eq!(get_settings(write, "text").await.unwrap(), Vec::new());
         store(write, "widget_text", list(&[])).await;
         assert_eq!(get_settings(write, "text").await.unwrap(), Vec::new());
+        // Saved with no instance, only the mark of the new form is stored.
+        save_instance(write, "text", None).await.unwrap();
+        let marked = Value::Array(vec![(key("_multiwidget"), Value::Int(1))]);
+        assert_eq!(get_option(write, "widget_text").await.unwrap(), marked);
         let template = Value::Array(vec![
             (key("__i__"), list(&["x"])),
             (key("_multiwidget"), Value::Int(1)),
@@ -151,6 +161,18 @@ async fn inactive_widgets_are_cleared_with_their_instances() {
     .await;
 }
 
+/// Sidebars that have a version keep it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_is_not_replaced() {
+    rolled_back(async |write| {
+        let version = vec![(key("array_version"), Value::Int(4))];
+        set_sidebars_widgets(write, version.clone()).await.unwrap();
+        let stored = get_option(write, "sidebars_widgets").await.unwrap();
+        assert_eq!(stored, Value::Array(version));
+    })
+    .await;
+}
+
 /// PHP dies unsetting an instance in settings that are no array.
 #[tokio::test(flavor = "multi_thread")]
 async fn inactive_widgets_with_odd_settings_are_not_cleared() {
@@ -167,7 +189,7 @@ async fn inactive_widgets_with_odd_settings_are_not_cleared() {
 }
 
 /// `array_splice()`'s offsets, the widget taken from its old place, lists
-/// that are none left alone but where the widget goes.
+/// that are none left alone.
 #[test]
 fn a_widget_is_placed_as_php_splices_it() {
     for (position, expected) in [
@@ -181,15 +203,9 @@ fn a_widget_is_placed_as_php_splices_it() {
     ] {
         let mut all = sidebars(&[("one", &["x"]), ("two", &["a", "x", "b"])]);
         all.push((key("odd"), string("x")));
-        place(&mut all, key("two"), position, b"x").unwrap();
+        place(&mut all, &key("two"), position, b"x");
         let mut after = sidebars(&[("one", &[]), ("two", &expected)]);
         after.push((key("odd"), string("x")));
         assert_eq!(all, after, "{position}");
     }
-    let mut unlisted = sidebars(&[("one", &["x", "a"])]);
-    place(&mut unlisted, key("new"), 3, b"x").unwrap();
-    let left = Value::Array(vec![(Key::Int(1), string("a"))]);
-    assert_eq!(unlisted, [(key("one"), left), (key("new"), list(&["x"]))]);
-    let mut odd = vec![(key("odd"), string("x"))];
-    assert!(unported(place(&mut odd, key("odd"), 0, b"x")));
 }

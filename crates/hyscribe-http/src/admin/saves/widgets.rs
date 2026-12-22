@@ -114,12 +114,9 @@ async fn update(
     write: &mut Write<'_>,
     site: &dyn Acting,
     base: &str,
-    sent: Option<(Key, Value)>,
+    (number, new): (Key, Value),
     feed: Option<Result<Vec<u8>, Vec<u8>>>,
 ) -> Result<(), Error> {
-    let Some((number, new)) = sent else {
-        return save_instance(write, base, None).await;
-    };
     let settings = get_settings(write, base).await?;
     let old = settings.into_iter().find(|(known, _)| *known == number);
     let old = match old.map(|(_, old)| old) {
@@ -213,12 +210,13 @@ pub(super) fn save_form<'a>(
             }
             set(&mut sidebars, sidebar, widgets);
         } else {
-            if let Some(base) = base {
+            if let (Some(base), Some(sent)) = (base, sent) {
                 update(write, site, base, sent, feed).await?;
             }
             let position = format!("{}_position", text(&sidebar.to_php_string()));
             let position = asked.post(&position).map_or(0, |at| at.to_int() - 1);
-            place(&mut sidebars, sidebar, position, &widget)?;
+            set(&mut sidebars, sidebar.clone(), widgets);
+            place(&mut sidebars, &sidebar, position, &widget);
         }
         set_sidebars_widgets(write, sidebars).await?;
         Ok(Answer::Redirect(site.admin_url("widgets.php?message=0")))
@@ -315,7 +313,7 @@ pub(super) fn save<'a>(
             set_sidebars_widgets(write, sidebars).await?;
             return Ok(Ajax::Text(format!("deleted:{}", text(&widget))));
         }
-        if let Some(base) = base {
+        if let (Some(base), Some(sent)) = (base, sent) {
             update(write, site, base, sent, feed).await?;
         }
         let Some(shown) = registered.filter(|_| !filled(asked, "add_new")) else {

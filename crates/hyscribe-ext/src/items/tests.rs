@@ -451,6 +451,17 @@ fn every_item_is_described() {
         said("roles.core_capabilities:edit_pages"),
         (heading, "edit_pages".into())
     );
+    assert_eq!(
+        said("rest.own_nonce:ext/store"),
+        (
+            crate::grants::OWN_NONCE,
+            "ext/store: its nonce ext_store in place of X-WP-Nonce".into()
+        )
+    );
+    assert_eq!(
+        said("capabilities.salt_hmac"),
+        ("Signs tokens", crate::grants::SALT_HMAC.into())
+    );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
 }
@@ -472,6 +483,9 @@ fn the_cautious_items() {
         "database.write:postmeta",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
+        "rest.own_nonce:ext/store",
+        "capabilities.guest_nonces:ext_guest",
+        "capabilities.salt_hmac",
     ] {
         assert!(cautious(item, &holds), "{item}");
     }

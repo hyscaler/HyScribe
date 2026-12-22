@@ -491,6 +491,13 @@ impl PageCache {
         }
     }
 
+    /// Clears the pending second purge after a test's own committed write, so
+    /// renders do not cross `REPURGE_AFTER` mid-check.
+    #[cfg(test)]
+    pub(crate) fn settle(&self) {
+        self.lock().repurge = None;
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Index> {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }

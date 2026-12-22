@@ -8,6 +8,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
 - The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
 
+## 2026-12-18: A failed package install keeps no package of its own, and a delete says what it removed
+
+- An install of a plugin or theme package whose unpacking fails now puts the kept package and its signature back as they were (removed when they were new, rewritten when the same version was replaced), so `packages/` matches what is installed
+- `hyscribe plugin delete` and `hyscribe theme delete` print "Deleted plugins/<id>/" or "Deleted themes/<id>/" only when that folder was there; with only kept packages or the leftovers of an interrupted install they say there was no folder and how many kept packages they removed
+- Tests: a failed install of a new version and of a replaced one, with and without a kept signature; a delete with only a kept package or a staging folder
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

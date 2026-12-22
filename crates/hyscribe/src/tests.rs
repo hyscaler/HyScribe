@@ -2117,6 +2117,7 @@ fn plugin_delete() {
     let folder = home.join("plugins/hyscribe-test");
     let kept = home.join("packages/hyscribe-test-0.1.0.hyx");
     install();
+    let package_bytes = std::fs::read(&kept).unwrap();
     let untouched = |why: &str| {
         assert!(folder.is_dir() && kept.is_file(), "{why}");
     };
@@ -2163,6 +2164,19 @@ fn plugin_delete() {
     install();
     assert_eq!(delete("hyscribe-test", &[]).code, 0);
     assert!(!folder.exists() && !kept.exists());
+    // Only a kept package left: no folder is claimed deleted.
+    std::fs::write(&kept, &package_bytes).unwrap();
+    let done = delete("hyscribe-test", &[]);
+    assert_eq!(
+        (done.code, done.out.as_str()),
+        (
+            0,
+            "There was no plugins/hyscribe-test/; removed 1 kept package(s).\n"
+        ),
+        "{}",
+        done.err
+    );
+    assert!(!kept.exists());
 }
 
 /// The test theme's package: `guest/build.sh theme` built its component.
@@ -2376,6 +2390,20 @@ fn theme_delete() {
             .exists()
     );
     assert_eq!(std::fs::read(&plugin_package).unwrap(), b"theirs");
+    // What an interrupted install left, with no folder, is not a deleted folder.
+    let leftover = home.join("themes/.hyscribe-theme.new");
+    std::fs::create_dir_all(&leftover).unwrap();
+    let done = delete("hyscribe-theme", &[]);
+    assert_eq!(
+        (done.code, done.out.as_str()),
+        (
+            0,
+            "There was no themes/hyscribe-theme/; removed 0 kept package(s).\n"
+        ),
+        "{}",
+        done.err
+    );
+    assert!(!leftover.exists());
 }
 
 /// A renamed port, its id not the folder of the plugin file it stands in

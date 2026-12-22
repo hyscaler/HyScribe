@@ -159,13 +159,14 @@ fn masked(cookie: &str, password: Option<&[u8]>) -> String {
         );
         "%hash%"
     };
-    let from = attributes.find("expires=").unwrap();
-    let to = from + attributes[from..].find(';').unwrap();
-    format!(
-        "{name}={mark};{}expires=%expires%{}",
-        &attributes[..from],
-        &attributes[to..]
-    )
+    let masked: Vec<String> = attributes
+        .split(';')
+        .map(|part| match part.trim_start().starts_with("expires=") {
+            true => " expires=%expires%".to_string(),
+            false => part.to_string(),
+        })
+        .collect();
+    format!("{name}={mark};{}", masked.join(";").trim_start())
 }
 
 /// Every submit of `reference/postpass/submit.list` is answered as PHP
@@ -287,14 +288,9 @@ async fn views_match_php() {
             panic!("{line}");
         };
         let cookie = &states.iter().find(|(name, _)| *name == state).unwrap().1;
-        let referer = if referer == "-" {
-            referer.to_string()
-        } else {
-            referer.replace("127.0.0.1:8081", "127.0.0.1:8081")
-        };
         let asked = Asked {
             target: path,
-            referer: &referer,
+            referer,
             cookie,
             ..Asked::default()
         };

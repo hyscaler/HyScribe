@@ -1136,28 +1136,32 @@ fn a_cookie_opens_only_the_post_it_is_the_hash_of() {
         postpass: cookie,
         ..Request::default()
     };
-    let with = |request: &Request| Context {
-        theme: &theme,
-        site: &site,
-        request,
-        post_id: None,
-        query: None,
-        comment: None,
-        comment_depth: 0,
-        comment_held: false,
-        terms: Default::default(),
-        loading: Default::default(),
-        oembeds: Default::default(),
-        passwords: Default::default(),
-        cookie_checks: Default::default(),
-    };
+    macro_rules! with {
+        ($request:expr) => {
+            Context {
+                theme: &theme,
+                site: &site,
+                request: $request,
+                post_id: None,
+                query: None,
+                comment: None,
+                comment_depth: 0,
+                comment_held: false,
+                terms: Default::default(),
+                loading: Default::default(),
+                oembeds: Default::default(),
+                passwords: Default::default(),
+                cookie_checks: Default::default(),
+            }
+        };
+    }
     let post = |password: &str| Post {
         id: 7,
         password: password.as_bytes().to_vec(),
         ..Post::default()
     };
     let request = asking(Some(hash));
-    let context = with(&request);
+    let context = with!(&request);
     assert!(!context.password_required(&post("pw")));
     assert!(!context.password_required(&post("pw")), "from the memo");
     assert!(context.password_required(&post("other")));
@@ -1169,7 +1173,7 @@ fn a_cookie_opens_only_the_post_it_is_the_hash_of() {
         "still the first check's"
     );
     let request = asking(Some(b"$P$Bnotahash".to_vec()));
-    assert!(with(&request).password_required(&post("pw")));
+    assert!(with!(&request).password_required(&post("pw")));
     let request = asking(None);
-    assert!(with(&request).password_required(&post("pw")));
+    assert!(with!(&request).password_required(&post("pw")));
 }

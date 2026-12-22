@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-18: Forms posted to an extension's admin page
 
 - An extension's admin page now answers a `POST` as `admin.php` does: its `load-{$page_hook}` action reads the form (`$_POST`, and `$_FILES` of a multipart one with the files' bytes through `uploaded()`), checks its own nonce and the user's capability, saves, and ends the request with `wp_die()` or a redirect, or the page prints below. Core's own actions still come first, and a page's capability is checked before its load action on a `POST` too; a page asked with arguments beside `page` is served with them in `$_GET`

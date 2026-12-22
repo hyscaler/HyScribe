@@ -226,7 +226,10 @@ fn filtered(
             (comment.user_id != 0)
                 .then(|| site.user(comment.user_id))
                 .flatten(),
-            matches!(&comment.comment_type[..], b"" | b"comment" | b"note" | b"reaction"),
+            matches!(
+                &comment.comment_type[..],
+                b"" | b"comment" | b"note" | b"reaction"
+            ),
         ),
     };
     let (who, email, name) = match (&user, subject) {
@@ -487,7 +490,10 @@ fn avatar_data(context: &Context<'_>, subject: &Subject<'_>, size: i64) -> Optio
         Subject::User(user) => user.clone(),
         Subject::Comment(comment) => {
             // is_avatar_comment_type( get_comment_type( $comment ) )
-            if !matches!(&comment.comment_type[..], b"" | b"comment" | b"note" | b"reaction") {
+            if !matches!(
+                &comment.comment_type[..],
+                b"" | b"comment" | b"note" | b"reaction"
+            ) {
                 return None;
             }
             (comment.user_id != 0)

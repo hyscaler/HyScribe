@@ -7,7 +7,7 @@ use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Key, Value};
 
 use super::{
-    Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
+    A11Y, Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
     script_source, tag,
 };
 use crate::interactivity::array_replace_recursive;
@@ -54,10 +54,7 @@ pub(super) fn a11y_container(site: &dyn Site, siteurl: &str, assets: &Assets) ->
         queue: &queue,
         imports: &imports,
     };
-    let available = modules
-        .dependencies(&queue, false)
-        .iter()
-        .any(|id| id == "@wordpress/a11y");
+    let available = modules.loadable_ids().iter().any(|id| id == A11Y);
     if !available {
         return Vec::new();
     }

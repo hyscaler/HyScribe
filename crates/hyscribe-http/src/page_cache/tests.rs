@@ -15,6 +15,12 @@ pub(crate) fn from_env(site: &crate::Site) -> Option<Arc<PageCache>> {
     checking(site, check.as_deref() == Ok("check"))
 }
 
+/// Drops a pending delayed repurge after a test's own finished write, so
+/// slow test renders do not purge entries filled since.
+pub(crate) fn settle(cache: &PageCache) {
+    cache.lock().repurge = None;
+}
+
 fn checking(site: &crate::Site, on: bool) -> Option<Arc<PageCache>> {
     if !on {
         return None;

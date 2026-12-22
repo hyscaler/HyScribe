@@ -1630,6 +1630,17 @@ impl Modules<'_> {
                 .any(|d| self.queue.contains(d) && self.module(d).is_some_and(|m| m.in_footer))
     }
 
+    /// `get_loadable_script_module_ids()`: the queue, then the import map's.
+    fn loadable_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.queue.to_vec();
+        for id in self.map_ids() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     /// `print_script_module_data()`: each loadable module's data, filtered
     /// by `script_module_data_{$id}` and printed when it is not empty. The
     /// Interactivity API's server state and configuration are the data of
@@ -1676,15 +1687,8 @@ impl Modules<'_> {
                 core.push((ROUTER_MODULE, data));
             }
         }
-        // `get_loadable_script_module_ids()`: the queue, then the import map's.
-        let mut ids: Vec<String> = self.queue.to_vec();
-        for id in self.map_ids() {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
         let mut out = Vec::new();
-        for id in ids {
+        for id in self.loadable_ids() {
             let own = core.iter().find(|(known, _)| *known == id);
             let base = own.map_or_else(|| Value::Array(Vec::new()), |(_, data)| data.clone());
             let hook = format!("script_module_data_{id}");

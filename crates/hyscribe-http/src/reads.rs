@@ -21,6 +21,7 @@ use hyscribe_write::posts::custom_css_none_kept;
 use tokio::runtime::Handle;
 
 use crate::Site;
+use crate::extensions::Theme;
 use crate::outbound::{Write, remote_get, write};
 
 /// A memo of reads keyed by post and name.
@@ -48,6 +49,8 @@ pub(crate) struct Reads<'a> {
     toolbar: bool,
     /// `is_admin()`.
     admin: bool,
+    /// The classic theme state rendering this page, when set directly.
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> Reads<'a> {
@@ -69,7 +72,19 @@ impl<'a> Reads<'a> {
             viewer: None,
             toolbar: false,
             admin: false,
+            theme: None,
         }
+    }
+
+    /// Reads the request's scripts, script modules and interactivity state
+    /// from `theme`, when rendering through it directly.
+    pub(crate) fn with_theme(&mut self, theme: &'a Theme) {
+        self.theme = Some(theme);
+    }
+
+    fn extension_theme(&self) -> Option<&Theme> {
+        let running = || self.site.running.as_ref().map(|running| &*running.theme);
+        self.theme.or_else(running)
     }
 
     /// Reads as `viewer`, for capability checks.
@@ -259,20 +274,18 @@ impl RenderSite for Reads<'_> {
     }
 
     fn extension_scripts(&self, footer: bool, printed: &[String]) -> Vec<u8> {
-        let running = self.site.running.as_ref();
-        running.map_or_else(Vec::new, |running| {
-            running.theme.print_scripts(footer, printed)
-        })
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, |theme| theme.print_scripts(footer, printed))
     }
 
     fn extension_modules(&self) -> hyscribe_render::site::ExtensionModules {
-        let running = self.site.running.as_ref();
-        running.map_or_else(Default::default, |running| running.theme.modules())
+        let theme = self.extension_theme();
+        theme.map_or_else(Default::default, Theme::modules)
     }
 
     fn extension_interactivity(&self) -> hyscribe_render::site::Interactivity {
-        let running = self.site.running.as_ref();
-        running.map_or_else(Default::default, |running| running.theme.seeded())
+        let theme = self.extension_theme();
+        theme.map_or_else(Default::default, Theme::seeded)
     }
 
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
@@ -280,8 +293,8 @@ impl RenderSite for Reads<'_> {
     }
 
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
-        let running = self.site.running.as_ref();
-        running.map_or_else(Vec::new, |running| running.theme.styles())
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, Theme::styles)
     }
 
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {

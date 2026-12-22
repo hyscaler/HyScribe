@@ -655,9 +655,12 @@ fn switched() -> Option<String> {
 }
 
 /// Whether `ext_hooks` asks for pages nothing of the request is read for,
-/// which only their headers keep out of the page cache.
+/// which only their headers or a visitor's cookie keep out of the page cache.
 fn unread() -> bool {
-    matches!(switched().as_deref(), Some("headers" | "nocache" | "public" | "vary"))
+    matches!(
+        switched().as_deref(),
+        Some("headers" | "nocache" | "public" | "vary" | "interactivity" | "interactivity-visitor")
+    )
 }
 
 /// What `parse_request` read in this instance: the length of `$_POST`'s

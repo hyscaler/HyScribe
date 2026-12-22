@@ -291,6 +291,7 @@ async fn no_visitor_is_sent_another_s_answer() {
     assert_eq!(cache.held().0, 0);
     // The same for everyone: kept, and the hit carries the miss's headers.
     hooks(&config, "headers").await;
+    crate::page_cache::tests::settle(&cache);
     for (held, uri) in [(1, "/"), (2, "/?p=1"), (3, "/?feed=rss2")] {
         let (_, miss, page) = asked_with(&site, "GET", uri, &ann).await;
         assert_eq!(cache.held().0, held, "{uri}");
@@ -341,9 +342,10 @@ async fn a_visitor_s_interactivity_state_is_never_kept() {
     assert_eq!(cache.held().0, 0, "nothing of a visitor's was kept");
     // State the same for everyone is kept, and the next visitor is served it.
     hooks(&config, "interactivity").await;
+    crate::page_cache::tests::settle(&cache);
     let (_, _, page) = asked_with(&site, "GET", "/", &[("cookie", "ext_pref=ann")]).await;
-    assert!(page.contains("hyscribe-test\\/cart"), "{page}");
-    assert!(!page.contains("hyscribe-test\\/visitor"));
+    assert!(page.contains("hyscribe-test/cart"), "{page}");
+    assert!(!page.contains("hyscribe-test/visitor"));
     assert_eq!(cache.held().0, 1);
     let (_, _, same) = asked_with(&site, "GET", "/", &[("cookie", "ext_pref=bob")]).await;
     assert_eq!(same, page);

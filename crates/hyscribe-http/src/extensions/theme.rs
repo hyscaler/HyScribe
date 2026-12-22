@@ -746,6 +746,7 @@ impl Theme {
         let mut classic = lock(&page.progress).classic.clone();
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.read_page_as(page.viewer.clone());
+        reads.with_theme(self);
         let answer = tag(&mut classic, &reads, &page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
@@ -797,6 +798,7 @@ impl Theme {
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.read_page_as(page.viewer.clone());
+        reads.with_theme(self);
         let stylesheet = page.site.option("stylesheet");
         let classic = ClassicPage {
             theme: &page.site.theme,

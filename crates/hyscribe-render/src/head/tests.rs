@@ -1517,3 +1517,48 @@ fn extension_state_and_module_data_join_the_page_s() {
     let none = footer::footer_actions(&bare, "http://127.0.0.1:8081", &Assets::default(), true);
     assert!(!String::from_utf8(none).unwrap().contains("ext/cart"));
 }
+
+/// The a11y regions print when `@wordpress/a11y` is queued directly or
+/// imported by a classic script, and a module both queued and imported has
+/// its data filtered once.
+#[test]
+fn a11y_regions_follow_queued_and_imported_modules() {
+    let a11y = A11Y.to_string();
+    let queued = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            queue: vec![a11y.clone()],
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let imported = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            imports: vec![a11y.clone()],
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let view = extension_module("ext/view", "/wp-content/plugins/x/view.js", false);
+    let both = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            registered: vec![view],
+            queue: vec!["ext/view".into(), a11y.clone()],
+            imports: vec!["ext/view".into(), a11y],
+        },
+        Default::default(),
+    );
+    for site in [&queued, &imported, &both] {
+        let regions = footer::a11y_container(site, "http://s.test", &Assets::default());
+        assert_eq!(regions, A11Y_REGIONS.as_bytes());
+    }
+    let filters: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(ModuleData);
+    let out = hyscribe_model::hooks::scoped(&filters, || {
+        footer::footer_actions(&both, "http://s.test", &Assets::default(), true)
+    });
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(out.matches("wp-script-module-data-ext/view").count(), 1);
+}

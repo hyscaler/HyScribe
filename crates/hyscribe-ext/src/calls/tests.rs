@@ -1302,41 +1302,67 @@ fn caps(role: &str, named: &[(&str, bool)]) -> (String, crate::site::Caps) {
     (role.to_string(), caps.collect())
 }
 
-/// `roles.add-from` copies a role's capabilities only where the manifest
-/// names each, as `roles.add` does.
+/// Why `roles.add` may not give `role` the capability `cap`.
+fn not_given(cap: &str, role: &str) -> SdkError {
+    SdkError::Denied(format!(
+        "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+    ))
+}
+
+/// `roles.add-from` copies a role's capabilities only where `roles.add`
+/// could give each: a prefix under `[roles] capabilities` covers none of
+/// WordPress's own, and one withheld copies nothing.
 #[test]
 fn add_from_needs_each_capability_it_copies() {
-    let from = || {
-        (
-            "mine".to_string(),
-            "Mine".to_string(),
-            "administrator".to_string(),
-        )
-    };
+    let from = |source: &str| ("mine".to_string(), "Mine".to_string(), source.to_string());
     let bare = crate::Grants {
         roles: strings(["mine"]),
         ..crate::Grants::default()
     };
-    let (store, _request, site) = live_store(bare);
-    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
-    assert_eq!(add_role_from(store.data(), from()), Err(denied));
+    let (store, _request, site) = live_store(bare.clone());
+    let denied = || not_given("manage_options", "mine");
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Err(denied())
+    );
     assert_eq!(site.role("mine"), Ok(None));
-    let named = crate::Grants {
-        roles: strings(["mine", "other"]),
-        capabilities: strings(["manage_options"]),
-        ..crate::Grants::default()
+    let prefixed = crate::Grants {
+        capabilities: strings(["manage_*", "ext_*", "read"]),
+        core_capabilities: strings(["edit_posts"]),
+        ..bare.clone()
     };
-    let (store, _request, site) = live_store(named);
-    assert_eq!(add_role_from(store.data(), from()), Ok(true));
-    let copied = caps("mine", &[("manage_options", true)]);
-    assert_eq!(site.role("mine"), Ok(Some(copied.1)));
+    let (store, _request, site) = live_store(prefixed.clone());
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Err(denied())
+    );
+    assert_eq!(site.role("mine"), Ok(None));
+    // Its own capabilities, `read` and the core ones it names are copied.
+    let base = caps(
+        "base",
+        &[("ext_cap", true), ("read", true), ("edit_posts", false)],
+    );
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(add_role_from(store.data(), from("base")), Ok(true));
+    assert_eq!(site.role("mine"), Ok(Some(base.1.clone())));
     // A source that is no role copies nothing.
     let none = (
-        "other".to_string(),
+        "mine".to_string(),
         "Other".to_string(),
         "nobody".to_string(),
     );
+    site.remove_role("mine").unwrap();
     assert_eq!(add_role_from(store.data(), none), Ok(false));
+    assert_eq!(site.role("mine"), Ok(None));
+    // One of its capabilities withheld: nothing copied, no denial.
+    let (mut store, _request, site) = live_store(crate::Grants {
+        core_capabilities: strings([]),
+        ..prefixed.clone()
+    });
+    store.data_mut().declared = Arc::new(prefixed);
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(add_role_from(store.data(), from("base")), Ok(false));
+    assert_eq!(site.role("mine"), Ok(None));
 }
 
 /// A source the manifest lists under `[roles] copy_from` and the owner
@@ -1377,13 +1403,13 @@ fn an_approved_source_is_copied_without_naming_its_capabilities() {
     site.add_role("mine", "Mine", &held.1).unwrap();
     assert_eq!(sync_role(store.data(), sync("administrator")), Ok(false));
     assert_eq!(site.role("mine"), Ok(Some(held.1)));
-    // Not listed: the capabilities copied have to be named.
+    // Not listed: the capabilities copied have to be ones it may give.
     let unlisted = crate::Grants {
         copy_from: strings(["editor"]),
         ..approved
     };
     let (store, _request, site) = live_store(unlisted);
-    let denied = || SdkError::Denied("capability manage_options is not in the manifest".into());
+    let denied = || not_given("manage_options", "mine");
     assert_eq!(
         add_role_from(store.data(), from("administrator")),
         Err(denied())
@@ -1397,38 +1423,54 @@ fn an_approved_source_is_copied_without_naming_its_capabilities() {
     );
 }
 
-/// `roles.sync` changes a capability's value only where the manifest names
-/// it; a capability the values agree on needs no grant.
+/// `roles.sync` needs each capability it changes to be one `roles.add`
+/// may give; one the values agree on, or the roles do not share, is neither
+/// checked nor taken.
 #[test]
 fn sync_needs_each_capability_it_changes() {
-    let sync = || ("mine".to_string(), "administrator".to_string());
+    let sync = |source: &str| ("mine".to_string(), source.to_string());
     let bare = crate::Grants {
         roles: strings(["mine"]),
         ..crate::Grants::default()
     };
-    let (store, _request, site) = live_store(bare);
+    let (store, _request, site) = live_store(bare.clone());
     let mine = caps("mine", &[("manage_options", false), ("read", true)]);
     site.add_role("mine", "Mine", &mine.1).unwrap();
-    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
-    assert_eq!(sync_role(store.data(), sync()), Err(denied));
+    let denied = || Err(not_given("manage_options", "mine"));
+    assert_eq!(sync_role(store.data(), sync("administrator")), denied());
     assert_eq!(site.role("mine"), Ok(Some(mine.1.clone())));
     // A role the source agrees with, and a missing source, change nothing.
-    let agree = ("mine".to_string(), "mine".to_string());
-    assert_eq!(sync_role(store.data(), agree), Ok(true));
-    let missing = ("mine".to_string(), "nobody".to_string());
-    assert_eq!(sync_role(store.data(), missing), Ok(false));
+    assert_eq!(sync_role(store.data(), sync("mine")), Ok(true));
+    assert_eq!(sync_role(store.data(), sync("nobody")), Ok(false));
     let named = crate::Grants {
-        roles: strings(["mine"]),
-        capabilities: strings(["manage_options"]),
-        ..crate::Grants::default()
+        capabilities: strings(["ext_*", "read", "manage_*"]),
+        ..bare
     };
-    let (store, _request, site) = live_store(named);
+    let (store, _request, site) = live_store(named.clone());
+    let mine = caps("mine", &[("ext_cap", false), ("read", true)]);
     site.add_role("mine", "Mine", &mine.1).unwrap();
-    assert_eq!(sync_role(store.data(), sync()), Ok(true));
+    let base = caps("base", &[("ext_cap", true), ("manage_options", true)]);
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), Ok(true));
     let mut synced = site.role("mine").unwrap().unwrap();
     synced.sort();
-    let want = caps("mine", &[("manage_options", true), ("read", true)]);
+    let want = caps("mine", &[("ext_cap", true), ("read", true)]);
     assert_eq!(synced, want.1);
+    // A capability of WordPress's own it would change, though a prefix
+    // names it.
+    site.role_cap("mine", "manage_options", Some(false))
+        .unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), denied());
+    // One withheld: nothing changes, no denial.
+    let (mut store, _request, site) = live_store(crate::Grants {
+        capabilities: strings(["read"]),
+        ..named.clone()
+    });
+    store.data_mut().declared = Arc::new(named);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), Ok(false));
+    assert_eq!(site.role("mine"), Ok(Some(mine.1)));
 }
 
 /// An options grant naming WordPress's own user meta reads and writes none

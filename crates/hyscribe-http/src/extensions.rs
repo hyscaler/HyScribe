@@ -1178,17 +1178,27 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
         let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+            Box::pin(
+                async move { add_role_from(write, &role, &name, &from, only.as_deref()).await },
+            )
         }))
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (role, from) = (role.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { sync_role(write, &role, &from).await })
+            Box::pin(async move { sync_role(write, &role, &from, only.as_deref()).await })
         }))
     }
 

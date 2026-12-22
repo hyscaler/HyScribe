@@ -446,11 +446,19 @@ pub trait Site: Send + Sync {
         caps: &[(String, bool)],
     ) -> Result<bool, String>;
     /// `add_role( $role, $display_name, get_role( $from )->capabilities )`,
-    /// the capabilities as stored: false when it exists or `from` does not.
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String>;
+    /// the capabilities as stored: false when it exists, `from` does not, or
+    /// `from` holds a capability not among `only` when it is given.
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String>;
     /// Each capability `role` holds that `from` holds too given `from`'s
-    /// value: false for either missing.
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String>;
+    /// value: false for either missing, or a capability it would change not
+    /// among `only` when it is given.
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String>;
     /// `remove_role( $role )`: false for no such role.
     fn remove_role(&self, role: &str) -> Result<bool, String>;
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a

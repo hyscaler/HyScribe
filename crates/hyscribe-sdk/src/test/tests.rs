@@ -2156,6 +2156,7 @@ fn taxonomies_cross_by_name() {
     assert_eq!(reads::taxonomy_exists("nope"), Ok(false));
     let odd = SdkError::Failed("Int(1) is no bool".into());
     assert_eq!(reads::taxonomy_exists("odd"), Err(odd));
+    assert!(reads::taxonomy_exists("unserved").is_err());
     assert_eq!(
         reads::get_taxonomy("category"),
         Ok(json("{\"name\":\"category\"}"))
@@ -2196,4 +2197,5 @@ fn another_user_s_capabilities_cross_as_a_bool() {
     assert_eq!(users::user_can(2, "edit_post", &[Value::Int(5)]), Ok(false));
     let odd = SdkError::Failed("Int(1) is no bool".into());
     assert_eq!(users::user_can(u64::MAX, "read", &[]), Err(odd));
+    assert!(users::user_can(3, "read", &[]).is_err());
 }

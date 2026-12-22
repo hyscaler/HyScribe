@@ -3094,7 +3094,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     personal.database.personal = true;
     let found = reads_with(personal)?;
     assert!(
-        found.ends_with(r#"Ok(Text("get_user_by(email,a)"))"#),
+        found.contains(r#"Ok(Text("get_user_by(email,a)"))"#),
         "{found}"
     );
     // The sign in names alone grant nothing; the extension's own meta

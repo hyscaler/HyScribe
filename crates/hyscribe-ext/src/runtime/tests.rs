@@ -582,7 +582,7 @@ fn upgrades_wait_until_their_version_ran() {
 fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.10\"", "sdk = \"0.6\"");
+    let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
     let (before, after) = earlier.split_once("cookies = [").unwrap();
     let after = after
         .split_once(
@@ -838,8 +838,8 @@ fn a_required_permission_withheld_stops_it() {
     decisions::decide(runtime.plugins(), "hyscribe-test", asked(&approve)).unwrap();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let requiring = manifest.replacen(
-        "sdk = \"0.10\"",
-        "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
         1,
     );
     std::fs::write(folder.join(manifest::FILE), requiring).unwrap();

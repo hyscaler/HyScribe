@@ -114,17 +114,17 @@ One more thing had to be replaced. wasi-libc's emulated `mmap` in wasi-sdk 34 re
 `build.sh` checks the result: `wasm-tools component wit extension.wasm` lists only `hyscribe:sdk/...` imports, and the build fails if a `wasi:` line appears:
 
 ```
-import hyscribe:sdk/types@0.10.0;
-import hyscribe:sdk/hooks@0.10.0;
-import hyscribe:sdk/options@0.10.0;
-import hyscribe:sdk/rest@0.10.0;
-import hyscribe:sdk/shortcodes@0.10.0;
-import hyscribe:sdk/auth@0.10.0;
-import hyscribe:sdk/admin@0.10.0;
-import hyscribe:sdk/clock@0.10.0;
-import hyscribe:sdk/context@0.10.0;
-import hyscribe:sdk/db@0.10.0;
-export hyscribe:sdk/guest@0.10.0;
+import hyscribe:sdk/types@0.9.0;
+import hyscribe:sdk/hooks@0.9.0;
+import hyscribe:sdk/options@0.9.0;
+import hyscribe:sdk/rest@0.9.0;
+import hyscribe:sdk/shortcodes@0.9.0;
+import hyscribe:sdk/auth@0.9.0;
+import hyscribe:sdk/admin@0.9.0;
+import hyscribe:sdk/clock@0.9.0;
+import hyscribe:sdk/context@0.9.0;
+import hyscribe:sdk/db@0.9.0;
+export hyscribe:sdk/guest@0.9.0;
 ```
 
 ## 5. The runtime
@@ -142,7 +142,7 @@ A fresh instance serves each request and is dropped at its end, as for every lan
 Built with `PREINIT=1`, the bridge also exports `wizer-initialize`, and the build calls it: Ruby starts and runs the prelude and `plugin.rb` there, with no host behind it (the tool links every SDK import as a trap and caps memory at 16 MiB, as the host caps an instance). The module is written back with that memory as its starting state, so an instance starts with Ruby running and every block already numbered, and a request goes straight to its callback.
 
 - The prelude keeps each registration `plugin.rb` made at build time. When the host calls `init` at load, the bridge hands those to the host (`HyScribe.__replay`) instead of starting Ruby again
-- `plugin.rb`'s top level may not call the host: there is none at build time. A `get_option` or `wp(...)` at the top level stops the build with `unknown import: hyscribe:sdk/options@0.10.0::get has not been defined`, which is the build failing, not the site. Calls inside blocks are made at request time, as before
+- `plugin.rb`'s top level may not call the host: there is none at build time. A `get_option` or `wp(...)` at the top level stops the build with `unknown import: hyscribe:sdk/options@0.9.0::get has not been defined`, which is the build failing, not the site. Calls inside blocks are made at request time, as before
 - What the top level computes is frozen into the package: constants, and the random state of section 4
 
 ### Asyncify and the entry loop
@@ -195,7 +195,7 @@ What a block answers goes back the same way: a `Hash` or an `Array` is sent as J
 kind = "plugin"
 id = "hyscribe-hello-ruby"
 version = "0.1.0"
-sdk = "0.10"
+sdk = "0.9"
 replaces = "hyscribe-hello-ruby/hyscribe-hello-ruby.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -2068,7 +2068,7 @@ It uses `runtime/`, `wit/sdk.wit` and `build.sh` of Appendix A, unchanged. `LICE
 kind = "theme"
 id = "hyscribe-hello-classic-ruby"
 version = "0.1.0"
-sdk = "0.10"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 ```

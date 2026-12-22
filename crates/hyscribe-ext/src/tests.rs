@@ -998,7 +998,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.10",
+            sdk: "0.9",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -1556,7 +1556,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1789,7 +1789,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1800,7 +1800,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2213,7 +2213,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2252,7 +2252,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2286,7 +2286,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -2300,7 +2300,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.10.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.9.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -2347,13 +2347,55 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.10.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.9.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks@0.20.0", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks", "0.2"));
     assert!(!extension::of_sdk("wasi:cli/stdout@0.2.0", "0.2"));
+    Ok(())
+}
+
+/// A component that imports `name`, a function of no arguments answering
+/// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
+fn importing(version: &str, name: &str) -> Vec<u8> {
+    let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
+    let text = |text: &str| sized(text.as_bytes());
+    let case = |name| [text(name), vec![1, 0x73, 0]].concat();
+    let cases = [case("denied"), case("invalid"), case("failed")].concat();
+    let instance = [
+        // An instance type of five declarations: the variant, its name, the
+        // result, the function's type and the function.
+        &[1, 0x42, 5, 1, 0x71, 3][..],
+        &cases,
+        &[4, 0],
+        &text("sdk-error"),
+        &[3, 0, 0, 1, 0x6a, 0, 1, 1, 1, 0x40, 0, 0, 2, 4, 0],
+        &text(name),
+        &[1, 3],
+    ]
+    .concat();
+    let interface = text(&format!("hyscribe:sdk/rewrite@{version}"));
+    let import = [&[1, 0][..], &interface, &[5, 0]].concat();
+    let header = b"\0asm\x0d\0\x01\0";
+    [header, &[7][..], &sized(&instance), &[10], &sized(&import)].concat()
+}
+
+/// A package built when `rewrite`'s `set-not-found` was `set-404` still
+/// loads.
+#[test]
+fn links_set_not_found_under_its_earlier_name_too() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let links = |version, name| {
+        let component = wasmtime::component::Component::new(&host.engine, importing(version, name));
+        host.linker.instantiate_pre(&component.unwrap()).is_ok()
+    };
+    for version in ["0.6.0", "0.8.0", "0.9.0"] {
+        assert!(links(version, "set-404"), "{version}");
+        assert!(links(version, "set-not-found"), "{version}");
+    }
+    assert!(!links("0.9.0", "set-405"));
     Ok(())
 }
 
@@ -2788,7 +2830,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -2920,7 +2962,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.10",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -3314,7 +3356,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let load = |slug, root: &tempfile::TempDir| {
         host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.10",
+            sdk: "0.9",
             slug,
             wasm: guest::component(),
             grants: grants(),

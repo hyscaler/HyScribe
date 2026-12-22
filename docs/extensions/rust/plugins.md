@@ -108,7 +108,7 @@ The remaining optional exports are `upgrade(previous)` and `uninstall()` (sectio
 kind = "plugin"
 id = "hyscribe-hello"
 version = "0.1.0"
-sdk = "0.10"
+sdk = "0.9"
 replaces = "hyscribe-hello/hyscribe-hello.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -141,7 +141,7 @@ own = ["hello_log"]
 | `kind` | `plugin` (or `theme`) |
 | `id` | Lowercase letters, digits, `-` and `_`, at most 100. It is the install folder, `plugins/<id>/`, and the id the registry and `hyscribe plugin delete` use. Ports are named `hyscribe-<function>`; pick a name of your own that does not clash with a real WordPress plugin slug you are not replacing |
 | `version` | Your plugin's version. Installing a new version over an active one is an update |
-| `sdk` | The SDK version the component was built against, `0.10` here. A component's imports must be of that version. The host links 0.1 to 0.10 |
+| `sdk` | The SDK version the component was built against, `0.9` here. A component's imports must be of that version. The host links 0.1 to 0.9 |
 | `replaces` | Required for a plugin: the PHP plugin file `active_plugins` will name, as `<folder>/<file>.php`, both slugs. Activation writes it, so PHP WordPress sees a plugin of that name as active if the site switches back. For a new plugin, use `<id>/<id>.php` |
 | `replaces_versions` | The versions of the original it stands in for. `>=0.1` for a new plugin |
 | `compatibility` | `full` or `partial` |
@@ -643,7 +643,7 @@ To sign for your own site with [minisign](https://jedisct1.github.io/minisign/) 
    ```
    minisign -G -p hello.pub -s hello.key
    minisign -S -s hello.key -m out/hyscribe-hello-0.1.0.hyx \
-     -t "hyscribe-package id=hyscribe-hello version=0.1.0 sdk=0.10 sha256=$(sha256sum out/hyscribe-hello-0.1.0.hyx | cut -d' ' -f1) signed=$(date +%s)"
+     -t "hyscribe-package id=hyscribe-hello version=0.1.0 sdk=0.9 sha256=$(sha256sum out/hyscribe-hello-0.1.0.hyx | cut -d' ' -f1) signed=$(date +%s)"
    ```
 3. Install with the signature beside the package: no `--unsigned` needed, and `origin.txt` says `trusted <key id> <sha256>`
 
@@ -709,7 +709,7 @@ Wall time bounds a call and a request at ten times the budget, so a call a busy 
 | `error: [extension] has no key requires_hyscribe` (or another key) | The manifest is read strictly. Only the keys in [EXTENSIONS.md](../../EXTENSIONS.md#manifest) exist |
 | `error: [extension] replaces must be a plugin file <folder>/<file>.php, both slugs` | A plugin must have `replaces`. Use `<id>/<id>.php` for a new one |
 | `error: [extension] id must be a slug` | Lowercase letters, digits, `-` and `_` only |
-| `error: [extension] sdk must be a valid value` | `sdk` must be one of 0.1 to 0.10 |
+| `error: [extension] sdk must be a valid value` | `sdk` must be one of 0.1 to 0.9 |
 | `error: the component does not load: Refused("the_content is not in the manifest")` | Add the hook to `[hooks] filters` or `actions`. The same message shape appears for a REST namespace, a shortcode, a table or an option |
 | `error: no signature ... beside it; a package without a signature this site trusts installs only with --unsigned` | Install with `--unsigned`, or sign the package (section 12) |
 | `no key list is kept in registry/` | No trusted key matched. Put your public key in `EXTENSION_TRUSTED_KEYS` and restart |

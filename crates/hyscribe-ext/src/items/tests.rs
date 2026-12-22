@@ -149,8 +149,8 @@ fn mandatory_items_are_the_limits_and_what_it_requires() {
     assert_eq!(limits, manifest.limits);
     assert_ne!(limits, Limits::default());
     let text = format!("{GUEST}[limits]\ncall_ms = 100\n").replacen(
-        "sdk = \"0.10\"",
-        "sdk = \"0.10\"\nrequires = ['http.hosts:api.test', 'hooks']",
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['http.hosts:api.test', 'hooks']",
         1,
     );
     let requiring = Manifest::parse(text.as_bytes()).unwrap();
@@ -292,8 +292,8 @@ fn reading_users_goes_with_the_profiles() {
 #[test]
 fn a_required_read_of_users_needs_the_profiles() {
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.10\"",
-        "sdk = \"0.10\"\nrequires = ['database.read:users']",
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['database.read:users']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -318,8 +318,8 @@ fn a_script_cookie_goes_with_the_cookie_set() {
     assert_eq!(grants.set_cookies, set(&["ext_pref"]));
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.10\"",
-        "sdk = \"0.10\"\nrequires = ['request.script_cookies:ext_c_*']",
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -339,8 +339,8 @@ fn core_capabilities_go_with_the_roles() {
     assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
     assert_eq!(grants.check(), Ok(()));
     let text = format!("{GUEST}\n").replacen(
-        "sdk = \"0.10\"",
-        "sdk = \"0.10\"\nrequires = ['roles.core_capabilities:read']",
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
         1,
     );
     let manifest = Manifest::parse(text.as_bytes()).unwrap();

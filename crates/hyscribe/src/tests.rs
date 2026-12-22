@@ -1761,8 +1761,8 @@ fn plugin_grants() {
     let manifest = String::from_utf8(manifest.to_vec()).unwrap();
     let requiring = manifest
         .replacen(
-            "sdk = \"0.10\"",
-            "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
+            "sdk = \"0.9\"",
+            "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
             1,
         )
         .replacen("version = \"0.1.0\"", "version = \"0.2.0\"", 1);
@@ -1892,7 +1892,7 @@ fn plugin_install_signatures() {
     let path = file.to_str().unwrap();
     let minisig = home.join("hyscribe-test-0.1.0.hyx.minisig");
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.10 sha256={sha} signed=1800000000"
+        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.9 sha256={sha} signed=1800000000"
     );
     let sign = |seed: u8, comment: &str| {
         std::fs::write(&minisig, Key(seed).sign(&package, comment)).unwrap();

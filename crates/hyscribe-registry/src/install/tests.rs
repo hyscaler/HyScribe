@@ -144,7 +144,7 @@ async fn installs_the_newest_version_that_fits() {
 #[tokio::test]
 async fn says_why_no_version_fits() {
     let unlinked = Release {
-        sdk: "0.11",
+        sdk: "0.10",
         ..release("0.4.0")
     };
     let revoked = Release {
@@ -171,7 +171,7 @@ async fn says_why_no_version_fits() {
     );
     assert_eq!(
         asked("0.4.0").await.unwrap_err(),
-        "hyscribe-test 0.4.0 needs SDK 0.11, which this HyScribe does not link"
+        "hyscribe-test 0.4.0 needs SDK 0.10, which this HyScribe does not link"
     );
     assert_eq!(
         asked("0.5.0").await.unwrap_err(),
@@ -180,7 +180,7 @@ async fn says_why_no_version_fits() {
     let newest = test.install("hyscribe-test", None, allow).await;
     assert_eq!(
         newest.unwrap_err(),
-        "hyscribe-test 0.4.0 needs SDK 0.11, which this HyScribe does not link"
+        "hyscribe-test 0.4.0 needs SDK 0.10, which this HyScribe does not link"
     );
     let theme = test.install("a-theme", None, allow).await;
     assert_eq!(
@@ -372,7 +372,7 @@ async fn a_local_install_is_replaced_only_when_asked() {
 #[tokio::test]
 async fn updates_check_and_install_the_newest() {
     let unlinked = Release {
-        sdk: "0.11",
+        sdk: "0.10",
         ..release("0.4.0")
     };
     let test = Test::new(&[release("0.1.0"), release("0.2.0"), unlinked], &[]);
@@ -383,7 +383,7 @@ async fn updates_check_and_install_the_newest() {
     let check = test.update(Update::Check, allow).await.unwrap();
     assert_eq!(
         check,
-        "hyscribe-test 0.1.0 is installed; 0.2.0 is available (SDK 0.10): `hyscribe plugin update hyscribe-test`\n"
+        "hyscribe-test 0.1.0 is installed; 0.2.0 is available (SDK 0.9): `hyscribe plugin update hyscribe-test`\n"
     );
     let ids = ["hyscribe-test".to_string(), "other".to_string()];
     let updated = test.update(Update::Ids(&ids), allow).await.unwrap_err();
@@ -422,7 +422,7 @@ async fn offers_go_to_the_registry_s_plugins_only() {
     let index = index.unwrap().unwrap();
     let plugins = installed::list(&test.folder.path().join("plugins"));
     let offered = offer(&plugins[0], &index);
-    assert_eq!(offered, Some(&("0.10".to_string(), "0.2.0".to_string())));
+    assert_eq!(offered, Some(&("0.9".to_string(), "0.2.0".to_string())));
     let mut origin = test.origin();
     origin.signer = origin.signer.map(|(_, key)| (Signer::Trusted, key));
     origin::write(&plugins[0].folder, &origin).unwrap();

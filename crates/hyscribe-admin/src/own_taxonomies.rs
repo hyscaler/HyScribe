@@ -70,7 +70,7 @@ impl TaxLabels {
         let labels = given(args, "labels")
             .and_then(Value::as_array)
             .unwrap_or_default();
-        let label = |key| given(labels, key).map(|value| text(&value.to_php_string()));
+        let label = |key: &str| given(labels, key).map(|value| text(&value.to_php_string()));
         let (name, singular) = if hierarchical {
             ("Categories", "Category")
         } else {

@@ -914,8 +914,8 @@ fn postpass(
     headers: &mut Vec<(header::HeaderName, String)>,
 ) -> (StatusCode, Vec<u8>) {
     // `$_POST['redirect_to'] ?? wp_get_referer()`: a text, or false.
-    let redirect_to = match asked.form.get_str("redirect_to") {
-        Some(Value::Array(_)) => return fatal(reads),
+    let posted = asked.form.get_str("redirect_to");
+    let redirect_to = match posted {
         Some(posted) => Some(posted.to_php_string()),
         None => wp_get_referer(reads, asked, request),
     };
@@ -934,6 +934,10 @@ fn postpass(
     let Some(Value::String(password)) = asked.form.get_str("post_password") else {
         return redirect(headers);
     };
+    // `parse_url( $redirect_to )` raises a `TypeError` for an array.
+    if matches!(posted, Some(Value::Array(_))) {
+        return fatal(reads);
+    }
     let limiter = &reads.site.limiter;
     let Some(_turn) = limiter.turn(reads.address()) else {
         return busy();

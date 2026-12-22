@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The password form of a protected post works
+
+- Submitting the password form (`wp-login.php?action=postpass`, answered under `/hs-login`) sets the `wp-postpass_` cookie with the phpass hash of the typed password, with PHP's expiry, path and `secure` mark when the redirect target is https, and redirects as `wp_safe_redirect()` does with PHP's fallbacks to the admin address, the posted target or the referer; it never checks the password, as PHP does not, and hashes under the login's turn and permit limits with a 4096 byte limit on the password
+- One `post_password_required()` over the cookie now decides every place that hides a protected post: content, excerpt, comments and the comment form of pages, feeds, embeds, blocks, galleries and playlists, REST posts, comments and abilities, the sticky check of REST writes and front end comments. The password form shows PHP's invalid password notice when the visitor comes back from a wrong one
+- A page, feed or fragment shown to a visitor with the cookie is never kept in the page cache, served from it or sent with public cache headers, and extensions never receive the cookie
+- Tests: the submit's answers over 39 cases and the pages, feeds, embeds and REST answers of a protected post and page with no, a wrong, a plain and the right cookie, against PHP's (`reference/postpass/golden.sh`), and the caches
+- The cookie is also `HttpOnly` and `SameSite=Lax`, which PHP's is not
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

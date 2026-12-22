@@ -184,7 +184,10 @@ async fn submits_match_php() {
         let got = send(router(Arc::clone(&site)), &asked).await;
         let password = posted_password(kind, body.as_bytes());
         let cookies: Vec<String> = got.cookies().iter().map(|c| masked(c, password.as_deref())).collect();
-        let location = got.header(header::LOCATION).replace("/hs-login", "/wp-login.php");
+        let location = got
+            .header(header::LOCATION)
+            .replace("/hs-login", "/wp-login.php")
+            .replace("/hs-admin/", "/wp-admin/");
         let ours = [
             got.status.as_str().to_string(),
             location,
@@ -193,7 +196,9 @@ async fn submits_match_php() {
             hex(&got.body),
         ];
         if ours.iter().map(String::as_str).ne(want[1..].iter().copied()) {
-            failures.push(format!("{name}: {:?} {:?}", &ours[..4], &want[1..5]));
+            let text = |hex: &str| String::from_utf8_lossy(&hyscribe_testkit::unhex(hex)).into_owned();
+            let differ = super::first_difference(&text(want[5]), &text(&ours[4]));
+            failures.push(format!("{name}: {:?} {:?} {differ}", &ours[..4], &want[1..5]));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -224,7 +229,9 @@ async fn views_match_php() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(&db, dir.path(), "").await;
     let golden = include_str!("../../tests/golden/postpass-views.tsv");
-    let raw = std::fs::read_to_string("../../target/pages/postpass.tsv").unwrap_or_default();
+    let raw = std::fs::read_to_string("../../target/pages/postpass.tsv")
+        .or_else(|_| std::fs::read_to_string("../../.gate/postpass.tsv"))
+        .unwrap_or_default();
     let states = [
         ("none", String::new()),
         ("wrong", cookie_of(&site, &hashed(b"other"))),
@@ -253,7 +260,7 @@ async fn views_match_php() {
         if ours.iter().map(String::as_str).ne([status, location, kind, control, digest]) {
             let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(3));
             let php = php.map(|h| String::from_utf8_lossy(&hyscribe_testkit::unhex(h)).into_owned());
-            let differ = php.map(|php| super::first_difference(&php, &body));
+            let differ = php.map(|php| super::first_difference(&kept(path, php), &body));
             failures.push(format!("{path} {state}: {ours:?} {differ:?}"));
         }
     }

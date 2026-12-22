@@ -1825,7 +1825,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
             )],
             &[],
         ));
-        let found = terms.ok()?.into_iter().map(|(_, term)| term.id).collect();
+        let found = terms.into_iter().map(|(_, term)| term.id).collect();
         // `include_children` of a hierarchical taxonomy.
         let found = match own.iter().find(|t| t.name == taxonomy) {
             Some(own) if own.hierarchical => {

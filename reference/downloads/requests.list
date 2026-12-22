@@ -1,0 +1,27 @@
+# case<TAB>Range header (empty for none): the files of golden.sh, as the
+# host's guest extension (ext_file) and the PHP stand-in send them.
+plain
+inline
+typed
+page
+quote
+deep
+empty
+empty	bytes=0-
+unknown
+gone
+plain	bytes=5-9
+plain	bytes=-5
+plain	bytes=18-
+plain	bytes=0-1000
+plain	bytes=0-0
+plain	bytes=20-
+plain	bytes=9-5
+plain	bytes=-0
+plain	bytes=-
+plain	bytes=0-1,4-5
+big
+big	bytes=4194299-4194308
+big	bytes=-3
+big	bytes=0-
+big	bytes=9437200-

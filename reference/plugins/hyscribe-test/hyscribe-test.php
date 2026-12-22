@@ -74,6 +74,8 @@
  *   while `ext_hooks` is `mail`, it also mails two messages and keeps what
  *   `wp_mail()` answered for each in `ext_ran` (the host's `mail-many`,
  *   `mail-big` and `mail-fault` probe its bounds, which PHP has none of)
+ * - the query var `ext_file` sends a file of the uploads folder `ext_downloads`
+ *   as a shop's download handler does (`reference/downloads/golden.sh`)
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
  *   into the uploads folder with its attachment, marks `ext_locale`, and
  *   keeps two folders from the web, as WooCommerce's installer does
@@ -1676,6 +1678,7 @@ function hyscribe_test_download( $which ) {
 		'quote'  => array( 'a.pdf', 'a"b\\c.pdf', '', false ),
 		'deep'   => array( '2026/12/deep.txt', 'deep.txt', '', false ),
 		'empty'  => array( 'empty.txt', 'empty.txt', '', false ),
+		'unknown' => array( 'a.unknown', 'a.unknown', '', false ),
 		'big'    => array( 'big.bin', 'big.bin', '', false ),
 		'gone'   => array( 'gone.pdf', 'gone.pdf', '', false ),
 	);
@@ -1736,7 +1739,9 @@ function hyscribe_test_download( $which ) {
 	}
 	$handle = fopen( $file, 'rb' );
 	fseek( $handle, $start );
-	echo fread( $handle, $len ); // phpcs:ignore WordPress.Security.EscapeOutput
+	if ( $len > 0 ) {
+		echo fread( $handle, $len ); // phpcs:ignore WordPress.Security.EscapeOutput
+	}
 	exit;
 }
 

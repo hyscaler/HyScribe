@@ -112,8 +112,22 @@ fn content_type(served: &Served<'_>) -> String {
     let name = served.path.rsplit('/').next().unwrap_or_default();
     let kind = served.kind.map(str::to_owned);
     let named = || wp_check_filetype(name, false).map(|(_, kind)| kind.to_owned());
-    kind.or_else(named)
-        .unwrap_or_else(|| "application/force-download".into())
+    let kind = kind
+        .or_else(named)
+        .unwrap_or_else(|| "application/force-download".into());
+    charset(kind)
+}
+
+/// `kind` as PHP sends it: a `text/` type without a charset gains the
+/// default one, written with no space, as `header( 'Content-Type: ...' )`
+/// does.
+fn charset(kind: String) -> String {
+    let lower = kind.to_ascii_lowercase();
+    if lower.starts_with("text/") && !lower.contains("charset=") {
+        format!("{kind};charset=UTF-8")
+    } else {
+        kind
+    }
 }
 
 /// `download_headers()`'s headers, `kind` and `disposition` as they were
@@ -187,14 +201,14 @@ pub(crate) fn download(site: &Site, served: &Served<'_>, range: Option<&str>) ->
     let size = opened.size;
     let sent = match parse(range, size) {
         Asked::Whole => {
-            if size > 0 {
-                headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-            }
+            // PHP sends none for a file with no bytes, and Apache's `0`.
+            headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
             (StatusCode::OK, Some((0, size)))
         }
         Asked::Invalid => {
             let all = format!("bytes 0-{}/{size}", size - 1);
             headers.insert(header::CONTENT_RANGE, ascii(all));
+            headers.insert(header::CONTENT_LENGTH, HeaderValue::from(0u64));
             (StatusCode::RANGE_NOT_SATISFIABLE, None)
         }
         Asked::Part(first, length) => {

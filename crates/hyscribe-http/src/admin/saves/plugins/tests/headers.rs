@@ -505,9 +505,22 @@ async fn a_cron_event_mails_when_its_callbacks_end() {
     };
     let relay = Arc::new(Relay::default());
     let ran = fire("mail", Some(&relay)).await;
-    assert_eq!(ran.as_deref(), Some("Ok(true)\nOk(true)"));
+    // What PHP's cron answers its callback and sends (`reference/mail/cron-golden.sh`).
+    let golden = include_str!("../../../../../tests/golden/extension-cron-mail.tsv");
+    let rows: Vec<Vec<&str>> = golden
+        .lines()
+        .map(|row| row.split('\t').collect())
+        .collect();
+    let php = String::from_utf8(hyscribe_testkit::unhex(rows[0][1])).unwrap();
+    assert_eq!(ran.as_deref(), Some(php.as_str()));
+    let mut php_sent: Vec<(String, String)> = rows[1..]
+        .iter()
+        .map(|row| (row[1].to_string(), row[2].to_string()))
+        .collect();
+    php_sent.sort();
+    assert_eq!(seen(&relay), php_sent);
     let sent = |n: usize| (format!("n{n}@example.test"), format!("Event {n}"));
-    assert_eq!(seen(&relay), [sent(0), sent(1)]);
+    assert_eq!(php_sent, [sent(0), sent(1)]);
     // The callback faulted after it mailed: nothing is sent.
     let relay = Arc::new(Relay::default());
     assert_eq!(fire("mail-fault", Some(&relay)).await, None);

@@ -145,7 +145,7 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
             "{range}"
         );
         assert_eq!(header(&refused, "content-range"), Some("bytes 0-19/20"));
-        assert_eq!(header(&refused, "content-length"), None);
+        assert_eq!(header(&refused, "content-length"), Some("0"));
         assert_eq!(header(&refused, "accept-ranges"), None);
         assert_eq!(header(&refused, "content-disposition"), Some(disposition));
         assert!(body(refused).await.is_empty(), "{range}");
@@ -156,8 +156,9 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
         Some("bytes=0-"),
     );
     assert_eq!(empty.status(), StatusCode::OK);
-    assert_eq!(header(&empty, "content-length"), None);
-    assert_eq!(header(&empty, "content-type"), Some("text/plain"));
+    assert_eq!(header(&empty, "content-length"), Some("0"));
+    let plain = Some("text/plain;charset=UTF-8");
+    assert_eq!(header(&empty, "content-type"), plain);
     assert!(body(empty).await.is_empty());
     let unknown = download(&site, &served("dl/a.unknown", "a.unknown"), None);
     let forced = header(&unknown, "content-type");
@@ -201,7 +202,12 @@ async fn the_disposition_and_the_type_follow_the_request() {
             "attachment; filename=\"a.pdf\";",
             "{page}"
         );
-        assert_eq!(header(&forced, "content-type"), Some(page));
+        let shown = if page.contains("charset") || !page.starts_with("text/") {
+            page.to_string()
+        } else {
+            format!("{page};charset=UTF-8")
+        };
+        assert_eq!(header(&forced, "content-type"), Some(shown.as_str()));
     }
     for kept in ["text/plain", "image/png", "application/x-html"] {
         let response = ask(Some(kept), true, "a.pdf");

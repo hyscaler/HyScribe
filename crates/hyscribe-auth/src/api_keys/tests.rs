@@ -129,6 +129,13 @@ fn oauth_signatures_are_checked() {
     // A space is a plus, as a query string gives it.
     let get = signed("HMAC-SHA1", "ojS1i hgB/bdyTomA6qBp4MX0zY=");
     assert_eq!(run(&asked(&get, &none), b"").0, Verdict::Key(1, Some(kept)));
+    // A quote is signed as it was sent, without WordPress's slash.
+    let mut get = signed("HMAC-SHA1", "R9Gi/ibTdZ94bsupovdutNgex24=");
+    get[0].1 = pairs(&[("a", "O'Neil")])[0].1.clone();
+    assert_eq!(
+        run(&asked(&get, &none), b"").0,
+        Verdict::Key(1, Some(b"a:1:{i:1000000000;s:2:\"n1\";}".to_vec()))
+    );
     let get = signed("HMAC-SHA1", "x");
     let wrong = refused("Invalid signature - provided signature does not match.");
     assert_eq!(run(&asked(&get, &none), b"").0, wrong);

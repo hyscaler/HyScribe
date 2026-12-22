@@ -233,6 +233,11 @@ pub fn wp_head(
         Core::at(10, || head.canonical(true, assets.cpage)),
         Core::late(10, move || modules.head()),
         Core::at(50, || head.font_faces()),
+        // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
+        Core::at(101, || {
+            site.custom_css_post_lookup(theme.slug);
+            Vec::new()
+        }),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");

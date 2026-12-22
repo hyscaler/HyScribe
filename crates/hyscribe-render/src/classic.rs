@@ -78,6 +78,8 @@ pub struct Classic {
     unique_id: u64,
     /// Whether the template has called `wp_body_open()`.
     body_opened: bool,
+    /// The core blocks' styles the content enqueued, in order.
+    block_styles: Vec<String>,
 }
 
 impl Classic {
@@ -95,7 +97,14 @@ impl Classic {
             comments: None,
             unique_id: 0,
             body_opened: false,
+            block_styles: Vec::new(),
         }
+    }
+
+    /// The core blocks' styles the posts' content enqueued, which the
+    /// footer prints late.
+    pub fn block_styles(&self) -> &[String] {
+        &self.block_styles
     }
 
     /// `did_action( 'wp_body_open' )` is not zero.

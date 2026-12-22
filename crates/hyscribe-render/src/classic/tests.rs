@@ -10,6 +10,7 @@ use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
 use crate::site::PostTypeObject;
+use crate::template::Renderer;
 
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
@@ -978,4 +979,32 @@ fn post_class_is_escaped_after_its_filter() {
         "{printed}"
     );
     assert_eq!(printed.matches('"').count(), 2, "{printed}");
+}
+
+/// The core blocks' styles the content enqueued are kept once and in order;
+/// a theme's handle, and the other blocks', are not a classic page's.
+#[test]
+fn the_content_s_core_block_styles_are_kept_once() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Fixture::default();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let enqueued = [
+        "wp-block-quote",
+        "wp-block-quote-theme",
+        "mediaelement",
+        "wp-block-paragraph",
+        "wp-block-quote",
+    ];
+    for handle in enqueued {
+        renderer.assets.enqueue_style(handle);
+    }
+    let mut classic = Classic::new(("t", "t"));
+    assert!(classic.block_styles().is_empty());
+    classic.kept(&renderer);
+    classic.kept(&renderer);
+    assert_eq!(
+        classic.block_styles(),
+        ["wp-block-quote", "wp-block-paragraph"]
+    );
 }

@@ -255,10 +255,14 @@ fn mail_off() -> hyscribe_mail::Mailer {
 /// built with them.
 type Styled = (String, Option<Vec<u8>>, Arc<Theme>);
 
-/// A classic theme's `theme.json` if it has one, the site's global styles
-/// and its theme supports, and the global styles built from them.
+/// A classic theme's `theme.json` if it has one, and its parent's.
+type ThemeJsons = (Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// A classic theme's `theme.json` if it has one and its parent's, the
+/// site's global styles and its theme supports, and the global styles
+/// built from them.
 type ClassicStyled = (
-    Option<Vec<u8>>,
+    ThemeJsons,
     Option<Vec<u8>>,
     Vec<hyscribe_phpser::Value>,
     Arc<theme::GlobalStyles>,
@@ -2665,6 +2669,18 @@ fn queried(request: &Request) -> hyscribe_ext::Queried {
     }
 }
 
+/// A classic theme's `theme.json` in its package's `public/`, and its
+/// parent's when it is a child.
+fn theme_jsons(themes: &std::path::Path, (stylesheet, template): (&str, &str)) -> ThemeJsons {
+    let read = |slug: &str| std::fs::read(themes.join(slug).join("public/theme.json")).ok();
+    let parent = if template == stylesheet {
+        None
+    } else {
+        read(template)
+    };
+    (read(stylesheet), parent)
+}
+
 /// The global styles of the active classic theme: its `theme.json`, if its
 /// package's `public/` has one, the site's own for it and its supports.
 fn classic_global_styles(
@@ -2673,8 +2689,7 @@ fn classic_global_styles(
     running: &extensions::Running,
 ) -> Arc<theme::GlobalStyles> {
     let stylesheet = site.option("stylesheet");
-    let path = running.themes.join(&stylesheet).join("public/theme.json");
-    let json = std::fs::read(path).ok();
+    let json = theme_jsons(&running.themes, (&stylesheet, &site.option("template")));
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
     let user = posts.into_iter().next().map(|post| post.content);
     let supports = theme::THEME_SUPPORTS.map(|feature| running.theme.theme_support(feature));
@@ -2687,7 +2702,8 @@ fn classic_global_styles(
         return global.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
-    let global = theme::classic_global_styles(json.as_deref(), user.as_deref(), &support);
+    let files = (json.0.as_deref(), json.1.as_deref());
+    let global = theme::classic_global_styles(files, user.as_deref(), &support);
     let global = Arc::new(global);
     *built = Some((json, user, supports.to_vec(), global.clone()));
     global

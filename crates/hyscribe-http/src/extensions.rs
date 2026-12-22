@@ -2158,6 +2158,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
         let theme = Arc::new(Theme::new(admin));
         theme.for_site(site);
+        theme.in_folder(runtime.themes());
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());

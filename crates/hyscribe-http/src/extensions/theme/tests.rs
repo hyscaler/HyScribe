@@ -1083,7 +1083,7 @@ async fn a_page_fails_with_its_first_database_error() {
     let (printed, unserved, ended) = tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         let global = hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         );
@@ -1607,6 +1607,21 @@ async fn hello_s_head_and_footer_print_as_php() {
     .await;
 }
 
+/// Hello's pages of posts of blocks as PHP prints them, which hoists the
+/// core block styles their content enqueued into the head
+/// (`reference/classic-head/blocks-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_s_pages_of_blocks_print_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-blocks-hello-elementor.tsv");
+    let content = include_str!("../../../../../reference/classic-head/blocks.sql");
+    let supports = HELLO_SUPPORTS.map(|feature| (feature, ""));
+    let port = |theme: Arc<Theme>| -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+        Arc::new(HelloPort(theme))
+    };
+    let own = (Some(HELLO_THEME_JSON), &supports[..]);
+    heads_over(golden, content, own, (Some(port), 5)).await;
+}
+
 /// Core's head and footer for a classic theme without a `theme.json`:
 /// Twenty Twenty-One's without its own callbacks, with its supports.
 #[tokio::test(flavor = "multi_thread")]
@@ -1720,7 +1735,8 @@ async fn toolbars_print_as_php(
                 probe.answer(call).unwrap();
             }
             let support = |feature: &str| probe.theme_support(feature);
-            let global = hyscribe_render::theme::classic_global_styles(json, None, &support);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
             theme.view_as(viewer);
@@ -1828,11 +1844,20 @@ async fn heads_print_as_php(
     port: Option<Port>,
     pages_reached: usize,
 ) {
+    let content = include_str!("../../../../../reference/classic-head/content.sql");
+    heads_over(golden, content, (json, supports), (port, pages_reached)).await;
+}
+
+/// The same over the posts `content` adds, a golden's `_blocks=1` pages
+/// printing the posts' content between the head and the footer.
+async fn heads_over(
+    golden: &str,
+    content: &str,
+    (json, supports): (Option<&'static [u8]>, &[(&'static str, &'static str)]),
+    (port, pages_reached): (Option<Port>, usize),
+) {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let content = content_db(include_str!(
-        "../../../../../reference/classic-head/content.sql"
-    ))
-    .await;
+    let content = content_db(content).await;
     let calls: Vec<ThemeCall> = supports
         .iter()
         .map(|(feature, json)| {
@@ -1848,7 +1873,9 @@ async fn heads_print_as_php(
     }
     let support = |feature: &str| probe.theme_support(feature);
     let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-        json, None, &support,
+        (json, None),
+        None,
+        &support,
     ));
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
     let (mut failures, mut pages) = (Vec::new(), 0);
@@ -1861,7 +1888,10 @@ async fn heads_print_as_php(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if fields[0].starts_with("_head=content") {
+                let config = if ["_head=content", "_blocks=1"]
+                    .iter()
+                    .any(|own| fields[0].starts_with(own))
+                {
                     content.clone()
                 } else {
                     hyscribe_testkit::fixture_database()
@@ -1875,6 +1905,7 @@ async fn heads_print_as_php(
             continue;
         };
         let (calls, global) = (calls.clone(), global.clone());
+        let blocks = fields[0].starts_with("_blocks=1");
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
@@ -1884,10 +1915,18 @@ async fn heads_print_as_php(
             theme.begin((&site, &request), &hello_files(), (&title, Some(global)));
             let page = || {
                 let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
+                let head = tag("wp_head");
+                // The template's loop of `the_content()`, `blocks.php`.
+                let mut content = Vec::new();
+                while blocks && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+                    theme.answer(&ThemeCall::ThePost).unwrap();
+                    content.extend(tag("the_content"));
+                }
                 [
                     &b"<head>\n"[..],
-                    &tag("wp_head"),
+                    &head,
                     b"</head>\n<body>\n",
+                    &content,
                     &tag("wp_footer"),
                     b"</body>\n",
                 ]
@@ -1965,7 +2004,7 @@ async fn styles_are_served_as_far_as_ported() {
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
         let global = hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         );
@@ -2020,7 +2059,7 @@ async fn inline_styles_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -2088,7 +2127,7 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -2150,7 +2189,7 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -3808,4 +3847,97 @@ async fn context_helpers_need_a_site() {
     })
     .await
     .unwrap();
+}
+
+/// A child theme's component holds its parent's code: the files the child's
+/// package has are linked under the child, the others under its parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let public = folder.path().join("hello-child/public/css");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("child.css"), "a{}").unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folder(folder.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let style = |handle: &str, src: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        for (slug, handle, src) in [
+            ("hello-child", "parent", "assets/css/reset.css"),
+            ("hello-child", "own", "css/child.css"),
+            ("hello-elementor", "its", "assets/css/theme.css"),
+            ("a-plugin", "plugin", "css/child.css"),
+        ] {
+            theme.register_asset(slug, &style(handle, src)).unwrap();
+            theme.enqueue(AssetKind::Style, handle).unwrap();
+        }
+        let hrefs: Vec<String> = theme.styles().into_iter().map(|link| link.href).collect();
+        let base = "http://127.0.0.1:8081/wp-content";
+        assert_eq!(
+            hrefs,
+            [
+                format!("{base}/themes/hello-elementor/assets/css/reset.css"),
+                format!("{base}/themes/hello-child/css/child.css"),
+                format!("{base}/themes/hello-elementor/assets/css/theme.css"),
+                format!("{base}/plugins/a-plugin/css/child.css"),
+            ]
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// A block theme's first page view keeps `custom_css_post_id` -1 among the
+/// theme's mods, once, as PHP's head does (`theme-block-page-view`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_theme_s_first_view_keeps_the_custom_css_lookup() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db("DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive'")
+        .await;
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let site = Arc::new(site.with_writer(writer.unwrap()));
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let mods =
+        "SELECT option_value FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive'";
+    let kept = "a:1:{s:18:\"custom_css_post_id\";i:-1;}";
+    for visit in 0..2 {
+        assert_eq!(served(&site, "/").await.status(), 200);
+        let written: Vec<String> = sqlx::query_scalar(mods).fetch_all(&mut conn).await.unwrap();
+        assert_eq!(written, [kept], "{visit}");
+    }
+}
+
+/// A file's address is under its package's folder, none without a file.
+#[test]
+fn an_asset_without_a_file_has_no_address() {
+    let theme = Theme::default();
+    lock(&theme.0).themes = ["child".into(), "child".into()];
+    let state = lock(&theme.0);
+    assert_eq!(asset_url(&state, "child", ""), "");
+    assert_eq!(
+        asset_url(&state, "child", "a.js"),
+        "/wp-content/themes/child/a.js"
+    );
+    assert_eq!(
+        asset_url(&state, "plug", "a.js"),
+        "/wp-content/plugins/plug/a.js"
+    );
 }

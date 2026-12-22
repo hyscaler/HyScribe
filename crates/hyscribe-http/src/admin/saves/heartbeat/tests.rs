@@ -226,3 +226,55 @@ async fn heartbeats_past_database_errors() {
     let string = beat("_nonce=bad&data[wp-refresh-metabox-loader-nonces]=2").await;
     assert!(matches!(string, Err(hyscribe_write::Error::Unported(_))));
 }
+
+/// `heartbeat_received` gets the response so far, the data sent and the
+/// screen, answers that are arrays are taken, and no one else's.
+#[test]
+fn extensions_filter_the_response() {
+    use hyscribe_phpser::{Key, Value};
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let response = vec![(key("a"), Value::Int(1))];
+    let data = vec![(key("wc-refresh-order-lock"), Value::Int(5))];
+    let ask = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            super::received(response.clone(), &data, b"edit-post")
+        })
+    };
+    let (kept, fired) = ask(&[]);
+    assert_eq!(kept, response);
+    let given = vec![
+        Value::Array(data.clone()),
+        Value::String(b"edit-post".to_vec()),
+    ];
+    let hook = "heartbeat_received".to_string();
+    assert_eq!(fired, [(hook, Value::Array(response.clone()), given)]);
+    let answer = vec![(key("a"), Value::Int(2)), (key("b"), Value::Bool(true))];
+    let (taken, _) = ask(&[("heartbeat_received", Value::Array(answer.clone()))]);
+    assert_eq!(taken, answer);
+    let (refused, _) = ask(&[("heartbeat_received", Value::Int(3))]);
+    assert_eq!(refused, response);
+}
+
+/// `$screen_id` is the key of the screen sent, `front` when none was.
+#[test]
+fn the_screen_is_a_key_or_front() {
+    use hyscribe_phpser::{Key, Value};
+    let post = |screen: Option<&[u8]>| -> Vec<(Key, Value)> {
+        screen
+            .map(|screen| {
+                (
+                    Key::String(b"screen_id".to_vec()),
+                    Value::String(screen.to_vec()),
+                )
+            })
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(super::screen_id(&post(None)), b"front");
+    assert_eq!(super::screen_id(&post(Some(b""))), b"front");
+    assert_eq!(super::screen_id(&post(Some(b"0"))), b"front");
+    assert_eq!(
+        super::screen_id(&post(Some(b"Edit-Post<b>"))),
+        b"edit-postb"
+    );
+}

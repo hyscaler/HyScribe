@@ -868,12 +868,10 @@ fn body(
     let (branch, version) = version_classes(VERSION.trim());
     let cookie = site.settings_cookie();
     let setting = |name| user_setting(site, cookie.as_deref(), name);
-    // The filter's classes come first.
-    let mut classes = format!(
-        "{} {}",
-        extras.body_class,
-        admin_page_class(hook_suffix(page))
-    );
+    // The filter's classes come first: the screen's own, then what the
+    // extensions' `admin_body_class` callbacks make of them.
+    let filtered = apply_filters("admin_body_class", extras.body_class.to_string(), &[]);
+    let mut classes = format!("{filtered} {}", admin_page_class(hook_suffix(page)));
     classes = classes.trim_start().to_string();
     // `WP_Site_Health::admin_body_class()` comes first, as a filter's class.
     if page.id == "site-health" {

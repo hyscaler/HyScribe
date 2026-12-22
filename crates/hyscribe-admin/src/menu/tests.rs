@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_phpser::Key;
 use hyscribe_testkit::{unbuilt_links, unhex};
 
 use super::*;
@@ -696,4 +697,100 @@ fn appearance_leaves_out_the_screens_answered_501() {
     menu.appearance(&caps, Look::Classic(false));
     let sub = menu.submenu.get("themes.php");
     assert!(sub.iter().all(|s| s.title != "Widgets"));
+}
+
+/// The top level items of a menu, by their ids, with their classes.
+fn tops(menu: &str) -> Vec<(String, String)> {
+    menu.split("<li class=\"")
+        .skip(1)
+        .filter(|item| item.contains("id=\"menu-") || item.contains("wp-menu-separator"))
+        .filter(|item| {
+            item.split('"')
+                .next()
+                .is_some_and(|c| c.contains("menu-top"))
+        })
+        .map(|item| {
+            let classes = item.split('"').next().unwrap().to_string();
+            let id = item
+                .split("id=\"")
+                .nth(1)
+                .and_then(|id| id.split('"').next())
+                .unwrap_or("")
+                .to_string();
+            (id, classes)
+        })
+        .filter(|(id, _)| id.starts_with("menu-"))
+        .collect()
+}
+
+/// `custom_menu_order` and `menu_order`: nothing changes until the first
+/// is true; then the slugs `menu_order` names come first in its order, the
+/// rest after in theirs, and `usort()` numbers the items from 0, so the
+/// first one gets the classes of key 0 (`menu-top-first`, once more).
+#[test]
+fn the_menu_follows_menu_order_only_when_asked() {
+    let role = Role("administrator");
+    let menu = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            admin_menu(&role, &dashboard(), Look::Block).unwrap()
+        })
+    };
+    let ordering = |fired: &[hyscribe_testkit::hooks::Fired]| {
+        fired
+            .iter()
+            .filter(|(hook, ..)| hook != "map_meta_cap")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (plain, fired) = menu(&[]);
+    let names: Vec<_> = ordering(&fired)
+        .into_iter()
+        .map(|(hook, ..)| hook)
+        .collect();
+    assert_eq!(names, ["custom_menu_order"]);
+    let list = |slugs: &[&str]| {
+        Value::Array(
+            slugs
+                .iter()
+                .enumerate()
+                .map(|(at, slug)| (Key::Int(at as i64), Value::String(slug.as_bytes().to_vec())))
+                .collect(),
+        )
+    };
+    // The answer of `menu_order` alone is not read without the first filter.
+    let order = list(&["options-general.php", "upload.php"]);
+    for first in [Value::Bool(false), Value::Int(0), Value::Null] {
+        let answers = [("custom_menu_order", first), ("menu_order", order.clone())];
+        assert_eq!(menu(&answers).0, plain);
+    }
+    let answers = [
+        ("custom_menu_order", Value::Bool(true)),
+        ("menu_order", order),
+    ];
+    let (sorted, fired) = menu(&answers);
+    let fired = ordering(&fired);
+    let names: Vec<_> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    assert_eq!(names, ["custom_menu_order", "menu_order"]);
+    // `menu_order` gets the slugs in the order the menu has them.
+    let Value::Array(given) = &fired[1].1 else {
+        panic!("not a list");
+    };
+    assert_eq!(
+        given.first().map(|(_, slug)| slug),
+        Some(&Value::String(b"index.php".to_vec()))
+    );
+    assert_eq!(given.len(), 13);
+    let before = tops(&plain);
+    let after = tops(&sorted);
+    assert_eq!(after.len(), before.len());
+    let ids: Vec<_> = after.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(&ids[..2], ["menu-settings", "menu-media"], "{ids:?}");
+    // The others keep their order after them.
+    let rest: Vec<_> = before
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| !["menu-settings", "menu-media"].contains(id))
+        .collect();
+    assert_eq!(&ids[2..], &rest[..ids.len() - 2], "{ids:?}");
+    assert!(after[0].1.ends_with("menu-top-first"), "{:?}", after[0]);
 }

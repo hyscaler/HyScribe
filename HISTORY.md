@@ -45,6 +45,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Checked against PHP with the plugin's own query filters: the post's page (as a visitor, as the author of held comments and as the administrator), the Latest Comments block, seven feeds, the REST comments list and its totals, the comments screen with its counts and searches, the dashboard and the posts list (`reference/plugins/private-comments-golden.sh`)
 - Tests: every list, feed, count and query over a committed private comment, set, ignored for a name that is not a bare type name, and cleared; the manifest's names, SDK and theme refusals; the runtime following the manifest; the site's reload setting and clearing the types with the plugin's activation
 
+## 2026-12-22: Extensions reach each menu item's arguments, the block editors' assets and avatars
+
+- `wp_nav_menu()` hands each item's arguments to `nav_menu_item_args` before the item's other filters and prints the item with what the callbacks answer; the stale remark that the filter crossed to no extension is gone from the code and the docs. `wp_nav_menu_objects` was checked against what it was asked to do and stands as it was
+- The post editor and the site editor fire `enqueue_block_editor_assets` before `admin_enqueue_scripts`, and the styles and scripts an extension enqueues there print in the editor's page
+- `pre_get_avatar`, `pre_get_avatar_data`, `get_avatar_data`, `get_avatar_url` and `get_avatar` run wherever an avatar is made (the avatar, author and comment blocks, the admin bar, hs-admin's lists, the REST API's `avatar_urls`), in PHP's order and with its arguments, and what they answer is what the image and its URLs are made from, escaped as PHP escapes them. An extension is never handed an address: `$id_or_email` crosses as the user's ID, or for a person with no account as the address's hash, the form `get_avatar_data()` takes itself
+- Checked against PHP through the plugin the test extension stands in for: each menu item's arguments over the menus' golden, the avatars and the menus of three pages and the block editor's assets, each recorded twice from a fresh database
+- Not served: a callback on `nav_menu_item_args` that changes the shared arguments in place and returns them changes only its own item, where PHP's change reaches the items after it
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

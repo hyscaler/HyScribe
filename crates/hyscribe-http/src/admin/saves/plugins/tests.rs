@@ -1363,6 +1363,7 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
     DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335; \
     DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301; \
     DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
+    DELETE FROM wp_comments WHERE comment_ID = 7301; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
 /// Runs `sql` on the database `config` names.
@@ -1869,6 +1870,42 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
         seen += 1;
     }
+    // The block editor's assets of its own (SDK 0.9): the post editor's
+    // lines that enqueue them, in PHP's order.
+    let assets = |page: &str| {
+        let lines = page.lines();
+        let found = lines.filter(|line| {
+            // As `golden.sh` picks them.
+            [
+                "ext-editor-css",
+                "ext-editor-js",
+                "ext-admin-css",
+                "ext-admin-js",
+            ]
+            .iter()
+            .any(|id| line.contains(id))
+        });
+        found.collect::<Vec<_>>().join("\n")
+    };
+    let mut editors = 0;
+    for line in golden
+        .lines()
+        .filter(|line| line.starts_with("x28editor\t"))
+    {
+        let [_, path, _, status, lines] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(lines)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{path}");
+        let ours = assets(&page_of(response).await);
+        assert!(ours.contains("ext-editor-js"), "{ours}");
+        assert_eq!(ours, assets(&php), "{path}");
+        editors += 1;
+    }
+    assert_eq!(editors, 1);
     // The media modal its `admin_enqueue_scripts` enqueues (SDK 0.9), with
     // and without a post, and its page asked with arguments of its own.
     for (variant, hooks) in [

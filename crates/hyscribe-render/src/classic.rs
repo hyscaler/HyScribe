@@ -166,14 +166,14 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
-            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
+            "is_single" => {
+                let single = queried.filter(|_| kind != Some(b"page"));
+                return single.map_or(Ok(false), |post| names_post(post, given));
+            }
+            "is_page" => {
+                let page = queried.filter(|_| kind == Some(b"page"));
+                return page.map_or(Ok(false), |post| names_post(post, given));
+            }
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
             "is_category" => names_archive_term(request, Taxonomy::Category, given),

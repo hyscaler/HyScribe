@@ -1870,6 +1870,7 @@ async fn refused_writes_are_answered_as_php_answers_them() {
             "user_login_too_long",
             "Username may not be longer than 60 characters.",
         ),
+        ("invalid_username", "Sorry, that username is not allowed."),
         (
             "empty_user_nicename",
             "Cannot create a user with an empty nicename.",

@@ -2627,14 +2627,18 @@ fn room<'a>(
     if !new(registered) || count(registered) < max {
         return Ok(registered);
     }
-    if first_refusal(&mut registered.capped) {
+    Err(full(&slug, &mut registered.capped, max, what))
+}
+
+/// The refusal of a registration to a full list, its reason logged at the
+/// extension's first.
+fn full(slug: &str, capped: &mut bool, max: usize, what: &str) -> SdkError {
+    if first_refusal(capped) {
         eprintln!(
             "extension {slug}: it registers more than {max} {what}, and the rest are refused"
         );
     }
-    Err(SdkError::Invalid(format!(
-        "an extension registers at most {max} {what}"
-    )))
+    SdkError::Invalid(format!("an extension registers at most {max} {what}"))
 }
 
 /// The REST routes an extension may register, each tried against a

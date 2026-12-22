@@ -283,11 +283,12 @@ pub(super) fn answer(
                     let Value::String(slug) = value else {
                         return Err(UNSERVED);
                     };
+                    // A slug is unique in its taxonomy, so one slug finds one
+                    // term at most.
                     let slug = sanitize_title(slug);
                     let query = TermQuery {
                         taxonomy: taxonomy.clone().into_owned(),
                         slugs: vec![slug],
-                        limit: Some(1),
                         ..TermQuery::default()
                     };
                     reads.term_query(&query).into_iter().next()

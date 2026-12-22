@@ -1847,6 +1847,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         "ext_early",
         "ext_reads",
         "ext_ctx",
+        "ext_file",
     ];
     assert_eq!(extension.query_vars(), added);
     let size = |name: &str, width, height, crop| AddedSize {

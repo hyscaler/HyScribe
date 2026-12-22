@@ -1350,3 +1350,77 @@ fn avatars_follow_show_avatars_with_filters_attached() {
     });
     assert!(shown.starts_with(b"<img"));
 }
+
+/// `user_avatar_url()` hashes the user's address, takes initials from their
+/// name, and hands the user's ID to the avatar filters.
+#[test]
+fn user_avatar_url_uses_the_users_address_name_and_id() {
+    let options = avatar_options("1");
+    let user = hyscribe_model::User {
+        id: 7,
+        email: b" A@b.test".to_vec(),
+        display_name: b"Ann Example".to_vec(),
+        ..hyscribe_model::User::default()
+    };
+    let query = "s=24&d=initials&r=g&initials=AE";
+    let expected = format!("https://secure.gravatar.com/avatar/{A_B_HASH}?{query}");
+    let run = || user_avatar_url(&options, &user, 24);
+    assert_eq!(String::from_utf8(run()).unwrap(), expected);
+    let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
+    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    assert_eq!(fired[0].0, "pre_get_avatar_data");
+    assert_eq!(fired[0].2[0], Value::Int(7));
+}
+
+/// `gravatar_default` clears `default` to `false` for the avatar filters
+/// and leaves no `d` query argument on the Gravatar URL.
+#[test]
+fn gravatar_default_omits_the_default_argument_with_filters_attached() {
+    let options = |name: &str| match name {
+        "avatar_default" => Some(b"gravatar_default".to_vec()),
+        "avatar_rating" => Some(b"G".to_vec()),
+        _ => None,
+    };
+    let expected = format!("https://secure.gravatar.com/avatar/{A_B_HASH}?s=24&r=g");
+    let run = || avatar_url(&options, b" A@b.test", b"", 24);
+    assert_eq!(String::from_utf8(run()).unwrap(), expected);
+    let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
+    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    let default = fired[0].1.get_str("default");
+    assert_eq!(default, Some(&Value::Bool(false)));
+}
+
+/// The avatar filter path runs only while an extension has a callback on
+/// one of the five avatar filters.
+#[test]
+fn avatar_hooks_attach_only_for_avatar_filters() {
+    use std::sync::Arc;
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    struct Only(&'static str);
+    impl Dispatch for Only {
+        fn attached(&self, hook: &str) -> bool {
+            hook == self.0
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    assert!(!avatar_hooks::attached());
+    let has = |hook: &'static str| {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Only(hook));
+        scoped(&dispatch, avatar_hooks::attached)
+    };
+    assert!(!has("the_content"));
+    for hook in [
+        "pre_get_avatar",
+        "pre_get_avatar_data",
+        "get_avatar_data",
+        "get_avatar_url",
+        "get_avatar",
+    ] {
+        assert!(has(hook), "{hook}");
+    }
+}

@@ -112,9 +112,7 @@ pub trait Extensions {
     /// Whether an active extension answers the events of `hook`.
     fn answers(&self, hook: &str) -> bool;
     /// The recurrences the active extensions add to `wp_get_schedules()`.
-    fn schedules(&self) -> Vec<Schedule> {
-        Vec::new()
-    }
+    fn schedules(&self) -> Vec<Schedule>;
     /// `do_action_ref_array( $hook, $args )` over the extensions' callbacks,
     /// with no user, their database calls in `write`.
     fn fire<'a>(

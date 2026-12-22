@@ -668,6 +668,10 @@ fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
 struct Answering(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
 
 impl Extensions for Answering {
+    fn schedules(&self) -> Vec<Schedule> {
+        Vec::new()
+    }
+
     fn answers(&self, hook: &str) -> bool {
         hook.starts_with("ext_")
     }

@@ -83,6 +83,10 @@
  *   two pages as a store plugin creates its own, and writes terms, term meta
  *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
  *   keeping what they answered in `ext_locale`
+ * - while `ext_hooks` is `lists` and `ext_catalog` is set, it also registers
+ *   a store's coupons, and its list screens change as a store's do: their
+ *   columns and cells, sortable and primary columns, row and bulk actions,
+ *   views, filters and Quick Edit and Bulk Edit fields
  */
 
 add_action(
@@ -196,7 +200,212 @@ function hyscribe_test_catalog() {
 			'rewrite'      => array( 'slug' => 'ext-docs' ),
 		)
 	);
+	if ( 'lists' === get_option( 'ext_hooks' ) ) {
+		register_post_type(
+			'ext_coupon',
+			array(
+				'labels'        => array(
+					'name'                  => 'Coupons',
+					'singular_name'         => 'Coupon',
+					'add_new_item'          => 'Add coupon',
+					'edit_item'             => 'Edit coupon',
+					'search_items'          => 'Search coupons',
+					'not_found'             => 'No coupons found',
+					'not_found_in_trash'    => 'No coupons found in trash',
+					'filter_items_list'     => 'Filter coupons',
+					'items_list_navigation' => 'Coupons navigation',
+					'items_list'            => 'Coupons list',
+				),
+				'public'        => false,
+				'show_ui'       => true,
+				'menu_position' => 56,
+				'supports'      => array( 'title' ),
+			)
+		);
+	}
 }
+
+// A store's list screens, as the extension changes them.
+function hyscribe_test_lists() {
+	return 'lists' === get_option( 'ext_hooks' );
+}
+
+add_filter(
+	'manage_ext_product_posts_columns',
+	function ( $columns ) {
+		if ( ! hyscribe_test_lists() ) {
+			return $columns;
+		}
+		return array(
+			'cb'                       => '<input type="checkbox" />',
+			'name'                     => 'Name',
+			'sku'                      => 'SKU',
+			'price'                    => 'Price',
+			'taxonomy-ext_product_cat' => 'Categories',
+			'date'                     => 'Date',
+		);
+	}
+);
+
+add_filter(
+	'manage_ext_coupon_posts_columns',
+	function ( $columns ) {
+		if ( ! hyscribe_test_lists() ) {
+			return $columns;
+		}
+		return array(
+			'cb'          => '<input type="checkbox" />',
+			'coupon_code' => 'Code',
+			'type'        => 'Coupon type',
+			'amount'      => 'Coupon amount',
+			'description' => 'Description',
+		);
+	}
+);
+
+function hyscribe_test_edit_title( $id ) {
+	return '<strong><a class="row-title" href="' . esc_url( admin_url( 'post.php?post=' . $id . '&action=edit' ) ) . '">' . esc_html( get_post( $id )->post_title ) . '</a></strong>';
+}
+
+add_action(
+	'manage_ext_product_posts_custom_column',
+	function ( $column, $id ) {
+		if ( ! hyscribe_test_lists() ) {
+			return;
+		}
+		if ( 'name' === $column ) {
+			echo hyscribe_test_edit_title( $id );
+		} elseif ( 'sku' === $column ) {
+			echo esc_html( get_post_meta( $id, '_ext_sku', true ) );
+		} elseif ( 'price' === $column ) {
+			echo '<span class="price">' . esc_html( get_post_meta( $id, '_ext_price', true ) ) . '</span>';
+		}
+	},
+	10,
+	2
+);
+
+add_action(
+	'manage_ext_coupon_posts_custom_column',
+	function ( $column, $id ) {
+		if ( ! hyscribe_test_lists() ) {
+			return;
+		}
+		if ( 'coupon_code' === $column ) {
+			echo hyscribe_test_edit_title( $id );
+		} elseif ( 'type' === $column ) {
+			echo esc_html( get_post_meta( $id, '_ext_kind', true ) );
+		} elseif ( 'amount' === $column ) {
+			echo esc_html( get_post_meta( $id, '_ext_amount', true ) );
+		} elseif ( 'description' === $column ) {
+			echo esc_html( get_post( $id )->post_excerpt );
+		}
+	},
+	10,
+	2
+);
+
+add_filter(
+	'manage_edit-ext_product_sortable_columns',
+	function ( $columns ) {
+		if ( ! hyscribe_test_lists() ) {
+			return $columns;
+		}
+		$columns['name']  = 'title';
+		$columns['sku']   = array( 'sku', false, 'SKU', 'Table ordered by SKU.' );
+		$columns['price'] = 'price';
+		return $columns;
+	}
+);
+
+add_filter(
+	'list_table_primary_column',
+	function ( $column, $screen ) {
+		if ( hyscribe_test_lists() && 'edit-ext_product' === $screen ) {
+			return 'name';
+		}
+		if ( hyscribe_test_lists() && 'edit-ext_coupon' === $screen ) {
+			return 'coupon_code';
+		}
+		return $column;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'post_row_actions',
+	function ( $actions, $post ) {
+		if ( ! hyscribe_test_lists() || 'ext_product' !== $post->post_type ) {
+			return $actions;
+		}
+		return array_merge( array( 'id' => 'ID: ' . $post->ID ), $actions );
+	},
+	10,
+	2
+);
+
+add_filter(
+	'bulk_actions-edit-ext_product',
+	function ( $actions ) {
+		if ( hyscribe_test_lists() ) {
+			$actions['ext_mark'] = 'Mark featured';
+		}
+		return $actions;
+	}
+);
+
+add_filter(
+	'views_edit-ext_product',
+	function ( $views ) {
+		if ( hyscribe_test_lists() ) {
+			$views['byorder'] = '<a href="edit.php?post_type=ext_product&amp;orderby=menu_order+title&amp;order=ASC">Sorting</a>';
+		}
+		return $views;
+	}
+);
+
+add_action(
+	'restrict_manage_posts',
+	function ( $post_type ) {
+		if ( hyscribe_test_lists() && 'ext_product' === $post_type ) {
+			echo '<select name="ext_type" id="dropdown_ext_type"><option value="">Filter by product type</option></select>' . "\n";
+		}
+	}
+);
+
+add_filter(
+	'disable_months_dropdown',
+	function ( $disabled, $post_type ) {
+		return hyscribe_test_lists() && 'ext_product' === $post_type ? true : $disabled;
+	},
+	10,
+	2
+);
+
+function hyscribe_test_price_box( $column, $post_type, $field ) {
+	if ( hyscribe_test_lists() && 'price' === $column && 'ext_product' === $post_type ) {
+		echo '<fieldset class="inline-edit-col-left"><div class="inline-edit-col"><label><span class="title">Price</span><input type="text" name="_ext_price" class="ext-' . $field . '" /></label></div></fieldset>' . "\n";
+	}
+}
+
+add_action(
+	'quick_edit_custom_box',
+	function ( $column, $post_type ) {
+		hyscribe_test_price_box( $column, $post_type, 'quick' );
+	},
+	10,
+	2
+);
+
+add_action(
+	'bulk_edit_custom_box',
+	function ( $column, $post_type ) {
+		hyscribe_test_price_box( $column, $post_type, 'bulk' );
+	},
+	10,
+	2
+);
 
 register_activation_hook(
 	__FILE__,

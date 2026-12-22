@@ -8,6 +8,7 @@
 use hyscribe_kses::{esc_attr, esc_url, sanitize_html_class};
 
 use crate::icons::{admin_icon_name_for_dashicon, is_valid_icon_name, wp_get_icon};
+use crate::own_types::OwnType;
 use crate::text;
 use hyscribe_phpser::{Value, add_query_arg, md5};
 use hyscribe_render::formatting::{sanitize_title, wptexturize};
@@ -28,6 +29,8 @@ pub trait MenuUser {
     fn classic_widgets(&self) -> bool {
         false
     }
+    /// The post types and taxonomies the active extensions registered.
+    fn own_types(&self) -> Vec<OwnType>;
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
@@ -517,6 +520,64 @@ impl Registry {
         );
     }
 
+    /// The menus of the extensions' post types with a menu of their own,
+    /// at their positions, else after Comments, as `wp-admin/menu.php`
+    /// adds them; their taxonomies' screens are not served.
+    fn own_post_types(&mut self, user: &dyn MenuUser) {
+        let mut last = 25;
+        for kind in user.own_types() {
+            if !kind.own_menu {
+                continue;
+            }
+            let mut position = kind.menu_position.unwrap_or_else(|| {
+                last += 1;
+                last
+            });
+            while self
+                .items
+                .iter()
+                .any(|(key, _)| i64::from(*key) == position)
+                || [59, 60, 65, 70, 75, 80, 85, 99].contains(&position)
+            {
+                position += 1;
+            }
+            let icon = match kind.menu_icon.as_deref() {
+                Some(icon)
+                    if icon.starts_with("data:image/svg+xml;base64,")
+                        || icon.starts_with("dashicons-") =>
+                {
+                    icon.to_string()
+                }
+                Some(icon) => text(&esc_url(icon.as_bytes())),
+                None => "dashicons-admin-post".into(),
+            };
+            let class = text(&sanitize_html_class(kind.name.as_bytes(), b""));
+            let file = format!("edit.php?post_type={}", kind.name);
+            let edit = kind.cap("edit_posts");
+            self.items.push((
+                i32::try_from(position).unwrap_or(i32::MAX),
+                item(
+                    &esc_attr(kind.labels.menu_name.as_bytes()),
+                    &edit,
+                    &file,
+                    &format!("menu-top menu-icon-{class}"),
+                    &format!("menu-posts-{class}"),
+                    &icon,
+                ),
+            ));
+            self.submenu
+                .add(&file, sub(&kind.labels.all_items, &edit, &file));
+            self.submenu.add(
+                &file,
+                sub(
+                    &kind.labels.add_new_item,
+                    &edit,
+                    &format!("post-new.php?post_type={}", kind.name),
+                ),
+            );
+        }
+    }
+
     /// The Appearance menu of the active theme's `look`.
     fn appearance(&mut self, user: &dyn MenuUser, look: Look) {
         let appearance = if user.can("switch_themes") {
@@ -709,6 +770,7 @@ fn build(user: &dyn MenuUser, look: Look) -> Menu {
     registry.links();
     registry.comments(user);
     registry.post_types();
+    registry.own_post_types(user);
     registry.items.push((59, separator("separator2")));
     registry.appearance(user, look);
     registry.plugins();

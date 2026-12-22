@@ -77,7 +77,7 @@ fn front(site: &dyn SettingsSite, pages: &[Post]) -> Option<String> {
 
 /// `options-reading.php`; `None` where PHP would save an option first.
 pub fn reading(site: &dyn SettingsSite, request: &Request) -> Option<Answer> {
-    let pages = published(site, PAGE);
+    let pages = published(site, &PAGE);
     let excerpt = option(site, "rss_use_excerpt");
     let content = fill(
         CONTENT,

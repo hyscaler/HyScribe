@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The list screens of a plugin's post types
+
+- hs-admin now serves `edit.php?post_type=<type>` for a post type a plugin registers with a screen of its own (`show_ui`), and adds its menu after Comments or at its `menu_position`, as `wp-admin/menu.php` does, and the toolbar has its item under New and the link to its archive; its labels, supports, taxonomies and capability type decide the heading, links, columns, Quick Edit and Bulk Edit fields as in `WP_Posts_List_Table`. The term screens of a plugin's taxonomies are not served, so their menu links are left out
+- The list's hooks reach plugins under their WordPress names: `manage_posts_columns`, `manage_pages_columns`, `manage_{$post_type}_posts_columns`, `manage_edit-{$post_type}_columns`, `manage_{$post_type}_posts_custom_column`, `manage_edit-{$post_type}_sortable_columns`, `list_table_primary_column`, `post_row_actions`, `page_row_actions`, `bulk_actions-edit-{$post_type}`, `views_edit-{$post_type}`, `restrict_manage_posts`, `manage_posts_extra_tablenav`, `disable_months_dropdown`, `quick_edit_custom_box` and `bulk_edit_custom_box`. A column or action key that could leave its attribute is dropped
+- The Quick Edit and Bulk Edit rows of every list, posts and pages too, are now made from one port of `inline_edit()`
+- Tests: the lists of the test extension's types with and without its hooks, against PHP (`reference/admin-lists/golden.sh`)
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

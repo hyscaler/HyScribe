@@ -7,6 +7,8 @@ use super::*;
 use crate::menu::MenuUser;
 use crate::tests::{Role, first_difference};
 
+mod own;
+
 /// The PHP oracle's posts list for `role`, under hs-admin's URLs.
 fn golden(role: &str) -> String {
     crate::tests::page_golden(role, "edit.php")
@@ -39,19 +41,18 @@ fn rows_are_php_s() {
         let start = page.find(open).unwrap() + open.len();
         let rest = page.get(start..).unwrap();
         let php = rest.get(..rest.find("\t</tbody>").unwrap()).unwrap();
-        let columns = columns(POST, "", false);
+        let columns = columns(&POST, "", false);
         let ours = row(
             &Role(role),
-            &hello(),
-            &columns,
-            &[],
+            (&POST, &hello()),
+            (&columns, &[]),
             "",
             false,
             Level::Flat(0),
         );
         assert!(ours == php, "{role}: {}", first_difference(php, &ours));
         // Quick Edit's answer is the same row.
-        assert_eq!(saved_row(&Role(role), &hello(), POST, "", false), ours);
+        assert_eq!(saved_row(&Role(role), &hello(), &POST, "", false), ours);
     }
     // A page is as deep as its parents, a missing one counted.
     let page = Post {
@@ -59,18 +60,17 @@ fn rows_are_php_s() {
         parent: 999,
         ..hello()
     };
-    let columns = columns(PAGE, "", false);
+    let columns = columns(&PAGE, "", false);
     let deep = row(
         &Role("administrator"),
-        &page,
-        &columns,
-        &[],
+        (&PAGE, &page),
+        (&columns, &[]),
         "",
         false,
         Level::Flat(1),
     );
     assert_eq!(
-        saved_row(&Role("administrator"), &page, PAGE, "", false),
+        saved_row(&Role("administrator"), &page, &PAGE, "", false),
         deep
     );
 }
@@ -82,12 +82,11 @@ fn a_row_escapes_the_classes_a_filter_gives() {
         status: "x\" onmouseover=\"y".into(),
         ..hello()
     };
-    let columns = columns(POST, "", false);
+    let columns = columns(&POST, "", false);
     let row = row(
         &Role("administrator"),
-        &post,
-        &columns,
-        &[],
+        (&POST, &post),
+        (&columns, &[]),
         "",
         false,
         Level::Flat(0),
@@ -105,7 +104,14 @@ fn inline_editors_are_php_s() {
         let php = rest
             .get(..rest.find("\t\t</form>\n").unwrap() + 10)
             .unwrap();
-        let ours = inline_edit(&Role(role), POST, &hello(), 7, "", false);
+        let ours = inline_edit(
+            &Role(role),
+            &POST,
+            &hello(),
+            (&columns(&POST, "", false), 7),
+            "",
+            false,
+        );
         assert!(ours == php, "{role}: {}", first_difference(php, &ours));
     }
 }
@@ -144,7 +150,7 @@ fn the_list_is_php_s() {
         let ours = list_content(
             &Role(role),
             &listing,
-            &[],
+            (&columns(&POST, "", false), &[]),
             (&url, crate::tests::SITE),
             "/hs-admin/edit",
         );
@@ -252,7 +258,7 @@ fn variants_are_php_s() {
         let alone = |pair: &str| pair.starts_with("post_type=") || pair.starts_with("mode=");
         let args = ListArgs {
             post_type: arg("post_type")
-                .and_then(|name| PostType::named(name.as_bytes()))
+                .and_then(|name| PostType::named(name.as_bytes(), Vec::new()))
                 .unwrap_or_default(),
             status: arg("post_status").unwrap_or_default(),
             orderby: arg("orderby").map(|o| o.replace('+', " ")),
@@ -454,7 +460,7 @@ fn no_posts_no_mine_link() {
 /// Only private posts are limited to the user's own.
 #[test]
 fn only_private_posts_are_the_user_s_own() {
-    let statuses = all_statuses(&Role("author"), POST);
+    let statuses = all_statuses(&Role("author"), &POST);
     let limited: Vec<&str> = statuses
         .iter()
         .filter(|filter| filter.author == Some(1))
@@ -579,7 +585,7 @@ fn searches_rank_unless_ordered_otherwise() {
             orderby: orderby.map(String::from),
             ..ListArgs::default()
         };
-        let (orderby, tree) = list_orderby(POST, &args);
+        let (orderby, tree) = list_orderby(&POST, &args);
         sort(&args, &query, &orderby, tree)
             .first()
             .map(|(column, _)| *column)
@@ -606,7 +612,7 @@ fn long_searches_show_empty() {
     let page = list_content(
         &Role("administrator"),
         &listing,
-        &[],
+        (&columns(&POST, "", false), &[]),
         (&url, crate::tests::SITE),
         "/hs-admin/edit",
     );
@@ -637,12 +643,12 @@ fn user_settings_are_read_as_php_reads_them() {
 #[test]
 fn no_published_pages_leave_no_parent_menu() {
     assert_eq!(
-        page_options(&published(&Role("empty:administrator"), POST), ""),
+        page_options(&published(&Role("empty:administrator"), &POST), ""),
         ""
     );
     assert_eq!(parent_dropdown("", false), "");
     // An untitled one is named by its ID.
-    let options = page_options(&published(&Role("posts:administrator"), POST), "");
+    let options = page_options(&published(&Role("posts:administrator"), &POST), "");
     assert!(options.contains("value=\"308\">#308 (no title)</option>"));
     // By order, then title.
     let at = |id: &str| options.find(&format!("value=\"{id}\"")).unwrap();
@@ -774,7 +780,7 @@ fn a_form_sent_back_is_redirected() {
     ));
     assert_eq!(to, "/hs-admin/edit?s=a%27b&action=-1");
     let pages = ListArgs {
-        post_type: PostType::named(b"page").unwrap(),
+        post_type: PostType::named(b"page", Vec::new()).unwrap(),
         sent_back: true,
         ..ListArgs::default()
     };

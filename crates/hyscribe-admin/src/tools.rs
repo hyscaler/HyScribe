@@ -324,12 +324,12 @@ impl Requests {
 
 /// `get_columns()` of the requests list, sortable as `args` ask.
 fn request_columns(args: &RequestsArgs) -> [Column; 5] {
-    let sort = |orderby, desc_first| {
+    let sort = |orderby: &'static str, desc_first| {
         Some(Sort {
-            orderby,
+            orderby: orderby.into(),
             desc_first,
-            abbr: "",
-            caption: "",
+            abbr: "".into(),
+            caption: "".into(),
             initial: None,
         })
     };

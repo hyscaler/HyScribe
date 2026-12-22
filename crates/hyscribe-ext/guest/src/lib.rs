@@ -167,6 +167,19 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        ProductColumns => product_columns,
+        CouponColumns => coupon_columns,
+        ProductCell => product_cell,
+        CouponCell => coupon_cell,
+        Sortable => sortable_columns,
+        Primary => primary_column,
+        RowActions => row_actions,
+        BulkActions => bulk_actions,
+        Views => list_views,
+        Restrict => restrict_posts,
+        NoMonths => no_months,
+        QuickBox => quick_box,
+        BulkBox => bulk_box,
     }
 }
 
@@ -967,6 +980,220 @@ fn all_admin_notices(_: Vec<Value>) -> Answer {
 fn admin_footer(_: Vec<Value>) -> Answer {
     let init = hooks::did_action("admin_init");
     admin_print(format!("<div id=\"ext-admin-footer\">{init}</div>\n"))
+}
+
+/// Whether `ext_hooks` asks for a store's list screens.
+fn lists_on() -> bool {
+    switched().as_deref() == Some("lists")
+}
+
+/// A filter's first argument as it came, for a state that leaves it.
+fn unchanged(args: Vec<Value>) -> Answer {
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// The products' columns, as a store lists them: a name in place of the
+/// title, its own columns, and the categories' column core fills.
+fn product_columns(args: Vec<Value>) -> Answer {
+    if !lists_on() {
+        return unchanged(args);
+    }
+    Ok(Value::Json(json::object(&[
+        ("cb", &json::string("<input type=\"checkbox\" />")),
+        ("name", &json::string("Name")),
+        ("sku", &json::string("SKU")),
+        ("price", &json::string("Price")),
+        ("taxonomy-ext_product_cat", &json::string("Categories")),
+        ("date", &json::string("Date")),
+    ])))
+}
+
+/// The coupons' columns.
+fn coupon_columns(args: Vec<Value>) -> Answer {
+    if !lists_on() {
+        return unchanged(args);
+    }
+    Ok(Value::Json(json::object(&[
+        ("cb", &json::string("<input type=\"checkbox\" />")),
+        ("coupon_code", &json::string("Code")),
+        ("type", &json::string("Coupon type")),
+        ("amount", &json::string("Coupon amount")),
+        ("description", &json::string("Description")),
+    ])))
+}
+
+/// A cell's column and post, from an action's arguments.
+fn cell(args: &[Value]) -> Option<(&str, u64)> {
+    match args {
+        [Value::Text(column), Value::Int(id), ..] => Some((column, u64::try_from(*id).ok()?)),
+        _ => None,
+    }
+}
+
+/// The first value of a post's meta, as text.
+fn post_meta(id: u64, key: &str) -> String {
+    match meta::get(ObjectKind::Post, id, key).ok().and_then(|values| values.into_iter().next()) {
+        Some(Value::Text(value)) => value,
+        _ => String::new(),
+    }
+}
+
+/// The title of post `id` linked to its edit screen, as a store's primary
+/// column shows it.
+fn edit_title(id: u64) -> Result<String, String> {
+    let title = query::get_post(id).map_err(why)?.map_or_else(String::new, |post| post.title);
+    let url = urls::admin_url(&format!("post.php?post={id}&action=edit"), None).map_err(why)?;
+    Ok(format!(
+        "<strong><a class=\"row-title\" href=\"{}\">{}</a></strong>",
+        format::esc_url(&url, None).map_err(why)?,
+        format::esc_html(&title)
+    ))
+}
+
+/// `manage_ext_product_posts_custom_column`: a product's own cells.
+fn product_cell(args: Vec<Value>) -> Answer {
+    let Some((column, id)) = cell(&args).filter(|_| lists_on()) else {
+        return Ok(Value::Null);
+    };
+    let printed = match column {
+        "name" => edit_title(id)?,
+        "sku" => format::esc_html(&post_meta(id, "_ext_sku")),
+        "price" => format!("<span class=\"price\">{}</span>", format::esc_html(&post_meta(id, "_ext_price"))),
+        _ => return Ok(Value::Null),
+    };
+    Ok(Value::Text(printed))
+}
+
+/// `manage_ext_coupon_posts_custom_column`: a coupon's own cells.
+fn coupon_cell(args: Vec<Value>) -> Answer {
+    let Some((column, id)) = cell(&args).filter(|_| lists_on()) else {
+        return Ok(Value::Null);
+    };
+    let printed = match column {
+        "coupon_code" => edit_title(id)?,
+        "type" => format::esc_html(&post_meta(id, "_ext_kind")),
+        "amount" => format::esc_html(&post_meta(id, "_ext_amount")),
+        "description" => {
+            let post = query::get_post(id).map_err(why)?;
+            format::esc_html(&post.map_or_else(String::new, |post| post.excerpt))
+        }
+        _ => return Ok(Value::Null),
+    };
+    Ok(Value::Text(printed))
+}
+
+/// `manage_edit-ext_product_sortable_columns`: its own columns sort.
+fn sortable_columns(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(sortable)) = (lists_on(), &first) else {
+        return Ok(first);
+    };
+    let head = sortable.strip_suffix('}').unwrap_or("{");
+    let comma = if head == "{" { "" } else { "," };
+    Ok(Value::Json(format!(
+        "{head}{comma}\"name\":\"title\",\"sku\":[\"sku\",false,\"SKU\",\"Table ordered by SKU.\"],\"price\":\"price\"}}"
+    )))
+}
+
+/// `list_table_primary_column`: a product's name, a coupon's code.
+fn primary_column(args: Vec<Value>) -> Answer {
+    let primary = match (lists_on(), args.get(1)) {
+        (true, Some(Value::Text(screen))) if screen == "edit-ext_product" => "name",
+        (true, Some(Value::Text(screen))) if screen == "edit-ext_coupon" => "coupon_code",
+        _ => return unchanged(args),
+    };
+    Ok(Value::Text(primary.into()))
+}
+
+/// `post_row_actions`: a product's ID first.
+fn row_actions(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let (actions, post) = (args.next().unwrap_or(Value::Null), args.next());
+    let (true, Value::Json(listed), Some(Value::Json(post))) = (lists_on(), &actions, post) else {
+        return Ok(actions);
+    };
+    if !post.contains("\"post_type\":\"ext_product\"") {
+        return Ok(actions);
+    }
+    let id: String = post
+        .split("\"ID\":")
+        .nth(1)
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let rest = listed.strip_prefix('{').unwrap_or("}");
+    let comma = if rest == "}" { "" } else { "," };
+    let shown = json::string(&format!("ID: {id}"));
+    Ok(Value::Json(format!("{{\"id\":{shown}{comma}{rest}")))
+}
+
+/// `bulk_actions-edit-ext_product`: an action of its own.
+fn bulk_actions(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(actions)) = (lists_on(), &first) else {
+        return Ok(first);
+    };
+    let head = actions.strip_suffix('}').unwrap_or("{");
+    let comma = if head == "{" { "" } else { "," };
+    Ok(Value::Json(format!("{head}{comma}\"ext_mark\":\"Mark featured\"}}")))
+}
+
+/// `views_edit-ext_product`: a view of its own last.
+fn list_views(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(views)) = (lists_on(), &first) else {
+        return Ok(first);
+    };
+    let head = views.strip_suffix('}').unwrap_or("{");
+    let comma = if head == "{" { "" } else { "," };
+    let link = json::string(
+        "<a href=\"edit.php?post_type=ext_product&amp;orderby=menu_order+title&amp;order=ASC\">Sorting</a>",
+    );
+    Ok(Value::Json(format!("{head}{comma}\"byorder\":{link}}}")))
+}
+
+/// `restrict_manage_posts`: a filter of its own over products.
+fn restrict_posts(args: Vec<Value>) -> Answer {
+    match args.first() {
+        Some(Value::Text(post_type)) if lists_on() && post_type == "ext_product" => Ok(Value::Text(
+            "<select name=\"ext_type\" id=\"dropdown_ext_type\"><option value=\"\">Filter by product type</option></select>\n".into(),
+        )),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// `disable_months_dropdown`: none over products.
+fn no_months(args: Vec<Value>) -> Answer {
+    match args.get(1) {
+        Some(Value::Text(post_type)) if lists_on() && post_type == "ext_product" => Ok(Value::Bool(true)),
+        _ => unchanged(args),
+    }
+}
+
+/// A price field for Quick Edit or Bulk Edit of products.
+fn price_box(args: &[Value], bulk: bool) -> Answer {
+    match args {
+        [Value::Text(column), Value::Text(post_type), ..]
+            if lists_on() && column == "price" && post_type == "ext_product" =>
+        {
+            let field = if bulk { "bulk" } else { "quick" };
+            Ok(Value::Text(format!(
+                "<fieldset class=\"inline-edit-col-left\"><div class=\"inline-edit-col\"><label><span class=\"title\">Price</span><input type=\"text\" name=\"_ext_price\" class=\"ext-{field}\" /></label></div></fieldset>\n"
+            )))
+        }
+        _ => Ok(Value::Null),
+    }
+}
+
+/// `quick_edit_custom_box`.
+fn quick_box(args: Vec<Value>) -> Answer {
+    price_box(&args, false)
+}
+
+/// `bulk_edit_custom_box`.
+fn bulk_box(args: Vec<Value>) -> Answer {
+    price_box(&args, true)
 }
 
 /// `plugin_action_links_{$plugin_file}`: a settings link first.
@@ -3212,7 +3439,15 @@ fn shop() -> Result<(), SdkError> {
     content::register_post_type(
         "ext_doc",
         r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"ext-docs"}}"#,
-    )
+    )?;
+    // A store's coupons: a screen of their own and nothing public.
+    if lists_on() {
+        content::register_post_type(
+            "ext_coupon",
+            r#"{"labels":{"name":"Coupons","singular_name":"Coupon","add_new_item":"Add coupon","edit_item":"Edit coupon","search_items":"Search coupons","not_found":"No coupons found","not_found_in_trash":"No coupons found in trash","filter_items_list":"Filter coupons","items_list_navigation":"Coupons navigation","items_list":"Coupons list"},"public":false,"show_ui":true,"menu_position":56,"supports":["title"]}"#,
+        )?;
+    }
+    Ok(())
 }
 
 /// The image sizes the plugin it stands in for adds: a width with any
@@ -4345,6 +4580,27 @@ impl Plugin for Guest {
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }
+        for (hook, callback, accepted) in [
+            ("manage_ext_product_posts_columns", Cb::ProductColumns, 1),
+            ("manage_ext_coupon_posts_columns", Cb::CouponColumns, 1),
+            ("manage_edit-ext_product_sortable_columns", Cb::Sortable, 1),
+            ("list_table_primary_column", Cb::Primary, 2),
+            ("post_row_actions", Cb::RowActions, 2),
+            ("bulk_actions-edit-ext_product", Cb::BulkActions, 1),
+            ("views_edit-ext_product", Cb::Views, 1),
+            ("disable_months_dropdown", Cb::NoMonths, 2),
+        ] {
+            hooks::on_filter(hook, callback, 10, accepted).map_err(why)?;
+        }
+        for (hook, callback, accepted) in [
+            ("manage_ext_product_posts_custom_column", Cb::ProductCell, 2),
+            ("manage_ext_coupon_posts_custom_column", Cb::CouponCell, 2),
+            ("restrict_manage_posts", Cb::Restrict, 2),
+            ("quick_edit_custom_box", Cb::QuickBox, 3),
+            ("bulk_edit_custom_box", Cb::BulkBox, 2),
+        ] {
+            hooks::on_action(hook, callback, 10, accepted).map_err(why)?;
+        }
         hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
@@ -4370,8 +4626,9 @@ impl Plugin for Guest {
         // registers them.
         let catalog = matches!(options::get("ext_catalog"), Ok(Some(_)));
         if !catalog {
-            content::register_post_type("ext_item", &json::object(&[("public", "true")]))
-                .map_err(why)?;
+            // Out of the menu: the plugin registers it in its activation only.
+            let item = r#"{"public":true,"show_in_menu":false}"#;
+            content::register_post_type("ext_item", item).map_err(why)?;
             let note = r#"{"supports":["title","editor","revisions"]}"#;
             content::register_post_type("ext_note", note).map_err(why)?;
         }

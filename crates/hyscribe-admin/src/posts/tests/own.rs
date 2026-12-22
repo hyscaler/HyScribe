@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The lists of the extensions' post types where the PHP goldens do not
+//! reach: odd answers of the filters, and types registered in other ways.
+
+use hyscribe_model::hooks::{Dispatch, scoped};
+use hyscribe_phpser::json_decode;
+
+use super::*;
+
+/// The extensions' callbacks: each filter's answer; each action prints its
+/// name. An answer of `first` keeps the first entry of what it is handed.
+struct Answers(Vec<(&'static str, &'static str)>);
+
+impl Dispatch for Answers {
+    fn attached(&self, hook: &str) -> bool {
+        self.0.iter().any(|(name, _)| *name == hook)
+    }
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        match self.0.iter().find(|(name, _)| *name == hook).unwrap().1 {
+            "first" => Value::Array(value.as_array().unwrap()[..1].to_vec()),
+            answer => json_decode(answer.as_bytes()).unwrap(),
+        }
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn printing(
+        &self,
+        hook: &str,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let args: Vec<String> = args.iter().map(|arg| text(&arg.to_php_string())).collect();
+        [
+            core(None),
+            format!("[{hook} {}]", args.join(" ")).into_bytes(),
+        ]
+        .concat()
+    }
+}
+
+fn with<R>(answers: &[(&'static str, &'static str)], run: impl FnOnce() -> R) -> R {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Answers(answers.to_vec()));
+    scoped(&dispatch, run)
+}
+
+fn kind(args: &str, taxonomies: Vec<OwnTaxonomy>) -> PostType {
+    let args = json_decode(args.as_bytes()).unwrap();
+    let own = OwnType::registered("ext_item", &args, taxonomies);
+    PostType::named(b"ext_item", vec![own]).unwrap()
+}
+
+fn taxonomy(name: &str, args: &str) -> OwnTaxonomy {
+    OwnTaxonomy::registered(name, &json_decode(args.as_bytes()).unwrap())
+}
+
+fn item() -> Post {
+    Post {
+        post_type: "ext_item".into(),
+        ..hello()
+    }
+}
+
+fn keys(columns: &[Column]) -> Vec<&str> {
+    columns.iter().map(|column| column.key.as_str()).collect()
+}
+
+fn primary(columns: &[Column]) -> Option<&str> {
+    let primary = columns.iter().find(|column| column.primary)?;
+    Some(&primary.key)
+}
+
+#[test]
+fn a_type_without_screens_has_no_list() {
+    let own = |args: &str| {
+        let args = json_decode(args.as_bytes()).unwrap();
+        vec![OwnType::registered("ext_item", &args, Vec::new())]
+    };
+    assert!(PostType::named(b"ext_item", own("{}")).is_none());
+    assert!(PostType::named(b"ext_other", own(r#"{"show_ui":true}"#)).is_none());
+    assert!(PostType::named(b"ext_item", own(r#"{"show_ui":true}"#)).is_some());
+}
+
+#[test]
+fn columns_take_what_fits_of_an_answer() {
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let answer = r#"{"cb":"x","a\"b":"Out","a<b":"Out","list":["Out"],"sku":"SKU","odd key":7}"#;
+    let of = |answers: &[(&'static str, &'static str)]| with(answers, || columns(&kind, "", false));
+    let listed = of(&[("manage_posts_columns", answer)]);
+    assert_eq!(keys(&listed), ["cb", "sku", "odd key"]);
+    assert_eq!(listed.last().unwrap().label, "7");
+    // Without a title, the first column but the boxes is the primary one.
+    assert_eq!(primary(&listed), Some("sku"));
+    // An answer that is not an array changes nothing.
+    let kept = of(&[("manage_ext_item_posts_columns", "false")]);
+    assert_eq!(keys(&kept), ["cb", "title", "date"]);
+    assert_eq!(primary(&kept), Some("title"));
+    let boxes = of(&[("manage_edit-ext_item_columns", r#"{"cb":"x"}"#)]);
+    assert_eq!((keys(&boxes), primary(&boxes)), (vec!["cb"], None));
+    // The primary column is one of the list's.
+    for (answer, column) in [
+        (r#""date""#, "date"),
+        (r#""none""#, "title"),
+        (r#""""#, "title"),
+    ] {
+        let listed = of(&[("list_table_primary_column", answer)]);
+        assert_eq!(primary(&listed), Some(column), "{answer}");
+    }
+    // A callback is handed the columns.
+    let first = of(&[("manage_posts_columns", "first")]);
+    assert_eq!(keys(&first), ["cb"]);
+    assert_eq!(first[0].label, "<input type=\"checkbox\" />");
+    // No array sorts nothing.
+    let unsorted = of(&[("manage_edit-ext_item_sortable_columns", "null")]);
+    assert!(unsorted.iter().all(|column| column.sort.is_none()));
+}
+
+#[test]
+fn sortable_entries_read_as_php_reads_them() {
+    let read = |json: &str| {
+        sortable(&json_decode(json.as_bytes()).unwrap()).map(|sort| {
+            let texts = [sort.orderby, sort.abbr, sort.caption].map(Cow::into_owned);
+            (texts, sort.desc_first, sort.initial)
+        })
+    };
+    let texts =
+        |orderby: &str, abbr: &str, caption: &str| [orderby, abbr, caption].map(String::from);
+    assert_eq!(read(r#""""#), None);
+    assert_eq!(read("[]"), None);
+    assert_eq!(read(r#""sku""#), Some((texts("sku", "", ""), false, None)));
+    assert_eq!(
+        read(r#"["sku",1,"SKU","By SKU.","asc"]"#),
+        Some((texts("sku", "SKU", "By SKU."), true, Some("asc")))
+    );
+    assert_eq!(
+        read(r#"["sku",0,false,null,"desc"]"#),
+        Some((texts("sku", "", ""), false, Some("desc")))
+    );
+    assert_eq!(
+        read(r#"{"1":true,"4":"up"}"#),
+        Some((texts("", "", ""), true, None))
+    );
+}
+
+#[test]
+fn terms_link_by_the_taxonomy_s_query_var() {
+    let site = Role("administrator");
+    let cell = |args: &str, key: &str| {
+        let kind = kind(r#"{"show_ui":true}"#, vec![taxonomy("category", args)]);
+        column_default(&site, &kind, &hello(), key)
+    };
+    let named = cell(r#"{"query_var":"shelf"}"#, "taxonomy-category");
+    assert!(named.contains("?shelf=uncategorized\""), "{named}");
+    let unnamed = cell(r#"{"query_var":false}"#, "taxonomy-category");
+    assert!(
+        unnamed.contains("?taxonomy=category&#038;term=uncategorized\""),
+        "{unnamed}"
+    );
+    // A column of a taxonomy that is not the type's.
+    assert_eq!(cell("{}", "taxonomy-ext_none"), none(""));
+}
+
+#[test]
+fn a_type_not_viewable_has_no_view_link() {
+    let site = Role("administrator");
+    let actions = |args: &str| post_row_actions(&site, &kind(args, Vec::new()), &item(), false);
+    assert!(actions(r#"{"public":true}"#).contains("<span class='view'>"));
+    let private = actions(r#"{"show_ui":true}"#);
+    assert!(!private.contains("<span class='view'>"));
+    assert!(private.contains("<span class='inline hide-if-no-js'>"));
+    // Of a hierarchical type, through its own filter; none left print none.
+    let tree = kind(r#"{"public":true,"hierarchical":true}"#, Vec::new());
+    let emptied = with(
+        &[("page_row_actions", "[]"), ("post_row_actions", "null")],
+        || post_row_actions(&site, &tree, &item(), false),
+    );
+    assert!(!emptied.contains("<span"), "{emptied}");
+}
+
+/// A label or a term cannot be read as a condition or a placeholder of the
+/// editors' templates.
+#[test]
+fn inline_editors_print_labels_as_they_are() {
+    let label = "{?bulk}%tax%{/title}";
+    let args = format!(r#"{{"labels":{{"name":"{label}"}}}}"#);
+    let hierarchical = format!(r#"{{"hierarchical":true,"labels":{{"name":"{label}"}}}}"#);
+    let kind = kind(
+        r#"{"show_ui":true,"supports":["title","trackbacks"]}"#,
+        vec![
+            taxonomy("ext_tag", &args),
+            taxonomy("ext_cat", &hierarchical),
+        ],
+    );
+    let site = Role("administrator");
+    let listed = columns(&kind, "", false);
+    let form = inline_edit(&site, &kind, &item(), (&listed, 3), "", false);
+    assert_eq!(form.matches(label).count(), 2, "{form}");
+    assert!(form.contains("name=\"ping_status\""));
+    assert!(!form.contains("name=\"comment_status\""));
+}
+
+/// A list filtered to no links, months or filters, and a type's own word
+/// for an empty trash.
+#[test]
+fn a_list_without_links_prints_none() {
+    let kind = kind(
+        r#"{"show_ui":true,"labels":{"not_found":"Nothing","not_found_in_trash":""}}"#,
+        Vec::new(),
+    );
+    let listed = columns(&kind, "", false);
+    let listing = Listing {
+        kind,
+        filter: "trash".into(),
+        page: 1,
+        pages: 1,
+        mode: "list".into(),
+        ..Listing::default()
+    };
+    let url = format!("{}/hs-admin/edit?post_type=ext_item", crate::tests::SITE);
+    let page = with(
+        &[
+            ("views_edit-ext_item", "[]"),
+            ("disable_months_dropdown", "true"),
+        ],
+        || {
+            list_content(
+                &Role("administrator"),
+                &listing,
+                (&listed, &[]),
+                (&url, crate::tests::SITE),
+                "/hs-admin/edit?post_type=ext_item",
+            )
+        },
+    );
+    assert!(!page.contains("subsubsub"));
+    assert!(!page.contains("filter-by-date") && !page.contains("post-query-submit"));
+    assert!(page.contains(">Nothing</td>"), "{page}");
+}
+
+/// A column of a hierarchical type's own, its taxonomy's column, and a row
+/// without a title.
+#[test]
+fn cells_of_a_tree_are_printed_by_its_actions() {
+    let site = Role("administrator");
+    let shelf = taxonomy(
+        "ext_shelf",
+        r#"{"show_admin_column":true,"show_in_quick_edit":false,"labels":{"name":"Shelves"}}"#,
+    );
+    let carton = taxonomy("ext_box", "{}");
+    let kind = kind(
+        r#"{"public":true,"hierarchical":true}"#,
+        vec![shelf, carton],
+    );
+    let listed = columns(&kind, "", false);
+    assert_eq!(keys(&listed), ["cb", "title", "taxonomy-ext_shelf", "date"]);
+    let data = inline_data(&site, &kind, &item());
+    assert!(
+        data.contains("id=\"ext_box_1\"") && !data.contains("ext_shelf"),
+        "{data}"
+    );
+
+    let untitled = Post {
+        title: b"0".to_vec(),
+        ..item()
+    };
+    let printed = with(
+        &[
+            (
+                "manage_ext_item_posts_columns",
+                r#"{"sku":"SKU","size":"Size"}"#,
+            ),
+            ("manage_pages_custom_column", ""),
+            ("manage_ext_item_posts_custom_column", ""),
+        ],
+        || {
+            let listed = columns(&kind, "", false);
+            let level = Level::Flat(0);
+            row(&site, (&kind, &untitled), (&listed, &[]), "", false, level)
+        },
+    );
+    let cell = |key: &str| {
+        format!("[manage_pages_custom_column {key} 1][manage_ext_item_posts_custom_column {key} 1]")
+    };
+    assert!(
+        printed.contains(&format!(
+            "aria-label=\"no title\">{}<div class=\"row-actions\">",
+            cell("sku")
+        )),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!("data-colname=\"Size\">{}</td>", cell("size"))),
+        "{printed}"
+    );
+}
+
+/// The toolbar links to the archive of a public type shown in it.
+#[test]
+fn a_list_links_to_its_type_s_archive() {
+    let site = Role("own:administrator");
+    let url = format!("{}/hs-admin/edit", crate::tests::SITE);
+    let browser = Browser {
+        user_agent: b"",
+        mobile_hint: None,
+        isolated: false,
+    };
+    let page = |name: &str| {
+        let kind = PostType::named(name.as_bytes(), site.own_types()).unwrap();
+        edit_page(&site, &kind, (&url, crate::tests::SITE), &browser, "", "").unwrap()
+    };
+    let shown = page("ext_item");
+    assert!(shown.contains("id='wp-admin-bar-archive'"), "{shown}");
+    assert!(shown.contains("?post_type=ext_item'>See &lt;all&gt;</a>"));
+    for name in ["ext_private", "ext_off", "ext_none"] {
+        assert!(!page(name).contains("wp-admin-bar-archive"), "{name}");
+    }
+}
+
+/// Each column of a plugin's own has its boxes, core's have none; Quick
+/// Edit alone keeps the author of a type without authors.
+#[test]
+fn own_columns_have_boxes_in_both_editors() {
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let form = with(
+        &[
+            (
+                "manage_posts_columns",
+                r#"{"cb":"","title":"Title","sku":"SKU"}"#,
+            ),
+            ("quick_edit_custom_box", ""),
+            ("bulk_edit_custom_box", ""),
+        ],
+        || {
+            let listed = columns(&kind, "", false);
+            inline_edit(
+                &Role("administrator"),
+                &kind,
+                &item(),
+                (&listed, 3),
+                "",
+                false,
+            )
+        },
+    );
+    let (quick, bulk) = form.split_once("id=\"bulk-edit\"").unwrap();
+    assert_eq!(quick.matches("_custom_box ").count(), 1, "{quick}");
+    assert!(quick.contains("[quick_edit_custom_box sku ext_item ]"));
+    assert_eq!(bulk.matches("_custom_box ").count(), 1, "{bulk}");
+    assert!(bulk.contains("[bulk_edit_custom_box sku ext_item]"));
+    let author = "<input type=\"hidden\" name=\"post_author\" value=\"\" />";
+    assert!(quick.contains(author) && !bulk.contains(author));
+}
+
+#[test]
+fn a_filter_turns_the_months_off() {
+    let listing = Listing {
+        kind: kind(r#"{"show_ui":true}"#, Vec::new()),
+        ..Listing::default()
+    };
+    let nav = |answers: &[(&'static str, &'static str)]| {
+        with(answers, || {
+            tablenav(
+                &Role("administrator"),
+                &listing,
+                "top",
+                &[(2026, 12)],
+                String::new(),
+            )
+        })
+    };
+    assert!(nav(&[]).contains("filter-by-date"));
+    assert!(nav(&[("disable_months_dropdown", "false")]).contains("filter-by-date"));
+    assert!(!nav(&[("disable_months_dropdown", "true")]).contains("filter-by-date"));
+}

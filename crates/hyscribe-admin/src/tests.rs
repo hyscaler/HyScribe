@@ -958,6 +958,27 @@ impl crate::terms::TermsSite for Role {
 }
 
 impl MenuUser for Role {
+    /// The `own` variant's post types: public, private and off the toolbar.
+    fn own_types(&self) -> Vec<crate::own_types::OwnType> {
+        if self.variant() != "own" {
+            return Vec::new();
+        }
+        [
+            (
+                "ext_item",
+                r#"{"public":true,"labels":{"view_items":"See <all>"}}"#,
+            ),
+            ("ext_private", r#"{"show_ui":true}"#),
+            ("ext_off", r#"{"public":true,"show_in_admin_bar":false}"#),
+            ("ext_none", r#"{"public":true}"#),
+        ]
+        .into_iter()
+        .map(|(name, args)| {
+            let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+            crate::own_types::OwnType::registered(name, &args, Vec::new())
+        })
+        .collect()
+    }
     fn can(&self, cap: &str) -> bool {
         Capabilities::load(self, "wp_", 1).has_cap(self, cap, &[])
     }

@@ -2141,7 +2141,7 @@ async fn the_posts_list_reads_its_arguments() {
         let pages = list_args(&admin, "/hs-admin/edit?post_type=page").unwrap();
         assert_eq!(
             (pages.post_type, pages.base),
-            (PostType::named(b"page").unwrap(), true)
+            (PostType::named(b"page", Vec::new()).unwrap(), true)
         );
         assert_eq!(
             args("/hs-admin/edit?post_status=draft&post_type=post&post_status=trash"),

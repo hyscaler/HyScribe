@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The post types and taxonomies an extension registered, as the admin
+//! reads them: `WP_Post_Type::set_props()`'s and `WP_Taxonomy::set_props()`'s
+//! screens, menus, labels, supports and capabilities.
+
+use hyscribe_phpser::{Key, Value, lookup};
+
+use crate::text;
+
+/// `$args[ $key ]` when it is not `null`.
+fn given<'a>(args: &'a [(Key, Value)], key: &str) -> Option<&'a Value> {
+    lookup(args, key).filter(|value| **value != Value::Null)
+}
+
+fn truthy(args: &[(Key, Value)], key: &str, default: bool) -> bool {
+    given(args, key).map_or(default, |value| !value.is_empty())
+}
+
+/// The labels the list and the menu print.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Labels {
+    /// `name`.
+    pub name: String,
+    /// `menu_name`.
+    pub menu_name: String,
+    /// `all_items`.
+    pub all_items: String,
+    /// `name_admin_bar`: its item of the toolbar's New menu.
+    pub name_admin_bar: String,
+    /// `view_items`.
+    pub view_items: String,
+    /// `add_new_item`.
+    pub add_new_item: String,
+    /// `search_items`.
+    pub search_items: String,
+    /// `not_found`.
+    pub not_found: String,
+    /// `not_found_in_trash`.
+    pub not_found_in_trash: String,
+    /// `filter_items_list`.
+    pub filter_items_list: String,
+    /// `items_list_navigation`.
+    pub items_list_navigation: String,
+    /// `items_list`.
+    pub items_list: String,
+    /// `filter_by_date`.
+    pub filter_by_date: String,
+    /// `edit_item`.
+    pub edit_item: String,
+}
+
+impl Labels {
+    /// `get_post_type_labels()`'s defaults: a page's for a hierarchical
+    /// type, else a post's.
+    pub fn defaults(hierarchical: bool) -> Labels {
+        let (one, many) = if hierarchical {
+            ("Page", "Pages")
+        } else {
+            ("Post", "Posts")
+        };
+        let lower = many.to_ascii_lowercase();
+        Labels {
+            name: many.into(),
+            menu_name: many.into(),
+            all_items: format!("All {many}"),
+            name_admin_bar: one.into(),
+            view_items: format!("View {many}"),
+            add_new_item: format!("Add {one}"),
+            search_items: format!("Search {many}"),
+            not_found: format!("No {lower} found."),
+            not_found_in_trash: format!("No {lower} found in Trash."),
+            filter_items_list: format!("Filter {lower} list"),
+            items_list_navigation: format!("{many} list navigation"),
+            items_list: format!("{many} list"),
+            filter_by_date: "Filter by date".into(),
+            edit_item: format!("Edit {one}"),
+        }
+    }
+
+    /// `_get_custom_object_labels()` of `args` over the defaults.
+    fn of(kind: &str, args: &[(Key, Value)], hierarchical: bool) -> Labels {
+        let labels = given(args, "labels")
+            .and_then(Value::as_array)
+            .unwrap_or_default();
+        let label = |key| given(labels, key).map(|value| text(&value.to_php_string()));
+        let name = label("name")
+            .filter(|name| !Value::String(name.clone().into_bytes()).is_empty())
+            .or_else(|| given(args, "label").map(|value| text(&value.to_php_string())));
+        let singular = label("singular_name").or_else(|| name.clone());
+        let menu_name = label("menu_name").or_else(|| name.clone());
+        let all_items = label("all_items").or_else(|| menu_name.clone());
+        let defaults = Labels::defaults(hierarchical);
+        Labels {
+            name_admin_bar: label("name_admin_bar")
+                .or(singular)
+                .unwrap_or_else(|| kind.into()),
+            view_items: label("view_items").unwrap_or(defaults.view_items),
+            menu_name: menu_name.unwrap_or(defaults.menu_name),
+            all_items: all_items.unwrap_or(defaults.all_items),
+            add_new_item: label("add_new_item").unwrap_or(defaults.add_new_item),
+            search_items: label("search_items").unwrap_or(defaults.search_items),
+            not_found: label("not_found").unwrap_or(defaults.not_found),
+            not_found_in_trash: label("not_found_in_trash").unwrap_or(defaults.not_found_in_trash),
+            filter_items_list: label("filter_items_list").unwrap_or(defaults.filter_items_list),
+            items_list_navigation: label("items_list_navigation")
+                .unwrap_or(defaults.items_list_navigation),
+            items_list: label("items_list").unwrap_or(defaults.items_list),
+            filter_by_date: label("filter_by_date").unwrap_or(defaults.filter_by_date),
+            edit_item: label("edit_item").unwrap_or(defaults.edit_item),
+            name: name.unwrap_or(defaults.name),
+        }
+    }
+}
+
+/// A taxonomy of an extension's post type, as its list and Quick Edit show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnTaxonomy {
+    /// Its name.
+    pub name: String,
+    /// `hierarchical`.
+    pub hierarchical: bool,
+    /// `show_admin_column`: a column of its terms in the list.
+    pub show_admin_column: bool,
+    /// `show_in_quick_edit`.
+    pub show_in_quick_edit: bool,
+    /// `query_var`, as the admin sets it: none when `false`.
+    pub query_var: Option<String>,
+    /// `labels->name`.
+    pub label: String,
+    /// `labels->no_terms`.
+    pub no_terms: String,
+    /// `labels->separate_items_with_commas`.
+    pub separate: String,
+    /// `cap->assign_terms`.
+    pub assign_terms: String,
+}
+
+impl OwnTaxonomy {
+    /// `register_taxonomy( $name, $object_type, $args )` in the admin.
+    pub fn registered(name: &str, args: &Value) -> OwnTaxonomy {
+        let args = args.as_array().unwrap_or_default();
+        let hierarchical = truthy(args, "hierarchical", false);
+        let show_ui = truthy(args, "show_ui", truthy(args, "public", true));
+        let labels = given(args, "labels")
+            .and_then(Value::as_array)
+            .unwrap_or_default();
+        let label = |key| given(labels, key).map(|value| text(&value.to_php_string()));
+        let (name_default, no_terms, separate) = if hierarchical {
+            ("Categories", "No categories", "")
+        } else {
+            ("Tags", "No tags", "Separate tags with commas")
+        };
+        let caps = given(args, "capabilities")
+            .and_then(Value::as_array)
+            .unwrap_or_default();
+        OwnTaxonomy {
+            name: name.into(),
+            hierarchical,
+            show_admin_column: truthy(args, "show_admin_column", false),
+            show_in_quick_edit: truthy(args, "show_in_quick_edit", show_ui),
+            query_var: match given(args, "query_var") {
+                Some(Value::Bool(false)) => None,
+                None | Some(Value::Bool(true)) => Some(name.into()),
+                Some(value) => Some(text(&hyscribe_render::formatting::sanitize_title(
+                    &value.to_php_string(),
+                ))),
+            },
+            label: label("name")
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| name_default.into()),
+            no_terms: label("no_terms").unwrap_or_else(|| no_terms.into()),
+            separate: label("separate_items_with_commas").unwrap_or_else(|| separate.into()),
+            assign_terms: given(caps, "assign_terms")
+                .map_or_else(|| "edit_posts".into(), |cap| text(&cap.to_php_string())),
+        }
+    }
+}
+
+/// A post type an extension registered, as the admin shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnType {
+    /// Its name.
+    pub name: String,
+    /// `hierarchical`.
+    pub hierarchical: bool,
+    /// `public`.
+    pub public: bool,
+    /// `show_ui`: a list screen and editing screens.
+    pub show_ui: bool,
+    /// `show_in_menu` is `true`: a menu of its own, not one under another.
+    pub own_menu: bool,
+    /// `show_in_admin_bar`.
+    pub in_admin_bar: bool,
+    /// `menu_position`, when an integer.
+    pub menu_position: Option<i64>,
+    /// `menu_icon`, when a string.
+    pub menu_icon: Option<String>,
+    /// `publicly_queryable`: `is_post_type_viewable()`.
+    pub viewable: bool,
+    /// Its labels.
+    pub labels: Labels,
+    /// `supports`.
+    pub supports: Vec<String>,
+    /// The plural of `capability_type`, which names its capabilities.
+    pub caps: String,
+    /// Its taxonomies, in the order registered.
+    pub taxonomies: Vec<OwnTaxonomy>,
+}
+
+impl OwnType {
+    /// `register_post_type( $name, $args )` in the admin, with
+    /// `taxonomies`, those registered over it.
+    pub fn registered(name: &str, args: &Value, taxonomies: Vec<OwnTaxonomy>) -> OwnType {
+        let args = args.as_array().unwrap_or_default();
+        let public = truthy(args, "public", false);
+        let hierarchical = truthy(args, "hierarchical", false);
+        let show_ui = truthy(args, "show_ui", public);
+        let in_menu = given(args, "show_in_menu").filter(|_| show_ui);
+        let own_menu = in_menu.map_or(show_ui, |value| *value == Value::Bool(true));
+        let shown_in_menu = in_menu.map_or(show_ui, |value| !value.is_empty());
+        // `add_supports()`: title and editor unless told otherwise.
+        let supports = match given(args, "supports") {
+            Some(Value::Bool(false)) => Vec::new(),
+            Some(Value::Array(features)) if !features.is_empty() => features
+                .iter()
+                .map(|(key, value)| match (key, value) {
+                    (Key::String(feature), Value::Array(_)) => text(feature),
+                    (_, value) => text(&value.to_php_string()),
+                })
+                .collect(),
+            _ => vec!["title".into(), "editor".into()],
+        };
+        let caps = match given(args, "capability_type") {
+            Some(Value::Array(pair)) => {
+                pair.get(1).map(|(_, plural)| text(&plural.to_php_string()))
+            }
+            Some(single) => Some(format!("{}s", text(&single.to_php_string()))),
+            None => None,
+        };
+        OwnType {
+            name: name.into(),
+            hierarchical,
+            public,
+            show_ui,
+            in_admin_bar: truthy(args, "show_in_admin_bar", shown_in_menu),
+            own_menu,
+            menu_position: match given(args, "menu_position") {
+                Some(Value::Int(position)) => Some(*position),
+                _ => None,
+            },
+            menu_icon: match given(args, "menu_icon") {
+                Some(Value::String(icon)) => Some(text(icon)),
+                _ => None,
+            },
+            viewable: truthy(args, "publicly_queryable", public),
+            labels: Labels::of(name, args, hierarchical),
+            supports,
+            caps: caps.unwrap_or_else(|| "posts".into()),
+            taxonomies,
+        }
+    }
+
+    /// Its `cap->{$cap}` of a `*_posts` capability.
+    pub fn cap(&self, cap: &str) -> String {
+        cap.replacen("posts", &self.caps, 1)
+    }
+
+    /// `post_type_supports( $name, $feature )`.
+    pub fn supports(&self, feature: &str) -> bool {
+        self.supports.iter().any(|given| given == feature)
+    }
+}
+
+#[cfg(test)]
+mod tests;

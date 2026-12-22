@@ -1,127 +1,102 @@
-		<form method="get">
-		<table style="display: none"><tbody id="inlineedit">
-					<tr id="inline-edit" class="inline-edit-row inline-edit-row-%type% quick-edit-row quick-edit-row-%type% inline-edit-%type%" style="display: none">
+			<tr id="%row_id%" class="%classes%" style="display: none">
 			<td colspan="%columns%" class="colspanchange">
-			<div class="inline-edit-wrapper" role="region" aria-labelledby="quick-edit-legend">
+			<div class="inline-edit-wrapper" role="region" aria-labelledby="%legend_id%-edit-legend">
 			<fieldset class="inline-edit-col-left">
-				<legend class="inline-edit-legend" id="quick-edit-legend">Quick Edit</legend>
+				<legend class="inline-edit-legend" id="%legend_id%-edit-legend">%legend%</legend>
 				<div class="inline-edit-col">
 
-				
-					
+				{?title}
+					{?bulk}
+						<div id="bulk-title-div">
+							<div id="bulk-titles"></div>
+						</div>
+
+					{:bulk}
 						<label>
 							<span class="title">Title</span>
 							<span class="input-text-wrap"><input type="text" name="post_title" class="ptitle" value="" /></span>
 						</label>
 
-						
+						{?viewable}
 							<label>
 								<span class="title">Slug</span>
 								<span class="input-text-wrap"><input type="text" name="post_name" value="" autocomplete="off" spellcheck="false" /></span>
 							</label>
 
-						
-					
-				
-									<fieldset class="inline-edit-date">
+						{/viewable}
+					{/bulk}
+				{/title}
+				{?quick}					<fieldset class="inline-edit-date">
 						<legend><span class="title">Date</span></legend>
 						%date%					</fieldset>
 					<br class="clear" />
-				
+				{/quick}
 				%authors%
-				%password%
-				</div>
-			</fieldset>
-
-			
-%categories%			<fieldset class="inline-edit-col-right">
-				<div class="inline-edit-col">
-
-				
-				
-%attributes%				
-%templates%				
-%tags%				
-					
-						<div class="inline-edit-group wp-clearfix">
-
-						
-							<label class="alignleft">
-								<input type="checkbox" name="comment_status" value="open" />
-								<span class="checkbox-title">Allow Comments</span>
-							</label>
-
-						
-%pings%						
-						</div>
-
-					
-				
+				{?password}
 					<div class="inline-edit-group wp-clearfix">
-
-						<label class="inline-edit-status alignleft">
-							<span class="title">Status</span>
-							<select name="_status">
-%statuses%
+						<label class="alignleft">
+							<span class="title">Password</span>
+							<span class="input-text-wrap"><input type="text" name="post_password" class="inline-edit-password-input ltr" value="" /></span>
 						</label>
 
-						%sticky%
+						<span class="alignleft inline-edit-or">
+							&ndash;OR&ndash;						</span>
+						<label class="alignleft inline-edit-private">
+							<input type="checkbox" name="keep_private" value="private" />
+							<span class="checkbox-title">Private</span>
+						</label>
 					</div>
 
-				
+				{/password}
 				</div>
 			</fieldset>
 
-			
-			<div class="submit inline-edit-save">
-									<input type="hidden" id="_inline_edit" name="_inline_edit" value="%nonce%" />					<button type="button" class="button button-primary save">Update</button>
-				
-				<button type="button" class="button cancel">Cancel</button>
+			{?hier}
+				<fieldset class="inline-edit-col-center inline-edit-categories">
+					<div class="inline-edit-col">
 
-									<span class="spinner"></span>
-				
-				<input type="hidden" name="post_view" value="%view%" />
-				<input type="hidden" name="screen" value="edit-%type%" />
-				
-				<div class="notice notice-error notice-alt inline hidden"><p class="error"></p></div>			</div>
-		</div> <!-- end of .inline-edit-wrapper -->
+					%hier_items%
+					</div>
+				</fieldset>
 
-			</td></tr>
-
-						<tr id="bulk-edit" class="inline-edit-row inline-edit-row-%type% bulk-edit-row bulk-edit-row-%type% bulk-edit-%type%" style="display: none">
-			<td colspan="%columns%" class="colspanchange">
-			<div class="inline-edit-wrapper" role="region" aria-labelledby="bulk-edit-legend">
-			<fieldset class="inline-edit-col-left">
-				<legend class="inline-edit-legend" id="bulk-edit-legend">Bulk Edit</legend>
-				<div class="inline-edit-col">
-
-				
-					
-						<div id="bulk-title-div">
-							<div id="bulk-titles"></div>
-						</div>
-
-					
-				
-				
-				
-				
-				</div>
-			</fieldset>
-
-			
+			{/hier}
 			<fieldset class="inline-edit-col-right">
 				<div class="inline-edit-col">
 
 				%bulk_authors%
-				
-%bulk_attributes%				
-%bulk_templates%				
-				
-					
+				{?attributes}
+					{?hierarchical}
+						<label>
+							<span class="title">Parent</span>
+							%parent%						</label>
+
+					{/hierarchical}
+					{?quick}
+						<label>
+							<span class="title">Order</span>
+							<span class="input-text-wrap"><input type="text" name="menu_order" class="inline-edit-menu-order-input" value="%menu_order%" /></span>
+						</label>
+
+					{/quick}
+				{/attributes}
+				{?templates}
+					<label>
+						<span class="title">Template</span>
+						<select name="page_template">
+							{?bulk}							<option value="-1">&mdash; No Change &mdash;</option>
+							{/bulk}														<option value="default">Default template</option>
+							%templates%						</select>
+					</label>
+
+				{/templates}
+				{?flat}
+					%flat_items%
+				{/flat}
+				{?discussion}
+					{?bulk}
 						<div class="inline-edit-group wp-clearfix">
 
-						
+						{?comments}
 							<label class="alignleft">
 								<span class="title">Comments</span>
 								<select name="comment_status">
@@ -131,40 +106,97 @@
 								</select>
 							</label>
 
-						
-%bulk_pings%						
+						{/comments}
+						{?trackbacks}
+							<label class="alignright">
+								<span class="title">Pings</span>
+								<select name="ping_status">
+									<option value="">&mdash; No Change &mdash;</option>
+									<option value="open">Allow</option>
+									<option value="closed">Do not allow</option>
+								</select>
+							</label>
+
+						{/trackbacks}
 						</div>
 
-					
-				
+					{:bulk}
+						<div class="inline-edit-group wp-clearfix">
+
+						{?comments}
+							<label class="alignleft">
+								<input type="checkbox" name="comment_status" value="open" />
+								<span class="checkbox-title">Allow Comments</span>
+							</label>
+
+						{/comments}
+						{?trackbacks}
+							<label class="alignleft">
+								<input type="checkbox" name="ping_status" value="open" />
+								<span class="checkbox-title">Allow Pings</span>
+							</label>
+
+						{/trackbacks}
+						</div>
+
+					{/bulk}
+				{/discussion}
 					<div class="inline-edit-group wp-clearfix">
 
 						<label class="inline-edit-status alignleft">
 							<span class="title">Status</span>
 							<select name="_status">
-%bulk_statuses%
+								%statuses%							</select>
 						</label>
 
-						%bulk_sticky%
+						{?sticky}
+							{?bulk}
+								<label class="alignright">
+									<span class="title">Sticky</span>
+									<select name="sticky">
+										<option value="-1">&mdash; No Change &mdash;</option>
+										<option value="sticky">Sticky</option>
+										<option value="unsticky">Not Sticky</option>
+									</select>
+								</label>
+
+							{:bulk}
+								<label class="alignleft">
+									<input type="checkbox" name="sticky" value="sticky" />
+									<span class="checkbox-title">Make this post sticky</span>
+								</label>
+
+							{/bulk}
+						{/sticky}
 					</div>
 
-				%formats%
+				{?formats}					
+					<label class="alignleft">
+						<span class="title">Format</span>
+						<select name="post_format">
+							<option value="-1">&mdash; No Change &mdash;</option>
+							<option value="0">Standard</option>
+															%format_options%													</select>
+					</label>
+
+				{/formats}
 				</div>
 			</fieldset>
 
-			
+			%custom_boxes%
 			<div class="submit inline-edit-save">
-									<input type="submit" name="bulk_edit" id="bulk_edit" class="button button-primary" value="Update"  />				
+				{?quick}					%nonce_field%					<button type="button" class="button button-primary save">Update</button>
+				{:quick}					%bulk_submit%				{/quick}
 				<button type="button" class="button cancel">Cancel</button>
 
-				
+				{?quick}					<span class="spinner"></span>
+				{/quick}
 				<input type="hidden" name="post_view" value="%view%" />
-				<input type="hidden" name="screen" value="edit-%type%" />
-				
-				<div class="notice notice-error notice-alt inline hidden"><p class="error"></p></div>			</div>
+				<input type="hidden" name="screen" value="%screen%" />
+				{?no_author}					<input type="hidden" name="post_author" value="" />
+				{/no_author}
+				%notice%			</div>
 		</div> <!-- end of .inline-edit-wrapper -->
 
 			</td></tr>
 
-					</tbody></table>
-		</form>

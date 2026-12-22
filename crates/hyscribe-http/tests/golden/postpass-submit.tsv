@@ -37,3 +37,15 @@ get	200			no-cache, must-revalidate, max-age=0, no-store, private
 get-referer	302	http://127.0.0.1:8081/?p=1		no-cache, must-revalidate, max-age=0, no-store, private	
 get-key	302	http://127.0.0.1:8081/wp-login.php?action=lostpassword&error=invalidkey		no-cache, must-revalidate, max-age=0, no-store, private	
 head	302	http://127.0.0.1:8081/?p=1		no-cache, must-revalidate, max-age=0, no-store, private	
+backslash-host	302	/evil.example	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+backslash-slash	302	/evil.example	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+tab-inside	302	http://127.0.0.1:8081///evil.example	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+tab-in-scheme	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+newline-host	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+userinfo-evil	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+userinfo-evil-first	302	http://evil.example@127.0.0.1:8081/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+scheme-upper-ours	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+scheme-upper-evil	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+triple-slash	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+colon-path	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	
+data-scheme	302	http://127.0.0.1:8081/wp-admin/	wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea=%hash%; expires=%expires%; Max-Age=864000; path=/	no-cache, must-revalidate, max-age=0, no-store, private	

@@ -974,7 +974,7 @@ fn busy() -> (StatusCode, Vec<u8>) {
 /// PHP's critical error page, for the `TypeError` that an array given as
 /// `redirect_to` raises.
 fn fatal(reads: &LoginReads) -> (StatusCode, Vec<u8>) {
-    let page = hyscribe_admin::die::page(reads.site.public(), "WordPress &rsaquo; Error", crate::CRITICAL);
+    let page = hyscribe_admin::die::page(reads.site.public(), "WordPress &rsaquo; Error", crate::CRITICAL_MAILED);
     (StatusCode::INTERNAL_SERVER_ERROR, page)
 }
 

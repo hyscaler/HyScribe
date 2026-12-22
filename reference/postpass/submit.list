@@ -39,3 +39,15 @@ get	GET	/wp-login.php?action=postpass&post_password=pw&redirect_to=%2F%3Fp%3D1	-
 get-referer	GET	/wp-login.php?action=postpass	http://127.0.0.1:8081/?p=1	none	
 get-key	GET	/wp-login.php?action=postpass&key=x	-	none	
 head	HEAD	/wp-login.php?action=postpass	http://127.0.0.1:8081/?p=1	none	
+backslash-host	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=%5C%5Cevil.example%5C
+backslash-slash	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=%2F%5Cevil.example
+tab-inside	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=http%3A%2F%2F127.0.0.1%3A8081%2F%09%2F%2Fevil.example
+tab-in-scheme	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=ht%09tp%3A%2F%2Fevil.example%2F
+newline-host	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=http%3A%2F%2F127.0.0.1%3A8081%0A.evil.example%2F
+userinfo-evil	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=http%3A%2F%2F127.0.0.1%3A8081%40evil.example%2F
+userinfo-evil-first	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=http%3A%2F%2Fevil.example%40127.0.0.1%3A8081%2F
+scheme-upper-ours	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=HTTP%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1
+scheme-upper-evil	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=HTTP%3A%2F%2Fevil.example%2F
+triple-slash	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=%2F%2F%2Fevil.example
+colon-path	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=%2F%2Fevil.example%3A80%2F
+data-scheme	POST	/wp-login.php?action=postpass	-	form	post_password=pw&redirect_to=data%3Atext%2Fhtml%2Cx

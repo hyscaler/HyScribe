@@ -2504,6 +2504,9 @@ fn finished<T, E: std::fmt::Display>(
     }
 }
 
+/// The message of a fatal error when the site's admin is mailed about it.
+pub(crate) const CRITICAL_MAILED: &str = "<p>There has been a critical error on this website. Please check your site admin email inbox for instructions. If you continue to have problems, please try the <a href=\"https://wordpress.org/support/forums/\">support forums</a>.</p><p><a href=\"https://wordpress.org/documentation/article/faq-troubleshooting/\">Learn more about troubleshooting WordPress.</a></p>";
+
 /// `WP_Fatal_Error_Handler`'s message for a fatal error.
 pub(crate) const CRITICAL: &str = "<p>There has been a critical error on this website.</p><p><a href=\"https://wordpress.org/documentation/article/faq-troubleshooting/\">Learn more about troubleshooting WordPress.</a></p>";
 

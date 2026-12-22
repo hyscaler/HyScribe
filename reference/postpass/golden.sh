@@ -30,11 +30,16 @@ GOLDEN="$ROOT/crates/hyscribe-http/tests/golden"
 PAGES="$ROOT/target/pages/postpass.tsv"
 TMP=$(mktemp -d)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
+MU=/var/www/html/wp-content/mu-plugins
 cleanup() {
   sql < "$HERE/undo.sql" || true
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php"
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+"$DOCKER" exec "$NAME" mkdir -p "$MU"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
+sql -e "DELETE FROM wp_posts WHERE post_type = 'wp_navigation'"
 sql < "$HERE/content.sql"
 HASH=$(printf '%s' "$HOST" | md5sum | cut -d' ' -f1)
 COOKIE="wp-postpass_$HASH"
@@ -93,10 +98,11 @@ while IFS=$'\t' read -r path referer; do
     case $path in
       *embed=true*) grep -E 'class="wp-embed post-|class="wp-embed-excerpt"' "$TMP/body" > "$TMP/kept" || true; mv "$TMP/kept" "$TMP/body" ;;
     esac
+    # The page without its RSD link, which HyScribe does not print, and its hash.
+    { read -r page; read -r hash; } < <(python3 -I "$ROOT/reference/pages/ttd-body.py" "$TMP/body")
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$path" "$referer" "$state" "$status" "$(header location)" \
-      "$(header content-type)" "$(header cache-control)" "$(sha256sum < "$TMP/body" | cut -d' ' -f1)" \
-      >> "$GOLDEN/postpass-views.tsv"
-    printf '%s\t%s\t%s\t%s\n' "$path" "$referer" "$state" "$(xxd -p < "$TMP/body" | tr -d '\n')" >> "$PAGES"
+      "$(header content-type)" "$(header cache-control)" "$hash" >> "$GOLDEN/postpass-views.tsv"
+    printf '%s\t%s\t%s\t%s\n' "$path" "$referer" "$state" "$page" >> "$PAGES"
   done
 done < <(grep -v '^#' "$HERE/views.list")
 wc -l "$GOLDEN/postpass-views.tsv"

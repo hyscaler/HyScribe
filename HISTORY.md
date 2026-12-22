@@ -10,6 +10,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The crop follows Imagick's for rectangles outside the image and for sides below none, and a JPEG saved by an extension's edit keeps its EXIF, IPTC and XMP blocks with the orientation reset, as PHP's does
 - Checked against PHP: 81 calls over the image corpus, 14 of them by their pixels (`reference/image-editor/golden.sh`), and the rows, files and metadata of an activation that edits images and saves two as attachments
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

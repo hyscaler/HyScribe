@@ -64,6 +64,11 @@ pub struct Grants {
     /// `[capabilities] core_posts`: the WordPress post types it inserts in
     /// `activate` and `upgrade`, `page` alone.
     pub core_posts: BTreeSet<String>,
+    /// `[capabilities] post_writes`: where it writes posts of its own types
+    /// outside the Plugins screen's actions and the cron: `rest` (its REST
+    /// routes), `page` (page views, Ajax and form posts) and `admin` (its
+    /// hs-admin screens) (SDK 0.9).
+    pub post_writes: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
@@ -401,6 +406,10 @@ pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
+/// What `[capabilities] post_writes` may name: the requests an extension's
+/// post writes are served in.
+const POST_WRITES: [&str; 3] = ["rest", "page", "admin"];
+
 /// Whether `cap` is one of WordPress's own capabilities.
 pub(crate) fn core_capability(cap: &str) -> bool {
     CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
@@ -656,6 +665,10 @@ impl Grants {
                 "WordPress posts it creates on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
             ),
+            (
+                "Requests it writes its posts in",
+                self.post_writes.iter().cloned().collect(),
+            ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
@@ -804,6 +817,15 @@ impl Grants {
         {
             return Err(format!(
                 "{post_type} is not a post type [capabilities] core_posts names: page"
+            ));
+        }
+        if let Some(name) = self
+            .post_writes
+            .iter()
+            .find(|name| !POST_WRITES.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "{name} is not a request [capabilities] post_writes names: rest, page and admin"
             ));
         }
         // The option names' collation ignores case, accents, control
@@ -1027,6 +1049,15 @@ impl Grants {
     pub(crate) fn core_post(&self, name: &str) -> Result<(), String> {
         allow(self.core_posts.contains(name), || {
             format!("post type {name} is not in the manifest's [capabilities] core_posts")
+        })
+    }
+
+    /// Posts of its own types written in a request of the kind `name`.
+    pub(crate) fn post_write(&self, name: &str) -> Result<(), String> {
+        allow(self.post_writes.contains(name), || {
+            format!(
+                "posts are not written in a {name} request: not in the manifest's [capabilities] post_writes"
+            )
         })
     }
 

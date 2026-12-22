@@ -2609,8 +2609,72 @@ function hyscribe_test_basics( $part ) {
 			return array( 'month' => wp_upload_dir( '2026/05' ) );
 		case 'headers':
 			return hyscribe_test_headers_route();
+		case 'write':
+			return hyscribe_test_write();
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
+}
+
+// The basics route's part `write`: posts of the extension's own type written
+// in the REST request as the user it runs for, each step read back.
+function hyscribe_test_write() {
+	if ( ! post_type_exists( 'ext_item' ) ) {
+		register_post_type( 'ext_item', array( 'public' => true ) );
+	}
+	$row  = static function ( $id ) {
+		$post = get_post( $id );
+		if ( ! $post ) {
+			return null;
+		}
+		return array(
+			'status'  => $post->post_status,
+			'title'   => $post->post_title,
+			'name'    => $post->post_name,
+			'author'  => (int) $post->post_author,
+			'content' => $post->post_content,
+		);
+	};
+	$then = static function ( $id, $done ) use ( $row ) {
+		return array(
+			'done' => (bool) $done,
+			'row'  => $row( $id ),
+		);
+	};
+	$a = wp_insert_post(
+		array(
+			'post_type'    => 'ext_item',
+			'post_title'   => 'A <b>bold</b>',
+			'post_content' => '<p onclick="x()">Hi</p><script>y()</script>',
+			'post_status'  => 'draft',
+			'post_name'    => 'given',
+		)
+	);
+	$b = wp_insert_post(
+		array(
+			'post_type'  => 'ext_item',
+			'post_title' => 'B',
+			'post_status' => 'publish',
+			'meta_input' => array( '_ext' => 'v' ),
+		)
+	);
+	$out = array(
+		'draft'     => $row( $a ),
+		'published' => $row( $b ),
+		'meta'      => get_post_meta( $b, '_ext', true ),
+	);
+	$id  = wp_update_post(
+		array(
+			'ID'          => $b,
+			'post_title'  => 'C',
+			'post_status' => 'draft',
+		)
+	);
+	$out['updated']         = $then( $b, $id === $b );
+	$out['trashed']         = $then( $b, wp_trash_post( $b ) );
+	$out['untrashed']       = $then( $b, wp_untrash_post( $b ) );
+	$out['deleted']         = $then( $b, wp_delete_post( $b, true ) );
+	$out['deleted_draft']   = $then( $a, wp_delete_post( $a, false ) );
+	return $out;
 }
 
 // Cookies and headers (the SDK's headers). A cookie as the host sends an

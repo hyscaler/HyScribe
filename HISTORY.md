@@ -19,6 +19,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page's `permalink_template` in the edit context has the path of its ancestors as the `editable_slug` filter's `urldecode()` leaves it, so a parent whose stored name is percent-encoded shows its characters, as PHP's `get_sample_permalink()` does; the token stays in the link
 - `hyscribe_render::permalinks::sample_page_link` does it over the page link; tests: a sample page under a nested parent with an encoded name
 
+## 2026-12-22: Extensions write their posts in REST routes, page views and screens
+
+- An extension writes posts and terms of its own types (`posts::insert`, `update`, `trash`, `untrash`, `delete` and the `terms` calls) in the requests its manifest names under `[capabilities] post_writes`: `rest`, `page` and `admin`, each its own item on the Permissions screen, as well as in the Plugins screen's actions and the cron. A request of a kind the administrator did not approve answers `denied` and writes nothing
+- The post is written as the request's user, a visitor as user 0, by the same write as an activation's, its hooks firing as PHP fires them
+- A request writes at most 500 posts and terms, and a page view that wrote any is not kept in the page cache
+- Tests: the REST route of the test extension writes, changes, trashes, untrashes and deletes posts as a visitor and each role, with the answers of PHP's own functions recorded; a request's kinds, authors, slug rule and write count; each grant refusal
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

@@ -235,6 +235,9 @@ impl Site for Quiet {
     fn answers(&self) -> bool {
         true
     }
+    fn serving(&self) -> Option<&'static str> {
+        None
+    }
     fn superglobals(&self) -> std::sync::Arc<Superglobals> {
         std::sync::Arc::default()
     }
@@ -356,6 +359,7 @@ pub fn grants() -> Grants {
             "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc",
         ),
         core_posts: names("page"),
+        post_writes: names("rest page"),
         taxonomies: names(
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
         ),

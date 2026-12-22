@@ -709,7 +709,9 @@ world theme {
 }
 
 /// `wp_insert_post()` of a new post of a type the extension registered (0.6),
-/// writing and firing hooks as PHP does; served in the Plugins screen's actions.
+/// writing and firing hooks as PHP does; served in the Plugins screen's actions
+/// and the cron's, and (0.9) in the REST routes, page views and hs-admin
+/// screens the manifest's `[capabilities] post_writes` names.
 interface posts {
     use types.{sdk-error};
 

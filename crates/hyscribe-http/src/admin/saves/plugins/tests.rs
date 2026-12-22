@@ -2281,7 +2281,7 @@ async fn user_meta_follows_the_visitor_rule() {
         basics_are_php_s(&site, case, (*user, cookies, nonce), dir.path()).await;
         count += 1;
     }
-    assert_eq!(count, 6 * 8 + 1 + 28);
+    assert_eq!(count, 6 * 9 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))

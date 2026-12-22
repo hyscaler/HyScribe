@@ -473,7 +473,7 @@ impl crate::cron::Extensions for Settling {
         _: &'a mut Write<'_>,
         hook: &'a str,
         _: Vec<Value>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::Result<()>> + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::cron::Result<()>> + 'a>> {
         let bad = hook == "ext_bad";
         Box::pin(async move {
             if bad {

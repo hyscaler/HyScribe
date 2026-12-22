@@ -9,6 +9,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension registers at most 256 routes in a namespace and 768 in all, and the index lists each route once
 - Tests: PHP running WooCommerce's own authentication class, pinned by its archive's SHA-256, answers 32 requests over the test extension's `wc-test/v1` routes, with the keys' nonces and last access after each (`reference/clients/golden.sh`), and the HyScribe answers match; the checks of signatures, timestamps, nonces and scopes alone
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

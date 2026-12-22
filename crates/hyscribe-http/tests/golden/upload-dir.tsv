@@ -1,0 +1,4 @@
+1	200	ext_uploads/%ym%/small-ext123-100x90.jpg ext_uploads/%ym%/small-ext123.jpg	small|http://127.0.0.1:8081/wp-content/uploads/ext_uploads/%ym%/small-ext123.jpg|ext_uploads/%ym%/small-ext123.jpg
+2	200	ext_uploads/small-ext123-100x90.jpg ext_uploads/small-ext123.jpg	small|http://127.0.0.1:8081/wp-content/uploads/ext_uploads/small-ext123.jpg|ext_uploads/small-ext123.jpg
+3	200	%ym%/small-100x90.jpg %ym%/small.jpg	small|http://127.0.0.1:8081/wp-content/uploads/%ym%/small.jpg|%ym%/small.jpg
+4	200	%ym%/small-100x90.jpg %ym%/small.jpg	small|http://127.0.0.1:8081/wp-content/uploads/%ym%/small.jpg|%ym%/small.jpg

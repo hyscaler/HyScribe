@@ -206,6 +206,8 @@ pub struct State {
     pub modules: Vec<RegisteredModule>,
     /// Enqueued script modules.
     pub module_queue: Vec<String>,
+    /// `admin.enqueue-media`'s post, once it was called.
+    pub media: Option<Option<u64>>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.

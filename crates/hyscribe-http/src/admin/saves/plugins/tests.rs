@@ -1862,6 +1862,36 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
         seen += 1;
     }
+    // The media modal its `admin_enqueue_scripts` enqueues (SDK 0.9), with
+    // and without a post, and its page asked with arguments of its own.
+    for (variant, hooks) in [
+        ("x31media", "media"),
+        ("x31mediapost", "media-post"),
+        ("x31path", "off"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        if hooks == "off" {
+            delete_option(&mut write, "ext_hooks").await.unwrap();
+        } else {
+            let asked = Value::String(hooks.as_bytes().to_vec());
+            update_option(&mut write, "ext_hooks", &asked, None)
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        let line = golden.lines().find(|line| line.starts_with(variant));
+        let [_, path, _, status, page] = line.unwrap().split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{variant}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let ours = page_of(response).await;
+        same(&compared(&php), &compared(&ours), variant);
+        seen += 1;
+    }
     // Its page's load action (SDK 0.8): wp_die() and wp_safe_redirect().
     for line in golden.lines().filter(|line| line.starts_with("x29")) {
         let [variant, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
@@ -1884,7 +1914,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         same(&compared(&php), &compared(&ours), variant);
         seen += 1;
     }
-    assert_eq!(seen, 16);
+    assert_eq!(seen, 19);
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
@@ -1894,6 +1924,8 @@ async fn the_extension_s_admin_pages_are_php_s() {
     assert_eq!(unknown.status(), 501);
     let more = "/hs-admin/admin?page=hyscribe-test-top&x=1";
     assert_eq!(live(&site, more, &cookies).await.status(), 200);
+    let notpage = live(&site, "/hs-admin/admin?path=%2Fhome", &cookies).await;
+    assert_eq!(notpage.status(), 501);
     // Under another menu, its parent is that menu's, whose page it is not:
     // refused, as `user_can_access_admin_page()` refuses it.
     let refused = live(&site, "/hs-admin/tools?page=hyscribe-test", &cookies).await;
@@ -1921,6 +1953,160 @@ async fn the_extension_s_admin_pages_are_php_s() {
     let asked = "/blog/hs-admin/upload?page=hyscribe-test-admin";
     assert_eq!(live(&site, asked, &cookies).await.status(), 500);
     crate::admin::media::tests::as_role(&config, "administrator").await;
+}
+
+/// The files under `folder`, as paths within it, sorted.
+fn files_under(folder: &Path) -> Vec<String> {
+    fn walk(at: &Path, within: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let name = format!("{within}{}", entry.file_name().to_string_lossy());
+            match entry.path().is_dir() {
+                true => walk(&entry.path(), &format!("{name}/"), found),
+                false => found.push(name),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(folder, "", &mut found);
+    found.sort();
+    found
+}
+
+/// A file upload to `async-upload.php`: the picture `small.jpg` as
+/// `async-upload` with `fields` beside it.
+async fn uploaded(
+    site: &std::sync::Arc<crate::Site>,
+    cookies: &str,
+    fields: &[(&str, &str)],
+) -> axum::response::Response {
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/small.jpg");
+    let mut body = b"--BOUNDARY\r\nContent-Disposition: form-data; name=\"async-upload\"; filename=\"small.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+    body.extend_from_slice(picture);
+    for (key, value) in fields {
+        let field = format!(
+            "\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}"
+        );
+        body.extend_from_slice(field.as_bytes());
+    }
+    body.extend_from_slice(b"\r\n--BOUNDARY--\r\n");
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-admin/async-upload")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, cookies)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUNDARY",
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap();
+    tower::ServiceExt::oneshot(crate::live(site.clone()), request)
+        .await
+        .unwrap()
+}
+
+/// A file posted as a downloadable one goes where the plugin's `upload_dir`
+/// and `wp_unique_filename` filters send it, as PHP sends it
+/// (`upload-dir.tsv` of `reference/upload-dir/golden.sh`), and into no
+/// folder the manifest does not grant: the same filters aiming outside
+/// leave the upload where it would have gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloadable_file_goes_where_the_filters_say() {
+    use crate::admin::tests::{SAVES, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let media = session_nonce(&site, &cookies, "media-form").await;
+    let set = async |name: &str, value: &str| {
+        let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+        write.commit().await.unwrap();
+    };
+    let golden = include_str!("../../../../tests/golden/upload-dir.tsv");
+    let cases: Vec<_> = include_str!("../../../../../../reference/upload-dir/cases.list")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert_eq!(cases.len(), golden.lines().count());
+    let uploads = dir.path().join("uploads");
+    for (case, line) in cases.iter().zip(golden.lines()) {
+        let [number, status, files, rows] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (flat, form) = case.split_once('\t').unwrap();
+        set("ext_hooks", "downloads").await;
+        set(
+            "uploads_use_yearmonth_folders",
+            if flat == "flat" { "0" } else { "1" },
+        )
+        .await;
+        let mut fields: Vec<(&str, &str)> =
+            form.split('&').filter_map(|p| p.split_once('=')).collect();
+        fields.push(("_wpnonce", &media));
+        let response = uploaded(&site, &cookies, &fields).await;
+        assert_eq!(response.status().as_str(), status, "case {number}");
+        let body = crate::admin::tests::page_of(response).await;
+        let now = hyscribe_render::date::format_unix(
+            "Y/m/",
+            crate::now(),
+            hyscribe_render::date::Zone::Utc,
+        );
+        let made = files_under(&uploads).join(" ").replace(&now, "%ym%/");
+        assert_eq!(made, files, "case {number}");
+        // The attachment's URL is the golden's GUID.
+        let guid = rows
+            .split(';')
+            .next()
+            .unwrap()
+            .split('|')
+            .nth(1)
+            .unwrap_or_default();
+        let url = guid.replace("%ym%/", &now);
+        assert!(
+            body.contains(&url.replace('/', "\\/")),
+            "case {number}: {url} in {body}"
+        );
+        std::fs::remove_dir_all(&uploads).unwrap();
+        std::fs::create_dir_all(&uploads).unwrap();
+    }
+    // A filter that aims at a folder the manifest does not grant.
+    set("ext_hooks", "downloads-bad").await;
+    set("uploads_use_yearmonth_folders", "1").await;
+    let mut fields = vec![
+        ("action", "upload-attachment"),
+        ("name", "small.jpg"),
+        ("type", "downloadable_product"),
+    ];
+    fields.push(("_wpnonce", &media));
+    let response = uploaded(&site, &cookies, &fields).await;
+    assert_eq!(response.status(), 200);
+    let now =
+        hyscribe_render::date::format_unix("Y/m/", crate::now(), hyscribe_render::date::Zone::Utc);
+    assert_eq!(
+        files_under(&uploads),
+        [format!("{now}small-100x90.jpg"), format!("{now}small.jpg")]
+    );
 }
 
 /// A POST of `body` through the router that reloads the site.

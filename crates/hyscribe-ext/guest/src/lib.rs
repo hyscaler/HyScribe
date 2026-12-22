@@ -143,6 +143,8 @@ hyscribe_sdk::callbacks! {
         Fields => fields_round,
         BasicsRoute => basics_route,
         AdminEnqueue => admin_enqueue,
+        UploadDir => upload_dir,
+        UniqueFilename => unique_filename,
         AdminHead => admin_head,
         Load => load_page,
         AdminNotices => admin_notices,
@@ -981,6 +983,16 @@ fn admin_on() -> bool {
 
 /// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
 fn admin_enqueue(_: Vec<Value>) -> Answer {
+    // SDK 0.9: the media modal, for post 1 in `media-post`; a second call in
+    // the request is refused.
+    if let Some(on) = switched().filter(|on| on.starts_with("media")) {
+        let post = (on == "media-post").then_some(1);
+        admin::enqueue_media(post).map_err(why)?;
+        if admin::enqueue_media(post).is_ok() {
+            return Err("a second enqueue-media was served".into());
+        }
+        return Ok(Value::Null);
+    }
     if !admin_on() {
         return Ok(Value::Null);
     }
@@ -1000,6 +1012,85 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
     };
     run().map_err(why)?;
     Ok(Value::Null)
+}
+
+/// A string field of a JSON object the host passes a filter, `\/` and `\\`
+/// unescaped, or none.
+fn json_field(json: &str, name: &str) -> Option<String> {
+    let rest = json.split_once(&format!("\"{name}\":\""))?.1;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// `[ext_hooks]` is `downloads` or `downloads-bad` and the form says the
+/// upload is a downloadable file, as WooCommerce's `type` field does.
+fn downloading() -> bool {
+    let on = matches!(switched().as_deref(), Some("downloads" | "downloads-bad"));
+    on && superglobals::post()
+        .is_ok_and(|post| post.contains("\"type\":\"downloadable_product\""))
+}
+
+/// `upload_dir` (SDK 0.8's `uploads` grant): a downloadable file goes to
+/// `ext_uploads`, as `WC_Admin_Upload_Downloadable_Product::upload_dir()`
+/// moves it to `woocommerce_uploads`; `downloads-bad` aims outside.
+fn upload_dir(args: Vec<Value>) -> Answer {
+    let Some(Value::Json(given)) = args.first() else {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    };
+    if !downloading() {
+        return Ok(Value::Json(given.clone()));
+    }
+    let field = |name: &str| json_field(given, name).unwrap_or_default();
+    let folder = if switched().as_deref() == Some("downloads-bad") {
+        "/ext_other"
+    } else {
+        "/ext_uploads"
+    };
+    let subdir = field("subdir");
+    let moved = |value: String| -> String {
+        if subdir.is_empty() {
+            format!("{value}{folder}")
+        } else {
+            value.replace(&subdir, &format!("{folder}{subdir}"))
+        }
+    };
+    let (path, url) = (moved(field("path")), moved(field("url")));
+    let new = format!("{folder}{subdir}");
+    let basedir = field("basedir");
+    let baseurl = field("baseurl");
+    Ok(Value::Json(json::object(&[
+        ("path", &json::string(&path)),
+        ("url", &json::string(&url)),
+        ("subdir", &json::string(&new)),
+        ("basedir", &json::string(&basedir)),
+        ("baseurl", &json::string(&baseurl)),
+        ("error", "false"),
+    ])))
+}
+
+/// `wp_unique_filename`: a downloadable file's name in `ext_uploads` gains
+/// `-ext123`, as WooCommerce's `update_filename()` adds random characters.
+fn unique_filename(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let name = args.next().unwrap_or(Value::Null);
+    let (Value::Text(file), Some(Value::Text(ext)), Some(Value::Text(dir))) =
+        (&name, args.next(), args.next())
+    else {
+        return Ok(name);
+    };
+    if !downloading() || !dir.contains("ext_uploads") {
+        return Ok(name);
+    }
+    let stem = file.strip_suffix(ext.as_str()).unwrap_or(file);
+    Ok(Value::Text(format!("{stem}-ext123{ext}")))
 }
 
 /// Prints `markup` while the admin hooks are on.
@@ -3548,6 +3639,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
         &rewrite::set_404(),
         &admin::wp_die("x", "", 403),
         &admin::wp_die("x", "", 99),
+        &admin::enqueue_media(None),
         &auth::map_meta_cap("ext_edit", &["read"]),
         &auth::map_meta_cap("edit_posts", &["read"]),
         &auth::map_meta_cap("ext_edit", &["ext_cap"]),
@@ -4999,6 +5091,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("template_include", Cb::TemplateInclude, 10, 1),
     ("ext_part", Cb::PartRound, 10, 1),
+    ("upload_dir", Cb::UploadDir, 10, 1),
+    ("wp_unique_filename", Cb::UniqueFilename, 10, 3),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

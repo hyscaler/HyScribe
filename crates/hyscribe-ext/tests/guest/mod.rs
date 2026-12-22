@@ -239,6 +239,9 @@ impl Site for Quiet {
     fn asset_call(&self, _: &hyscribe_ext::AssetCall) -> Result<Value, String> {
         Ok(Value::Bool(true))
     }
+    fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -392,7 +395,7 @@ pub fn grants() -> Grants {
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
+             cancel_comment_reply_link ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \

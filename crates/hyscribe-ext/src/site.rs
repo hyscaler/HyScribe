@@ -573,6 +573,9 @@ pub trait Site: Send + Sync {
     fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
+    /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen
+    /// (SDK 0.9): once a request, an error elsewhere.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
     fn set_script_translations(
         &self,

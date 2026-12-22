@@ -8,6 +8,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - In the cron, `upgrade` and `uninstall`, where nobody acts, the profile fields need the permission alone and a sign in name never changes
 - The extensions of a request make at most 20 user writes, and the page cache never keeps a request that made one
 - Tests: a visitor, a subscriber, an editor and the administrator on a page, in a REST route and in an action, the cron, the bound and the page cache mark
+## 2026-12-22: The media modal, upload folders and page arguments for extensions
+
+- An extension calls `admin::enqueue_media( $post )` (SDK 0.9) from `admin_enqueue_scripts` or its page's `load-{$page_hook}` and its page gets the media modal as hs-admin's own screens have it, once a request, with no grant; the page's scripts open `wp.media()`. Checked against PHP with the plugin the test extension stands in for, with and without a post
+- `upload_dir` and `wp_unique_filename` reach an extension for every upload, and an answer counts only inside a folder the extension is granted under `[uploads] folders`: the subfolder moves, `path` and `url` follow it, the base never changes, and a name stays a plain one with its extension. A downloadable file posted with `type=downloadable_product` lands where PHP puts it (`upload-dir.tsv`). Decided: `post_data` of `async-upload.php` still answers 501, as the plugin that needs this sends its `type` as a form field of its own
+- An extension's admin page takes arguments beside `page` as its own, as `admin.php` does, so a screen whose script reads a `path` is served
+- Not built: a data registry for scripts to read before they load, and the `wp-api-fetch` nonce on admin screens
 
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 

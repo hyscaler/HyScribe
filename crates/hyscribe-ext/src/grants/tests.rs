@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use hyscribe_phpser::Key;
 
 fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).into()).collect()
@@ -1109,6 +1110,126 @@ fn constants_are_read_as_granted() {
             Err(format!("{name} is a secret: no extension reads it"))
         );
     }
+}
+
+/// What an `upload_dir` filter may answer: the same array with `subdir` in or
+/// below a folder it is granted, `path` and `url` following, the base and
+/// everything else as given.
+#[test]
+fn upload_dir_answers_stay_in_granted_folders() {
+    let grants = Grants {
+        upload_folders: set(&["logs", "a/b"]),
+        ..Grants::default()
+    };
+    let entry = |name: &str, value: Value| (Key::String(name.into()), value);
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let array = |subdir: &str, base: &str, error: bool| {
+        Value::Array(vec![
+            entry("path", text(&format!("/up{subdir}"))),
+            entry("url", text(&format!("http://x/up{subdir}"))),
+            entry("subdir", text(subdir)),
+            entry("basedir", text(base)),
+            entry("baseurl", text("http://x/up")),
+            entry("error", Value::Bool(error)),
+        ])
+    };
+    let given = array("/2026/12", "/up", false);
+    let longest = format!("/logs/{}", "x".repeat(507));
+    for subdir in ["/logs", "/logs/2026/12", "/a/b/c.d_e-f", longest.as_str()] {
+        assert!(
+            grants.upload_dir(&given, &array(subdir, "/up", false)),
+            "{subdir}"
+        );
+    }
+    for subdir in [
+        "",
+        "/",
+        "/2026/12",
+        "/logsx",
+        "/logs/",
+        "/logs//x",
+        "/logs/../x",
+        "/logs/.x",
+        "/logs/a b",
+        "/a",
+        "logs",
+        &format!("/logs/{}", "x".repeat(508)),
+    ] {
+        assert!(
+            !grants.upload_dir(&given, &array(subdir, "/up", false)),
+            "{subdir}"
+        );
+    }
+    // The base moved, the error set, a field gone or the path not following.
+    assert!(!grants.upload_dir(&given, &array("/logs", "/other", false)));
+    assert!(!grants.upload_dir(&given, &array("/logs", "/up", true)));
+    assert!(!grants.upload_dir(&text("x"), &array("/logs", "/up", false)));
+    assert!(!grants.upload_dir(&given, &text("x")));
+    let mut mismatch = array("/logs", "/up", false);
+    if let Value::Array(items) = &mut mismatch {
+        items[0] = entry("path", text("/elsewhere/logs"));
+    }
+    assert!(!grants.upload_dir(&given, &mismatch));
+    if let Value::Array(items) = &mut mismatch {
+        items[0] = entry("path", text("/up/logs"));
+        items[1] = entry("url", text("http://evil/logs"));
+    }
+    assert!(!grants.upload_dir(&given, &mismatch));
+    assert!(!Grants::default().upload_dir(&given, &array("/logs", "/up", false)));
+    // A non UTF-8 subdir.
+    let mut bytes = array("/logs", "/up", false);
+    if let Value::Array(items) = &mut bytes {
+        items[2] = entry("subdir", Value::String(vec![b'/', 0xff]));
+        items[0] = entry(
+            "path",
+            Value::String([b"/up/".as_slice(), &[0xff]].concat()),
+        );
+        items[1] = entry(
+            "url",
+            Value::String([b"http://x/up/".as_slice(), &[0xff]].concat()),
+        );
+    }
+    assert!(!grants.upload_dir(&given, &bytes));
+}
+
+/// What a `wp_unique_filename` filter may answer: in a folder it is granted,
+/// a plain name that keeps the extension.
+#[test]
+fn unique_filenames_stay_plain_in_granted_folders() {
+    let grants = Grants {
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let ask = |dir: &str, ext: &str, name: &str| {
+        grants.unique_filename(&text(ext), &text(dir), &text(name))
+    };
+    assert!(ask("/up/logs", ".pdf", "a-1.pdf"));
+    assert!(ask("/up/logs/2026/12", ".pdf", "a-1.pdf"));
+    assert!(ask("/up/logs", "", "a-1"));
+    assert!(!ask("/up/2026/12", ".pdf", "a-1.pdf"));
+    assert!(!ask("/up/logsx", ".pdf", "a-1.pdf"));
+    for name in [
+        "",
+        ".htaccess.pdf",
+        "a/b.pdf",
+        "a\\b.pdf",
+        "a\0b.pdf",
+        "a\nb.pdf",
+        "a-1.png",
+    ] {
+        assert!(!ask("/up/logs", ".pdf", name), "{name:?}");
+    }
+    assert!(!ask(
+        "/up/logs",
+        ".pdf",
+        &format!("{}.pdf", "x".repeat(252))
+    ));
+    assert!(ask("/up/logs", ".pdf", &format!("{}.pdf", "x".repeat(251))));
+    assert!(!grants.unique_filename(&Value::Null, &text("/up/logs"), &text("a")));
+    let bad = Value::String(vec![0xff]);
+    assert!(!grants.unique_filename(&text(""), &bad, &text("a")));
+    assert!(!grants.unique_filename(&text(""), &text("/up/logs"), &bad));
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one

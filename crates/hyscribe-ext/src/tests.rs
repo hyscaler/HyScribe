@@ -520,6 +520,18 @@ impl Site for TestSite {
         }
     }
 
+    /// Once a request, as the host's: a second call is refused.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        if held(&self.log)
+            .iter()
+            .any(|line| line.starts_with("media "))
+        {
+            return Err("the media modal is enqueued already".into());
+        }
+        self.note(format!("media {post:?}"));
+        Ok(())
+    }
+
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
         self.note(format!("theme {stylesheet} {call:?}"));
         let bytes = Value::String(vec![0xff]);
@@ -2088,6 +2100,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         &denied("template_redirect"),
         &denied("load-*"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
+        &denied("admin_enqueue_scripts or load-*"),
         init,
         r#"Err(SdkError::Denied("edit_posts is not its own capability in [roles] capabilities"))"#,
         r#"Err(SdkError::Denied("ext_cap is not one of WordPress's capabilities"))"#,
@@ -2381,6 +2394,97 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     ]
     .join(" ");
     assert_eq!(site.option("ext_ran"), Some(text(&ran)));
+    Ok(())
+}
+
+/// `upload_dir` and `wp_unique_filename` (the manifest's `[uploads] folders`):
+/// a downloadable file is moved into the extension's folder and renamed as
+/// WooCommerce's filters do, and what leaves its folders, the base or a name
+/// the extension may not give is left as it was.
+#[test]
+fn upload_filters_keep_to_the_extension_s_folders() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let entry = |name: &str, value: Value| (Key::String(name.into()), value);
+    let dir = |subdir: &str| {
+        let path = |base: &str| text(&format!("{base}{subdir}"));
+        Value::Array(vec![
+            entry("path", path("/up")),
+            entry("url", path("http://x.test/up")),
+            entry("subdir", text(subdir)),
+            entry("basedir", text("/up")),
+            entry("baseurl", text("http://x.test/up")),
+            entry("error", Value::Bool(false)),
+        ])
+    };
+    let moved = |folder: &str, subdir: &str| dir(&format!("/{folder}{subdir}"));
+    let post = |kind: &str| {
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(vec![entry("type", text(kind))]),
+            ..Superglobals::default()
+        });
+    };
+    let filter = |hooks: &str, value: Value| {
+        site.set_option("ext_hooks", hooks);
+        request.filter("upload_dir", value, &[])
+    };
+    post("downloadable_product");
+    for subdir in ["", "/2026/12"] {
+        let moved_in = filter("downloads", dir(subdir));
+        assert_eq!(moved_in, moved("ext_uploads", subdir), "{subdir}");
+    }
+    // Another folder than the manifest's, and a form that is not a download.
+    assert_eq!(filter("downloads-bad", dir("")), dir(""));
+    assert_eq!(filter("off", dir("")), dir(""));
+    post("other");
+    assert_eq!(filter("downloads", dir("")), dir(""));
+    post("downloadable_product");
+    let named = |hooks: &str, name: &str, folder: &str| {
+        site.set_option("ext_hooks", hooks);
+        let args = [text(".pdf"), text(folder)];
+        request.filter("wp_unique_filename", text(name), &args)
+    };
+    let folder = "/up/ext_uploads/2026/12";
+    assert_eq!(named("downloads", "a.pdf", folder), text("a-ext123.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads"),
+        text("a-ext123.pdf")
+    );
+    // A file outside its folders keeps its name.
+    assert_eq!(named("downloads", "a.pdf", "/up/2026/12"), text("a.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads2"),
+        text("a.pdf")
+    );
+    assert_eq!(named("off", "a.pdf", folder), text("a.pdf"));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// An admin screen's `admin_enqueue_scripts` enqueues the media modal
+/// (SDK 0.9), once a request, with the post the extension names or none.
+#[test]
+fn an_admin_screen_enqueues_the_media_modal_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    for (hooks, enqueued) in [
+        ("media", Some("media None")),
+        ("media-post", Some("media Some(1)")),
+        ("off", None),
+    ] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", hooks);
+        let request = loaded.request(&site);
+        request.action("admin_enqueue_scripts", &[text("toplevel_page_x")]);
+        let log = held(&site.log).clone();
+        let media: Vec<_> = log
+            .iter()
+            .filter(|line| line.starts_with("media "))
+            .collect();
+        assert_eq!(media, enqueued.iter().collect::<Vec<_>>(), "{hooks}");
+        // The callback's own second call was refused, which it checks.
+        assert!(request.reports().is_empty(), "{hooks}");
+    }
     Ok(())
 }
 

@@ -2571,6 +2571,9 @@ const AJAX: &str = "wp_ajax_";
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
 const LOAD: &str = "load-";
 
+/// The action an admin screen enqueues its scripts on.
+const ENQUEUE: &str = "admin_enqueue_scripts";
+
 fn add_rule(
     state: &mut State,
     (regex, query, top): (String, String, bool),
@@ -2846,6 +2849,13 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
         true => Vec::new(),
         false => site.settings_notices(&errors),
     }
+}
+
+/// `wp_enqueue_media()` on an hs-admin screen (SDK 0.9), in
+/// `admin_enqueue_scripts` or a page's `load-{$page_hook}`.
+fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
+    answering(state, &[ENQUEUE, LOAD])?;
+    state.site()?.enqueue_media(post).map_err(failed)
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
@@ -4052,6 +4062,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-settings-error" => |cx: Cx<'_>, args| answer(add_settings_error(cx.data(), args)),
             func_wrap "get-settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((get_settings_errors(cx.data(), &setting),)),
             func_wrap "settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((settings_errors(cx.data(), &setting),)),
+            func_wrap "enqueue-media" => |cx: Cx<'_>, (post,): (Option<u64>,)| answer(enqueue_media(cx.data(), post)),
         }),
         interface!(linker, "rewrite", 5, {
             func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),

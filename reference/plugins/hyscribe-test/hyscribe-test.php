@@ -42,6 +42,12 @@
  *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
  *   script, takes a script and a style back out and adds what
  *   `wp_script_is()` and `wp_style_is()` answer (SDK 0.8)
+ * - while it is `modules`, `wp_enqueue_scripts` registers script modules
+ *   with dependencies, fetch priorities and versions, a classic script
+ *   naming some in `module_dependencies`, and enqueues them and one of
+ *   core's (SDK 0.9)
+ * - `ext_ctx=names` prints what the conditional tags naming a post or a
+ *   term answer, a line each
  * - the shortcode `[ext]` prints its attributes, content and tag as JSON
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
@@ -1038,6 +1044,10 @@ add_filter(
 add_action(
 	'wp_enqueue_scripts',
 	function () {
+		if ( 'modules' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_modules();
+			return;
+		}
 		if ( 'scripts' !== get_option( 'ext_hooks' ) ) {
 			return;
 		}
@@ -2030,6 +2040,10 @@ add_action(
 			echo hyscribe_test_types();
 			exit;
 		}
+		if ( 'names' === $ctx ) {
+			echo hyscribe_test_names();
+			exit;
+		}
 		$lines = array( "REQUEST_URI=$uri", 'get_locale=' . get_locale() );
 		foreach ( array( 'is_front_page', 'is_home', 'is_singular', 'is_single', 'is_page', 'is_archive', 'is_category', 'is_search', 'is_404', 'is_feed', 'is_embed', 'in_the_loop' ) as $tag ) {
 			$lines[] = $tag . '=' . var_export( $tag(), true );
@@ -2041,6 +2055,91 @@ add_action(
 	},
 	1
 );
+
+// While `ext_hooks` is `modules`: script modules registered and enqueued, a
+// classic script naming some in `module_dependencies`, and a module of core's.
+function hyscribe_test_modules() {
+	$js = plugins_url( 'js/', __FILE__ );
+	wp_register_script_module( 'ext/base', $js . 'base.js', array(), '1.0' );
+	wp_register_script_module( 'ext/base', $js . 'other.js', array(), '9.0' );
+	wp_register_script_module(
+		'ext/view',
+		$js . 'view.js',
+		array( 'ext/base', array( 'id' => 'ext/lazy', 'import' => 'dynamic' ), '@wordpress/interactivity' ),
+		'2.0',
+		array( 'fetchpriority' => 'high' )
+	);
+	wp_register_script_module( 'ext/lazy', $js . 'lazy.js', array(), false );
+	wp_register_script_module( 'ext/bare', $js . 'bare.js', array(), null );
+	wp_register_script_module(
+		'ext/footer',
+		$js . 'footer.js',
+		array( 'ext/bare' ),
+		'3.0',
+		array(
+			'in_footer'     => true,
+			'fetchpriority' => 'low',
+		)
+	);
+	wp_register_script_module( 'ext/broken', $js . 'broken.js', array( 'ext/nowhere' ) );
+	wp_register_script_module( 'ext/alias', '' );
+	wp_register_script( 'ext-classic', $js . 'classic.js', array(), '1.0' );
+	wp_script_add_data( 'ext-classic', 'module_dependencies', array( 'ext/lazy', array( 'id' => 'ext/bare' ), 'ext/missing', 7 ) );
+	wp_enqueue_script( 'ext-classic' );
+	foreach ( array( 'ext/view', 'ext/footer', 'ext/broken', 'ext/alias', 'ext/unknown', '@wordpress/a11y' ) as $id ) {
+		wp_enqueue_script_module( $id );
+	}
+}
+
+// The conditional tags naming a post or a term, a line each: a number, a
+// text or a list (`a|b`) names them.
+function hyscribe_test_names() {
+	$tags  = array(
+		array( 'is_single', array( 951 ) ),
+		array( 'is_single', array( '951' ) ),
+		array( 'is_single', array( 'blue-shirt' ) ),
+		array( 'is_single', array( 'Blue Shirt' ) ),
+		array( 'is_single', array( 952 ) ),
+		array( 'is_single', array( array( 'red-hat', 'blue-shirt' ) ) ),
+		array( 'is_single', array( array() ) ),
+		array( 'is_single', array( '0' ) ),
+		array( 'is_page', array( 958 ) ),
+		array( 'is_page', array( 'ext-shop' ) ),
+		array( 'is_page', array( 'Shop' ) ),
+		array( 'is_page', array( 959 ) ),
+		array( 'is_page', array( array( 'about', 'Shop' ) ) ),
+		array( 'is_category', array( 1 ) ),
+		array( 'is_category', array( 'uncategorized' ) ),
+		array( 'is_category', array( 'Uncategorized' ) ),
+		array( 'is_category', array( 2 ) ),
+		array( 'is_category', array( array( 'news', 'uncategorized' ) ) ),
+		array( 'is_tax', array( 'ext_product_cat', 'shirts' ) ),
+		array( 'is_tax', array( 'ext_product_cat', 'Shirts' ) ),
+		array( 'is_tax', array( 'ext_product_cat', 952 ) ),
+		array( 'is_tax', array( 'ext_product_cat', 951 ) ),
+		array( 'is_tax', array( 'ext_product_cat', 'clothing' ) ),
+		array( 'is_tax', array( 'ext_product_cat', array( 'clothing', 'shirts' ) ) ),
+		array( 'is_tax', array( 'ext_product_cat', '0' ) ),
+		array( 'is_tax', array( 'ext_product_tag', 'blue' ) ),
+		array( 'is_tax', array( 'ext_product_tag', 'Blue' ) ),
+		array( 'is_tax', array( 'ext_product_cat', 'blue' ) ),
+		array( 'is_tax', array( array( 'ext_product_cat', 'ext_product_tag' ), 'blue' ) ),
+		array( 'is_tax', array( 'post_format', 'post-format-aside' ) ),
+		array( 'is_tax', array( 'post_format', 960 ) ),
+		array( 'is_tax', array( 'post_format', 'post-format-gallery' ) ),
+	);
+	$lines = array();
+	foreach ( $tags as $tag ) {
+		$shown   = array_map(
+			function ( $arg ) {
+				return is_array( $arg ) ? '[' . implode( '|', $arg ) . ']' : $arg;
+			},
+			$tag[1]
+		);
+		$lines[] = $tag[0] . '(' . implode( ',', $shown ) . ')=' . var_export( call_user_func_array( $tag[0], $tag[1] ), true );
+	}
+	return implode( "\n", $lines ) . "\n";
+}
 
 // The conditional tags and links of the shop's types, a line each.
 function hyscribe_test_types() {
@@ -2064,8 +2163,7 @@ function hyscribe_test_types() {
 		array( 'is_tax', array( 'category' ) ),
 		array( 'is_category', array() ),
 	);
-	// A term named is asked on a post format archive only, as the host leaves
-	// a term of an extension's taxonomy unserved.
+	// A term named of the post format archive, which the names variant covers too.
 	if ( is_tax( 'post_format' ) ) {
 		$tags[] = array( 'is_tax', array( 'post_format', 'post-format-aside' ) );
 	}

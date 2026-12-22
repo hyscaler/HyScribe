@@ -929,8 +929,8 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
-/// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
-/// term named is not ported, so the call is refused.
+/// `is_tax()` of an extension's taxonomy answers for the taxonomy, and a term
+/// named is false while the page names none.
 #[tokio::test(flavor = "multi_thread")]
 async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
     let (site, mut request) = hello_page("/").await;
@@ -946,8 +946,112 @@ async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
             |args: Vec<Value>| theme.answer(&ThemeCall::Conditional("is_tax".into(), args));
         assert_eq!(is_tax(vec![text("ext_cat")]), Ok(Value::Bool(true)));
         assert_eq!(is_tax(vec![text("other")]), Ok(Value::Bool(false)));
-        assert!(is_tax(vec![text("ext_cat"), text("red")]).is_err());
+        assert_eq!(
+            is_tax(vec![text("ext_cat"), text("red")]),
+            Ok(Value::Bool(false))
+        );
         assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
+/// A script module is registered once from the folder of the extension that
+/// registered it (the first registration stays), enqueued once on a page and
+/// never on a screen of the admin or with no page, and a classic script's
+/// `module_dependencies` are kept as PHP sanitizes them.
+#[tokio::test(flavor = "multi_thread")]
+async fn script_modules_are_registered_and_enqueued_per_page() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let module = |id: &str, src: &str| hyscribe_ext::ScriptModule {
+            id: id.into(),
+            src: src.into(),
+            deps: vec![("b".into(), true)],
+            version: None,
+            in_footer: false,
+            fetchpriority: "auto".into(),
+        };
+        let theme = Theme::default();
+        assert_eq!(theme.enqueue_module("a"), Err(NO_PAGE.into()));
+        theme.register_module("x", &module("a", "js/a.js")).unwrap();
+        theme
+            .register_module("y", &module("a", "other.js"))
+            .unwrap();
+        theme.register_module("x", &module("none", "")).unwrap();
+        let before = theme.modules();
+        assert_eq!(before.registered.len(), 2);
+        assert_eq!(before.registered[0].src, "/wp-content/plugins/x/js/a.js");
+        assert_eq!(before.registered[0].version, Value::Bool(false));
+        assert_eq!(
+            before.registered[0].dependencies,
+            [("b".to_string(), "dynamic".to_string())]
+        );
+        assert_eq!(before.registered[1].src, "");
+        let kinds = [(None, Value::Bool(false)), (Some(""), Value::Null)];
+        let text_version = (Some("2.0"), Value::String(b"2.0".to_vec()));
+        for (at, (version, shown)) in kinds.into_iter().chain([text_version]).enumerate() {
+            let id = format!("v{at}");
+            let versioned = hyscribe_ext::ScriptModule {
+                version: version.map(Into::into),
+                ..module(&id, "v.js")
+            };
+            theme.register_module("x", &versioned).unwrap();
+            let known = theme.modules().registered;
+            assert_eq!(known.iter().find(|m| m.id == id).unwrap().version, shown);
+        }
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        theme.enqueue_module("a").unwrap();
+        theme.enqueue_module("a").unwrap();
+        theme.enqueue_module("unknown").unwrap();
+        assert_eq!(theme.modules().queue, ["a", "unknown"]);
+        // A script registered with `module_dependencies`, as an extension
+        // sends them.
+        let script = Asset {
+            kind: AssetKind::Script,
+            handle: "s".into(),
+            src: "s.js".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        theme.register_asset("x", &script).unwrap();
+        let data = |handle: &str, json: &str| {
+            theme.add_data(AssetKind::Script, handle, ("module_dependencies", json))
+        };
+        assert_eq!(data("s", r#"["a",{"id":"b"},7]"#), Ok(true));
+        assert_eq!(data("s", r#""a""#), Ok(false));
+        assert_eq!(data("nobody", r#"["a"]"#), Ok(false));
+        assert_eq!(
+            data("s", "{"),
+            Err("module_dependencies is a JSON list".into())
+        );
+        theme.enqueue(AssetKind::Script, "s").unwrap();
+        assert_eq!(theme.modules().imports, ["a", "b"]);
+        // The admin's screens print no modules.
+        let admin = Theme::new(true);
+        assert_eq!(
+            admin.register_module("x", &module("a", "")),
+            Err(UNSERVED.into())
+        );
+        assert_eq!(admin.enqueue_module("a"), Err(UNSERVED.into()));
+        let data =
+            |handle: &str| admin.add_data(AssetKind::Script, handle, ("module_dependencies", "[]"));
+        assert_eq!(data("s"), Err(UNSERVED.into()));
+        // A request registers and enqueues a bounded number.
+        let many = Theme::default();
+        for at in 0..MODULES {
+            many.register_module("x", &module(&format!("m{at}"), ""))
+                .unwrap();
+        }
+        assert!(many.register_module("x", &module("m", "")).is_err());
+        many.register_module("x", &module("m0", "")).unwrap();
+        many.begin((&site, &request), &[], (&untitled(), None));
+        for at in 0..MODULES {
+            many.enqueue_module(&format!("m{at}")).unwrap();
+        }
+        assert!(many.enqueue_module("m").is_err());
+        many.enqueue_module("m0").unwrap();
     })
     .await
     .unwrap();
@@ -3232,8 +3336,8 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
             is("is_admin"),
             is("is_feed"),
         ]);
-        // A page named is not ported.
-        let named = ContextCall::Conditional("is_page".into(), vec![text("about")]);
+        // A page named, on a page that is a post: false.
+        let named = ContextCall::Conditional("is_page".into(), vec![text("about/team")]);
         answers.push(shown(theme.context(&named, &readable)));
         let size = |size: Value| array(&[("size", size)]);
         let calls = [
@@ -3296,7 +3400,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         // `is_admin()` answers anywhere (SDK 0.8); `get_bloginfo()` needs the site.
         "false",
         "false",
-        &unserved,
+        "false",
         &no_site,
         "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
         &unserved,

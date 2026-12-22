@@ -434,6 +434,18 @@ impl Site for TestSite {
         Ok(())
     }
 
+    fn script_module(&self, slug: &str, module: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        fails(&module.id)?;
+        self.note(format!("module {slug} {module:?}"));
+        Ok(())
+    }
+
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String> {
+        fails(id)?;
+        self.note(format!("enqueue module {id}"));
+        Ok(())
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         fails(handle)?;
         self.note(format!("enqueue {kind:?} {handle}"));
@@ -1545,6 +1557,16 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("$l10n is a JSON object or array"))"#,
         "Ok(()) Ok(()) Ok(true)",
         failed,
+        "Ok(())",
+        "Ok(()) Ok(()) Ok(())",
+        r#"Err(SdkError::Invalid(" is not an id an extension registers a script module under"))"#,
+        r#"Err(SdkError::Invalid("@wordpress/a is not an id an extension registers a script module under"))"#,
+        r#"Err(SdkError::Invalid("../a.js is not a file inside public/"))"#,
+        r#"Err(SdkError::Invalid("a dependency names a script module"))"#,
+        r#"Err(SdkError::Invalid("a dependency names a script module"))"#,
+        failed,
+        "Ok(())",
+        failed,
     ];
     assert_eq!(round(&request, "ext_assets"), assets.join(" "));
     let logged = site.logged();
@@ -1558,6 +1580,19 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     ];
     for asset in assets {
         assert!(logged.contains(&asset.to_string()), "{logged:?}");
+    }
+    let module = r#"module ext ScriptModule { id: "ext/a", src: "js/a.js", deps: [("ext/base", false)], version: Some("1.0"), in_footer: true, fetchpriority: "auto" }"#;
+    assert!(logged.contains(&module.to_string()), "{logged:?}");
+    assert!(logged.contains(&"enqueue module ext/a".to_string()));
+    for priority in ["low", "high"] {
+        let wanted = format!(r#"fetchpriority: "{priority}" }}"#);
+        let id = format!("id: \"ext/{priority}\"");
+        assert!(
+            logged
+                .iter()
+                .any(|l| l.contains(&id) && l.ends_with(&wanted)),
+            "{logged:?}"
+        );
     }
     assert!(logged.contains(&"enqueue Script ext-app".to_string()));
     assert!(logged.contains(&"inline Script ext-app var x = 1; true".to_string()));

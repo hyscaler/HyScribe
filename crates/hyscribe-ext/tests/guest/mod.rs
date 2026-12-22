@@ -218,6 +218,12 @@ impl Site for Quiet {
     fn add_inline(&self, _: AssetKind, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn script_module(&self, _: &str, _: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        Ok(())
+    }
+    fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Ok(true)
     }

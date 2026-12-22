@@ -74,6 +74,23 @@ struct Entry {
     added: Added,
 }
 
+/// `wp_register_script_module()`'s arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredModule {
+    /// `$id`.
+    pub id: String,
+    /// `$src`, a path inside `public/`.
+    pub src: String,
+    /// `$deps`: each module's id and whether it is a dynamic import.
+    pub deps: Vec<(String, bool)>,
+    /// `$version`: none for WordPress's, empty for none.
+    pub version: Option<String>,
+    /// `in_footer`.
+    pub in_footer: bool,
+    /// `fetchpriority`.
+    pub fetchpriority: String,
+}
+
 /// `wp_schedule_event()`'s event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -185,6 +202,10 @@ pub struct State {
     pub assets: Vec<Asset>,
     /// Enqueued handles.
     pub enqueued: Vec<(AssetKind, String)>,
+    /// Registered script modules.
+    pub modules: Vec<RegisteredModule>,
+    /// Enqueued script modules.
+    pub module_queue: Vec<String>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.

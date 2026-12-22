@@ -436,6 +436,30 @@ impl Assets {
         }
     }
 
+    /// `WP_Scripts::add_data()` of `module_dependencies` (WordPress 7.0): the
+    /// entries that are an id or an array with an `id` text kept, as PHP
+    /// sanitizes them; false for a value that is no array and for an
+    /// unregistered handle.
+    pub fn set_module_dependencies(&mut self, handle: &str, value: &Value) -> bool {
+        let Some(entries) = value.as_array() else {
+            return false;
+        };
+        if self.scripts.item(handle).is_none() {
+            return false;
+        }
+        let kept: Vec<(Key, Value)> = entries
+            .iter()
+            .filter(|(_, module)| match module {
+                Value::String(_) => true,
+                module => matches!(module.get_str("id"), Some(Value::String(_))),
+            })
+            .enumerate()
+            .map(|(at, (_, module))| (Key::Int(at as i64), module.clone()))
+            .collect();
+        self.set_script_data(handle, "module_dependencies", Value::Array(kept));
+        true
+    }
+
     /// `wp_enqueue_script()` of a registered handle.
     pub fn enqueue_script(&mut self, handle: &str) {
         self.scripts.queue.push(handle.to_string());

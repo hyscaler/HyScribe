@@ -265,6 +265,11 @@ impl RenderSite for Reads<'_> {
         })
     }
 
+    fn extension_modules(&self) -> hyscribe_render::site::ExtensionModules {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Default::default, |running| running.theme.modules())
+    }
+
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()
     }

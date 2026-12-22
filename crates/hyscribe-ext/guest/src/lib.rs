@@ -18,7 +18,7 @@ use core::fmt::Debug;
 use core::hint::black_box;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use hyscribe_sdk::assets::{self, Asset, AssetKind};
+use hyscribe_sdk::assets::{self, Asset, AssetKind, ScriptModule};
 use hyscribe_sdk::attachments::{self, Size};
 use hyscribe_sdk::bindings::hyscribe::sdk::attachments as raw_attachments;
 use hyscribe_sdk::bindings::hyscribe::sdk::hooks as raw_hooks;
@@ -779,12 +779,64 @@ fn body_class(args: Vec<Value>) -> Answer {
     }
 }
 
+/// `wp_enqueue_scripts` while `ext_hooks` is `modules`: script modules as
+/// the PHP plugin registers them, a classic script that imports some, and
+/// the enqueues of its own and one of core's.
+fn modules() -> Result<(), SdkError> {
+    let module = |id: &str, src: &str, deps: &[(&str, bool)], version: Option<&str>| ScriptModule {
+        id: id.into(),
+        src: src.into(),
+        deps: deps.iter().map(|(dep, dynamic)| ((*dep).into(), *dynamic)).collect(),
+        version: version.map(Into::into),
+        in_footer: false,
+        fetchpriority: "auto".into(),
+    };
+    let base = module("ext/base", "js/base.js", &[], Some("1.0"));
+    assets::register_module(&base)?;
+    // A module registered again keeps its first registration.
+    assets::register_module(&module("ext/base", "js/other.js", &[], Some("9.0")))?;
+    let deps = [("ext/base", false), ("ext/lazy", true), ("@wordpress/interactivity", false)];
+    let view = ScriptModule {
+        fetchpriority: "high".into(),
+        ..module("ext/view", "js/view.js", &deps, Some("2.0"))
+    };
+    assets::register_module(&view)?;
+    assets::register_module(&module("ext/lazy", "js/lazy.js", &[], None))?;
+    assets::register_module(&module("ext/bare", "js/bare.js", &[], Some("")))?;
+    let footer = ScriptModule {
+        in_footer: true,
+        fetchpriority: "low".into(),
+        ..module("ext/footer", "js/footer.js", &[("ext/bare", false)], Some("3.0"))
+    };
+    assets::register_module(&footer)?;
+    assets::register_module(&module("ext/broken", "js/broken.js", &[("ext/nowhere", false)], None))?;
+    assets::register_module(&module("ext/alias", "", &[], None))?;
+    let classic = Asset {
+        kind: AssetKind::Script,
+        handle: "ext-classic".into(),
+        src: "js/classic.js".into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: String::new(),
+    };
+    assets::register(&classic)?;
+    let wanted = r#"["ext/lazy",{"id":"ext/bare"},"ext/missing",7]"#;
+    assets::add_data(AssetKind::Script, "ext-classic", "module_dependencies", wanted)?;
+    assets::enqueue(AssetKind::Script, "ext-classic")?;
+    for id in ["ext/view", "ext/footer", "ext/broken", "ext/alias", "ext/unknown", "@wordpress/a11y"] {
+        assets::enqueue_module(id)?;
+    }
+    Ok(())
+}
+
 /// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
 /// scripts, a config printed before one as Elementor prints its own, and
 /// its stylesheets, an RTL one that needs another among them.
 fn scripts(_: Vec<Value>) -> Answer {
-    if switched().as_deref() != Some("scripts") {
-        return Ok(Value::Null);
+    match switched().as_deref() {
+        Some("scripts") => {}
+        Some("modules") => return modules().map(|()| Value::Null).map_err(why),
+        _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
         assets::register(&Asset {
@@ -2709,6 +2761,82 @@ fn front(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// An argument of a conditional tag that names a post or a term.
+enum Named {
+    Int(i64),
+    Text(&'static str),
+    List(&'static [&'static str]),
+}
+
+impl Named {
+    /// As the plugin prints it, `a|b` in brackets for a list.
+    fn shown(&self) -> String {
+        match self {
+            Named::Int(n) => n.to_string(),
+            Named::Text(text) => (*text).into(),
+            Named::List(list) => format!("[{}]", list.join("|")),
+        }
+    }
+
+    fn value(&self) -> Value {
+        match self {
+            Named::Int(n) => Value::Int(*n),
+            Named::Text(text) => Value::from(*text),
+            Named::List(list) => {
+                let items: Vec<String> = list.iter().map(|item| json::string(item)).collect();
+                Value::Json(format!("[{}]", items.join(",")))
+            }
+        }
+    }
+}
+
+/// `ext_ctx=names`: the conditional tags naming a post or a term, as the
+/// plugin prints them.
+fn names() -> Result<String, SdkError> {
+    use Named::{Int, List, Text};
+    let tags: [(&str, &[Named]); 32] = [
+        ("is_single", &[Int(951)]),
+        ("is_single", &[Text("951")]),
+        ("is_single", &[Text("blue-shirt")]),
+        ("is_single", &[Text("Blue Shirt")]),
+        ("is_single", &[Int(952)]),
+        ("is_single", &[List(&["red-hat", "blue-shirt"])]),
+        ("is_single", &[List(&[])]),
+        ("is_single", &[Text("0")]),
+        ("is_page", &[Int(958)]),
+        ("is_page", &[Text("ext-shop")]),
+        ("is_page", &[Text("Shop")]),
+        ("is_page", &[Int(959)]),
+        ("is_page", &[List(&["about", "Shop"])]),
+        ("is_category", &[Int(1)]),
+        ("is_category", &[Text("uncategorized")]),
+        ("is_category", &[Text("Uncategorized")]),
+        ("is_category", &[Int(2)]),
+        ("is_category", &[List(&["news", "uncategorized"])]),
+        ("is_tax", &[Text("ext_product_cat"), Text("shirts")]),
+        ("is_tax", &[Text("ext_product_cat"), Text("Shirts")]),
+        ("is_tax", &[Text("ext_product_cat"), Int(952)]),
+        ("is_tax", &[Text("ext_product_cat"), Int(951)]),
+        ("is_tax", &[Text("ext_product_cat"), Text("clothing")]),
+        ("is_tax", &[Text("ext_product_cat"), List(&["clothing", "shirts"])]),
+        ("is_tax", &[Text("ext_product_cat"), Text("0")]),
+        ("is_tax", &[Text("ext_product_tag"), Text("blue")]),
+        ("is_tax", &[Text("ext_product_tag"), Text("Blue")]),
+        ("is_tax", &[Text("ext_product_cat"), Text("blue")]),
+        ("is_tax", &[List(&["ext_product_cat", "ext_product_tag"]), Text("blue")]),
+        ("is_tax", &[Text("post_format"), Text("post-format-aside")]),
+        ("is_tax", &[Text("post_format"), Int(960)]),
+        ("is_tax", &[Text("post_format"), Text("post-format-gallery")]),
+    ];
+    let mut lines = Vec::new();
+    for (name, args) in tags {
+        let values: Vec<Value> = args.iter().map(Named::value).collect();
+        let shown: Vec<String> = args.iter().map(Named::shown).collect();
+        lines.push(format!("{name}({})={}", shown.join(","), context::is(name, &values)?));
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
 /// `ext_ctx=types`: the conditional tags and links of the shop's types,
 /// as the plugin prints them.
 fn types() -> Result<String, SdkError> {
@@ -2734,8 +2862,7 @@ fn types() -> Result<String, SdkError> {
     ];
     let mut lines = Vec::new();
     let mut tags = tags.to_vec();
-    // A term named is asked on a post format archive only: the host leaves
-    // a term of an extension's taxonomy unserved.
+    // A term named of the post format archive, which `names` covers too.
     if context::is("is_tax", &[Value::from("post_format")])? {
         tags.push(("is_tax", &["post_format", "post-format-aside"]));
     }
@@ -2784,6 +2911,10 @@ fn request_context(ctx: &str) -> Result<(), SdkError> {
     if ctx == "types" {
         let plain = [("Content-Type", "text/plain; charset=UTF-8")];
         return rewrite::respond(200, &plain, types()?.as_bytes());
+    }
+    if ctx == "names" {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        return rewrite::respond(200, &plain, names()?.as_bytes());
     }
     let locale = context::get_locale()?;
     if ctx == "map" {
@@ -4339,7 +4470,39 @@ fn assets_round(_: Vec<Value>) -> Answer {
         &assets::deregister(AssetKind::Script, "ext-app"),
         &assets::is(AssetKind::Script, "ext-a", "registered"),
         &assets::is(AssetKind::Script, "fail", "enqueued"),
+        &assets::register_module(&module("ext/a", "js/a.js", "weird")),
+        &assets::register_module(&module("ext/low", "", "low")),
+        &assets::register_module(&module("ext/high", "", "high")),
+        &assets::register_module(&ScriptModule {
+            deps: vec![("ext/a".into(), true); 128],
+            ..module("ext/most", "", "auto")
+        }),
+        &assets::register_module(&module("", "js/a.js", "low")),
+        &assets::register_module(&module("@wordpress/a", "js/a.js", "low")),
+        &assets::register_module(&module("ext/b", "../a.js", "high")),
+        &assets::register_module(&ScriptModule {
+            deps: vec![(String::new(), false)],
+            ..module("ext/c", "", "auto")
+        }),
+        &assets::register_module(&ScriptModule {
+            deps: vec![("ext/a".into(), true); 129],
+            ..module("ext/d", "", "auto")
+        }),
+        &assets::register_module(&module("fail", "", "auto")),
+        &assets::enqueue_module("ext/a"),
+        &assets::enqueue_module("fail"),
     ])
+}
+
+fn module(id: &str, src: &str, fetchpriority: &str) -> ScriptModule {
+    ScriptModule {
+        id: id.into(),
+        src: src.into(),
+        deps: vec![("ext/base".into(), false)],
+        version: Some("1.0".into()),
+        in_footer: true,
+        fetchpriority: fetchpriority.into(),
+    }
 }
 
 /// `apply_filters()` and `do_action()` fired by the extension itself.

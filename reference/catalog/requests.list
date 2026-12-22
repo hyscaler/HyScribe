@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The requests golden.sh records, `state<TAB>path`: plain permalinks,
 # /%postname%/ and /blog/%postname%/. `ext_ctx=types` answers with the
-# conditional tags and links of the shop's types; the rest are the pages,
+# conditional tags and links of the shop's types, and `ext_ctx=names` with
+# the tags naming a post or a term; the rest are the pages,
 # feeds and redirects of its products, archives and terms.
 plain	/?ext_ctx=types
+plain	/?ext_ctx=names
+plain	/?ext_product=blue-shirt&ext_ctx=names
+plain	/?page_id=958&ext_ctx=names
+plain	/?cat=1&ext_ctx=names
+plain	/?ext_product_cat=shirts&ext_ctx=names
+plain	/?ext_product_tag=blue&ext_ctx=names
+plain	/?post_format=post-format-aside&ext_ctx=names
 plain	/?ext_product=blue-shirt&ext_ctx=types
 plain	/?post_type=ext_product&ext_ctx=types
 plain	/?ext_product_cat=shirts&ext_ctx=types

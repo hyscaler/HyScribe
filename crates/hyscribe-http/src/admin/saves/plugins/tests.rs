@@ -3166,6 +3166,96 @@ async fn query_vars_reach_a_head_without_front_hooks() {
     assert_eq!(seen, 5);
 }
 
+/// The import map, the module tags, the preloads and the module data of
+/// `page`, and its classic script of the plugin's and `</head>`, in order, a
+/// line each, as `reference/plugins/modules-golden.sh` keeps them.
+fn module_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let script = rest.find("<script ");
+        let link = rest.find("<link rel=\"modulepreload\"");
+        let head = rest.find("</head>");
+        let first = [script, link, head].into_iter().flatten().min();
+        let Some(at) = first else {
+            break;
+        };
+        let tail = rest.get(at..).unwrap();
+        let open = tail.find('>').unwrap() + 1;
+        let tag = tail.get(..open).unwrap();
+        let kept = if Some(at) == head {
+            Some("</head>".len())
+        } else if Some(at) == link {
+            Some(open)
+        } else if ["wp-importmap\"", "wp-script-module-data"]
+            .iter()
+            .any(|id| tag.contains(&format!("id=\"{id}")))
+        {
+            Some(tail.find("</script>").unwrap() + "</script>".len())
+        } else if (tag.contains("-js-module\"") || tag.contains("id=\"ext-classic-js\""))
+            && tail.get(open..).unwrap().starts_with("</script>")
+        {
+            Some(open + "</script>".len())
+        } else {
+            None
+        };
+        match kept {
+            Some(len) => {
+                found.push(tail.get(..len).unwrap());
+                rest = tail.get(len..).unwrap();
+            }
+            None => rest = tail.get(open..).unwrap(),
+        }
+    }
+    found.join("\n")
+}
+
+/// The extension's script modules, registered and enqueued, print on a
+/// block theme's pages as the plugin it stands in for prints them in PHP:
+/// the import map with what its classic script imports, the modules by
+/// their dependencies and priorities, in the head and the footer, among
+/// core's own, and the preloads.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_script_modules_print_as_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let on = Value::String(b"modules".to_vec());
+    update_option(&mut write, "ext_hooks", &on, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let golden = include_str!("../../../../tests/golden/extension-modules.tsv");
+    let mut checked = 0;
+    for row in golden.lines().map(|line| line.split_once('\t').unwrap()) {
+        let page = page_of(live(&site, row.0, "").await).await;
+        let php = String::from_utf8(hyscribe_testkit::unhex(row.1)).unwrap();
+        assert_eq!(module_tags(&page), php, "{}", row.0);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
 /// A configured `SECRET_KEY` is the key plugins sign with, on a page and
 /// in an activation, and the `secret_key` option is never stored: the
 /// pages are PHP's signed under the option of the same value.

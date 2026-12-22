@@ -202,6 +202,24 @@ pub struct Asset {
     pub placement: String,
 }
 
+/// `wp_register_script_module()` (`assets.register-module`), its arguments
+/// checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptModule {
+    /// `$id`.
+    pub id: String,
+    /// A path inside the package's `public/`, empty for none.
+    pub src: String,
+    /// `$deps`: each module's id and whether it is a dynamic import.
+    pub deps: Vec<(String, bool)>,
+    /// `$version`: none for WordPress's, empty for none.
+    pub version: Option<String>,
+    /// `in_footer`.
+    pub in_footer: bool,
+    /// `fetchpriority`: `auto`, `low` or `high`.
+    pub fetchpriority: String,
+}
+
 /// A call of SDK 0.8's asset helpers (`assets`), its arguments checked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssetCall {
@@ -541,6 +559,10 @@ pub trait Site: Send + Sync {
         handle: &str,
         data: (&str, &str),
     ) -> Result<bool, String>;
+    /// `wp_register_script_module()` for the extension `slug` (SDK 0.9).
+    fn script_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String>;
+    /// `wp_enqueue_script_module( $id )` (SDK 0.9).
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).

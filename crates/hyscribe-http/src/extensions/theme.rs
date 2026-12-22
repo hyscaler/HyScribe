@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, TemplateFile, ThemeCall,
-    Unread, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, ScriptModule, TemplateFile,
+    ThemeCall, Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
@@ -27,8 +27,8 @@ use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::rest::Rendering;
 use hyscribe_render::shortcode::strip_shortcodes;
-use hyscribe_render::site::Request;
 use hyscribe_render::site::Site as _;
+use hyscribe_render::site::{ExtensionModules, Request};
 use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
@@ -115,6 +115,9 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
 const NO_PAGE: &str = "no page is being rendered";
+
+/// The most script modules a request registers, and the most it enqueues.
+const MODULES: usize = 512;
 
 /// What a read of the site answers where no request serves it: the
 /// Plugins screen's actions.
@@ -270,6 +273,10 @@ struct State {
     assets: Vec<(String, Asset)>,
     /// `wp_scripts()`: the scripts registered and enqueued.
     scripts: Assets,
+    /// The script modules registered, in order.
+    modules: Vec<ScriptModule>,
+    /// The script modules enqueued, in order.
+    module_queue: Vec<String>,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
     /// `register_nav_menus()`' locations, in the order first registered.
@@ -941,10 +948,89 @@ impl Theme {
             (AssetKind::Script, "strategy" | "fetchpriority") => {
                 Ok(state.scripts.add_script_data(handle, key, value))
             }
+            (AssetKind::Script, "module_dependencies") if !state.admin => {
+                let list = hyscribe_phpser::json_decode(value.as_bytes());
+                let list = list.ok_or_else(|| "module_dependencies is a JSON list".to_string())?;
+                Ok(state.scripts.set_module_dependencies(handle, &list))
+            }
             (AssetKind::Style, "rtl" | "suffix") => {
                 Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
             }
             _ => Err(UNSERVED.into()),
+        }
+    }
+
+    /// `wp_register_script_module()` of the extension `slug`: the first
+    /// registration of an id stays, as in PHP, and a request registers at
+    /// most [`MODULES`].
+    pub(crate) fn register_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String> {
+        let mut state = lock(&self.0);
+        if state.admin {
+            return Err(UNSERVED.into());
+        }
+        if state.modules.iter().any(|known| known.id == module.id) {
+            return Ok(());
+        }
+        if state.modules.len() >= MODULES {
+            return Err(format!("at most {MODULES} script modules are registered"));
+        }
+        let folder = folder(&state.themes, slug);
+        let src = match module.src.as_str() {
+            "" => String::new(),
+            src => format!("/wp-content/{folder}/{slug}/{src}"),
+        };
+        state.modules.push(ScriptModule {
+            src,
+            ..module.clone()
+        });
+        Ok(())
+    }
+
+    /// `wp_enqueue_script_module( $id )`, of a module registered or not (an
+    /// unregistered one prints nothing, as in PHP).
+    pub(crate) fn enqueue_module(&self, id: &str) -> Result<(), String> {
+        let mut state = lock(&self.0);
+        if state.admin {
+            return Err(UNSERVED.into());
+        }
+        if state.page.as_ref().is_none_or(|page| page.request_only) {
+            return Err(NO_PAGE.into());
+        }
+        if !state.module_queue.iter().any(|queued| queued == id) {
+            if state.module_queue.len() >= MODULES {
+                return Err(format!("at most {MODULES} script modules are enqueued"));
+            }
+            state.module_queue.push(id.into());
+        }
+        Ok(())
+    }
+
+    /// What the extensions did with script modules, for the page's head and
+    /// footer.
+    pub(crate) fn modules(&self) -> ExtensionModules {
+        let state = lock(&self.0);
+        let registered = state.modules.iter().map(|module| {
+            let version = match &module.version {
+                None => Value::Bool(false),
+                Some(version) if version.is_empty() => Value::Null,
+                Some(version) => Value::String(version.clone().into_bytes()),
+            };
+            let kind = |dynamic: &bool| if *dynamic { "dynamic" } else { "static" };
+            hyscribe_render::site::ScriptModule {
+                id: module.id.clone(),
+                src: module.src.clone(),
+                version,
+                dependencies: (module.deps.iter())
+                    .map(|(id, dynamic)| (id.clone(), kind(dynamic).into()))
+                    .collect(),
+                in_footer: module.in_footer,
+                fetchpriority: module.fetchpriority.clone(),
+            }
+        });
+        ExtensionModules {
+            registered: registered.collect(),
+            queue: state.module_queue.clone(),
+            imports: state.scripts.module_dependencies(),
         }
     }
 

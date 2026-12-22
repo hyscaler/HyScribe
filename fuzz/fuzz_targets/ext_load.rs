@@ -129,6 +129,12 @@ impl Site for Empty {
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Err("read only".into())
     }
+    fn script_module(&self, _: &str, _: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        Err("read only".into())
+    }
+    fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn settings_notices(&self, _: &[(String, String, String, String)]) -> Vec<u8> {
         Vec::new()
     }

@@ -344,6 +344,9 @@ pub struct State {
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
+    /// Each table's indexes as `SHOW INDEX` lists them: name, columns in
+    /// order and whether unique.
+    pub table_indexes: BTreeMap<String, Vec<crate::sys::db::Index>>,
     /// What `the_content` answers for each post; none for another.
     pub contents: BTreeMap<u64, Vec<u8>>,
     /// What `url_to_postid` answers for each URL; 0 for another.

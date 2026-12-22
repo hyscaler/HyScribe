@@ -626,6 +626,12 @@ pub trait Site: Send + Sync {
     /// them: name, type and collation; the server's error for a table that
     /// is not there.
     fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
+    /// Whether the table `table` is there.
+    fn has_table(&self, table: &str) -> Result<bool, String>;
+    /// `SHOW INDEX FROM table`, each index once: its name, its columns in
+    /// order and whether it is unique; the server's error for a table that
+    /// is not there.
+    fn indexes(&self, table: &str) -> Result<Vec<Index>, String>;
     /// `apply_filters( 'the_content', $post->post_content )` of post `id`, the
     /// global post, as a visitor sees it (its type checked): none for no post.
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread>;
@@ -680,6 +686,10 @@ pub enum Unread {
 /// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and
 /// its collation, none for a column without one.
 pub type Column = (String, String, Option<String>);
+
+/// A table's index as `SHOW INDEX` lists it: its name, its columns in order
+/// and whether it is unique.
+pub type Index = (String, Vec<String>, bool);
 
 /// Why `dbDelta()` made nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

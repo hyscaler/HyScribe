@@ -773,6 +773,17 @@ interface db {
     /// column's name, type and collation, which the helpers check their
     /// values against as `process_fields()` does.
     columns: func(table: string) -> result<list<tuple<string, string, option<string>>>, sdk-error>;
+
+    /// `SHOW TABLES LIKE $table` (0.9): whether the table is there, for a
+    /// table `[database]` grants, as an upgrade asks before it changes one.
+    table-exists: func(table: string) -> result<bool, sdk-error>;
+    /// `SHOW COLUMNS FROM $table LIKE $column` (0.9) of a table `[database]`
+    /// grants: whether the table has the column, false for no table.
+    column-exists: func(table: string, column: string) -> result<bool, sdk-error>;
+    /// `SHOW INDEX FROM $table` (0.9) of a table `[database]` grants: each
+    /// index's name (`PRIMARY` for the primary key), its columns in order
+    /// and whether it is unique.
+    indexes: func(table: string) -> result<list<tuple<string, list<string>, bool>>, sdk-error>;
 }
 
 /// `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and

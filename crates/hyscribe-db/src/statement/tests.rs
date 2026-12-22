@@ -945,6 +945,66 @@ async fn a_table_s_columns_as_show_full_columns_lists_them() {
     drop_log_table(&writer).await;
 }
 
+/// Whether a table is there and its indexes as `SHOW INDEX` lists them,
+/// from the read session and from the writer: the primary key first, a
+/// composite index with its columns in order, and a unique one told apart;
+/// a table not there answers the server's message, a name that is not plain
+/// the same without reaching the server, and a closed pool its error.
+#[tokio::test]
+async fn a_table_s_existence_and_indexes_as_show_index_lists_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS wp_hss_idx; CREATE TABLE wp_hss_idx (a int NOT NULL, \
+         b int NOT NULL, c int NOT NULL, PRIMARY KEY (a, b), KEY c_a (c, a), \
+         UNIQUE KEY b_c (b, c)) ENGINE=InnoDB",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let key = |name: &str, columns: &[&str], unique: bool| {
+        let columns = columns.iter().map(|column| column.to_string()).collect();
+        (name.to_string(), columns, unique)
+    };
+    let shown = vec![
+        key("PRIMARY", &["a", "b"], true),
+        key("b_c", &["b", "c"], true),
+        key("c_a", &["c", "a"], false),
+    ];
+    assert!(shown.is_sorted());
+    // The engines list unique keys before the others or in the order they
+    // were made; each key's columns are in order whichever they do.
+    let sorted = |mut listed: Vec<Index>| {
+        listed.sort();
+        listed
+    };
+    let listed = writer.indexes("wp_hss_idx").await.unwrap();
+    assert_eq!(
+        listed.first().map(|index| index.0.as_str()),
+        Some("PRIMARY")
+    );
+    assert_eq!(sorted(listed), shown);
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    assert_eq!(sorted(db.indexes("wp_hss_idx").await.unwrap()), shown);
+    assert!(writer.has_table("wp_hss_idx").await.unwrap());
+    assert!(!writer.has_table("wp_hss_nope").await.unwrap());
+    assert!(db.has_table("wp_hss_idx").await.unwrap());
+    assert!(!db.has_table("wp_hss_nope").await.unwrap());
+    let missing = db.indexes("wp_hss_nope").await.unwrap_err();
+    assert_eq!(missing.0, "Table 'wordpress.wp_hss_nope' doesn't exist");
+    for name in ["", "wp_hss_idx`; DROP TABLE wp_hss_idx; --", "wp posts"] {
+        let refused = db.indexes(name).await.unwrap_err();
+        assert_eq!(refused.0, format!("Table '{name}' doesn't exist"));
+    }
+    db.pool.close().await;
+    assert!(db.has_table("wp_hss_idx").await.is_err());
+    assert!(!db.indexes("wp_hss_idx").await.unwrap_err().0.is_empty());
+    sqlx::raw_sql("DROP TABLE wp_hss_idx")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+}
+
 /// A kill the server cannot be sent is logged, and the call goes on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kill_that_cannot_be_sent_is_logged() {

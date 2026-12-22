@@ -907,6 +907,24 @@ impl Site for TestSite {
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
         }
     }
+
+    fn has_table(&self, table: &str) -> Result<bool, String> {
+        Ok(self.columns(table).is_ok())
+    }
+
+    fn indexes(&self, table: &str) -> Result<Vec<Index>, String> {
+        match table {
+            "wp_ext_log" => Ok(vec![
+                ("PRIMARY".into(), vec!["id".into()], true),
+                (
+                    "level".into(),
+                    vec!["level".into(), "created".into()],
+                    false,
+                ),
+            ]),
+            _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
 }
 
 pub(crate) struct Loaded {

@@ -1630,6 +1630,31 @@ pub mod db {
             .and_then(|found| found.ok_or(SdkError::Failed(format!("no table {table}"))))
     }
 
+    /// An index: name, columns and whether unique.
+    pub type Index = (String, Vec<String>, bool);
+
+    /// Whether `columns` has `table`.
+    pub fn table_exists(table: &str) -> Result<bool, SdkError> {
+        live("db.table-exists", |state| state.columns.contains_key(table))
+    }
+
+    /// Whether `table` of `columns` has `column`, as the server matches names.
+    pub fn column_exists(table: &str, column: &str) -> Result<bool, SdkError> {
+        live("db.column-exists", |state| {
+            let columns = state.columns.get(table);
+            columns.is_some_and(|all| all.iter().any(|c| c.0.eq_ignore_ascii_case(column)))
+        })
+    }
+
+    /// The indexes `table_indexes` holds for `table`; a table without any
+    /// fails.
+    pub fn indexes(table: &str) -> Result<Vec<Index>, SdkError> {
+        live("db.indexes", |state| {
+            state.table_indexes.get(table).cloned()
+        })
+        .and_then(|found| found.ok_or(SdkError::Failed(format!("no table {table}"))))
+    }
+
     /// Keeps the statement in `statements` and answers the next of
     /// `answers`, or no rows.
     pub fn query(statement: &[Piece]) -> Result<Answer, SdkError> {

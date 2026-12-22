@@ -1,0 +1,1 @@
+CREATE TABLE wp_ext_fields (id bigint(20) unsigned NOT NULL AUTO_INCREMENT, v5 varchar(5) NOT NULL DEFAULT '', n int, c3 char(3) NOT NULL DEFAULT '', PRIMARY KEY (id), UNIQUE KEY v5_c3 (v5, c3), KEY n_v5 (n, v5), KEY c3 (c3)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci

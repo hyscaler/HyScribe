@@ -271,6 +271,12 @@ impl Site for Empty {
     fn columns(&self, _: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         Err(String::new())
     }
+    fn has_table(&self, _: &str) -> Result<bool, String> {
+        Err(String::new())
+    }
+    fn indexes(&self, _: &str) -> Result<Vec<hyscribe_ext::Index>, String> {
+        Err(String::new())
+    }
 }
 
 thread_local! {

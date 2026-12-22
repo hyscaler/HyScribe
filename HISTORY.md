@@ -32,6 +32,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A request writes at most 500 posts and terms, and a page view that wrote any is not kept in the page cache
 - Tests: the REST route of the test extension writes, changes, trashes, untrashes and deletes posts as a visitor and each role, with the answers of PHP's own functions recorded; a request's kinds, authors, slug rule and write count; each grant refusal
 
+## 2026-12-22: Reports' date functions and a table's shape for extensions
+
+- The SQL checker serves `STR_TO_DATE` and `CONVERT_TZ`, which a shop's reports use to read a date range and to bucket orders by day in the site's zone; the statements of a shop's reports (aggregates, `CASE`, subqueries, `UNION`, joins across its lookup tables and the posts, `INSERT ... SELECT`) pass the checker, and two of them over a zone given as an offset run over MariaDB and MySQL with PHP's rows (`reference/db/commerce.list`). A named zone reads the server's own zone tables, so it answers what the server answers
+- SDK 0.9: `db::table_exists`, `db::column_exists` and `db::indexes` answer `SHOW TABLES LIKE`, `SHOW COLUMNS ... LIKE` and `SHOW INDEX` for a table the manifest's `[database]` grants, so an upgrade asks what a site's tables hold before it changes them. A table that is not granted is denied, and no free-form `SHOW` is served
+- Tests: the same cases under PHP's `$wpdb` and under the test extension, in a page view and in an activation (`reference/db/shape-golden.sh`), on both engines; the checker's corpus of report statements and its refusals
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

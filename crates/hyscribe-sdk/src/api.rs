@@ -1661,6 +1661,8 @@ pub mod random {
 
 /// Files placed in the uploads folder, as `[uploads]` grants them.
 pub mod uploads {
+    use alloc::string::String;
+
     use super::SdkError;
     use crate::Value;
     use crate::sys::uploads as wit;
@@ -1687,6 +1689,25 @@ pub mod uploads {
     /// `.htaccess` of `htaccess`, `deny from all` or `Options -Indexes`.
     pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
         wit::protect_folder(folder, htaccess)
+    }
+
+    /// `wp_handle_upload()` of the file of this request that arrived as
+    /// `tmp_name` (SDK 0.9), kept in `folder` of the uploads folder, one of
+    /// `[uploads] folders` or below it, or the media library's year and
+    /// month folder when empty: PHP's array as JSON (`file` within the
+    /// uploads folder, `url`, `type`), or its `error` message. For the users
+    /// or visitors `[uploads] handle` names.
+    pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
+        wit::handle_upload(tmp_name, folder)
+    }
+
+    /// `media_handle_upload()` of that file attached to the post `post_id`,
+    /// 0 for none (SDK 0.9): the attachment's ID, or the `WP_Error`'s message.
+    pub fn media_handle_upload(
+        tmp_name: &str,
+        post_id: u64,
+    ) -> Result<Result<u64, String>, SdkError> {
+        wit::media_handle_upload(tmp_name, post_id)
     }
 }
 

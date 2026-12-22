@@ -191,10 +191,14 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
             .enumerate()
             .map(|(n, item)| checkbox(item, at + n))
             .collect();
-        let sensitive = if first == "Sensitive hooks" {
-            "<div class=\"notice notice-warning inline\"><p>They can change who is logged in, what they may do, or what is filtered.</p></div>"
-        } else {
-            ""
+        let sensitive = match first {
+            "Sensitive hooks" => {
+                "<div class=\"notice notice-warning inline\"><p>They can change who is logged in, what they may do, or what is filtered.</p></div>"
+            }
+            "Files it keeps from requests of" => {
+                "<div class=\"notice notice-warning inline\"><p>Visitors can then put files in the uploads folder, within the media library's checks.</p></div>"
+            }
+            _ => "",
         };
         rows.push_str(&format!(
             "<tr>\n<th scope=\"row\">{0}</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>{0}</span></legend>{1}</fieldset>{sensitive}</td>\n</tr>\n",

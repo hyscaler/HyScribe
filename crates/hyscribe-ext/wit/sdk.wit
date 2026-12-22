@@ -939,8 +939,10 @@ interface constants {
 /// places them: a file of the package copied in, its attachment, and a
 /// folder of the extension's own kept from the web. Served in the Plugins
 /// screen's actions and in `upgrade`, as the user acting; `failed`
-/// elsewhere. Each path is within the uploads folder, one the manifest
-/// grants, never through a link.
+/// elsewhere, but `handle-upload` and `media-handle-upload` (0.9), which
+/// keep a file of the request being served and are served in it. Each path
+/// is within the uploads folder, one the manifest grants, never through a
+/// link.
 interface uploads {
     use types.{value, sdk-error};
 
@@ -961,6 +963,25 @@ interface uploads {
     /// and its `.htaccess` of `htaccess` (`deny from all` or `Options
     /// -Indexes`), each where missing.
     protect-folder: func(folder: string, htaccess: string) -> result<_, sdk-error>;
+
+    /// `wp_handle_upload( $_FILES[ $field ], array( 'test_form' => false ) )`
+    /// of the file of the current request that arrived as `tmp-name` (0.9),
+    /// kept in the uploads folder under every check of the media library: the
+    /// upload's error and size, its real type against its name, `upload_mimes`,
+    /// no type that runs, the rules for SVG and HTML, and a sanitized name
+    /// made unique. `folder` is `[uploads] folders`' own or one below it, or
+    /// empty for the media library's year and month folder. Answers `file`
+    /// (within the uploads folder, never a server path), `url` and `type` as
+    /// JSON, or PHP's `error` message. Served in a request that carries the
+    /// file, for the users or visitors `[uploads] handle` names (`denied`
+    /// otherwise), at most 10 files and 64 MiB of a request.
+    handle-upload: func(tmp-name: string, folder: string) -> result<result<string, string>, sdk-error>;
+    /// `media_handle_upload()` of that file attached to the post `post-id`,
+    /// 0 for none (0.9): the upload as `handle-upload` makes it in the media
+    /// library's folder, its attachment, its sizes and metadata, `add_attachment`
+    /// fired. The attachment's ID, or PHP's `WP_Error` message. A parent
+    /// needs a user who may edit it.
+    media-handle-upload: func(tmp-name: string, post-id: u64) -> result<result<u64, string>, sdk-error>;
 }
 
 /// The cookies and headers of the request and of its answer (0.9), behind

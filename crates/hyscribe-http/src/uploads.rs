@@ -821,6 +821,19 @@ impl Uploads {
         (time, who): (&str, Who),
         sideload: bool,
     ) -> Result<Handled, Refused> {
+        self.handle_in(site, sent, (time, who), (sideload, None))
+    }
+
+    /// [`Uploads::handle`] that keeps the file in `folder` of the uploads
+    /// folder, as the `upload_dir` filter moves it, instead of its year and
+    /// month folder: the caller has checked the folder is one it may use.
+    pub(crate) fn handle_in(
+        &self,
+        site: &Site,
+        sent: Sent,
+        (time, who): (&str, Who),
+        (sideload, folder): (bool, Option<&str>),
+    ) -> Result<Handled, Refused> {
         let sent = match sideload {
             true => self.hooks.wp_handle_sideload_prefilter(sent),
             false => self.hooks.wp_handle_upload_prefilter(sent),
@@ -852,7 +865,7 @@ impl Uploads {
         if folder && (!default || !is_empty_string(option("upload_url_path"))) {
             return Err(Refused::Unported);
         }
-        let (file, url) = match self.write_file(site, time, &name, &sent.bytes, who) {
+        let (file, url) = match self.write_file(site, (time, folder), &name, &sent.bytes, who) {
             Ok(written) => written,
             Err(Unwritten::Folder(shown)) => {
                 return Err(Refused::Message(format!(
@@ -883,14 +896,18 @@ impl Uploads {
     fn write_file(
         &self,
         site: &Site,
-        time: &str,
+        (time, folder): (&str, Option<&str>),
         name: &[u8],
         bytes: &[u8],
         who: Who,
     ) -> Result<(String, Vec<u8>), Unwritten> {
-        let subdir = match is_empty_string(site.raw_option("uploads_use_yearmonth_folders")) {
-            true => String::new(),
-            false => {
+        let subdir = match (
+            folder,
+            is_empty_string(site.raw_option("uploads_use_yearmonth_folders")),
+        ) {
+            (Some(folder), _) => format!("/{folder}"),
+            (None, true) => String::new(),
+            (None, false) => {
                 let part = |range| time.get(range).unwrap_or_default();
                 format!("/{}/{}", part(0..4), part(5..7))
             }
@@ -937,7 +954,7 @@ impl Uploads {
             unfiltered_upload: false,
         };
         let (file, url) = self
-            .write_file(site, time, name.as_bytes(), bits, nobody)
+            .write_file(site, (time, None), name.as_bytes(), bits, nobody)
             .ok()?;
         Some(Handled {
             file,

@@ -207,6 +207,20 @@ impl Site for Empty {
     fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
         Err("read only".into())
     }
+    fn handle_upload(
+        &self,
+        _: &hyscribe_ext::UploadAsk,
+        _: &str,
+    ) -> Result<Result<hyscribe_ext::Kept, String>, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
+    fn media_handle_upload(
+        &self,
+        _: &hyscribe_ext::UploadAsk,
+        _: u64,
+    ) -> Result<Result<u64, String>, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Err("read only".into())
     }

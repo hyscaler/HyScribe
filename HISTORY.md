@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions keep the files of a request
+
+- An extension keeps a file sent with the request it serves in the uploads folder (`uploads::handle_upload`, as `wp_handle_upload()` does) and can make an attachment of it (`media_handle_upload`, with its sizes and metadata, as `media_handle_upload()` does), by the file's `tmp_name` alone
+- Both run the checks of the media library's own upload: the error and size, the real type against the name, `upload_mimes`, no type that runs, the rules for SVG and HTML, a sanitized unique name, the prefilters, and the store on disk or in the bucket; PHP's messages come back as the error. A folder is the year and month one, or one of the extension's own `[uploads] folders`
+- `[uploads] handle` names whose files it keeps: `users`, signed in users who may upload files, and `visitors`, anyone; the visitors' permission is shown unchecked with a warning. A request keeps at most 10 files and 16 MiB of them, and a page that kept a file is never cached
+- Tests: PHP's `wp_handle_upload()` and `media_handle_upload()` arrays, errors, numbered names, attachments and metadata over the test extension (`reference/upload-api/golden.sh`), and each refusal
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

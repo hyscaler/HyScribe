@@ -197,7 +197,7 @@ impl Uploads {
             })
             .map_err(refused_by)?;
         let name = edited_name(&edit.file);
-        let written = self.write_file(site, time, name.as_bytes(), &edited.bytes, who);
+        let written = self.write_file(site, (time, None), name.as_bytes(), &edited.bytes, who);
         let (file, url) = written.map_err(|_| refused_by(Stopped::Save))?;
         let handled = Handled {
             file,

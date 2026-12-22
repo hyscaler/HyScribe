@@ -51,7 +51,7 @@ filters = [
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
-  "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
+  "ext_posts", "ext_superglobals", "ext_uploads", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
@@ -76,6 +76,7 @@ read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 [uploads]
 files = ["ext-placeholder.png"]
 folders = ["ext_uploads", "ext-logs"]
+handle = ["users", "visitors"]
 
 [meta]
 keys = ["_ext", "_ext_*"]

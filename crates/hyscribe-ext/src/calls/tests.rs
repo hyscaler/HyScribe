@@ -1074,6 +1074,86 @@ fn uploads_are_checked_before_the_site() {
     assert_eq!(protect_folder(state, "logs", "Options -Indexes"), none());
 }
 
+/// A request's files are kept for the users or visitors the manifest names,
+/// in a folder it grants, and what the site answers crosses as it is: PHP's
+/// error as the inner error, a refusal as `denied`, a failure as `failed`.
+#[test]
+fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
+    let engine = wasmtime::Engine::default();
+    let clock = crate::clock::machine();
+    let slug: Arc<str> = Arc::from("ext");
+    let grants = |handle: &[&str]| {
+        Arc::new(crate::Grants {
+            upload_handle: handle.iter().map(|who| who.to_string()).collect(),
+            upload_folders: ["logs".to_string()].into(),
+            ..crate::Grants::default()
+        })
+    };
+    let none_granted = grants(&[]);
+    let mut store = State::store(
+        &engine,
+        (&none_granted, &slug),
+        Phase::Init,
+        1 << 20,
+        &clock,
+    );
+    let state = store.data_mut();
+    let handle = "files of a request are not kept: not in the manifest's [uploads] handle";
+    assert_eq!(
+        handle_upload(state, "ok".into(), ""),
+        Err(SdkError::Denied(handle.into()))
+    );
+    assert_eq!(
+        media_handle_upload(state, "ok".into(), 0),
+        Err(SdkError::Denied(handle.into()))
+    );
+    state.grants = grants(&["visitors"]);
+    let outside = "x is not a folder the manifest's [uploads] grants";
+    assert_eq!(
+        handle_upload(state, "ok".into(), "x"),
+        Err(SdkError::Denied(outside.into()))
+    );
+    // Granted, but in `init`, which has no request.
+    let none = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(handle_upload(state, "ok".into(), "logs"), none);
+    assert_eq!(media_handle_upload(state, "ok".into(), 0), none);
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let json = r#"{"file":"logs\/ok","url":"http:\/\/x.test\/logs\/ok","type":"text\/plain"}"#;
+    assert_eq!(
+        handle_upload(state, "ok".into(), "logs"),
+        Ok(Ok(json.into()))
+    );
+    let error = "Sorry, you are not allowed to upload this file type.";
+    assert_eq!(
+        handle_upload(state, "refused".into(), "logs"),
+        Ok(Err(error.into()))
+    );
+    assert_eq!(
+        handle_upload(state, "denied".into(), "logs"),
+        Err(SdkError::Denied("no".into()))
+    );
+    let fault = SdkError::Failed("the database went away".into());
+    assert_eq!(
+        handle_upload(state, "failed".into(), ""),
+        Err(fault.clone())
+    );
+    assert_eq!(media_handle_upload(state, "ok".into(), 4), Ok(Ok(9)));
+    assert_eq!(
+        media_handle_upload(state, "refused".into(), 0),
+        Ok(Err("File is empty.".into()))
+    );
+    assert_eq!(
+        media_handle_upload(state, "denied".into(), 0),
+        Err(SdkError::Denied("no".into()))
+    );
+    assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault));
+}
+
 /// A package's file is a plain file of its `public/` folder, no larger
 /// than 16 MiB, never a path or link leading out of it.
 #[test]

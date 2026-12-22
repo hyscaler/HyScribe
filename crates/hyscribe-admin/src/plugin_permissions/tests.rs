@@ -67,6 +67,38 @@ fn shown(plugin: &Permissions, said: Said) -> String {
     }
 }
 
+/// What a plugin keeps of the files of requests is warned of, the visitors'
+/// permission unchecked until decided.
+#[test]
+fn keeping_files_of_requests_is_warned_of() {
+    let mut plugin = permissions(false);
+    plugin.items = vec![
+        permission(
+            "uploads.handle:users",
+            "Files it keeps from requests of",
+            Standing::Pending,
+        ),
+        Permission {
+            cautious: true,
+            ..permission(
+                "uploads.handle:visitors",
+                "Files it keeps from requests of",
+                Standing::Pending,
+            )
+        },
+    ];
+    let page = shown(&plugin, Said::Nothing);
+    assert!(
+        page.contains("value=\"uploads.handle:users\" checked='checked' /> users"),
+        "{page}"
+    );
+    assert!(
+        page.contains("value=\"uploads.handle:visitors\" /> visitors"),
+        "{page}"
+    );
+    assert!(page.contains("<p>Visitors can then put files in the uploads folder, within the media library's checks.</p>"));
+}
+
 /// Each group a row, each permission a checkbox: required ones checked and
 /// disabled, undecided ones checked unless cautious, decided ones as
 /// decided; the posted SHA-256 and the nonce of the plugin's save.

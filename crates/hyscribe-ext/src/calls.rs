@@ -32,9 +32,9 @@ use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Kept, Message, NewPost, ObjectKind, Outgoing,
+    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unkept,
+    Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -1846,6 +1846,66 @@ fn generate_metadata(state: &State, id: u64, file: &str) -> Result<Lifted, SdkEr
         .attachment_metadata(id, file)
         .map_err(failed)?;
     crossed(&meta)
+}
+
+/// What a call that keeps a file of the request answers: PHP's own error
+/// message, or the value.
+type Upload<T> = Result<T, String>;
+
+/// `wp_handle_upload()` of the file of the request that arrived as
+/// `tmp_name`, kept in `folder` of the uploads folder (the media library's
+/// own when empty): `file` within the uploads folder, `url` and `type` as
+/// JSON, or the `error` PHP gives.
+fn handle_upload(
+    state: &State,
+    tmp_name: String,
+    folder: &str,
+) -> Result<Upload<String>, SdkError> {
+    let who = state.grants.upload_handlers().map_err(denied)?;
+    state.grants.upload_target(folder).map_err(denied)?;
+    let ask = UploadAsk { tmp_name, who };
+    let kept = state.site()?.handle_upload(&ask, folder).map_err(unkept)?;
+    match kept {
+        Ok(kept) => kept_json(kept).map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+/// `wp_handle_upload()`'s `file`, `url` and `type` as JSON.
+fn kept_json(kept: Kept) -> Result<String, SdkError> {
+    let field =
+        |name: &str, text: String| (Key::String(name.into()), Value::String(text.into_bytes()));
+    let list = vec![
+        field("file", kept.file),
+        field("url", kept.url),
+        field("type", kept.mime),
+    ];
+    let json = json_encode(&Value::Array(list));
+    let json = json.map(|json| String::from_utf8_lossy(&json).into_owned());
+    json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
+/// What a refused or failed keep of a file answers.
+fn unkept(why: Unkept) -> SdkError {
+    match why {
+        Unkept::Denied(why) => denied(why),
+        Unkept::Failed(why) => failed(why),
+    }
+}
+
+/// `media_handle_upload()` of that file attached to post `post`, 0 for
+/// none: the attachment's ID.
+fn media_handle_upload(
+    state: &State,
+    tmp_name: String,
+    post: u64,
+) -> Result<Upload<u64>, SdkError> {
+    let who = state.grants.upload_handlers().map_err(denied)?;
+    let ask = UploadAsk { tmp_name, who };
+    state
+        .site()?
+        .media_handle_upload(&ask, post)
+        .map_err(unkept)
 }
 
 /// A folder of the extension's own made and kept from the web as
@@ -3772,6 +3832,12 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
                 answer(protect_folder(cx.data(), &folder, &htaccess))
+            },
+            func_wrap "handle-upload" => |cx: Cx<'_>, (tmp_name, folder): (String, String)| {
+                answer(handle_upload(cx.data(), tmp_name, &folder))
+            },
+            func_wrap "media-handle-upload" => |cx: Cx<'_>, (tmp_name, post): (String, u64)| {
+                answer(media_handle_upload(cx.data(), tmp_name, post))
             },
         }),
         interface!(linker, "constants", 7, {

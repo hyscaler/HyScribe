@@ -1835,6 +1835,7 @@ pub mod uploads {
     //! `uploads`: each call kept in `State::placed`.
 
     use alloc::format;
+    use alloc::string::String;
 
     use super::live;
     use super::types::{SdkError, Value as Wire};
@@ -1864,6 +1865,38 @@ pub mod uploads {
     pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
         let call = format!("protect {folder} {htaccess}");
         live("uploads.protect-folder", |state| state.placed.push(call))
+    }
+
+    /// PHP's answer for a name no file of the request has.
+    const NOT_UPLOADED: &str = "Specified file failed upload test.";
+
+    /// The file `tmp_name` kept at `folder`, named as it arrived.
+    pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
+        let call = format!("handle {tmp_name} {folder}");
+        live("uploads.handle-upload", |state| {
+            state.placed.push(call);
+            match state.uploads.contains_key(tmp_name) {
+                true => Ok(format!(
+                    "{{\"file\":\"{folder}/{tmp_name}\",\"url\":\"/{folder}/{tmp_name}\",\"type\":\"text\\/plain\"}}"
+                )),
+                false => Err(NOT_UPLOADED.into()),
+            }
+        })
+    }
+
+    /// The attachment's ID is its call's place in `State::placed`.
+    pub fn media_handle_upload(
+        tmp_name: &str,
+        post_id: u64,
+    ) -> Result<Result<u64, String>, SdkError> {
+        let call = format!("media {tmp_name} {post_id}");
+        live("uploads.media-handle-upload", |state| {
+            state.placed.push(call);
+            match state.uploads.contains_key(tmp_name) {
+                true => Ok(state.placed.len() as u64),
+                false => Err(NOT_UPLOADED.into()),
+            }
+        })
     }
 }
 

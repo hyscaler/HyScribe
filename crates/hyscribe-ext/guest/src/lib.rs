@@ -28,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
+    ObjectKind, Plugin, SdkError, Value, admin, attachments, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, widgets,
 };
@@ -112,6 +112,7 @@ hyscribe_sdk::callbacks! {
         Posts => posts_round,
         Parsed => parsed,
         Superglobals => superglobals_round,
+        Keep => keep_round,
         Form => form_route,
         Scripts => scripts,
         Block => block,
@@ -720,6 +721,8 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-sidebar-{hex}")]
             } else if on == "usermeta" {
                 vec![format!("ext-bios-{}", bios())]
+            } else if matches!(on, "keep" | "keep-folder" | "keep-media" | "keep-parent" | "keep-forged") {
+                vec![format!("ext-kept-{}", keep(on))]
             } else {
                 let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
                 let mut added = vec!["ext-body".into(), format!("ext-n{calls}")];
@@ -2254,6 +2257,98 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &context::get("check_admin_referer", &["a".into(), Value::Json("[1]".into())]),
         &context::get("check_admin_referer", &[Value::Json("[1]".into()), "n".into()]),
     ])
+}
+
+/// The uploads URL, or the uploads folder's other `wp_upload_dir()` field `name`.
+fn upload_field(name: &str) -> String {
+    let key = format!("\"{name}\":\"");
+    match urls::wp_upload_dir(None) {
+        Ok(Value::Json(json)) => json
+            .split(key.as_str())
+            .nth(1)
+            .unwrap_or_default()
+            .split('"')
+            .next()
+            .unwrap_or_default()
+            .replace("\\/", "/"),
+        _ => String::new(),
+    }
+}
+
+/// `text` with the uploads URL as `%base%` and the media library's year and
+/// month folder, which the date gives, as `%ym%/`.
+fn masked(text: &str, base: &str) -> String {
+    let text = if base.is_empty() { text.to_string() } else { text.replace(base, "%base%") };
+    let bytes = text.as_bytes();
+    let month = |w: &[u8]| {
+        w.len() == 8
+            && w[..4].iter().all(u8::is_ascii_digit)
+            && w[4] == b'/'
+            && w[5..7].iter().all(u8::is_ascii_digit)
+            && w[7] == b'/'
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let preceded = at > 0 && matches!(bytes[at - 1], b'/' | b'"');
+        if preceded && bytes.get(at..at + 8).is_some_and(month) {
+            out.extend_from_slice(b"%ym%/");
+            at += 8;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The files of the request kept in the uploads folder as the PHP plugin
+/// keeps them: `wp_handle_upload()`'s array, in a folder of its own in
+/// `keep-folder`, or `media_handle_upload()`'s attachment in `keep-media`,
+/// its URL and metadata; PHP's error where it gives one.
+fn keep(mode: &str) -> String {
+    let files = superglobals::files().unwrap_or_default();
+    let named = files.split('"').skip(1).step_by(2);
+    let mut kept: Vec<&str> = named.filter(|tmp| superglobals::uploaded(tmp).is_some()).collect();
+    // Names no file of the request has, as a form could forge them.
+    if mode == "keep-forged" {
+        kept = vec!["/etc/passwd", "hyscribe-upload-9"];
+    }
+    let shown: Vec<String> = kept
+        .into_iter()
+        .map(|tmp| match mode {
+            "keep-media" | "keep-parent" => {
+                let parent = u64::from(mode == "keep-parent");
+                match uploads::media_handle_upload(tmp, parent) {
+                    Ok(Ok(id)) => {
+                        let url = attachments::url(id).ok().flatten().unwrap_or_default();
+                        let meta = attachments::metadata(id).ok().flatten().unwrap_or_default();
+                        format!("media {url} {meta}")
+                    }
+                    Ok(Err(error)) => format!("error {error}"),
+                    Err(error) => format!("sdk {error:?}"),
+                }
+            }
+            _ => {
+                let folder = if mode == "keep-folder" { "ext_uploads" } else { "" };
+                match uploads::handle_upload(tmp, folder) {
+                    Ok(Ok(json)) => json,
+                    Ok(Err(error)) => format!("error {error}"),
+                    Err(error) => format!("sdk {error:?}"),
+                }
+            }
+        })
+        .collect();
+    masked(&shown.join(" ; ").replace("\\/", "/"), &upload_field("baseurl"))
+}
+
+/// `ext_uploads`: the files of the request, kept as the mode its argument
+/// names.
+fn keep_round(args: Vec<Value>) -> Answer {
+    match args.first() {
+        Some(Value::Text(mode)) => text(keep(mode)),
+        _ => Err("a mode is text".into()),
+    }
 }
 
 /// The route a form posts to: the request, and its superglobals.
@@ -4268,6 +4363,7 @@ const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
+    ("ext_uploads", Cb::Keep, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
     ("ext_sql", Cb::Sql, 10, 4),
     ("ext_fields", Cb::Fields, 10, 7),

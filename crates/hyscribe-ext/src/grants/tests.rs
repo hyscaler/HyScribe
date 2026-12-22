@@ -47,6 +47,7 @@ fn grants() -> Grants {
         constants: set(&["WC_REMOVE_ALL_DATA"]),
         upload_files: set(&[]),
         upload_folders: set(&[]),
+        upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
@@ -1021,6 +1022,63 @@ fn uploads_are_placed_as_granted() {
             vec!["logs".to_string()]
         )
     );
+}
+
+/// `[uploads] handle` names users, visitors or both; none keeps nothing, and
+/// a folder for a file of the request is the media library's own or one of
+/// its folders or below, never a hidden or a leading-out path.
+#[test]
+fn a_requests_files_are_kept_as_granted() {
+    let none = Grants::default();
+    let why = "files of a request are not kept: not in the manifest's [uploads] handle";
+    assert_eq!(none.upload_handlers(), Err(why.to_string()));
+    let users = Grants {
+        upload_handle: set(&["users"]),
+        ..Grants::default()
+    };
+    let who = Uploaders {
+        users: true,
+        visitors: false,
+    };
+    assert_eq!(users.upload_handlers(), Ok(who));
+    let both = Grants {
+        upload_handle: set(&["users", "visitors"]),
+        upload_folders: set(&["logs", "a/b"]),
+        ..Grants::default()
+    };
+    let who = Uploaders {
+        users: true,
+        visitors: true,
+    };
+    assert_eq!(both.upload_handlers(), Ok(who));
+    for folder in ["", "logs", "logs/2026", "a/b", "a/b/c"] {
+        assert_eq!(both.upload_target(folder), Ok(()), "{folder}");
+    }
+    for folder in [
+        "a",
+        "logsx",
+        "logs/",
+        "logs//x",
+        "logs/../x",
+        "logs/.hidden",
+        "other",
+        "/logs",
+        "logs\\x",
+    ] {
+        let why = format!("{folder} is not a folder the manifest's [uploads] grants");
+        assert_eq!(both.upload_target(folder), Err(why), "{folder}");
+    }
+    // A file of the request with no folder of its own is the library's.
+    assert_eq!(none.upload_target(""), Ok(()));
+    let named = Grants {
+        upload_handle: set(&["everyone"]),
+        ..Grants::default()
+    };
+    let why = "[uploads] handle everyone is not one of users and visitors";
+    assert_eq!(named.check(), Err(why.to_string()));
+    let listed = both.listed();
+    let who = vec!["users".to_string(), "visitors".into()];
+    assert!(listed.contains(&("Files it keeps from requests of", who)));
 }
 
 /// The cookies it sets are its own, spelled in letters, digits, `_` and

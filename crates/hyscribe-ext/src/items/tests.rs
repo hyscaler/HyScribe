@@ -62,6 +62,8 @@ fn every_grant_is_an_item() {
         "constants.read:WC_REMOVE_ALL_DATA",
         "uploads.files:ext-placeholder.png",
         "uploads.folders:ext_uploads",
+        "uploads.handle:users",
+        "uploads.handle:visitors",
         "database.own:ext_log",
         "database.read:users",
         "database.write:postmeta",
@@ -214,6 +216,7 @@ fn marked() -> Grants {
         constants: one(),
         upload_files: one(),
         upload_folders: one(),
+        upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
         read_headers: one(),
@@ -439,6 +442,19 @@ fn every_item_is_described() {
         said("http.hosts:api.test"),
         ("Sends requests to", "api.test".into())
     );
+    let kept = "Files it keeps from requests of";
+    assert_eq!(
+        said("uploads.handle:users"),
+        (
+            kept,
+            "files sent by signed in users who may upload files".into()
+        )
+    );
+    assert_eq!(
+        said("uploads.handle:visitors"),
+        (kept, "files sent by anyone, visitors included".into())
+    );
+    assert_eq!(said("uploads.handle:others"), (kept, "others".into()));
     // A capability that reaches past content says so; any other is its name.
     let (heading, words) = said("roles.core_capabilities:level_9");
     assert_eq!(heading, "WordPress capabilities its roles hold");
@@ -466,6 +482,7 @@ fn the_cautious_items() {
         "users.logins",
         "database.personal",
         "database.write:postmeta",
+        "uploads.handle:visitors",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
     ] {
@@ -478,6 +495,7 @@ fn the_cautious_items() {
         "users.profiles",
         "database.write:ext_fields",
         "database.read:posts",
+        "uploads.handle:users",
         "roles.copy_from:author",
     ] {
         assert!(!cautious(item, &holds), "{item}");

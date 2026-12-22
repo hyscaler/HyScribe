@@ -48,6 +48,10 @@ pub const HEADERS: &str = "0.9";
 /// routes, page views and hs-admin screens.
 pub const POST_WRITES: &str = "0.9";
 
+/// The first SDK with `[uploads] handle`: a request's files kept in the
+/// uploads folder.
+pub const HANDLE_UPLOADS: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -192,6 +196,7 @@ impl Manifest {
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
                 upload_folders: uploads.names("folders"),
+                upload_handle: uploads.names("handle"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -319,6 +324,11 @@ impl Manifest {
                 "[capabilities] post_writes",
                 &self.grants.post_writes,
                 POST_WRITES,
+            ),
+            (
+                "[uploads] handle",
+                &self.grants.upload_handle,
+                HANDLE_UPLOADS,
             ),
         ];
         let early = keys

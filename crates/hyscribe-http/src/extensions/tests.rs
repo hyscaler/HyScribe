@@ -2176,6 +2176,63 @@ async fn an_action_s_uploads_are_its_site_s() {
     }
 }
 
+/// A refused upload answers as PHP words it: its message as the error, what
+/// is not ported or failed as a failure.
+#[test]
+fn a_refused_upload_answers_in_php_s_words() {
+    use crate::uploads::Refused;
+    let error = |message: &str| Ok(Err(message.to_string()));
+    let failed = |why: &str| Err(Unkept::Failed(why.into()));
+    assert_eq!(refusal::<u64>(Refused::Message("m".into())), error("m"));
+    assert_eq!(
+        refusal::<u64>(Refused::Error("code", "text", 400)),
+        error("text")
+    );
+    assert_eq!(refusal::<u64>(Refused::Unported), failed(UNSERVED));
+    assert_eq!(refusal::<u64>(Refused::Failed("f".into())), failed("f"));
+    assert_eq!(refusal::<u64>(Refused::Invalid("i".into())), failed("i"));
+}
+
+/// A file of `$_FILES` is found by its `tmp_name`, whatever else is there.
+#[test]
+fn a_file_is_found_by_its_tmp_name() {
+    let files =
+        b"f[name]=a.txt&f[type]=text%2Fplain&f[tmp_name]=t1&g[name]=b&g[tmp_name]=t2&n[x]=1&k=1";
+    let files = hyscribe_phpser::parse_str(files);
+    let found = |tmp| sent_entry(&files, tmp);
+    assert_eq!(
+        found("t1"),
+        Some((b"a.txt".to_vec(), b"text/plain".to_vec()))
+    );
+    assert_eq!(found("t2"), Some((b"b".to_vec(), Vec::new())));
+    assert_eq!(found("t3"), None);
+    assert_eq!(sent_entry(&Value::Null, "t1"), None);
+}
+
+/// Without a request's site, a file of it is kept nowhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_kept_only_in_a_request() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let who = hyscribe_ext::Uploaders {
+        users: true,
+        visitors: true,
+    };
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who,
+    };
+    let kept = asked(&live, move |live| {
+        (
+            live.handle_upload(&ask, ""),
+            live.media_handle_upload(&ask, 0),
+        )
+    });
+    let (handled, made) = kept.await;
+    assert!(matches!(handled, Err(Unkept::Failed(_))), "{handled:?}");
+    assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
+}
+
 /// A request header sent twice is listed once, its values joined as PHP's
 /// server interface joins them.
 #[test]

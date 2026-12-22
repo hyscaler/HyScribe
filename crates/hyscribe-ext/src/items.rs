@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 34] = [
+const LISTS: [(&str, List); 35] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -58,6 +58,7 @@ const LISTS: [(&str, List); 34] = [
     ("constants.read", |g| &mut g.constants),
     ("uploads.files", |g| &mut g.upload_files),
     ("uploads.folders", |g| &mut g.upload_folders),
+    ("uploads.handle", |g| &mut g.upload_handle),
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
@@ -113,7 +114,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 41] = [
+pub const HEADINGS: [(&str, &str); 42] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -149,6 +150,7 @@ pub const HEADINGS: [(&str, &str); 41] = [
     ("constants.read", "Constants it reads"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
+    ("uploads.handle", "Files it keeps from requests of"),
     ("request.set_cookies", "Cookies it sets"),
     ("request.script_cookies", "Cookies it lets scripts read"),
     ("headers.read", "Request headers it reads"),
@@ -197,6 +199,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             Some(what) => what.into(),
             None => name.into(),
         },
+        "uploads.handle" => match name {
+            "users" => "files sent by signed in users who may upload files".into(),
+            "visitors" => "files sent by anyone, visitors included".into(),
+            other => other.into(),
+        },
         "database.read" => match crate::tables::shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.into(),
@@ -227,6 +234,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
         "hooks.sensitive" | "http.hosts" => true,
+        "uploads.handle" => name == "visitors",
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
@@ -387,6 +395,7 @@ fn every_field(grants: Grants, tables: Tables) {
         constants: _,
         upload_files: _,
         upload_folders: _,
+        upload_handle: _,
         set_cookies: _,
         script_cookies: _,
         read_headers: _,

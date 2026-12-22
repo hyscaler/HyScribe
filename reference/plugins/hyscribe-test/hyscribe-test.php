@@ -35,6 +35,11 @@
  *   `body_class` a class for what `parse_request` read and one showing a
  *   form posted to the page; while it is `context`, `body_class` gains
  *   what the page context and the escaping functions answer instead (SDK 0.6)
+ * - while it is `keep`, `keep-folder`, `keep-media`, `keep-parent` or
+ *   `keep-forged`, `body_class` gains one class showing the files of the
+ *   request kept in the uploads folder (SDK 0.9): `wp_handle_upload()`'s
+ *   array, in a folder of the plugin's own, or `media_handle_upload()`'s
+ *   attachment, or what PHP answers for a file the request does not have
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
  *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
@@ -867,11 +872,85 @@ function hyscribe_test_bios() {
 	return sprintf( '1-%d-701-%d-704-%d', $count( 1 ), $count( 701 ), $count( 704 ) );
 }
 
+// While `ext_hooks` is `keep`, `keep-folder`, `keep-media`, `keep-parent` or
+// `keep-forged`: the files of the request kept in the uploads folder, as the
+// extension keeps them through the SDK's `uploads::handle_upload()` and
+// `media_handle_upload()`: `wp_handle_upload()`'s array (its `file` within
+// the uploads folder) as JSON, in the folder `ext_uploads` in `keep-folder`,
+// or `media_handle_upload()`'s attachment, its URL and its metadata, PHP's
+// error where it gives one; the uploads URL as %base% and the year and month
+// folder as %ym%/.
+function hyscribe_test_keep( $mode ) {
+	$dir    = wp_upload_dir();
+	$files  = array();
+	foreach ( $_FILES as $name => $file ) {
+		if ( is_array( $file ) && is_string( $file['tmp_name'] ) && '' !== $file['tmp_name'] ) {
+			$files[ $name ] = $file;
+		}
+	}
+	if ( 'keep-forged' === $mode ) {
+		$forged = array( 'name' => 'x', 'type' => '', 'size' => 1, 'error' => 0 );
+		$files  = array(
+			'forged-1' => array_merge( $forged, array( 'tmp_name' => '/etc/passwd' ) ),
+			'forged-2' => array_merge( $forged, array( 'tmp_name' => 'hyscribe-upload-9' ) ),
+		);
+	}
+	if ( 'keep-folder' === $mode ) {
+		$move = function ( $dirs ) {
+			$dirs['subdir'] = '/ext_uploads';
+			$dirs['path']   = $dirs['basedir'] . '/ext_uploads';
+			$dirs['url']    = $dirs['baseurl'] . '/ext_uploads';
+			return $dirs;
+		};
+		add_filter( 'upload_dir', $move );
+	}
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/image.php';
+	require_once ABSPATH . 'wp-admin/includes/media.php';
+	// `get_post( 0 )` is the global post, whose date `media_handle_upload()`
+	// then files an upload under; the extension's attachment is dated now.
+	$page = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+	unset( $GLOBALS['post'] );
+	$shown = array();
+	foreach ( $files as $name => $file ) {
+		if ( in_array( $mode, array( 'keep-media', 'keep-parent' ), true ) ) {
+			$_FILES[ $name ] = $file;
+			$id              = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
+			if ( is_wp_error( $id ) ) {
+				$shown[] = 'error ' . $id->get_error_message();
+				continue;
+			}
+			$meta    = wp_get_attachment_metadata( $id );
+			$shown[] = 'media ' . (string) wp_get_attachment_url( $id ) . ' ' . ( false === $meta ? '' : wp_json_encode( $meta, JSON_UNESCAPED_SLASHES ) );
+			continue;
+		}
+		$result = wp_handle_upload( $file, array( 'test_form' => false ) );
+		if ( isset( $result['error'] ) ) {
+			$shown[] = 'error ' . $result['error'];
+			continue;
+		}
+		$result['file'] = substr( $result['file'], strlen( $dir['basedir'] ) + 1 );
+		$shown[]        = wp_json_encode( $result, JSON_UNESCAPED_SLASHES );
+	}
+	if ( null !== $page ) {
+		$GLOBALS['post'] = $page;
+	}
+	if ( 'keep-folder' === $mode ) {
+		remove_filter( 'upload_dir', $move );
+	}
+	$text = str_replace( $dir['baseurl'], '%base%', implode( ' ; ', $shown ) );
+	return preg_replace( '#(?<=[/"])[0-9]{4}/[0-9]{2}/#', '%ym%/', $text );
+}
+
 add_filter(
 	'body_class',
 	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context, &$hyscribe_test_parsed ) {
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
+		}
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged' ), true ) ) {
+			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
+			return $classes;
 		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
 			return $classes;

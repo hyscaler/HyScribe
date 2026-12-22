@@ -21,7 +21,7 @@ use hyscribe_ext::sql::{
 use hyscribe_ext::{
     Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, NewPost, ObjectKind,
     Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals, TermCall, Termed,
-    Unmade,
+    Unkept, Unmade, UploadAsk,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -359,6 +359,25 @@ impl Posting {
     }
 }
 
+/// The `name` and `type` of the entry of `$_FILES` whose `tmp_name` is
+/// `tmp_name`, one of a field of a single file.
+fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let field =
+        |entry: &[(Key, Value)], name: &str| lookup(entry, name).map(|value| value.to_php_string());
+    let fields = files.as_array()?;
+    let found = fields.iter().find_map(|(_, entry)| {
+        let entry = entry.as_array()?;
+        let named = field(entry, "tmp_name")?;
+        (named == tmp_name.as_bytes()).then(|| {
+            (
+                field(entry, "name").unwrap_or_default(),
+                field(entry, "type").unwrap_or_default(),
+            )
+        })
+    });
+    found
+}
+
 /// The mail transport of an extension's `wp_mail()`, and the runtime that
 /// sends through it.
 struct Mailing(Arc<Mailer>, Handle);
@@ -372,12 +391,24 @@ pub(crate) struct Held(
     std::sync::atomic::AtomicBool,
     /// The post writes the request's extensions made.
     std::sync::atomic::AtomicU32,
+    /// The files of the request they asked to keep, and their bytes.
+    std::sync::atomic::AtomicU32,
+    std::sync::atomic::AtomicU64,
 );
 
 /// The most post writes (inserts, updates, trashes, deletes and term writes)
 /// the extensions of one request make, so a hook looping over them cannot
 /// write without end inside the request's time.
 const MAX_POST_WRITES: u32 = 500;
+
+/// The most files of a request its extensions keep in the uploads folder,
+/// and the least bytes of them that are allowed, twice `UPLOAD_MAX_SIZE`
+/// where that is more, so a hook looping over them cannot fill the disk.
+const MAX_KEPT_FILES: u32 = 10;
+const MAX_KEPT_BYTES: u64 = 16 << 20;
+
+/// What PHP answers for a name no upload of the request has (`is_uploaded_file()`).
+const NOT_UPLOADED: &str = "Specified file failed upload test.";
 
 /// The files of a request that arrived, by their `tmp_name`: slices of its
 /// body, as no file is written.
@@ -1892,9 +1923,173 @@ impl hyscribe_ext::Site for Live {
             .protect(folder, htaccess.as_bytes())
             .map_err(failed)
     }
+
+    /// `wp_handle_upload()` of a file of the request, under the media
+    /// library's checks, for a user the manifest keeps files of.
+    fn handle_upload(
+        &self,
+        ask: &UploadAsk,
+        folder: &str,
+    ) -> Result<Result<hyscribe_ext::Kept, String>, Unkept> {
+        let kept = match self.keeping(ask)? {
+            Ok(kept) => kept,
+            Err(error) => return Ok(Err(error)),
+        };
+        let time = crate::uploads::attach::upload_time(&kept.site, None, crate::now());
+        let folder = Some(folder).filter(|folder| !folder.is_empty());
+        let handled =
+            kept.uploads
+                .handle_in(&kept.site, kept.sent, (&time, kept.who), (false, folder));
+        match handled {
+            Ok(handled) => Ok(Ok(hyscribe_ext::Kept {
+                file: handled.file,
+                url: String::from_utf8_lossy(&handled.url).into_owned(),
+                mime: handled.mime,
+            })),
+            Err(refused) => refusal(refused),
+        }
+    }
+
+    /// `media_handle_upload()` of a file of the request: the same checks and
+    /// its attachment, its sizes and metadata, as the media library makes it.
+    fn media_handle_upload(
+        &self,
+        ask: &UploadAsk,
+        post: u64,
+    ) -> Result<Result<u64, String>, Unkept> {
+        let kept = match self.keeping(ask)? {
+            Ok(kept) => kept,
+            Err(error) => return Ok(Err(error)),
+        };
+        let user = self.current();
+        let parent = if post == 0 {
+            None
+        } else {
+            let edit = [Value::Int(i64::try_from(post).unwrap_or_default())];
+            let site = (&*kept.site, kept.handle.clone(), crate::now());
+            if !user_can(site, user, ("edit_post", &edit)) {
+                let why = format!("post {post} is not one the user may edit");
+                return Err(Unkept::Denied(why));
+            }
+            let found =
+                tokio::task::block_in_place(|| kept.handle.block_on(kept.site.db.post(post)));
+            found.map_err(|why| Unkept::Failed(failed(why)))?
+        };
+        let time = crate::uploads::attach::upload_time(&kept.site, parent, crate::now());
+        let prepared =
+            kept.uploads
+                .media_handle_upload(&kept.site, kept.sent, post, (&time, kept.who));
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(refused) => return refusal(refused),
+        };
+        let writer = kept
+            .site
+            .writer
+            .clone()
+            .ok_or(Unkept::Failed(READ_ONLY.into()))?;
+        let ctx = Context {
+            user,
+            can_publish: false,
+            home: kept.site.home.as_bytes().to_vec(),
+            upload_host: hyscribe_render::link::host(kept.site.raw_option("siteurl")),
+            unfiltered_html: kept.who.unfiltered_html,
+            constants: kept.site.constants,
+            now: crate::now(),
+        };
+        let actions = crate::uploads::attach::Actions::Pool(&writer);
+        let made = tokio::task::block_in_place(|| {
+            let made = kept.uploads.complete(&kept.site, actions, &ctx, &prepared);
+            kept.handle.block_on(made)
+        });
+        match made {
+            Ok(id) => Ok(Ok(id)),
+            Err(refused) => refusal(refused),
+        }
+    }
+}
+
+/// A file of the request to keep, once its user, the request's bounds and
+/// the file are checked, with what the keeping reads.
+struct Keeping {
+    site: Arc<Site>,
+    handle: Handle,
+    uploads: Arc<crate::Uploads>,
+    sent: crate::uploads::Sent,
+    who: crate::uploads::Who,
+}
+
+/// What a refused upload answers: PHP's own message as its error, what is
+/// not ported or failed as a failure.
+fn refusal<T>(refused: crate::uploads::Refused) -> Result<Result<T, String>, Unkept> {
+    use crate::uploads::Refused;
+    match refused {
+        Refused::Message(message) => Ok(Err(message)),
+        Refused::Error(_, message, _) => Ok(Err(message.to_string())),
+        Refused::Unported => Err(Unkept::Failed(UNSERVED.into())),
+        Refused::Failed(why) | Refused::Invalid(why) => Err(Unkept::Failed(why)),
+    }
 }
 
 impl Live {
+    /// The file of the request that arrived as `ask.tmp_name`, kept only for
+    /// a user the manifest keeps files of, within the bounds of a request:
+    /// PHP's error for a name no upload of the request has.
+    fn keeping(&self, ask: &UploadAsk) -> Result<Result<Keeping, String>, Unkept> {
+        let (site, handle) = self
+            .2
+            .site_handle()
+            .map_err(|why| Unkept::Failed(why.into()))?;
+        let uploads = site
+            .uploads
+            .clone()
+            .ok_or(Unkept::Failed("the site has no uploads folder".into()))?;
+        let user = self.current();
+        let can = |cap: &str| user_can((&*site, handle.clone(), crate::now()), user, (cap, &[]));
+        let who = crate::uploads::Who {
+            unfiltered_html: can("unfiltered_html"),
+            unfiltered_upload: can("unfiltered_upload"),
+        };
+        if !ask.who.visitors && !(ask.who.users && can("upload_files")) {
+            let why = "the user may not upload files: [uploads] handle names users, who may, not visitors";
+            return Err(Unkept::Denied(why.into()));
+        }
+        let held = lock(&self.7.0);
+        let found = held.1.iter().find(|(name, _)| *name == ask.tmp_name);
+        let Some(bytes) = found.map(|(_, bytes)| bytes.clone()) else {
+            return Ok(Err(NOT_UPLOADED.into()));
+        };
+        let entry = sent_entry(&held.0.files, &ask.tmp_name);
+        drop(held);
+        let Some((name, kind)) = entry else {
+            return Ok(Err(NOT_UPLOADED.into()));
+        };
+        let files = self.7.3.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let size = bytes.len() as u64;
+        let total = self
+            .7
+            .4
+            .fetch_add(size, std::sync::atomic::Ordering::Relaxed);
+        let bytes = MAX_KEPT_BYTES.max(site.upload_max().saturating_mul(2));
+        if files >= MAX_KEPT_FILES || total.saturating_add(size) > bytes {
+            let why = format!(
+                "a request keeps at most {MAX_KEPT_FILES} files and {} MiB of them",
+                bytes >> 20
+            );
+            return Err(Unkept::Denied(why));
+        }
+        // What a request wrote is not a page to keep.
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        let sent = crate::uploads::Sent::new(name, kind, bytes, site.upload_max());
+        Ok(Ok(Keeping {
+            site,
+            handle,
+            uploads,
+            sent,
+            who,
+        }))
+    }
+
     /// Who a post write is made as: an action's acting user, else the
     /// request's, which stays out of the page cache and may write
     /// [`MAX_POST_WRITES`] times at most.

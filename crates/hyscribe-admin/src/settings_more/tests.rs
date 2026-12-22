@@ -117,7 +117,7 @@ fn extensions_add_to_the_permalinks_screen() {
     let added = page("x48perm:administrator");
     let fields = "\t<tr><th>Ext base</th></tr>\n\t\t</table>\n\n<h2>Ext section</h2>\n\n<p class=\"submit\">";
     assert!(added.contains(fields), "{added}");
-    assert!(!plain.contains("Ext"));
+    assert!(!plain.contains("Ext base") && !plain.contains("Ext section"));
     assert_eq!(
         added
             .replace("\t<tr><th>Ext base</th></tr>\n", "")

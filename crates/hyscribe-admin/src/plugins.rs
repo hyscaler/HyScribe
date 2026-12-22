@@ -46,7 +46,7 @@ const WEEK: i64 = 604_800;
 
 /// The arguments `plugins.php` takes out of the request URI before it
 /// shows it.
-const TEMPORARY: [&[u8]; 11] = [
+const TEMPORARY: [&[u8]; 13] = [
     b"error",
     b"deleted",
     b"activate",

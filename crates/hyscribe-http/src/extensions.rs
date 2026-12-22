@@ -1753,7 +1753,11 @@ impl hyscribe_ext::Site for Live {
 
     fn writes(&self, slug: &str) -> u64 {
         let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
-        own + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+        let outside = match &self.0 {
+            Through::Own(_, db, ..) => db.outside_writes(),
+            Through::Action(_) => 0,
+        };
+        own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A transaction on a connection of the writer's in a page view, none

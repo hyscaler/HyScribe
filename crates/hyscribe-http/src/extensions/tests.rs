@@ -1920,6 +1920,48 @@ async fn an_extension_s_writes_are_counted() {
     assert!(live.writes("count-other") >= before + 3);
 }
 
+/// A write another HyScribe process made, which the stamp file shows, counts
+/// for every extension, with the object cache off as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_writes_of_another_process_are_counted() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-writes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = dir.join("object-cache.stamp");
+    let db = reader().await;
+    let settings = hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(stamp.clone()),
+        clock: std::time::Instant::now,
+    };
+    db.configure_cache(Some(settings));
+    let live = Live(
+        Through::Own(None, db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+    );
+    let counted = || live.writes("outside-write");
+    let before = counted();
+    let seen = db.outside_writes();
+    assert_eq!(db.outside_writes(), seen);
+    // Another process replaces the stamp file.
+    let replaced = dir.join("replacing");
+    std::fs::write(&replaced, "1").unwrap();
+    std::fs::rename(&replaced, &stamp).unwrap();
+    assert!(counted() > before);
+    assert_eq!(db.outside_writes(), seen + 1);
+    db.configure_cache(None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A post type whose arguments the writes do not port fails every post
 /// write of it.
 #[tokio::test(flavor = "multi_thread")]

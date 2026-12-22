@@ -422,8 +422,13 @@ async fn the_stamp_file_carries_writes_between_processes() {
         ..settings(true)
     });
     other.changed(&options);
-    db.refresh();
+    assert_eq!(db.outside_writes(), 1);
+    assert_eq!(db.outside_writes(), 1);
     assert_eq!(db.cache_stats().entries, 0);
+    // Seen by this process's own commit first, it still counts.
+    other.changed(&options);
+    db.site.changed(&options);
+    assert_eq!(db.outside_writes(), 2);
     db.all(read()).await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     db.all(read()).await.unwrap();
@@ -437,6 +442,28 @@ async fn the_stamp_file_carries_writes_between_processes() {
     blocked.changed(&options);
     std::fs::remove_file(&dir).unwrap();
     assert_eq!(write_stamp(Path::new("/"), &None), None);
+}
+
+/// The stamp is written and looked at with the object cache off as well, so
+/// a write of another process is counted either way.
+#[tokio::test]
+async fn another_process_s_write_is_counted_with_the_cache_off() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-stamp-off-{}", std::process::id()));
+    let path = dir.join("cache").join("object-cache.stamp");
+    let off = || Settings {
+        stamp: Some(path.clone()),
+        ..settings(false)
+    };
+    let db = cached(off()).await;
+    let other = Site::new(off());
+    let mut options = Changes::default();
+    options.option("blogname");
+    assert_eq!(db.outside_writes(), 0);
+    other.changed(&options);
+    assert_eq!(db.outside_writes(), 1);
+    db.site.changed(&options);
+    assert_eq!(db.outside_writes(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The answer decides too: a secret's row or column is never kept, however

@@ -610,8 +610,9 @@ pub trait Site: Send + Sync {
     ) -> Result<Answer, Unanswered>;
     /// How many writes and table changes the extension `slug`'s statements
     /// and `dbDelta()`, `DROP` and `TRUNCATE` of its own tables made on this
-    /// host so far: what an `init` that read its own tables is loaded again
-    /// by when it changes. Writes of another process are not counted.
+    /// host so far, and the writes other HyScribe processes of the
+    /// installation made (the object cache's stamp file): what an `init`
+    /// that read its own tables is loaded again by when it changes.
     fn writes(&self, slug: &str) -> u64;
     /// Opens a transaction of the extension `slug`'s, which every database
     /// call runs in until it is committed or rolled back.

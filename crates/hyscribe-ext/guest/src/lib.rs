@@ -389,13 +389,34 @@ fn db_round(args: Vec<Value>) -> Answer {
     ])
 }
 
-/// What `init` reads of its own data: `transient` registers the type its
+/// What `init` reads of its own data: `taxonomies` registers a taxonomy for
+/// the transient `ext_cache`'s value and the `level` of each row of its own
+/// table, `transient` registers the type its
 /// transient `ext_cache` names, `rows` one type when its own table has any
 /// rows; `write` and `posts` register a type when a `DELETE` of its own
 /// table and a `SELECT` of `posts` are refused at load.
 fn init_rows(from: &str) -> Result<(), SdkError> {
     let mut wpdb = db::Db::default();
     let refused = match from {
+        // A taxonomy for the transient's value and each row's `level`.
+        "taxonomies" => {
+            let mut names = Vec::new();
+            if let Some(Value::Text(name)) = transients::get("ext_cache")? {
+                names.push(name);
+            }
+            let query = format!("SELECT level FROM {} ORDER BY id", db::table("ext_log")?);
+            if let db::Results::Numbered(rows) = wpdb.get_results(query, db::Output::ArrayN) {
+                for row in rows {
+                    if let Some(Some(level)) = row.first() {
+                        names.push(String::from_utf8_lossy(level).into_owned());
+                    }
+                }
+            }
+            for name in names {
+                content::register_taxonomy(&name, &[], r#"{"show_in_rest":true}"#)?;
+            }
+            return Ok(());
+        }
         "transient" => {
             if let Some(Value::Text(name)) = transients::get("ext_cache")? {
                 content::register_post_type(&name, "{}")?;

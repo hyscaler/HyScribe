@@ -2431,7 +2431,8 @@ fn front(_: Vec<Value>) -> Answer {
     let set = ENDPOINT_VARS.iter().filter_map(|name| rewrite::query_var(name).map(|value| format!("{name}={value}\n")));
     let lines: String = set.collect();
     if !lines.is_empty() {
-        rewrite::respond(200, &[("Content-Type", "text/plain; charset=UTF-8")], lines.as_bytes()).map_err(why)?;
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        rewrite::respond(rewrite::PAGE_STATUS, &plain, lines.as_bytes()).map_err(why)?;
         return Ok(Value::Null);
     }
     let ctx = var("ext_ctx");
@@ -2462,11 +2463,12 @@ fn front(_: Vec<Value>) -> Answer {
                 ("X-Robots-Tag", "noindex, follow"),
                 ("Content-Type", "text/xml; charset=UTF-8"),
             ];
-            rewrite::respond(200, &headers, xml.as_bytes())
+            rewrite::respond(rewrite::PAGE_STATUS, &headers, xml.as_bytes())
         }
         "gone" => rewrite::respond(410, &[], b""),
         "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
-        "core" => rewrite::respond(200, &[], b"core"),
+        "core" => rewrite::respond(rewrite::PAGE_STATUS, &[], b"core"),
+        "keep" => rewrite::respond(200, &[], b"keep"),
         "round" => return front_round(),
         _ => rewrite::set_404(),
     };

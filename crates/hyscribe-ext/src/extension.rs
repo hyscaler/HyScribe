@@ -385,6 +385,7 @@ pub(crate) struct Prepared {
     declared: Arc<Grants>,
     limits: Limits,
     folder: PathBuf,
+    page_status: bool,
     pre: InstancePre<State>,
     init: ComponentExportIndex,
     exports: Exports,
@@ -400,6 +401,7 @@ pub struct Extension {
     clock: Arc<dyn Clock>,
     constants: Arc<BTreeMap<String, String>>,
     folder: PathBuf,
+    page_status: bool,
     pre: InstancePre<State>,
     pub(crate) exports: Exports,
     pub(crate) registered: Registrations,
@@ -503,6 +505,7 @@ impl Host {
             declared: Arc::new(declared),
             limits: package.limits,
             folder: package.folder.to_path_buf(),
+            page_status: crate::manifest::since(package.sdk, crate::manifest::ENDPOINTS),
             pre,
             init,
             exports,
@@ -532,6 +535,7 @@ impl Prepared {
         store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
+        store.data_mut().page_status = self.page_status;
         begin(&mut store, bounded(self.limits.call()));
         let answer = self
             .pre
@@ -581,6 +585,7 @@ impl Prepared {
             clock: self.clock.clone(),
             constants: self.constants.clone(),
             folder: self.folder.clone(),
+            page_status: self.page_status,
             pre: self.pre.clone(),
             exports,
             registered: state.registered,
@@ -727,6 +732,7 @@ impl Extension {
         store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
+        store.data_mut().page_status = self.page_status;
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

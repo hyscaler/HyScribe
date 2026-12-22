@@ -1313,6 +1313,9 @@ fn front_end_rules_and_answers() {
     let all = EP_PERMALINK | EP_ATTACHMENT | EP_ROOT | EP_COMMENTS | EP_SEARCH | EP_PAGES;
     assert_eq!(EP_ALL, all | archives);
     assert_eq!(host.state(|state| state.answer.clone()), Some(sent));
+    assert_eq!(rewrite::respond(rewrite::PAGE_STATUS, &[], b"x"), Ok(()));
+    let own = Answer::Sent(0, Vec::new(), b"x".to_vec());
+    assert_eq!(host.state(|state| state.answer.clone()), Some(own));
     host.state(|state| state.fails.insert("rewrite.respond"));
     assert_eq!(
         rewrite::respond(200, &[], b""),

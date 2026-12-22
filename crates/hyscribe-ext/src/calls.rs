@@ -2482,11 +2482,16 @@ fn answer_request(shared: &Shared, answer: Reply) -> Result<(), SdkError> {
     }
 }
 
+/// A `respond` status of no status set: the page's own (SDK 0.9), as PHP's
+/// `exit` with no `status_header()` call leaves what `handle_404()` set.
+const PAGE_STATUS: u16 = 0;
+
 type Respond = (u16, Vec<(String, String)>, Vec<u8>);
 
 fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkError> {
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
-    if !(200..600).contains(&status) || (300..400).contains(&status) {
+    let own = state.page_status && status == PAGE_STATUS;
+    if !own && (!(200..600).contains(&status) || (300..400).contains(&status)) {
         return invalid("a status from 200 to 599, but a redirection");
     }
     let long = |(name, value): &(String, String)| name.len() + value.len() > MAX_TEXT;

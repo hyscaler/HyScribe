@@ -40,6 +40,10 @@ pub const BASICS: &str = "0.8";
 /// without, `[extension] requires` (ADR 0032).
 pub const REQUIRES: &str = "0.9";
 
+/// The first SDK with rewrite endpoints and tags, and `respond` with the
+/// page's own status (0).
+pub const ENDPOINTS: &str = "0.9";
+
 /// The first SDK with the `headers` interface: cookies it sets and the
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";

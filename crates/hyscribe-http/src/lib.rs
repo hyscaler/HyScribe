@@ -2146,13 +2146,15 @@ fn redirected(
     let Some(mut answer) = answer else {
         return ControlFlow::Continue(outcome);
     };
-    // `handle_404()` set the 404 status before the hook; an answer that
-    // sets none of its own (the SDK's 200) keeps it, as PHP's does.
+    // `handle_404()` set the 404 status before the hook: an answer that
+    // sets no status (0, SDK 0.9) keeps it, as PHP's `exit` does, while a
+    // `status_header( 200 )` of its own stays 200 (the others reach
+    // `front::response`, which reads 0 as 200 on a page that exists).
     let missing = match &outcome {
         Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
         _ => false,
     };
-    if let (true, hyscribe_ext::Answer::Sent(status @ 200, ..)) = (missing, &mut answer) {
+    if let (true, hyscribe_ext::Answer::Sent(status @ 0, ..)) = (missing, &mut answer) {
         *status = 404;
     }
     match front::response(site, answer, sent) {

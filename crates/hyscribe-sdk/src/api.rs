@@ -1282,8 +1282,14 @@ pub mod rewrite {
         wit::query_var(name)
     }
 
+    /// `respond`'s status for no `status_header()` call (SDK 0.9): the
+    /// page's own, 404 on a page `handle_404()` found missing and 200
+    /// otherwise, as PHP's `exit` leaves it. A deliberate 200 stays 200.
+    pub const PAGE_STATUS: u16 = 0;
+
     /// `status_header( $status )`, each `header()`, the body echoed and
-    /// `exit`: the request's answer, sent once the callback returns.
+    /// `exit`: the request's answer, sent once the callback returns. A
+    /// status of [`PAGE_STATUS`] sets none (SDK 0.9; earlier SDKs refuse it).
     pub fn respond(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Result<(), SdkError> {
         let headers: Vec<(String, String)> = headers
             .iter()

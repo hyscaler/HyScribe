@@ -545,12 +545,18 @@ fn rules_query_vars_and_answers_are_bounded() {
     let in_init = Err(SdkError::Failed(IN_REQUEST.into()));
     let status = invalid("a status from 200 to 599, but a redirection");
     let sent = |status| respond(state, (status, Vec::new(), Vec::new()));
-    for code in [199, 300, 399, 600] {
+    // Status 0, the page's own, is SDK 0.9's; earlier extensions get it
+    // refused as before.
+    for code in [0, 199, 300, 399, 600] {
         assert_eq!(sent(code), status, "{code}");
     }
     for code in [200, 400, 599] {
         assert_eq!(sent(code), in_init, "{code}");
     }
+    state.page_status = true;
+    assert_eq!(respond(state, (0, Vec::new(), Vec::new())), in_init);
+    assert_eq!(respond(state, (199, Vec::new(), Vec::new())), status);
+    state.page_status = false;
     let sized = invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
     let header = |name: usize, value: usize| ("x".repeat(name), "y".repeat(value));
     let headers = |n| vec![header(1, 1); n];

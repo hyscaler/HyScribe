@@ -1733,6 +1733,10 @@ add_action(
 			case 'core':
 				echo 'core';
 				exit;
+			case 'keep':
+				status_header( 200 );
+				echo 'keep';
+				exit;
 		}
 		$wp_query->set_404();
 		status_header( 404 );

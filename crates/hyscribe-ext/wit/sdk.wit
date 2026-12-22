@@ -611,7 +611,10 @@ interface rewrite {
     type header = tuple<string, string>;
 
     /// `status_header()`, `header()`, the body echoed and `exit`; not a 3xx,
-    /// which `redirect` sends. On `parse_request` or `template_redirect` only.
+    /// which `redirect` sends. A status of 0 (0.9) calls no
+    /// `status_header()`: the page's own stays, 404 on a page found missing
+    /// and 200 otherwise, while a 200 stays 200; earlier versions refuse 0.
+    /// On `parse_request` or `template_redirect` only.
     respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and

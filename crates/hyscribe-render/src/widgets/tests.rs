@@ -1035,3 +1035,48 @@ fn registered_widgets_are_php_s() {
     }
     assert!(crate::registered_widgets(&|_| None).is_none());
 }
+
+/// The media widgets' fields and defaults are those of the schemas PHP
+/// exports to the Widgets screen's scripts, in their order.
+#[test]
+fn media_schemas_are_php_s() {
+    for (base, script) in [
+        (
+            "media_audio",
+            include_str!("../../../hyscribe-admin/src/widgets/media-audio.js"),
+        ),
+        (
+            "media_image",
+            include_str!("../../../hyscribe-admin/src/widgets/media-image.js"),
+        ),
+        (
+            "media_gallery",
+            include_str!("../../../hyscribe-admin/src/widgets/media-gallery.js"),
+        ),
+        (
+            "media_video",
+            include_str!("../../../hyscribe-admin/src/widgets/media-video.js"),
+        ),
+    ] {
+        let (_, schema) = script.split_once(".prototype.schema = ").unwrap();
+        let (schema, _) = schema.split_once(';').unwrap();
+        let schema = hyscribe_phpser::json_decode(schema.as_bytes()).unwrap();
+        let fields = schema.as_array().unwrap().iter().map(|(name, field)| {
+            // An array's default, `[]`, is the form's empty value.
+            let default = field.get_str("default").unwrap();
+            let default = match default {
+                hyscribe_phpser::Value::Array(_) => Vec::new(),
+                default => default.to_php_string(),
+            };
+            (name.to_php_string(), default)
+        });
+        let ours = super::media_schema(base).iter();
+        let ours =
+            ours.map(|(name, default)| (name.as_bytes().to_vec(), default.as_bytes().to_vec()));
+        assert_eq!(
+            ours.collect::<Vec<_>>(),
+            fields.collect::<Vec<_>>(),
+            "{base}"
+        );
+    }
+}

@@ -941,8 +941,41 @@ fn a_theme_renders_over_the_loop_and_its_tags() {
 }
 
 #[test]
+fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
+    let host = host();
+    let not_served = SdkError::Failed(crate::test::NOT_SERVED.into());
+    let style = theme::register_block_style("core/button", "{}");
+    assert_eq!(style, Err(not_served.clone()));
+    let pattern = theme::register_block_pattern("demo/hero", "{}");
+    assert_eq!(pattern, Err(not_served.clone()));
+    let read = theme::get_mod("color", Some(&text("blue")));
+    assert_eq!(read, Err(not_served.clone()));
+    assert_eq!(
+        theme::set_mod("color", &text("red")),
+        Err(not_served.clone())
+    );
+    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
+    let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
+    assert_eq!(added, Err(not_served));
+    assert!(!customize::remove(CustomizeKind::Setting, "links"));
+    host.state(|state| {
+        assert!(state.block_styles.is_empty() && state.block_patterns.is_empty());
+        assert!(state.mods.is_empty() && state.customized.is_empty());
+        // What the host serves is answered, and a test can fail it.
+        state.fails.insert("theme-setup.add-editor-style");
+    });
+    assert_eq!(theme::set_content_width(800), Ok(()));
+    assert_eq!(
+        theme::add_editor_style(&["editor.css"]),
+        Err(failed("theme-setup.add-editor-style"))
+    );
+}
+
+#[test]
 fn a_theme_sets_itself_up() {
     let host = host();
+    // As a later host serves them.
+    host.state(|state| state.unserved.clear());
     assert_eq!(theme::add_support("title-tag", &[]), Ok(()));
     assert_eq!(theme::add_support("html5", &[text("search-form")]), Ok(()));
     assert!(theme::remove_support("title-tag"));

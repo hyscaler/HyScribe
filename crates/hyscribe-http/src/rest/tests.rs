@@ -811,7 +811,8 @@ fn callbacks_read_the_headers_of_the_manifest_only() {
     let sent = request(&[nonce.clone(), ("cookie", text("c"))]);
     let read = request(&[nonce]);
     let cut = |args: &[Value]| with_read_headers(args, &|name| name == "nonce");
-    assert_eq!(cut(std::slice::from_ref(&sent)), [read.clone()]);
+    let cut_sent = cut(std::slice::from_ref(&sent));
+    assert_eq!(cut_sent.as_slice(), std::slice::from_ref(&read));
     let given = [sent.clone(), sent.clone(), text("name")];
     assert_eq!(cut(&given), [sent, read, text("name")]);
     assert_eq!(cut(&[]), []);

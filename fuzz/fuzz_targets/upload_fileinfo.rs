@@ -36,9 +36,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(getimagesize(data).is_some() || types.contains(&"image/x-xcf"));
         }
     }
-    for name in [
-        "a.txt", "a.pdf", "a.mp3", "a.docx", "a.doc", "a.xls", "a.ppt", "a.jpg", "a.php",
-    ] {
+    for name in ["a.txt", "a.pdf", "a.mp3", "a.docx", "a.doc", "a.xls", "a.ppt", "a.jpg", "a.php"] {
         if let Ok(checked) = wp_check_filetype_and_ext(data, name, false)
             && let Some((ext, _)) = checked.ext_type
         {

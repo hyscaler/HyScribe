@@ -17,10 +17,7 @@ fuzz_target!(|data: &[u8]| {
     let tags = tags_in(&CORE_SHORTCODE_TAGS, data);
     let same = replace_shortcodes(data, &tags, &mut |shortcode| {
         assert!(shortcode.start < shortcode.end && shortcode.end <= data.len());
-        assert_eq!(
-            Some(shortcode.whole),
-            data.get(shortcode.start..shortcode.end)
-        );
+        assert_eq!(Some(shortcode.whole), data.get(shortcode.start..shortcode.end));
         shortcode.whole.to_vec()
     });
     assert_eq!(same, data);

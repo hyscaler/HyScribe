@@ -23,18 +23,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(stray);
         return;
     };
-    let kept = [
-        &headers.from_name,
-        &headers.from_email,
-        &headers.content_type,
-        &headers.charset,
-    ];
-    for value in kept
-        .into_iter()
-        .flatten()
-        .chain(&headers.reply_to)
-        .chain(&headers.dropped)
-    {
+    let kept = [&headers.from_name, &headers.from_email, &headers.content_type, &headers.charset];
+    for value in kept.into_iter().flatten().chain(&headers.reply_to).chain(&headers.dropped) {
         assert!(!breaks_line(value));
     }
 });

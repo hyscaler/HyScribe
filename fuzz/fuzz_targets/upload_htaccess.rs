@@ -25,9 +25,6 @@ fuzz_target!(|data: &[u8]| {
     assert!(htaccess_denies_all(
         b"Order Allow,Deny\n<Files a.png>\nAllow from all\n</Files>\n"
     ));
-    let scripts = [
-        &b"<Files *.php>\nDeny from all\n</Files>\n"[..],
-        b"Options -Indexes\n",
-    ];
+    let scripts = [&b"<Files *.php>\nDeny from all\n</Files>\n"[..], b"Options -Indexes\n"];
     assert!(!htaccess_denies_all(&scripts.concat()));
 });

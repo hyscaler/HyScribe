@@ -444,21 +444,22 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
         }
     }
     // An insert refused for invalid UTF-8 leaves the `-edited` file too.
-    let (dir, uploads) = kept("photo.jpg");
-    let bad = Edit {
-        title: Some(b"bad\xff".to_vec()),
-        ..edit()
-    };
-    let prepared = uploads.edited(&site, &bad, (&time, WHO)).unwrap();
-    let mut conn = Connection::connect_with(&options).await.unwrap();
-    let mut outer = conn.begin().await.unwrap();
-    let actions = Actions::On(&writer, &mut outer, None);
-    let done = uploads
-        .complete_edit(&site, actions, &ctx, (&prepared, &bad))
-        .await;
-    assert!(matches!(done, Err(Refused::Invalid(_))), "{done:?}");
-    assert!(dir.path().join(&prepared.handled.file).exists());
-    drop(dir);
+    {
+        let (dir, uploads) = kept("photo.jpg");
+        let bad = Edit {
+            title: Some(b"bad\xff".to_vec()),
+            ..edit()
+        };
+        let prepared = uploads.edited(&site, &bad, (&time, WHO)).unwrap();
+        let mut conn = Connection::connect_with(&options).await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        let actions = Actions::On(&writer, &mut outer, None);
+        let done = uploads
+            .complete_edit(&site, actions, &ctx, (&prepared, &bad))
+            .await;
+        assert!(matches!(done, Err(Refused::Invalid(_))), "{done:?}");
+        assert!(dir.path().join(&prepared.handled.file).exists());
+    }
     // The sizes of an attachment cannot be written where the folder locks.
     #[cfg(unix)]
     {

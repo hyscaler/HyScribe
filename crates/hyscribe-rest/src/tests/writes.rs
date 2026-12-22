@@ -1511,7 +1511,11 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
         on(&media(who), &asked, Outcome::Written(9131))
     };
     // `featured_media`, and a negative parent (even the negative of an attachment ID).
-    for body in [r#"{"featured_media":1}"#, r#"{"post":-5}"#, r#"{"post":-9132}"#] {
+    for body in [
+        r#"{"featured_media":1}"#,
+        r#"{"post":-5}"#,
+        r#"{"post":-9132}"#,
+    ] {
         let (plan, served) = sent(body);
         assert!(
             plan.is_none() && served.status == 501 && served.body.is_empty(),

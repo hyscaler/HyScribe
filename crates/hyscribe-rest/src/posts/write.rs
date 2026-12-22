@@ -384,7 +384,10 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
 
 /// An attachment's `post`, its parent: neither a revision nor an attachment.
 fn checked_parent(context: &Context, params: &Params) -> Result<u64, RestError> {
-    let post = u64::try_from(params.get("post").map_or(0, Value::to_int)).unwrap_or(0);
+    let post = params
+        .get("post")
+        .and_then(|post| u64::try_from(post.to_int()).ok())
+        .unwrap_or_default();
     let parent = (post != 0).then(|| context.site.post(post)).flatten();
     if parent.is_some_and(|parent| ["revision", "attachment"].contains(&parent.post_type.as_str()))
     {

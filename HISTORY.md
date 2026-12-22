@@ -14,6 +14,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `upload_dir` and `wp_unique_filename` reach an extension for every upload, and an answer counts only inside a folder the extension is granted under `[uploads] folders`: the subfolder moves, `path` and `url` follow it, the base never changes, and a name stays a plain one with its extension. A downloadable file posted with `type=downloadable_product` lands where PHP puts it (`upload-dir.tsv`). Decided: `post_data` of `async-upload.php` still answers 501, as the plugin that needs this sends its `type` as a form field of its own
 - An extension's admin page takes arguments beside `page` as its own, as `admin.php` does, so a screen whose script reads a `path` is served
 - Not built: a data registry for scripts to read before they load, and the `wp-api-fetch` nonce on admin screens
+## 2026-12-22: Image edit negative parents and explicit modifier handling
+
+- `POST /wp/v2/media/<id>/edit` now keeps a negative `post` parameter signed as `(int) $request['post']` in its edit plan and clamps it to 0 for the unsigned `wp_posts.post_parent` column (matching MariaDB and MySQL under WordPress's non-strict SQL mode), instead of taking its absolute value; `checked_parent` no longer takes `unsigned_abs()` on a negative parent either, while `POST /wp/v2/media` already refuses a negative `post` through `edit_post`
+- Leaving the `-edited` file in uploads when an image edit's attachment insert fails is kept as PHP does (only users holding `upload_files` and `edit_post` on the attachment can reach the route, never a visitor), and is now also covered for `InvalidText` refusals
+- `new_modifiers()` now matches `"crop"` explicitly and ignores any other or missing modifier type, as PHP's `switch` ignores it, instead of silently falling into a zeroed crop
+- Tests: signed negative `post` in edit plans and clamped to 0 in `Uploads::edited`, negative attachment ID in `checked_parent`, invalid UTF-8 edit insert keeping the `-edited` file, and unknown or missing modifier types ignored by `new_modifiers()`
 
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 

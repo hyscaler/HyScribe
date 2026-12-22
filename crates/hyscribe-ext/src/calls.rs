@@ -1412,13 +1412,10 @@ fn theme_part(
         Value::String(file) => String::from_utf8(file).map_err(|_| failed("a file name".into()))?,
         _ => return Ok(Vec::new()),
     };
-    let printed = shared
+    // The theme's instance bounds what it prints, as in a page.
+    shared
         .render(&file)
-        .map_err(|fault| failed(format!("{fault:?}")))?;
-    match printed.len() > MAX_CONTENT {
-        true => Err(SdkError::Failed("the theme's part is over 8 MiB".into())),
-        false => Ok(printed),
-    }
+        .map_err(|fault| failed(format!("{fault:?}")))
 }
 
 /// `widgets.registered-sidebars`, as JSON.

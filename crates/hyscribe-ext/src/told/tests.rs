@@ -99,6 +99,18 @@ fn a_new_user_is_told_field_by_field() {
     );
 }
 
+/// A plugin's own meta named as a user's parts are is its own, whole.
+#[test]
+fn meta_named_as_a_user_s_parts_is_told_whole() {
+    let args = [hyscribe_phpser::json_decode(
+        br#"{"meta_input":{"data":{"user_login":"a"},"meta_input":{"b":"c"}}}"#,
+    )
+    .unwrap()];
+    let grants = grants(false, false, &["data", "meta_input"]);
+    let given = told(&grants, "profile_update", &args).unwrap();
+    assert_eq!(given[..], args);
+}
+
 /// A login handed first needs its grant; the address after it none reads.
 #[test]
 fn a_login_handed_first_needs_its_grant() {

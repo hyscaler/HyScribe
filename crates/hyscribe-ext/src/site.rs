@@ -585,6 +585,10 @@ pub trait Site: Send + Sync {
     /// Whether a request's answer is still to be sent, so the cookies and
     /// headers set go with it: not in an action or a cron event.
     fn answers(&self) -> bool;
+    /// The kind of request a post write is served in, `[capabilities]
+    /// post_writes`' `rest`, `page` or `admin`; none in an action (the
+    /// Plugins screen's or the cron's), which the grant does not gate.
+    fn serving(&self) -> Option<&'static str>;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file

@@ -132,6 +132,7 @@ hyscribe_sdk::callbacks! {
         StartEl => start_el,
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
+        MenuObjects => menu_objects,
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
@@ -149,6 +150,13 @@ hyscribe_sdk::callbacks! {
         AdminNotices => admin_notices,
         AllAdminNotices => all_admin_notices,
         AdminFooter => admin_footer,
+        PageStyles => page_styles,
+        PageScripts => page_scripts,
+        PageHead => page_head,
+        PageFooterScripts => page_footer_scripts,
+        PageFooter => page_footer,
+        CoreHead => core_head,
+        CoreFooter => core_footer,
         ActionLinks => action_links,
         RowMeta => row_meta,
         AjaxPing => ajax_ping,
@@ -169,6 +177,9 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        LifeLoaded => life_loaded,
+        LifeWp => life_wp,
+        LifeShutdown => life_shutdown,
     }
 }
 
@@ -968,6 +979,45 @@ fn admin_footer(_: Vec<Value>) -> Answer {
     admin_print(format!("<div id=\"ext-admin-footer\">{init}</div>\n"))
 }
 
+/// The hook suffix of the extension's top level page, `$page_hook`.
+const PAGE: &str = "toplevel_page_hyscribe-test-top";
+
+/// A hook of `admin-header.php` or `admin-footer.php` of one screen marks
+/// itself with how many of the hooks it follows have run (SDK 0.9).
+fn page_mark(label: &str, after: &str) -> Answer {
+    let done = hooks::did_action(after);
+    admin_print(format!("<!--ext-{label}:{done}-->\n"))
+}
+
+fn page_styles(_: Vec<Value>) -> Answer {
+    page_mark("page-styles", "admin_enqueue_scripts")
+}
+
+fn page_scripts(_: Vec<Value>) -> Answer {
+    page_mark("page-scripts", &format!("admin_print_styles-{PAGE}"))
+}
+
+fn page_head(_: Vec<Value>) -> Answer {
+    page_mark("page-head", &format!("admin_print_scripts-{PAGE}"))
+}
+
+fn page_footer_scripts(_: Vec<Value>) -> Answer {
+    page_mark("page-footer-scripts", "admin_footer")
+}
+
+fn page_footer(_: Vec<Value>) -> Answer {
+    page_mark("page-footer", &format!("admin_print_footer_scripts-{PAGE}"))
+}
+
+/// `admin_head-plugins.php`: the screen's file is its `$hook_suffix`.
+fn core_head(_: Vec<Value>) -> Answer {
+    page_mark("core-head", "admin_enqueue_scripts")
+}
+
+fn core_footer(_: Vec<Value>) -> Answer {
+    page_mark("core-footer", "admin_footer")
+}
+
 /// `plugin_action_links_{$plugin_file}`: a settings link first.
 fn action_links(args: Vec<Value>) -> Answer {
     let first = args.into_iter().next().unwrap_or(Value::Null);
@@ -1564,7 +1614,7 @@ fn menu_title(args: Vec<Value>) -> Answer {
 fn link_attributes(args: Vec<Value>) -> Answer {
     valued(args, |atts, args| {
         let item = json_of(args.first());
-        let ext = ["object_id", "url", "current"].map(|name| member(&item, name));
+        let ext = ["object_id", "url", "current", "ext_obj"].map(|name| member(&item, name));
         let added = format!("\"data-ext\":{}", json::string(&ext.concat()));
         with_members(atts, &added)
     })
@@ -1594,6 +1644,29 @@ fn submenu_classes(args: Vec<Value>) -> Answer {
             Ok(Value::Json(format!("{open}{comma}\"ext-sub-{depth}\"]")))
         }
         classes => Ok(classes),
+    })
+}
+
+/// `wp_nav_menu_objects`: each item opens in a new window and carries a
+/// property of its own, which `nav_menu_link_attributes` reads.
+fn menu_objects(args: Vec<Value>) -> Answer {
+    valued(args, |items, args| {
+        let Value::Json(items) = items else {
+            return Ok(items);
+        };
+        let arguments = json_of(args.first());
+        let depth = member(&arguments, "depth");
+        let items = items.replace("\"target\":\"\"", "\"target\":\"_blank\"");
+        let marked = items
+            .replace(
+                "\"current_item_parent\":false}",
+                &format!("\"current_item_parent\":false,\"ext_obj\":\"o{depth}\"}}"),
+            )
+            .replace(
+                "\"current_item_parent\":true}",
+                &format!("\"current_item_parent\":true,\"ext_obj\":\"o{depth}\"}}"),
+            );
+        Ok(Value::Json(marked))
     })
 }
 
@@ -1756,6 +1829,7 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "caps" => basic_caps(),
         "uploads" => basic_uploads(),
         "headers" => return headers_route(),
+        "write" => basic_write(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
     let mut answered = Vec::new();
@@ -2048,6 +2122,51 @@ fn basic_caps() -> Basics {
         ("ext_edit_1", can("ext_edit", &[Value::Int(1)])),
         ("edit_posts", can("edit_posts", &[])),
     ]
+}
+
+/// Part `write`: posts of its own type written in the REST request as the
+/// user it runs for, each step read back: a draft with a slug of its own and
+/// markup the user's kses filters, a published post with meta, and its
+/// change, trash, untrash and deletes.
+fn basic_write() -> Basics {
+    let row = |id: u64| -> Result<String, SdkError> {
+        let Some(post) = query::get_post(id)? else {
+            return Ok("null".into());
+        };
+        Ok(json::object(&[
+            ("status", &json::string(&post.status)),
+            ("title", &json::string(&post.title)),
+            ("name", &json::string(&post.name)),
+            ("author", &post.author.to_string()),
+            ("content", &json::string(&post.content)),
+        ]))
+    };
+    let draft = r#"{"post_type":"ext_item","post_title":"A <b>bold</b>","post_content":"<p onclick=\"x()\">Hi</p><script>y()</script>","post_status":"draft","post_name":"given"}"#;
+    let published = r#"{"post_type":"ext_item","post_title":"B","post_status":"publish","meta_input":{"_ext":"v"}}"#;
+    // What a step answered, and the post read back.
+    let then = |id: u64, done: bool| Ok(format!(r#"{{"done":{done},"row":{}}}"#, row(id)?));
+    let mut steps: Basics = Vec::new();
+    let mut push = |name, result| steps.push((name, result));
+    let a = posts::insert(draft);
+    push("draft", a.clone().and_then(row));
+    let b = posts::insert(published);
+    push("published", b.clone().and_then(row));
+    let b = b.unwrap_or_default();
+    push(
+        "meta",
+        meta::get(ObjectKind::Post, b, "_ext").map(|values| match values.first() {
+            Some(Value::Text(text)) => json::string(text),
+            _ => "null".into(),
+        }),
+    );
+    let change = format!(r#"{{"ID":{b},"post_title":"C","post_status":"draft"}}"#);
+    push("updated", posts::update(&change).and_then(|id| then(b, id == b)));
+    push("trashed", posts::trash(b).and_then(|done| then(b, done)));
+    push("untrashed", posts::untrash(b).and_then(|done| then(b, done)));
+    push("deleted", posts::delete(b, true).and_then(|done| then(b, done)));
+    let a = a.unwrap_or_default();
+    push("deleted_draft", posts::delete(a, false).and_then(|done| then(a, done)));
+    steps
 }
 
 /// What `wp_upload_dir()` answers for a month.
@@ -3171,7 +3290,7 @@ fn front_routes() -> Result<(), SdkError> {
     for (regex, query, top) in rules {
         rewrite::add_rule(regex, query, top)?;
     }
-    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx"] {
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life"] {
         rewrite::add_query_var(name)?;
     }
     Ok(())
@@ -3234,7 +3353,53 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::Front99, 99, 0)?;
     hooks::on_action("template_redirect", Cb::Front100, 100, 0)?;
     hooks::on_action("template_redirect", Cb::Front101, 101, 0)?;
-    hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)
+    hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
+    hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
+    hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
+    hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)
+}
+
+/// `wp_loaded`, `wp` and `shutdown` while the query var `ext_life` is set
+/// (`$_GET` in PHP): the hooks fired so far are counted into the option
+/// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
+/// ends the request there with a redirect, and `answers` logs what an
+/// answer by body or redirect gets instead.
+fn life(hook: &str) -> Answer {
+    let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
+        return Ok(Value::Null);
+    };
+    let before = match options::get("ext_life").map_err(why)? {
+        Some(Value::Text(before)) => before,
+        _ => String::new(),
+    };
+    // What each hook lets it answer with, shown as the host answers.
+    if mode == "answers" {
+        let body = format!("{:?}", rewrite::respond(200, &[], b""));
+        let moved = format!("{:?}", rewrite::redirect("/ext-life-moved", 302, "HyScribe Test"));
+        let line = format!("{before}{hook} {body} {moved}\n");
+        options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let names = ["wp_loaded", "parse_request", "send_headers", "wp", "template_redirect", "shutdown"];
+    let seen: Vec<String> = names.iter().map(|name| hooks::did_action(name).to_string()).collect();
+    let line = format!("{before}{hook} {}\n", seen.join(","));
+    options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+    if mode == "loaded" && hook == "wp_loaded" || mode == "wp" && hook == "wp" {
+        rewrite::redirect("/ext-life-moved", 302, "HyScribe Test").map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+fn life_loaded(_: Vec<Value>) -> Answer {
+    life("wp_loaded")
+}
+
+fn life_wp(_: Vec<Value>) -> Answer {
+    life("wp")
+}
+
+fn life_shutdown(_: Vec<Value>) -> Answer {
+    life("shutdown")
 }
 
 /// Random values and the clock, as their shapes: a password's characters
@@ -4146,7 +4311,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 84] = [
+const FILTERS: [(&str, Cb, i32, u32); 85] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4215,6 +4380,7 @@ const FILTERS: [(&str, Cb, i32, u32); 84] = [
     ("walker_nav_menu_start_el", Cb::StartEl, 10, 4),
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
+    ("wp_nav_menu_objects", Cb::MenuObjects, 10, 2),
     ("wp_nav_menu", Cb::Menu, 10, 1),
     ("ext_lookups", Cb::Lookups, 10, 1),
     ("ext_random", Cb::Random, 10, 1),
@@ -4338,6 +4504,13 @@ impl Plugin for Guest {
             ("admin_notices", Cb::AdminNotices),
             ("all_admin_notices", Cb::AllAdminNotices),
             ("admin_footer", Cb::AdminFooter),
+            ("admin_print_styles-toplevel_page_hyscribe-test-top", Cb::PageStyles),
+            ("admin_print_scripts-toplevel_page_hyscribe-test-top", Cb::PageScripts),
+            ("admin_head-toplevel_page_hyscribe-test-top", Cb::PageHead),
+            ("admin_print_footer_scripts-toplevel_page_hyscribe-test-top", Cb::PageFooterScripts),
+            ("admin_footer-toplevel_page_hyscribe-test-top", Cb::PageFooter),
+            ("admin_head-plugins.php", Cb::CoreHead),
+            ("admin_footer-plugins.php", Cb::CoreFooter),
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }

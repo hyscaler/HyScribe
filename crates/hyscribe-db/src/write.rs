@@ -10,9 +10,11 @@
 
 use hyscribe_config::{Database, Mode, Prefix};
 
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crate::cache::{Changes, Site, Table};
+use crate::cache::{Changes, Site, Table, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
@@ -127,13 +129,13 @@ impl Writer {
     /// Starts an action. Refused when the database's `db_version` is not
     /// one this release supports, newer in particular.
     pub async fn begin(&self) -> Result<Write<'_>, DbError> {
-        Write::start(Held::Borrowed(self), self.pool.begin().await, false).await
+        Write::start(Held::Borrowed(self), self.pool.begin().await.map(Tx::Own)).await
     }
 
     /// [`Writer::begin`] of an action no caller's frame holds.
     pub(crate) async fn begin_shared(self: Arc<Self>) -> Result<Write<'static>, DbError> {
-        let tx = self.pool.begin().await;
-        Write::start(Held::Shared(self), tx, false).await
+        let tx = self.pool.begin().await.map(Tx::Own);
+        Write::start(Held::Shared(self), tx).await
     }
 
     /// Starts an action on `conn`, as a savepoint when `conn` is in a
@@ -143,8 +145,8 @@ impl Writer {
         &'w self,
         conn: &'w mut crate::Connection,
     ) -> Result<Write<'w>, DbError> {
-        let tx = sqlx::Connection::begin(conn).await;
-        Write::start(Held::Borrowed(self), tx, true).await
+        let tx = sqlx::Connection::begin(conn).await.map(Tx::On);
+        Write::start(Held::Borrowed(self), tx).await
     }
 }
 
@@ -220,7 +222,7 @@ type Cached = std::collections::BTreeMap<u64, (PostFields, u64)>;
 /// what ran next would commit on its own.
 pub struct Write<'w> {
     pub(crate) writer: Held<'w>,
-    pub(crate) tx: sqlx::Transaction<'w, Backend>,
+    pub(crate) tx: Tx<'w>,
     /// The statements left before each next one fails, if limited.
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
@@ -233,27 +235,156 @@ pub struct Write<'w> {
     pub(crate) savepoints: Vec<Cached>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
-    /// Whether the action is a savepoint in the caller's transaction, whose
-    /// commit is the caller's, so it announces nothing.
-    pub(crate) nested: bool,
 }
 
-/// Tells the site what an action wrote when dropped, once its commit began.
-struct Announce<'a> {
-    site: &'a Site,
+/// An action's transaction: its own, from the pool, or a savepoint in the
+/// caller's, whose commit is the caller's, so it announces nothing.
+pub(crate) enum Tx<'w> {
+    Own(sqlx::Transaction<'static, Backend>),
+    On(sqlx::Transaction<'w, Backend>),
+}
+
+impl Tx<'_> {
+    /// The connection the action's statements run on.
+    pub(crate) fn conn(&mut self) -> &mut crate::Connection {
+        match self {
+            Tx::Own(tx) => tx,
+            Tx::On(tx) => tx,
+        }
+    }
+}
+
+/// How long a commit whose answer never came may still land: a server drops
+/// a connection that stops sending within `net_read_timeout`, 30 s by default.
+/// Also how long a commit still waiting for its answer holds the caches back,
+/// so one that never comes does not hold them for good.
+const UNANSWERED: Duration = Duration::from_secs(60);
+
+/// Where an action's caller and the task carrying its commit meet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Commit {
+    Waited,
+    Left,
+    /// Ended, or past [`UNANSWERED`]: a caller leaving holds nothing back.
+    Over,
+}
+
+/// The caller of a carried commit: dropped before the commit ended, it
+/// holds the site unsettled and announces at once (ADR 0026).
+struct Waiter {
+    site: Arc<Site>,
     changes: Changes,
-    /// Whether the commit was seen to succeed.
-    settled: bool,
+    state: Arc<Mutex<Commit>>,
 }
 
-impl Drop for Announce<'_> {
+impl Drop for Waiter {
     fn drop(&mut self) {
-        if !self.changes.tables.is_empty() {
-            if !self.settled {
-                self.site.unsettled();
-            }
+        let mut state = lock(&self.state);
+        if *state == Commit::Waited {
+            *state = Commit::Left;
+            // Held before the task can see `Left` and settle it.
+            self.site.hold();
+            drop(state);
             self.site.changed(&self.changes);
         }
+    }
+}
+
+/// A commit on its way to the server.
+type Committing = Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send>>;
+
+/// Runs `commit` to its end in a task of its own, so its end is seen even
+/// when the caller stops waiting (the time limit, a client gone), and
+/// tells the site what it wrote once it ends.
+async fn carried(mut commit: Committing, site: Arc<Site>, changes: Changes) -> Result<(), DbError> {
+    let state = Arc::new(Mutex::new(Commit::Waited));
+    let _waiter = Waiter {
+        site: Arc::clone(&site),
+        changes: changes.clone(),
+        state: Arc::clone(&state),
+    };
+    let task = tokio::spawn(async move {
+        // Unanswered until the answer is seen, so a task lost on the way, as
+        // by a panic, settles too.
+        let mut end = End {
+            site,
+            changes,
+            state,
+            unanswered: true,
+        };
+        let committed = match tokio::time::timeout(UNANSWERED, &mut commit).await {
+            Ok(committed) => committed,
+            Err(_) => {
+                end.late();
+                commit.await
+            }
+        };
+        let err = committed.as_ref().err();
+        end.unanswered = err.is_some_and(|err| err.as_database_error().is_none());
+        drop(end);
+        committed.map_err(db_error)
+    });
+    joined(task.await)
+}
+
+/// The end of a carried commit, told to the site when dropped.
+struct End {
+    site: Arc<Site>,
+    changes: Changes,
+    state: Arc<Mutex<Commit>>,
+    /// Whether the server did not answer the commit, which may still land.
+    unanswered: bool,
+}
+
+impl End {
+    /// Stops holding the caches back for a commit still unanswered. It is
+    /// awaited on, as a server can keep it waiting for minutes (a backup's
+    /// lock), and its end drops what was kept meanwhile.
+    fn late(&self) {
+        let before = std::mem::replace(&mut *lock(&self.state), Commit::Over);
+        self.site.changed(&self.changes);
+        if before == Commit::Left {
+            self.site.settle();
+        }
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        ended(&self.site, &self.changes, &self.state, self.unanswered);
+    }
+}
+
+/// The answer of a commit's task, an error when the task was lost.
+fn joined(task: Result<Result<(), DbError>, tokio::task::JoinError>) -> Result<(), DbError> {
+    task.unwrap_or_else(|err| Err(DbError(err.to_string())))
+}
+
+/// Announces a commit that ended, and settles the hold of a caller that
+/// left. A mark settles when the server answered the commit, even with an
+/// error; with no answer, as when the connection broke, the commit may
+/// still land, so the mark stays [`UNANSWERED`] longer and the change is
+/// announced again then.
+fn ended(site: &Arc<Site>, changes: &Changes, state: &Mutex<Commit>, unanswered: bool) {
+    let left = {
+        let mut state = lock(state);
+        let left = *state == Commit::Left;
+        *state = Commit::Over;
+        if unanswered && !left {
+            site.hold();
+        }
+        left
+    };
+    site.changed(changes);
+    if unanswered {
+        let (site, changes) = (Arc::clone(site), changes.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(UNANSWERED).await;
+            site.changed(&changes);
+            site.settle();
+        });
+    } else if left {
+        site.settle();
     }
 }
 
@@ -269,15 +400,14 @@ enum Named<'a> {
 impl<'w> Write<'w> {
     async fn start(
         writer: Held<'w>,
-        tx: Result<sqlx::Transaction<'w, Backend>, sqlx::Error>,
-        nested: bool,
+        tx: Result<Tx<'w>, sqlx::Error>,
     ) -> Result<Write<'w>, DbError> {
         let mut tx = tx.map_err(db_error)?;
         let sql = writer
             .prefix
             .sql("SELECT option_value FROM {prefix}options WHERE option_name = 'db_version'");
         let row = sqlx::query(sql)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(tx.conn())
             .await
             .map_err(db_error)?;
         let version = row.map(|row| text(&Record::of(&row), "option_value"));
@@ -288,7 +418,6 @@ impl<'w> Write<'w> {
                 budget: None,
                 failed: None,
                 changes: Changes::default(),
-                nested,
                 posts: Cached::new(),
                 savepoints: Vec::new(),
             }),
@@ -341,30 +470,33 @@ impl<'w> Write<'w> {
     }
 
     /// Commits every write of the action, unless a statement failed. Once
-    /// the commit has returned, even with an error, as it may have reached
-    /// the server, the site hears what the action wrote (ADR 0026).
+    /// the commit has ended, even with an error, as it may have reached the
+    /// server, the site hears what the action wrote (ADR 0026).
     pub async fn commit(self) -> Result<(), DbError> {
         if let Some(err) = self.failed {
             return Err(err);
         }
-        // Heard even when the caller stops waiting during the commit.
-        let writer = self.writer;
-        let mut announce = (!self.nested).then(|| Announce {
-            site: &writer.site,
-            changes: self.changes,
-            settled: false,
-        });
-        let committed = self.tx.commit().await.map_err(db_error);
-        if let Some(announce) = &mut announce {
-            announce.settled = committed.is_ok();
+        match self.tx {
+            Tx::Own(tx) if !self.changes.tables.is_empty() => {
+                carried(
+                    Box::pin(tx.commit()),
+                    Arc::clone(&self.writer.site),
+                    self.changes,
+                )
+                .await
+            }
+            Tx::Own(tx) => tx.commit().await.map_err(db_error),
+            Tx::On(tx) => tx.commit().await.map_err(db_error),
         }
-        committed
     }
 
     /// Undoes every write of the action before it returns, so nothing waits
     /// on its locks; a connection that is gone has undone them.
     pub(crate) async fn rollback(self) {
-        let _ = self.tx.rollback().await;
+        let _ = match self.tx {
+            Tx::Own(tx) => tx.rollback().await,
+            Tx::On(tx) => tx.rollback().await,
+        };
     }
 
     /// Marks a point in the action that [`Write::rollback_to`] returns to:
@@ -435,7 +567,7 @@ impl<'w> Write<'w> {
             return Err(err.clone());
         }
         let result = match self.spend() {
-            Ok(()) => run(&mut self.tx).await,
+            Ok(()) => run(self.tx.conn()).await,
             Err(err) => Err(err),
         };
         if let Err(err) = &result {

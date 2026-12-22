@@ -59,8 +59,7 @@ fn another_process_s_write_shows_once_the_stamp_changes() {
 
     blogname("By SQL");
     assert!(named(port, "HyScribe Default Install"));
-    let ran = run(&["cron", "run"]);
-    assert_eq!(ran.code, 0, "{}", ran.err);
+    child_run("cron run", &env, home);
     assert!(home.join("cache/object-cache.stamp").exists());
     let published = http_get(port, post);
     assert!(published.starts_with("HTTP/1.1 200"), "{published}");
@@ -69,8 +68,7 @@ fn another_process_s_write_shows_once_the_stamp_changes() {
 
     blogname("Flushed");
     assert!(named(port, "By SQL"));
-    let flushed = run(&["cache", "flush"]);
-    assert_eq!(flushed.code, 0, "{}", flushed.err);
+    child_run("cache flush", &env, home);
     assert!(named(port, "Flushed"));
     assert_eq!(run(&["service", "stop"]).code, 0);
 }

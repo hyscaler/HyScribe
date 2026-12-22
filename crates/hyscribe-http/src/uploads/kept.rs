@@ -89,9 +89,7 @@ impl Uploads {
         let mut file = opened.ok_or_else(|| Error::from(ErrorKind::NotFound))?.file;
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
-        file.by_ref()
-            .take(u64::from(limit))
-            .read_to_end(&mut bytes)?;
+        std::io::Read::take(&mut file, u64::from(limit)).read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 

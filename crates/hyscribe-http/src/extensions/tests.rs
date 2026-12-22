@@ -120,6 +120,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -312,6 +313,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
@@ -541,6 +543,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -633,6 +636,7 @@ async fn requests_go_through_the_site_s_client() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -656,6 +660,7 @@ async fn requests_go_through_the_site_s_client() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -686,6 +691,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -722,6 +728,7 @@ async fn auth_answers_for_the_logged_in_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     ));
     let can = async |capability: &'static str| {
         asked(&live, move |live| live.user_can(capability, &[])).await
@@ -749,6 +756,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -773,6 +781,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -798,6 +807,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -814,6 +824,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -837,6 +848,7 @@ fn user_options_are_the_current_user_s() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         )
     };
     assert_eq!(live(None).current(), 0);
@@ -864,6 +876,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -1210,6 +1223,7 @@ async fn a_query_fails_with_its_statement() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
         let mut write = writer.begin().await.unwrap();
@@ -1297,6 +1311,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     (writer, Arc::new(live))
 }
@@ -1373,6 +1388,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
@@ -1389,6 +1405,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         Some(Secret::new("sk")),
         Arc::default(),
+        None,
     );
     assert_eq!(
         configured.context(&call, &|_| false),
@@ -1416,6 +1433,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let acting = Arc::new(acting);
     let reads_only = async {
@@ -1505,6 +1523,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
@@ -1538,6 +1557,7 @@ async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Wr
         Arc::default(),
         None,
         Arc::default(),
+        None,
     )
 }
 
@@ -1647,6 +1667,7 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     ));
     let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
     let drawn = rand(Vec::new()).await.unwrap();
@@ -1809,6 +1830,7 @@ async fn a_page_view_reads_on_the_read_session() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let own = BTreeSet::new();
     let read = BTreeSet::from(["options".to_string()]);
@@ -1908,6 +1930,7 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
     assert_eq!(next.await.unwrap(), None);
@@ -2077,6 +2100,55 @@ async fn an_action_s_uploads_are_its_site_s() {
     for answer in unserved.await {
         assert_eq!(answer, Err(UNSERVED.into()));
     }
+}
+
+/// The files an extension keeps are the site's uploads folder's, an
+/// upload that arrived is kept by its `tmp_name`, and a site without a
+/// folder keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_an_extension_keeps_are_its_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, limits);
+    let placing = Posting {
+        uploads: Some(Arc::new(uploads)),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(true), Some(placing)).await;
+    live.7
+        .set((Default::default(), vec![("tmp1".into(), Bytes::from("a,b\n"))]));
+    let calls = vec![
+        KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
+        KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
+        KeptCall::Read("logs".into(), "a.log".into(), 2, 3),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
+        KeptCall::Take("logs".into(), "x.csv".into(), "tmp9".into()),
+        KeptCall::Read("logs".into(), "none".into(), 0, 1),
+        KeptCall::Remove("logs".into(), "a.log".into()),
+        KeptCall::Remove("logs".into(), "a.log".into()),
+        KeptCall::List("logs".into()),
+    ];
+    let answers = asked(&live, move |live| {
+        calls.iter().map(|call| live.keep(call)).collect::<Vec<_>>()
+    });
+    let answers = answers.await;
+    let sizes: Vec<_> = answers.iter().map(|answer| answer.as_ref().map(|kept| kept.size)).collect();
+    assert_eq!(sizes[0], Ok(3));
+    assert_eq!(sizes[1], Ok(6));
+    assert_eq!(answers[2].as_ref().unwrap().bytes, b"etw");
+    assert_eq!(sizes[3], Ok(4));
+    assert!(sizes[4].as_ref().unwrap_err().contains("already"), "{sizes:?}");
+    assert_eq!(sizes[5], Err("no such file arrived".into()));
+    assert!(sizes[6].as_ref().unwrap_err().contains("not found"), "{sizes:?}");
+    assert!(answers[7].as_ref().unwrap().removed);
+    assert!(!answers[8].as_ref().unwrap().removed);
+    let listed = &answers[9].as_ref().unwrap().entries;
+    assert_eq!(listed.iter().map(|entry| (entry.0.as_str(), entry.1)).collect::<Vec<_>>(), [("in.csv", 4)]);
+    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let none = asked(&live, |live| live.keep(&KeptCall::List("logs".into())).map(drop));
+    assert_eq!(none.await, Err("the site has no uploads folder".into()));
 }
 
 /// A cron event's outbox keeps 50 messages and 2 MiB of them, no more, and

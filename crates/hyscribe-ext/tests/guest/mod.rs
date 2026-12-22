@@ -172,6 +172,9 @@ impl Site for Quiet {
     fn verify_nonce(&self, _: &str, _: &str) -> u8 {
         0
     }
+    fn keep(&self, _: &hyscribe_ext::KeptCall) -> Result<hyscribe_ext::Kept, String> {
+        Err("not kept".into())
+    }
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {
         text.into()
     }

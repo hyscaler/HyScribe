@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions keep, send and take files from admin screens
+
+- An extension's admin page may answer with a download (`files::serve` from its `load-` action, SDK 0.9), as a shop's product export or log download does: only after the extension's nonce check passed in the same request and the screen's capability check, always as an attachment with `nosniff`, `no-store` and `noindex`, never inline
+- New `files::list`, `read`, `append`, `keep_upload` and `remove` keep an extension's own files between requests for a CSV built over several requests, an uploaded import read in pieces and log files: names of 1 to 128 letters, digits, `.`, `_` and `-`, 512 files a folder, 256 MiB a file, reads of 1 MiB, appends of 4 MiB, 16 MiB written a request, each folder kept from the web by a denying `.htaccess` and opened without following a link. Decided: the files stay on this machine, in the exports folder when the uploads are in a bucket, and the extension escapes spreadsheet formulas in its CSV as WooCommerce does
+- Tests: the unit tests of the host calls, the SDK test host and the folder code on disk and over a bucket, a fuzz target of the names, and the answers of the test extension's admin screen checked against the plugin it stands in for in PHP (`reference/admin-files/golden.sh`)
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

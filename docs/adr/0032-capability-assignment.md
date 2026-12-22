@@ -59,7 +59,7 @@ Each item, refused:
 | `meta.keys` | reads answer empty, writes `false`; `register_meta()` of it is dropped |
 | `rest.namespaces` | every route of the namespace is dropped; a request answers `rest_no_route` (404), as PHP without the plugin |
 | `capabilities.mail` | `wp_mail()` answers `false`, as PHP answers when `pre_wp_mail` returns `false`; nothing is sent and `wp_mail_failed` does not fire |
-| `capabilities.serve_folders` | `files::serve` of a file in it answers `denied` and nothing is sent, as PHP without the plugin has no such download |
+| `capabilities.serve_folders` | `files::serve` of a file in it, on a page view or an admin page's `load` action, answers `denied` and nothing is sent, as PHP without the plugin has no such download |
 | `capabilities.filesystem` | a mail naming an attachment under the folder answers `false`, as PHP's `wp_mail()` answers when PHPMailer cannot attach the file |
 | `transients.names`, `transients.site` | `get_transient()` answers `false`, `set_transient()` and `delete_transient()` answer `false` |
 | `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |
@@ -70,7 +70,7 @@ Each item, refused:
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
-| `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
+| `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it, and `files::list`, `read`, `append`, `keep_upload` and `remove` of a file in a folder, answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |

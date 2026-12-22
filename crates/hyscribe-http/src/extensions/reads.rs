@@ -301,6 +301,8 @@ pub(super) fn answer(
                     by(TermQuery {
                         taxonomy: taxonomy.clone().into_owned(),
                         names: vec![name.clone()],
+                        // PHP asks for one, and names repeat within a taxonomy.
+                        limit: Some(1),
                         ..TermQuery::default()
                     })
                 }
@@ -315,7 +317,7 @@ pub(super) fn answer(
             let user = positive(user)?;
             let capability = String::from_utf8_lossy(capability);
             let asked = match (&*capability, rest) {
-                (cap, []) if POST_META.contains(&cap) => return Ok(Value::Bool(false)),
+                // Without a post, a post's capability is nobody's.
                 (_, []) => Vec::new(),
                 // A post's capability answers only for a post of a type the
                 // extension may read that a visitor sees: any other post, as

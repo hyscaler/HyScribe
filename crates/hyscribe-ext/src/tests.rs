@@ -2094,7 +2094,10 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     let bound = r#"Err(SdkError::Invalid("at most 32 settings errors a request, of 4096 bytes of message"))"#;
     let own = r#"[("hyscribe_test", "g", "<b>m</b>", "info")]"#;
     let printed = r#""<notice hyscribe_test g info><b>m</b>""#;
-    let ran = ["Ok(())", denied, bound, bound, own, "32", printed, "0"].join(" ");
+    let ran = [
+        "Ok(())", denied, "Ok(())", bound, bound, own, "32", printed, "0",
+    ]
+    .join(" ");
     assert_eq!(site.option("ext_ran"), Some(text(&ran)));
     Ok(())
 }

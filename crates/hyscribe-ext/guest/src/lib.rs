@@ -917,6 +917,7 @@ fn forms_load() -> Answer {
 fn settings_errors_round() -> Answer {
     let first = admin::add_settings_error("hyscribe_test", "g", "<b>m</b>", "info");
     let unknown = admin::add_settings_error("ext_nope", "n", "m", "error");
+    let exact = admin::add_settings_error("ext_form_note", "edge", &"x".repeat(4096), "error");
     let long = admin::add_settings_error("ext_form_note", "big", &"x".repeat(4097), "error");
     let mut over = Ok(());
     for n in 0..33 {
@@ -925,7 +926,7 @@ fn settings_errors_round() -> Answer {
     let (own, all) = (admin::get_settings_errors("hyscribe_test"), admin::get_settings_errors(""));
     let printed = String::from_utf8_lossy(&admin::settings_errors("hyscribe_test")).into_owned();
     let none = admin::settings_errors("ext_nope").len();
-    let ran = rounds(&[&first, &unknown, &long, &over, &own, &all.len(), &printed, &none])?;
+    let ran = rounds(&[&first, &unknown, &exact, &long, &over, &own, &all.len(), &printed, &none])?;
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
 }

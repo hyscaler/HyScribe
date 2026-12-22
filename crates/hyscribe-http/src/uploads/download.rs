@@ -41,12 +41,23 @@ pub(crate) enum Asked {
     Invalid,
 }
 
-/// A whole number as PHP's `is_numeric()` and `(int)` read it, within
-/// spaces: digits only, past what a file holds the number saturates.
+/// A number as PHP's `is_numeric()` accepts it and `(int)` reads it, within
+/// spaces: digits with a sign, a fraction or an exponent, cut to its whole
+/// part; past what a file holds the number saturates. `None` for anything
+/// else, a sign of minus too, as the ranges here are split at it.
 fn number(text: &str) -> Option<u64> {
     let text = text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    digits.then(|| text.parse().unwrap_or(u64::MAX))
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if plain {
+        return Some(text.parse().unwrap_or(u64::MAX));
+    }
+    let shaped = text.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+'));
+    let value: f64 = text.parse().ok().filter(|_| shaped)?;
+    Some(value as u64)
 }
 
 /// What `header`, a request's `Range`, asks of a file of `size` bytes, as

@@ -2276,6 +2276,8 @@ pub struct Cron {
     /// The transport their mail leaves by once an event's callbacks have
     /// run; none, their mail is not served.
     mailer: Option<Arc<Mailer>>,
+    /// The mail of the event that ran, kept until its action has committed.
+    pending: std::sync::Mutex<Vec<Mail>>,
 }
 
 /// The extensions `active_plugins` names in `write`, as the cron runs them,
@@ -2306,6 +2308,7 @@ pub async fn cron_extensions(
         active,
         posting,
         mailer,
+        pending: std::sync::Mutex::default(),
     })
 }
 
@@ -2329,6 +2332,18 @@ impl cron::Extensions for Cron {
     /// The hook's callbacks, each bounded by its extension's limits; one
     /// that faults is reported and the event counts as run, as a fatal
     /// error in a PHP callback leaves it unscheduled.
+    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async move {
+            let pending = {
+                let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *pending)
+            };
+            if let (true, Some(mailer)) = (committed, &self.mailer) {
+                send_all(mailer, pending).await;
+            }
+        })
+    }
+
     fn fire<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -2356,11 +2371,11 @@ impl cron::Extensions for Cron {
                 acted.run(write, run).await;
                 let reports = acted.reports();
                 log(&reports, &mut std::io::stderr());
-                // Mail a callback left before it faulted is never sent.
-                if let (Some(outbox), Some(mailer), true) =
-                    (&outbox, &self.mailer, reports.is_empty())
-                {
-                    send_all(mailer, outbox.take()).await;
+                // Mail a callback left before it faulted is never sent, and
+                // none leaves before the action has committed.
+                if let (Some(outbox), true) = (&outbox, reports.is_empty()) {
+                    let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    pending.extend(outbox.take());
                 }
             }
             Ok(())

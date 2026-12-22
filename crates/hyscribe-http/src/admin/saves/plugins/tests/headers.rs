@@ -493,6 +493,8 @@ async fn a_cron_event_mails_when_its_callbacks_end() {
         cron.fire(&mut write, "ext_event", Vec::new())
             .await
             .unwrap();
+        // The action's end: its mail goes out only if it committed.
+        cron.settle(true).await;
         let ran = write.option_value("ext_ran").await.unwrap();
         delete_option(&mut write, "ext_ran").await.unwrap();
         write.commit().await.unwrap();
@@ -541,6 +543,38 @@ async fn a_cron_event_mails_when_its_callbacks_end() {
     let ran = fire("mail-big", Some(&relay)).await.unwrap();
     assert!(ran.starts_with("Err(SdkError::Failed("), "{ran}");
     assert!(seen(&relay).is_empty());
+    // A run rolled back after its callback mailed sends nothing, and the
+    // next run, which the rollback leaves due, sends its mail once.
+    let relay = Arc::new(Relay::default());
+    hooks(&config, "mail").await;
+    let mail = hyscribe_config::Mail {
+        smtp: None,
+        from: None,
+    };
+    let (mailer, _) = hyscribe_mail::Mailer::new(&mail, b"http://127.0.0.1:8081", relay.clone());
+    let mut write = writer.begin().await.unwrap();
+    let given = (
+        hyscribe_config::Constants::default(),
+        None,
+        Some(Arc::new(mailer)),
+    );
+    let cron = crate::extensions::cron_extensions(&mut write, runtime.clone(), given)
+        .await
+        .unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    cron.settle(false).await;
+    assert!(seen(&relay).is_empty());
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    cron.settle(true).await;
+    assert_eq!(seen(&relay), [sent(0), sent(1)]);
+    // Nothing is left to send once settled.
+    cron.settle(true).await;
+    assert_eq!(seen(&relay).len(), 2);
+    drop(write);
     // Without a transport the mail is not served, as in an activation.
     let ran = fire("mail", None).await.unwrap();
     let unserved = "Err(SdkError::Failed(\"not served by this host yet\"))";

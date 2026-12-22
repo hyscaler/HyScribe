@@ -18,6 +18,14 @@ plain	bytes=0-0
 plain	bytes=20-
 plain	bytes=9-5
 plain	bytes=-0
+plain	bytes=+5-+6
+plain	bytes=1.5-10
+plain	bytes=-5.5
+plain	bytes=1e1-15
+plain	bytes=1e999-
+plain	bytes=inf-9
+plain	bytes=.5-3
+plain	bytes=5.-9
 plain	bytes=-
 plain	bytes=0-1,4-5
 big

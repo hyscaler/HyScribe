@@ -42,4 +42,5 @@ language user=pt_BR content=pages&page_status=draft
 # registered, <wp:term> lists its terms alone; without, every taxonomy's.
 file taxonomy,sql=reference/export/terms.sql all
 file sql=reference/export/terms.sql all
+file taxonomy,sql=reference/export/published.sql all
 file sql=reference/site-icon/content.sql,sql=reference/export/icon.sql all

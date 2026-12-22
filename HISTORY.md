@@ -38,6 +38,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - SDK 0.9: `db::table_exists`, `db::column_exists` and `db::indexes` answer `SHOW TABLES LIKE`, `SHOW COLUMNS ... LIKE` and `SHOW INDEX` for a table the manifest's `[database]` grants, so an upgrade asks what a site's tables hold before it changes them. A table that is not granted is denied, and no free-form `SHOW` is served
 - Tests: the same cases under PHP's `$wpdb` and under the test extension, in a page view and in an activation (`reference/db/shape-golden.sh`), on both engines; the checker's corpus of report statements and its refusals
 
+## 2026-12-22: The posts feed prints the site icon, and the export is checked on an extension's published post
+
+- The RSS2 feed of the site's posts now prints the site icon's `<image>` after the generator, as `rss2_site_icon()` does: the 32 pixel icon's address, the feed's title (the site's name when it is empty), the home address and the size; the Atom feed prints its `<icon>` tag. The comment feeds, RDF and RSS 0.92 print none, as PHP's do
+- The export file of a published post of an extension's post type links it with the type's query var and the slug, as PHP does; a recorded export over such a post now checks it
+- Tests: the feeds of each site icon (an image, a PDF with and without a preview, none) against PHP's, and the export over a published post of the test extension's type
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

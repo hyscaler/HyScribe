@@ -4098,10 +4098,13 @@ fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
         .unwrap()
         .with_extensions(&plugins, &plugins);
     let running = crate::extensions::request(&extended, false).unwrap();
-    Arc::new(Site {
+    // A request builds its rewrite rules with the extensions' own.
+    let mut site = Site {
         running: Some(running),
         ..extended
-    })
+    };
+    site.build_rewriter();
+    Arc::new(site)
 }
 
 /// An export file as `reference/export/golden.php` records it: the
@@ -4172,7 +4175,7 @@ async fn export_files_match_php() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    assert_eq!(seen, 3);
+    assert_eq!(seen, 4);
 }
 
 /// The post types a running extension registers are exported with core's:

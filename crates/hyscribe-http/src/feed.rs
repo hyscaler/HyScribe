@@ -15,6 +15,7 @@ use hyscribe_phpser::md5;
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::feed::{atom, atom_comments, rdf, rss2, rss2_comments, rss092};
 
+use crate::login::LoginReads;
 use crate::query::absint;
 use crate::reads::Reads;
 use crate::{Outcome, Page, Rendered, Site, finished, html, login};
@@ -274,6 +275,19 @@ pub(crate) async fn respond(
         }
         let title = title.get();
         let (theme, title) = (&rendering.theme, &title[..]);
+        // `rss2_site_icon()` and `atom_site_icon()`, which only the posts feeds have.
+        let (icon, icon_read) = if matches!(
+            (feed.format, &feed.comments),
+            (Format::Rss2 | Format::Atom, None)
+        ) {
+            let site_reads = LoginReads::new(&rendering, tokio::runtime::Handle::current(), 0);
+            (
+                crate::admin::site_icon(&site_reads, 32),
+                site_reads.reads.finish(),
+            )
+        } else {
+            (None, Ok(()))
+        };
         // RDF and RSS 0.92 list the query's posts, comment feed or not.
         let made = match (feed.format, &feed.comments) {
             (Format::Atom, Some(comments)) => {
@@ -288,14 +302,18 @@ pub(crate) async fn respond(
                 &comments.list,
                 last,
             ),
-            (Format::Atom, None) => atom(theme, &reads, &request, title, last),
-            (Format::Rss2, None) => rss2(theme, &reads, &request, title, last),
+            (Format::Atom, None) => atom(theme, &reads, &request, title, last, icon.as_deref()),
+            (Format::Rss2, None) => rss2(theme, &reads, &request, title, last, icon.as_deref()),
             (Format::Rdf, _) => rdf(theme, &reads, &request, title, last),
             // An invalid feed was refused above.
             (Format::Rss092 | Format::Invalid, _) => rss092(theme, &reads, &request, title, last),
         };
         let extensions_read = asked.map_or(Ok(()), |asked| asked.finish());
-        reads.finish().and(extensions_read).map(|()| made)
+        reads
+            .finish()
+            .and(extensions_read)
+            .and(icon_read)
+            .map(|()| made)
     }))
     .await;
     let status = if feed.not_found {

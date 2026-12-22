@@ -13,7 +13,8 @@ use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
     Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
-    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade,
+    Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -78,7 +79,14 @@ impl Site for Empty {
     fn post(&self, _: u64) -> Result<Option<Post>, String> {
         Ok(None)
     }
-    fn schedule(&self, _: i64, _: Option<&str>, _: &str, _: &[Value]) -> Result<(), String> {
+    fn schedule(
+        &self,
+        _: &Grants,
+        _: i64,
+        _: Option<&str>,
+        _: &str,
+        _: &[Value],
+    ) -> Result<(), String> {
         Err("read only".into())
     }
     fn unschedule(&self, _: &str, _: &[Value]) -> Result<u32, String> {

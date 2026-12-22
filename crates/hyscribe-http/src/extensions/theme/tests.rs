@@ -909,6 +909,10 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             }
             theme.begin((&site, &request), &files, (&untitled(), None));
             let mut got = tags(&theme, &request, &replay);
+            // As in PHP's one process, the mods and the logo come after
+            // the page's other images used the first image's priority.
+            let mut last = Vec::new();
+            mod_tags(&theme, &mut last);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             // The edit links, as each user.
             for viewer in viewers {
@@ -917,9 +921,7 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 edit_links(&theme, &mut got);
                 assert!(theme.end(Ok(Vec::new())).is_ok());
             }
-            theme.begin((&site, &request), &files, (&untitled(), None));
-            mod_tags(&theme, &mut got);
-            assert!(theme.end(Ok(Vec::new())).is_ok());
+            got.extend(last);
             got
         })
         .await
@@ -988,7 +990,7 @@ async fn theme_mods_write_php_s_rows() {
     let cases = [
         (
             "theme-mods-set",
-            vec![css.clone()],
+            Vec::new(),
             vec![
                 set("oracle_color", text("red")),
                 set("oracle_list", list.clone()),
@@ -1000,7 +1002,6 @@ async fn theme_mods_write_php_s_rows() {
         (
             "theme-mods-remove",
             vec![
-                css.clone(),
                 set("oracle_a", text("a")),
                 set("oracle_b", text("b")),
                 set("oracle_null", Value::Null),

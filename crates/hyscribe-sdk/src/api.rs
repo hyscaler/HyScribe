@@ -123,6 +123,20 @@ pub mod hooks {
         run::<P>(hook, args.to_vec(), false);
     }
 
+    /// `has_filter( $hook )`: whether a callback is on the hook, the
+    /// plugin's own or another extension's, as [`filter`] would run them
+    /// (core's are not counted); false where the chain is refused, as in
+    /// `init` or for a sensitive hook the manifest does not name.
+    pub fn has_filter(hook: &str) -> bool {
+        wit::chain(hook).is_ok_and(|(_, links)| !links.is_empty())
+    }
+
+    /// `has_action( $hook )`, as [`has_filter`]: Action Scheduler fails an
+    /// action with no callback rather than completing it.
+    pub fn has_action(hook: &str) -> bool {
+        has_filter(hook)
+    }
+
     /// `current_filter()`.
     pub fn current() -> Option<String> {
         wit::current()
@@ -1255,7 +1269,7 @@ pub mod rewrite {
     /// `$wp_query->set_404()` and `status_header( 404 )`, on
     /// `template_redirect`: the 404 page is sent.
     pub fn set_404() -> Result<(), SdkError> {
-        wit::set_404()
+        wit::set_not_found()
     }
 }
 

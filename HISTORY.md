@@ -50,6 +50,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `INSTALL` line of an action list names a built package (`-` is still the test extension); the suite signs it with a test key the site trusts and approves its permissions. `check.php` expects the plugin files the folder names in `active_plugins` and runs the folder's checks with those plugins loaded
 - With no folder named, the suite behaves and prints as before
 
+## 2026-12-22: `set-not-found`, `has_action` and a notices file for extensions (SDK 0.9)
+
+- The `rewrite` interface's `set-404` is `set-not-found` in SDK 0.9: current WIT tools refuse a name segment that starts with a digit, so the Go, C, C#, JavaScript and Python toolchains could not read the SDK's WIT unchanged. The host links both names under every version, so a package built against 0.8 or earlier keeps working, and the Go guide copies the WIT as it is
+- `hooks::has_action` and `hooks::has_filter` in the SDK answer whether a callback of the plugin or of another extension is on a hook, so a queue fails an action nobody handles, as Action Scheduler does in PHP
+- A package may carry `NOTICE` at its top beside `LICENSE`, for the notices of a runtime a component bundles ([ADR 0022](docs/adr/0022-extension-host.md))
+- Tests: components importing either name, `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

@@ -2477,6 +2477,12 @@ fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Res
     answer_request(&shared, Reply::Died(message, title, status))
 }
 
+/// `rewrite.set-not-found` (SDK 0.9), also linked under 0.8's and earlier
+/// name, `set-404`, which current WIT tools refuse.
+fn not_found(cx: Cx<'_>, (): ()) -> Answer<()> {
+    answer(set_404(cx.data()))
+}
+
 fn set_404(state: &State) -> Result<(), SdkError> {
     let shared = answering(state, &["template_redirect"])?;
     answer_request(&shared, Reply::NotFound)
@@ -3625,7 +3631,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "respond" => |cx: Cx<'_>, args| answer(respond(cx.data(), args)),
             func_wrap "redirect" => |cx: Cx<'_>, args| answer(redirect(cx.data(), args)),
-            func_wrap "set-404" => |cx: Cx<'_>, (): ()| answer(set_404(cx.data())),
+            func_wrap "set-404" => not_found,
+            func_wrap "set-not-found" => not_found,
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),

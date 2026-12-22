@@ -2481,6 +2481,48 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A component that imports `name`, a function of no arguments answering
+/// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
+fn importing(version: &str, name: &str) -> Vec<u8> {
+    let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
+    let text = |text: &str| sized(text.as_bytes());
+    let case = |name| [text(name), vec![1, 0x73, 0]].concat();
+    let cases = [case("denied"), case("invalid"), case("failed")].concat();
+    let instance = [
+        // An instance type of five declarations: the variant, its name, the
+        // result, the function's type and the function.
+        &[1, 0x42, 5, 1, 0x71, 3][..],
+        &cases,
+        &[4, 0],
+        &text("sdk-error"),
+        &[3, 0, 0, 1, 0x6a, 0, 1, 1, 1, 0x40, 0, 0, 2, 4, 0],
+        &text(name),
+        &[1, 3],
+    ]
+    .concat();
+    let interface = text(&format!("hyscribe:sdk/rewrite@{version}"));
+    let import = [&[1, 0][..], &interface, &[5, 0]].concat();
+    let header = b"\0asm\x0d\0\x01\0";
+    [header, &[7][..], &sized(&instance), &[10], &sized(&import)].concat()
+}
+
+/// A package built when `rewrite`'s `set-not-found` was `set-404` still
+/// loads.
+#[test]
+fn links_set_not_found_under_its_earlier_name_too() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let links = |version, name| {
+        let component = wasmtime::component::Component::new(&host.engine, importing(version, name));
+        host.linker.instantiate_pre(&component.unwrap()).is_ok()
+    };
+    for version in ["0.6.0", "0.8.0", "0.9.0"] {
+        assert!(links(version, "set-404"), "{version}");
+        assert!(links(version, "set-not-found"), "{version}");
+    }
+    assert!(!links("0.9.0", "set-405"));
+    Ok(())
+}
+
 #[test]
 fn transients_are_checked_against_their_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;

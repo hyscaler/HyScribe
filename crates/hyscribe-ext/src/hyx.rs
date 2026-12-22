@@ -27,8 +27,9 @@ const MAX_RATIO: u64 = 100;
 /// The longest name of an entry, in bytes.
 const MAX_NAME: usize = 1_024;
 
-/// What may sit at the top of a package: files, then folders.
-const TOP_FILES: [&str; 3] = [manifest::FILE, COMPONENT, "LICENSE"];
+/// What may sit at the top of a package: files, then folders. `NOTICE`
+/// holds the notices of what a component bundles, as a runtime's.
+const TOP_FILES: [&str; 4] = [manifest::FILE, COMPONENT, "LICENSE", "NOTICE"];
 const TOP_FOLDERS: [&str; 4] = ["public", "languages", "blocks", "templates"];
 
 const LOCAL: u32 = 0x0403_4b50;

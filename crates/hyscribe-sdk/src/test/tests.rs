@@ -249,6 +249,13 @@ fn fires_hooks_as_core_and_as_the_plugin() {
         assert_eq!(host.action("demo_seen", &[]), "");
     }
     assert_eq!(hooks::did_action("demo_seen"), 2);
+    // `has_action()`: a callback is on the hook, another's or its own.
+    assert!(hooks::has_action("demo_fired"));
+    assert!(hooks::has_filter("demo_count"));
+    assert!(!hooks::has_action("demo_none"));
+    host.state(|state| state.fails.insert("hooks.chain"));
+    assert!(!hooks::has_action("demo_fired"));
+    host.state(|state| state.fails.remove("hooks.chain"));
     assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(true));
     assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(false));
     host.state(|state| assert_eq!(state.core_removed.len(), 1));

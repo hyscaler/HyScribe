@@ -1356,8 +1356,8 @@ pub mod rewrite {
         })
     }
 
-    pub fn set_404() -> Result<(), SdkError> {
-        live("rewrite.set-404", |state| {
+    pub fn set_not_found() -> Result<(), SdkError> {
+        live("rewrite.set-not-found", |state| {
             state.answer = Some(Answer::NotFound)
         })
     }

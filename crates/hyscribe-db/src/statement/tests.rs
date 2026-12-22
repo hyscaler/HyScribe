@@ -987,6 +987,7 @@ async fn a_table_s_existence_and_indexes_as_show_index_lists_them() {
     let db = Db::connect(&fixture_config()).await.unwrap();
     assert_eq!(sorted(db.indexes("wp_hss_idx").await.unwrap()), shown);
     assert!(writer.has_table("wp_hss_idx").await.unwrap());
+    assert!(!writer.has_table("wp_hss_nope").await.unwrap());
     assert!(db.has_table("wp_hss_idx").await.unwrap());
     assert!(!db.has_table("wp_hss_nope").await.unwrap());
     let missing = db.indexes("wp_hss_nope").await.unwrap_err();

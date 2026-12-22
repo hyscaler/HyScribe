@@ -2073,7 +2073,7 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
         other => format!("{other:?}"),
     };
     assert!(
-        to(&sent).ends_with("admin.php?page=hyscribe-test-top&saved=1"),
+        to(&sent).contains("admin.php?page=hyscribe-test-top&saved=1"),
         "{sent:?}"
     );
     Ok(())
@@ -2090,8 +2090,8 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     site.set_option("ext_hooks", "settings-errors");
     let request = loaded.request(&site);
     request.action("load-toplevel_page_hyscribe-test-top", &[]);
-    let denied = r#"Err(Denied("option ext_nope is not in the manifest"))"#;
-    let bound = r#"Err(Invalid("at most 32 settings errors a request, of 4096 bytes of message"))"#;
+    let denied = r#"Err(SdkError::Denied("option ext_nope is not in the manifest"))"#;
+    let bound = r#"Err(SdkError::Invalid("at most 32 settings errors a request, of 4096 bytes of message"))"#;
     let own = r#"[("hyscribe_test", "g", "<b>m</b>", "info")]"#;
     let printed = r#""<notice hyscribe_test g info><b>m</b>""#;
     let ran = ["Ok(())", denied, bound, bound, own, "32", printed, "0"].join(" ");

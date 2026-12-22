@@ -26,10 +26,18 @@
 /?feed=atom	-	wrong	200		application/atom+xml; charset=UTF-8		29281cfd258a482f21583b05d5e0dd34ba59fd2f6226dba20a2a93abf30ae007
 /?feed=atom	-	plain	200		application/atom+xml; charset=UTF-8		29281cfd258a482f21583b05d5e0dd34ba59fd2f6226dba20a2a93abf30ae007
 /?feed=atom	-	right	200		application/atom+xml; charset=UTF-8		04fff157d6898bef75b6d0a0e06c543d6b7033ad9e5ed2df10ef77417116ea6d
-/?p=2&feed=comments-atom	-	none	301	http://127.0.0.1:8081/?page_id=2&feed=comments-atom	application/octet-stream; charset=UTF-8		e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-/?p=2&feed=comments-atom	-	wrong	301	http://127.0.0.1:8081/?page_id=2&feed=comments-atom	application/octet-stream; charset=UTF-8		e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-/?p=2&feed=comments-atom	-	plain	301	http://127.0.0.1:8081/?page_id=2&feed=comments-atom	application/octet-stream; charset=UTF-8		e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-/?p=2&feed=comments-atom	-	right	301	http://127.0.0.1:8081/?page_id=2&feed=comments-atom	application/octet-stream; charset=UTF-8		e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/?page_id=2&feed=comments-atom	-	none	301	http://127.0.0.1:8081/?feed=comments-atom&page_id=2	application/octet-stream; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/?page_id=2&feed=comments-atom	-	wrong	301	http://127.0.0.1:8081/?feed=comments-atom&page_id=2	application/octet-stream; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/?page_id=2&feed=comments-atom	-	plain	301	http://127.0.0.1:8081/?feed=comments-atom&page_id=2	application/octet-stream; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/?page_id=2&feed=comments-atom	-	right	301	http://127.0.0.1:8081/?feed=comments-atom&page_id=2	application/octet-stream; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+/?feed=comments-rss2&p=1	-	none	200		application/rss+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	8a26e0f6e08d9749d98428b8984dcf7ead6a8884b9909a9c1a27d479f7184c4e
+/?feed=comments-rss2&p=1	-	wrong	200		application/rss+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	8a26e0f6e08d9749d98428b8984dcf7ead6a8884b9909a9c1a27d479f7184c4e
+/?feed=comments-rss2&p=1	-	plain	200		application/rss+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	8a26e0f6e08d9749d98428b8984dcf7ead6a8884b9909a9c1a27d479f7184c4e
+/?feed=comments-rss2&p=1	-	right	200		application/rss+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	a8d2e585c1a404e5063c04fc520fbaba502b5029144bc13c2a4a1199a87ff696
+/?feed=comments-atom&p=1	-	none	200		application/atom+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	a75319e6b29e29ef1ce0af240440e8c5a3a4eab666c9bfabcb6e17a5ee217d22
+/?feed=comments-atom&p=1	-	wrong	200		application/atom+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	a75319e6b29e29ef1ce0af240440e8c5a3a4eab666c9bfabcb6e17a5ee217d22
+/?feed=comments-atom&p=1	-	plain	200		application/atom+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	a75319e6b29e29ef1ce0af240440e8c5a3a4eab666c9bfabcb6e17a5ee217d22
+/?feed=comments-atom&p=1	-	right	200		application/atom+xml; charset=UTF-8	no-cache, must-revalidate, max-age=0, no-store, private	78d2e8d4731a48248eca475b228543cebaf51fdc8c9e89d3555d5b9ff0ca6ea2
 /?feed=comments-atom	-	none	200		application/atom+xml; charset=UTF-8		9a85b12a1434b3c04c3f7e59ca98c50069817be3419534515d314ec1315c3d1f
 /?feed=comments-atom	-	wrong	200		application/atom+xml; charset=UTF-8		9a85b12a1434b3c04c3f7e59ca98c50069817be3419534515d314ec1315c3d1f
 /?feed=comments-atom	-	plain	200		application/atom+xml; charset=UTF-8		9a85b12a1434b3c04c3f7e59ca98c50069817be3419534515d314ec1315c3d1f

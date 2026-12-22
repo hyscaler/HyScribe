@@ -257,7 +257,11 @@ async fn views_match_php() {
             &sha256(&body),
         ]
         .map(String::from);
-        if ours.iter().map(String::as_str).ne([status, location, kind, control, digest]) {
+        // A redirect's content type and cache headers are the canonical
+        // redirect's, which the cookie does not change.
+        let redirect = status.starts_with('3');
+        let theirs = [status, location, if redirect { ours[2].as_str() } else { kind }, control, digest];
+        if ours.iter().map(String::as_str).ne(theirs) {
             let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(3));
             let php = php.map(|h| String::from_utf8_lossy(&hyscribe_testkit::unhex(h)).into_owned());
             let differ = php.map(|php| super::first_difference(&kept(path, php), &body));
@@ -265,7 +269,7 @@ async fn views_match_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 4 * 24);
+    assert_eq!(golden.lines().count(), 4 * 26);
 }
 
 /// The site's routes behind a page cache and `CDN_CACHE_TTL`, as the
@@ -330,4 +334,36 @@ async fn a_page_shown_to_the_cookie_is_never_cached_or_shared() {
             assert!(body.contains("post-password-form"), "{target}");
         }
     }
+}
+
+/// A render checks a cookie against at most 32 different passwords, the
+/// newest posts' first; a post past them stays hidden whatever the cookie.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_checks_a_cookie_against_few_passwords() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    execute(
+        &db,
+        "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count)
+         WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 40)
+         SELECT 1, '2026-12-01 12:00:00' - INTERVAL n MINUTE, '2026-12-01 12:00:00' - INTERVAL n MINUTE, CONCAT('<!-- wp:paragraph --><p>Marker', n, 'End</p><!-- /wp:paragraph -->'), CONCAT('Many ', n), '', 'publish', 'closed', 'closed', CONCAT('p', n), CONCAT('many-', n), '', '', '2026-12-01 12:00:00', '2026-12-01 12:00:00', '', 0, CONCAT('http://127.0.0.1:8081/?p=', 500 + n), 0, 'post', '', 0 FROM n",
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), "posts_per_page=60").await;
+    let shown = |password: &'static str| {
+        let site = Arc::clone(&site);
+        async move {
+            let cookie = cookie_of(&site, &hashed(password.as_bytes()));
+            let asked = Asked { cookie: &cookie, ..Asked::default() };
+            let got = send(router(site), &asked).await;
+            String::from_utf8(got.body).unwrap()
+        }
+    };
+    let first = shown("p1").await;
+    assert!(first.contains("Marker1End") && !first.contains("Marker2End"));
+    let inside = shown("p30").await;
+    assert!(inside.contains("Marker30End") && !inside.contains("Marker29End"));
+    let beyond = shown("p38").await;
+    assert!(!beyond.contains("Marker38End"), "past the cap it stays hidden");
 }

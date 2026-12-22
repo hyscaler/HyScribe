@@ -7,7 +7,9 @@
 /?p=1&feed=comments-rss2	-
 /?feed=rss2	-
 /?feed=atom	-
-/?p=2&feed=comments-atom	-
+/?page_id=2&feed=comments-atom	-
+/?feed=comments-rss2&p=1	-
+/?feed=comments-atom&p=1	-
 /?feed=comments-atom	-
 /?p=1&feed=comments-atom	-
 /?feed=comments-rss2	-

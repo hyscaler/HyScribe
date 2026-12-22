@@ -1190,3 +1190,45 @@ async fn a_changed_password_renews_the_cookies() {
     .await
     .unwrap();
 }
+
+/// A password form's hash takes a turn of the client's network and a permit
+/// of the site: without either it is turned away with a 503 and sets no
+/// cookie, while a form with no password, which hashes nothing, still
+/// redirects.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_form_waits_for_its_turn_and_permit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut site = Arc::try_unwrap(login_site(Some(dir.path())).await).unwrap();
+    let limiter = Arc::get_mut(&mut site.limiter).unwrap();
+    limiter.checks = limits::checks::Checks::new(1, hurried);
+    let site = Arc::new(site);
+    let send_form = |form: &'static str| {
+        let site = Arc::clone(&site);
+        async move {
+            let uri = "/hs-login?action=postpass";
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .extension(crate::Peer("192.0.2.1".parse().unwrap()))
+                .body(Body::from(form))
+                .unwrap();
+            reply(&site, request).await
+        }
+    };
+    let held = site.limiter.checks.start();
+    assert!(held.is_some());
+    let capped = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
+    assert_eq!(capped.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(capped.headers.get_all(header::SET_COOKIE).iter().all(|c| !c.to_str().unwrap().starts_with("wp-postpass_")));
+    let unhashed = send_form("redirect_to=%2F%3Fp%3D1").await;
+    assert_eq!(unhashed.status, StatusCode::FOUND);
+    drop(held);
+    let turn = site.limiter.turn(Some("192.0.2.1".parse().unwrap()));
+    assert!(turn.is_some());
+    let waiting = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
+    assert_eq!(waiting.status, StatusCode::SERVICE_UNAVAILABLE);
+    drop(turn);
+    let free = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
+    assert_eq!(free.status, StatusCode::FOUND);
+}

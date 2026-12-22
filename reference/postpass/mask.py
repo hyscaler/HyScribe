@@ -42,5 +42,7 @@ for line in open(head, "rb").read().decode("latin-1").splitlines():
             sys.exit(f"{cookie}: PHP's phpass does not verify it against the posted password")
         mark = "%hash%"
     attrs = re.sub(r"expires=[^;]*;", "expires=%expires%;", attrs)
+    # PHP counts Max-Age down from its own clock, so a slow request reads one second less.
+    attrs = attrs.replace("Max-Age=863999", "Max-Age=864000")
     out.append(f"{name}={mark};{attrs}")
 print("|".join(out))

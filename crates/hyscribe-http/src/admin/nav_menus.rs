@@ -62,6 +62,10 @@ pub(super) fn answer(admin: &Admin, request: &Request) -> Response {
     if let Err(refusal) = actions::nav_menus(admin, asked, &action, saves) {
         return refused(admin.reads.public(), refusal);
     }
+    // An extension's callbacks read its own fields of the items from `$_POST`.
+    if let Some(running) = &admin.site.running {
+        running.superglobals.set_post(Value::Array(form.clone()));
+    }
     let Some(handler) = handler(&action, &posted) else {
         let selected = asked.request("menu").map_or(0, Value::to_int);
         let done = Done {

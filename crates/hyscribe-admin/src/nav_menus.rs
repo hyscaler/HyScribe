@@ -6,6 +6,7 @@
 //! and extensions' post types and taxonomies have no box.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
+use hyscribe_model::hooks::{do_action_printing, has_action};
 use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermFilter, TermOrder, TermQuery};
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup,
@@ -14,7 +15,11 @@ use hyscribe_phpser::{
 use hyscribe_render::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use hyscribe_render::kses::wp_kses_data;
 use hyscribe_render::post::admin_title;
-use hyscribe_render::{post_type_label, search_count, search_terms, taxonomy_label, wp_trim_words};
+use hyscribe_render::site::NavMenuItem;
+use hyscribe_render::{
+    nav_menu_item_fields, post_type_label, search_count, search_terms, taxonomy_label,
+    wp_trim_words,
+};
 
 use crate::actions::Asked;
 use crate::admin_bar::{BarSite, html_excerpt};
@@ -1022,6 +1027,56 @@ fn edit_items(site: &dyn MenusSite, items: &[Item], open: Option<&Value>) -> (St
     (out, deepest)
 }
 
+/// What `wp_nav_menu_item_custom_fields` prints in an item's settings: its
+/// ID as text, the item, its depth, the walker's arguments but the walker,
+/// which PHP code alone can use, and 0. The fields are the form's, so they
+/// are sent and saved with its nonce.
+fn custom_fields(site: &dyn MenusSite, item: &Item, depth: usize) -> String {
+    const HOOK: &str = "wp_nav_menu_item_custom_fields";
+    if !has_action(HOOK) {
+        return String::new();
+    }
+    let mut post = site.post(item.id).unwrap_or_default();
+    post.menu_order = item.order;
+    let set_up = NavMenuItem {
+        id: item.id,
+        menu_item_parent: item.parent.clone(),
+        kind: item.kind.clone(),
+        object: item.object.clone(),
+        object_id: item.object_id.clone(),
+        title: item.title.clone(),
+        url: Some(item.url.clone()),
+        target: item.target.clone(),
+        attr_title: item.attr_title.clone(),
+        description: item.description.clone(),
+        classes: item.classes.clone(),
+        xfn: item.xfn.clone(),
+        type_label: item.type_label.clone(),
+        post,
+        ..NavMenuItem::default()
+    };
+    let mut properties = nav_menu_item_fields(&set_up);
+    if item.invalid {
+        properties.push((Key::String(b"_invalid".to_vec()), Value::Bool(true)));
+    }
+    if !item.label.is_empty() {
+        let label = Value::String(item.label.clone());
+        properties.push((Key::String(b"label".to_vec()), label));
+    }
+    let object = |class: &str, properties| Value::Object {
+        class: class.into(),
+        properties,
+    };
+    let args: [&dyn std::any::Any; 5] = [
+        &item.id.to_string().into_bytes(),
+        &object("WP_Post", properties),
+        &Value::Int(i64::try_from(depth).unwrap_or(i64::MAX)),
+        &object("stdClass", Vec::new()),
+        &Value::Int(0),
+    ];
+    text(&do_action_printing(HOOK, &args, Vec::new()))
+}
+
 /// `Walker_Nav_Menu_Edit::start_el()`.
 fn edit_item(site: &dyn MenusSite, item: &Item, depth: usize, open: bool) -> String {
     let id = item.id.to_string();
@@ -1098,6 +1153,7 @@ fn edit_item(site: &dyn MenusSite, item: &Item, depth: usize, open: bool) -> Str
             ),
             ("xfn", html(esc_textarea(&item.xfn))),
             ("description", html(esc_textarea(&item.description))),
+            ("fields", custom_fields(site, item, depth)),
             (
                 "original_title",
                 esc_html(item.original.as_deref().unwrap_or_default()),

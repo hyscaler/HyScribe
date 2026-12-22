@@ -9,10 +9,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page published while a menu takes new pages is added to it, and deleting a post, a page, an upload or a term deletes the menu items that link to it, all of which answered 501 before
 - Fixed: a post saved published without a title takes its ID as its slug, as in PHP, when another post of its type has an empty slug; it took `-2`
 - Decided: a location's name is printed through kses where PHP prints it as registered, so an extension's markup there cannot carry a script; ordinary markup is unchanged
-- Extensions hear of saves with `wp_create_nav_menu`, `wp_update_nav_menu`, `wp_delete_nav_menu`, `wp_add_nav_menu_item` and `wp_update_nav_menu_item`, all with PHP's arguments
+- Extensions print fields of their own in each menu item's settings with `wp_nav_menu_item_custom_fields`, and hear of saves with `wp_create_nav_menu`, `wp_update_nav_menu`, `wp_delete_nav_menu`, `wp_add_nav_menu_item` and `wp_update_nav_menu_item`, all with PHP's arguments
 - Fixed: the term actions are given the name and description slashed, as PHP gives them
 - Not covered: the Customizer, whose link the screen leaves out, and boxes for the post types and taxonomies extensions register
-- Tests: 67 requests recorded from PHP as each role (`reference/menus/golden.sh`) and 27 actions of the write oracle (`reference/writes/actions-menus.php`)
+- Tests: 69 requests recorded from PHP as each role (`reference/menus/golden.sh`) and 27 actions of the write oracle (`reference/writes/actions-menus.php`)
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 

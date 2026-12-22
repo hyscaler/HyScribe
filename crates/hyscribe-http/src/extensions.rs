@@ -381,6 +381,21 @@ impl Held {
     pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
         *lock(&self.0) = (Arc::new(superglobals), uploads);
     }
+
+    /// `$_POST` as core rewrites it once the request is read.
+    pub(crate) fn set_post(&self, post: Value) {
+        let mut held = lock(&self.0);
+        held.0 = Arc::new(Superglobals {
+            post,
+            ..(*held.0).clone()
+        });
+    }
+
+    /// `$_POST` as an extension reads it.
+    #[cfg(test)]
+    pub(crate) fn post(&self) -> Value {
+        lock(&self.0).0.post.clone()
+    }
 }
 
 /// Whether the extensions of the page view on `site` keep it out of the

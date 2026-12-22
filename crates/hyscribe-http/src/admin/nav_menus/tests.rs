@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderValue, Uri, header};
 use hyscribe_config::Mode;
 use hyscribe_db::Writer;
 use hyscribe_ext::ThemeCall;
+use hyscribe_model::hooks::{Dispatch, scoped};
 use hyscribe_phpser::{Key, parse_str};
 use hyscribe_testkit::writes::{load_default_install, run_sql};
 use hyscribe_testkit::{fixture_database, hs_admin_page, unhex};
@@ -52,7 +53,7 @@ fn registering(site: Arc<Site>, dir: &std::path::Path, variant: &str) -> Arc<Sit
     let primary = ("primary".into(), "Primary <b>main</b> \"menu\"".into());
     let call = match variant {
         "m48one" => Some(ThemeCall::NavMenus(vec![primary])),
-        "m48two" => {
+        "m48two" | "m48hook" => {
             let footer = ("footer".into(), "Footer".into());
             Some(ThemeCall::NavMenus(vec![primary, footer]))
         }
@@ -108,11 +109,92 @@ async fn nonced(site: &Arc<Site>, cookies: &str, mut text: String) -> String {
     text
 }
 
+/// What `reference/menus/variants.php` prints in `m48hook`: the arguments
+/// `wp_nav_menu_item_custom_fields` hands its callbacks.
+struct Fields;
+
+impl Dispatch for Fields {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_nav_menu_item_custom_fields"
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn printing(
+        &self,
+        _: &str,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let [id, item, depth, walked, current] = args else {
+            panic!("{args:?}");
+        };
+        let object = |value: &Value| match value {
+            Value::Object { class, properties } => {
+                (Value::String(class.clone()), properties.clone())
+            }
+            _ => panic!("{value:?}"),
+        };
+        let ((class, properties), (args, _)) = (object(item), object(walked));
+        let shown = [
+            "ID",
+            "post_title",
+            "post_status",
+            "menu_order",
+            "db_id",
+            "menu_item_parent",
+            "object_id",
+            "object",
+            "type",
+            "type_label",
+            "url",
+            "title",
+            "target",
+            "attr_title",
+            "description",
+            "classes",
+            "xfn",
+            "_invalid",
+            "label",
+        ];
+        let shown = shown.map(|name| {
+            let value = lookup(&properties, name).cloned();
+            (Key::String(name.into()), value.unwrap_or(Value::Null))
+        });
+        let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
+        let printed = list(vec![
+            id.clone(),
+            Value::Array(shown.to_vec()),
+            depth.clone(),
+            list(vec![class, args]),
+            current.clone(),
+        ]);
+        let json = hyscribe_phpser::json_encode(&printed).unwrap();
+        let mut out = format!(
+            "<p class=\"ext-fields\">{}</p>",
+            hyscribe_kses::esc_html(&json)
+        );
+        out.push_str(&String::from_utf8(core(None)).unwrap());
+        out.into_bytes()
+    }
+}
+
 /// The status, the `Location` and the body of the answer to a request.
 async fn asked(
     site: &Arc<Site>,
     cookies: &str,
+    request: (&str, String, String),
+) -> (u16, String, String) {
+    asked_with(site, cookies, request, false).await
+}
+
+/// [`asked`] with [`Fields`] attached when `fields`.
+async fn asked_with(
+    site: &Arc<Site>,
+    cookies: &str,
     (method, uri, body): (&str, String, String),
+    fields: bool,
 ) -> (u16, String, String) {
     let (site, cookies) = (Arc::clone(site), HeaderValue::from_str(cookies).unwrap());
     let post = method == "POST";
@@ -132,7 +214,13 @@ async fn asked(
             files: &[],
             ip: b"127.0.0.1".to_vec(),
         };
-        respond(&site, &asking, crate::now(), handle)
+        let run = || respond(&site, &asking, crate::now(), handle);
+        if fields {
+            let dispatch: Arc<dyn Dispatch> = Arc::new(Fields);
+            scoped(&dispatch, run)
+        } else {
+            run()
+        }
     });
     let response = response.await.unwrap();
     let location = response.headers().get(header::LOCATION);
@@ -236,7 +324,8 @@ async fn the_menus_screen_is_php_s() {
         let (site, cookies) = site(dir.path(), [variant, state, role]).await;
         let uri = nonced(&site, &cookies, format!("/hs-admin/{}", hs(target))).await;
         let body = nonced(&site, &cookies, body.to_string()).await;
-        let (status, location, page) = asked(&site, &cookies, (method, uri, body)).await;
+        let (status, location, page) =
+            asked_with(&site, &cookies, (method, uri, body), variant == "m48hook").await;
         let expected = String::from_utf8(unhex(php[3])).unwrap();
         let expected = without_preview(&hs_admin_page(&expected));
         let expected = unnonced(&expected);
@@ -362,5 +451,26 @@ async fn the_forms_are_multipart() {
     for (path, status) in [("/hs-admin/nav-menus", 500), ("/hs-admin/widgets", 501)] {
         let response = send(&site, "POST", path, &cookies, Some(form)).await;
         assert_eq!(response.status().as_u16(), status, "{path}");
+    }
+}
+
+/// An extension's field of an item, sent in `nav-menu-data`, is in `$_POST`
+/// when the item's actions run, and never for a request without the nonce.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_fields_reach_its_callbacks() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path(), ["m48two", "content", "administrator"]).await;
+    let running = site.running.as_ref().unwrap();
+    let nonce = session_nonce(&site, &cookies, "update-nav_menu").await;
+    let data = "nav-menu-data=[{\"name\":\"ext-field[921]\",\"value\":\"mine\"}]";
+    for (nonce, status, field) in [("x", 403, None), (&nonce, 200, Some(&b"mine"[..]))] {
+        let body =
+            format!("action=update&menu=902&menu-name=Side&update-nav-menu-nonce={nonce}&{data}");
+        let request = ("POST", "/hs-admin/nav-menus".to_string(), body);
+        assert_eq!(asked(&site, &cookies, request).await.0, status);
+        let post = running.superglobals.post();
+        let sent = post.get_path(&["ext-field", "921"]);
+        assert_eq!(sent.and_then(Value::as_bytes), field);
     }
 }

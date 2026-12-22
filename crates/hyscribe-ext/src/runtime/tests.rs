@@ -603,6 +603,7 @@ read = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]
     let uploads = "[uploads]
 files = [\"ext-placeholder.png\"]
 folders = [\"ext_uploads\", \"ext-logs\"]
+handle = [\"users\", \"visitors\"]
 
 ";
     let earlier = earlier.replace(constants, "").replace(uploads, "");

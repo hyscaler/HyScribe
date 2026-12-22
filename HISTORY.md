@@ -7,6 +7,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An active plugin whose folder was removed from disk stays named in `active_plugins`, and the Plugins screen printed the notice about it on every view. The view now deactivates it as `validate_active_plugins()` does: the notice shows once, the entry leaves `active_plugins` with the others keeping their keys, and entries PHP cannot find under their `plugin_basename()` stay listed as in PHP, matched against recorded write goldens
 - An inactive plugin whose files are gone is not listed and writes nothing. Records a hand deletion left in the folder (the permission decisions, the fault record, the version an upgrade last ran for) are no longer carried into a package installed over it: that package, which may come from another source, asks for its permissions again
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

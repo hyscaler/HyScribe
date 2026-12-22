@@ -2561,14 +2561,30 @@ fn add_image_size(
 }
 
 /// `block-templates.template-args`.
-#[derive(ComponentType, Lift)]
-#[component(record)]
 struct TemplateArgs {
     title: Option<String>,
     description: Option<String>,
     content: Vec<u8>,
-    #[component(name = "post-types")]
     post_types: Vec<String>,
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn template_args(value: Option<&Val>) -> TemplateArgs {
+    let fields = fields(value);
+    let optional = |n| match field(fields, n) {
+        Some(Val::Option(Some(inner))) => Some(text(Some(&**inner))),
+        _ => None,
+    };
+    let byte = |item: &Val| match item {
+        Val::U8(byte) => *byte,
+        _ => 0,
+    };
+    TemplateArgs {
+        title: optional(0),
+        description: optional(1),
+        content: items(field(fields, 2)).iter().map(byte).collect(),
+        post_types: texts(field(fields, 3)),
+    }
 }
 
 /// The namespace and slug of `name`, as PHP's registry checks it, in a
@@ -4170,7 +4186,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
         }),
         interface!(linker, "block-templates", 8, {
-            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block_template(cx.data_mut(), args)),
+            func_new "register" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template(state, (name, template_args(params.get(1)))).map(|()| None))
+            }),
             func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
         }),
         interface!(linker, "image-sizes", 7, {

@@ -159,6 +159,12 @@ fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
     assert_eq!(String::from_utf8_lossy(&printed), expected);
     // The extension is not rendering, so it prints again.
     assert_eq!(request.render_template(&included)?, printed);
+    // One that is rendering is not asked again.
+    let busy = request.while_rendering(included.ext, || request.render_template(&included));
+    assert_eq!(
+        busy,
+        Err(Fault::Refused("the extension is rendering".into()))
+    );
     request.filter("ext_trap", Value::Null, &[]);
     let stopped = request.render_template(&included);
     assert_eq!(
@@ -174,6 +180,24 @@ fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
     assert_eq!(
         request.render_template(&missing),
         Err(Fault::Refused("no extension".into()))
+    );
+    Ok(())
+}
+
+/// A template whose callback answers an error is that error, in the
+/// request's reports.
+#[test]
+fn a_page_template_that_refuses_answers_its_reason() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_template", "templates/ext-archive.php");
+    site.set_option("ext_part", "refuse");
+    let own = queried(Some("ext_item"), None);
+    let included = request.template_include("single.php", &own).unwrap();
+    assert_eq!(
+        request.render_template(&included),
+        Err(Fault::Guest("HyScribe Test refuses: <b>no</b> & stop.".into()))
     );
     Ok(())
 }

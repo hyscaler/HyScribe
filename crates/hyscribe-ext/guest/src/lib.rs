@@ -3584,6 +3584,9 @@ fn page_template(args: Vec<Value>) -> Answer {
         Ok(Some(Value::Text(name))) => Some(name),
         _ => None,
     };
+    if named.as_deref() == Some("refuse") {
+        return Err(REFUSED.into());
+    }
     let part = |kind| match plugin_templates::theme_part(kind, named.as_deref()) {
         Ok(printed) if named.is_some() => format!("[{}]", printed.len()),
         Ok(printed) => String::from_utf8_lossy(&printed).into_owned(),
@@ -3928,6 +3931,9 @@ fn late(_: Vec<Value>) -> Answer {
         &admin::register_setting("hyscribe_test", "ext_title", "{}", None),
         &admin::add_settings_section("x", "X", None, "ext"),
         &admin::add_settings_field("x", "X", Cb::Field, "ext", "x", "{}"),
+        &widgets::register("ext_widget", "W", "c", "d", Cb::WidgetRender),
+        &plugin_templates::add("templates/ext-archive.php", Cb::PageTemplate),
+        &hyscribe_sdk::block_templates::unregister("hyscribe-test//ext-landing"),
     ])
 }
 
@@ -4662,6 +4668,18 @@ fn in_init() -> String {
         &headers::set_cookie("ext_pref", b"1", 0),
         &headers::get_header("Nonce"),
         &headers::nocache_headers(),
+        &plugin_templates::theme_part(plugin_templates::ThemePartKind::Header, None),
+        &admin::add_settings_error("hyscribe_test", "c", "m", "info"),
+        &assets::register_module(&ScriptModule {
+            id: "ext/init".into(),
+            src: String::new(),
+            deps: Vec::new(),
+            version: None,
+            in_footer: false,
+            fetchpriority: "auto".into(),
+        }),
+        &users::wp_update_user(1, &[("nickname", "x")]),
+        &users::update_login(1, "x"),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -4751,6 +4769,11 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))

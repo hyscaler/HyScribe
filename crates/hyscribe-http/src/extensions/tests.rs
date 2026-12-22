@@ -1513,6 +1513,10 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(login(&live, "robert").await, Ok(Ok(1)));
     assert_eq!(sessions.count(1, crate::now()), 0);
     assert_eq!(read().await.0, b"robert");
+    // Sessions that cannot be ended fail the call, the login changed.
+    std::fs::create_dir(dir.path().join("1")).unwrap();
+    assert!(login(&live, "robert2").await.is_err());
+    assert_eq!(read().await.0, b"robert2");
 }
 
 /// Who may write a user through an extension: on a page, in a REST route and

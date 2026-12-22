@@ -422,10 +422,10 @@ fn named(post_types: Option<&Value>, kind: &[u8]) -> bool {
     types.is_empty() || types.iter().any(|t| t == kind)
 }
 
-/// `(array) $arg`, each value as `strval()` gives it.
+/// `(array) $arg`, each value as `strval()` gives it; no caller passes null,
+/// as an empty argument names nothing.
 fn strings(arg: &Value) -> Vec<Vec<u8>> {
     match arg {
-        Value::Null => Vec::new(),
         Value::Array(values) => values.iter().map(|(_, v)| v.to_php_string()).collect(),
         one => vec![one.to_php_string()],
     }

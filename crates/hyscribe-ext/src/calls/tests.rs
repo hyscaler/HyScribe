@@ -38,6 +38,30 @@ fn records_read_from_vals_with_their_shape_checked() {
 }
 
 #[test]
+fn template_arguments_read_from_vals_with_their_shape_checked() {
+    let blank = template_args(None);
+    assert_eq!((blank.title, blank.description), (None, None));
+    assert_eq!((blank.content, blank.post_types), (Vec::new(), Vec::new()));
+    let some = |text: &str| Val::Option(Some(Box::new(Val::String(text.into()))));
+    let record = Val::Record(vec![
+        ("title".into(), some("T")),
+        ("description".into(), Val::Option(None)),
+        (
+            "content".into(),
+            Val::List(vec![Val::U8(1), Val::Bool(true), Val::U8(3)]),
+        ),
+        (
+            "post-types".into(),
+            Val::List(vec![Val::String("page".into())]),
+        ),
+    ]);
+    let args = template_args(Some(&record));
+    assert_eq!((args.title, args.description), (Some("T".into()), None));
+    assert_eq!(args.content, [1, 0, 3]);
+    assert_eq!(args.post_types, ["page"]);
+}
+
+#[test]
 fn the_post_types_a_query_reads() {
     let args = |post_type: Option<Value>| {
         let entries = post_type.map(|value| (Key::String(b"post_type".to_vec()), value));

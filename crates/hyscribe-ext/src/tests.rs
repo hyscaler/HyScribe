@@ -1326,7 +1326,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 11].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 14].join(" ")
     );
     Ok(())
 }

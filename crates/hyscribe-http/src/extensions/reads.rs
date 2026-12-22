@@ -456,7 +456,11 @@ const USER_META: [&str; 4] = ["edit_user", "delete_user", "promote_user", "remov
 fn plain_name(name: &[u8]) -> Result<(), &'static str> {
     let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_.,".contains(byte);
     let spaced = name.split(|byte| *byte == b' ');
-    match name.is_empty() || spaced.clone().all(|word| !word.is_empty() && word.iter().all(plain)) {
+    match name.is_empty()
+        || spaced
+            .clone()
+            .all(|word| !word.is_empty() && word.iter().all(plain))
+    {
         true => Ok(()),
         false => Err(UNSERVED),
     }

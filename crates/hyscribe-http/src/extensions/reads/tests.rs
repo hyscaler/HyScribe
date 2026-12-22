@@ -535,7 +535,17 @@ async fn terms_are_found_by_slug_and_id() {
     }
     // Not ported: a name the filters of a term's name would change, a field
     // of another table, a slug that is no string, an ID that is none.
-    for name in ["\"a b\"", "\"a<b>\"", "\" a\"", "\"a \"", "\"a  b\"", "\" \"", "\"a%20b\"", "\"R&D\"", "1"] {
+    for name in [
+        "\"a b\"",
+        "\"a<b>\"",
+        "\" a\"",
+        "\"a \"",
+        "\"a  b\"",
+        "\" \"",
+        "\"a%20b\"",
+        "\"R&D\"",
+        "1",
+    ] {
         let said = by("name", name, "category");
         if name == "\"a b\"" {
             assert_eq!(said, Ok("false".into()), "{name}");

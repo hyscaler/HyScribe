@@ -2782,6 +2782,33 @@ async fn search_feeds_are_not_sorted_by_relevance() {
     );
 }
 
+/// A repeated search answers both its page and its count from the object
+/// cache, including when the first page is short enough to give the count.
+#[tokio::test]
+async fn a_repeated_search_reads_both_statements_from_the_cache() {
+    let site = fixture_site(None).await;
+    let _cache = hyscribe_testkit::cache::on(&site.db).await;
+    let query = HashMap::from([("s".to_string(), "hello".to_string())]);
+    let posts = post_query(&site, &query, false, vec![], false);
+    let read = || {
+        list(
+            &site,
+            &query,
+            false,
+            (posts.clone(), Resolved::default()),
+            None,
+        )
+    };
+    let (first, _) = read().await.unwrap();
+    assert_eq!(first.request.posts.len(), 1);
+    assert_eq!(first.request.found_posts, 1);
+    let hits = site.db.cache_stats().hits;
+    let (second, _) = read().await.unwrap();
+    assert_eq!(site.db.cache_stats().hits, hits + 2);
+    assert_eq!(second.request.posts, first.request.posts);
+    assert_eq!(second.request.found_posts, first.request.found_posts);
+}
+
 /// parse_search() runs only for a search with something in it, so an
 /// empty `sentence` search asks for no term.
 #[tokio::test]
@@ -6077,4 +6104,59 @@ fn the_template_loader_s_page_is_a_published_one() {
         );
     }
     assert_eq!(queried(&Page::default()).page, None);
+}
+
+/// What a search page costs next to the home page, over 5,000 added posts
+/// of about 2 KB, which are deleted after. `cargo test -p hyscribe-http
+/// --lib -- --ignored --nocapture search_page_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn search_page_costs() {
+    let insert = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_content_filtered, post_type, \
+         post_modified, post_modified_gmt) \
+         SELECT 1, NOW() - INTERVAL seq MINUTE, NOW() - INTERVAL seq MINUTE, \
+         CONCAT('<!-- wp:paragraph --><p>post ', seq, ' ', REPEAT('lorem ipsum dolor sit amet ', 70), \
+         '</p><!-- /wp:paragraph -->'), CONCAT('Cost post ', seq), '', 'publish', \
+         CONCAT('cost-post-', seq), '', '', '', 'post', NOW(), NOW() FROM \
+         (WITH d (d) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9) \
+         SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS seq FROM d a, d b, d c, d e) n \
+         WHERE seq <= 5000";
+    hyscribe_testkit::writes::run_sql(&fixture_config(), insert.into())
+        .await
+        .unwrap();
+    let site = fixture_site(None).await;
+    for cache in [false, true] {
+        hyscribe_db::cache::configure(hyscribe_db::cache::Settings::new(
+            hyscribe_config::ObjectCache {
+                on: Some(cache),
+                size_mib: 64,
+                ttl_seconds: 60,
+            },
+            hyscribe_config::Mode::Primary,
+            None,
+        ));
+        for uri in ["/", "/?s=post+42", "/?s=lorem", "/?s=zzzz"] {
+            let _ = request(&site, "GET", uri).await;
+            let runs = 20u32;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                let reply = request(&site, "GET", uri).await;
+                assert_eq!(reply.status, StatusCode::OK, "{uri}");
+            }
+            println!(
+                "object cache {cache} {uri}: {:?} a page",
+                started.elapsed() / runs
+            );
+            println!("{uri}: cache {:?}", site.db.cache_stats());
+        }
+    }
+    hyscribe_testkit::writes::run_sql(
+        &fixture_config(),
+        "DELETE FROM wp_posts WHERE post_name LIKE 'cost-post-%'".into(),
+    )
+    .await
+    .unwrap();
 }

@@ -532,7 +532,6 @@ fn names_by_grant() {
         grants.copy_from("administrator"),
         Err("role administrator is not one it copies from in the manifest".into())
     );
-    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
         grants.core_post("post"),

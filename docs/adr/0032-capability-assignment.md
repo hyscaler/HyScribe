@@ -243,6 +243,8 @@ Decided 2026-12-17: refusing `database.own:<table>` or `roles.names:<role>` is a
 
 Decided 2026-12-20 (the owner's option B for the question of core roles as sources): consent per source is the rule for core roles. A source the manifest lists under `copy_from` and the owner approved is copied as stored; a declared source the owner refused or left pending answers false and changes nothing. A source the manifest does not list is not denied outright: each capability that `add_from` copies, and each that `sync` would change, must be one `[roles] capabilities` names, as `roles::add` requires, so a role of its own, or a role made only of capabilities the manifest names, stays a source without a declaration, and `author`, `editor` or `administrator` without one is refused. The two checks never widen each other: the strict check applies exactly where no consent was asked.
 
+Amended 2026-12-22: the per capability check of a source not listed is the check `roles::add` makes for the role being written, not a match against the names of `[roles] capabilities`, whose prefixes could name WordPress's own capabilities (`manage_*` passed `manage_options`). A capability withheld answers false and changes nothing, as for `roles::add`. The site is given the capabilities checked and copies, or changes, none other in the same write, so a capability the source gains between the check and the write stops the copy.
+
 ### Updates: renewed items
 
 An update renews an item when what approving it meant has changed, and drops its decision during the install's swap so it is pending again:

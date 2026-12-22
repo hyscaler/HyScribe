@@ -162,10 +162,16 @@ impl Site for Empty {
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+    fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Err("read only".into())
     }
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {

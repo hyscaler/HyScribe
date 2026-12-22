@@ -670,8 +670,9 @@ fn add_role(
 /// at all while `role`'s item or a declared source's is withheld (the call
 /// answers false); outright from a source declared under `[roles]
 /// copy_from` and approved, the copy the owner consented to; and from any
-/// other source only when each capability that would change is one the
-/// manifest names. A role the manifest does not declare is denied.
+/// other source only when each capability it would copy or change is one
+/// `roles.add` may give `role`. A role the manifest does not declare is
+/// denied.
 enum Source {
     Withheld,
     Consented,
@@ -691,56 +692,76 @@ fn copies(state: &State, role: &str, from: &str) -> Result<Source, SdkError> {
     })
 }
 
+/// The capabilities `caps`, each one `roles.add` may give `role`: none
+/// while one of them is withheld, denied when one is not declared. The
+/// site copies only these, so a capability the source gains meanwhile
+/// stops the copy instead of riding along.
+fn checked(
+    state: &State,
+    role: &str,
+    caps: impl Iterator<Item = String>,
+) -> Result<Option<Vec<String>>, SdkError> {
+    let mut names = Vec::new();
+    for cap in caps {
+        if !state.admit(|grants| grants.role_capability(role, &cap))? {
+            return Ok(None);
+        }
+        names.push(cap);
+    }
+    Ok(Some(names))
+}
+
 /// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
 /// role it adds (SDK 0.8): the capabilities copied as stored from a role
 /// `[roles] copy_from` names and the owner approved (SDK 0.9, ADR 0032),
-/// else each of them one the manifest names.
+/// else each of them one `roles.add` may give it.
 fn add_role_from(
     state: &State,
     (role, display_name, from): (String, String, String),
 ) -> Result<bool, SdkError> {
-    let copy = copies(state, &role, &from)?;
-    if let Source::Withheld = copy {
-        return Ok(false);
-    }
-    let site = state.site()?;
-    if let Source::Checked = copy
-        && let Some(caps) = site.role(&from).map_err(failed)?
-    {
-        for (cap, _) in &caps {
-            state.grants.capability(cap).map_err(denied)?;
+    let only = match copies(state, &role, &from)? {
+        Source::Withheld => return Ok(false),
+        Source::Consented => None,
+        Source::Checked => {
+            let caps = state.site()?.role(&from).map_err(failed)?;
+            let caps = caps.unwrap_or_default().into_iter().map(|(cap, _)| cap);
+            match checked(state, &role, caps)? {
+                None => return Ok(false),
+                only => only,
+            }
         }
-    }
-    site.add_role_from(&role, &display_name, &from)
+    };
+    let site = state.site()?;
+    site.add_role_from(&role, &display_name, &from, only.as_deref())
         .map_err(failed)
 }
 
 /// A role it adds brought in line with `from` (SDK 0.8): each capability
 /// they share takes `from`'s value, from a role `[roles] copy_from` names
-/// and the owner approved (SDK 0.9), else each one that would change is one
-/// the manifest names.
+/// and the owner approved (SDK 0.9), else each one that would change is
+/// one `roles.add` may give it.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
-    let copy = copies(state, &role, &from)?;
-    if let Source::Withheld = copy {
-        return Ok(false);
-    }
-    let site = state.site()?;
-    if let Source::Checked = copy
-        && let (Some(held), Some(source)) = (
-            site.role(&role).map_err(failed)?,
-            site.role(&from).map_err(failed)?,
-        )
-    {
-        for (cap, grant) in &held {
-            let changes = source
-                .iter()
-                .any(|(name, value)| name == cap && value != grant);
-            if changes {
-                state.grants.capability(cap).map_err(denied)?;
+    let only = match copies(state, &role, &from)? {
+        Source::Withheld => return Ok(false),
+        Source::Consented => None,
+        Source::Checked => {
+            let site = state.site()?;
+            let held = site.role(&role).map_err(failed)?.unwrap_or_default();
+            let source = site.role(&from).map_err(failed)?.unwrap_or_default();
+            let changes = held.into_iter().filter(|(cap, grant)| {
+                let value = source.iter().find(|(name, _)| name == cap);
+                value.is_some_and(|(_, value)| value != grant)
+            });
+            match checked(state, &role, changes.map(|(cap, _)| cap))? {
+                None => return Ok(false),
+                only => only,
             }
         }
-    }
-    site.sync_role(&role, &from).map_err(failed)
+    };
+    state
+        .site()?
+        .sync_role(&role, &from, only.as_deref())
+        .map_err(failed)
 }
 
 /// `remove_role()`: in `uninstall`, of any role the manifest declares,

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Role copies check each capability as a role's own grant does; browser uploads check a fresh key list
+
+- Fixed: a plugin copying a role it does not list under `[roles] copy_from`, or bringing its role in line with one, was checked against the names of `[roles] capabilities` alone, so a prefix such as `manage_*` passed WordPress's own `manage_options`. Each capability copied, or changed by a sync, is now checked as `roles::add` checks it: the plugin's own capabilities, `read` and `view_site_health_checks`, and those `[roles] core_capabilities` names; one withheld changes nothing. The site copies only the capabilities checked, in the same write, so one the source gains meanwhile stops the copy
+- Fixed: an upload installed from hs-admin was checked against the registry's key list kept in `registry/` however old it was, so a package signed by a key revoked since then still installed. The upload and its confirmation now fetch the key list and index first when the site reaches the registry; when that fails, or the site does not fetch, the kept list serves only if it was fetched in the last 24 hours. Each fetch records its time in `registry/checked`; a list copied in by hand has none, so it vouches for no browser upload. A package signed by a key in `EXTENSION_TRUSTED_KEYS` needs no key list, and `hyscribe plugin install <file>` is unchanged
+- Tests: a prefix that names a core capability, a withheld capability for the copy and the sync, a copy limited to some capabilities in the write layer; an upload and a confirmation refused once a newer key list revokes the key, and a kept list a day old, ahead of the clock or never fetched refused when no fetch succeeds
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

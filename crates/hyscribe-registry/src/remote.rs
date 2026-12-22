@@ -144,6 +144,7 @@ impl<'a> Remote<'a> {
                 keys: list.serial,
                 index: read.serial,
             },
+            checked: now,
         };
         kept::keep(folder, &verified)?;
         Ok((list, read))

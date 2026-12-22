@@ -89,10 +89,16 @@ impl Site for Quiet {
     fn add_role(&self, _: &str, _: &str, _: &[(String, bool)]) -> Result<bool, String> {
         Ok(false)
     }
-    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> Result<bool, String> {
         Ok(false)
     }
-    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+    fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Ok(false)
     }
     fn remove_role(&self, _: &str) -> Result<bool, String> {

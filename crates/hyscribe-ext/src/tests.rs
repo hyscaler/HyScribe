@@ -62,6 +62,12 @@ fn fails(name: &str) -> Result<(), String> {
     }
 }
 
+/// Whether each of `names` is among `only`, when given, as the site checks a
+/// role copy limited to some capabilities.
+fn within<'a>(mut names: impl Iterator<Item = &'a String>, only: Option<&[String]>) -> bool {
+    only.is_none_or(|only| names.all(|name| only.contains(name)))
+}
+
 impl TestSite {
     pub(crate) fn new() -> Arc<TestSite> {
         let site = TestSite::default();
@@ -196,18 +202,31 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
-        let copied = self.role(from)?;
-        match copied {
-            Some(caps) => self.add_role(role, display_name, &caps),
-            None => Ok(false),
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
+        match self.role(from)? {
+            Some(caps) if within(caps.iter().map(|(cap, _)| cap), only) => {
+                self.add_role(role, display_name, &caps)
+            }
+            _ => Ok(false),
         }
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (Some(caps), Some(source)) = (self.role(role)?, self.role(from)?) else {
             return Ok(false);
         };
+        let changed = caps
+            .iter()
+            .filter(|(cap, grant)| source.iter().any(|held| held.0 == *cap && held.1 != *grant));
+        if !within(changed.map(|(cap, _)| cap), only) {
+            return Ok(false);
+        }
         for (cap, _) in caps {
             if let Some((_, grant)) = source.iter().find(|(held, _)| *held == cap) {
                 self.role_cap(role, &cap, Some(*grant))?;

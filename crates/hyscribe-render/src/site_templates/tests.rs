@@ -264,7 +264,7 @@ fn registered(plugin: &str, slug: &str, content: &str) -> RegisteredTemplate {
 fn registered_templates_come_after_saved_ones_and_files() {
     let theme = twentytwentyfive();
     let file = |slug: &str| theme.template(&[slug.into()]).unwrap().1.to_vec();
-    let saved = Saved(vec![
+    let site_posts = Saved(vec![
         (
             saved(7, "wp_template", "archive-product", "saved archive"),
             "twentytwentyfive",
@@ -277,7 +277,7 @@ fn registered_templates_come_after_saved_ones_and_files() {
         ),
     ]);
     let site = Registered(
-        saved,
+        site_posts,
         vec![
             registered("shop", "single-product", "shop single"),
             registered("other", "single-product", "other single"),
@@ -315,6 +315,19 @@ fn registered_templates_come_after_saved_ones_and_files() {
     ];
     assert_eq!(found(&category), Some(b"shop category".to_vec()));
     assert_eq!(found(&["taxonomy", "archive"]), Some(file("archive")));
+    // A saved template of another slug leaves the registered one first.
+    let other = Registered(
+        Saved(vec![(
+            saved(9, "wp_template", "single", "saved single"),
+            "twentytwentyfive",
+            None,
+        )]),
+        vec![registered("shop", "single-product", "shop single")],
+    );
+    let found = block_template(&theme, &other, &candidates(&single));
+    assert_eq!(found.unwrap().1, b"shop single".to_vec());
+    // A site registers none of its own.
+    assert!(other.0.registered_templates().is_empty());
 }
 
 /// `render_block_core_template_part()`: the theme's newest published part,

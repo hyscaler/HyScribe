@@ -80,6 +80,18 @@ fn number_and_size_are_bounded() {
         ..full
     };
     assert_eq!(register(&mut Vec::new(), over), Err(Refused::Size));
+    // The post types count beside a long title, and the bound is 256 KiB.
+    let titled = RegisteredTemplate {
+        title: vec![b't'; 262_144],
+        post_types: vec!["p".into()],
+        ..template("a", "titled")
+    };
+    assert_eq!(register(&mut Vec::new(), titled), Err(Refused::Size));
+    let exact = RegisteredTemplate {
+        title: vec![b't'; 262_144],
+        ..template("a", "exact")
+    };
+    register(&mut Vec::new(), exact).unwrap();
 }
 
 #[test]

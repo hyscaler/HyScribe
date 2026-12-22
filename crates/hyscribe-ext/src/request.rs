@@ -722,7 +722,11 @@ impl Request {
     /// as a template in the middle of printing holds it.
     #[cfg(test)]
     pub(crate) fn while_rendering<R>(&self, ext: usize, then: impl FnOnce() -> R) -> R {
-        let held = self.0.renders.get(ext).and_then(|slot| slot.try_lock().ok());
+        let held = self
+            .0
+            .renders
+            .get(ext)
+            .and_then(|slot| slot.try_lock().ok());
         let answered = then();
         drop(held);
         answered

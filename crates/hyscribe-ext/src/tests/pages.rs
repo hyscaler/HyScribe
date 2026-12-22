@@ -265,7 +265,9 @@ fn a_page_template_that_refuses_answers_its_reason() -> Result<(), Fault> {
     let included = request.template_include("single.php", &own).unwrap();
     assert_eq!(
         request.render_template(&included),
-        Err(Fault::Guest("HyScribe Test refuses: <b>no</b> & stop.".into()))
+        Err(Fault::Guest(
+            "HyScribe Test refuses: <b>no</b> & stop.".into()
+        ))
     );
     Ok(())
 }

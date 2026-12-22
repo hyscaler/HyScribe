@@ -1165,8 +1165,8 @@ const MAX_PARENT_OPTIONS: u32 = 1000;
 const MAX_PARENT_INDENT: usize = 20;
 
 /// What `wp_dropdown_pages()` asks: the published posts of `kind` by order
-/// and title, up to [`MAX_PARENT_OPTIONS`].
-fn published_query(kind: &PostType) -> PostQuery {
+/// and title, up to `limit`.
+fn published_query(kind: &PostType, limit: u32) -> PostQuery {
     PostQuery {
         post_types: vec![kind.name.to_string()],
         statuses: vec![StatusFilter {
@@ -1175,14 +1175,14 @@ fn published_query(kind: &PostType) -> PostQuery {
             post_type: None,
         }],
         order: vec![(OrderBy::MenuOrder, true), (OrderBy::Title, true)],
-        limit: MAX_PARENT_OPTIONS,
+        limit,
         ..PostQuery::default()
     }
 }
 
-/// The pages of the parent selector of `kind`.
+/// The published posts of `kind` by order and title, as `wp_dropdown_pages()` asks.
 pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
-    site.list_posts(&published_query(kind)).0
+    site.list_posts(&published_query(kind, u32::MAX)).0
 }
 
 /// `wp_dropdown_pages()`'s options for `pages` as a tree, without pages
@@ -1311,7 +1311,12 @@ fn inline_edit(
         })
         .collect();
     let options = if kind.hierarchical() && kind.supports("page-attributes") {
-        page_options(&published(site, kind), "0")
+        page_options(
+            &site
+                .list_posts(&published_query(kind, MAX_PARENT_OPTIONS))
+                .0,
+            "0",
+        )
     } else {
         String::new()
     };

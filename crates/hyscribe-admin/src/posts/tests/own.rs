@@ -602,7 +602,10 @@ fn registered_labels_print_as_text() {
 #[test]
 fn the_parent_selector_is_bounded_and_needs_page_attributes() {
     let own = kind(r#"{"show_ui":true,"hierarchical":true}"#, Vec::new());
-    assert_eq!(published_query(&own).limit, MAX_PARENT_OPTIONS);
+    assert_eq!(
+        published_query(&own, MAX_PARENT_OPTIONS).limit,
+        MAX_PARENT_OPTIONS
+    );
     let site = Role("administrator");
     let editor = |args: &str| {
         let kind = kind(args, Vec::new());

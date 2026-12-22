@@ -577,6 +577,17 @@ pub trait Site: Send + Sync {
     fn user_option(&self, name: &str) -> Result<Option<Value>, String>;
     /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
+    /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
+    /// profile field its grant names and its value slashed (SDK 0.9): the
+    /// ID, or the code of PHP's `WP_Error`.
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String>;
+    /// The user `id`'s sign in name changed to `login`, and their sessions
+    /// ended: the ID, or the code of the check it failed.
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
     /// Whether a request's answer is still to be sent, so the cookies and

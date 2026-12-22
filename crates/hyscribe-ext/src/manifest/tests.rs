@@ -503,6 +503,16 @@ fn the_basics_and_headers_need_their_sdk() {
             "[capabilities] post_writes",
             ("0.8", "0.9"),
         ),
+        (
+            "[users]\nwrite = ['nickname']\n",
+            "[users] write",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nlogin_write = true\n",
+            "[users] login_write",
+            ("0.8", "0.9"),
+        ),
     ] {
         let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
         assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));

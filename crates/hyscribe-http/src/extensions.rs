@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
+use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::sql::{
@@ -46,6 +47,7 @@ use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_term,
 };
+use hyscribe_write::users::{UserData, update_login, wp_update_user};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -62,6 +64,10 @@ mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use theme::{Failed, Theme};
+
+/// What a sign in name's change answers where no login sessions are kept
+/// to end with it.
+const NO_SESSIONS: &str = "a sign in name changes only where its sessions can end";
 
 /// What a host call answers that this host does not serve yet.
 const UNSERVED: &str = "not served by this host yet";
@@ -340,6 +346,8 @@ pub(crate) struct Posting {
     pub(crate) shown: Shown,
     /// The uploads folder, where its files are placed.
     pub(crate) uploads: Option<Arc<crate::Uploads>>,
+    /// The login sessions, which a sign in name's change ends.
+    pub(crate) sessions: Option<Arc<Sessions>>,
 }
 
 impl Posting {
@@ -522,7 +530,8 @@ fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool),
 /// active theme's calls answer from, the admin page's settings fields,
 /// who asks, how they mail, who an action's posts are written as, the
 /// request's superglobals and the configured `SECRET_KEY` where
-/// `wp_salt()` takes it, and the transaction an extension holds open.
+/// `wp_salt()` takes it, the transaction an extension holds open, and the
+/// login sessions a sign in name's change ends.
 struct Live(
     Through,
     Option<Outbound>,
@@ -534,7 +543,42 @@ struct Live(
     Arc<Held>,
     Option<Secret>,
     Arc<std::sync::Mutex<Opened>>,
+    Option<Arc<Sessions>>,
 );
+
+/// A user write's answer: PHP's `WP_Error` code where `hyscribe-write`
+/// refused it.
+fn refused<T>(
+    result: Result<T, hyscribe_write::Error>,
+) -> Result<Result<T, String>, hyscribe_write::Error> {
+    match result {
+        Err(hyscribe_write::Error::Refused(code)) => Ok(Err(code.to_string())),
+        other => other.map(Ok),
+    }
+}
+
+/// `wp_update_user()`'s `$userdata` of the user `id` with `fields`, each a
+/// profile field of `[users] write`.
+fn user_data(id: u64, fields: &[(String, String)]) -> Result<UserData, String> {
+    let mut data = UserData {
+        id,
+        ..UserData::default()
+    };
+    for (field, value) in fields {
+        let slot = match field.as_str() {
+            "display_name" => &mut data.display_name,
+            "user_nicename" => &mut data.user_nicename,
+            "user_url" => &mut data.user_url,
+            "first_name" => &mut data.first_name,
+            "last_name" => &mut data.last_name,
+            "nickname" => &mut data.nickname,
+            "description" => &mut data.description,
+            _ => return Err(format!("{field} is not a profile field")),
+        };
+        *slot = Some(value.clone().into_bytes());
+    }
+    Ok(data)
+}
 
 /// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
 /// takes them over the post's own on an update.
@@ -1603,6 +1647,31 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String> {
+        let data = user_data(id, fields)?;
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { refused(wp_update_user(write, &data).await.map(|done| done.id)) })
+        }))
+    }
+
+    /// The login's change, then every session of the user it changed ends;
+    /// refused where there are no sessions to end, in cron and `uninstall`.
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
+        let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
+        let login = login.as_bytes().to_vec();
+        let changed = self.ask(Box::new(move |write| {
+            Box::pin(async move { refused(update_login(write, id, &login).await) })
+        }))?;
+        if changed == Ok(true) {
+            sessions.destroy_all(id).map_err(failed)?;
+        }
+        Ok(changed.map(|_| id))
+    }
+
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
         let zone = if gmt { Zone::Utc } else { self.timezone()? };
         let now = crate::now();
@@ -2096,6 +2165,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             superglobals.clone(),
             site.secret_key(),
             Arc::default(),
+            site.sessions.clone(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -2213,6 +2283,7 @@ async fn upgrading(
         secret: site.secret_key(),
         shown: site.shown(),
         uploads: site.uploads.clone(),
+        sessions: site.sessions.clone(),
     };
     let made = Acted::new(
         &mut write,
@@ -2267,6 +2338,7 @@ pub async fn uninstall(
         secret: None,
         shown: Shown::default(),
         uploads: None,
+        sessions: None,
     };
     let made = Acted::new(
         &mut write,
@@ -2321,6 +2393,7 @@ pub async fn cron_extensions(
         secret,
         shown: Shown::default(),
         uploads: None,
+        sessions: None,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),
@@ -2442,7 +2515,7 @@ impl Acted {
         posting: Posting,
     ) -> Result<Acted, E> {
         let (sender, mut jobs) = mpsc::channel(1);
-        let secret = posting.secret.clone();
+        let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
         let live = Live(
             Through::Action(sender.clone()),
             None,
@@ -2454,6 +2527,7 @@ impl Acted {
             Arc::default(),
             secret,
             Arc::default(),
+            sessions,
         );
         let done = Done(sender.clone());
         let handle = Handle::current();

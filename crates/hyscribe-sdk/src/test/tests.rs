@@ -555,6 +555,29 @@ fn term_writes_are_kept() {
     assert_eq!(terms::delete("ext_cat", 4), Err(failed("terms")));
 }
 
+#[test]
+fn user_writes_are_kept() {
+    let host = host();
+    let fields = [("display_name", "Ann"), ("user_url", "http://a.test")];
+    assert_eq!(users::wp_update_user(3, &fields), Ok(Ok(3)));
+    assert_eq!(users::update_login(3, "ann"), Ok(Ok(3)));
+    host.state(|state| {
+        let writes = [
+            r#"update 3 [("display_name", "Ann"), ("user_url", "http://a.test")]"#,
+            "login 3 ann",
+        ];
+        assert_eq!(state.user_writes, writes);
+        state.user_refused = Some("existing_user_login".into());
+    });
+    let refused = Ok(Err("existing_user_login".to_string()));
+    assert_eq!(users::update_login(3, "admin"), refused);
+    host.state(|state| state.fails.insert("users.update-user"));
+    assert_eq!(
+        users::wp_update_user(3, &[]),
+        Err(failed("users.update-user"))
+    );
+}
+
 /// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.
 struct Plain;
 

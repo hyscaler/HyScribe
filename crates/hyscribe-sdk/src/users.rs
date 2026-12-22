@@ -2,7 +2,9 @@
 
 //! The current user, users by ID and user meta (SDK 0.8). A user's profile
 //! is personal data, behind `[users] profiles`; their meta is written only
-//! under the manifest's `[meta] keys`, never WordPress's own.
+//! under the manifest's `[meta] keys`, never WordPress's own. Profile fields
+//! are written under `[users] write` and sign in names changed under
+//! `[users] login_write` (SDK 0.9).
 
 use crate::{ObjectKind, SdkError, Value, auth, context, meta};
 
@@ -40,6 +42,31 @@ pub fn get_user_by_login(login: &str) -> Result<Value, SdkError> {
 /// `[database] personal`.
 pub fn get_user_by_email(email: &str) -> Result<Value, SdkError> {
     context::get("get_user_by", &[Value::from("email"), Value::from(email)])
+}
+
+/// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
+/// profile field `[users] write` names and its value slashed, as PHP takes
+/// it: the user's ID, or the code of PHP's `WP_Error`, as
+/// `invalid_user_id`.
+pub fn wp_update_user(
+    id: u64,
+    fields: &[(&str, &str)],
+) -> Result<Result<u64, alloc::string::String>, SdkError> {
+    let fields: alloc::vec::Vec<_> = fields
+        .iter()
+        .map(|(field, value)| ((*field).into(), (*value).into()))
+        .collect();
+    crate::sys::users::update_user(id, &fields)
+}
+
+/// The user `id`'s sign in name changed to `login` under `[users]
+/// login_write`, as the Change Username plugin does it; their sessions
+/// end. The user's ID, or the code of the check it failed:
+/// `user_login_too_short`, `user_login_too_long`, `invalid_username` or
+/// `existing_user_login`, `empty_user_nicename` where nothing of it is left
+/// for a nicename that follows, or `invalid_user_id`.
+pub fn update_login(id: u64, login: &str) -> Result<Result<u64, alloc::string::String>, SdkError> {
+    crate::sys::users::update_login(id, login)
 }
 
 /// `wp_rand( $min, $max )`, each bound at most 4294967295 from 0.

@@ -145,6 +145,7 @@ return array(
 	'admin-plugins-activate-cron'       => $plugins_case( array(), null, 'activate', 'cron' ),
 	'admin-plugins-activate-edits'      => $plugins_case( array(), null, 'activate', 'edits' ),
 	'admin-plugins-activate-user-options' => $plugins_case( array(), null, 'activate', 'user-options' ),
+	'admin-plugins-activate-user-writes' => $plugins_case( array(), null, 'activate', 'user-writes' ),
 	'admin-plugins-activate-dates'      => $plugins_case( array(), null, 'activate', 'dates' ),
 	'admin-plugins-activate-dates-zoned' => $plugins_zoned( $plugins_case( array(), null, 'activate', 'dates' ) ),
 	'admin-plugins-activate-locale'     => $plugins_case( array(), null, 'activate', 'locale' ),

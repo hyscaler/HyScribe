@@ -431,6 +431,24 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
+        "user-update" => {
+            let data = crate::users::UserData {
+                id: 1,
+                display_name: Some(b"Ann <b>Admin</b>".to_vec()),
+                first_name: Some(b"Ann".to_vec()),
+                user_url: Some(b"example.test/ann".to_vec()),
+                description: Some(b"Bio".to_vec()),
+                ..crate::users::UserData::default()
+            };
+            crate::users::wp_update_user(write, &data)
+                .await
+                .map_err(boxed)?;
+        }
+        "user-login" => {
+            crate::users::update_login(write, 1, b"oracle-admin")
+                .await
+                .map_err(boxed)?;
+        }
         "option-add" => {
             let value = Value::Array(vec![(Key::String(b"a".to_vec()), Value::Int(1))]);
             add_option(write, "ext_new", &value, None)
@@ -757,16 +775,33 @@ fn secrets_never_reach_an_extension() {
     assert!(redacted("updated_option", vec![text("blogname")]).is_some());
     let field = |name: &str| (Key::String(name.as_bytes().to_vec()), text("secret"));
     let names = ["user_pass", "user_activation_key", "post_password"];
-    let more = ["comment_author_email", "comment_author_IP", "ID"];
-    let fields: Vec<_> = names.iter().chain(&more).map(|name| field(name)).collect();
+    let more = [
+        "comment_author_email",
+        "comment_author_IP",
+        "user_email",
+        "ID",
+    ];
+    let mut fields: Vec<_> = names.iter().chain(&more).map(|name| field(name)).collect();
+    // A `WP_User` holds its row one level down.
+    let data = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: fields.clone(),
+    };
+    fields.push((Key::String(b"data".to_vec()), data));
     let user = Value::Object {
         class: b"WP_User".to_vec(),
         properties: fields.clone(),
     };
     let args = vec![user, Value::Array(fields), text("user_pass")];
     let given = redacted("profile_update", args).unwrap();
-    let expected = r#"[{"ID":"secret"},{"ID":"secret"},"user_pass"]"#;
+    let expected = r#"[{"ID":"secret","data":{"ID":"secret"}},{"ID":"secret","data":{"ID":"secret"}},"user_pass"]"#;
     assert_eq!(json_list(given), expected);
+    // A user's roles are never read: `profile_update` leaves them out.
+    let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
+    let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
+    let given = redacted("profile_update", fields()).unwrap();
+    assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#);
+    assert_eq!(redacted("save_post", fields()), Some(fields()));
 }
 
 /// A secret option's change and a missing post's trashing fire nothing.

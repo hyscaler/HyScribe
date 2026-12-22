@@ -30,7 +30,7 @@ use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
-    urls, user_options, widgets,
+    urls, user_options, users, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -179,6 +179,7 @@ hyscribe_sdk::callbacks! {
         LifeWp => life_wp,
         LifeShutdown => life_shutdown,
         LifeShutdown0 => life_shutdown0,
+        Users => users_round,
     }
 }
 
@@ -3757,6 +3758,17 @@ fn posts_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// The user writes, granted or not, and a failing one.
+fn users_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &users::wp_update_user(4, &[("nickname", "n"), ("description", "d")]),
+        &users::wp_update_user(4, &[("nickname", "n"), ("user_email", "e@a.test")]),
+        &users::wp_update_user(4, &[("display_name", "D")]),
+        &users::update_login(4, "bob"),
+        &users::update_login(4, "fail"),
+    ])
+}
+
 /// The posts activation writes and edits while `ext_hooks` is `edits`, as
 /// the PHP plugin does: revisions, slugs, the trash and deletes.
 fn edit_posts() -> Result<(), SdkError> {
@@ -3795,6 +3807,37 @@ fn shown(value: Option<&Value>) -> String {
         Some(Value::Int(n)) => n.to_string(),
         _ => "false".into(),
     }
+}
+
+/// The profile fields and logins activation writes while `ext_hooks` is
+/// `user-writes`, their answers kept in `ext_locale` as the PHP plugin keeps
+/// them: its refusals, then user 1's fields, then its login.
+fn write_users() -> Result<(), SdkError> {
+    let fields = [
+        ("user_nicename", "Ann Admin"),
+        ("user_url", "example.test/ann"),
+        ("first_name", "Ann\\'s"),
+        ("last_name", "<b>Admin</b>"),
+        ("nickname", "annie"),
+        ("description", "Bio <script>x()</script> <em>kept</em>"),
+    ];
+    let long = "a".repeat(61);
+    let answers = [
+        users::wp_update_user(999, &[("nickname", "none")])?,
+        users::update_login(999, "nobody")?,
+        users::update_login(1, "ab")?,
+        users::update_login(1, &long)?,
+        users::update_login(1, "Ann Admin!")?,
+        users::update_login(1, "ADMIN")?,
+        users::update_login(1, "admin")?,
+        users::wp_update_user(1, &fields)?,
+        users::update_login(1, "oracle-admin")?,
+    ];
+    let shown: Vec<String> = answers
+        .into_iter()
+        .map(|answer| answer.map_or_else(|code| code, |id| id.to_string()))
+        .collect();
+    options::add("ext_locale", &Value::Text(shown.join("|")), None).map(drop)
 }
 
 /// What the date functions answer in the site's zone while `ext_hooks` is
@@ -4503,6 +4546,7 @@ impl Plugin for Guest {
         hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
+        hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
@@ -4616,6 +4660,7 @@ impl Plugin for Guest {
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),
                     Some("dates") => record_dates().map_err(why),
+                    Some("user-writes") => write_users().map_err(why),
                     // Signing with its own scheme stores the site's key.
                     Some("hash") => {
                         let signed = format::wp_hash_scheme("admin1", "ext_scheme");

@@ -638,6 +638,22 @@ impl Site for TestSite {
         self.update_option(&format!("user:{name}"), value, None)
     }
 
+    /// A user write is noted; a login ending in `fail` fails.
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String> {
+        self.note(format!("update user {id} {fields:?}"));
+        Ok(Ok(id))
+    }
+
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
+        fails(login)?;
+        self.note(format!("login {id} {login}"));
+        Ok(Ok(id))
+    }
+
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
@@ -2427,6 +2443,51 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
             ..
         })
     ));
+    Ok(())
+}
+
+/// A user's fields are written as `[users] write` grants each, and a login
+/// changed under `[users] login_write` only.
+#[test]
+fn users_are_written_as_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let expected = [
+        "Ok(Ok(4))".to_string(),
+        denied("user_email is not under [users] write in the manifest"),
+        denied("display_name is not under [users] write in the manifest"),
+        "Ok(Ok(4))".into(),
+        format!("Err(SdkError::Failed({FAIL:?}))"),
+    ];
+    assert_eq!(round(&request, "ext_users"), expected.join(" "));
+    let written = [
+        r#"update user 4 [("nickname", "n"), ("description", "d")]"#,
+        "login 4 bob",
+    ];
+    assert_eq!(site.logged(), written);
+    // Without `login_write`, no login changes.
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            login_write: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site = TestSite::new();
+    let request = Request::new(&host, &extensions, site.clone());
+    let refused = denied("[users] login_write is not in the manifest");
+    assert!(round(&request, "ext_users").contains(&refused));
+    assert_eq!(site.logged().len(), 1);
     Ok(())
 }
 

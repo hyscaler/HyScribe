@@ -59,6 +59,8 @@ fn every_grant_is_an_item() {
         "users.profiles",
         "users.logins",
         "users.meta:ext_title",
+        "users.write:nickname",
+        "users.login_write",
         "constants.read:WC_REMOVE_ALL_DATA",
         "uploads.files:ext-placeholder.png",
         "uploads.folders:ext_uploads",
@@ -200,6 +202,8 @@ fn marked() -> Grants {
         profiles: true,
         logins: true,
         user_meta: one(),
+        user_writes: one(),
+        login_write: true,
         hash_schemes: one(),
         image_sizes: one(),
         database: Tables {
@@ -423,6 +427,17 @@ fn every_item_is_described() {
         said("users.logins"),
         ("Reads of users", "sign in names".into())
     );
+    assert_eq!(
+        said("users.write:nickname"),
+        ("User fields it writes", "nickname of any user".into())
+    );
+    assert_eq!(
+        said("users.login_write"),
+        (
+            "Sign in names it changes",
+            "changes the names users sign in with, which signs them out everywhere".into()
+        )
+    );
     assert!(said("database.personal").1.starts_with("commenters' email"));
     assert_eq!(
         said("database.read:posts"),
@@ -464,6 +479,8 @@ fn the_cautious_items() {
         "capabilities.mail",
         "request.client",
         "users.logins",
+        "users.write:nickname",
+        "users.login_write",
         "database.personal",
         "database.write:postmeta",
         "roles.copy_from:administrator",

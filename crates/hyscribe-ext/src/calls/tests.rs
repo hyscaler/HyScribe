@@ -737,6 +737,7 @@ fn declared() -> crate::Grants {
         capabilities: names(&["ext_c", "ext_d"]),
         copy_from: names(&["author"]),
         image_sizes: names(&["img"]),
+        post_statuses: names(&["s"]),
         database: crate::Tables {
             own: names(&["log"]),
             ..crate::Tables::default()

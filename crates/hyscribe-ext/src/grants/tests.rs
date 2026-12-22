@@ -810,6 +810,7 @@ fn lists_what_it_asks_for() {
             "Signs with its schemes",
             "Image sizes it adds",
             "Widgets it registers",
+            "Post statuses it registers",
             "Page templates it may take over",
             "Page templates with the theme's header and footer",
             "Block templates it adds",
@@ -866,6 +867,7 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(named(&listed, "Image sizes it adds"), ["wpcf7_thumb"]);
     assert_eq!(named(&listed, "Widgets it registers"), ["wpcf7_widget"]);
+    assert_eq!(named(&listed, "Post statuses it registers"), ["wpcf7_hold"]);
     assert_eq!(
         named(&listed, "Page templates it may take over"),
         ["templates/form.php"]

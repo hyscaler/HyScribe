@@ -268,7 +268,7 @@ fn handed(args: &[Value]) -> Vec<u64> {
 }
 
 /// What a count callback ran for, appended to `ext_ran`.
-fn counted(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
+fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
     let ran = match options::get("ext_ran")? {
         Some(Value::Text(ran)) => ran,
         _ => String::new(),
@@ -291,7 +291,7 @@ fn tally(args: Vec<Value>) -> Answer {
         return Ok(Value::Null);
     }
     terms::count_posts("ext_tally", &ids).map_err(why)?;
-    counted("ext_tally", &ids).map_err(why)?;
+    ran_for("ext_tally", &ids).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -302,7 +302,7 @@ fn tally_set(args: Vec<Value>) -> Answer {
     for id in &ids {
         terms::set_count("ext_tally_set", *id, 7).map_err(why)?;
     }
-    counted("ext_tally_set", &ids).map_err(why)?;
+    ran_for("ext_tally_set", &ids).map_err(why)?;
     Ok(Value::Null)
 }
 

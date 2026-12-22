@@ -1237,11 +1237,6 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 )]),
             },
             Taxonomy {
-                name: "ext_odd".into(),
-                object_types: vec!["ext_item".into()],
-                args: Value::Array(vec![(Key::String("default_term".into()), text("none"))]),
-            },
-            Taxonomy {
                 name: "ext_tally".into(),
                 object_types: vec!["ext_note".into()],
                 args: Value::Array(vec![(
@@ -1256,6 +1251,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
                     Key::String("update_count_callback".into()),
                     text("ext_tally_set")
                 )]),
+            },
+            Taxonomy {
+                name: "ext_odd".into(),
+                object_types: vec!["ext_item".into()],
+                args: Value::Array(vec![(Key::String("default_term".into()), text("none"))]),
             }
         ]
     );
@@ -2031,9 +2031,9 @@ fn answers_front_end_requests() -> Result<(), Fault> {
             "ext_note",
             "ext_kind",
             "ext_cat",
-            "ext_odd",
             "ext_tally",
-            "ext_tally_set"
+            "ext_tally_set",
+            "ext_odd"
         ]
     );
     let rules = rewritten.get(7..).unwrap_or_default();

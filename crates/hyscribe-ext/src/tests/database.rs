@@ -594,6 +594,7 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
 /// term taxonomy IDs it was handed and no others.
 #[test]
 fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     let request = loaded.request(&site);
@@ -623,6 +624,7 @@ fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
 /// taxonomy's, nor sets the counts its own taxonomy's callback does not.
 #[test]
 fn a_count_callback_counts_no_other_term() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     site.set_option("ext_hooks", "stray");
@@ -630,7 +632,8 @@ fn a_count_callback_counts_no_other_term() -> Result<(), Fault> {
     assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
     let denied = format!("Err(SdkError::Denied({OUTSIDE:?}))");
     let other = r#"Err(SdkError::Denied("taxonomy category is not in the manifest"))"#;
-    let expected = format!("[{denied}, {denied}, {denied}, {other}]");
+    // Its own taxonomy's term it was handed may be set.
+    let expected = format!("[{denied}, {denied}, Ok(()), {other}]");
     assert_eq!(site.option("ext_ran"), None);
     assert!(
         !site.logged().iter().any(|call| call.starts_with("Count")),
@@ -990,5 +993,24 @@ fn declared_indexes_follow_the_lifecycle() -> Result<(), Fault> {
         ))
     );
     assert_eq!(site.logged(), ["begin ext", "rollback Transaction"]);
+    Ok(())
+}
+
+/// The post statuses an extension registers in `init` are the request's to
+/// know, and no others.
+#[test]
+fn registered_post_statuses_are_known_to_the_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    let names: Vec<&str> = extension
+        .post_statuses()
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, ["ext_hold", "ext_closed"]);
+    let request = loaded.request(&TestSite::new());
+    assert!(request.post_status_registered("ext_hold"));
+    assert!(request.post_status_registered("ext_closed"));
+    assert!(!request.post_status_registered("publish"));
     Ok(())
 }

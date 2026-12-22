@@ -1608,9 +1608,10 @@ async fn page(
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
         // A multipart POST to an extension's page, read as the front end's.
-        let held = (post && multipart.is_none() && admin::takes_page_form(&inner))
-            .then(|| extensions::form(&site, &headers, &body))
-            .flatten();
+        let held = match (post, multipart.is_some(), admin::takes_page_form(&inner)) {
+            (true, false, true) => extensions::form(&site, &headers, &body),
+            _ => None,
+        };
         let (form, files) = match multipart {
             Some((form, files)) => (Some(form), files),
             None if held.is_some() => {

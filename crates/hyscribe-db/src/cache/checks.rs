@@ -120,7 +120,10 @@ async fn no_stale_or_uncommitted_read_under_concurrent_writes() {
                     .await
                     .unwrap();
                 tokio::task::yield_now().await;
-                write.tx.rollback().await.unwrap();
+                sqlx::query("ROLLBACK")
+                    .execute(write.tx.conn())
+                    .await
+                    .unwrap();
                 n += 1;
             }
         })
@@ -212,7 +215,10 @@ async fn nothing_uncommitted_is_served() {
     let inside = write.option_value("blogname").await.unwrap();
     assert_eq!(inside.as_deref(), Some(&b"uncommitted"[..]));
     assert_eq!((blogname(&db).await, blogname(&db).await), (0, 0));
-    write.tx.rollback().await.unwrap();
+    sqlx::query("ROLLBACK")
+        .execute(write.tx.conn())
+        .await
+        .unwrap();
     assert_eq!(db.site.generation(options), generation);
     assert_eq!(blogname(&db).await, 0);
 

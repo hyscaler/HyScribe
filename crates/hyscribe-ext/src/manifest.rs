@@ -44,6 +44,10 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with `[capabilities] post_writes`: posts written in REST
+/// routes, page views and hs-admin screens.
+pub const POST_WRITES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -187,6 +191,7 @@ impl Manifest {
                 core_capabilities: roles.names("core_capabilities"),
                 copy_from: roles.names("copy_from"),
                 core_posts: capabilities.names("core_posts"),
+                post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
@@ -321,6 +326,11 @@ impl Manifest {
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
             ("[comments] private_types", &self.private_types, HEADERS),
+            (
+                "[capabilities] post_writes",
+                &self.grants.post_writes,
+                POST_WRITES,
+            ),
         ];
         let early = keys
             .iter()

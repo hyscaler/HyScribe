@@ -491,6 +491,15 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - A read that fails (a read only site in shadow mode, a database error) is the extension's to handle, as any other call's error; it is not kept, so it does not load the extension again
 - The cost limits are those of any `init`: the call limit bounds it, and a reload is one `init` on the next request after the change
 
+## Amendment: post writes in requests (2026-12-22)
+
+- Found porting a shop plugin: its orders, products and coupons are posts saved from REST routes and admin screens, and its checkout inserts a post for the order's ID, none of which is a Plugins screen action. SDK 0.9 serves `posts::insert`, `update`, `trash`, `untrash` and `delete` and the `terms` writes in those requests too, no new function and no change to one
+- **`[capabilities] post_writes`**: the kinds of request the writes are served in, `rest` (its REST routes), `page` (page views, Ajax and form posts) and `admin` (its hs-admin screens), each an item of the Permissions screen. A kind not approved answers `denied`; the Plugins screen's actions and the cron keep serving as before. The types, taxonomies and meta keys stay the grants they were
+- **The user is the request's** (the route's, the page's or the screen's, a visitor being user 0) and the save checks no capability, as PHP's `wp_insert_post()` checks none: the extension's route does, with `auth::user_can`, as a PHP plugin's callback does.
+- **Bounds**: at most 500 post and term writes in a request, and a request that wrote is never kept by the page cache. Each write is a transaction of its own unless the extension holds one open
+- Left out, as it needs a decision of its own: `import_id` and `ID` for a post, and a raw `INSERT` into the posts table, which would skip the hooks and the type check
+- Checked against PHP through the plugin the test extension stands in for (`reference/rest/extension.list`, a visitor and each role)
+
 ## Amendment: cookies and headers (2026-12-17)
 
 - Shop plugins keep a visitor's cart under a cookie, answer their REST routes with a token in a header and mark pages with `X-Robots-Tag`. SDK 0.9 gains the interface `headers` (`set-cookie`, `request`, `send`, `nocache`), at the end of the WIT package

@@ -253,7 +253,13 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
     };
     let link = match post.post_type.as_str() {
         "attachment" => crate::media::attachment_link(context, post, true),
-        _ => permalink(context.site.reads(), &sample),
+        // Only a hierarchical type has ancestors in its path; for the rest
+        // the link holds no such path and stays as it is.
+        _ => hyscribe_render::permalinks::sample_page_link(
+            context.site.reads(),
+            &sample,
+            permalink(context.site.reads(), &sample),
+        ),
     };
     let slug = hyscribe_render::formatting::sanitize_title(&post.title);
     let mut slug = if slug.is_empty() {

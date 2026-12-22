@@ -40,7 +40,7 @@ async fn writer() -> Writer {
 async fn json(write: &mut Write<'_>, sql: &'static str, id: u64) -> String {
     let row = sqlx::query(sql)
         .bind(id)
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await
         .unwrap();
     let json: String = row.try_get_unchecked(0).unwrap();
@@ -343,7 +343,7 @@ async fn writes_are_refused_unless_db_version_is_supported() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let result = Write::start(Held::Borrowed(&writer), Ok(tx), false).await;
+        let result = Write::start(Held::Borrowed(&writer), Ok(Tx::Own(tx))).await;
         assert_eq!(result.is_err(), refused, "{value}");
         if let Err(err) = result {
             assert_eq!(
@@ -360,12 +360,12 @@ async fn writes_are_refused_unless_db_version_is_supported() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let err = Write::start(Held::Borrowed(&writer), Ok(tx), false)
+    let err = Write::start(Held::Borrowed(&writer), Ok(Tx::Own(tx)))
         .await
         .err()
         .unwrap();
     assert!(err.to_string().contains("(missing)"), "{err}");
-    let err = Write::start(Held::Borrowed(&writer), Err(sqlx::Error::PoolClosed), false)
+    let err = Write::start(Held::Borrowed(&writer), Err(sqlx::Error::PoolClosed))
         .await
         .err()
         .unwrap();
@@ -994,7 +994,7 @@ async fn writes_users() {
     sqlx::query("INSERT INTO wp_links (link_owner) VALUES (?), (?)")
         .bind(id)
         .bind(id)
-        .execute(&mut *write.tx)
+        .execute(write.tx.conn())
         .await
         .unwrap();
     assert_eq!(write.reassign_links(id, 1).await.unwrap(), 2);
@@ -1021,7 +1021,7 @@ async fn writes_options() {
     );
     let id: u64 = sqlx::query_scalar("SELECT option_id FROM wp_options WHERE option_name = ?")
         .bind(name)
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await
         .unwrap();
     assert_eq!(
@@ -1456,11 +1456,10 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     let mut w = Write {
         writer: Held::Borrowed(&writer),
         savepoints: Vec::new(),
-        tx: writer.pool.begin().await.unwrap(),
+        tx: Tx::Own(writer.pool.begin().await.unwrap()),
         budget: None,
         failed: None,
         changes: crate::cache::Changes::default(),
-        nested: false,
         posts: Default::default(),
     };
     // Each statement runs: the error one leaves would stop the next.
@@ -1667,7 +1666,7 @@ async fn reads_inside_an_action() {
             .is_empty()
     );
     sqlx::query("INSERT INTO wp_links (link_owner) VALUES (5), (5), (6)")
-        .execute(&mut *write.tx)
+        .execute(write.tx.conn())
         .await
         .unwrap();
     assert_eq!(write.owner_link_ids(5).await.unwrap().len(), 2);
@@ -2103,47 +2102,287 @@ fn a_statement_marked_with_another_table_fails() {
     let _ = marked(Table::Postmeta, query, "wp_");
 }
 
-/// A commit whose end was seen lets answers be kept at once; one whose end
-/// was not holds them back, as it may reach the server after.
-#[test]
-fn an_unseen_commit_end_holds_answers_back() {
-    use crate::cache::{Changes, Key, Settings, Site, Tables};
-    let site = Site::new(Settings {
+/// A site of its own, its cache on, and a count of what it was told.
+fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
+    use crate::cache::{Settings, Site};
+    let site = Arc::new(Site::new(Settings {
         on: true,
         bytes: 1 << 20,
-        ttl: std::time::Duration::from_secs(60),
+        ttl: std::time::Duration::from_secs(600),
         stamp: None,
         clock: std::time::Instant::now,
-    });
-    let tables = Tables::NONE.with(Table::Posts);
-    let keep = |n: u64| {
-        let key = Key::new("SELECT", &[crate::Bind::Int(n)]);
-        site.store(
-            key,
-            tables,
-            site.before(tables),
-            std::sync::Arc::from(Vec::new()),
-        );
-        site.stats().refused
-    };
-    let mut changes = Changes::default();
+    }));
+    let told = Arc::new(std::sync::Mutex::new(0));
+    let heard = Arc::clone(&told);
+    site.listen(Box::new(move |_: &crate::cache::Changes| {
+        *heard.lock().unwrap() += 1;
+    }));
+    (site, told)
+}
+
+/// A change of posts.
+fn posts_changed() -> crate::cache::Changes {
+    let mut changes = crate::cache::Changes::default();
     changes.unnamed(Table::Posts);
-    let announce = |settled| Announce {
-        site: &site,
-        changes: changes.clone(),
-        settled,
+    changes
+}
+
+/// Whether an answer of posts read at `before` is kept, under key `n`.
+fn kept(site: &crate::cache::Site, n: u64, before: crate::cache::Before) -> bool {
+    use crate::cache::{Key, Tables};
+    let key = || Key::new("SELECT", &[crate::Bind::Int(n)]);
+    let tables = Tables::NONE.with(Table::Posts);
+    site.store(key(), tables, before, Arc::from(Vec::new()));
+    site.lookup(&key(), tables).is_some()
+}
+
+/// The commit's caller, polled once so its task starts, then dropped.
+async fn left(waiting: impl Future<Output = Result<(), DbError>>) {
+    let mut waiting = std::pin::pin!(waiting);
+    std::future::poll_fn(|cx| {
+        assert!(waiting.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
+/// Waits for `site` to settle, ten seconds at most on the runtime's clock.
+async fn settles(site: &crate::cache::Site) {
+    let mut left = 10_000;
+    while site.unsettled() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert!(!site.unsettled());
+}
+
+/// The database says whether its site holds a commit that may still land.
+#[tokio::test]
+async fn the_database_tells_of_an_unsettled_commit() {
+    let config = Database {
+        prefix: Prefix::new("unsettled_").unwrap(),
+        ..fixture_config()
     };
-    drop(announce(true));
-    assert_eq!(keep(1), 0);
-    drop(announce(false));
-    assert_eq!(keep(2), 1);
-    // An action that wrote nothing announces nothing, seen or not.
-    drop(Announce {
-        site: &site,
-        changes: Changes::default(),
-        settled: false,
-    });
-    assert_eq!(site.stats().refused, 1);
+    let db = Db::connect(&config).await.unwrap();
+    assert!(!db.unsettled());
+    db.site.hold();
+    assert!(db.unsettled());
+    db.site.settle();
+    assert!(!db.unsettled());
+}
+
+/// An action that wrote nothing tells the site nothing; one that wrote does.
+#[tokio::test]
+async fn an_action_that_wrote_nothing_tells_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&heard);
+    writer
+        .site
+        .listen(Box::new(move |changes: &crate::cache::Changes| {
+            hearing.lock().unwrap().push(changes.clone());
+        }));
+    writer.begin().await.unwrap().commit().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_option("hyscribe_told", b"1", "off")
+        .await
+        .unwrap();
+    write.delete_option("hyscribe_told").await.unwrap();
+    write.commit().await.unwrap();
+    let heard = heard.lock().unwrap();
+    assert!(!heard.is_empty());
+    assert!(!heard.contains(&crate::cache::Changes::default()));
+}
+
+/// A commit whose caller left, as at the time limit, that lands long after:
+/// announced when the caller leaves and again when it lands, and no answer
+/// is kept in between, nor one read before it landed.
+#[tokio::test(start_paused = true)]
+async fn a_commit_landing_late_leaves_no_stale_answer() {
+    let (site, told) = told_site();
+    let posts = crate::cache::Tables::NONE.with(Table::Posts);
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
+    assert_eq!(*told.lock().unwrap(), 1);
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    let early = site.before(posts);
+    assert!(!kept(&site, 1, site.before(posts)));
+    land.send(Ok(())).unwrap();
+    settles(&site).await;
+    assert_eq!(*told.lock().unwrap(), 2);
+    assert!(!kept(&site, 2, early), "read before it landed");
+    assert!(kept(&site, 3, site.before(posts)));
+}
+
+/// A commit the server answered, even with an error, has ended: it is
+/// told once its caller has left, and answers are kept again.
+#[tokio::test]
+async fn a_server_s_answer_settles_a_commit() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let (site, told) = told_site();
+    let refused = || sqlx::query("SELECT no_such_column").execute(&writer.pool);
+    let message = refused().await.unwrap_err().to_string();
+    let answered = refused().await.map(drop);
+    let err = carried(
+        Box::pin(async move { answered }),
+        Arc::clone(&site),
+        posts_changed(),
+    )
+    .await;
+    assert_eq!(err.unwrap_err().to_string(), message);
+    assert!(!site.unsettled());
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
+    land.send(refused().await.map(drop)).unwrap();
+    settles(&site).await;
+    assert_eq!(*told.lock().unwrap(), 3);
+}
+
+/// A commit that lost its connection may still land, so answers wait for
+/// [`UNANSWERED`], whether its caller waited or left, and the change is
+/// told again then.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_commit_holds_answers_back_for_a_while() {
+    let (site, told) = told_site();
+    let lost = || async { Err(sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into())) };
+    assert!(
+        carried(Box::pin(lost()), Arc::clone(&site), posts_changed())
+            .await
+            .is_err()
+    );
+    assert!(site.unsettled());
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
+    land.send(lost().await).unwrap();
+    tokio::time::sleep(UNANSWERED - std::time::Duration::from_secs(1)).await;
+    assert!(site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 3);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(!site.unsettled());
+    assert_eq!(
+        *told.lock().unwrap(),
+        5,
+        "told again once it can no longer land"
+    );
+}
+
+/// A commit with no answer holds answers back for [`UNANSWERED`] at most,
+/// and is still awaited: what was kept meanwhile goes when it lands.
+#[tokio::test(start_paused = true)]
+async fn a_commit_answered_after_minutes_leaves_no_stale_answer() {
+    let (site, told) = told_site();
+    let posts = crate::cache::Tables::NONE.with(Table::Posts);
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
+    tokio::time::sleep(UNANSWERED - std::time::Duration::from_secs(1)).await;
+    assert!(site.unsettled());
+    let early = site.before(posts);
+    tokio::time::sleep(UNANSWERED * 5).await;
+    assert!(!site.unsettled(), "not held back for good");
+    assert_eq!(*told.lock().unwrap(), 2);
+    assert!(!kept(&site, 1, early), "read while it was held back");
+    let late = site.before(posts);
+    assert!(kept(&site, 2, site.before(posts)));
+    land.send(Ok(())).unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(*told.lock().unwrap(), 3);
+    assert!(!kept(&site, 3, late), "read before it landed");
+    assert!(!site.unsettled());
+}
+
+/// A caller still waiting past [`UNANSWERED`] gets the commit's own answer,
+/// and one that leaves then holds nothing back, as the end is still told.
+#[tokio::test(start_paused = true)]
+async fn a_caller_waiting_past_the_hold_is_answered() {
+    let (site, told) = told_site();
+    let slow = || async {
+        tokio::time::sleep(UNANSWERED * 2).await;
+        Ok(())
+    };
+    let answer = carried(Box::pin(slow()), Arc::clone(&site), posts_changed()).await;
+    assert!(answer.is_ok());
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (2, false));
+    let waiting = carried(Box::pin(slow()), Arc::clone(&site), posts_changed());
+    let waited = tokio::time::timeout(UNANSWERED + UNANSWERED / 2, waiting).await;
+    assert!(waited.is_err());
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (3, false));
+    tokio::time::sleep(UNANSWERED).await;
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (4, false));
+}
+
+/// A commit whose task is lost, as by a panic, settles as one that lost its
+/// connection: the change is told and told again after [`UNANSWERED`].
+#[tokio::test(start_paused = true)]
+async fn a_commit_whose_task_is_lost_settles() {
+    let (site, told) = told_site();
+    let commit = async { panic!("lost") };
+    assert!(
+        carried(Box::pin(commit), Arc::clone(&site), posts_changed())
+            .await
+            .is_err()
+    );
+    assert!(site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 1);
+    tokio::time::sleep(UNANSWERED + std::time::Duration::from_secs(1)).await;
+    assert!(!site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 2);
+}
+
+/// An action on the caller's transaction rolls back to its savepoint and
+/// leaves the caller's transaction open.
+#[tokio::test]
+async fn a_savepoint_action_rolls_back_alone() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let mut outer = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    let mut write = writer.begin_on(&mut outer).await.unwrap();
+    write
+        .add_option("hyscribe_undone", b"1", "off")
+        .await
+        .unwrap();
+    write.rollback().await;
+    let sql = "SELECT COUNT(*) FROM wp_options WHERE option_name = 'hyscribe_undone'";
+    let left: i64 = sqlx::query_scalar(sql)
+        .fetch_one(&mut *outer)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// A commit's task that is lost answers an error.
+#[tokio::test]
+async fn a_lost_commit_task_is_an_error() {
+    let task = tokio::spawn(std::future::pending());
+    task.abort();
+    assert!(joined(task.await).unwrap_err().0.contains("cancelled"));
 }
 
 /// The action's post cache gives back the row and count it was given, and
@@ -2198,7 +2437,7 @@ async fn the_upgrade_statements_read_and_write_the_options() {
     );
     assert!(!write.has_links().await.unwrap());
     sqlx::query("INSERT INTO wp_links (link_url) VALUES ('http://example.org/')")
-        .execute(&mut *write.tx)
+        .execute(write.tx.conn())
         .await
         .unwrap();
     assert!(write.has_links().await.unwrap());

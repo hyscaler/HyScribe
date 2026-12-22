@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -330,9 +330,6 @@ const VOLATILE: [&str; 17] = [
     "MYSQL.",
 ];
 
-/// How long after a commit whose end was not seen no answer is kept.
-const UNSETTLED: Duration = Duration::from_secs(10);
-
 /// Columns and meta keys that hold secrets or a user's role, never cached,
 /// as stems: the server compares names and keys without case and trailing
 /// spaces. A role changed outside HyScribe must count at once.
@@ -556,8 +553,9 @@ pub(crate) struct Site {
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
     stamp: Mutex<Stamp>,
-    /// Until when no answer is kept, after a commit whose end was not seen.
-    unsettled: Mutex<Option<Instant>>,
+    /// The commits whose end was not seen, any of which may still land:
+    /// while one is, no answer is kept.
+    unsettled: AtomicUsize,
     /// The autoloaded options decoded from an answer the store holds, gone
     /// with it.
     alloptions: Mutex<Option<Decoded>>,
@@ -590,7 +588,7 @@ fn key(config: &Database) -> String {
     )
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -607,7 +605,7 @@ impl Site {
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
-            unsettled: Mutex::new(None),
+            unsettled: AtomicUsize::new(0),
             alloptions: Mutex::new(None),
             private: RwLock::default(),
         }
@@ -707,11 +705,21 @@ impl Site {
     }
 
     /// Records a commit whose end was not seen, as when its caller stopped
-    /// waiting: it may reach the server after its announcement, so answers
-    /// read until [`UNSETTLED`] has passed are not kept.
-    pub(crate) fn unsettled(&self) {
-        let until = (self.settings().clock)() + UNSETTLED;
-        *lock(&self.unsettled) = Some(until);
+    /// waiting: it may land after its announcement, so no answer is kept
+    /// until [`Site::settle`].
+    pub(crate) fn hold(&self) {
+        self.unsettled.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Ends what [`Site::hold`] began, once the commit can no longer land
+    /// and has been announced again.
+    pub(crate) fn settle(&self) {
+        self.unsettled.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Whether a commit whose end was not seen may still land.
+    pub(crate) fn unsettled(&self) -> bool {
+        self.unsettled.load(Ordering::SeqCst) > 0
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -819,8 +827,7 @@ impl Site {
         let Before { generation, born } = before;
         let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
-        let unsettled = lock(&self.unsettled).is_some_and(|until| born < until);
-        if weight > size / 16 || holds_secret(&records) || unsettled {
+        if weight > size / 16 || holds_secret(&records) || self.unsettled() {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }

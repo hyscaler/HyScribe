@@ -735,6 +735,9 @@ fn numeric_sample_slugs_keep_their_suffix() {
     // A page's number only reads as a page number, which the check of
     // a date archive leaves out.
     assert_eq!(slug(&post("1169", "1169-2", "page")), b"1169");
+    // A page's link keeps its token, under the ancestors' path it has.
+    let page = crate::posts::prepare::sample_permalink(&context, &post("About", "about", "page")).0;
+    assert_eq!(page, b"http://127.0.0.1:8081/%pagename%/");
     let link = crate::posts::prepare::sample_permalink(&context, &post("1169", "1169-2", "post")).0;
     assert_eq!(link, b"http://127.0.0.1:8081/%postname%/");
 }

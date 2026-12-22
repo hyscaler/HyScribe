@@ -2148,7 +2148,10 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
         sizes[4].as_ref().unwrap_err().contains("already"),
         "{sizes:?}"
     );
-    assert_eq!(sizes[5], Err("no such file arrived".into()));
+    assert_eq!(
+        sizes[5].as_ref().unwrap_err().as_str(),
+        "no such file arrived"
+    );
     assert!(
         sizes[6].as_ref().unwrap_err().contains("not found"),
         "{sizes:?}"

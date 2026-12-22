@@ -377,3 +377,13 @@ async fn the_screen_needs_its_sidebars_stored() {
     let page = live(&stuck, "/hs-admin/widgets", &cookies, None).await;
     assert_eq!(page.status(), 500);
 }
+
+/// A block theme's screen, the block widgets editor, takes no form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_theme_s_screen_takes_no_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let form = Some("savewidget=1".to_string());
+    let answer = live(&site, "/hs-admin/widgets", &cookies, form).await;
+    assert_eq!(answer.status(), 501);
+}

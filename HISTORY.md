@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: A classic theme reads and writes its own theme mods
+
+- `get_theme_mod()`, `get_theme_mods()`, `set_theme_mod()` and `remove_theme_mod()` are served to a classic theme as PHP runs them: `theme_mod_{$name}` on a stored value or on the default (with the `%s` and `%2$s` directory URIs filled in), `pre_set_theme_mod_{$name}` on a write, the serialized `theme_mods_<stylesheet>` array written as PHP writes it, and removing the last mod deleting the option as `remove_theme_mods()` does. A theme reaches only its own mods
+- A page with a changed background (a `background_color` other than the theme's `custom-background` default, or a background image) gets the `custom-background` body class, and `get_custom_logo()` answers as `the_custom_logo()` does
+- The mods a request writes are read back by the same request, and the SDK's test host serves the four calls instead of refusing them
+- Tests: the template tags over 11 mod reads and `get_custom_logo()` for Twenty Twenty-One and Hello Elementor (146 pages each, recorded again from WordPress 7.2), and the write oracle's `theme-mods-set`, `theme-mods-remove` and `theme-mods-remove-last`
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

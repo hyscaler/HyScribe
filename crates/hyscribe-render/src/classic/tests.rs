@@ -203,6 +203,7 @@ fn conditional(
         sidebars: &[],
         theme_json: true,
         has_template: &|_| true,
+        custom_background: &|| Ok(false),
     };
     classic().is(&scope, name, args)
 }
@@ -229,6 +230,7 @@ fn language_attributes_follow_the_document_type() {
             sidebars: &[],
             theme_json: true,
             has_template: &|_| true,
+            custom_background: &|| Ok(false),
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
         String::from_utf8(printed.unwrap()).unwrap()
@@ -265,6 +267,7 @@ fn unported_arguments_are_unserved() {
         sidebars: &[],
         theme_json: true,
         has_template: &|_| true,
+        custom_background: &|| Ok(false),
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
@@ -275,6 +278,44 @@ fn unported_arguments_are_unserved() {
     assert_eq!(page.get(&scope, "the_title", &[]), Err(Unserved));
     // No menu falls back to `wp_page_menu()`, which is not ported.
     assert_eq!(page.get(&scope, "wp_nav_menu", &[]), Err(Unserved));
+}
+
+/// `body_class()` adds `custom-background` after the toolbar's classes
+/// when the theme's background differs from its default; without the mods
+/// to tell, it is not served. `get_custom_logo()` answers the logo's
+/// markup, none without a logo.
+#[test]
+fn a_changed_background_is_a_body_class() {
+    let site = Fixture::default();
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let classes = |background: &dyn Fn() -> Result<bool, Unserved>| {
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| true,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: background,
+        };
+        let mut page = classic();
+        let printed = page.print(&scope, ("body_class", &[]));
+        let logo = page.get(&scope, "get_custom_logo", &[]);
+        let spare = page.get(&scope, "get_custom_logo", &[text("1")]);
+        (printed, logo, spare)
+    };
+    let (printed, logo, spare) = classes(&|| Ok(true));
+    let printed = String::from_utf8(printed.unwrap()).unwrap();
+    assert!(printed.contains("custom-background wp-embed-responsive"));
+    assert_eq!(logo, Ok(Value::String(Vec::new())));
+    assert_eq!(spare, Err(Unserved));
+    let (printed, ..) = classes(&|| Ok(false));
+    let printed = String::from_utf8(printed.unwrap()).unwrap();
+    assert!(!printed.contains("custom-background"));
+    assert_eq!(classes(&|| Err(Unserved)).0, Err(Unserved));
 }
 
 /// `get_pagenum_link()` drops `page/<n>/?` at the end of the request, and
@@ -306,6 +347,7 @@ fn the_page_context_answers_its_values() {
             sidebars: &[],
             theme_json: true,
             has_template: &|_| true,
+            custom_background: &|| Ok(false),
         };
         classic().get(&scope, name, args)
     };
@@ -445,6 +487,7 @@ fn a_post_without_categories_is_uncategorized() {
         sidebars: &[],
         theme_json: true,
         has_template: &|_| true,
+        custom_background: &|| Ok(false),
     };
     let mut page = classic();
     page.the_post();
@@ -475,6 +518,7 @@ fn on_page<R>(
         sidebars: &[],
         theme_json: false,
         has_template: &|_| files,
+        custom_background: &|| Ok(false),
     };
     let mut page = classic();
     page.the_post();

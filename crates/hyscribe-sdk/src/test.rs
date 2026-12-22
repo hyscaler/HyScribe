@@ -121,12 +121,9 @@ pub const NOT_SERVED: &str = "not served by this host yet";
 /// The calls the running host does not serve yet, by interface and function
 /// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
 /// as that host does.
-pub const UNSERVED: [&str; 7] = [
+pub const UNSERVED: [&str; 4] = [
     "theme-setup.register-block-style",
     "theme-setup.register-block-pattern",
-    "theme-setup.get-mod",
-    "theme-setup.set-mod",
-    "theme-setup.remove-mod",
     "customize.add",
     "customize.remove",
 ];

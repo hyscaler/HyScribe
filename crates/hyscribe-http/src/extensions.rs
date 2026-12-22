@@ -46,6 +46,7 @@ use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_term,
 };
+use hyscribe_write::themes::write_theme_mods;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -1443,7 +1444,16 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        self.2.answer(call)
+        use hyscribe_ext::ThemeCall::{RemoveMod, SetMod};
+        if !matches!(call, SetMod(..) | RemoveMod(_)) {
+            return self.2.answer(call);
+        }
+        self.2.write_mod(call, &|stylesheet, name, mods| {
+            let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
+            self.ask(Box::new(move |write| {
+                Box::pin(async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await })
+            }))
+        })
     }
 
     fn context(

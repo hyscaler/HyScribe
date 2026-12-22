@@ -120,6 +120,24 @@ async fn set_theme_mod(
     Ok(())
 }
 
+/// What `set_theme_mod()` and `remove_theme_mod()` write for the active
+/// theme `stylesheet`, named `name`: `mods`, what `get_theme_mods()` gave
+/// with the change made, or with none left, `remove_theme_mods()`'s
+/// deletes. Whether the theme's option changed.
+pub async fn write_theme_mods(
+    write: &mut Write<'_>,
+    (stylesheet, name): (&str, &str),
+    mods: &[(Key, Value)],
+) -> Result<bool, Error> {
+    let option = mods_option(stylesheet);
+    if mods.is_empty() {
+        let deleted = delete_option(write, &option).await?;
+        delete_option(write, &format!("mods_{name}")).await?;
+        return Ok(deleted);
+    }
+    update_option(write, &option, &Value::Array(mods.to_vec()), None).await
+}
+
 /// `wp_get_sidebars_widgets()` in the admin: the `sidebars_widgets` option
 /// without its `array_version`.
 async fn sidebars_widgets(write: &mut Write<'_>) -> Result<Vec<(Key, Value)>, Error> {

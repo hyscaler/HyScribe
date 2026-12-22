@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use hyscribe_config::Database;
+use hyscribe_write::themes::write_theme_mods;
 use sqlx::{Connection, Executor};
 
 use super::*;
@@ -99,6 +100,10 @@ fn tt1_setup() -> Setup {
             ThemeCall::NavMenus(menus),
             ThemeCall::Sidebar(sidebar),
             ThemeCall::AddSupport("custom-logo".into(), vec![logo]),
+            ThemeCall::AddSupport(
+                "custom-background".into(),
+                vec![array(&[("default-color", text("d1e4dd"))])],
+            ),
             html5(&[
                 "comment-form",
                 "comment-list",
@@ -779,6 +784,38 @@ fn edit_links(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+/// The tags of the theme's mods and its custom logo, which `tags.php`
+/// records last.
+fn mod_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    let serialized = |answer: Result<Value, String>| match answer {
+        Ok(value) => hyscribe_phpser::encode(&value),
+        other => format!("{other:?}").into_bytes(),
+    };
+    let mods = theme.answer(&get("get_theme_mods", &[]));
+    out.push(("get_theme_mods".into(), serialized(mods)));
+    let defaults = [
+        ("custom_logo", Value::Bool(false)),
+        ("background_color", text("D1E4DD")),
+        ("display_title_and_tagline", Value::Bool(true)),
+        ("nav_menu_locations", Value::Bool(false)),
+        ("oracle_null", text("kept")),
+        ("oracle_missing", Value::Bool(false)),
+        ("oracle_missing", text("%s/a.png")),
+        ("oracle_missing", text("%2$s/b%")),
+        ("oracle_missing", text("%1$s|%2$s%%")),
+        ("oracle_missing", text("50%\n")),
+        ("oracle_missing", text("50%")),
+    ];
+    for (at, (name, default)) in defaults.into_iter().enumerate() {
+        let got = theme.answer(&ThemeCall::GetMod(name.into(), Some(default)));
+        out.push((format!("get_theme_mod:{at}"), serialized(got)));
+    }
+    out.push((
+        "get_custom_logo".into(),
+        told(theme, get("get_custom_logo", &[])),
+    ));
+}
+
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
     match answer {
         Ok(Value::Bool(false)) => b"false".to_vec(),
@@ -880,6 +917,9 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                 edit_links(&theme, &mut got);
                 assert!(theme.end(Ok(Vec::new())).is_ok());
             }
+            theme.begin((&site, &request), &files, (&untitled(), None));
+            mod_tags(&theme, &mut got);
+            assert!(theme.end(Ok(Vec::new())).is_ok());
             got
         })
         .await
@@ -927,6 +967,214 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
     let (request, _, _) = page_of(&site, path).await.unwrap();
     (site, request)
+}
+
+/// `set_theme_mod()` and `remove_theme_mod()` write PHP's rows (the
+/// `theme-mods-*` actions of `reference/writes/actions-sdk.php`), each
+/// answering as the SDK says, and a removal of the last mod deletes the
+/// mods kept under the theme's name too.
+#[tokio::test(flavor = "multi_thread")]
+async fn theme_mods_write_php_s_rows() {
+    use hyscribe_write::options::{add_option, update_option};
+    let _turn = crate::admin::saves::tests::turn().await;
+    let db = hyscribe_testkit::fixture_database();
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let site = site_on(&db, "current_theme=Twenty%20Twenty-Five").await;
+    let set = |name: &str, value: Value| (ThemeCall::SetMod(name.into(), value), true);
+    let remove = |name: &str, removed| (ThemeCall::RemoveMod(name.into()), removed);
+    let css = set("custom_css_post_id", Value::Int(-1));
+    let list = array(&[("a", Value::Int(1))]);
+    let cases = [
+        (
+            "theme-mods-set",
+            vec![css.clone()],
+            vec![
+                set("oracle_color", text("red")),
+                set("oracle_list", list.clone()),
+                set("oracle_color", text("blue")),
+                set("7", text("seven")),
+                (ThemeCall::SetMod("oracle_list".into(), list), false),
+            ],
+        ),
+        (
+            "theme-mods-remove",
+            vec![
+                css.clone(),
+                set("oracle_a", text("a")),
+                set("oracle_b", text("b")),
+                set("oracle_null", Value::Null),
+            ],
+            vec![
+                remove("oracle_a", true),
+                remove("oracle_none", false),
+                remove("oracle_null", false),
+            ],
+        ),
+        (
+            "theme-mods-remove-last",
+            vec![css, set("oracle_a", text("a"))],
+            vec![remove("oracle_a", true), remove("custom_css_post_id", true)],
+        ),
+    ];
+    for (golden, setup, action) in cases {
+        let theme = Theme::default();
+        theme.read_from(&site);
+        let calls = |write: &std::sync::Mutex<hyscribe_db::Write<'_>>,
+                     calls: &[(ThemeCall, bool)]| {
+            tokio::task::block_in_place(|| {
+                for (call, answer) in calls {
+                    let written = theme.write_mod(call, &|stylesheet, name, mods| {
+                        let mut write = lock(write);
+                        let wrote = write_theme_mods(&mut write, (stylesheet, name), mods);
+                        Handle::current()
+                            .block_on(wrote)
+                            .map_err(|e| format!("{e:?}"))
+                    });
+                    assert_eq!(written, Ok(Value::Bool(*answer)), "{call:?}");
+                }
+            });
+        };
+        let last = golden.ends_with("last");
+        let setup = async |conn: &mut hyscribe_db::Connection| {
+            let mut write = writer.begin_on(conn).await.unwrap();
+            if last {
+                let name = text("Twenty Twenty-Five");
+                update_option(&mut write, "current_theme", &name, None)
+                    .await
+                    .unwrap();
+                let old = text("old");
+                add_option(&mut write, "mods_Twenty Twenty-Five", &old, None)
+                    .await
+                    .unwrap();
+            }
+            let write = std::sync::Mutex::new(write);
+            calls(&write, &setup);
+            write.into_inner().unwrap().commit().await.unwrap();
+            Ok::<_, String>(())
+        };
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let write = std::sync::Mutex::new(writer.begin_on(conn).await.unwrap());
+            calls(&write, &action);
+            write.into_inner().unwrap().commit().await.unwrap();
+            Ok(())
+        };
+        let checked = hyscribe_testkit::writes::check_writes(&db, golden, setup, action).await;
+        checked.unwrap();
+    }
+}
+
+/// The mods are refused outside a request's site, where they cannot be
+/// read and where a write has no row to make; a read's database error is
+/// the call's, and what is written is what the request reads after.
+#[tokio::test(flavor = "multi_thread")]
+async fn mods_are_refused_where_they_cannot_be_read() {
+    let (site, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&hyscribe_testkit::fixture_database(), legacy).await;
+    let named =
+        "current_theme=Hello&theme_mods_t=a%3A1%3A%7Bs%3A1%3A%22a%22%3Bi%3A1%3B%7D&stylesheet=t";
+    let named = site_on(&hyscribe_testkit::fixture_database(), named).await;
+    let nameless = "theme_mods_t=a%3A1%3A%7Bs%3A1%3A%22a%22%3Bi%3A1%3B%7D&stylesheet=t";
+    let nameless = site_on(&hyscribe_testkit::fixture_database(), nameless).await;
+    tokio::task::block_in_place(|| {
+        let get = ThemeCall::GetMod("a".into(), None);
+        assert_eq!(Theme::default().answer(&get), Err(NO_SITE.into()));
+        let theme = Theme::default();
+        theme.read_from(&broken);
+        let failed = theme.answer(&get).unwrap_err();
+        assert!(failed.contains("missing_"), "{failed}");
+        let theme = Theme::default();
+        theme.read_from(&legacy);
+        assert_eq!(theme.answer(&get), Err(UNSERVED.into()));
+        let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
+        assert_eq!(theme.answer(&mods), Err(UNSERVED.into()));
+        let unwritten: ModsWriter<'_> = &|_, _, _| panic!("nothing is written");
+        let last = ThemeCall::RemoveMod("a".into());
+        for site in [&named, &nameless] {
+            let theme = Theme::default();
+            theme.read_from(site);
+            assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+            let none = ThemeCall::RemoveMod("none".into());
+            assert_eq!(theme.write_mod(&none, unwritten), Ok(Value::Bool(false)));
+            let logo = ThemeCall::SetMod("custom_logo".into(), Value::Int(1));
+            assert_eq!(theme.write_mod(&logo, unwritten), Err(UNSERVED.into()));
+            assert_eq!(theme.write_mod(&get, unwritten), Err(UNSERVED.into()));
+            let failing: ModsWriter<'_> = &|_, _, _| Err("read only".into());
+            let set = ThemeCall::SetMod("b".into(), Value::Int(2));
+            assert_eq!(theme.write_mod(&set, failing), Err("read only".into()));
+            assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+        }
+        // The last mod's removal deletes the mods under the theme's name,
+        // which PHP names from its headers without `current_theme`.
+        let theme = Theme::default();
+        theme.read_from(&nameless);
+        assert_eq!(theme.write_mod(&last, unwritten), Err(UNSERVED.into()));
+        // A theme that supports a custom logo keeps its last mod.
+        let theme = Theme::default();
+        theme.read_from(&named);
+        let logo = ThemeCall::AddSupport("custom-logo".into(), Vec::new());
+        assert_eq!(theme.answer(&logo), Ok(Value::Null));
+        assert_eq!(theme.write_mod(&last, unwritten), Err(UNSERVED.into()));
+        let theme = Theme::default();
+        theme.read_from(&named);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let kept: ModsWriter<'_> = &|stylesheet, name, mods| {
+            lock(&seen).push((stylesheet.to_string(), name.to_string(), mods.len()));
+            Ok(true)
+        };
+        assert_eq!(theme.write_mod(&last, kept), Ok(Value::Bool(true)));
+        assert_eq!(*lock(&seen), [("t".into(), "Hello".into(), 0)]);
+        assert_eq!(theme.answer(&mods), Ok(Value::Array(Vec::new())));
+    });
+}
+
+/// `body_class()` shows a custom background the theme changed: the first
+/// default color it gave is the one compared, and mods that cannot be read
+/// leave it not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_background_is_a_body_class_of_the_page() {
+    let fixture = hyscribe_testkit::fixture_database();
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22d1e4dd%22%3B%7D";
+    let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let tinted = site_on(&fixture, &tinted).await;
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&fixture, legacy).await;
+    let (request, _, _) = page_of(&tinted, "/").await.unwrap();
+    let body = ThemeCall::Print("body_class".into(), Vec::new());
+    let background = |color: &str| {
+        let args = vec![array(&[("default-color", text(color))])];
+        ThemeCall::AddSupport("custom-background".into(), args)
+    };
+    let classes = |site: &Arc<Site>, supports: &[&str]| {
+        let theme = Theme::default();
+        for color in supports {
+            assert_eq!(theme.answer(&background(color)), Ok(Value::Null));
+        }
+        theme.begin((site, &request), &hello_files(), (&untitled(), None));
+        theme.answer(&body)
+    };
+    tokio::task::block_in_place(|| {
+        let has = |answer: Result<Value, String>| match answer {
+            Ok(Value::String(classes)) => {
+                String::from_utf8_lossy(&classes).contains("custom-background")
+            }
+            other => panic!("{other:?}"),
+        };
+        // The first color given is the default; a later one is ignored.
+        assert!(!has(classes(&tinted, &["d1e4dd", "000000"])));
+        assert!(has(classes(&tinted, &["000000", "d1e4dd"])));
+        assert!(has(classes(&tinted, &[""])));
+        let plain = Theme::default();
+        plain.begin((&tinted, &request), &hello_files(), (&untitled(), None));
+        assert!(!has(plain.answer(&body)));
+        assert_eq!(classes(&legacy, &["d1e4dd"]), Err(UNSERVED.into()));
+    });
 }
 
 /// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
@@ -1436,6 +1684,19 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
         page,
         format!("<main><form id=\"search-form-1\" data-args='{args}'></main>")
     );
+    // Asked to by a mod, the theme sets and removes mods, which the
+    // request's later reads see and the option keeps.
+    let asked = "UPDATE wp_options SET option_value = \
+        'a:2:{s:18:\"custom_css_post_id\";i:-1;s:12:\"oracle_write\";b:1;}' \
+        WHERE option_name = 'theme_mods_hyscribe-theme'";
+    conn.execute(asked).await.unwrap();
+    hyscribe_db::cache::flush(&db);
+    let page = crate::admin::tests::page_of(served(&site, "/").await).await;
+    let written = " (Ok(true), Ok(true), Ok(Some(Text(\"red\"))))</body>";
+    assert!(page.ends_with(written), "{page}");
+    let stored: Vec<String> = sqlx::query_scalar(mods).fetch_all(&mut conn).await.unwrap();
+    let red = "a:2:{s:18:\"custom_css_post_id\";i:-1;s:5:\"color\";s:3:\"red\";}";
+    assert_eq!(stored, [red]);
 }
 
 /// PHP's heads and footers, `reference/classic-head/golden.sh`.

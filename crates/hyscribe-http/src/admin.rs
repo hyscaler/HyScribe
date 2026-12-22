@@ -1783,13 +1783,15 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     list.base = named == 0 || named == 1 && alone;
     // `taxonomy` with `term` of an extension's taxonomy filters as its query
     // variable does.
-    if let Some(taxonomy) = vars.get("taxonomy").cloned() {
-        if own.iter().any(|t| t.name == taxonomy) {
-            vars.remove("taxonomy");
-            let term = vars.remove("term").unwrap_or_default();
-            if !is_empty_string(term.as_bytes()) {
-                chosen.push((taxonomy, term));
-            }
+    let own_taxonomy = vars
+        .get("taxonomy")
+        .cloned()
+        .filter(|taxonomy| own.iter().any(|t| t.name == *taxonomy));
+    if let Some(taxonomy) = own_taxonomy {
+        vars.remove("taxonomy");
+        let term = vars.remove("term").unwrap_or_default();
+        if !is_empty_string(term.as_bytes()) {
+            chosen.push((taxonomy, term));
         }
     }
     if !vars.is_empty() {

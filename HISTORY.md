@@ -16,6 +16,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Page-specific admin hooks and classic menu objects reach extensions
+
+- Every hs-admin screen now fires the hooks of its own `$hook_suffix` where PHP's header and footer fire them: `admin_print_styles-`, `admin_print_scripts-` and `admin_head-` before the plain `admin_head`, and `admin_print_footer_scripts-` and `admin_footer-` around the footer scripts. A core screen's suffix is its file (`plugins.php`), an extension page's is the `$page_hook` PHP computes (`toplevel_page_{$slug}`, `settings_page_{$slug}`), and an extension lists the name under its manifest's actions as any other
+- `wp_nav_menu_objects` is fired by `wp_nav_menu()` with the sorted items as objects keyed by their menu order and the arguments, and what the callbacks answer (items removed, reordered, changed, added, properties of their own) is what the walker prints and what its later filters are handed. The PHP golden of the classic menus gained nine cases of such callbacks
+- Not built: `wp_nav_menu_item_custom_fields` and `wp_update_nav_menu_item`, as hs-admin has no Menus editor and a menu item's write is not ported, so there is no point of PHP's to fire them from
+- Tests: the order and arguments of the page hooks on a core screen and an extension page, the test extension's marks in PHP's page and in the Plugins screen, the nine menu cases against PHP and the menus of the test theme with an extension's callback
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

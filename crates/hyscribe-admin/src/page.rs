@@ -490,18 +490,35 @@ pub fn admin_page_with(
     if assets.is(true, "wp-editor", "enqueued") == Some(true) {
         assets.add_module_dependencies("wp-editor", &site.entity_modules());
     }
+    let suffix = hook_suffix(page);
     let mut out = head(site, page);
+    // The suffixed hooks come before the plain ones, where core prints.
+    out.extend(do_action_printing(
+        &format!("admin_print_styles-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     out.extend(assets.print_admin_styles(urls));
     match look {
         Look::Block => out.extend(site.font_faces(true)),
         Look::Classic(true) => out.extend(site.font_faces(false)),
         Look::Classic(false) => {}
     }
+    out.extend(do_action_printing(
+        &format!("admin_print_scripts-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     // `wp_page_reload_on_back_button_js()`, on the editors' screens.
     if matches!(page.screen.pagenow, "post.php" | "post-new.php") {
         out.extend(RELOAD.as_bytes());
     }
     out.extend(assets.print_head_scripts(urls));
+    out.extend(do_action_printing(
+        &format!("admin_head-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     // `wp_print_view_transitions_render_blocking_link()`, as the style it
     // follows has printed.
     out.extend(EXPECT_LINK.as_bytes());
@@ -1031,6 +1048,15 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
             "%login%",
             &String::from_utf8_lossy(&esc_url(login.as_bytes())),
         );
+    // `admin_print_footer_scripts-{$hook_suffix}` comes before the plain
+    // hook's callbacks, the auth check among them; `admin_footer-{$hook_suffix}`
+    // after them.
+    let suffix = hook_suffix(page);
+    out.push_str(&String::from_utf8_lossy(&do_action_printing(
+        &format!("admin_print_footer_scripts-{suffix}"),
+        &[],
+        Vec::new(),
+    )));
     if auth_checked(page) {
         out.push_str(&check);
         out.push('\t');
@@ -1040,8 +1066,9 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
         assets.enqueue_script(script);
     }
     let imports = assets.module_dependencies();
-    let (mut tail, a11y) =
+    let (modules, a11y) =
         admin_script_modules(&siteurl, &imports, extras.modules, extras.own_modules);
+    let mut tail = modules;
     for style in page.late_styles {
         assets.enqueue_style(style);
     }
@@ -1057,6 +1084,11 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
     }
     tail.extend(extras.footer.unwrap_or("").as_bytes());
     tail.extend(page.footer_scripts.as_bytes());
+    tail.extend(do_action_printing(
+        &format!("admin_footer-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     out.push_str(&String::from_utf8_lossy(&tail));
     out.push_str("\n<div class=\"clear\"></div></div><!-- wpwrap -->\n");
     out.push_str(&inline_script(

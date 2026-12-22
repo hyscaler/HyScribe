@@ -102,9 +102,12 @@ fn value(wire: &Wire) -> Value {
     Value::__from_wit(wire.clone())
 }
 
-/// What the test host answers a call it was told to fail.
+/// What the test host answers a call it was told to fail, and a call the
+/// running host does not serve, as that host answers it.
 fn failing(state: &State, call: &str) -> Result<(), SdkError> {
-    if state.fails.contains(call) {
+    if state.unserved.contains(call) {
+        Err(SdkError::Failed(crate::test::NOT_SERVED.into()))
+    } else if state.fails.contains(call) {
         Err(SdkError::Failed(format!("{call} failed in the test host")))
     } else {
         Ok(())

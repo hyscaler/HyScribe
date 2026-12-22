@@ -8,6 +8,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Decided: no grant for either, as for `add_rule`: an endpoint's name and query var are names of letters, digits, `_` and `-` between slashes, so no regex reaches the rules from them, and a tag's regex is checked as a rule's. An extension adds at most 32 endpoints and 32 tags, and its rules and query vars are bounded at 128 each, from 64, room for a store plugin's own
 - Tests: the rules each structure gets, an attachment's forms, a page on the front, a permastruct without endpoints and a replaced tag, as read from `WP_Rewrite`; the bounds and checks of both calls; the test extension's endpoints answering their query vars over plain and pretty permalinks. `reference/endpoints/golden.sh` records PHP's rules and answers for the same plugin
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

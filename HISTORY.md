@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: A feed of a missing post is no 404, and is singular
+
+- A feed with no posts is no 404 to PHP (`handle_404()` leaves any feed alone unless it is paged), so a conditional request for the comment feed of a missing post now answers 304 without the no-cache headers, and an extension's `is_singular()` is true there, as in PHP; a paged feed with nothing in it keeps its 404 and its headers
+- The extension header goldens gain the feed rows of a missing post, a paged feed past the end and a garbled post ID, recorded from PHP
+- A page compared by hash that differs now prints its own hash and the page for the first failures, as there is no PHP page to diff against
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

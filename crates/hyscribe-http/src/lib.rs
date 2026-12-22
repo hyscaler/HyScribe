@@ -2005,8 +2005,11 @@ fn begun(
     asked: &Asked<'_>,
     headers: &HeaderMap,
 ) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+    // `WP::handle_404()` leaves a feed with no posts alone (`is_feed()`), so
+    // only a feed PHP answers 404 for is one, whatever the query found.
     let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        Outcome::Page(page) => page.request.not_found,
+        Outcome::Feed(_, feed) => feed.not_found,
         _ => false,
     };
     let status = error_status(asked.query);

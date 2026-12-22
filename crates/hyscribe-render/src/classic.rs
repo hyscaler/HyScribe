@@ -157,7 +157,12 @@ impl Classic {
         let answer = match name {
             "is_home" => request.home,
             "is_front_page" => request.front_page,
-            "is_singular" => kind.is_some_and(|kind| named(args.first(), kind)),
+            // A singular query that found no post is singular still, with no
+            // post type for the arguments to name.
+            "is_singular" => match kind {
+                Some(kind) => named(args.first(), kind),
+                None => request.singular && args.first().is_none_or(Value::is_empty),
+            },
             "is_single" => kind.is_some_and(|kind| kind != b"page"),
             "is_page" => kind == Some(b"page"),
             "is_attachment" => request.attachment,

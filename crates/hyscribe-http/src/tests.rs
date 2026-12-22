@@ -4300,13 +4300,21 @@ async fn assert_listed_pages(
             } else {
                 php(fields[4])
             };
+            // A page kept by hash has no PHP page to compare with, so the
+            // first failures give the page itself, for a failure that a
+            // rerun does not repeat.
+            let shown = if hashed.is_some() && failures.len() < 3 {
+                let hash = admin::tests::sha256(&as_wordpress(reply.body.clone()));
+                format!("sha256 {hash}, recorded {}\n{}", fields[4], reply.body)
+            } else {
+                first_difference(&page, &reply.body)
+            };
             failures.push(format!(
-                "{} {path} {}/{} {:?}/{location:?} {}",
+                "{} {path} {}/{} {:?}/{location:?} {shown}",
                 fields[0],
                 fields[2],
                 reply.status.as_str(),
                 fields[3],
-                first_difference(&page, &reply.body)
             ));
         }
     }

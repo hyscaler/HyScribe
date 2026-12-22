@@ -820,7 +820,7 @@ pub struct Extensions {
     /// order the blocks were registered.
     pub(crate) block_hooks: Vec<(String, String, String)>,
     /// Each widget's place: the extension, then its `registered.widgets`,
-    /// the first registered of an `id_base`.
+    /// the last registered of an `id_base`.
     pub(crate) widget_names: BTreeMap<String, (usize, usize)>,
     /// The tables of the active plugins, whose indexes one that is
     /// uninstalled leaves.
@@ -884,9 +884,7 @@ impl Extensions {
         let mut widget_names = BTreeMap::new();
         for (ext, extension) in list.iter().enumerate() {
             for (n, widget) in extension.registered.widgets.iter().enumerate() {
-                widget_names
-                    .entry(widget.id_base.clone())
-                    .or_insert((ext, n));
+                widget_names.insert(widget.id_base.clone(), (ext, n));
             }
         }
         Extensions {

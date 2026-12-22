@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::Arc;
+
 use hyscribe_model::Term;
 use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_testkit::unhex;
@@ -243,8 +245,8 @@ impl Site for Registered {
     fn query(&self, query: &PostQuery) -> Vec<Post> {
         self.0.query(query)
     }
-    fn registered_templates(&self) -> Vec<RegisteredTemplate> {
-        self.1.clone()
+    fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
+        Arc::new(self.1.clone())
     }
 }
 

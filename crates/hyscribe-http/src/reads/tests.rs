@@ -39,6 +39,23 @@ async fn a_failed_comment_form_read_fails_the_page() {
     .unwrap();
 }
 
+/// Every read of a request's registered templates shares the one list.
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_templates_are_shared_within_a_request() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let first = RenderSite::registered_templates(&reads);
+        let second = RenderSite::registered_templates(&reads);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(reads.finish().is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// A list's posts come with their meta and terms: reading them asks nothing
 /// more and answers what a read of each answers.
 #[tokio::test(flavor = "multi_thread")]

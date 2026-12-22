@@ -309,6 +309,13 @@ impl Renderer<'_> {
     /// `args`, whose `before_widget` takes the ID and class name.
     pub(crate) fn sidebar_widget(&mut self, id: &[u8], args: &Args) -> Placed {
         let site = self.context.site;
+        let split = id.iter().rposition(|&b| b == b'-');
+        let base = split.and_then(|at| std::str::from_utf8(id.get(..at)?).ok());
+        // The last registration of a base supplies its callback in PHP, so
+        // an extension's registration replaces core's earlier one.
+        if base.and_then(hooks::widget_type).is_some() {
+            return self.extension_widget(id, args);
+        }
         let found = WIDGETS
             .iter()
             .find_map(|widget| Some((widget, instance(site, widget, id)?)));

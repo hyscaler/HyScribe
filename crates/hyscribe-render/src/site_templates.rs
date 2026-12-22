@@ -79,7 +79,7 @@ pub fn block_template(
     // has a file of or the site saved.
     let registered = site.registered_templates();
     let plugins = registered
-        .into_iter()
+        .iter()
         .filter(|template| slugs.contains(&template.slug.as_bytes()))
         .filter(|template| {
             !posts
@@ -92,9 +92,14 @@ pub fn block_template(
                 .is_none()
         })
         .map(|template| {
-            let text = Text::new(template.title, template.description, "publish", "plugin");
-            let slug = template.slug.into_bytes();
-            (priority(&slug), slug, template.content, text)
+            let text = Text::new(
+                template.title.clone(),
+                template.description.clone(),
+                "publish",
+                "plugin",
+            );
+            let slug = template.slug.clone().into_bytes();
+            (priority(&slug), slug, template.content.clone(), text)
         })
         .collect::<Vec<_>>();
     let customised = posts.into_iter().map(|post| {

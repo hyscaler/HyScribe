@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extension template ownership, widget replacement and shared registry reads
+
+- A `template_include` name is credited to the extension whose callback last changed the value, and only that extension's manifest template can serve its own post type or taxonomy. Another extension's matching template can no longer take the page
+- The last widget registered for an `id_base` supplies its display callback, between extensions and against core's earlier registration, as PHP's factory and global widget registry do. The earlier first-registration decision and its documentation are superseded
+- Kept the REST template response's `plugin` lookup by slug: PHP 7.2's controller uses `WP_Block_Templates_Registry::get_by_slug()` for registered objects too, so two registrations of a slug name the first in that field
+- A request builds its registered block template list once and shares it through `Arc`, rather than cloning every template's content for each theme file, saved post and response field. Answers are unchanged
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

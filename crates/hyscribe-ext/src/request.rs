@@ -610,21 +610,33 @@ impl Request {
     /// extension registered, so no extension takes a page of another's or
     /// of core's.
     pub fn template_include(&self, picked: &str, queried: &Queried) -> Option<Included> {
-        let answer = self.filter("template_include", Value::String(picked.into()), &[]);
-        let name = answer
+        let mut value = Value::String(picked.into());
+        let mut answered = None;
+        for &entry in self.0.chain("template_include") {
+            let before = value.clone();
+            let mut given = [value];
+            self.0
+                .fire("template_include", &[entry], &mut given, Fired::Filter);
+            [value] = given;
+            if value != before {
+                answered = Some(entry.0);
+            }
+        }
+        let name = value
             .as_bytes()
             .and_then(|name| String::from_utf8(name.to_vec()).ok());
         let name = name.filter(|name| name != picked)?;
-        let list = self.0.extensions.list.iter().enumerate();
-        list.filter(|(_, extension)| !extension.disabled() && extension.owns(queried))
-            .find_map(|(ext, extension)| {
-                let template = extension.page_templates().iter().find(|t| t.file == name);
-                template.map(|template| Included {
-                    ext,
-                    callback: template.render,
-                    file: name.clone(),
-                })
-            })
+        let ext = answered?;
+        let extension = self.0.extensions.list.get(ext)?;
+        if extension.disabled() || !extension.owns(queried) {
+            return None;
+        }
+        let template = extension.page_templates().iter().find(|t| t.file == name)?;
+        Some(Included {
+            ext,
+            callback: template.render,
+            file: name,
+        })
     }
 
     /// The page template `included` prints, in the extension's instance for

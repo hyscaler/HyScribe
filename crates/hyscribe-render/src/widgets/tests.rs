@@ -1036,8 +1036,9 @@ fn registered_widgets_are_php_s() {
     assert!(crate::registered_widgets(&|_| None).is_none());
 }
 
-/// An extension whose `ext_widget` prints what `$args` and the instance
-/// hold, and whose `ext_mute` prints nothing a callback can answer.
+/// An extension whose `ext_widget` and replacement `search` print what
+/// `$args` and the instance hold, and whose `ext_mute` prints nothing a
+/// callback can answer.
 struct Classes;
 
 impl hyscribe_model::hooks::Dispatch for Classes {
@@ -1054,10 +1055,12 @@ impl hyscribe_model::hooks::Dispatch for Classes {
     }
     fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
     fn widget_type(&self, id_base: &str) -> Option<hyscribe_model::hooks::ExtWidget> {
-        matches!(id_base, "ext_widget" | "ext_mute").then(|| hyscribe_model::hooks::ExtWidget {
-            id_base: id_base.into(),
-            name: "Ext Widget".into(),
-            class_name: "widget_ext".into(),
+        matches!(id_base, "ext_widget" | "ext_mute" | "search").then(|| {
+            hyscribe_model::hooks::ExtWidget {
+                id_base: id_base.into(),
+                name: "Ext Widget".into(),
+                class_name: "widget_ext".into(),
+            }
         })
     }
     fn render_widget(&self, id_base: &str, args: [hyscribe_phpser::Value; 2]) -> Option<Vec<u8>> {
@@ -1067,7 +1070,7 @@ impl hyscribe_model::hooks::Dispatch for Classes {
                 .get(&hyscribe_phpser::Key::String(name.into()))
                 .map(|v| v.to_php_string())
         };
-        (id_base == "ext_widget").then(|| {
+        matches!(id_base, "ext_widget" | "search").then(|| {
             let mut out = field(&wrappers, "before_widget").unwrap_or_default();
             for name in ["widget_id", "widget_name", "before_title", "after_title"] {
                 out.extend(field(&wrappers, name).unwrap_or_default());
@@ -1094,6 +1097,7 @@ fn extension_widgets_print_in_a_sidebar() {
         options: vec![
             ("widget_ext_widget".into(), stored.to_vec()),
             ("widget_ext_mute".into(), stored.to_vec()),
+            ("widget_search".into(), stored.to_vec()),
         ],
     };
     let theme = twentytwentyfive();
@@ -1124,6 +1128,10 @@ fn extension_widgets_print_in_a_sidebar() {
         let expected = "<section id=\"ext_widget-2\" class=\"widget widget_ext\">\
             ext_widget-2|Ext Widget|<h2>|</h2>|Hey</section>";
         assert_eq!(run(b"ext_widget-2", &wrapped), expected);
+        // A plugin registered after core replaces its widget of the base.
+        let expected = "<section id=\"search-2\" class=\"widget widget_ext\">\
+            search-2|Ext Widget|<h2>|</h2>|Hey</section>";
+        assert_eq!(run(b"search-2", &wrapped), expected);
         // A stored instance that is `false` prints nothing.
         assert_eq!(run(b"ext_widget-3", &wrapped), "");
         // No stored instance, no class, no number, not a name.

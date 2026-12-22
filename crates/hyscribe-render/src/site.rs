@@ -2,6 +2,8 @@
 
 //! What dynamic blocks read from the site and the request (ADR 0009).
 
+use std::sync::Arc;
+
 use hyscribe_model::{
     CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery,
     User, Viewer,
@@ -299,10 +301,12 @@ pub trait Site {
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
     /// The block templates the extensions registered with
-    /// `register_block_template()`, in the order registered; none by
-    /// default.
-    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
-        vec![]
+    /// `register_block_template()`, in the order registered, shared so the
+    /// request does not clone their content for each read; none by default.
+    fn registered_templates(
+        &self,
+    ) -> Arc<Vec<hyscribe_model::block_templates::RegisteredTemplate>> {
+        Arc::default()
     }
 
     /// The sizes the active theme and the extensions add with

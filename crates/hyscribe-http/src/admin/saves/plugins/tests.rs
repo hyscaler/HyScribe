@@ -4145,7 +4145,8 @@ fn interactive_parts(page: &str) -> String {
     }
     let tags = module_tags(page);
     let mut all = found.join("\n");
-    for line in tags.lines().filter(|line| line.starts_with("<script")) {
+    let kept = |line: &&str| !line.starts_with("<link") && *line != "</head>";
+    for line in tags.lines().filter(kept) {
         all.push('\n');
         all.push_str(line);
     }

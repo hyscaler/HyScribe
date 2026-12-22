@@ -1250,6 +1250,10 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/single".into(),
                 render: Some(80)
             },
+            Block {
+                path: "blocks/live".into(),
+                render: Some(134)
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
@@ -1724,7 +1728,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 5, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 6, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(

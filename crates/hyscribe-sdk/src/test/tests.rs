@@ -2156,7 +2156,7 @@ fn the_context_attribute_is_escaped_as_php_escapes_it() {
     );
     assert_eq!(
         data_wp_context(r#"{"n":"a\"b'c<d>e&f\\gé"}"#, "a\"b"),
-        r#"data-wp-context='a&quot;b::{"n":"a"b'c<d>e&f\\gé"}'"#
+        r#"data-wp-context='a&quot;b::{"n":"a\u0022b\u0027c\u003Cd\u003Ee\u0026f\\gé"}'"#
     );
     for empty in ["", "{}", "[]", " null "] {
         assert_eq!(data_wp_context(empty, ""), "data-wp-context='{}'");

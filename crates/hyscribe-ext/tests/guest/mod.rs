@@ -353,7 +353,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_form_note",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_form_note ext_term_screens",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -362,7 +362,7 @@ pub fn grants() -> Grants {
         ),
         core_posts: names("page"),
         taxonomies: names(
-            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden",
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),

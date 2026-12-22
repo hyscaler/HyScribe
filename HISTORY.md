@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The term screens of a plugin's taxonomies
+
+- hs-admin now serves `edit-tags.php?taxonomy=<name>` and `term.php` for a taxonomy a plugin registers with a screen of its own (`show_ui`), under the menu of each post type it is registered for (`show_in_menu` and the menu's label), with its labels, capabilities (`manage_terms`, `edit_terms`, `delete_terms`, `assign_terms`), hierarchy, `query_var` and `publicly_queryable` as `register_taxonomy()` gave them: the list, its search and ordering, the add form and its Ajax twin, edit, delete, bulk delete and Quick Edit, with the notices PHP prints for a plugin's taxonomy
+- A user without the capability to edit its terms sees the list without the add form and Quick Edit, as PHP shows it; the add, edit, delete and bulk delete saves check core's nonce and then the taxonomy's own capability, and a taxonomy without a screen, or an unknown one, is refused as before
+- Capabilities of the terms of a plugin's taxonomy (`edit_term`, `delete_term`, `assign_term`) now follow its registered capabilities, where they were denied to everyone
+- The screens of category and tag under another post type than posts are not served yet
+- Tests: the screens and menus of the test extension's taxonomies for each role against PHP (`reference/admin-terms/golden.sh`)
+
 ## 2026-12-22: The list screens of a plugin's post types
 
 - hs-admin now serves `edit.php?post_type=<type>` for a post type a plugin registers with a screen of its own (`show_ui`), and adds its menu after Comments or at its `menu_position`, as `wp-admin/menu.php` does, and the toolbar has its item under New and the link to its archive; its labels, supports, taxonomies and capability type decide the heading, links, columns, Quick Edit and Bulk Edit fields as in `WP_Posts_List_Table`. The term screens of a plugin's taxonomies are not served, so their menu links are left out

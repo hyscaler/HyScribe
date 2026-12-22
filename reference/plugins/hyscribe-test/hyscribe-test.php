@@ -87,6 +87,11 @@
  *   a store's coupons, and its list screens change as a store's do: their
  *   columns and cells, sortable and primary columns, row and bulk actions,
  *   views, filters and Quick Edit and Bulk Edit fields
+ * - while the option `ext_term_screens` is set, `init` also registers the
+ *   taxonomies the term screens of an extension are shown for: `ext_brand`
+ *   (flat, labels of its own, capabilities of its own, for products and
+ *   gadgets), `ext_label` (hierarchical, for posts), `ext_private` (not
+ *   public) and `ext_hidden` (without a screen)
  */
 
 add_action(
@@ -106,8 +111,64 @@ add_action(
 		if ( get_option( 'ext_catalog' ) ) {
 			hyscribe_test_catalog();
 		}
+		if ( get_option( 'ext_term_screens' ) ) {
+			hyscribe_test_term_screens();
+		}
 	}
 );
+
+// Taxonomies for the term screens: labels, capabilities, hierarchy and menus.
+function hyscribe_test_term_screens() {
+	register_taxonomy(
+		'ext_brand',
+		array( 'ext_product', 'ext_gadget' ),
+		array(
+			'labels'       => array(
+				'name'                   => 'Brands',
+				'singular_name'          => 'Brand',
+				'search_items'           => 'Search brands',
+				'add_new_item'           => 'Add new brand',
+				'edit_item'              => 'Edit brand',
+				'view_item'              => 'View brand',
+				'update_item'            => 'Update brand',
+				'not_found'              => 'No brands here.',
+				'back_to_items'          => '&larr; Back to brands',
+				'name_field_description' => 'The brand as shoppers read it.',
+			),
+			'capabilities' => array(
+				'manage_terms' => 'edit_posts',
+				'edit_terms'   => 'edit_others_posts',
+				'delete_terms' => 'manage_options',
+			),
+			'query_var'    => false,
+			'rewrite'      => false,
+		)
+	);
+	register_taxonomy(
+		'ext_label',
+		array( 'post' ),
+		array(
+			'hierarchical' => true,
+			'rewrite'      => false,
+		)
+	);
+	register_taxonomy(
+		'ext_private',
+		array( 'ext_product' ),
+		array(
+			'public'  => false,
+			'show_ui' => true,
+		)
+	);
+	register_taxonomy(
+		'ext_hidden',
+		array( 'ext_product' ),
+		array(
+			'show_ui' => false,
+			'rewrite' => false,
+		)
+	);
+}
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
 function hyscribe_test_catalog() {

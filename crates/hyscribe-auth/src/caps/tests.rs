@@ -15,9 +15,14 @@ struct Fixture {
     comments: Vec<(u64, u64)>,
     terms: Vec<(u64, String)>,
     constants: Vec<String>,
+    own: Option<(String, OwnCaps)>,
 }
 
 impl CapabilityData for Fixture {
+    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
+        let (name, caps) = self.own.as_ref()?;
+        (name == taxonomy).then(|| caps.clone())
+    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         let found = self.options.iter().rev().find(|(n, _)| n == name);
         found.map(|(_, value)| value.clone())
@@ -346,4 +351,46 @@ fn filter_grants_come_from_others_or_the_user() {
     for cap in ["resume_plugins", "resume_themes", "view_site_health_checks"] {
         assert!(derived.has_cap(&data, cap, &[]), "{cap}");
     }
+}
+
+/// A taxonomy an extension registered maps its terms' capabilities as
+/// core's do, and one nobody registered grants nothing.
+#[test]
+fn an_extension_s_taxonomy_maps_its_term_capabilities() {
+    let mut data = fixture();
+    let own = |edit: &str, delete: &str| OwnCaps {
+        manage_terms: "manage_categories".into(),
+        edit_terms: edit.into(),
+        delete_terms: delete.into(),
+        assign_terms: "edit_posts".into(),
+    };
+    data.own = Some(("ext_brand".into(), own("manage_categories", "ext_nobody")));
+    data.terms = vec![(5000, "ext_brand".into()), (5001, "ext_unknown".into())];
+    let admin = User::load(&data, "wp_", 1);
+    let term = |id| [Value::Int(id)];
+    assert!(admin.has_cap(&data, "edit_term", &term(5000)));
+    assert!(!admin.has_cap(&data, "delete_term", &term(5000)));
+    assert!(admin.has_cap(&data, "assign_term", &term(5000)));
+    assert!(!admin.has_cap(&data, "edit_term", &term(5001)));
+    data.options
+        .push(("default_ext_brand".into(), b"5000".to_vec()));
+    data.own = Some((
+        "ext_brand".into(),
+        own("manage_categories", "manage_categories"),
+    ));
+    assert!(!admin.has_cap(&data, "delete_term", &term(5000)));
+    data.options.clear();
+    assert!(admin.has_cap(&data, "delete_term", &term(5000)));
+    assert_eq!(
+        taxonomy_cap_of(&data, "ext_brand", "edit_terms").as_deref(),
+        Some("manage_categories")
+    );
+    assert_eq!(
+        taxonomy_cap_of(&data, "category", "manage_terms").as_deref(),
+        Some("manage_categories")
+    );
+    assert_eq!(taxonomy_cap_of(&data, "ext_unknown", "edit_terms"), None);
+    assert_eq!(own("a", "b").get("bogus"), "");
+    assert_eq!(own("a", "b").get("manage_terms"), "manage_categories");
+    assert_eq!(own("a", "b").get("delete_terms"), "b");
 }

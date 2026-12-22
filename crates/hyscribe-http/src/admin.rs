@@ -27,6 +27,7 @@ use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
 };
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
@@ -45,7 +46,7 @@ use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
 use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
-use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
+use hyscribe_auth::caps::{CapPost, CapabilityData, OwnCaps, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
@@ -426,6 +427,17 @@ impl<'a> Admin<'a> {
 
 /// The admin's capability checks, with the posts and comments they name.
 impl CapabilityData for Admin<'_> {
+    fn own_taxonomy_caps(&self, taxonomy: &str) -> Option<OwnCaps> {
+        let screen = MenuUser::own_taxonomies(self)
+            .into_iter()
+            .find(|screen| screen.name == taxonomy)?;
+        Some(OwnCaps {
+            manage_terms: screen.manage_terms,
+            edit_terms: screen.edit_terms,
+            delete_terms: screen.delete_terms,
+            assign_terms: screen.assign_terms,
+        })
+    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         CapabilityData::option(self.reads, name)
     }
@@ -515,6 +527,18 @@ impl MenuUser for Admin<'_> {
                     .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
                     .collect();
                 OwnType::registered(&name, &args, own)
+            })
+            .collect()
+    }
+    fn own_taxonomies(&self) -> Vec<TaxonomyScreen> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let registered = running.request.taxonomies();
+        registered
+            .iter()
+            .map(|taxonomy| {
+                TaxonomyScreen::registered(&taxonomy.name, &taxonomy.object_types, &taxonomy.args)
             })
             .collect()
     }
@@ -1298,26 +1322,27 @@ impl WidgetsSite for Admin<'_> {
 }
 
 /// The terms list's arguments; `None` for one not ported yet.
-fn term_args(query: &str) -> Option<TermArgs> {
+fn term_args(query: &str, own: &[TaxonomyScreen]) -> Option<TermArgs> {
     let (mut taxonomy, mut paged, mut search, mut orderby, mut order, mut message) =
         (None, None, None, None, None, None);
+    let mut post_type = None;
     let mut error = false;
     for (key, value) in query_strings(query)? {
         match key.as_str() {
-            "taxonomy" => taxonomy = Some(Terms::named(value.as_bytes())?),
+            "taxonomy" => taxonomy = Some(value),
             "paged" => paged = Some(value),
             "s" => search = Some(value),
             "orderby" => orderby = Some(value),
             "order" => order = Some(value),
             "message" => message = Some(value),
             "error" => error = true,
-            // The search form's own field: the only post type of these taxonomies.
-            "post_type" if value == "post" => {}
+            // The search form's own field, and the menu's.
+            "post_type" => post_type = Some(value),
             _ => return None,
         }
     }
     Some(TermArgs {
-        taxonomy: taxonomy?,
+        taxonomy: Terms::find(taxonomy?.as_bytes(), own, post_type.as_deref())?,
         paged,
         search,
         orderby,
@@ -2270,9 +2295,16 @@ fn screen(
             }
             edit_comments(admin, &args, admin.settings.as_deref(), &request)?
         }
-        "/hs-admin/edit-tags" => edit_tags(admin, &term_args(query)?, &request),
+        "/hs-admin/edit-tags" => {
+            let own = MenuUser::own_taxonomies(admin);
+            edit_tags(admin, &term_args(query, &own)?, &request)
+        }
         "/hs-admin/term" => {
-            let args = TermEditArgs::parse(query, admin.referer.clone())?;
+            let args = TermEditArgs::parse(
+                query,
+                admin.referer.clone(),
+                &MenuUser::own_taxonomies(admin),
+            )?;
             term_edit(admin, &args, &request)
         }
         "/hs-admin/edit" => {

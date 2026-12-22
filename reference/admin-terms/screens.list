@@ -1,0 +1,33 @@
+# The screens reference/admin-terms/golden.sh records: the role (as-role.php),
+# then the path under wp-admin.
+administrator	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product
+administrator	edit-tags.php?taxonomy=ext_product_cat
+administrator	edit-tags.php?taxonomy=ext_product_tag&post_type=ext_product
+administrator	edit-tags.php?taxonomy=ext_brand&post_type=ext_product
+administrator	edit-tags.php?taxonomy=ext_brand&post_type=ext_gadget
+administrator	edit-tags.php?taxonomy=ext_brand
+administrator	edit-tags.php?taxonomy=ext_label&post_type=post
+administrator	edit-tags.php?taxonomy=ext_label
+administrator	edit-tags.php?taxonomy=ext_private&post_type=ext_product
+administrator	edit-tags.php?taxonomy=ext_hidden&post_type=ext_product
+administrator	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product&s=shirt
+administrator	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product&orderby=count&order=desc
+administrator	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product&message=1
+administrator	edit-tags.php?taxonomy=ext_brand&post_type=ext_product&message=4&error=1
+administrator	term.php?taxonomy=ext_product_cat&tag_ID=991&post_type=ext_product
+administrator	term.php?taxonomy=ext_product_cat&tag_ID=990&post_type=ext_product&message=3
+administrator	term.php?taxonomy=ext_brand&tag_ID=994&post_type=ext_gadget
+administrator	term.php?taxonomy=ext_brand&tag_ID=994
+administrator	term.php?taxonomy=ext_label&tag_ID=996
+administrator	term.php?taxonomy=ext_private&tag_ID=997&post_type=ext_product
+administrator	term.php?taxonomy=ext_product_cat&tag_ID=9999&post_type=ext_product
+administrator	term.php?taxonomy=ext_product_cat&post_type=ext_product
+administrator	edit.php?post_type=ext_product
+editor	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product
+editor	edit-tags.php?taxonomy=ext_brand&post_type=ext_product
+editor	term.php?taxonomy=ext_brand&tag_ID=994&post_type=ext_product
+author	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product
+author	edit-tags.php?taxonomy=ext_brand&post_type=ext_product
+author	term.php?taxonomy=ext_brand&tag_ID=994&post_type=ext_product
+subscriber	edit-tags.php?taxonomy=ext_brand&post_type=ext_product
+subscriber	edit-tags.php?taxonomy=ext_product_cat&post_type=ext_product

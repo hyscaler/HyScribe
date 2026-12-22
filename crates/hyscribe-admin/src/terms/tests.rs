@@ -161,7 +161,7 @@ fn uneditable_terms_have_no_edit_links() {
     };
     let listing = Listing {
         site: &role,
-        taxonomy: Taxonomy::category(),
+        taxonomy: &Taxonomy::category(),
         terms: &[],
         by_id: HashMap::new(),
         cached: None,
@@ -283,7 +283,7 @@ fn a_search_pages_what_it_found() {
         .collect();
     let listing = Listing {
         site: &role,
-        taxonomy: Taxonomy::category(),
+        taxonomy: &Taxonomy::category(),
         terms: &terms,
         by_id: HashMap::new(),
         cached: None,
@@ -351,4 +351,102 @@ fn ajax_rows_are_php_s() {
     ] {
         assert_eq!(add_failed(code, message), saved_answer(case));
     }
+}
+
+fn own_screen(json: &str, types: &[&str]) -> TaxonomyScreen {
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    TaxonomyScreen::registered("ext_brand", &types, &args)
+}
+
+/// A taxonomy an extension registered is found with a screen and for the
+/// post types it is registered for, else on posts; core's only on posts.
+#[test]
+fn an_extension_s_taxonomy_is_found_by_its_screen() {
+    let own = [
+        own_screen(r#"{"hierarchical":true}"#, &["ext_a", "post"]),
+        TaxonomyScreen::registered(
+            "ext_hidden",
+            &["ext_a".into()],
+            &hyscribe_phpser::Value::Null,
+        ),
+    ];
+    let own = [own[0].clone(), {
+        let mut hidden = own[1].clone();
+        hidden.show_ui = false;
+        hidden
+    }];
+    let found = |name: &[u8], post_type| Taxonomy::find(name, &own, post_type);
+    let brand = found(b"ext_brand", Some("ext_a")).unwrap();
+    assert_eq!(
+        (brand.post_type.as_str(), brand.typenow.as_str()),
+        ("ext_a", "ext_a")
+    );
+    assert!(brand.own && brand.hierarchical());
+    assert_eq!(brand.manage_cap(), "manage_categories");
+    let other = found(b"ext_brand", Some("page")).unwrap();
+    assert_eq!(
+        (other.post_type.as_str(), other.typenow.as_str()),
+        ("post", "post")
+    );
+    assert_eq!(found(b"ext_brand", None).unwrap().typenow, "post");
+    assert!(found(b"ext_hidden", None).is_none());
+    assert!(found(b"ext_none", None).is_none());
+    assert_eq!(found(b"category", None), Some(Taxonomy::category()));
+    assert_eq!(found(b"category", Some("post")), Some(Taxonomy::category()));
+    assert_eq!(found(b"category", Some("page")), None);
+    let solo = [own_screen("{}", &["ext_a"])];
+    let typed = Taxonomy::find(b"ext_brand", &solo, None).unwrap();
+    assert_eq!(typed.typenow, "");
+    assert_eq!(typed.link_post_type(), "ext_a");
+    assert_eq!(typed.files("ext_a").0, "edit.php?post_type=ext_a");
+    assert_eq!(Taxonomy::category().link_post_type(), "post");
+}
+
+/// The menu a screen is under and the nouns of its notices.
+#[test]
+fn a_screen_s_menu_and_notices_follow_its_post_type() {
+    let tag = Taxonomy::post_tag();
+    assert_eq!(
+        tag.files("post"),
+        ("edit.php".into(), "edit-tags.php?taxonomy=post_tag".into())
+    );
+    assert_eq!(
+        tag.files("attachment"),
+        (
+            "upload.php".into(),
+            "edit-tags.php?taxonomy=post_tag&amp;post_type=attachment".into()
+        )
+    );
+    assert_eq!(
+        tag.files("ext_a"),
+        (
+            "edit.php?post_type=ext_a".into(),
+            "edit-tags.php?taxonomy=post_tag&amp;post_type=ext_a".into()
+        )
+    );
+    assert_eq!(tag.message_nouns(), ("Tag", "Tags"));
+    let own = Taxonomy::registered(&own_screen("{}", &["ext_a"]), Some("ext_a"));
+    assert_eq!(own.message_nouns(), ("Item", "Items"));
+    assert_eq!(
+        term_message(&own, Some("6")).as_deref(),
+        Some("Items deleted.")
+    );
+    assert_eq!(
+        term_message(&own, Some("1")).as_deref(),
+        Some("Item added.")
+    );
+}
+
+/// The regions of the page for a user who may edit terms or may not.
+#[test]
+fn regions_keep_what_the_user_may_see() {
+    let page = "a{{edit}}b{{/edit}}c{{noedit}}d{{/noedit}}e{{edit}}f{{/edit}}";
+    assert_eq!(regions(page, true), "abcef");
+    assert_eq!(regions(page, false), "acde");
+    assert_eq!(regions("no regions", true), "no regions");
+    assert_eq!(
+        regions("open{{edit}}never closed", true),
+        "opennever closed"
+    );
 }

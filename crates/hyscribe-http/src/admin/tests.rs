@@ -1780,7 +1780,7 @@ async fn settings_after_a_save() {
 fn the_terms_list_reads_its_taxonomy() {
     let term_args = |uri: &str| {
         let query = uri.split_once('?').map_or("", |(_, query)| query);
-        term_args(query)
+        term_args(query, &[])
     };
     let taxonomy = |uri| term_args(uri).map(|args| args.taxonomy);
     let args =
@@ -2865,7 +2865,7 @@ async fn term_ajax_answers_are_sent_once_committed() {
             term_group: 0,
             term_taxonomy_id: 1,
         };
-        let xml = hyscribe_admin::terms::term_added(&admin, category, &added, "");
+        let xml = hyscribe_admin::terms::term_added(&admin, &category, &added, "");
         let answer = saves::ajax_served(&admin, &asked, saves::Ajax::TermAdded(category, added));
         (row, (answer, xml))
     })

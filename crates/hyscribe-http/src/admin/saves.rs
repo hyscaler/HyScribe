@@ -113,6 +113,10 @@ pub(crate) trait Acting: ActionSite {
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
     }
+    /// The taxonomies the extensions registered.
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -135,6 +139,9 @@ impl Acting for Admin<'_> {
         running
             .map(|running| running.theme.registered().1)
             .unwrap_or_default()
+    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        hyscribe_admin::menu::MenuUser::own_taxonomies(self)
     }
     fn constants(&self) -> Constants {
         self.site.constants

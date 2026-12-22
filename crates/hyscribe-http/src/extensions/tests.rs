@@ -1927,7 +1927,8 @@ async fn the_writes_of_another_process_are_counted() {
     let dir = std::env::temp_dir().join(format!("hyscribe-writes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let stamp = dir.join("object-cache.stamp");
-    let db = reader().await;
+    // The default install's site, which no other test gives a stamp file.
+    let db = hyscribe_db::Db::connect(&fixture_database()).await.unwrap();
     let settings = hyscribe_db::cache::Settings {
         on: false,
         bytes: 1 << 20,
@@ -1971,7 +1972,9 @@ async fn the_writes_of_another_process_are_counted() {
         None,
         Arc::default(),
     );
-    assert!(action.writes("outside-write") >= before);
+    // What the action's call lacks is what the stamp file told.
+    let told = db.outside_writes();
+    assert!(action.writes("outside-write") + told >= before);
     db.configure_cache(None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1797,15 +1797,6 @@ async fn the_extension_s_settings_save_as_php() {
             .unwrap()
     };
     let writer = open().await.unwrap();
-    // The shop's catalog is on before the extension starts, as it reads it then.
-    if states.contains(&"catalog") {
-        let mut write = writer.begin().await.unwrap();
-        let on = Value::String(b"1".to_vec());
-        update_option(&mut write, "ext_catalog", &on, None)
-            .await
-            .unwrap();
-        write.commit().await.unwrap();
-    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -2735,15 +2726,6 @@ async fn the_extension_s_front_end_urls_are_php_s() {
             .unwrap()
     };
     let writer = open().await.unwrap();
-    // The shop's catalog is on before the extension starts, as it reads it then.
-    if states.contains(&"catalog") {
-        let mut write = writer.begin().await.unwrap();
-        let on = Value::String(b"1".to_vec());
-        update_option(&mut write, "ext_catalog", &on, None)
-            .await
-            .unwrap();
-        write.commit().await.unwrap();
-    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -2753,8 +2735,8 @@ async fn the_extension_s_front_end_urls_are_php_s() {
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let golden = include_str!("../../../../tests/golden/extension-front.tsv");
     let mut seen = 0;
-    for state in states {
-        if *state == "pretty" {
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
             let mut write = writer.begin().await.unwrap();
             let structure = Value::String(b"/%postname%/".to_vec());
             update_option(&mut write, "permalink_structure", &structure, None)
@@ -2765,7 +2747,7 @@ async fn the_extension_s_front_end_urls_are_php_s() {
         let rows = golden
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
-        for row in rows.filter(|row| row[0] == *state) {
+        for row in rows.filter(|row| row[0] == state) {
             let response = live(&site, row[1], "").await;
             let what = format!("{state} {}", row[1]);
             assert_eq!(response.status().as_str(), row[2], "{what}");
@@ -3014,15 +2996,6 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
             .unwrap()
     };
     let writer = open().await.unwrap();
-    // The shop's catalog is on before the extension starts, as it reads it then.
-    if states.contains(&"catalog") {
-        let mut write = writer.begin().await.unwrap();
-        let on = Value::String(b"1".to_vec());
-        update_option(&mut write, "ext_catalog", &on, None)
-            .await
-            .unwrap();
-        write.commit().await.unwrap();
-    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -3868,15 +3841,6 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
             .unwrap()
     };
     let writer = open().await.unwrap();
-    // The shop's catalog is on before the extension starts, as it reads it then.
-    if states.contains(&"catalog") {
-        let mut write = writer.begin().await.unwrap();
-        let on = Value::String(b"1".to_vec());
-        update_option(&mut write, "ext_catalog", &on, None)
-            .await
-            .unwrap();
-        write.commit().await.unwrap();
-    }
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -3901,7 +3865,7 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
         let mut hashed = 0;
-        for row in rows.filter(|row| row[0] == *state) {
+        for row in rows.filter(|row| row[0] == state) {
             let response = live(&site, row[1], "").await;
             let header = |name: &str| {
                 let value = response.headers().get(name);

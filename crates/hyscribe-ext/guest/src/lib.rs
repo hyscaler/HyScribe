@@ -93,7 +93,6 @@ hyscribe_sdk::callbacks! {
         Front => front,
         LateFront => late_front,
         RewriteRound => rewrite_round,
-        KeptRound => kept_round,
         HeadZero => head_zero,
         HeadOne => head_one,
         HeadTen => head_ten,
@@ -156,7 +155,6 @@ hyscribe_sdk::callbacks! {
         AjaxEcho => ajax_echo,
         AjaxNonce => ajax_nonce,
         AjaxDie => ajax_die,
-        AjaxFiles => ajax_files,
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
@@ -170,6 +168,8 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        KeptRound => kept_round,
+        AjaxFiles => ajax_files,
     }
 }
 
@@ -1050,7 +1050,7 @@ fn load_page(_: Vec<Value>) -> Answer {
 }
 
 /// The string `name` holds in `json`, an object of strings as PHP writes
-/// it: `\/` and `\"` read back, no other escape.
+/// it, its JSON escapes read back.
 fn json_field(json: &str, name: &str) -> Option<String> {
     let key = format!("\"{name}\":\"");
     let rest = json.get(json.find(&key)? + key.len()..)?;
@@ -1059,7 +1059,21 @@ fn json_field(json: &str, name: &str) -> Option<String> {
     while let Some(c) = chars.next() {
         match c {
             '"' => return Some(out),
-            '\\' => out.push(chars.next()?),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'u' => {
+                    let mut code = 0u32;
+                    for _ in 0..4 {
+                        code = (code << 4) | chars.next()?.to_digit(16)?;
+                    }
+                    out.push(char::from_u32(code)?);
+                }
+                c => out.push(c),
+            },
             c => out.push(c),
         }
     }

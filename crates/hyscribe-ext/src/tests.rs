@@ -889,10 +889,17 @@ impl Site for TestSite {
         Ok(())
     }
 
-    /// Each call logged, answered with what its call fills: a file `boom`
-    /// fails.
+    /// Each call logged (an append by its length), answered with what its
+    /// call fills: a file `boom` fails.
     fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
-        held(&self.log).push(format!("keep {call:?}"));
+        let entry = match call {
+            KeptCall::Append(folder, name, bytes, restart) => format!(
+                "keep Append({folder:?}, {name:?}, {}, {restart})",
+                bytes.len()
+            ),
+            call => format!("keep {call:?}"),
+        };
+        held(&self.log).push(entry);
         let mut kept = Kept::default();
         match call {
             KeptCall::Read(_, name, ..) if name == "boom" => return Err(FAIL.into()),
@@ -1094,9 +1101,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 129);
+    assert_eq!(extension.hooks().len(), 131);
     assert_eq!(
-        extension.hooks().get(82),
+        extension.hooks().get(83),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -2153,7 +2160,10 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
 /// passed.
 #[test]
 fn the_files_an_extension_keeps_are_its_own_and_bounded() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    // Room and time for the 4 MiB appends that sit on the bound.
+    let roomy = Limits::asked(&[("memory_mib", 64), ("call_ms", 500), ("request_ms", 2000)])
+        .map_err(Fault::Refused)?;
+    let loaded = load(&["ext"], roomy)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
@@ -2196,7 +2206,9 @@ fn the_files_an_extension_keeps_are_its_own_and_bounded() -> Result<(), Fault> {
         kept("ext_uploads/a b"),
         denied("answered on parse_request or template_redirect or load-* only"),
     ];
-    assert_eq!(round(&request, "ext_kept"), expected.join(" "));
+    let answered = round(&request, "ext_kept");
+    assert_eq!(request.reports(), Vec::new());
+    assert_eq!(answered, expected.join(" "));
     let log = held(&site.log).clone();
     let calls: Vec<&String> = log
         .iter()
@@ -2275,10 +2287,7 @@ fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
         Some(Answer::Redirect(to, 302, _)) => to,
         other => format!("{other:?}"),
     };
-    assert!(
-        to.ends_with("admin.php?page=hyscribe-test-top&kept=5"),
-        "{to}"
-    );
+    assert_eq!(to, "admin_url(admin.php?page=hyscribe-test-top&kept=5,)");
     let calls = held(&site.log).clone();
     assert!(
         calls.contains(&r#"keep Take("ext_uploads", "in.csv", "hyscribe-upload-1")"#.to_string())

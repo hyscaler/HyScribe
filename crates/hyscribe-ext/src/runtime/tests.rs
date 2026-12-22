@@ -605,7 +605,7 @@ folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
-    let earlier = earlier.replace("serve_folders = [\"ext_downloads\"]\n", "");
+    let earlier = earlier.replace("serve_folders = [\"ext_downloads\", \"ext_uploads\"]\n", "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",

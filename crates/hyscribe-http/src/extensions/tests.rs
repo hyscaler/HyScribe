@@ -1295,6 +1295,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
+    let uploads = posting.as_ref().and_then(|posting| posting.uploads.clone());
     let live = Live(
         Through::Own(
             Some(writer.clone()),
@@ -1311,7 +1312,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         Arc::default(),
         None,
         Arc::default(),
-        None,
+        uploads,
     );
     (writer, Arc::new(live))
 }

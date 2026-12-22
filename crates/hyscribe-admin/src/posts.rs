@@ -1191,6 +1191,12 @@ pub(crate) fn page_options(pages: &[Post], selected: &str) -> String {
     out
 }
 
+/// Whether the inline editors offer a parent: a hierarchical type that
+/// supports page attributes.
+fn has_parent_selector(kind: &PostType) -> bool {
+    kind.hierarchical() && kind.supports("page-attributes")
+}
+
 /// The parent select of an inline editor over `options`, with the bulk
 /// editor's "no change"; none without options.
 fn parent_dropdown(options: &str, bulk: bool) -> String {
@@ -1285,7 +1291,7 @@ fn inline_edit(
             )
         })
         .collect();
-    let options = if kind.hierarchical() && kind.supports("page-attributes") {
+    let options = if has_parent_selector(kind) {
         page_options(
             &site
                 .list_posts(&published_query(kind, MAX_PARENT_OPTIONS))

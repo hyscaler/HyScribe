@@ -605,23 +605,21 @@ fn the_parent_selector_is_bounded_and_needs_page_attributes() {
         published_query(&own, MAX_PARENT_OPTIONS).limit,
         MAX_PARENT_OPTIONS
     );
-    let site = Role("administrator");
-    let editor = |args: &str| {
-        let kind = kind(args, Vec::new());
-        inline_edit(
-            &site,
-            &kind,
-            &item(),
-            (&columns(&kind, "", false), 3),
-            "",
-            false,
-        )
-    };
-    let with =
-        editor(r#"{"show_ui":true,"hierarchical":true,"supports":["title","page-attributes"]}"#);
-    let without = editor(r#"{"show_ui":true,"hierarchical":true,"supports":["title"]}"#);
-    assert!(with.contains("name='post_parent'"), "{with}");
-    assert!(!without.contains("post_parent"), "{without}");
+    for (args, offered) in [
+        (
+            r#"{"hierarchical":true,"supports":["title","page-attributes"]}"#,
+            true,
+        ),
+        (r#"{"hierarchical":true,"supports":["title"]}"#, false),
+        (r#"{"supports":["title","page-attributes"]}"#, false),
+    ] {
+        assert_eq!(
+            has_parent_selector(&kind(args, Vec::new())),
+            offered,
+            "{args}"
+        );
+    }
+    assert!(has_parent_selector(&PAGE) && !has_parent_selector(&POST));
     // A chain of parents indents only so far.
     let chain: Vec<Post> = (1..=40)
         .map(|id| Post {

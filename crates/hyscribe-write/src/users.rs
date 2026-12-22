@@ -601,8 +601,8 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
 /// the old login, the nicename as `wp_insert_user()` makes one of a login,
 /// where the plugin stores the login as it is. Then [`PROFILE_UPDATE`] fires, given the user before and
 /// `ID` and `user_login`. Whether it changed: not when the login is the
-/// user's own already. The caller ends the sessions of a user it changed,
-/// which the old login signed.
+/// user's own already. A change ends the user's WordPress sessions in
+/// the same write.
 pub async fn update_login(write: &mut Write<'_>, id: u64, login: &[u8]) -> Result<bool, Error> {
     let mut steps = Steps::new(write);
     let renamed = rename(&mut steps, id, login).await;
@@ -646,6 +646,10 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
         ("user_login".to_string(), Value::String(login.to_vec())),
     ];
     profile_update(steps, id, before, raw).await;
+    let end = async |w: &mut Write<'_>| {
+        delete_metadata(w, Meta::User, id, "session_tokens", &Value::Null, false).await
+    };
+    steps.run(end).await;
     Ok(true)
 }
 

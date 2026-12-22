@@ -949,8 +949,42 @@ async fn a_login_the_filter_lists_is_refused() {
 }
 
 #[tokio::test]
+async fn only_a_changed_login_ends_its_users_sessions_in_the_write() {
+    rolled_back(async |write| {
+        let key = "session_tokens";
+        let other = insert_ok(write, new_user("oracle-other")).await;
+        for id in [1, 1, other] {
+            write
+                .add_meta(Meta::User, id, key, Some(b"a:0:{}"))
+                .await
+                .unwrap();
+        }
+        assert!(!update_login(write, 1, b"admin").await.unwrap());
+        assert!(refused(
+            update_login(write, 1, b"ab").await,
+            "user_login_too_short"
+        ));
+        assert_eq!(write.meta_ids(Meta::User, 1, key).await.unwrap().len(), 2);
+        assert!(update_login(write, 1, b"oracle-new").await.unwrap());
+        assert!(write.meta_ids(Meta::User, 1, key).await.unwrap().is_empty());
+        assert_eq!(
+            write.meta_ids(Meta::User, other, key).await.unwrap().len(),
+            1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn login_changes_return_each_database_error() {
-    let setup = async |write: &mut Write<'_>| insert_ok(write, new_user("oracle-change")).await;
+    let setup = async |write: &mut Write<'_>| {
+        let id = insert_ok(write, new_user("oracle-change")).await;
+        write
+            .add_meta(Meta::User, id, "session_tokens", Some(b"a:0:{}"))
+            .await
+            .unwrap();
+        id
+    };
     fails_at_each_step(setup, async |write, id| {
         update_login(write, id, b"oracle-changed").await?;
         Ok(())

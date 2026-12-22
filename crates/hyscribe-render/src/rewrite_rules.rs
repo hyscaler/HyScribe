@@ -4,6 +4,8 @@
 //! permalink structure: regexes in the order requests are matched against
 //! them, each with the query it stands for.
 
+use std::collections::HashMap;
+
 use hyscribe_model::Post;
 
 use crate::formatting::sanitize_title_for_query;
@@ -121,19 +123,26 @@ impl Mask {
 
 /// Rules in PHP array order: setting a regex already there keeps its place.
 #[derive(Default)]
-struct Rules(Vec<(String, String)>);
+struct Rules {
+    entries: Vec<(String, String)>,
+    positions: HashMap<String, usize>,
+}
 
 impl Rules {
     fn set(&mut self, regex: String, query: String) {
-        match self.0.iter_mut().find(|(r, _)| *r == regex) {
+        let at = *self
+            .positions
+            .entry(regex.clone())
+            .or_insert(self.entries.len());
+        match self.entries.get_mut(at) {
             Some(rule) => rule.1 = query,
-            None => self.0.push((regex, query)),
+            None => self.entries.push((regex, query)),
         }
     }
 
     /// `array_merge( $self, $later )`.
     fn merge(mut self, later: Rules) -> Rules {
-        for (regex, query) in later.0 {
+        for (regex, query) in later.entries {
             self.set(regex, query);
         }
         self
@@ -141,9 +150,9 @@ impl Rules {
 
     /// `later`'s rules after these, but those whose regex these have.
     fn extend(mut self, later: Rules) -> Rules {
-        for (regex, query) in later.0 {
-            if !self.0.iter().any(|(seen, _)| *seen == regex) {
-                self.0.push((regex, query));
+        for (regex, query) in later.entries {
+            if !self.positions.contains_key(&regex) {
+                self.set(regex, query);
             }
         }
         self
@@ -152,7 +161,11 @@ impl Rules {
 
 impl<const N: usize> From<[(String, String); N]> for Rules {
     fn from(rules: [(String, String); N]) -> Rules {
-        Rules::default().merge(Rules(rules.into()))
+        let mut made = Rules::default();
+        for (regex, query) in rules {
+            made.set(regex, query);
+        }
+        made
     }
 }
 
@@ -160,7 +173,7 @@ impl<const N: usize> From<[(String, String); N]> for Rules {
 /// page on the front, which gets the root's comment page rule, and the
 /// extensions' post types, whose tags make a structure a permalink's.
 struct Rewrite<'a> {
-    tags: Vec<(String, String, String)>,
+    tags: HashMap<String, (String, String)>,
     page_on_front: &'a str,
     types: Vec<(String, bool)>,
 }
@@ -190,7 +203,7 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
             ("%post_tag%", "([^/]+)", "tag="),
             ("%post_format%", "([^/]+)", "post_format="),
         ]
-        .map(|(tag, regex, query)| (tag.into(), regex.into(), query.into()))
+        .map(|(tag, regex, query)| (tag.into(), (regex.into(), query.into())))
         .into(),
         page_on_front: settings.page_on_front,
         types: Vec::new(),
@@ -227,17 +240,16 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         };
         rewrite
             .tags
-            .push((format!("%{name}%"), regex.to_string(), query));
+            .insert(format!("%{name}%"), (regex.to_string(), query));
         let structure = permastruct.structure(name, front, root);
         permastructs.push((structure, Mask::of(permastruct)));
     }
-    let extra: Vec<Rules> = ["category", "post_tag", "post_format"]
+    let extra = ["category", "post_tag", "post_format"]
         .iter()
         .filter_map(|taxonomy| links.term_structure(taxonomy))
         .map(|structure| (structure, Mask::NONE))
         .chain(permastructs)
-        .map(|(structure, mask)| rewrite.generate(&structure, mask))
-        .collect();
+        .map(|(structure, mask)| rewrite.generate(&structure, mask));
 
     let mut top = Rules::from(
         [
@@ -314,11 +326,9 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     let author = rewrite.generate(&format!("{front}author/%author%"), Mask::NONE);
     // `page_rewrite_rules()` widens the page name tag once the post rules
     // are built.
-    for tag in &mut rewrite.tags {
-        if tag.0 == "%pagename%" {
-            tag.1 = "(.?.+?)".into();
-        }
-    }
+    rewrite
+        .tags
+        .insert("%pagename%".into(), ("(.?.+?)".into(), "pagename=".into()));
     let page = rewrite.generate(&format!("{root}%pagename%"), Mask::PAGES);
     let verbose = verbose_page_rules(structure);
     let (first, second) = if verbose { (page, post) } else { (post, page) };
@@ -328,7 +338,7 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     .into_iter()
     .fold(top, Rules::merge)
     .extend(added(false))
-    .0
+    .entries
 }
 
 /// `use_verbose_page_rules`: the structure starts with a token that page
@@ -346,15 +356,6 @@ fn preg_index(n: usize) -> String {
 }
 
 impl Rewrite<'_> {
-    /// `str_replace( $this->rewritecode, $replacements, $subject )`.
-    fn replace(&self, subject: &str, query: bool) -> String {
-        self.tags
-            .iter()
-            .fold(subject.to_string(), |s, (code, regex, var)| {
-                s.replace(code.as_str(), if query { var } else { regex })
-            })
-    }
-
     /// `generate_rewrite_rules()`, without endpoints (none are registered).
     fn generate(&self, structure: &str, mask: Mask) -> Rules {
         let (paged, for_comments, walk_dirs) = (mask.paged, mask.forcomments, mask.walk_dirs);
@@ -365,11 +366,8 @@ impl Rewrite<'_> {
         let mut queries: Vec<String> = Vec::new();
         for (i, token) in tokens(structure).into_iter().enumerate() {
             let previous = queries.last().map(|q| format!("{q}&")).unwrap_or_default();
-            queries.push(format!(
-                "{previous}{}{}",
-                self.replace(token, true),
-                preg_index(i + 1)
-            ));
+            let var = self.tags.get(token).map_or(token, |(_, var)| var.as_str());
+            queries.push(format!("{previous}{var}{}", preg_index(i + 1)));
         }
         let rest = if front == "/" || front.is_empty() {
             structure.to_string()
@@ -386,8 +384,16 @@ impl Rewrite<'_> {
         let mut path = front.trim_start_matches('/').to_string();
         for dir in dirs {
             path = format!("{path}{dir}/").trim_start_matches('/').to_string();
-            let mut regex = self.replace(&path, false);
-            let num_toks = tokens(&path).len();
+            // Look up only the tags in this path. A shop can have a
+            // thousand other tags, one for each product attribute.
+            let tags = tokens(&path);
+            let num_toks = tags.len();
+            let mut regex = path.clone();
+            for tag in tags {
+                if let Some((pattern, _)) = self.tags.get(tag) {
+                    regex = regex.replace(tag, pattern);
+                }
+            }
             let query = num_toks
                 .checked_sub(1)
                 .and_then(|i| queries.get(i))
@@ -539,7 +545,13 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
         return Rules::default();
     };
     let base = format!("{}{slug}", links.root());
-    let mut rules = Rules::from([(format!("{base}/?$"), format!("{INDEX}?random=1"))]);
+    let mut rules = Rules::default();
+    let mut add = |regex: String, query| {
+        if !top.positions.contains_key(&regex) {
+            rules.set(regex, query);
+        }
+    };
+    add(format!("{base}/?$"), format!("{INDEX}?random=1"));
     // The author archive, then the taxonomies' in registration order, each
     // through `generate_rewrite_rules()` with no feeds, paging or endpoints:
     // one rule, `/?$` after the tag's regex and the query var of the tag.
@@ -584,24 +596,17 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
         }
     }
     for (var, regex, slug) in archives {
-        rules.set(
+        add(
             format!("{base}/{slug}/{regex}/?$"),
             format!("{INDEX}?{var}$matches[1]&random=1"),
         );
     }
     for (name, slug) in settings.random_types {
-        rules.set(
+        add(
             format!("{base}/{slug}/?$"),
             format!("{INDEX}?post_type={name}&random=1"),
         );
     }
-    let rules = Rules(
-        rules
-            .0
-            .into_iter()
-            .filter(|(regex, _)| !top.0.iter().any(|(seen, _)| seen == regex))
-            .collect(),
-    );
     filtered(rules)
 }
 
@@ -614,7 +619,7 @@ fn filtered(rules: Rules) -> Rules {
     }
     let given = Value::Array(
         rules
-            .0
+            .entries
             .iter()
             .map(|(regex, query)| {
                 (

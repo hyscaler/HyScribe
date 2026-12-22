@@ -8,7 +8,7 @@
 //! `?page_id=ID` for pages, search, category and date archives, and a 404
 //! for everything else, rendered through the theme's block templates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -1664,7 +1664,8 @@ async fn page(
         );
         return answer.into_response();
     }
-    let (uri, query) = match pretty_request(&site, uri, query).await {
+    let added = front::query_vars(&site);
+    let (uri, query) = match pretty_request(&site, uri, query, &added).await {
         Ok(request) => request,
         Err(err) => return html(database_error(&site, &err)),
     };
@@ -1698,7 +1699,7 @@ async fn page(
             ),
         ));
     }
-    front::set_query_vars(&site, &query);
+    front::set_query_vars(&site, &query, &added);
     // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
     if let Some(answered) = front::ended(&site, "wp_loaded") {
         return answered;
@@ -1895,6 +1896,7 @@ async fn pretty_request(
     site: &Site,
     uri: Uri,
     mut query: HashMap<String, String>,
+    added: &HashSet<String>,
 ) -> Result<(Uri, HashMap<String, String>), DbError> {
     let home_path = home_path(&site.home);
     let local = uri.path().strip_prefix(home_path).unwrap_or(uri.path());
@@ -1909,7 +1911,7 @@ async fn pretty_request(
         &[b"error"],
         uri.query().unwrap_or_default().as_bytes(),
     ));
-    for (name, value) in parsed.query_vars(&front::query_vars(site)) {
+    for (name, value) in parsed.query_vars(added) {
         if query.contains_key(&name) {
             continue;
         }

@@ -4,6 +4,7 @@
 //! in `hyscribe_render::rewrite_rules`) compiled, and `WP::parse_request()`'s
 //! matching of a request's path against them.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{Site, lossy, page_exists};
@@ -45,11 +46,14 @@ pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
 impl Rewriter {
     /// A rewriter with plain permalinks and the extensions' types.
     pub(crate) fn of_types(post_types: Vec<PostType>, taxonomies: Vec<Taxonomy>) -> Rewriter {
-        Rewriter {
+        let mut rewriter = Rewriter {
             post_types,
-            taxonomies,
             ..Rewriter::default()
+        };
+        for taxonomy in taxonomies {
+            rewriter.add_taxonomy(taxonomy);
         }
+        rewriter
     }
 }
 
@@ -65,6 +69,7 @@ pub(crate) struct Rewriter {
     /// The extensions' post types and taxonomies, in the order registered.
     pub(crate) post_types: Vec<PostType>,
     pub(crate) taxonomies: Vec<Taxonomy>,
+    taxonomy_positions: HashMap<String, usize>,
 }
 
 /// The rule of the random base (`random/?$`), which `random_rewrite_rules()`
@@ -91,7 +96,7 @@ impl Rewriter {
         for registered in settings.registered {
             match registered {
                 Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
-                Registered::Taxonomy(taxonomy) => rewriter.taxonomies.push(taxonomy.clone()),
+                Registered::Taxonomy(taxonomy) => rewriter.add_taxonomy(taxonomy.clone()),
                 Registered::Rule(_) => {}
             }
         }
@@ -104,11 +109,15 @@ impl Rewriter {
         types.find(|kind| kind.name == name && kind.viewable())
     }
 
+    fn add_taxonomy(&mut self, taxonomy: Taxonomy) {
+        self.taxonomy_positions
+            .insert(taxonomy.name.clone(), self.taxonomies.len());
+        self.taxonomies.push(taxonomy);
+    }
+
     /// An extension's taxonomy, by name.
     pub(crate) fn taxonomy(&self, name: &str) -> Option<&Taxonomy> {
-        self.taxonomies
-            .iter()
-            .find(|taxonomy| taxonomy.name == name)
+        self.taxonomies.get(*self.taxonomy_positions.get(name)?)
     }
 
     /// The query vars the extensions' post types and taxonomies add:
@@ -397,7 +406,7 @@ impl Parsed {
     /// The query vars the path gives, where the request's query does not
     /// set them: the rule's public ones and those `added`, term names with
     /// their spaces back as '+', and `error=404` when no rule matched.
-    pub(crate) fn query_vars(&self, added: &[String]) -> Vec<(String, Vec<u8>)> {
+    pub(crate) fn query_vars(&self, added: &HashSet<String>) -> Vec<(String, Vec<u8>)> {
         let mut vars: Vec<(String, Vec<u8>)> = self
             .vars
             .iter()
@@ -521,7 +530,7 @@ mod tests {
             let get: Vec<String> = ours.iter().map(|(k, _)| k.clone()).collect();
             ours.extend(
                 parsed
-                    .query_vars(&[])
+                    .query_vars(&HashSet::new())
                     .into_iter()
                     .filter(|(k, _)| !get.contains(k)),
             );
@@ -594,7 +603,7 @@ mod tests {
             ..Parsed::default()
         };
         assert_eq!(
-            parsed.query_vars(&[]),
+            parsed.query_vars(&HashSet::new()),
             [
                 ("category_name".to_string(), b"a+b".to_vec()),
                 ("name".to_string(), b"a b".to_vec())
@@ -745,6 +754,54 @@ mod tests {
             setups += 1;
         }
         assert_eq!(setups, 2);
+    }
+
+    #[test]
+    fn a_shop_can_route_by_its_last_attribute() {
+        let product = ["product".to_string()];
+        let mut registered = Vec::new();
+        for n in 0..1024 {
+            let name = format!("pa_{n}");
+            let taxonomy = Taxonomy::registered(&name, &product, &Value::Null);
+            registered.push(Registered::Taxonomy(taxonomy));
+            registered.push(Registered::Rule(AddedRule {
+                regex: format!("attr-{n}/?$"),
+                query: format!("index.php?{name}=blue"),
+                top: true,
+            }));
+        }
+        let rewriter = Rewriter::new(&Settings {
+            registered: &registered,
+            structure: "/%postname%/",
+            ..Settings::default()
+        });
+        let added: HashSet<_> = rewriter.type_query_vars().cloned().collect();
+        assert_eq!(added.len(), 1024);
+        assert_eq!(rewriter.taxonomy("pa_1023").unwrap().object_types, product);
+        assert!(rewriter.taxonomy("pa_1024").is_none());
+        let parsed = Parsed {
+            vars: vec![
+                ("pa_1023".into(), b"blue".to_vec()),
+                ("pa_1024".into(), b"red".to_vec()),
+            ],
+            ..Parsed::default()
+        };
+        assert_eq!(
+            parsed.query_vars(&added),
+            [("pa_1023".into(), b"blue".to_vec())]
+        );
+        let query = |pattern: &str| {
+            rewriter
+                .rules
+                .iter()
+                .find(|(regex, _, _)| regex == pattern)
+                .map(|(_, _, query)| query.as_str())
+        };
+        assert_eq!(query("attr-1023/?$"), Some("index.php?pa_1023=blue"));
+        assert_eq!(
+            query("pa_1023/([^/]+)/?$"),
+            Some("index.php?pa_1023=$matches[1]")
+        );
     }
 
     /// Every setup of `reference/rewrite/golden.sh`.

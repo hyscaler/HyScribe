@@ -122,12 +122,12 @@ fn granting(names: &[String]) -> wasmtime::Store<State> {
     )
 }
 
-/// An extension registers at most 64 post types and 64 taxonomies; a name
+/// An extension registers at most 64 post types and 1024 taxonomies. A name
 /// registered again replaces the first, in its place, as a PHP array's key
 /// does.
 #[test]
 fn types_are_bounded_and_registered_again_in_place() {
-    let names: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+    let names: Vec<String> = (0..=1024).map(|n| format!("t{n}")).collect();
     let mut store = granting(&names);
     let state = store.data_mut();
     let kind = |state: &mut State, name: &str, args: &str| {
@@ -152,17 +152,18 @@ fn types_are_bounded_and_registered_again_in_place() {
     let tax = |state: &mut State, name: &str, args: &str| {
         register_taxonomy(state, (name.into(), vec!["t0".into()], args.into()))
     };
-    for name in &names[..64] {
+    for name in &names[..1024] {
         assert_eq!(tax(state, name, "{}"), Ok(()));
     }
     let many = Err(SdkError::Invalid(
-        "an extension registers at most 64 taxonomies".into(),
+        "an extension registers at most 1024 taxonomies".into(),
     ));
-    assert_eq!(tax(state, "t64", "{}"), many);
+    assert_eq!(tax(state, "t1024", "{}"), many);
     assert_eq!(tax(state, "t5", r#"{"public":false}"#), Ok(()));
     let registered = &state.registered;
-    assert_eq!(registered.taxonomies.len(), 64);
-    assert_eq!(registered.order.len(), 128);
+    assert_eq!(registered.taxonomies.len(), 1024);
+    assert_eq!(registered.taxonomies[1023].name, "t1023");
+    assert_eq!(registered.order.len(), 1088);
     assert_eq!(registered.taxonomies[5].name, "t5");
     assert_eq!(
         json_encode(&registered.taxonomies[5].args),
@@ -389,15 +390,17 @@ fn rules_query_vars_and_answers_are_bounded() {
     assert_eq!(add_rule(state, rule("a$", &long)), query);
     let exact = format!("index.php?{}", "x".repeat(1014));
     assert_eq!(add_rule(state, rule(&"a".repeat(1024), &exact)), Ok(()));
-    for n in 1..64 {
+    for n in 1..1024 {
         assert_eq!(
             add_rule(state, rule(&format!("a{n}$"), "index.php?x=1")),
             Ok(())
         );
     }
-    let rules = invalid("an extension adds at most 64 rules");
+    let rules = invalid("an extension adds at most 1024 rules");
     assert_eq!(add_rule(state, rule("b$", "index.php?x=1")), rules);
-    assert_eq!(state.registered.rules.len(), 64);
+    assert_eq!(state.registered.rules.len(), 1024);
+    assert_eq!(state.registered.rules[1023].regex, "a1023$");
+    assert_eq!(state.registered.order.len(), 1024);
     let named = invalid("a query var is 1 to 64 letters, digits, _ and -");
     for bad in ["", "a b", "a.b", &"x".repeat(65)] {
         assert_eq!(add_query_var(state, bad.into()), named, "{bad}");
@@ -405,12 +408,14 @@ fn rules_query_vars_and_answers_are_bounded() {
     for good in ["a", "A_b-9", &"x".repeat(64), "a"] {
         assert_eq!(add_query_var(state, good.into()), Ok(()), "{good}");
     }
-    for n in 3..64 {
+    for n in 3..1024 {
         assert_eq!(add_query_var(state, format!("v{n}")), Ok(()));
     }
-    assert_eq!(state.registered.query_vars.len(), 64);
-    let vars = invalid("an extension adds at most 64 query vars");
+    assert_eq!(state.registered.query_vars.len(), 1024);
+    let vars = invalid("an extension adds at most 1024 query vars");
     assert_eq!(add_query_var(state, "w".into()), vars);
+    assert_eq!(state.registered.query_vars.len(), 1024);
+    assert_eq!(state.registered.query_vars[1023], "v1023");
     let in_init = Err(SdkError::Failed(IN_REQUEST.into()));
     let status = invalid("a status from 200 to 599, but a redirection");
     let sent = |status| respond(state, (status, Vec::new(), Vec::new()));

@@ -1515,6 +1515,34 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(read().await.0, b"robert");
 }
 
+/// A session file that cannot be removed must not leave a changed login,
+/// even if the extension commits its other writes after the error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_file_error_undoes_the_rename() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, mut live) = scratch(Theme::new(false), None).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("1")).unwrap();
+    Arc::get_mut(&mut live).unwrap().10 = Some(Arc::new(Sessions::new(dir.path())));
+    let key = "session_tokens";
+    let mut write = writer.begin().await.unwrap();
+    let token = write
+        .add_meta(Meta::User, 1, key, Some(b"a:0:{}"))
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    asked(&live, |live| {
+        assert!(live.update_login(1, "robert").is_err());
+        let begun = live.begin("shop").unwrap();
+        assert!(live.update_login(1, "robert").is_err());
+        live.commit(begun).unwrap();
+    })
+    .await;
+    let mut write = writer.begin().await.unwrap();
+    assert_eq!(write.user(1).await.unwrap().unwrap().0, b"admin");
+    assert_eq!(write.meta_ids(Meta::User, 1, key).await.unwrap(), [token]);
+}
+
 /// Who may write a user through an extension: on a page, in a REST route and
 /// in an action, the person acting themselves, or any user for one who holds
 /// `edit_users`; a visitor no one, whatever a check answers. Nobody acts in

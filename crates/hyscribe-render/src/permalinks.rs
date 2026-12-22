@@ -553,7 +553,7 @@ pub fn post_page(site: &dyn Site, post: &Post, link: &[u8], page: usize) -> Vec<
 
 /// `get_term_link( $term, $taxonomy )` on `site`, pretty or plain.
 pub fn term_link(site: &dyn Site, taxonomy: &str, term: &Term) -> Vec<u8> {
-    if let Some(registered) = site.taxonomies().iter().find(|t| t.name == taxonomy) {
+    if let Some(registered) = site.registered_taxonomy(taxonomy) {
         return registered_term_link(site, registered, term);
     }
     let home = site.home_url();
@@ -625,7 +625,7 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
             "category" => format!("cat={}", term.id).into_bytes(),
             "post_tag" => [&b"tag="[..], &term.slug].concat(),
             _ => {
-                let registered = site.taxonomies().iter().find(|t| t.name == taxonomy);
+                let registered = site.registered_taxonomy(taxonomy);
                 let var = registered.map_or(Some(taxonomy), |t| t.query_var.as_deref());
                 [
                     format!("{}=", var.unwrap_or_default()).as_bytes(),

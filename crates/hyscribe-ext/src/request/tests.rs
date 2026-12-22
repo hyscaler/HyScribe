@@ -398,14 +398,18 @@ fn a_name_registered_by_two_extensions_keeps_the_last() {
         Rewritten::PostType("ext_b".into(), args(false)),
         Rewritten::PostType("ext_a".into(), args(true)),
         Rewritten::Taxonomy(taxonomy("ext_t", args(true))),
+        Rewritten::Taxonomy(taxonomy("ext_a", args(false))),
+        Rewritten::Rule(rule.clone()),
     ]);
     assert_eq!(
         merged,
         vec![
             Rewritten::PostType("ext_a".into(), args(true)),
-            Rewritten::Rule(rule),
+            Rewritten::Rule(rule.clone()),
             Rewritten::Taxonomy(taxonomy("ext_t", args(true))),
             Rewritten::PostType("ext_b".into(), args(false)),
+            Rewritten::Taxonomy(taxonomy("ext_a", args(false))),
+            Rewritten::Rule(rule),
         ]
     );
     let types = merged_types(vec![

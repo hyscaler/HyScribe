@@ -7,7 +7,7 @@
 //! as a component cannot be entered twice and a template's host calls fire
 //! hooks the theme's callbacks answer; both share its budget.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -1384,13 +1384,19 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
 fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
     use crate::Rewritten;
     let mut kept: Vec<Rewritten> = Vec::new();
+    let mut types = HashMap::new();
+    let mut taxonomies = HashMap::new();
     for next in registered {
-        let same = |old: &Rewritten| match (old, &next) {
-            (Rewritten::PostType(a, _), Rewritten::PostType(b, _)) => a == b,
-            (Rewritten::Taxonomy(a), Rewritten::Taxonomy(b)) => a.name == b.name,
-            _ => false,
+        let (positions, name) = match &next {
+            Rewritten::PostType(name, _) => (&mut types, name),
+            Rewritten::Taxonomy(taxonomy) => (&mut taxonomies, &taxonomy.name),
+            Rewritten::Rule(_) => {
+                kept.push(next);
+                continue;
+            }
         };
-        match kept.iter_mut().find(|old| same(old)) {
+        let at = *positions.entry(name.clone()).or_insert(kept.len());
+        match kept.get_mut(at) {
             Some(old) => *old = next,
             None => kept.push(next),
         }

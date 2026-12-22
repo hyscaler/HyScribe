@@ -1910,13 +1910,17 @@ async fn term_queries_take_names() {
     };
     let found = db.term_query(&named("category", &["Uncategorized"])).await;
     assert_eq!(ids(found.unwrap()), [1]);
-    let found = db.term_query(&named("category", &["UNCATEGORIZED", "x"])).await;
+    let found = db
+        .term_query(&named("category", &["UNCATEGORIZED", "x"]))
+        .await;
     assert_eq!(ids(found.unwrap()), [1]);
     let found = db.term_query(&named("post_tag", &["Uncategorized"])).await;
     assert_eq!(ids(found.unwrap()), Vec::<u64>::new());
     let found = db.term_query(&named("category", &["Nope"])).await;
     assert_eq!(ids(found.unwrap()), Vec::<u64>::new());
-    let count = db.term_query_count(&named("category", &["uncategorized"])).await;
+    let count = db
+        .term_query_count(&named("category", &["uncategorized"]))
+        .await;
     assert_eq!(count.unwrap(), 1);
 }
 

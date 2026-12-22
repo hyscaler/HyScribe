@@ -2609,7 +2609,12 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     let config = crate::extensions::tests::reads_content().await;
     let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
     let states = ["plain", "pretty"];
-    assert_eq!(replayed_reads(&config, (golden, &states), false, &[]).await.0, 14);
+    assert_eq!(
+        replayed_reads(&config, (golden, &states), false, &[])
+            .await
+            .0,
+        14
+    );
 }
 
 /// The test extension reads the taxonomies of a shop's catalog, which it
@@ -2703,7 +2708,12 @@ async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
         .unwrap();
     let golden = include_str!("../../../../tests/golden/extension-content-reads-ttd.tsv");
     let states = ["plain", "pretty"];
-    assert_eq!(replayed_reads(&config, (golden, &states), true, &[]).await.0, 746);
+    assert_eq!(
+        replayed_reads(&config, (golden, &states), true, &[])
+            .await
+            .0,
+        746
+    );
 }
 
 /// The test extension answers its front end URLs as the plugin it stands

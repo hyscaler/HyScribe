@@ -530,7 +530,11 @@ async fn terms_are_found_by_slug_and_id() {
     assert_eq!(by("name", "\"Child\"", "nope"), Ok("false".into()));
     // Any other field, as its case, finds none, as `get_term_by()` does.
     for field in ["Slug", "NAME", "nope", "Id", ""] {
-        assert_eq!(by(field, "\"child\"", "category"), Ok("false".into()), "{field}");
+        assert_eq!(
+            by(field, "\"child\"", "category"),
+            Ok("false".into()),
+            "{field}"
+        );
         assert_eq!(by(field, "812", "category"), Ok("false".into()), "{field}");
     }
     // Not ported: a name the filters of a term's name would change, a field

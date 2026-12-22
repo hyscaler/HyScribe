@@ -1708,80 +1708,91 @@ pub mod images {
     use super::SdkError;
     use crate::Value;
     use crate::sys::images as wit;
-    use crate::sys::images::{ImageSource, ImageStep};
+    use crate::sys::images::ImageCall;
 
     /// An editor of one picture: the calls made on it run in order, on the
     /// host, when it saves. The first that fails is the save's answer.
     #[derive(Clone, Debug)]
     pub struct Editor {
-        source: ImageSource,
-        steps: Vec<ImageStep>,
+        source: Value,
+        steps: Vec<(ImageCall, Vec<Value>)>,
     }
 
     impl Editor {
         /// `wp_get_image_editor( get_attached_file( $id ) )`.
         pub fn of_attachment(id: u64) -> Editor {
-            Editor::new(ImageSource::Attachment(id))
+            Editor::new(Value::Int(id.cast_signed()))
         }
 
         /// `wp_get_image_editor( <uploads>/<file> )` of a file the
         /// manifest's `[uploads]` grants.
         pub fn of_file(file: &str) -> Editor {
-            Editor::new(ImageSource::File(file.into()))
+            Editor::new(file.into())
         }
 
-        fn new(source: ImageSource) -> Editor {
+        fn new(source: Value) -> Editor {
             Editor {
                 source,
                 steps: Vec::new(),
             }
         }
 
-        fn step(&mut self, step: ImageStep) -> &mut Editor {
-            self.steps.push(step);
+        fn step(&mut self, call: ImageCall, args: Vec<Value>) -> &mut Editor {
+            self.steps.push((call, args));
             self
         }
 
         /// `resize( $max_w, $max_h, $crop )`, 0 for `null`: `crop` is a
         /// boolean or the list of two positions.
         pub fn resize(&mut self, max_w: u32, max_h: u32, crop: &Value) -> &mut Editor {
-            self.step(ImageStep::Resize((max_w, max_h, crop.__to_wit())))
+            let sides = [max_w, max_h].map(|side| Value::Int(side.into()));
+            let args = sides.into_iter().chain([crop.clone()]);
+            self.step(ImageCall::Resize, args.collect())
         }
 
         /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`: `from`
         /// and `size` of the picture, scaled `to` a size, 0 for `null`.
         pub fn crop(&mut self, from: (i32, i32), size: (i32, i32), to: (u32, u32)) -> &mut Editor {
-            self.step(ImageStep::Crop((
-                from.0, from.1, size.0, size.1, to.0, to.1,
-            )))
+            let source = [from.0, from.1, size.0, size.1].map(i64::from);
+            let args = source.into_iter().chain([to.0.into(), to.1.into()]);
+            self.step(ImageCall::Crop, args.map(Value::Int).collect())
         }
 
         /// `rotate( $angle )`, degrees counter-clockwise.
         pub fn rotate(&mut self, angle: f64) -> &mut Editor {
-            self.step(ImageStep::Rotate(angle))
+            self.step(ImageCall::Rotate, [Value::Float(angle)].into())
         }
 
         /// `flip( $horz, $vert )`: upside down, and left to right.
         pub fn flip(&mut self, horz: bool, vert: bool) -> &mut Editor {
-            self.step(ImageStep::Flip((horz, vert)))
+            let args = [horz, vert].map(Value::Bool);
+            self.step(ImageCall::Flip, args.into())
         }
 
         /// `set_quality( $quality )`; a `resize` after it without a crop
         /// sets the default again, as in PHP.
         pub fn set_quality(&mut self, quality: i32) -> &mut Editor {
-            self.step(ImageStep::SetQuality(quality))
+            let args = [Value::Int(quality.into())];
+            self.step(ImageCall::SetQuality, args.into())
         }
 
         /// `maybe_exif_rotate()`.
         pub fn maybe_exif_rotate(&mut self) -> &mut Editor {
-            self.step(ImageStep::MaybeExifRotate)
+            self.step(ImageCall::MaybeExifRotate, Vec::new())
+        }
+
+        /// The steps as they cross.
+        fn asked(&self) -> Vec<wit::ImageStep> {
+            let args = |args: &[Value]| args.iter().map(Value::__to_wit).collect();
+            let steps = self.steps.iter();
+            steps.map(|(call, given)| (*call, args(given))).collect()
         }
 
         /// `save( <uploads>/<file> )` of a file the manifest's `[uploads]`
         /// grants, where none is yet: its array as JSON, or the code of
         /// PHP's `WP_Error`.
         pub fn save(&self, file: &str) -> Result<Result<String, String>, SdkError> {
-            wit::save(&self.source, &self.steps, file)
+            wit::save(&self.source.__to_wit(), &self.asked(), file)
         }
 
         /// The result saved in the uploads folder of the month and inserted
@@ -1794,7 +1805,7 @@ pub mod images {
             attachment: &str,
             name: Option<&str>,
         ) -> Result<Result<u64, String>, SdkError> {
-            wit::save_attachment(&self.source, &self.steps, attachment, name)
+            wit::save_attachment(&self.source.__to_wit(), &self.asked(), attachment, name)
         }
     }
 }

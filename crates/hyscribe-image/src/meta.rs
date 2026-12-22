@@ -203,10 +203,10 @@ pub(crate) fn reset_orientation(b: &mut [u8]) {
 fn orientation_at(b: &[u8]) -> Option<(usize, bool)> {
     let range = exif_range(b)?;
     let start = range.start;
-    let tiff = b.get(range)?;
+    let tiff = b.get(range).unwrap_or_default();
     let little = tiff.starts_with(b"II");
     let number = |at: usize, bytes: usize| {
-        let field = tiff.get(at..at.checked_add(bytes)?)?;
+        let field = tiff.get(at..at.saturating_add(bytes))?;
         let digit = |n: usize, &b: &u8| n * 256 + usize::from(b);
         Some(match little {
             true => field.iter().rev().fold(0, digit),

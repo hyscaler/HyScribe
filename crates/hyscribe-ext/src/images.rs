@@ -9,7 +9,7 @@ use hyscribe_model::image_steps::Step;
 use hyscribe_phpser::{Value, json_encode};
 use wasmtime::component::{ComponentType, Lift};
 
-use crate::calls::{SdkError, attachment_fields, denied, failed, lifted, wrote};
+use crate::calls::{SdkError, attachment_fields, denied, failed, lifted, lifted_all, wrote};
 use crate::host::State;
 use crate::site::{ImageEdit, ImageSource, ImageTarget, Unedited};
 use crate::value::Lifted;
@@ -54,51 +54,68 @@ impl Used {
     }
 }
 
-/// `images.image-source`.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-pub(crate) enum Source {
-    #[component(name = "attachment")]
-    Attachment(u64),
-    #[component(name = "file")]
-    File(String),
-}
-
-/// `images.image-step`.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-pub(crate) enum Asked {
+/// `images.image-call`.
+#[derive(ComponentType, Lift, Clone, Copy)]
+#[component(enum)]
+#[repr(u8)]
+#[allow(dead_code, reason = "lifted from the guest, never built by the host")]
+pub(crate) enum Call {
     #[component(name = "resize")]
-    Resize((u32, u32, Lifted)),
+    Resize,
     #[component(name = "crop")]
-    Crop((i32, i32, i32, i32, u32, u32)),
+    Crop,
     #[component(name = "rotate")]
-    Rotate(f64),
+    Rotate,
     #[component(name = "flip")]
-    Flip((bool, bool)),
+    Flip,
     #[component(name = "set-quality")]
-    SetQuality(i32),
+    SetQuality,
     #[component(name = "maybe-exif-rotate")]
     MaybeExifRotate,
 }
 
-fn step(asked: Asked) -> Result<Step, SdkError> {
-    Ok(match asked {
-        Asked::Resize((width, height, crop)) => Step::Resize {
-            width,
-            height,
-            crop: lifted(crop)?,
+/// `images.image-step`: a call and its arguments.
+type Asked = (Call, Vec<Lifted>);
+
+/// The call with its arguments as PHP reads them, one left out `null`; a
+/// number no picture has is held to the largest there is.
+fn step((call, args): Asked) -> Result<Step, SdkError> {
+    let args = lifted_all(args)?;
+    let arg = |at: usize| args.get(at).unwrap_or(&Value::Null);
+    let int = |at| arg(at).to_int().clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+    let side = |at| int(at).max(0).unsigned_abs();
+    Ok(match call {
+        Call::Resize => Step::Resize {
+            width: side(0),
+            height: side(1),
+            crop: arg(2).clone(),
         },
-        Asked::Crop((x, y, width, height, to_width, to_height)) => Step::Crop {
-            from: (x, y),
-            size: (width, height),
-            to: (to_width, to_height),
+        Call::Crop => Step::Crop {
+            from: (int(0), int(1)),
+            size: (int(2), int(3)),
+            to: (side(4), side(5)),
         },
-        Asked::Rotate(angle) => Step::Rotate(angle),
-        Asked::Flip((horz, vert)) => Step::Flip(horz, vert),
-        Asked::SetQuality(quality) => Step::Quality(quality),
-        Asked::MaybeExifRotate => Step::ExifRotate,
+        Call::Rotate => Step::Rotate(arg(0).to_float()),
+        Call::Flip => Step::Flip(!arg(0).is_empty(), !arg(1).is_empty()),
+        Call::SetQuality => Step::Quality(int(0)),
+        Call::MaybeExifRotate => Step::ExifRotate,
     })
+}
+
+/// The picture `source` names: an attachment's ID, or a file's path, which
+/// the manifest must grant.
+fn picture(state: &State, source: Lifted) -> Result<ImageSource, SdkError> {
+    match lifted(source)? {
+        Value::Int(id) => Ok(ImageSource::Attachment(id.cast_unsigned())),
+        Value::String(file) => {
+            let file = String::from_utf8_lossy(&file).into_owned();
+            state.grants.upload(&file).map_err(denied)?;
+            Ok(ImageSource::File(file))
+        }
+        _ => Err(SdkError::Invalid(
+            "a picture is an attachment's ID or a file".into(),
+        )),
+    }
 }
 
 /// An edit the site made, or the code of the `WP_Error` PHP answers.
@@ -108,19 +125,14 @@ type Edited<T> = Result<Result<T, String>, SdkError>;
 /// counted against the request's.
 fn edit(
     state: &State,
-    (source, steps): (Source, Vec<Asked>),
+    (source, steps): (Lifted, Vec<Asked>),
     target: ImageTarget,
 ) -> Edited<Value> {
-    let source = match source {
-        Source::Attachment(id) => ImageSource::Attachment(id),
-        Source::File(file) => {
-            state.grants.upload(&file).map_err(denied)?;
-            ImageSource::File(file)
-        }
-    };
-    let (site, shared, me) = state.live()?;
-    let time = shared.edits(me, |used| used.take(steps.len()))?;
+    let source = picture(state, source)?;
+    let count = steps.len();
     let steps = steps.into_iter().map(step).collect::<Result<_, _>>()?;
+    let (site, shared, me) = state.live()?;
+    let time = shared.edits(me, |used| used.take(count))?;
     let began = state.meter.wall();
     let edited = site.edit_image(&ImageEdit {
         source,
@@ -147,7 +159,7 @@ fn answered(edited: Result<Value, Unedited>) -> Edited<Value> {
 /// `$editor->save( $file )` of a file the manifest grants, as JSON.
 pub(crate) fn save(
     state: &State,
-    (source, steps, file): (Source, Vec<Asked>, String),
+    (source, steps, file): (Lifted, Vec<Asked>, String),
 ) -> Edited<String> {
     state.grants.images().map_err(denied)?;
     state.grants.upload(&file).map_err(denied)?;
@@ -167,7 +179,7 @@ fn json(value: &Value) -> Result<String, SdkError> {
 /// The result saved as a new attachment of `attachment`: its ID.
 pub(crate) fn save_attachment(
     state: &State,
-    (source, steps, attachment, name): (Source, Vec<Asked>, String, Option<String>),
+    (source, steps, attachment, name): (Lifted, Vec<Asked>, String, Option<String>),
 ) -> Edited<u64> {
     state.grants.images().map_err(denied)?;
     let fields = attachment_fields(&attachment, &FIELDS)?;

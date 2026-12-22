@@ -334,6 +334,16 @@ fn resets_the_orientation_alone() {
         reset_orientation(&mut whole);
         assert_ne!(whole, before);
     }
+    // A block cut short of its directory's place, and one with no
+    // orientation.
+    let mut other = three_entries(false);
+    other[39] = 0x13;
+    for block in [&b"MM\x00"[..], &other] {
+        let mut photo = with_exif(block);
+        let before = photo.clone();
+        reset_orientation(&mut photo);
+        assert_eq!(photo, before);
+    }
     // No block, and one whose directory is past its end.
     let mut none = corpus("small.jpg");
     let before = none.clone();

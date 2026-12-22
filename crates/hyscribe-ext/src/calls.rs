@@ -371,7 +371,7 @@ pub(crate) fn lifted(value: Lifted) -> Result<Value, SdkError> {
     lift(value).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
 
-fn lifted_all(values: Vec<Lifted>) -> Result<Vec<Value>, SdkError> {
+pub(crate) fn lifted_all(values: Vec<Lifted>) -> Result<Vec<Value>, SdkError> {
     lift_all(values).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
 

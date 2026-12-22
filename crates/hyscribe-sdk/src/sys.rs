@@ -1870,43 +1870,53 @@ pub mod images {
 
     use alloc::format;
     use alloc::string::String;
+    use alloc::vec::Vec;
 
-    use super::live;
     use super::types::{SdkError, Value as Wire};
+    use super::{live, value, values};
 
-    /// `image-source`.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub enum ImageSource {
-        /// An attachment's file.
-        Attachment(u64),
-        /// A file within the uploads folder.
-        File(String),
-    }
-
-    /// `image-step`.
-    #[derive(Clone, Debug, PartialEq)]
-    pub enum ImageStep {
+    /// `image-call`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ImageCall {
         /// `resize()`.
-        Resize((u32, u32, Wire)),
+        Resize,
         /// `crop()`.
-        Crop((i32, i32, i32, i32, u32, u32)),
+        Crop,
         /// `rotate()`.
-        Rotate(f64),
+        Rotate,
         /// `flip()`.
-        Flip((bool, bool)),
+        Flip,
         /// `set_quality()`.
-        SetQuality(i32),
+        SetQuality,
         /// `maybe_exif_rotate()`.
         MaybeExifRotate,
     }
 
+    wire_debug!(ImageCall {
+        Resize,
+        Crop,
+        Rotate,
+        Flip,
+        SetQuality,
+        MaybeExifRotate
+    });
+
+    /// `image-step`.
+    pub type ImageStep = (ImageCall, Vec<Wire>);
+
+    /// What a call keeps: the picture and each step with its arguments.
+    fn asked(source: &Wire, steps: &[ImageStep]) -> String {
+        let steps = steps.iter().map(|(call, args)| (call, values(args)));
+        format!("{:?} {:?}", value(source), steps.collect::<Vec<_>>())
+    }
+
     /// The array names the file and nothing else.
     pub fn save(
-        source: &ImageSource,
+        source: &Wire,
         steps: &[ImageStep],
         file: &str,
     ) -> Result<Result<String, String>, SdkError> {
-        let call = format!("save {source:?} {steps:?} {file}");
+        let call = format!("save {} {file}", asked(source, steps));
         live("images.save", |state| {
             state.edited.push(call);
             match &state.edit_error {
@@ -1918,12 +1928,12 @@ pub mod images {
 
     /// The attachment's ID is its call's place in `State::edited`.
     pub fn save_attachment(
-        source: &ImageSource,
+        source: &Wire,
         steps: &[ImageStep],
         attachment: &str,
         name: Option<&str>,
     ) -> Result<Result<u64, String>, SdkError> {
-        let call = format!("attach {source:?} {steps:?} {attachment} {name:?}");
+        let call = format!("attach {} {attachment} {name:?}", asked(source, steps));
         live("images.save-attachment", |state| {
             state.edited.push(call);
             match &state.edit_error {

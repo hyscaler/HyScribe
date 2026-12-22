@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::*;
 use crate::Grants;
 use crate::host::Phase;
+use crate::value::Kind;
 
 /// A store in `init` of an extension with `grants`.
 fn store(grants: Grants) -> wasmtime::Store<State> {
@@ -22,14 +23,15 @@ fn invalid<T>(why: &str) -> Result<T, SdkError> {
 /// they reach the site, which `init` has none of.
 #[test]
 fn edits_are_checked_before_the_site() {
-    let own = |file: &str| Source::File(file.into());
+    let own = |file: &str| (Kind::Text, 0, 0.0, file.to_string());
+    let seventh = || (Kind::Int, 7, 0.0, String::new());
     let without = store(Grants {
         upload_files: ["a.png".to_string()].into(),
         ..Grants::default()
     });
     let state = without.data();
     let no: SdkError = denied("editing images is not in the manifest".into());
-    let saved = save(state, (Source::Attachment(1), vec![], "a.png".into()));
+    let saved = save(state, (seventh(), vec![], "a.png".into()));
     assert_eq!(saved, Err(no));
     let no: SdkError = denied("editing images is not in the manifest".into());
     let attached = (own("a.png"), vec![], "{}".into(), None);
@@ -41,7 +43,7 @@ fn edits_are_checked_before_the_site() {
     });
     let state = with.data();
     let why = |file: &str| format!("{file} is not a file the manifest's [uploads] grants");
-    let saved = save(state, (Source::Attachment(1), vec![], "b.png".into()));
+    let saved = save(state, (seventh(), vec![], "b.png".into()));
     assert_eq!(saved, Err(denied(why("b.png"))));
     let saved = save(state, (own("../c.png"), vec![], "a.png".into()));
     assert_eq!(saved, Err(denied(why("../c.png"))));
@@ -98,6 +100,72 @@ fn the_site_s_answers_cross() {
         json(&cut),
         Err(failed("not UTF-8, which cannot cross".into()))
     );
-    let crop = |text: &str| (crate::value::Kind::Json, 0, 0.0, text.to_string());
-    assert!(step(Asked::Resize((1, 2, crop("{")))).is_err());
+}
+
+/// A call's arguments are read as PHP reads them, one left out `null`, and
+/// a picture is an ID or a file, nothing else.
+#[test]
+fn arguments_are_read_as_php_reads_them() {
+    let int = |n: i64| (Kind::Int, n, 0.0, String::new());
+    let words = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let json = |text: &str| (Kind::Json, 0, 0.0, text.to_string());
+    let list = Value::Array(vec![(hyscribe_phpser::Key::Int(0), Value::Int(1))]);
+    let cases = [
+        (
+            (Call::Resize, vec![int(300), words("20"), json("[1]")]),
+            Step::Resize {
+                width: 300,
+                height: 20,
+                crop: list,
+            },
+        ),
+        (
+            (Call::Resize, vec![int(-4), int(i64::MAX)]),
+            Step::Resize {
+                width: 0,
+                height: i32::MAX.unsigned_abs(),
+                crop: Value::Null,
+            },
+        ),
+        (
+            (Call::Crop, [-1, i64::MIN, 3, 4, 5, -6].map(int).into()),
+            Step::Crop {
+                from: (-1, i32::MIN),
+                size: (3, 4),
+                to: (5, 0),
+            },
+        ),
+        ((Call::Rotate, vec![words("7.5")]), Step::Rotate(7.5)),
+        (
+            (Call::Flip, vec![int(1), words("0")]),
+            Step::Flip(true, false),
+        ),
+        ((Call::Flip, vec![int(0), int(1)]), Step::Flip(false, true)),
+        ((Call::SetQuality, vec![int(60)]), Step::Quality(60)),
+        ((Call::MaybeExifRotate, vec![]), Step::ExifRotate),
+    ];
+    for (asked, expected) in cases {
+        assert_eq!(step(asked), Ok(expected));
+    }
+    let undecodable = "a value that does not decode";
+    assert_eq!(step((Call::Rotate, vec![json("{")])), invalid(undecodable));
+    let without = store(Grants::default());
+    let state = without.data();
+    assert_eq!(picture(state, int(7)), Ok(ImageSource::Attachment(7)));
+    let why = "a.png is not a file the manifest's [uploads] grants";
+    assert_eq!(picture(state, words("a.png")), Err(denied(why.into())));
+    assert_eq!(picture(state, json("{")), invalid(undecodable));
+    let other = "a picture is an attachment's ID or a file";
+    assert_eq!(picture(state, json("[7]")), invalid(other));
+    // A picture and a step that do not decode, before the site is asked.
+    let with = store(Grants {
+        images: true,
+        upload_files: ["a.png".to_string()].into(),
+        ..Grants::default()
+    });
+    let steps = vec![(Call::Rotate, vec![json("{")])];
+    let saved = save(with.data(), (int(7), steps, "a.png".into()));
+    assert_eq!(saved, invalid(undecodable));
+    let saved = save(with.data(), (json("{"), vec![], "a.png".into()));
+    assert_eq!(saved, invalid(undecodable));
 }

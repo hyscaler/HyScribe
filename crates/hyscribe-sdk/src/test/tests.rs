@@ -2005,11 +2005,14 @@ fn an_image_editor_saves_its_steps() {
     assert_eq!(editor.save("logs/a.png"), saved);
     let editor = Editor::of_file("logs/a.png");
     assert_eq!(editor.save_attachment("{}", Some("b.png")), Ok(Ok(2)));
-    let steps = "[Resize((300, 0, (Boolean, 1, 0.0, \"\"))), Crop((1, 2, 3, 4, 5, 6)), \
-        Rotate(90.0), Flip((true, false)), SetQuality(60), MaybeExifRotate]";
+    let steps = "[(ImageCall::Resize, [Int(300), Int(0), Bool(true)]), \
+        (ImageCall::Crop, [Int(1), Int(2), Int(3), Int(4), Int(5), Int(6)]), \
+        (ImageCall::Rotate, [Float(90.0)]), \
+        (ImageCall::Flip, [Bool(true), Bool(false)]), \
+        (ImageCall::SetQuality, [Int(60)]), (ImageCall::MaybeExifRotate, [])]";
     let expected = [
-        format!("save Attachment(7) {steps} logs/a.png"),
-        r#"attach File("logs/a.png") [] {} Some("b.png")"#.to_string(),
+        format!("save Int(7) {steps} logs/a.png"),
+        r#"attach Text("logs/a.png") [] {} Some("b.png")"#.to_string(),
     ];
     assert_eq!(host.state(|state| state.edited.clone()), expected);
     host.state(|state| state.edit_error = Some("image_crop_error".into()));

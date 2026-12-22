@@ -201,6 +201,8 @@ impl Manifest {
                 image_sizes: capabilities.names("image_sizes"),
                 widgets: widgets.names("registers"),
                 templates: templates.names("own"),
+                template_pages: templates.names("pages"),
+                page_ids: std::collections::BTreeMap::new(),
                 theme_part: templates.flag("theme_part"),
                 database: Tables {
                     own: database.names("own"),
@@ -319,6 +321,7 @@ impl Manifest {
             ("[headers] send", &self.grants.send_headers, HEADERS),
             ("[widgets] registers", &self.grants.widgets, HEADERS),
             ("[templates] own", &self.grants.templates, HEADERS),
+            ("[templates] pages", &self.grants.template_pages, HEADERS),
         ];
         let early = keys
             .iter()

@@ -500,6 +500,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[capabilities]\noptions = ['shop_page']\n[templates]\npages = ['shop_page']\n",
+            "[templates] pages",
+            ("0.8", "0.9"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),
@@ -529,6 +534,11 @@ fn the_basics_and_headers_need_their_sdk() {
     assert_eq!(
         refused(&sdk(&template, "sdk = \"0.9\"")),
         "[templates] own ../shop.php is not a PHP file inside the package"
+    );
+    let pages = plugin("[templates]\npages = ['shop_page']\n");
+    assert_eq!(
+        refused(&sdk(&pages, "sdk = \"0.9\"")),
+        "[templates] pages shop_page is not an option of its own: name it in [capabilities] options"
     );
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
     let own = sdk(&own, "sdk = \"0.8\"");

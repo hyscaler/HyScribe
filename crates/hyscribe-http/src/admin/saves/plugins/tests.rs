@@ -3590,8 +3590,15 @@ async fn the_extension_s_account_holds_its_grants() {
             .filter(|item| *item != refused)
             .map(|item| format!("&approve%5B%5D={}", text(&urlencode(item.as_bytes()))))
             .collect();
+        // The page a page permission was shown holding: none.
+        let pages: String = all
+            .iter()
+            .filter(|item| *item != refused)
+            .filter_map(|item| item.strip_prefix(hyscribe_ext::decisions::PAGES))
+            .map(|option| format!("&page%5Btemplates.pages%3A{option}%5D=0"))
+            .collect();
         let nonce = session_nonce(site, &cookies, &format!("plugin-permissions_{FILE}")).await;
-        let body = format!("_wpnonce={nonce}&package={sha}&pwd={password}{approve}");
+        let body = format!("_wpnonce={nonce}&package={sha}&pwd={password}{approve}{pages}");
         let uri = "/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php";
         // Through the router that reloads the site, as `serve` serves it.
         let request = axum::http::Request::builder()

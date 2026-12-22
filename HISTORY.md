@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: A plugin's template on the page the administrator chose (SDK 0.9)
+
+- A plugin can name, under `[templates] pages`, the options of its own that hold a page's ID (a shop plugin's shop page option), and its page template then replaces the theme's for that page. It is a permission of its own, `templates.pages:<option>`, unchecked until decided; the Permissions screen names the page each option points at by title, or says none is chosen
+- Decided: the approval is for a page, not for the option. The page the option held when the administrator approved is kept in `grants.txt` beside the approval, the template is taken only while the option, read at the request, holds exactly that page's ID, the page is published and the option is one the plugin owns and was approved, and an option the plugin later points at another page takes nothing until the administrator approves that page, with the password. The form posts back the page it showed, so a change between the screen and the save is refused. `hyscribe plugin grants` approves a page as `templates.pages:<option>=<page ID>`
+- The front page set to that page takes the template as any page does. The shop page's own archive, a page whose slug is a post type's `has_archive`, was already served as the post type's archive, as PHP serves it
+- Tests: the template of the test extension on pages as PHP prints it for each state of the option (the right ID, none, a padded or zero-led value, another page, the front page), and each refusal (no page approved, another approved, the option moved, the option or the permission refused, a draft page, a changed or mismatched form)
+
 ## 2026-12-22: Widgets and page templates from a plugin (SDK 0.9)
 
 - A plugin can register a widget class (`widgets::register`, `[widgets] registers`) that a classic theme's `dynamic_sidebar()` prints for the instances saved under its `id_base`, with the wrappers PHP gives a widget and its stored instance, and add page templates (`plugin_templates::add`, `[templates] own`) that `template_include` may name for the requests of its own post types and taxonomies, with the theme's header and footer through `plugin_templates::theme_part` (`[templates] theme_part`). Each is a permission item of its own (ADR 0032); a refused one is dropped as if the plugin were not active

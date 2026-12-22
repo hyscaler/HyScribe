@@ -5987,3 +5987,40 @@ fn the_template_loader_s_request_names_its_type_or_taxonomy() {
     };
     assert_eq!(of(&year), (None, None));
 }
+
+/// A template is offered for a page only when the request is of a
+/// published page: not a draft or private one, not a post, not a list.
+#[test]
+fn the_template_loader_s_page_is_a_published_one() {
+    use hyscribe_render::site::Request as Page;
+    let of = |post_type: &str, status: &str, singular: bool| {
+        let post = hyscribe_model::Post {
+            id: 7502,
+            post_type: post_type.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let page = Page {
+            singular,
+            posts: vec![post],
+            ..Default::default()
+        };
+        queried(&page).page
+    };
+    assert_eq!(of("page", "publish", true), Some(7502));
+    for (post_type, status, singular) in [
+        ("page", "draft", true),
+        ("page", "private", true),
+        ("page", "future", true),
+        ("post", "publish", true),
+        ("ext_product", "publish", true),
+        ("page", "publish", false),
+    ] {
+        assert_eq!(
+            of(post_type, status, singular),
+            None,
+            "{post_type} {status}"
+        );
+    }
+    assert_eq!(queried(&Page::default()).page, None);
+}

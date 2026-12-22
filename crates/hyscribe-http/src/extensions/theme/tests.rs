@@ -1339,6 +1339,146 @@ async fn a_plugin_s_widget_and_page_template_print_as_php_does() {
     assert_eq!(seen, 3);
 }
 
+/// The site over the test extension, approved for `bound` as its shop page
+/// (none when `None`: every permission approved, the page's among them,
+/// for no page), over `reference/plugins/templates.sql` and `state`'s SQL.
+async fn page_site(state: &str, bound: Option<u64>) -> (Arc<Site>, tempfile::TempDir) {
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+    let content = include_str!("../../../../../reference/plugins/templates.sql");
+    let db = content_db(&format!("{content}\n{active};\n{state}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    if let Some(page) = bound {
+        crate::extensions::tests::approve_page(&found.unwrap(), page);
+    }
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    (site, dir)
+}
+
+/// What a state of the golden holds in the database: the option that
+/// names the shop page, and the front page for `front`.
+fn page_state(state: &str) -> String {
+    let option = |value: &str| {
+        format!(
+            "INSERT INTO wp_options (option_name, option_value, autoload) \
+             VALUES ('ext_shop_page', '{value}', 'auto')"
+        )
+    };
+    match state {
+        "shop" => option("7502"),
+        "none" => "DELETE FROM wp_options WHERE option_name = 'ext_shop_page'".into(),
+        "leading" => option("07502"),
+        "padded" => option("7502 "),
+        "other" => option("7503"),
+        "front" => format!(
+            "{}; UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on_front'; \
+             UPDATE wp_options SET option_value = '7502' WHERE option_name = 'page_on_front'",
+            option("7502")
+        ),
+        other => panic!("{other}"),
+    }
+}
+
+/// The template marks of a page.
+fn template_marks(page: &str) -> Vec<String> {
+    let marks = kept(page).into_iter();
+    marks.filter(|mark| !mark.starts_with("widget ")).collect()
+}
+
+/// The page the administrator approved for the option takes the plugin's
+/// template while the option holds exactly its ID, and the front page set
+/// to it does too, as `reference/plugins/templates-golden.sh` recorded PHP's
+/// page template for the option's value; an option holding anything else
+/// takes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/extension-page-templates.tsv");
+    let mut seen = 0;
+    let mut site = None;
+    let mut at = "";
+    for line in golden.lines() {
+        let mut fields = line.split('\t');
+        let (state, path, marks) = (
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+            fields.next(),
+        );
+        if state != at {
+            at = state;
+            site = Some(page_site(&page_state(state), Some(7502)).await);
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(marks.unwrap())).unwrap();
+        let (site, _dir) = site.as_ref().unwrap();
+        let page = crate::admin::tests::page_of(served(site, path).await).await;
+        assert_eq!(
+            template_marks(&page),
+            template_marks(&php),
+            "{state} {path}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 7);
+}
+
+/// A page's template is taken for the page the administrator approved and
+/// no other: not where nothing or another page was approved, not when the
+/// extension moved its option to another page, not when the option or the
+/// page's permission is refused, as PHP has no such approval to refuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_template_is_taken_only_for_the_approved_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let taken = |page: &str| page.contains("class=\"ext-template\"");
+    let shop = page_state("shop");
+    // The approved page, as the control.
+    let (site, _dir) = page_site(&shop, Some(7502)).await;
+    let page = crate::admin::tests::page_of(served(&site, "/?page_id=7502").await).await;
+    assert!(taken(&page));
+    let page = crate::admin::tests::page_of(served(&site, "/?page_id=7503").await).await;
+    assert!(!taken(&page));
+    // Approved for no page, or for another.
+    for bound in [None, Some(7503)] {
+        let (site, _dir) = page_site(&shop, bound).await;
+        for path in ["/?page_id=7502", "/?page_id=7503"] {
+            let page = crate::admin::tests::page_of(served(&site, path).await).await;
+            assert!(!taken(&page), "{bound:?} {path}");
+        }
+    }
+    // The extension moved its option to the cart: nothing is taken, though
+    // PHP would take the cart.
+    let (site, _dir) = page_site(&page_state("other"), Some(7502)).await;
+    for path in ["/?page_id=7502", "/?page_id=7503"] {
+        let page = crate::admin::tests::page_of(served(&site, path).await).await;
+        assert!(!taken(&page), "{path}");
+    }
+    // The option's or the page's permission refused.
+    for refused in [
+        "capabilities.options:ext_shop_page",
+        "templates.pages:ext_shop_page",
+    ] {
+        let (site, dir) = page_site(&shop, Some(7502)).await;
+        let refuse = std::collections::BTreeSet::from([refused.to_string()]);
+        let asked = hyscribe_ext::decisions::Asked {
+            approve: &Default::default(),
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 7,
+        };
+        hyscribe_ext::decisions::decide(&dir.path().join("plugins"), "hyscribe-test", asked)
+            .unwrap();
+        let page = crate::admin::tests::page_of(served(&site, "/?page_id=7502").await).await;
+        assert!(!taken(&page), "{refused}");
+    }
+}
+
 /// The marks of a page, as the golden keeps them, with the sidebar's own
 /// wrappers dropped from the widget's.
 fn kept(page: &str) -> Vec<String> {

@@ -243,6 +243,11 @@ pub struct Queried {
     pub post_type: Option<String>,
     /// The taxonomy of a term's archive.
     pub taxonomy: Option<String>,
+    /// The ID of the published page a singular request is of.
+    pub page: Option<u64>,
+    /// The raw value of each option [`Request::page_options`] named, as
+    /// the request read it; an option that is not set is left out.
+    pub options: BTreeMap<String, Vec<u8>>,
 }
 
 /// An extension's page template that `template_include` named.
@@ -571,6 +576,17 @@ impl Request {
     pub fn templates(&self) -> Option<&[TemplateFile]> {
         let theme = self.0.theme().map(|(_, extension, _)| extension);
         theme.map(Extension::templates)
+    }
+
+    /// The options of the active extensions' `[templates] pages` that hold
+    /// a page the administrator approved: what [`Queried::options`] is to
+    /// hold for a request of a page.
+    pub fn page_options(&self) -> BTreeSet<String> {
+        let list = self.0.extensions.list.iter();
+        let options = list
+            .filter(|extension| !extension.disabled())
+            .flat_map(|extension| extension.grants.page_options());
+        options.cloned().collect()
     }
 
     /// `apply_filters( 'template_include', $template )` for the template

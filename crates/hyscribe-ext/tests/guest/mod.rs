@@ -345,7 +345,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_template ext_probe ext_part",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_template ext_probe ext_part ext_shop_page",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -393,6 +393,8 @@ pub fn grants() -> Grants {
             "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
         ),
         templates: names("templates/ext-archive.php"),
+        template_pages: names("ext_shop_page"),
+        page_ids: std::collections::BTreeMap::new(),
         theme_part: true,
         database: hyscribe_ext::Tables {
             own: names("ext_log"),

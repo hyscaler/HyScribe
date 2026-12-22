@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 35] = [
+const LISTS: [(&str, List); 36] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -35,6 +35,7 @@ const LISTS: [(&str, List); 35] = [
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("widgets.registers", |g| &mut g.widgets),
     ("templates.own", |g| &mut g.templates),
+    ("templates.pages", |g| &mut g.template_pages),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -115,7 +116,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 43] = [
+pub const HEADINGS: [(&str, &str); 44] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -158,6 +159,7 @@ pub const HEADINGS: [(&str, &str); 43] = [
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("widgets.registers", "Widgets it registers"),
     ("templates.own", "Page templates it may take over"),
+    ("templates.pages", "Pages whose template it may take over"),
     (
         "templates.theme_part",
         "Page templates with the theme's header and footer",
@@ -193,6 +195,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
                 .into()
         }
         "users.logins" => "sign in names".into(),
+        "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
         }
@@ -233,7 +236,7 @@ pub const ESCALATING: [&str; 7] = [
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | "http.hosts" => true,
+        "hooks.sensitive" | "http.hosts" | "templates.pages" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
@@ -345,6 +348,12 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     let sensitive = grants.clone();
     grants.actions.retain(|hook| !sensitive.is_sensitive(hook));
     grants.filters.retain(|hook| !sensitive.is_sensitive(hook));
+    // A page's option is one the extension owns, which `Grants::check`
+    // asks of the manifest: with the option withheld the page goes too.
+    let owned = grants.options.clone();
+    grants
+        .template_pages
+        .retain(|option| owned.contains(option));
     // The one grant that needs another: what `Grants::check` refuses is
     // never left standing, so reading `users` goes with `[users] profiles`.
     if grants.reads_users_unseen() {
@@ -386,6 +395,8 @@ fn every_field(grants: Grants, tables: Tables) {
         logins: _,
         widgets: _,
         templates: _,
+        template_pages: _,
+        page_ids: _,
         theme_part: _,
         user_meta: _,
         hash_schemes: _,

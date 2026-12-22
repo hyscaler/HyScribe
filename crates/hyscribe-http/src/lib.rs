@@ -2558,8 +2558,16 @@ fn render_page(
             .theme
             .begin((site, request), files, (title, Some(global)));
         // `template_include`: an extension's own template for a request of
-        // its own post type or taxonomy.
-        let printed = match running.request.template_include(file, &queried(request)) {
+        // its own post type or taxonomy, or of the page the administrator
+        // approved for one of its options, read as the request stands.
+        let mut queried = queried(request);
+        if queried.page.is_some() {
+            for name in running.request.page_options() {
+                let held = hyscribe_render::site::Site::option(&reads, &name);
+                queried.options.extend(held.map(|held| (name, held)));
+            }
+        }
+        let printed = match running.request.template_include(file, &queried) {
             Some(included) => running.request.render_template(&included),
             None => running.request.render(file),
         };
@@ -2612,23 +2620,27 @@ fn render_page(
 }
 
 /// What the template loader's request is of, for an extension's page
-/// template: the post type of a post or of a post type's archive, and the
-/// taxonomy of a term archive of an extension's.
+/// template: the post type of a post or of a post type's archive, the
+/// taxonomy of a term archive of an extension's, and the ID of a published
+/// page, whose options the caller reads.
 fn queried(request: &Request) -> hyscribe_ext::Queried {
     let single = request.singular.then(|| request.posts.first());
-    let single = single.flatten().map(|post| post.post_type.clone());
+    let single = single.flatten();
     match &request.archive {
         Some(Archive::PostType(name, _)) => hyscribe_ext::Queried {
             post_type: Some(name.clone()),
-            taxonomy: None,
+            ..Default::default()
         },
         Some(Archive::Custom(taxonomy, _, _)) => hyscribe_ext::Queried {
-            post_type: None,
             taxonomy: Some(taxonomy.clone()),
+            ..Default::default()
         },
         _ => hyscribe_ext::Queried {
-            post_type: single,
-            taxonomy: None,
+            post_type: single.map(|post| post.post_type.clone()),
+            page: single
+                .filter(|post| post.post_type == "page" && post.status == "publish")
+                .map(|post| post.id),
+            ..Default::default()
         },
     }
 }

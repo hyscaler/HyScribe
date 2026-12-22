@@ -3,7 +3,7 @@
 //! What a manifest grants (ADR 0022): nothing unless named. Every host call
 //! checks its grant here before it touches anything.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
@@ -89,6 +89,14 @@ pub struct Grants {
     /// `[templates] own`: the template files of its package the template
     /// loader may include in place of the theme's (SDK 0.9).
     pub templates: BTreeSet<String>,
+    /// `[templates] pages`: the options of its own that hold the ID of a
+    /// page whose template it may take over, once the administrator has
+    /// approved the page the option holds (SDK 0.9).
+    pub template_pages: BTreeSet<String>,
+    /// The page the administrator approved for each of `template_pages`,
+    /// as `grants.txt` keeps it beside the approval; `0` for an approval
+    /// that named none. Never read from a manifest.
+    pub page_ids: BTreeMap<String, u64>,
     /// `[templates] theme_part`: its templates include the theme's header
     /// and footer, so its page carries the theme's chrome (SDK 0.9).
     pub theme_part: bool,
@@ -741,6 +749,10 @@ impl Grants {
                 self.templates.iter().cloned().collect(),
             ),
             (
+                "Pages whose template it may take over",
+                self.template_pages.iter().cloned().collect(),
+            ),
+            (
                 "Page templates with the theme's header and footer",
                 theme_part.into_iter().collect(),
             ),
@@ -812,6 +824,15 @@ impl Grants {
         if let Some(file) = self.templates.iter().find(|file| !template_file(file)) {
             return Err(format!(
                 "[templates] own {file} is not a PHP file inside the package"
+            ));
+        }
+        if let Some(option) = self
+            .template_pages
+            .iter()
+            .find(|option| !self.options.contains(*option))
+        {
+            return Err(format!(
+                "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
             ));
         }
         self.check_headers()?;
@@ -1251,6 +1272,36 @@ impl Grants {
         allow(self.templates.contains(file), || {
             format!("template {file} is not in the manifest")
         })
+    }
+
+    /// Whether the request `queried` is of a page whose template this
+    /// extension may take: an option of `[templates] pages` that the
+    /// extension owns and that holds, as the request reads it, exactly the
+    /// ID of the page the administrator approved, which is the page asked
+    /// for. An option that was changed to another page since, by the
+    /// extension or by anyone, takes nothing.
+    pub(crate) fn takes_page(&self, queried: &crate::request::Queried) -> bool {
+        let Some(page) = queried.page.filter(|page| *page > 0) else {
+            return false;
+        };
+        let held = page.to_string();
+        self.template_pages.iter().any(|option| {
+            self.options.contains(option)
+                && self.page_ids.get(option) == Some(&page)
+                && queried
+                    .options
+                    .get(option)
+                    .is_some_and(|value| value == held.as_bytes())
+        })
+    }
+
+    /// The options a request must read to decide [`Grants::takes_page`]:
+    /// those of `[templates] pages` that hold an approved page.
+    pub(crate) fn page_options(&self) -> impl Iterator<Item = &String> {
+        self.template_pages
+            .iter()
+            .filter(|option| self.options.contains(*option))
+            .filter(|option| self.page_ids.get(*option).is_some_and(|page| *page > 0))
     }
 
     /// A page template's include of the theme's header or footer.

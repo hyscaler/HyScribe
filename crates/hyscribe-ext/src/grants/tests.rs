@@ -37,6 +37,8 @@ fn grants() -> Grants {
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
         templates: set(&["templates/form.php"]),
+        template_pages: set(&["wpcf7"]),
+        page_ids: BTreeMap::new(),
         theme_part: true,
         database: Tables {
             own: set(&["cf7_log"]),
@@ -772,6 +774,7 @@ fn lists_what_it_asks_for() {
             "Image sizes it adds",
             "Widgets it registers",
             "Page templates it may take over",
+            "Pages whose template it may take over",
             "Page templates with the theme's header and footer",
             "Database tables it creates",
             "Database tables it reads",
@@ -807,21 +810,22 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[31].1, ["wpcf7_thumb"]);
     assert_eq!(listed[32].1, ["wpcf7_widget"]);
     assert_eq!(listed[33].1, ["templates/form.php"]);
+    assert_eq!(listed[34].1, ["wpcf7"]);
     assert_eq!(
-        listed[34].1,
+        listed[35].1,
         ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
     );
-    assert_eq!(listed[35].1, ["cf7_log"]);
+    assert_eq!(listed[36].1, ["cf7_log"]);
     assert_eq!(
-        listed[36].1,
+        listed[37].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[37].1, ["shared_log"]);
+    assert_eq!(listed[38].1, ["shared_log"]);
     assert_eq!(
-        listed[38].1,
+        listed[39].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -830,7 +834,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[39].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[40].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -1227,6 +1231,62 @@ fn widgets_and_page_templates_are_named() {
         named.templates.insert(file.to_string());
         assert_eq!(named.check().is_ok(), ok, "{file}");
     }
+}
+
+/// A page's option is one the extension owns, and the template of a page is
+/// taken only for the page approved for the option, while the option, read
+/// as the request stands, holds exactly that page's ID.
+#[test]
+fn a_page_s_template_is_taken_only_for_the_approved_page() {
+    use crate::request::Queried;
+    let mut grants = grants();
+    grants.page_ids.insert("wpcf7".into(), 12);
+    let asked = |page: Option<u64>, held: Option<&str>| Queried {
+        page,
+        options: held
+            .map(|held| ("wpcf7".to_string(), held.as_bytes().to_vec()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    assert!(grants.takes_page(&asked(Some(12), Some("12"))));
+    // The option now holds another page, or the request is of another.
+    assert!(!grants.takes_page(&asked(Some(12), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(13), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("012"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some(" 12"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12 "))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12.0"))));
+    assert!(!grants.takes_page(&asked(Some(12), None)));
+    assert!(!grants.takes_page(&asked(None, Some("12"))));
+    // An approval that named no page takes none, even of page 0.
+    let mut none = grants.clone();
+    none.page_ids.insert("wpcf7".into(), 0);
+    assert!(!none.takes_page(&asked(Some(0), Some("0"))));
+    assert!(!none.takes_page(&asked(Some(12), Some("12"))));
+    // An option the extension does not own takes nothing.
+    let mut foreign = grants.clone();
+    foreign.options.clear();
+    assert!(!foreign.takes_page(&asked(Some(12), Some("12"))));
+    // Nothing is approved, nothing is bound.
+    let mut unbound = grants.clone();
+    unbound.page_ids.clear();
+    assert!(!unbound.takes_page(&asked(Some(12), Some("12"))));
+    assert_eq!(grants.page_options().collect::<Vec<_>>(), ["wpcf7"]);
+    assert_eq!(none.page_options().count(), 0);
+    assert_eq!(foreign.page_options().count(), 0);
+    assert_eq!(unbound.page_options().count(), 0);
+    // The manifest names an option of its own.
+    let mut stray = Grants::default();
+    stray.template_pages.insert("other".into());
+    assert!(
+        stray
+            .check()
+            .unwrap_err()
+            .contains("[templates] pages other")
+    );
+    stray.options.insert("other".into());
+    assert_eq!(stray.check(), Ok(()));
 }
 
 /// Every option core's installer writes and every one the manifest needs no

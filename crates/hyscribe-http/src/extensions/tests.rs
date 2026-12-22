@@ -31,6 +31,24 @@ pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
+/// The page `found`'s `ext_shop_page` item is approved for, as the
+/// Permissions screen binds the page its option holds.
+pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64) {
+    use hyscribe_ext::decisions;
+    let item = format!("{}ext_shop_page", decisions::PAGES);
+    let approve = std::collections::BTreeSet::from([item.clone()]);
+    let asked = decisions::Asked {
+        approve: &approve,
+        refuse: &Default::default(),
+        seen: None,
+        user: 1,
+        at: decisions::now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    let pages = std::collections::BTreeMap::from([(item, page)]);
+    decisions::decide_pages(plugins, &found.manifest.id, asked, &pages).unwrap();
+}
+
 /// Every permission `found` asks for approved, as `hyscribe plugin grants
 /// --approve-all` approves them.
 pub(crate) fn approve_every(found: &hyscribe_ext::installed::Installed) {

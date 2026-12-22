@@ -742,10 +742,9 @@ impl Shared {
             if hook == MAP_META_CAP && !self.owns_cap(ext, args.get(1)) {
                 continue;
             }
-            let Some(grants) = self.extensions.list.get(ext).map(|e| &e.grants) else {
-                continue;
-            };
-            let Some(told) = told(grants, hook, args) else {
+            let grants = self.extensions.list.get(ext).map(|e| &e.grants);
+            let told = grants.and_then(|grants| Some((grants, told(grants, hook, args)?)));
+            let Some((grants, told)) = told else {
                 continue;
             };
             let accepted = told.len().min(registered.accepted_args as usize);

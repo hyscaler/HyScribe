@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions read the site's editable roles
+
+- `roles::editable()` (SDK 0.9) returns each editable role's slug and display name in the site's stored order, translated with `before_last_bar()` under the `User role` context in the `default` domain as PHP's `get_editable_roles()` and `translate_user_role()` do, without any role's capabilities
+- Needs `[roles] editable = true` in the manifest (shown on the Permissions screen under "Reads of roles" as `roles.editable`) and answers only while a logged in user acting holds `edit_users`, `promote_users` or `manage_options`; denied to visitors, in cron, in `upgrade` or `uninstall` and otherwise
+- Not served: the `editable_roles` filter
+- Tests: `hyscribe_write::roles::editable_roles`, host and guest calls for order, translation, every capability and every refusal (missing or withheld grant, `init`, visitor, cron, other roles, site failure), the SDK test host and the Permissions screen
+
 ## 2026-12-22: Extensions reach each menu item's arguments, the block editors' assets and avatars
 
 - `wp_nav_menu()` hands each item's arguments to `nav_menu_item_args` before the item's other filters and prints the item with what the callbacks answer; the stale remark that the filter crossed to no extension is gone from the code and the docs. `wp_nav_menu_objects` was checked against what it was asked to do and stands as it was

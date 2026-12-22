@@ -762,6 +762,40 @@ fn role_cap(state: &State, role: &str, cap: &str, grant: Option<bool>) -> Result
     state.site()?.role_cap(role, cap, grant).map_err(failed)
 }
 
+/// `before_last_bar( $text )`: everything before the last `|`, or the whole
+/// text when it has none, as `translate_user_role()` strips old
+/// `'Role name|User role'` entries.
+fn before_last_bar(text: &str) -> &str {
+    text.rsplit_once('|').map_or(text, |(before, _)| before)
+}
+
+/// Capabilities that let the acting user read the site's editable roles.
+const EDITABLE_ROLES_CAPS: [&str; 3] = ["edit_users", "promote_users", "manage_options"];
+
+/// `get_editable_roles()` (SDK 0.9): each role's slug and display name,
+/// translated as `translate_user_role()` does, in the site's order, without
+/// capabilities. Needs `[roles] editable` and a current user who may
+/// `edit_users`, `promote_users` or `manage_options`.
+fn editable_roles(state: &State) -> Result<Vec<(String, String)>, SdkError> {
+    state.grants.editable_roles().map_err(denied)?;
+    let site = state.site()?;
+    let can = |cap: &&str| site.user_can(cap, &[]);
+    if site.current_user() == 0 || !EDITABLE_ROLES_CAPS.iter().any(can) {
+        return Err(denied(
+            "editable roles need edit_users, promote_users or manage_options".into(),
+        ));
+    }
+    let roles = site.editable_roles().map_err(failed)?;
+    let translated = roles
+        .into_iter()
+        .map(|(slug, name)| {
+            let name = site.translate("default", before_last_bar(&name), Some("User role"));
+            (slug, name)
+        })
+        .collect();
+    Ok(translated)
+}
+
 /// The host of an HTTP or HTTPS URL.
 fn url_host(url: &str) -> Option<String> {
     let parts = hyscribe_kses::parse_url(url.as_bytes())?;
@@ -3575,6 +3609,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "roles", 7, {
             func_wrap "add-from" => |cx: Cx<'_>, args| answer(add_role_from(cx.data(), args)),
             func_wrap "sync" => |cx: Cx<'_>, args| answer(sync_role(cx.data(), args)),
+        }),
+        interface!(linker, "roles", 8, {
+            func_wrap "editable" => |cx: Cx<'_>, (): ()| answer(editable_roles(cx.data())),
         }),
         interface!(linker, "admin", 3, {
             func_new "add-page" => dynamic(|state, params| {

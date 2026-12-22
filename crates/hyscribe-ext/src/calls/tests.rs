@@ -536,6 +536,7 @@ fn granted_in_init() -> wasmtime::Store<State> {
         roles: ["r".to_string()].into(),
         capabilities: ["c".to_string()].into(),
         copy_from: ["editor".to_string()].into(),
+        editable_roles: true,
         cookies: ["k".to_string()].into(),
         ..crate::Grants::default()
     };
@@ -569,6 +570,7 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(add_role_from(state, from), Err(none()));
     let sync = (String::from("r"), String::from("editor"));
     assert_eq!(sync_role(state, sync), Err(none()));
+    assert_eq!(editable_roles(state), Err(none()));
     assert_eq!(meta_grant(state, ObjectKind::User, "k", true), Err(none()));
     assert_eq!(url_to_postid(state, "/x"), Err(none()));
     assert_eq!(insert_post(state, "{}"), Err(none()));
@@ -1530,4 +1532,86 @@ fn image_sizes_are_granted_and_bounded() {
     );
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
+}
+
+/// `roles.editable` needs its manifest grant, a logged in user who holds
+/// `edit_users`, `promote_users` or `manage_options`, preserves the site's
+/// role order and translates each display name with `before_last_bar()` and
+/// the `User role` context in the `default` domain.
+#[test]
+fn editable_roles_need_grant_capability_and_translate_in_order() {
+    let no_grant = Err(SdkError::Denied(
+        "[roles] editable is not in the manifest".into(),
+    ));
+    let no_cap = Err(SdkError::Denied(
+        "editable roles need edit_users, promote_users or manage_options".into(),
+    ));
+    let grants = crate::Grants {
+        editable_roles: true,
+        ..crate::Grants::default()
+    };
+    let host = crate::Host::new().unwrap();
+    let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
+    let test_site = crate::tests::TestSite::new();
+    let site: Arc<dyn Site> = test_site.clone();
+    let request = crate::Request::new(&host, &extensions, site.clone());
+    let make = |effective: crate::Grants, declared: crate::Grants| {
+        let (effective, slug) = (Arc::new(effective), Arc::from("ext"));
+        let clock = crate::clock::machine();
+        let mut store = State::store(
+            &host.engine,
+            (&effective, &slug),
+            Phase::Init,
+            1 << 20,
+            &clock,
+        );
+        store.data_mut().declared = Arc::new(declared);
+        store.data_mut().phase = Phase::Live {
+            site: site.clone(),
+            shared: Arc::downgrade(&request.0),
+            me: 0,
+        };
+        store
+    };
+    // Without the grant, or when withheld, denied even for an administrator.
+    test_site.set_caps(&["manage_options"]);
+    let bare = make(crate::Grants::default(), crate::Grants::default());
+    assert_eq!(editable_roles(bare.data()), no_grant);
+    let withheld = make(crate::Grants::default(), grants.clone());
+    assert_eq!(editable_roles(withheld.data()), no_grant);
+
+    let store = make(grants.clone(), grants);
+    // A visitor is denied even when caps are set, and a user without any of
+    // the three capabilities is denied too.
+    test_site.set_user(0);
+    assert_eq!(editable_roles(store.data()), no_cap);
+    test_site.set_user(7);
+    test_site.set_caps(&[]);
+    assert_eq!(editable_roles(store.data()), no_cap);
+    // Each of the three capabilities alone suffices; roles come back in
+    // stored order with `before_last_bar()` and `User role` translation.
+    test_site
+        .add_role("zeta", "Shop Manager|User role", &[])
+        .unwrap();
+    test_site.add_role("alpha", "A|B|User role", &[]).unwrap();
+    test_site.add_role("empty", "|User role", &[]).unwrap();
+    let expected = vec![
+        (
+            "administrator".into(),
+            "Administrator|User role@default".into(),
+        ),
+        ("zeta".into(), "Shop Manager|User role@default".into()),
+        ("alpha".into(), "A|B|User role@default".into()),
+        ("empty".into(), "|User role@default".into()),
+    ];
+    for cap in ["edit_users", "promote_users", "manage_options"] {
+        test_site.set_caps(&[cap]);
+        assert_eq!(editable_roles(store.data()), Ok(expected.clone()), "{cap}");
+    }
+    // A failure reading the site's roles propagates as `SdkError::Failed`.
+    test_site.set_option("ext_roles", "fail");
+    assert_eq!(
+        editable_roles(store.data()),
+        Err(SdkError::Failed("the database went away".into()))
+    );
 }

@@ -438,6 +438,9 @@ pub trait Site: Send + Sync {
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a
     /// grant: false for no such role.
     fn role_cap(&self, role: &str, cap: &str, grant: Option<bool>) -> Result<bool, String>;
+    /// `get_editable_roles()` without capabilities: each role's slug and
+    /// display name as stored, in the site's order.
+    fn editable_roles(&self) -> Result<Vec<(String, String)>, String>;
     /// `wp_safe_remote_request()` of `request`, every redirect only to a
     /// host `allowed` accepts.
     fn fetch(

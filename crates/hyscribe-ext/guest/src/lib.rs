@@ -321,6 +321,7 @@ fn event(args: Vec<Value>) -> Answer {
     let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
     let ran = match switched().as_deref() {
         Some("unsent") => unsent(),
+        Some("editable-roles") => Value::Text(format!("{:?}", roles::editable())),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
@@ -3916,7 +3917,10 @@ fn add_roles() -> Result<(), SdkError> {
     roles::remove_cap("editor", "ext_cap").map(drop)
 }
 
-fn roles_round(_: Vec<Value>) -> Answer {
+fn roles_round(args: Vec<Value>) -> Answer {
+    if first(&args) == "editable" {
+        return text(format!("{:?}", roles::editable()));
+    }
     rounds(&[
         &roles::add(
             "ext_manager",
@@ -4149,7 +4153,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 93] = [
+    let steps: [&dyn Debug; 94] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -4243,6 +4247,7 @@ fn in_init() -> String {
         &headers::set_cookie("ext_pref", b"1", 0),
         &headers::get_header("Nonce"),
         &headers::nocache_headers(),
+        &roles::editable(),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -4332,6 +4337,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))

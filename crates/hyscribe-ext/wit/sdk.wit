@@ -15,9 +15,9 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
-/// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`,
+/// `roles.editable` and its manifest's grant items it cannot run without,
+/// `[extension] requires` (ADR 0032).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -314,12 +314,14 @@ interface transients {
     delete: func(name: string, site: bool) -> result<bool, sdk-error>;
 }
 
-/// `get_role()`, `add_role()`, `remove_role()` and a role's `add_cap()`
-/// and `remove_cap()`, for the roles and capabilities the manifest grants
-/// (0.2). Any role may be read. Since 0.8 its own capabilities go on any
-/// role, and `read` and `view_site_health_checks` only on its own roles;
-/// `[roles] capabilities` names no other of WordPress's. Its roles go
-/// when it is uninstalled.
+/// `get_role()`, `add_role()`, `remove_role()`, a role's `add_cap()` and
+/// `remove_cap()`, and `get_editable_roles()`, for the roles and
+/// capabilities the manifest grants (0.2). Any role may be read by name;
+/// listing the editable roles needs `[roles] editable` and a current user
+/// who may `edit_users`, `promote_users` or `manage_options` (0.9). Since
+/// 0.8 its own capabilities go on any role, and `read` and
+/// `view_site_health_checks` only on its own roles; `[roles] capabilities`
+/// names no other of WordPress's. Its roles go when it is uninstalled.
 interface roles {
     use types.{sdk-error};
 
@@ -347,6 +349,11 @@ interface roles {
     /// either missing. Each capability whose value changes must be in
     /// `[roles] capabilities`.
     sync: func(role: string, %from: string) -> result<bool, sdk-error>;
+    /// `get_editable_roles()` (0.9): each role's slug and display name,
+    /// translated as `translate_user_role()` does, in the site's order,
+    /// without capabilities. Needs `[roles] editable` and a current user
+    /// who may `edit_users`, `promote_users` or `manage_options`.
+    editable: func() -> result<list<tuple<string, string>>, sdk-error>;
 }
 
 /// `wp_safe_remote_request()` to the hosts the manifest grants, through

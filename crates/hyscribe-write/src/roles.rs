@@ -78,6 +78,20 @@ pub async fn get_role(write: &mut Write<'_>, role: &str) -> Result<Option<Caps>,
     Ok(caps)
 }
 
+/// `get_editable_roles()` without capabilities: each role's slug and display
+/// name as stored in `{prefix}user_roles`, in the site's order. Entries
+/// without a string `name` are left out.
+pub async fn editable_roles(write: &mut Write<'_>) -> Result<Vec<(String, String)>, Error> {
+    let (_, roles) = load(write).await?;
+    let listed = roles.into_iter().filter_map(|(slug, entry)| {
+        let name = entry.get_str("name")?.as_bytes()?;
+        let slug = String::from_utf8_lossy(&slug.to_php_string()).into_owned();
+        let name = String::from_utf8_lossy(name).into_owned();
+        Some((slug, name))
+    });
+    Ok(listed.collect())
+}
+
 /// `add_role( $role, $display_name, $capabilities )`: false, writing
 /// nothing, for an empty name or a role that exists.
 pub async fn add_role(

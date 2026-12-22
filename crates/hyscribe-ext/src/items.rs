@@ -65,8 +65,9 @@ const LISTS: [(&str, List); 34] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
+    ("roles.editable", |g| &mut g.editable_roles),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
@@ -113,7 +114,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 41] = [
+pub const HEADINGS: [(&str, &str); 42] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -135,6 +136,7 @@ pub const HEADINGS: [(&str, &str); 41] = [
         "WordPress capabilities its roles hold",
     ),
     ("roles.copy_from", "Roles it copies"),
+    ("roles.editable", "Reads of roles"),
     (
         "capabilities.core_posts",
         "WordPress posts it creates on activation and upgrade",
@@ -193,6 +195,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
         "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
+        "roles.editable" => "the site's editable role slugs and display names".into(),
         "roles.core_capabilities" => match crate::grants::reaching(name) {
             Some(what) => what.into(),
             None => name.into(),
@@ -372,6 +375,7 @@ fn every_field(grants: Grants, tables: Tables) {
         capabilities: _,
         core_capabilities: _,
         copy_from: _,
+        editable_roles: _,
         core_posts: _,
         post_writes: _,
         hosts: _,

@@ -686,16 +686,20 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
             format!("{:?}", live.role_cap("ext_manager", "ext_cap", Some(true))),
             format!("{:?}", live.role_cap("ext_manager", "read", None)),
             format!("{:?}", live.role("ext_manager")),
+            format!("{:?}", live.editable_roles()),
             format!("{:?}", live.remove_role("ext_manager")),
             format!("{:?}", live.role("ext_manager")),
         ];
         (transients.join(" "), meta.join(" "), roles.join(" "))
     });
     let (transients, meta, roles) = answers.await.unwrap();
-    assert_eq!(
-        roles,
-        r#"Ok(true) Ok(true) Ok(true) Ok(Some([("ext_cap", true)])) Ok(true) Ok(None)"#
+    let expected_roles = concat!(
+        r#"Ok(true) Ok(true) Ok(true) Ok(Some([("ext_cap", true)])) "#,
+        r#"Ok([("administrator", "Administrator"), ("editor", "Editor"), ("author", "Author"), "#,
+        r#"("contributor", "Contributor"), ("subscriber", "Subscriber"), ("ext_manager", "Ext Manager")]) "#,
+        r#"Ok(true) Ok(None)"#
     );
+    assert_eq!(roles, expected_roles);
     assert_eq!(
         transients,
         "Ok(true) Ok(true) Ok(Some(String([97]))) Ok(Some(String([115]))) Ok(None) Ok(true) Ok(true) Ok(None)"
@@ -2214,4 +2218,123 @@ fn term_arguments_are_read_as_given() {
         (none.name, none.slug, none.description, none.parent),
         (None, None, None, None)
     );
+}
+
+/// `roles::editable()` crosses from the test extension only for a logged in
+/// user who holds `edit_users`, `promote_users` or `manage_options` (never a
+/// visitor, editor, author, contributor, subscriber or cron), returning the
+/// site's roles in stored order with `before_last_bar()` display names and no
+/// capabilities.
+#[tokio::test(flavor = "multi_thread")]
+async fn editable_roles_follow_the_site_and_acting_user() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    let extra = concat!(
+        "INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_url, ",
+        "user_registered, user_activation_key, user_status, display_name) VALUES ",
+        "(705, 'u705', 'x', 'u705', 'u705@example.test', '', '2026-11-01 00:00:00', '', 0, 'u705'),",
+        "(706, 'u706', 'x', 'u706', 'u706@example.test', '', '2026-11-01 00:00:00', '', 0, 'u706'),",
+        "(707, 'u707', 'x', 'u707', 'u707@example.test', '', '2026-11-01 00:00:00', '', 0, 'u707');\n",
+        "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES ",
+        "(705, 'wp_capabilities', 'a:1:{s:13:\"ext_only_edit\";b:1;}'),",
+        "(706, 'wp_capabilities', 'a:1:{s:16:\"ext_only_promote\";b:1;}'),",
+        "(707, 'wp_capabilities', 'a:1:{s:16:\"ext_only_options\";b:1;}');"
+    );
+    theme::tests::content_db(&format!("{users}\n{extra}")).await;
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let writer = Arc::new(writer.unwrap());
+    {
+        let mut write = writer.begin().await.unwrap();
+        for (slug, name, cap) in [
+            ("ext_shop", "Shop | Manager|User role", "read"),
+            ("ext_only_edit", "User Editor", "edit_users"),
+            ("ext_only_promote", "Promoter", "promote_users"),
+            ("ext_only_options", "Options Manager", "manage_options"),
+        ] {
+            let caps = [(cap.to_string(), true)];
+            add_role(&mut write, slug, name, &caps).await.unwrap();
+        }
+        let active = listed(&[text(FILE)]);
+        update_option(&mut write, "active_plugins", &active, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    }
+    hyscribe_db::cache::flush(&saves());
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let theme = Arc::new(Theme::new(true));
+    theme.read_from(&site);
+    let viewer = Arc::new(Viewer::default());
+    let live: Arc<dyn hyscribe_ext::Site> = Arc::new(Live(
+        Through::Own(
+            Some(writer.clone()),
+            site.db.clone(),
+            None,
+            Handle::current(),
+        ),
+        None,
+        theme,
+        Arc::default(),
+        viewer.clone(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+    ));
+    let denied = concat!(
+        r#"Err(SdkError::Denied("#,
+        r#""editable roles need edit_users, promote_users or manage_options"))"#
+    );
+    let expected = concat!(
+        r#"Ok([("administrator", "Administrator"), ("editor", "Editor"), ("author", "Author"), "#,
+        r#"("contributor", "Contributor"), ("subscriber", "Subscriber"), ("ext_shop", "Shop | Manager"), "#,
+        r#"("ext_only_edit", "User Editor"), ("ext_only_promote", "Promoter"), ("ext_only_options", "Options Manager")])"#
+    );
+    let checked = tokio::task::spawn_blocking({
+        let runtime = runtime.clone();
+        move || {
+            let active = [FILE.to_string()];
+            let (request, reports) = runtime.request(&active, None, live);
+            assert!(reports.is_empty(), "{reports:?}");
+            let request = request.unwrap();
+            let ask = || match request.filter("ext_roles", text("editable"), &[]) {
+                Value::String(bytes) => String::from_utf8(bytes).unwrap(),
+                other => format!("{other:?}"),
+            };
+            let mut answers = vec![(0u64, ask())];
+            for user in [701, 702, 703, 704, 1, 705, 706, 707, 0] {
+                viewer.log_in(user, false);
+                answers.push((user, ask()));
+            }
+            answers
+        }
+    })
+    .await
+    .unwrap();
+    for (user, answer) in checked {
+        let want = if matches!(user, 1 | 705 | 706 | 707) {
+            expected
+        } else {
+            denied
+        };
+        assert_eq!(answer, want, "user {user}");
+    }
+    // In cron, no user is acting, so the call is denied.
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "ext_hooks", &text("editable-roles"), None)
+        .await
+        .unwrap();
+    let given = (hyscribe_config::Constants::default(), None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    let ran = write.option_value("ext_ran").await.unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(ran.as_deref(), Some(denied.as_bytes()));
 }

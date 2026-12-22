@@ -25,7 +25,9 @@ pub(crate) struct TestSite {
     options: Mutex<BTreeMap<String, Value>>,
     meta: Mutex<BTreeMap<(u8, u64, String), Vec<Value>>>,
     pub(crate) transients: Mutex<BTreeMap<(bool, String), (Value, i64)>>,
-    roles: Mutex<Vec<(String, Caps)>>,
+    roles: Mutex<Vec<(String, String, Caps)>>,
+    user: AtomicU64,
+    caps: Mutex<Vec<String>>,
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
@@ -65,9 +67,11 @@ fn fails(name: &str) -> Result<(), String> {
 impl TestSite {
     pub(crate) fn new() -> Arc<TestSite> {
         let site = TestSite::default();
+        site.user.store(7, Ordering::Relaxed);
         held(&site.options).insert("ext_bytes".into(), Value::String(vec![0xff]));
         let administrator = (
             "administrator".into(),
+            "Administrator".into(),
             vec![("manage_options".into(), true)],
         );
         held(&site.roles).push(administrator);
@@ -94,6 +98,14 @@ impl TestSite {
 
     pub(crate) fn set_option(&self, name: &str, value: &str) {
         held(&self.options).insert(name.into(), text(value));
+    }
+
+    pub(crate) fn set_user(&self, user: u64) {
+        self.user.store(user, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_caps(&self, caps: &[&str]) {
+        *held(&self.caps) = caps.iter().map(|cap| (*cap).to_owned()).collect();
     }
 }
 
@@ -177,8 +189,8 @@ impl Site for TestSite {
         let roles = held(&self.roles);
         Ok(roles
             .iter()
-            .find(|(held, _)| held == role)
-            .map(|(_, caps)| caps.clone()))
+            .find(|(held, ..)| held == role)
+            .map(|(_, _, caps)| caps.clone()))
     }
 
     fn add_role(
@@ -189,10 +201,10 @@ impl Site for TestSite {
     ) -> Result<bool, String> {
         fails(display_name)?;
         let mut roles = held(&self.roles);
-        if roles.iter().any(|(held, _)| held == role) {
+        if roles.iter().any(|(held, ..)| held == role) {
             return Ok(false);
         }
-        roles.push((role.into(), caps.to_vec()));
+        roles.push((role.into(), display_name.into(), caps.to_vec()));
         Ok(true)
     }
 
@@ -220,19 +232,32 @@ impl Site for TestSite {
         fails(role)?;
         let mut roles = held(&self.roles);
         let before = roles.len();
-        roles.retain(|(held, _)| held != role);
+        roles.retain(|(held, ..)| held != role);
         Ok(roles.len() != before)
     }
 
     fn role_cap(&self, role: &str, cap: &str, grant: Option<bool>) -> Result<bool, String> {
         fails(role)?;
         let mut roles = held(&self.roles);
-        let Some((_, caps)) = roles.iter_mut().find(|(held, _)| held == role) else {
+        let Some((_, _, caps)) = roles.iter_mut().find(|(held, ..)| held == role) else {
             return Ok(false);
         };
         caps.retain(|(held, _)| held != cap);
         caps.extend(grant.map(|grant| (cap.to_string(), grant)));
         Ok(true)
+    }
+
+    fn editable_roles(&self) -> Result<Vec<(String, String)>, String> {
+        let asked = self.option("ext_roles").map(|asked| asked.to_php_string());
+        fails(if asked.as_deref() == Some(b"fail") {
+            "fail"
+        } else {
+            ""
+        })?;
+        Ok(held(&self.roles)
+            .iter()
+            .map(|(slug, name, _)| (slug.clone(), name.clone()))
+            .collect())
     }
 
     fn get_meta(&self, kind: ObjectKind, id: u64, key: &str) -> Result<Vec<Value>, String> {
@@ -390,13 +415,15 @@ impl Site for TestSite {
     }
 
     fn current_user(&self) -> u64 {
-        7
+        self.user.load(Ordering::Relaxed)
     }
 
-    /// Only `edit_posts`, and nothing while the option `ext_hooks` is
-    /// `visitor`.
+    /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
+    /// and nothing while the option `ext_hooks` is `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
-        capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
+        let held =
+            capability == "edit_posts" || held(&self.caps).iter().any(|held| held == capability);
+        held && self.option("ext_hooks") != Some(text("visitor"))
     }
 
     fn create_nonce(&self, action: &str) -> String {
@@ -2588,6 +2615,45 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
         "Ok(true)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
+    Ok(())
+}
+
+/// `roles::editable()` crosses from the guest only for a logged in user
+/// with `edit_users`, `promote_users` or `manage_options`, preserving the
+/// site's order and translating display names without capabilities.
+#[test]
+fn editable_roles_are_checked_ordered_and_translated() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.add_role("zeta", "Shop Manager|User role", &[("read", true)])
+        .unwrap();
+    site.add_role("alpha", "A|B|User role", &[]).unwrap();
+    let request = loaded.request(&site);
+    let ask = || match request.filter("ext_roles", text("editable"), &[]) {
+        Value::String(bytes) => String::from_utf8(bytes).unwrap(),
+        other => format!("{other:?}"),
+    };
+    let denied = concat!(
+        r#"Err(SdkError::Denied("#,
+        r#""editable roles need edit_users, promote_users or manage_options"))"#
+    );
+    // The default user holds only `edit_posts`, and a visitor is denied even
+    // if capabilities were granted.
+    assert_eq!(ask(), denied);
+    site.set_user(0);
+    site.set_caps(&["manage_options"]);
+    assert_eq!(ask(), denied);
+    site.set_user(7);
+    let expected = concat!(
+        r#"Ok([("administrator", "Administrator|User role@default"), "#,
+        r#"("zeta", "Shop Manager|User role@default"), ("alpha", "A|B|User role@default")])"#
+    );
+    for cap in ["edit_users", "promote_users", "manage_options"] {
+        site.set_caps(&[cap]);
+        assert_eq!(ask(), expected, "{cap}");
+    }
+    site.set_option("ext_roles", "fail");
+    assert_eq!(ask(), r#"Err(SdkError::Failed("the database went away"))"#);
     Ok(())
 }
 

@@ -222,6 +222,10 @@ fn refuses_what_the_format_does_not_allow() {
             "[roles]\nnames = ['ext', 'subscriber']\n",
             "subscriber is WordPress's own role: [roles] names its own",
         ),
+        (
+            "[roles]\neditable = 'yes'\n",
+            "[roles] editable must be true or false",
+        ),
         ("[roles]\ncaps = []\n", "[roles] has no key caps"),
         ("[http]\nurls = []\n", "[http] has no key urls"),
         (
@@ -501,6 +505,11 @@ fn the_basics_and_headers_need_their_sdk() {
         (
             "[capabilities]\npost_writes = ['rest']\n",
             "[capabilities] post_writes",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[roles]\neditable = true\n",
+            "[roles] editable",
             ("0.8", "0.9"),
         ),
     ] {

@@ -101,6 +101,9 @@ impl Site for Quiet {
     fn role_cap(&self, _: &str, _: &str, _: Option<bool>) -> Result<bool, String> {
         Ok(false)
     }
+    fn editable_roles(&self) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
     fn get_meta(&self, _: ObjectKind, _: u64, _: &str) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
     }
@@ -379,6 +382,7 @@ pub fn grants() -> Grants {
             .map(|cap| cap.to_string())
             .collect(),
         copy_from: names("author administrator"),
+        editable_roles: true,
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),

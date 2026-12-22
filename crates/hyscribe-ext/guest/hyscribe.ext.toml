@@ -107,6 +107,7 @@ core_capabilities = [
   "edit_theme_options",
 ]
 copy_from = ["author", "administrator"]
+editable = true
 
 [http]
 hosts = ["api.test", "redirect.test"]

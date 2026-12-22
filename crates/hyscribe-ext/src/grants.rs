@@ -61,6 +61,9 @@ pub struct Grants {
     /// `[roles] copy_from`: the roles whose capabilities its roles copy or
     /// are brought in line with (SDK 0.9).
     pub copy_from: BTreeSet<String>,
+    /// `[roles] editable`: whether it may list the site's editable roles,
+    /// slugs and display names only (SDK 0.9).
+    pub editable_roles: bool,
     /// `[capabilities] core_posts`: the WordPress post types it inserts in
     /// `activate` and `upgrade`, `page` alone.
     pub core_posts: BTreeSet<String>,
@@ -611,6 +614,9 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let editable_roles = self
+            .editable_roles
+            .then(|| "the site's editable role slugs and display names".to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -661,6 +667,7 @@ impl Grants {
                     .collect(),
             ),
             ("Roles it copies", self.copy_from.iter().cloned().collect()),
+            ("Reads of roles", editable_roles.into_iter().collect()),
             (
                 "WordPress posts it creates on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
@@ -1020,6 +1027,13 @@ impl Grants {
     pub(crate) fn copy_from(&self, from: &str) -> Result<(), String> {
         allow(self.copy_from.contains(from), || {
             format!("role {from} is not one it copies from in the manifest")
+        })
+    }
+
+    /// `get_editable_roles()`, slugs and display names only.
+    pub(crate) fn editable_roles(&self) -> Result<(), String> {
+        allow(self.editable_roles, || {
+            "[roles] editable is not in the manifest".into()
         })
     }
 

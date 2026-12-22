@@ -143,6 +143,7 @@ async fn odd_roles() {
             (key("bare"), Value::Array(vec![(key("name"), text("Bare"))])),
             (key("flat"), text("flat")),
             (key("nulled"), Value::Null),
+            (key("num"), Value::Array(vec![(key("name"), Value::Int(3))])),
             (
                 key("odd"),
                 Value::Array(vec![
@@ -154,6 +155,10 @@ async fn odd_roles() {
         update_option(write, "wp_user_roles", &roles, None)
             .await
             .unwrap();
+        assert_eq!(
+            editable_roles(write).await.unwrap(),
+            vec![("bare".into(), "Bare".into())]
+        );
         assert_eq!(get_role(write, "bare").await.unwrap(), Some(Vec::new()));
         assert_eq!(get_role(write, "nulled").await.unwrap(), None);
         assert!(set_cap(write, "bare", "read", Some(true)).await.unwrap());
@@ -179,8 +184,13 @@ async fn odd_roles() {
         crate::options::delete_option(write, "wp_user_roles")
             .await
             .unwrap();
+        assert_eq!(editable_roles(write).await.unwrap(), Vec::new());
         assert_eq!(get_role(write, "bare").await.unwrap(), None);
         assert!(add_role(write, "first", "First", &[]).await.unwrap());
+        assert_eq!(
+            editable_roles(write).await.unwrap(),
+            vec![("first".into(), "First".into())]
+        );
         assert_eq!(get_role(write, "first").await.unwrap(), Some(Vec::new()));
     })
     .await;
@@ -196,6 +206,7 @@ async fn roles_return_each_database_error() {
     };
     fails_at_each_step(setup, async |write, ()| {
         get_role(write, "editor").await?;
+        editable_roles(write).await?;
         add_role(write, "oracle_new", "New", &[]).await?;
         set_cap(write, "oracle_new", "read", Some(true)).await?;
         add_role_from(write, "oracle_copy", "Copy", "author").await?;
@@ -218,6 +229,41 @@ async fn syncs_each_capability_to_its_own_value() {
         assert!(sync_role(write, "target", "source").await.unwrap());
         let synced = caps(&[("a", false), ("b", true), ("c", false)]);
         assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+    })
+    .await;
+}
+
+/// `editable_roles()` lists the site's roles as slugs and display names in
+/// stored order, without capabilities, reflecting additions and removals.
+#[tokio::test]
+async fn lists_editable_roles_in_site_order() {
+    rolled_back(async |write| {
+        let pair = |(slug, name): (&str, &str)| (slug.to_string(), name.to_string());
+        let defaults: Vec<(String, String)> = [
+            ("administrator", "Administrator"),
+            ("editor", "Editor"),
+            ("author", "Author"),
+            ("contributor", "Contributor"),
+            ("subscriber", "Subscriber"),
+        ]
+        .into_iter()
+        .map(pair)
+        .collect();
+        assert_eq!(editable_roles(write).await.unwrap(), defaults);
+        let granted = caps(&[("read", true), ("manage_options", true)]);
+        assert!(
+            add_role(write, "zeta", "Zeta Role|User role", &granted)
+                .await
+                .unwrap()
+        );
+        assert!(add_role(write, "alpha", "Alpha", &[]).await.unwrap());
+        let mut expected = defaults.clone();
+        expected.push(pair(("zeta", "Zeta Role|User role")));
+        expected.push(pair(("alpha", "Alpha")));
+        assert_eq!(editable_roles(write).await.unwrap(), expected);
+        assert!(remove_role(write, "contributor").await.unwrap());
+        expected.retain(|(slug, _)| slug != "contributor");
+        assert_eq!(editable_roles(write).await.unwrap(), expected);
     })
     .await;
 }

@@ -28,6 +28,7 @@ fn grants() -> Grants {
         core_capabilities: set(&["edit_pages", "level_9"]),
         copy_from: set(&["editor"]),
         core_posts: set(&["page"]),
+        post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         client: true,
         profiles: true,
@@ -102,6 +103,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "user_request_key_expiration",
         "post_password_required",
         "wp_handle_upload",
+        // It hands the extension what each page sends on a timer.
+        "heartbeat_received",
     ];
     for hook in around {
         let mut named = grants();
@@ -538,6 +541,13 @@ fn names_by_grant() {
         grants.core_post("post"),
         Err("post type post is not in the manifest's [capabilities] core_posts".into())
     );
+    assert_eq!(grants.post_write("rest"), Ok(()));
+    let mut narrow = grants.clone();
+    narrow.post_writes = set(&["rest"]);
+    assert_eq!(
+        narrow.post_write("page"),
+        Err("posts are not written in a page request: not in the manifest's [capabilities] post_writes".into())
+    );
     assert!(grants.host("WWW.google.com"));
     assert!(!grants.host("google.com"));
 }
@@ -684,6 +694,22 @@ fn core_posts_name_pages_alone() {
     }
 }
 
+/// `[capabilities] post_writes` names the kinds of request a post is
+/// written in.
+#[test]
+fn post_writes_name_requests() {
+    let mut grants = grants();
+    for name in ["cron", "Rest", "", "plugins"] {
+        grants.post_writes = set(&["rest", name]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{name} is not a request [capabilities] post_writes names: rest, page and admin"
+            ))
+        );
+    }
+}
+
 #[test]
 fn mail_and_its_attachments() {
     let grants = grants();
@@ -756,6 +782,7 @@ fn lists_what_it_asks_for() {
             "Capabilities of its roles that reach past content",
             "Roles it copies",
             "WordPress posts it creates on activation and upgrade",
+            "Requests it writes its posts in",
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
@@ -781,35 +808,35 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[11].1, ["wp_mail()"]);
     assert_eq!(listed[19].1, ["editor"]);
     assert_eq!(
-        listed[22].1,
+        listed[23].1,
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[23].1, ["WC_REMOVE_ALL_DATA"]);
-    assert_eq!(listed[24].1, ["wpcf7_*"]);
-    assert_eq!(listed[25].1, ["wpcf7_seen"]);
-    assert_eq!(listed[26].1, ["Nonce"]);
-    assert_eq!(listed[27].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(listed[24].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[25].1, ["wpcf7_*"]);
+    assert_eq!(listed[26].1, ["wpcf7_seen"]);
+    assert_eq!(listed[27].1, ["Nonce"]);
+    assert_eq!(listed[28].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[28].1,
+        listed[29].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[30].1, ["wpcf7_submission"]);
-    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
+    assert_eq!(listed[30].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[31].1, ["wpcf7_submission"]);
+    assert_eq!(listed[32].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[33].1, ["cf7_log"]);
     assert_eq!(
-        listed[33].1,
+        listed[34].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(listed[35].1, ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[36].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -818,7 +845,8 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[21].1, ["admin", "page", "rest"]);
+    assert_eq!(listed[37].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 

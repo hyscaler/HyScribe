@@ -371,7 +371,14 @@ struct Mailing(Arc<Mailer>, Handle);
 pub(crate) struct Held(
     std::sync::Mutex<(Arc<Superglobals>, Uploads)>,
     std::sync::atomic::AtomicBool,
+    /// The post writes the request's extensions made.
+    std::sync::atomic::AtomicU32,
 );
+
+/// The most post writes (inserts, updates, trashes, deletes and term writes)
+/// the extensions of one request make, so a hook looping over them cannot
+/// write without end inside the request's time.
+const MAX_POST_WRITES: u32 = 500;
 
 /// The files of a request that arrived, by their `tmp_name`: slices of its
 /// body, as no file is written.
@@ -1514,7 +1521,7 @@ impl hyscribe_ext::Site for Live {
     /// Served in an action as the user acting; `wp_insert_post_data` fires on
     /// this thread between the two database steps, so its callbacks can call back.
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
-        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let posting = self.posting()?;
         let mut args = PostArgs::default();
         given(postarr, &mut args);
         let meta = meta_input(postarr);
@@ -1551,7 +1558,7 @@ impl hyscribe_ext::Site for Live {
 
     /// Served where `insert_post` is; the save's actions are the write's own.
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
-        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let posting = self.posting()?;
         let post_type = own_type(own)?;
         let id = lookup(postarr.as_array().unwrap_or_default(), "ID").map_or(0, Value::to_int);
         let (meta, changes) = (meta_input(postarr), postarr.clone());
@@ -1576,7 +1583,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
-        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let posting = self.posting()?;
         let post_type = own_type(own)?;
         let removal = match removal {
             Removal::Trash => Removed::Trash,
@@ -1634,6 +1641,20 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none()
     }
 
+    /// The kind of request a post write is served in, none in an action.
+    fn serving(&self) -> Option<&'static str> {
+        if self.6.is_some() {
+            return None;
+        }
+        Some(if self.4.rest_reader().is_some() {
+            "rest"
+        } else if self.2.admin() {
+            "admin"
+        } else {
+            "page"
+        })
+    }
+
     fn superglobals(&self) -> Arc<Superglobals> {
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
         lock(&self.7.0).0.clone()
@@ -1683,9 +1704,9 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    /// Served in an action, as the post writes are.
+    /// Served where the post writes are.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
-        self.6.as_ref().ok_or(UNSERVED.to_string())?;
+        self.posting()?;
         let call = call.clone();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write_terms(write, call).await })
@@ -1884,6 +1905,33 @@ impl hyscribe_ext::Site for Live {
 }
 
 impl Live {
+    /// Who a post write is made as: an action's acting user, else the
+    /// request's, which stays out of the page cache and may write
+    /// [`MAX_POST_WRITES`] times at most.
+    fn posting(&self) -> Result<Posting, String> {
+        if let Some(posting) = &self.6 {
+            return Ok(posting.clone());
+        }
+        let site = self.2.site().ok_or(UNSERVED.to_string())?;
+        let written = self.7.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if written >= MAX_POST_WRITES {
+            return Err(format!(
+                "a request writes at most {MAX_POST_WRITES} posts and terms"
+            ));
+        }
+        // What a page view wrote is not a page to keep.
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(Posting {
+            user: self.current(),
+            home: site.home.clone(),
+            admin: format!("{}/hs-admin/", site.home),
+            constants: site.constants,
+            secret: site.secret_key(),
+            shown: site.shown(),
+            uploads: site.uploads.clone(),
+        })
+    }
+
     /// The uploads folder of an action's extensions: `failed` elsewhere,
     /// as `insert_post` is, and without one.
     fn uploads(&self) -> Result<Arc<crate::Uploads>, String> {
@@ -2331,6 +2379,28 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
 /// `running`'s request as the dispatcher of the hooks fired within it.
 pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
     running.request.clone()
+}
+
+/// `do_action( 'shutdown' )` of the request's extensions, once its answer
+/// is built: a task of its own that runs after the response is on its way,
+/// so a callback's work never holds the visitor. What it sends or answers
+/// goes nowhere, as PHP's headers are out by then, and what it faults is
+/// logged.
+pub(crate) fn shutdown(running: Running) {
+    if !running.request.attached("shutdown") {
+        return;
+    }
+    let seen = running.request.reports().len();
+    let calls = dispatch(&running);
+    let served = async move {
+        tokio::task::block_in_place(|| running.request.action("shutdown", &[]));
+        let reports = running.request.reports();
+        log(
+            reports.get(seen..).unwrap_or_default(),
+            &mut std::io::stderr(),
+        );
+    };
+    tokio::spawn(hyscribe_model::hooks::within(Some(calls), served));
 }
 
 /// What an action runs of its extensions, and what it answers: a lifecycle

@@ -7,6 +7,7 @@
 pub mod caps;
 pub mod cookie;
 mod fast_hash;
+pub mod postpass;
 pub mod sessions;
 
 pub use fast_hash::{wp_fast_hash, wp_verify_fast_hash};
@@ -343,17 +344,22 @@ fn phpass(password: &[u8], hash: &[u8]) -> bool {
         return false;
     };
     // Only hashes over 32 bytes get here.
-    let (setting, salt) = (
-        hash.get(..12).unwrap_or_default(),
-        hash.get(4..12).unwrap_or_default(),
-    );
+    let setting = hash.get(..12).unwrap_or_default();
+    hash_equals(&crypt_private(password, setting, rounds), hash)
+}
+
+/// phpass's `crypt_private()`: `setting`'s twelve bytes, then the digest
+/// of `2^rounds` rounds of MD5 over the salt (its bytes 4 to 12) and the
+/// password.
+fn crypt_private(password: &[u8], setting: &[u8], rounds: usize) -> Vec<u8> {
+    let salt = setting.get(4..12).unwrap_or_default();
     let mut digest = md5_raw(&[salt, password].concat());
     for _ in 0..1u32 << rounds {
         digest = md5_raw(&[&digest[..], password].concat());
     }
     let mut out = setting.to_vec();
     out.extend(encode(&digest, PHPASS_ALPHABET, true).bytes());
-    hash_equals(&out, hash)
+    out
 }
 
 /// `wp_salt( $scheme )` for `auth`, `secure_auth`, `logged_in` and `nonce`:

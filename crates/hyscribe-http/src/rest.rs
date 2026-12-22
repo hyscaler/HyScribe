@@ -410,7 +410,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         false => Some(&b"application/x-www-form-urlencoded"[..]),
     };
     let remote = crate::comment_post::client_addr(site, &asked.headers, asked.peer);
-    let postpass = cookie(&cookies, &format!("wp-postpass_{}", Names::new(site).hash)).is_some();
+    let postpass = cookie(&cookies, &format!("wp-postpass_{}", Names::new(site).hash));
     let request = hyscribe_rest::Request {
         method: asked.method.as_str(),
         route: &asked.route,

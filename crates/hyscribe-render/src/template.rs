@@ -322,6 +322,7 @@ impl<'a> Renderer<'a> {
                 loading: Loading::in_the_loop(request.singular || request.feed),
                 oembeds: Default::default(),
                 passwords: Default::default(),
+                cookie_checks: Default::default(),
             },
             assets: Assets::default(),
             open_parts: Vec::new(),

@@ -84,6 +84,8 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
     let (path, query) = target.split_once('?').unwrap();
     let get = parse_str(query.as_bytes()).as_array().unwrap().to_vec();
     let route = super::route(path, &get);
+    // The cookie of the password `secret`, which post 9901 has.
+    let cookie = hyscribe_auth::postpass::hash_post_password_with(b"secret", [3; 6]);
     let user = super::role(who).1;
     let request = Request {
         method: "GET",
@@ -95,7 +97,7 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
         origin: None,
         nonce: (user != 0).then_some(b"%nonce%"),
         remote_addr: b"",
-        postpass,
+        postpass: postpass.then_some(&cookie[..]),
         user_agent: None,
         method_override: None,
         content_type: None,
@@ -276,7 +278,12 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     };
     let content = "&input[fields][]=content";
     let protected = asked(site, "administrator", &query(9901, content), true);
-    assert_eq!(protected.status, 501, "{}", body(&protected));
+    assert_eq!(protected.status, 200, "{}", body(&protected));
+    // A reader who may not edit it sees its content only with a cookie of its password.
+    let hidden = asked(site, "subscriber", &query(9901, content), false);
+    assert!(!body(&hidden).contains("Hidden"), "{}", body(&hidden));
+    let shown = asked(site, "subscriber", &query(9901, content), true);
+    assert!(body(&shown).contains("Hidden"), "{}", body(&shown));
     let embeds = asked(site, "administrator", &query(9902, content), false);
     assert_eq!(embeds.status, 501, "{}", body(&embeds));
     let dates = "&input[fields][]=date&input[fields][]=modified.gmt";

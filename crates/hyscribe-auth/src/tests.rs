@@ -432,3 +432,63 @@ fn generated_characters_reject_biased_bytes() {
     let failing = |_: &mut [u8]| Err(io::Error::other("no source"));
     assert!(sessions::generated(failing, 2, chars).is_err());
 }
+
+/// The salt bytes that `phpass`'s `encode64()` wrote as `chars`.
+fn decoded_salt(chars: &[u8]) -> [u8; 6] {
+    let value = |c: &u8| PHPASS_ALPHABET.iter().position(|a| a == c).unwrap() as u32;
+    let mut salt = [0; 6];
+    for (group, out) in chars.chunks(4).zip(salt.chunks_mut(3)) {
+        let n = group.iter().enumerate().fold(0, |n, (i, c)| n | value(c) << (6 * i));
+        out.copy_from_slice(&n.to_le_bytes()[..3]);
+    }
+    salt
+}
+
+/// A hash PHP's `PasswordHash( 8, true )` made of `pw` (the vector of the
+/// comment post golden) is the one built from its own salt, and verifies.
+#[test]
+fn post_password_hash_is_phpass_portable() {
+    let php = b"$P$BFzroBKJgtcSLIksDUxRimUUJiGnld0";
+    let made = postpass::hash_post_password_with(b"pw", decoded_salt(&php[4..12]));
+    assert_eq!(made, php);
+    assert!(postpass::cookie_matches(b"pw", php));
+    assert!(!postpass::cookie_matches(b"pw2", php));
+    let random = postpass::hash_post_password(b"pw").unwrap();
+    assert_eq!((random.len(), &random[..4]), (34, &b"$P$B"[..]));
+    assert!(postpass::cookie_matches(b"pw", &random));
+}
+
+/// A password over 4096 bytes hashes to `*`, which matches nothing.
+#[test]
+fn post_password_hash_of_a_long_password_is_a_star() {
+    let long = vec![b'a'; 4097];
+    assert_eq!(postpass::hash_post_password_with(&long, [0; 6]), b"*");
+    assert_eq!(postpass::hash_post_password_with(&long[..4096], [0; 6]).len(), 34);
+    let ok = postpass::hash_post_password_with(&long[..4096], [1; 6]);
+    assert!(postpass::cookie_matches(&long[..4096], &ok));
+    assert!(!postpass::cookie_matches(&long, &ok));
+}
+
+/// `post_password_required()`: no password, no need (`0` is none); else the
+/// cookie must be a 34 byte `$P$B` hash of it, whatever else was sent.
+#[test]
+fn post_password_required_follows_php() {
+    let hash = postpass::hash_post_password_with(b"pw", [7; 6]);
+    assert!(!postpass::post_password_required(b"", None));
+    assert!(!postpass::post_password_required(b"0", None));
+    assert!(postpass::post_password_required(b"pw", None));
+    assert!(!postpass::post_password_required(b"pw", Some(&hash)));
+    assert!(postpass::post_password_required(b"other", Some(&hash)));
+    assert!(postpass::post_password_required(b"pw", Some(b"pw")));
+    assert!(postpass::post_password_required(b"pw", Some(b"*")));
+    assert!(postpass::post_password_required(b"pw", Some(b"")));
+    // Other costs, other prefixes and other lengths are no match, and take no time.
+    let mut costly = hash.clone();
+    costly[3] = b'D';
+    assert!(postpass::post_password_required(b"pw", Some(&costly)));
+    assert!(postpass::post_password_required(b"pw", Some(&hash[..33])));
+    assert!(postpass::post_password_required(b"pw", Some(&[&hash[..], b"x"].concat())));
+    let mut other = hash.clone();
+    other[0] = b'#';
+    assert!(postpass::post_password_required(b"pw", Some(&other)));
+}

@@ -400,7 +400,8 @@ fn prepared(
     if lifted {
         rendering.ask(Passwords::Given(post.id));
     }
-    let unlocked = post.password.is_empty() || lifted;
+    let by_cookie = !hyscribe_auth::postpass::post_password_required(&post.password, context.postpass);
+    let unlocked = by_cookie || lifted;
     let open = Post {
         password: Vec::new(),
         ..post.clone()

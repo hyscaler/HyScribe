@@ -194,6 +194,7 @@ fn matches_php() {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         let ours = render_markup(&context, &markup);
         if ours != php {
@@ -249,6 +250,7 @@ fn relative_dates() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     let markup = br#"<!-- wp:post-date {"format":"human-diff"} /-->"#;
     let posted = date::stored_unix("2026-10-27 10:00:00", Zone::Utc);
@@ -278,6 +280,7 @@ fn blocks_without_a_callback_render_their_saved_markup() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     assert_eq!(render(&context, "core/paragraph", &[], b""), None);
     assert_eq!(
@@ -335,6 +338,7 @@ fn bindings_and_the_front_page() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     let html =
         |markup: &str| String::from_utf8(render_markup(&context, markup.as_bytes())).unwrap();
@@ -418,6 +422,7 @@ fn post_terms_match_php() {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         assert_eq!(
             String::from_utf8_lossy(&render_markup(&context, &markup)),
@@ -545,6 +550,7 @@ fn post_navigation_links(scripts: bool) {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         assert_eq!(
             String::from_utf8_lossy(&render_markup(&context, &markup)),
@@ -586,6 +592,7 @@ fn comments_match_php() {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         assert_eq!(
             String::from_utf8_lossy(&render_markup(&context, &markup)),
@@ -626,6 +633,7 @@ fn legacy_comments_need_a_single_post() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     for (markup, class) in [
         (
@@ -671,6 +679,7 @@ fn legacy_comments_run_for_posts_with_comments() {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         let block = &parse_blocks(markup)[0];
         let attrs = block.attrs.as_deref().unwrap();
@@ -711,6 +720,7 @@ fn avatar_defaults_without_options() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     assert_eq!(
         String::from_utf8(render_markup(
@@ -749,6 +759,7 @@ fn avatar_shadows_join_the_border() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     let style = |attributes: &str| {
         let markup = format!("<!-- wp:avatar {attributes} /-->");
@@ -801,6 +812,7 @@ fn comment_form_without_comment_data() {
         loading: Default::default(),
         oembeds: Default::default(),
         passwords: Default::default(),
+        cookie_checks: Default::default(),
     };
     let html =
         String::from_utf8(render_markup(&context, b"<!-- wp:post-comments-form /-->")).unwrap();
@@ -879,6 +891,7 @@ fn footnotes_match_php() {
             loading: Default::default(),
             oembeds: Default::default(),
             passwords: Default::default(),
+            cookie_checks: Default::default(),
         };
         let ours = render_markup(&context, &unhex(fields[0]));
         if ours != unhex(fields[3]) {

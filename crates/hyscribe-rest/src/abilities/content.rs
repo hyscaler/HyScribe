@@ -266,7 +266,7 @@ fn format_post(
     rendering: &mut Rendering,
 ) -> Result<Value, RestError> {
     let can_edit = context.can_for("edit_post", post.id);
-    let required = !Value::String(post.password.clone()).is_empty();
+    let required = hyscribe_auth::postpass::post_password_required(&post.password, context.postpass);
     let withheld = required && !can_edit;
     let wanted = |path: &str| included(path, fields);
     let kind = post.post_type.as_str();
@@ -335,9 +335,6 @@ fn format_post(
         if renders(field) {
             let html = if withheld {
                 Vec::new()
-            } else if required && context.postpass {
-                // A cookie of the post password cannot be checked.
-                return Err(RestError::not_ported());
             } else {
                 let source = if field == "excerpt" {
                     &post.excerpt

@@ -132,7 +132,7 @@ pub(super) async fn submit(
             Failure::Silent
         }));
     }
-    if password_required(post, poster.postpass) {
+    if hyscribe_auth::postpass::post_password_required(&post.password, poster.postpass) {
         return Ok(Err(Failure::Silent));
     }
     let set = async |write: &mut Write<'_>, name| {
@@ -221,17 +221,4 @@ pub(super) async fn options<const N: usize>(
         *value = write.option_value(name).await?.unwrap_or_default();
     }
     Ok(values)
-}
-
-/// `post_password_required()`: a password, unless the `wp-postpass_`
-/// cookie holds its portable phpass hash.
-fn password_required(post: &PostFields, cookie: Option<&[u8]>) -> bool {
-    if is_empty_string(&post.password) {
-        return false;
-    }
-    // `$P$B` hashes take 2^13 rounds, whatever the request sends.
-    match cookie.filter(|hash| hash.starts_with(b"$P$B")) {
-        Some(hash) => !hyscribe_auth::check_password(&post.password, hash),
-        None => true,
-    }
 }

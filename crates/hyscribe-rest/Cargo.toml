@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+hyscribe-auth.workspace = true
 hyscribe-fetch.workspace = true
 hyscribe-image.workspace = true
 hyscribe-kses.workspace = true
@@ -19,7 +20,6 @@ hyscribe-render.workspace = true
 
 [dev-dependencies]
 hyscribe-render = { workspace = true, features = ["fixture-themes"] }
-hyscribe-auth.workspace = true
 hyscribe-testkit.workspace = true
 sha2.workspace = true
 

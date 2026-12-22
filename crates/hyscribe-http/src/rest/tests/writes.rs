@@ -929,7 +929,7 @@ async fn as_user<T: Send + 'static>(
             host: None,
             now: 0,
             remote_addr: client.0,
-            postpass: false,
+            postpass: None,
             user_agent: client.1,
             method_override: None,
             content_type: Some(b"application/json"),

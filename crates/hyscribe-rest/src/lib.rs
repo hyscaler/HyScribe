@@ -221,8 +221,8 @@ pub struct Request<'a> {
     pub nonce: Option<&'a [u8]>,
     /// `$_SERVER['REMOTE_ADDR']`, empty for none.
     pub remote_addr: &'a [u8],
-    /// A `wp-postpass_` cookie was sent.
-    pub postpass: bool,
+    /// The `wp-postpass_` cookie's value, if one was sent.
+    pub postpass: Option<&'a [u8]>,
     /// The `User-Agent` header.
     pub user_agent: Option<&'a [u8]>,
     /// The `X-HTTP-Method-Override` header.
@@ -362,8 +362,8 @@ pub(crate) struct Context<'a> {
     pub(crate) parameters: bool,
     /// `$_SERVER['REMOTE_ADDR']`, empty for none.
     pub(crate) remote_addr: &'a [u8],
-    /// A `wp-postpass_` cookie was sent.
-    pub(crate) postpass: bool,
+    /// The `wp-postpass_` cookie's value, if one was sent.
+    pub(crate) postpass: Option<&'a [u8]>,
     /// The `User-Agent` header.
     pub(crate) user_agent: Option<&'a [u8]>,
     /// `$_SERVER['HTTP_HOST']`.
@@ -601,7 +601,7 @@ pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<St
         now,
         given: (None, b""),
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
         user_agent: None,
     };
     entities::script_modules(&context)
@@ -639,7 +639,7 @@ pub fn preload(
         now,
         given: (None, b""),
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
         user_agent: None,
     };
     let response = match dispatch(&context, (method, route), (params, None), None) {

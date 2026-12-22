@@ -18,7 +18,7 @@ fn context(oracle: &Oracle, user: u64) -> Context<'_> {
         uri: b"/",
         parameters: false,
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
         user_agent: None,
         host: b"",
         now: 0,

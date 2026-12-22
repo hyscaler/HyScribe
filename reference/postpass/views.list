@@ -1,0 +1,26 @@
+# Pages, feeds and REST answers with each cookie state (golden.sh): path, then the
+# Referer sent, - for none or self for the page's own address.
+/?p=1	-
+/?page_id=2	-
+/	-
+/?s=Welcome	-
+/?p=1&feed=comments-rss2	-
+/?feed=rss2	-
+/?feed=atom	-
+/?p=2&feed=comments-atom	-
+/?feed=comments-atom	-
+/?p=1&feed=comments-atom	-
+/?feed=comments-rss2	-
+/?p=1&embed=true	-
+/?page_id=2&embed=true	-
+/?rest_route=/wp/v2/posts/1	-
+/?rest_route=/wp/v2/pages/2	-
+/?rest_route=/wp/v2/posts	-
+/?rest_route=/wp/v2/pages&include=2	-
+/?rest_route=/wp/v2/comments&post=1	-
+/?rest_route=/wp/v2/comments&post=2	-
+/?rest_route=/wp/v2/comments/201	-
+/?rest_route=/wp/v2/posts/1&password=pw	-
+/?rest_route=/wp/v2/search&search=Hello	-
+/?p=1	self
+/?page_id=2	self

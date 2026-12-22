@@ -221,7 +221,7 @@ struct Asked {
     kind: Option<&'static [u8]>,
     post: Vec<(Key, Value)>,
     user: u64,
-    postpass: bool,
+    postpass: Option<&'static [u8]>,
 }
 
 impl Asked {
@@ -236,7 +236,7 @@ impl Asked {
             kind: Some(b"application/json"),
             post: Vec::new(),
             user: super::role(who).1,
-            postpass: false,
+            postpass: None,
         }
     }
 
@@ -549,7 +549,7 @@ fn sticky_posts_have_no_password() {
     assert_eq!(served.status, 400);
     assert!(text_of(&served).contains("A password protected post can not be set to sticky."));
     let with_cookie = Asked {
-        postpass: true,
+        postpass: Some(b"$P$BFzroBKJgtcSLIksDUxRimUUJiGnld0"),
         ..Asked::new(
             "administrator",
             "POST",
@@ -557,7 +557,18 @@ fn sticky_posts_have_no_password() {
             r#"{"sticky":true}"#,
         )
     };
-    assert_eq!(on(&site, &with_cookie, Outcome::Written(1)).1.status, 501);
+    // A cookie that opens the post leaves it unprotected for the check.
+    assert_eq!(on(&site, &with_cookie, Outcome::Written(1)).1.status, 200);
+    let wrong = Asked {
+        postpass: Some(b"$P$BFzroBKJgtcSLIksDUxRimUUJiGnld1"),
+        ..Asked::new(
+            "administrator",
+            "POST",
+            "/wp/v2/posts/1",
+            r#"{"sticky":true}"#,
+        )
+    };
+    assert_eq!(on(&site, &wrong, Outcome::Written(1)).1.status, 400);
     let asked = Asked::new(
         "administrator",
         "POST",

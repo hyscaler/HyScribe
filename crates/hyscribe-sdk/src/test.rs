@@ -9,7 +9,9 @@
 //! which a test fills and reads. The SDK's calls answer from it as the host
 //! does, registrations taken in [`Host::init`] only. A call named in
 //! [`State::fails`] answers `SdkError::Failed`, for a port's error paths;
-//! grants are not checked here but by the host, in the golden suites.
+//! grants are not checked here but by the host, in the golden suites. The
+//! calls the running host does not serve yet ([`UNSERVED`]) are refused as
+//! it refuses them, so a port's tests fail where its pages would.
 //!
 //! ```ignore
 //! let host = hyscribe_sdk::test::Host::<MyPlugin>::new();
@@ -113,6 +115,22 @@ pub struct Customized {
     pub callbacks: Vec<(String, u32)>,
 }
 
+/// What the running host answers a call it does not serve yet.
+pub const NOT_SERVED: &str = "not served by this host yet";
+
+/// The calls the running host does not serve yet, by interface and function
+/// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
+/// as that host does.
+pub const UNSERVED: [&str; 7] = [
+    "theme-setup.register-block-style",
+    "theme-setup.register-block-pattern",
+    "theme-setup.get-mod",
+    "theme-setup.set-mod",
+    "theme-setup.remove-mod",
+    "customize.add",
+    "customize.remove",
+];
+
 /// An HTTP answer: status, headers and body.
 pub type Response = (u16, Vec<(String, Vec<u8>)>, Vec<u8>);
 
@@ -124,6 +142,9 @@ pub struct State {
     /// Calls that answer `SdkError::Failed`, by interface and function as
     /// the WIT names them (`options.get`, `theme-setup.get-mod`).
     pub fails: BTreeSet<&'static str>,
+    /// Calls refused as the running host refuses those it does not serve:
+    /// [`UNSERVED`] in a fresh [`Host`].
+    pub unserved: BTreeSet<&'static str>,
     entries: Vec<Entry>,
     removed: BTreeSet<(String, u32, i32)>,
     chains: Vec<(u64, String, Vec<Other>)>,
@@ -532,7 +553,12 @@ impl<P> Drop for Host<P> {
 impl<P: Plugin> Host<P> {
     /// A fresh site on this thread.
     pub fn new() -> Host<P> {
-        with(|state| *state = State::default());
+        with(|state| {
+            *state = State {
+                unserved: UNSERVED.into(),
+                ..State::default()
+            }
+        });
         Host {
             plugin: PhantomData,
         }

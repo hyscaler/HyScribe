@@ -22,6 +22,7 @@ mod index;
 mod media;
 mod navigation;
 mod oembed;
+mod own_types;
 mod plugins;
 pub(crate) mod posts;
 mod request;
@@ -186,6 +187,33 @@ pub trait Site {
     fn plugins(&self) -> Option<&dyn Plugins> {
         None
     }
+    /// The post types and taxonomies the active extensions registered in
+    /// `init`, in the order registered, none without any.
+    fn registered(&self) -> Vec<Registered> {
+        Vec::new()
+    }
+}
+
+/// A post type or taxonomy an extension registered, as
+/// `register_post_type()` and `register_taxonomy()` took it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Registered {
+    /// `register_post_type( $post_type, $args )`.
+    PostType {
+        /// `$post_type`.
+        name: String,
+        /// `$args`, decoded.
+        args: Value,
+    },
+    /// `register_taxonomy( $taxonomy, $object_type, $args )`.
+    Taxonomy {
+        /// `$taxonomy`.
+        name: String,
+        /// `$object_type`.
+        object_types: Vec<String>,
+        /// `$args`, decoded.
+        args: Value,
+    },
 }
 
 /// The active extensions' REST routes (ADR 0022).

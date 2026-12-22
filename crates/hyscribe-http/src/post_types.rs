@@ -175,6 +175,11 @@ async fn single(
     feed: bool,
 ) -> Result<Served, DbError> {
     let guessed = lookup.guessed();
+    let key = if matches!(lookup, Lookup::Id(_)) {
+        "p"
+    } else {
+        "name"
+    };
     let (names, include) = match lookup {
         Lookup::Path(path) => (Vec::new(), Some(vec![by_path(site, kind, &path).await?])),
         Lookup::Name(name) => {
@@ -193,8 +198,14 @@ async fn single(
         statuses_out: viewer.map(|_| Vec::new()),
         ..PostQuery::default()
     };
-    let found = site.db.posts(&viewer::listing(asked, viewer)).await?;
-    let found = match found.into_iter().next() {
+    let asked = viewer::listing(asked, viewer);
+    let found = match crate::extensions::main_query::hooks(site) {
+        Some(request) => {
+            crate::extensions::main_query::one(site, request, query, key, asked).await?
+        }
+        None => site.db.posts(&asked).await?.into_iter().next(),
+    };
+    let found = match found {
         Some(post) => shown(site, viewer, post, raw_query).await,
         None => None,
     };

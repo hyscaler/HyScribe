@@ -2759,6 +2759,10 @@ function hyscribe_test_catalog( $query ) {
 add_action(
 	'pre_get_posts',
 	function ( $query ) {
+		if ( 'only' === get_option( 'ext_catalog' ) ) {
+			$query->set( 'post__in', array( 851 ) );
+			return;
+		}
 		$state = hyscribe_test_catalog( $query );
 		switch ( $state ) {
 			case 'vars':
@@ -2768,7 +2772,7 @@ add_action(
 				foreach ( $names as $name ) {
 					$got[ $name ] = $query->get( $name );
 				}
-				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular' );
+				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular', 'is_single', 'is_page', 'is_attachment', 'is_404' );
 				$held  = array();
 				foreach ( $tags as $tag ) {
 					if ( $query->$tag() ) {
@@ -2875,6 +2879,10 @@ add_filter(
 add_filter(
 	'posts_clauses',
 	function ( $clauses, $query ) {
+		if ( 'empty' === get_option( 'ext_catalog' ) && $query->is_singular() ) {
+			global $wpdb;
+			$clauses['where'] .= $wpdb->prepare( " AND {$wpdb->posts}.ID = %d", 0 );
+		}
 		$orders = array(
 			'price'      => 'lookup.min_price ASC, lookup.product_id ASC',
 			'price-desc' => 'lookup.max_price DESC, lookup.product_id DESC',

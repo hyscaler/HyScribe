@@ -4271,6 +4271,14 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
         return first;
     }
+    if state == "only" {
+        main_query::set("post__in", &Value::Json("[851]".into())).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    if state == "personal" {
+        superglobals::cookie("ext_pref").map_err(why)?;
+        return Ok(Value::Null);
+    }
     if state == "vars" {
         return answer_vars();
     }
@@ -4332,10 +4340,10 @@ fn answer_vars() -> Answer {
         "post_parent", "fields", "error", "preview", "embed", "tag_id", "author_name",
         "category__in", "post__in", "tag__in", "author__in", "post__not_in",
     ];
-    const TAGS: [&str; 16] = [
+    const TAGS: [&str; 20] = [
         "is_home", "is_front_page", "is_archive", "is_search", "is_feed", "is_paged",
         "is_category", "is_tag", "is_tax", "is_author", "is_date", "is_year", "is_month",
-        "is_day", "is_post_type_archive", "is_singular",
+        "is_day", "is_post_type_archive", "is_singular", "is_single", "is_page", "is_attachment", "is_404",
     ];
     let quoted = |text: &str| json::string(text);
     let mut vars = Vec::new();
@@ -4432,6 +4440,9 @@ fn catalog_order(args: Vec<Value>) -> Answer {
 fn catalog_clauses(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
     let state = catalog();
+    if state == "empty" && main_query::is("is_singular").map_err(why)? {
+        main_query::add_where("ID", "=", &Value::Int(0)).map_err(why)?;
+    }
     if state == "probe" {
         ran(&[&main_query::get("posts_per_page"), &main_query::get("orderby")])?;
         return Ok(value);

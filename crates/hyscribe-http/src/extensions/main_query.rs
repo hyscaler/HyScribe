@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The main query of a list page or a feed as extensions change it (ADR
-//! 0029): the vars `pre_get_posts` may set, read as `WP_Query::get_posts()`
+//! The main query as extensions change it (ADR 0033): the vars `pre_get_posts` may set, read as `WP_Query::get_posts()`
 //! reads them, and the typed clauses of the clause filters. A var
 //! `WP_Query` reads that is not served here is refused when it is set; a
 //! var of the extension's own is kept, as `WP_Query` keeps it.
@@ -10,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
-use hyscribe_model::{PostQuery, TermFilter};
+use hyscribe_ext::{Changed, Request};
+use hyscribe_model::{Post, PostQuery, TermFilter};
 use hyscribe_phpser::{Value, absint, lookup};
 
 use crate::Site;
@@ -278,6 +278,128 @@ impl Flags {
 /// The post types the front end serves that are publicly queryable.
 const QUERYABLE: [&str; 2] = ["post", "attachment"];
 
+/// Without a callback, keep the ordinary post lookups.
+pub(crate) fn hooks(site: &Site) -> Option<&Request> {
+    let request = site.running.as_ref()?.request.as_ref();
+    request.has_main_query_hooks().then_some(request)
+}
+
+fn vars(asked: &HashMap<String, String>) -> BTreeMap<String, Value> {
+    let mut vars: BTreeMap<String, Value> = asked
+        .iter()
+        .filter(|(name, _)| crate::rewrite::is_query_var(name))
+        // `WP::parse_request()` drops a `post_type` that is not publicly
+        // queryable, as `page` is not.
+        .filter(|(name, value)| name.as_str() != "post_type" || QUERYABLE.contains(&value.as_str()))
+        .map(|(name, value)| (name.clone(), Value::String(value.as_bytes().to_vec())))
+        .collect();
+    for (old, name) in [("subpost", "attachment"), ("subpost_id", "attachment_id")] {
+        if let Some(value) = asked.get(old).filter(|v| !v.is_empty()) {
+            vars.insert(name.into(), Value::String(value.as_bytes().to_vec()));
+        }
+    }
+    vars
+}
+
+/// `parse_query()` already called `set_404()`. Only the feed flag survives.
+/// A lookup that merely finds nothing becomes a 404 later, in `handle_404()`.
+fn error(request: &Request, asked: &HashMap<String, String>, feed: bool) -> Changed {
+    let mut vars = vars(asked);
+    if vars.get("p").is_some_and(|p| p.to_int() < 0) {
+        vars.remove("p");
+    }
+    vars.insert("error".into(), Value::String(b"404".to_vec()));
+    let mut flags = BTreeSet::from(["is_main_query".into(), "is_404".into()]);
+    if feed {
+        flags.insert("is_feed".into());
+    }
+    request.main_query(vars, flags)
+}
+
+pub(crate) fn missing(site: &Site, asked: &HashMap<String, String>) {
+    if let Some(request) = hooks(site) {
+        let feed = asked.get("feed").is_some_and(|v| !v.is_empty());
+        error(request, asked, feed);
+    }
+}
+
+/// `p`, `page_id` and `attachment_id` each take precedence over `post__in`.
+/// The caller still checks the type, status and permissions of the row.
+pub(crate) async fn by_id(
+    site: &Site,
+    asked: &HashMap<String, String>,
+    key: &str,
+    id: u64,
+) -> Result<Option<Post>, DbError> {
+    let Some(request) = hooks(site) else {
+        return site.db.post(id).await;
+    };
+    let query = PostQuery {
+        include: Some(vec![id]),
+        statuses_out: Some(Vec::new()),
+        limit: 1,
+        ..PostQuery::default()
+    };
+    one(site, request, asked, key, query).await
+}
+
+/// A singular query keeps its own post selector. PHP builds neither a
+/// taxonomy condition nor a page limit for it. We only consume its first row.
+pub(crate) async fn one(
+    site: &Site,
+    request: &Request,
+    asked: &HashMap<String, String>,
+    key: &str,
+    mut query: PostQuery,
+) -> Result<Option<Post>, DbError> {
+    let feed = asked.get("feed").is_some_and(|v| !v.is_empty());
+    let page = matches!(key, "page_id" | "pagename");
+    let attachment = matches!(key, "attachment_id" | "attachment");
+    // Only a page looked up by path has a queried object before the query.
+    let front = key == "pagename"
+        && site
+            .front_page()
+            .is_some_and(|id| query.include.as_ref().is_some_and(|ids| ids.contains(&id)));
+    let held = [
+        ("is_main_query", true),
+        ("is_singular", true),
+        ("is_single", !page),
+        ("is_page", page),
+        ("is_attachment", attachment),
+        ("is_front_page", front),
+        ("is_feed", feed),
+        ("is_paged", crate::Paging::of(asked).is_paged()),
+    ];
+    let flags = held
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    let mut vars = vars(asked);
+    if let Some(kind) = query
+        .post_types
+        .first()
+        .and_then(|name| site.rewriter.viewable(name))
+    {
+        vars.insert(
+            "post_type".into(),
+            Value::String(kind.name.as_bytes().to_vec()),
+        );
+        if let Some(slug) = kind.query_var.as_ref().and_then(|name| asked.get(name)) {
+            vars.insert("name".into(), Value::String(slug.as_bytes().to_vec()));
+        }
+    }
+    let changed = if crate::asks_404(asked) {
+        error(request, asked, feed)
+    } else {
+        request.main_query(vars, flags)
+    };
+    let by_id = matches!(key, "p" | "page_id" | "attachment_id");
+    apply(&changed, &mut query, by_id);
+    let posts = site.db.main_posts(&query, changed.clauses.as_ref()).await?;
+    Ok(posts.into_iter().next())
+}
+
 /// Runs the main query's hooks over `query`, the request's `asked` vars:
 /// the clauses they added. A refusal leaves the query finding nothing, as
 /// PHP's finds nothing when its SQL fails.
@@ -287,18 +409,14 @@ pub(crate) async fn change(
     flags: &Flags,
     query: &mut PostQuery,
 ) -> Result<Option<Clauses>, DbError> {
-    let Some(running) = &site.running else {
+    let Some(request) = hooks(site) else {
         return Ok(None);
     };
-    let vars: BTreeMap<String, Value> = asked
-        .iter()
-        .filter(|(name, _)| crate::rewrite::is_query_var(name))
-        // `WP::parse_request()` drops a `post_type` that is not publicly
-        // queryable, as `page` is not.
-        .filter(|(name, value)| name.as_str() != "post_type" || QUERYABLE.contains(&value.as_str()))
-        .map(|(name, value)| (name.clone(), Value::String(value.as_bytes().to_vec())))
-        .collect();
-    let changed = running.request.main_query(vars, flags.names());
+    let changed = if crate::asks_404(asked) || crate::date_query(asked).invalid {
+        error(request, asked, flags.feed)
+    } else {
+        request.main_query(vars(asked), flags.names())
+    };
     let get = |name: &str| changed.vars.get(name);
     // A feed lists `posts_per_rss` posts whatever the page size.
     let stored = site.raw_option("posts_per_page");
@@ -311,19 +429,31 @@ pub(crate) async fn change(
         query.limit = per_page;
         query.offset = u32::try_from(crate::offset(paged, per_page.into())).unwrap_or(u32::MAX);
     }
-    if let Some(Some(meta)) = get("meta_query").and_then(super::query::meta_query) {
-        query.meta = Some(meta);
-    }
-    if let Some(Ok(ids)) = get("post__in").map(ids)
-        && !ids.is_empty()
-    {
-        query.include = Some(ids);
-    }
     for clause in get("tax_query")
         .and_then(|value| tax_query(value).ok())
         .unwrap_or_default()
     {
         terms(site, clause, query).await?;
+    }
+    apply(&changed, query, false);
+    Ok(changed.clauses)
+}
+
+/// The changes shared by lists and singular queries. A path already
+/// resolved to an ID must meet both that restriction and `post__in`.
+fn apply(changed: &Changed, query: &mut PostQuery, by_id: bool) {
+    let get = |name: &str| changed.vars.get(name);
+    if let Some(Some(meta)) = get("meta_query").and_then(super::query::meta_query) {
+        query.meta = Some(meta);
+    }
+    if !by_id
+        && let Some(Ok(ids)) = get("post__in").map(ids)
+        && !ids.is_empty()
+    {
+        match &mut query.include {
+            Some(only) => only.retain(|id| ids.contains(id)),
+            None => query.include = Some(ids),
+        }
     }
     if get("orderby").is_some() || get("order").is_some() {
         let by = get("orderby").cloned().unwrap_or(Value::Null);
@@ -334,7 +464,6 @@ pub(crate) async fn change(
     if changed.refused {
         query.include = Some(Vec::new());
     }
-    Ok(changed.clauses)
 }
 
 /// A `tax_query` clause on `query`: terms by `term_taxonomy_id` in any

@@ -2611,6 +2611,115 @@ fn listed(url: &str, page: &str) -> String {
     ids.join(",")
 }
 
+/// The conditional tags before the lookup and on `template_redirect`, and
+/// the filters of `reference/main-query/singular.list`.
+async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &str) {
+    use crate::admin::tests::page_of;
+    let state = async |name: &str| {
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(name.as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &value, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    };
+    state("vars").await;
+    let single = r#""is_singular","is_single""#;
+    let page = r#""is_singular","is_page""#;
+    let attachment = r#""is_singular","is_single","is_attachment""#;
+    let error = r#""is_404""#;
+    for (uri, flags, status) in [
+        ("/?p=851", single, 200),
+        ("/?name=item-a", single, 200),
+        ("/?page_id=2", page, 200),
+        ("/?pagename=sample-page", page, 200),
+        ("/?attachment_id=870", attachment, 200),
+        ("/?attachment=catalogue-photo", attachment, 200),
+        ("/?subpost_id=870", attachment, 200),
+        ("/?p=99999", single, 404),
+        ("/?pagename=absent", page, 404),
+        ("/?attachment_id=99999", attachment, 404),
+        ("/?error=404", error, 404),
+        ("/?p=-1", error, 200),
+        ("/?post_type=ext_product&p=872", single, 200),
+        (
+            "/?p=851&feed=rss2",
+            r#""is_feed","is_singular","is_single""#,
+            200,
+        ),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        delete_option(&mut write, "ext_vars").await.unwrap();
+        write.commit().await.unwrap();
+        let response = live(site, uri, "").await;
+        assert_eq!(response.status(), status, "{uri}");
+        let mut write = writer.begin().await.unwrap();
+        let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+        let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+        assert!(
+            got.ends_with(&format!(r#""flags":[{flags}]}}"#)),
+            "{uri} {got}"
+        );
+        if uri == "/?subpost_id=870" {
+            assert!(got.contains(r#""attachment_id":870"#), "{got}");
+        }
+        if uri == "/?p=-1" {
+            assert!(got.contains(r#""p":0"#) && got.contains(r#""error":"404""#));
+        }
+    }
+    for (mode, uri) in [
+        ("vars", "/?p=99999&ext_ctx=query"),
+        ("empty", "/?p=851&ext_ctx=query"),
+    ] {
+        state(mode).await;
+        let context = page_of(live(site, uri, "").await).await;
+        for tag in ["is_404=true", "is_singular=false", "is_single=false"] {
+            assert!(context.lines().any(|line| line == tag), "{uri} {context}");
+        }
+    }
+    for (mode, uri, status) in [
+        ("empty", "/?p=851", 404),
+        ("empty", "/?page_id=2", 404),
+        ("empty", "/?attachment_id=870", 404),
+        ("empty", "/?post_type=ext_product&p=872", 404),
+        ("only", "/?p=852", 200),
+        ("only", "/?page_id=2", 200),
+        ("only", "/?attachment_id=870", 200),
+        ("only", "/?name=item-b", 301),
+        ("only", "/?pagename=sample-page", 301),
+        ("only", "/?p=871", 404),
+        ("hide", "/?p=852", 200),
+        ("terms", "/?p=852", 200),
+        ("terms", "/?p=858", 404),
+        ("filter", "/?p=851", 404),
+        ("filter", "/?p=852", 200),
+        ("dangling", "/?p=851", 404),
+    ] {
+        state(mode).await;
+        let response = live(site, uri, "").await;
+        assert_eq!(response.status(), status, "{mode} {uri}");
+        if status == 404 {
+            let body = page_of(response).await;
+            assert!(!body.contains("Staff copy") && !body.contains("Item A words"));
+        }
+    }
+    state("only").await;
+    let private = live(site, "/?p=871", cookies).await;
+    assert_eq!(private.status(), 200);
+    assert!(page_of(private).await.contains("Staff copy"));
+    state("personal").await;
+    for uri in [
+        "/?p=851",
+        "/?page_id=2",
+        "/?attachment_id=870",
+        "/?error=404",
+    ] {
+        let response = live(site, uri, "").await;
+        let cacheable = response.extensions().get::<crate::page_cache::Cacheable>();
+        assert!(cacheable.is_none(), "{uri}");
+    }
+}
+
 /// The test extension changes the main query through typed calls as the
 /// plugin it stands in for changes it in PHP, its SQL included
 /// (`reference/main-query/golden.sh`): the posts listed and the pages.
@@ -2677,6 +2786,10 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 38);
+    let extra = include_str!("../../../../../../reference/main-query/singular.sql");
+    raw_sql(&config, extra).await;
+    hyscribe_db::cache::flush(&config);
+    singular_queries(&site, &writer, &cookies).await;
     // A var `WP_Query` reads that the site does not serve is refused.
     let mut write = writer.begin().await.unwrap();
     let probe = Value::String(b"probe".to_vec());

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The main query of a list page or a feed as extensions change it (SDK
+//! The main query of a front end request as extensions change it (SDK
 //! 0.9, ADR 0033): `pre_get_posts` with the query's vars, then
 //! `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` in
 //! `WP_Query::get_posts()`'s order. The `main-query` interface reads and
@@ -27,7 +27,7 @@ const CLAUSE_KEYS: [&str; 7] = [
 ];
 
 /// The conditional tags `is` answers.
-pub(crate) const FLAGS: [&str; 17] = [
+pub(crate) const FLAGS: [&str; 21] = [
     "is_main_query",
     "is_home",
     "is_front_page",
@@ -45,6 +45,10 @@ pub(crate) const FLAGS: [&str; 17] = [
     "is_day",
     "is_post_type_archive",
     "is_singular",
+    "is_single",
+    "is_page",
+    "is_attachment",
+    "is_404",
 ];
 
 /// What the hooks changed: the vars `set` gave, each its last value, and

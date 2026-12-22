@@ -2865,10 +2865,12 @@ async fn route(
     // The post `p`, `page_id` or `attachment_id` names; ID 0 is no post's.
     let target = p.max(id("page_id")).max(attachment);
     if let Some(format) = format.filter(|_| asks_404(query) && target > 0) {
+        extensions::main_query::missing(site, query);
         let post = site.db.post(target).await?;
         return error_404_feed(site, post, raw_query, &current, format).await;
     }
     if (bad || asks_404(query)) && !query.contains_key("feed") {
+        extensions::main_query::missing(site, query);
         if let Some(location) = date_redirect(site, raw_query, query) {
             return Ok(Outcome::Redirect(location));
         }
@@ -2889,12 +2891,12 @@ async fn route(
         });
     }
     // `attachment_id`, or `subpost_id` over it, is get_posts()'s `p`: a post
-    // or page redirects to its link; attachment pages are not served yet.
+    // or page redirects to its link.
     let alone = ["p", "page_id", "name", "pagename", "feed"]
         .iter()
         .all(|k| !query.contains_key(*k));
     if alone && attachment > 0 {
-        let post = site.db.post(attachment).await?;
+        let post = extensions::main_query::by_id(site, query, "attachment_id", attachment).await?;
         if let Some(post) = post.filter(|p| p.post_type == "attachment") {
             return attachment_page::outcome(site, post, raw_query, true).await;
         }
@@ -2908,7 +2910,15 @@ async fn route(
     }
     let single = match single_post(query) {
         Some(single) => Some(single),
-        None => match by_slug(site, raw_query, query, viewer).await? {
+        None => match by_slug(
+            site,
+            raw_query,
+            query,
+            viewer,
+            extensions::main_query::hooks(site),
+        )
+        .await?
+        {
             Some(Slug::Moved(location)) => return Ok(Outcome::Redirect(location)),
             Some(Slug::Attachment(post, asked)) => {
                 return attachment_page::outcome(site, *post, raw_query, asked).await;
@@ -2974,7 +2984,11 @@ async fn route(
     }
     match single {
         Some((name, id, post_type)) => {
-            let post = site.db.post(id).await?;
+            // Slug lookups ran the hooks before deciding whether to guess a redirect.
+            let post = match name {
+                "p" | "page_id" => extensions::main_query::by_id(site, query, name, id).await?,
+                _ => site.db.post(id).await?,
+            };
             // `redirect_canonical()` keeps a redirect to a post the user can
             // see: published, or private and theirs to read.
             let readable = match &post {
@@ -3959,6 +3973,7 @@ async fn by_slug(
     raw_query: Option<&str>,
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
+    hooks: Option<&hyscribe_ext::Request>,
 ) -> Result<Option<Slug>, DbError> {
     let var = |name| query.get(name).map(|v| v.trim()).filter(|v| !v.is_empty());
     let queryable = queryable_post_type(query);
@@ -3967,31 +3982,34 @@ async fn by_slug(
         Some(post) if viewer::seen(site, viewer, &post).await != viewer::Seen::Hidden => Some(post),
         _ => None,
     };
+    let named = async |key: &str, name: &[u8], kind: &str| {
+        let name = String::from_utf8_lossy(name);
+        let attachment = kind == "attachment";
+        let found = match hooks {
+            Some(request) => {
+                let lookup = PostQuery {
+                    names: vec![name.into_owned()],
+                    post_types: vec![kind.into()],
+                    statuses_out: Some(Vec::new()),
+                    limit: 1,
+                    ..PostQuery::default()
+                };
+                extensions::main_query::one(site, request, query, key, lookup).await?
+            }
+            None if attachment || viewer.is_some() => site.db.newest_by_name(&name, kind).await?,
+            None => site.db.post_by_name(&name).await?,
+        };
+        if attachment {
+            narrowed(site, query, found, None).await
+        } else {
+            narrowed(site, query, visible(found).await, viewer).await
+        }
+    };
     let (key, post_type, found, name) = if let Some(name) = var("name") {
         let name = sanitize_title_for_query(name.as_bytes());
-        let post = async {
-            let name = String::from_utf8_lossy(&name);
-            match queryable {
-                Some("attachment") => {
-                    narrowed(
-                        site,
-                        query,
-                        site.db.newest_by_name(&name, "attachment").await?,
-                        None,
-                    )
-                    .await
-                }
-                // A logged in user's query finds the post in any status.
-                _ => {
-                    let found = match viewer {
-                        Some(_) => site.db.newest_by_name(&name, "post").await,
-                        None => site.db.post_by_name(&name).await,
-                    };
-                    narrowed(site, query, visible(found?).await, viewer).await
-                }
-            }
-        };
-        ("name", "post", post.await?, name)
+        let kind = queryable.unwrap_or("post");
+        let post = named("name", &name, kind).await?;
+        ("name", "post", post, name)
     } else if let Some(path) = var("pagename") {
         let parts = page_path(path);
         let post = async {
@@ -4002,9 +4020,23 @@ async fn by_slug(
             };
             // The page for posts lists the posts whatever its status; an
             // attachment at the path is no page, whatever its status.
-            let post = match page_by_path(&parts, &pages).cloned() {
-                Some(p) if site.posts_page() == Some(p.id) => Some(p),
-                post => visible(post.filter(|p| p.post_type == "page")).await,
+            let page = page_by_path(&parts, &pages);
+            let post = match (page, hooks) {
+                (Some(p), _) if site.posts_page() == Some(p.id) => Some(p.clone()),
+                (page, Some(request)) => {
+                    let lookup = PostQuery {
+                        include: Some(vec![page.map_or(0, |p| p.id)]),
+                        post_types: vec!["page".into()],
+                        statuses_out: Some(Vec::new()),
+                        limit: 1,
+                        ..PostQuery::default()
+                    };
+                    let found =
+                        extensions::main_query::one(site, request, query, "pagename", lookup)
+                            .await?;
+                    visible(found).await
+                }
+                (page, None) => visible(page.filter(|p| p.post_type == "page").cloned()).await,
             };
             narrowed(site, query, post, viewer).await
         };
@@ -4017,17 +4049,8 @@ async fn by_slug(
     {
         // get_posts() names the query after the attachment.
         let name = sanitize_title_for_query(&hyscribe_phpser::wp_basename(attachment.as_bytes()));
-        let post = async {
-            let name = String::from_utf8_lossy(&name);
-            narrowed(
-                site,
-                query,
-                site.db.newest_by_name(&name, "attachment").await?,
-                None,
-            )
-            .await
-        };
-        ("attachment", "attachment", post.await?, name)
+        let post = named("attachment", &name, "attachment").await?;
+        ("attachment", "attachment", post, name)
     } else {
         return Ok(None);
     };

@@ -93,7 +93,7 @@ impl Labels {
         let defaults = Labels::defaults(hierarchical);
         Labels {
             name_admin_bar: label("name_admin_bar")
-                .or_else(|| singular)
+                .or(singular)
                 .unwrap_or_else(|| kind.into()),
             view_items: label("view_items").unwrap_or(defaults.view_items),
             menu_name: menu_name.unwrap_or(defaults.menu_name),

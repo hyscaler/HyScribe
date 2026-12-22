@@ -25,7 +25,7 @@ use hyscribe_render::{
 use crate::admin_bar::{About, BarSite, BarView, Browser};
 use crate::assets::Urls;
 use crate::list_table::{
-    Column, Order, Sort, View, bulk_actions, column_headers, fill, months_dropdown,
+    Bulk, Column, Order, Sort, View, bulk_menu, column_headers, fill, months_dropdown,
     ordered_search_box, pagination, query_subtitle, row_actions,
     screen_options as list_screen_options, selected as selected_if, table_description, view_items,
     view_links, without_referer, wp_nonce_field,
@@ -1949,48 +1949,95 @@ fn formats_dropdown(site: &dyn PostsSite, chosen_format: &str) -> String {
     )
 }
 
+/// What both tablenavs of a list print, asked of the extensions once.
+struct Nav {
+    /// The months of the date filter, none when it is disabled.
+    months: Option<Vec<(u32, u32)>>,
+    /// The bulk actions, as `bulk_actions-{$screen}` leaves them.
+    bulk: Vec<Bulk>,
+}
+
+impl Nav {
+    /// `disable_months_dropdown` is asked before the months are read, and
+    /// `bulk_actions-edit-{$post_type}` once.
+    fn new(site: &dyn PostsSite, listing: &Listing) -> Nav {
+        let kind = &listing.kind;
+        let type_name = Value::String(kind.name.as_bytes().to_vec());
+        let disabled =
+            hooks::apply_filters_taking_any("disable_months_dropdown", Value::Bool(false), || {
+                vec![type_name]
+            });
+        let months = disabled
+            .is_empty()
+            .then(|| site.months(&kind.name, listing.trash()));
+        let mut actions: Vec<(String, String)> = vec![if listing.trash() {
+            ("untrash".into(), "Restore".into())
+        } else {
+            ("edit".into(), "Bulk edit".into())
+        }];
+        if site.can(&kind.cap("delete_posts")) {
+            actions.push(if listing.trash() || !site.uses_trash() {
+                ("delete".into(), "Delete permanently".into())
+            } else {
+                ("trash".into(), "Move to Trash".into())
+            });
+        }
+        let hook = format!("bulk_actions-edit-{}", kind.name);
+        let bulk = if hooks::has_filter(&hook) {
+            let answer = hooks::apply_filters_taking_any(&hook, php_array(&actions), Vec::new);
+            bulk_entries(&answer)
+        } else {
+            None
+        };
+        let bulk = bulk.unwrap_or_else(|| {
+            actions
+                .into_iter()
+                .map(|(value, label)| Bulk::Item(value, label))
+                .collect()
+        });
+        Nav { months, bulk }
+    }
+}
+
+/// The bulk actions an extension answered: an action by its value, a group
+/// of them under its label; `None` for an answer that is not an array.
+fn bulk_entries(answer: &Value) -> Option<Vec<Bulk>> {
+    let fits = |(key, value): (&Key, &Value)| {
+        let key = text(&key.to_php_string());
+        (fit_key(&key) && value.as_array().is_none()).then(|| (key, text(&value.to_php_string())))
+    };
+    Some(
+        answer
+            .as_array()?
+            .iter()
+            .filter_map(|(key, value)| match value.as_array() {
+                Some(group) => Some(Bulk::Group(
+                    text(&key.to_php_string()),
+                    group.iter().map(|(k, v)| (k, v)).filter_map(fits).collect(),
+                )),
+                None => fits((key, value)).map(|(key, label)| Bulk::Item(key, label)),
+            })
+            .collect(),
+    )
+}
+
 /// `display_tablenav( $which )` of `listing`, its bulk actions hidden when
 /// it is empty.
 fn tablenav(
     site: &dyn PostsSite,
     listing: &Listing,
     which: &str,
-    months: &[(u32, u32)],
+    nav: &Nav,
     pages: String,
 ) -> String {
     let kind = &listing.kind;
-    let mut actions: Vec<(String, String)> = vec![if listing.trash() {
-        ("untrash".into(), "Restore".into())
-    } else {
-        ("edit".into(), "Bulk edit".into())
-    }];
-    if site.can(&kind.cap("delete_posts")) {
-        actions.push(if listing.trash() || !site.uses_trash() {
-            ("delete".into(), "Delete permanently".into())
-        } else {
-            ("trash".into(), "Move to Trash".into())
-        });
-    }
-    let actions = filtered_entries(
-        &format!("bulk_actions-edit-{}", kind.name),
-        actions,
-        Vec::new,
-    );
-    let actions: Vec<(&str, &str)> = actions
-        .iter()
-        .map(|(value, label)| (value.as_str(), label.as_str()))
-        .collect();
     let empty = listing.posts.is_empty();
     let hidden = if empty { " hidden" } else { "" };
     let type_name = Value::String(kind.name.as_bytes().to_vec());
     let which_value = Value::String(which.as_bytes().to_vec());
     let mut extra = String::new();
     if which == "top" {
-        let disabled =
-            hooks::apply_filters_taking_any("disable_months_dropdown", Value::Bool(false), || {
-                vec![type_name.clone()]
-            });
-        if disabled.is_empty() {
+        if let Some(months) = &nav.months {
             extra.push_str(&months_dropdown(
                 months,
                 &listing.m,
@@ -2019,7 +2066,7 @@ fn tablenav(
     let after = printed("manage_posts_extra_tablenav", &[which_value]);
     format!(
         "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{hidden}\">\n\t\t\t{}\t\t</div>\n\t\t\t\t<div class=\"alignleft actions\">\n\t\t{extra}\t\t</div>\n\t\t{after}{pages}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
-        bulk_actions(which, &actions)
+        bulk_menu(which, &nav.bulk)
     )
 }
 
@@ -2080,7 +2127,7 @@ fn list_content(
 ) -> String {
     let kind = &listing.kind;
     let labels = kind.labels();
-    let months = site.months(&kind.name, listing.trash());
+    let nav = Nav::new(site, listing);
     let extended = listing.mode == "excerpt";
     let visible = columns
         .iter()
@@ -2156,7 +2203,7 @@ fn list_content(
             url,
         )
     };
-    out.push_str(&tablenav(site, listing, "top", &months, pages("top")));
+    out.push_str(&tablenav(site, listing, "top", &nav, pages("top")));
     let rows = post_rows(site, listing, (columns, hidden), visible);
     out.push_str(&format!(
         "<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped {} {}\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
@@ -2168,7 +2215,7 @@ fn list_content(
         column_headers(columns, hidden, &order, &unpaged, 2, false)
     ));
     if !empty {
-        out.push_str(&tablenav(site, listing, "bottom", &months, pages("bottom")));
+        out.push_str(&tablenav(site, listing, "bottom", &nav, pages("bottom")));
     }
     out.push_str("\n</form>\n\n");
     if let Some(first) = listing.posts.first() {

@@ -399,7 +399,16 @@ fn the_trash_needs_delete_posts() {
         mode: "list".into(),
         ..Listing::default()
     };
-    let nav = |role| tablenav(&Role(role), &listing, "bottom", &[], String::new());
+    let nav = |role| {
+        let site = Role(role);
+        tablenav(
+            &site,
+            &listing,
+            "bottom",
+            &Nav::new(&site, &listing),
+            String::new(),
+        )
+    };
     assert!(nav("contributor").contains("value=\"trash\""));
     assert!(!nav("nobody").contains("value=\"trash\""));
 }

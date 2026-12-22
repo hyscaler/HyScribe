@@ -470,13 +470,12 @@ fn a_filter_turns_the_months_off() {
     };
     let nav = |answers: &[(&'static str, &'static str)]| {
         with(answers, || {
-            tablenav(
-                &Role("administrator"),
-                &listing,
-                "top",
-                &[(2026, 12)],
-                String::new(),
-            )
+            let site = Role("administrator");
+            let nav = Nav {
+                months: Nav::new(&site, &listing).months.map(|_| vec![(2026, 12)]),
+                bulk: Vec::new(),
+            };
+            tablenav(&site, &listing, "top", &nav, String::new())
         })
     };
     assert!(nav(&[]).contains("filter-by-date"));
@@ -746,4 +745,67 @@ fn a_type_with_categories_gets_their_column_and_dropdown() {
     let (columns, without) = nav(r#"{"show_ui":true}"#);
     assert!(!columns.contains(&"categories".to_string()));
     assert!(!without.contains("name='cat'"), "{without}");
+}
+
+/// The bulk actions are asked of the extensions once for both menus, and
+/// a group of them prints as an `optgroup`.
+struct Bulky(std::sync::Mutex<usize>);
+
+impl Dispatch for Bulky {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "bulk_actions-edit-ext_item"
+    }
+    fn filter(&self, _: &str, mut value: Value, _: &[Value]) -> Value {
+        *self.0.lock().unwrap() += 1;
+        let stock = json_decode(br#"{"restock":"Restock","a\"b":"x","deep":{"n":1}}"#).unwrap();
+        if let Value::Array(entries) = &mut value {
+            entries.push((Key::String(b"Stock".to_vec()), stock));
+        }
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+#[test]
+fn bulk_actions_are_asked_once_and_may_be_grouped() {
+    let site = Role("administrator");
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let listing = Listing {
+        kind,
+        posts: vec![item()],
+        ..Listing::default()
+    };
+    let asked = Arc::new(Bulky(std::sync::Mutex::new(0)));
+    let dispatch: Arc<dyn Dispatch> = asked.clone();
+    let (top, bottom) = scoped(&dispatch, || {
+        let nav = Nav::new(&site, &listing);
+        (
+            tablenav(&site, &listing, "top", &nav, String::new()),
+            tablenav(&site, &listing, "bottom", &nav, String::new()),
+        )
+    });
+    assert_eq!(*asked.0.lock().unwrap(), 1);
+    for menu in [&top, &bottom] {
+        assert!(menu.contains("<optgroup label=\"Stock\">"), "{menu}");
+        assert!(
+            menu.contains("<option value=\"restock\">Restock</option>"),
+            "{menu}"
+        );
+        assert!(menu.contains("</optgroup>"), "{menu}");
+        assert!(!menu.contains("deep") && !menu.contains("a\"b"), "{menu}");
+    }
+    // An answer that is no array leaves the core actions.
+    let kept = with(&[("bulk_actions-edit-ext_item", "null")], || {
+        tablenav(
+            &site,
+            &listing,
+            "top",
+            &Nav::new(&site, &listing),
+            String::new(),
+        )
+    });
+    assert!(
+        kept.contains("value=\"edit\"") && kept.contains("value=\"trash\""),
+        "{kept}"
+    );
 }

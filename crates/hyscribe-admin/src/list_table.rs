@@ -164,23 +164,57 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
 /// `bulk_actions( $which )`: `actions` are values and labels; the bottom
 /// copy names its fields with a `2`.
 pub fn bulk_actions(which: &str, actions: &[(&str, &str)]) -> String {
+    let items: Vec<Bulk> = actions
+        .iter()
+        .map(|(value, label)| Bulk::Item((*value).into(), (*label).into()))
+        .collect();
+    bulk_menu(which, &items)
+}
+
+/// An entry of a bulk actions menu: an action, or a group of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bulk {
+    /// A value and its label.
+    Item(String, String),
+    /// An `optgroup`: its label and the actions in it.
+    Group(String, Vec<(String, String)>),
+}
+
+/// [`bulk_actions`] of entries that may be grouped, as `bulk_actions()` of
+/// `WP_List_Table` prints them.
+pub fn bulk_menu(which: &str, actions: &[Bulk]) -> String {
     if actions.is_empty() {
         return String::new();
     }
     let two = if which == "bottom" { "2" } else { "" };
-    let mut out = format!(
-        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
-    );
-    for (value, label) in actions {
-        let class = if *value == "edit" {
+    let option = |value: &str, label: &str| {
+        let class = if value == "edit" {
             " class=\"hide-if-no-js\""
         } else {
             ""
         };
-        out.push_str(&format!(
+        format!(
             "\t<option value=\"{}\"{class}>{label}</option>\n",
             esc_attr(value.as_bytes())
-        ));
+        )
+    };
+    let mut out = format!(
+        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
+    );
+    for action in actions {
+        match action {
+            Bulk::Item(value, label) => out.push_str(&option(value, label)),
+            Bulk::Group(label, items) => {
+                out.push_str(&format!(
+                    "\t<optgroup label=\"{}\">\n",
+                    esc_attr(label.as_bytes())
+                ));
+                for (value, label) in items {
+                    out.push_str(&option(value, label));
+                }
+                out.push_str("\t</optgroup>\n");
+            }
+        }
     }
     out.push_str(&format!(
         "</select>\n<input type=\"submit\" name=\"bulk_action\" id=\"doaction{two}\" class=\"button action button-compact\" value=\"Apply\"  />\n"

@@ -8,6 +8,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - What `init` read is kept: the extension loads again at the next request when a transient it read changed, was deleted or ran out, or when it or another extension has written to a table of its own since, so a changed attribute shows without a restart. Without the item, approved, the calls answer as before
 - Options of a plugin by prefix (`woocommerce_*`, `widget_woocommerce_*`) were already accepted under `[capabilities] options`, with the same refusals as for transients' prefixes; nothing changed there
 - Tests: a transient and a statement read in `init`, each loading again after a change and not before, a write and another table refused in `init`, the item refused, its manifest key and SDK version, and its heading and words on the Plugins screen
+- A write made by another process of the installation (`hyscribe cron run`, `hyscribe cache flush`, any command) now loads such an extension again too: the stamp file of the object cache, written and checked whether the cache is on or off, is counted for each sight of another process's write. A write made by SQL outside HyScribe, which replaces no stamp, is not seen until the next change of a transient the extension read, a write here or a restart
+- Matched against PHP: the plugin stand-in registers a taxonomy for a transient's value and each row of its own table; the term pages after a row is added, after the transient changes and after it expires, and after the rows are deleted, are PHP's, replayed over the stamp. The REST API lists core's taxonomies only, as it always has, where PHP lists an extension's with `show_in_rest`
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

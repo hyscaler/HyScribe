@@ -1958,6 +1958,20 @@ async fn the_writes_of_another_process_are_counted() {
     std::fs::rename(&replaced, &stamp).unwrap();
     assert!(counted() > before);
     assert_eq!(db.outside_writes(), seen + 1);
+    // An action's call has no database of its own to look at.
+    let action = Live(
+        Through::Action(mpsc::channel(1).0),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+    );
+    assert!(action.writes("outside-write") >= before);
     db.configure_cache(None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

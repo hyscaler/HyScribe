@@ -11,7 +11,7 @@
 #   state<TAB>path<TAB>status<TAB>hex(first)<TAB>hex(second)
 # The states are those of init-states.list, the SQL of each run before its
 # requests, as another process would make the change. For a term page of
-# ?ext_cat=shoes, ?ext_kind=shoes-kind and ?ext_odd=shoes-odd, first is the
+# ?ext_product_cat=shoes, ?ext_product_tag=shoes-tag and ?ext_cat_plain=shoes-plain, first is the
 # page's title and second its body tag; for the REST API's taxonomies list
 # (/?rest_route=/wp/v2/taxonomies) first is the names it lists in order,
 # joined by commas, and second is empty. Start from a fresh db.sh up and
@@ -48,7 +48,7 @@ get() { curl -s -o "$TMP" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0
 : > "$OUT"
 grep -v '^#' "$HERE/init-states.list" | while IFS=$'\t' read -r state statement; do
   echo "$statement" | sql
-  for path in '/?ext_cat=shoes' '/?ext_kind=shoes-kind' '/?ext_odd=shoes-odd'; do
+  for path in '/?ext_product_cat=shoes' '/?ext_product_tag=shoes-tag' '/?ext_cat_plain=shoes-plain'; do
     status=$(get "$path")
     title=$(php -r 'preg_match( "#<title>.*?</title>#s", file_get_contents( $argv[1] ), $m ); echo $m[0] ?? "";' "$TMP" | xxd -p | tr -d '\n')
     body=$(php -r 'preg_match( "#<body [^>]*>#s", file_get_contents( $argv[1] ), $m ); echo $m[0] ?? "";' "$TMP" | xxd -p | tr -d '\n')

@@ -103,7 +103,9 @@ fn a_command_of_another_process_counts_as_a_write_with_the_cache_off() {
         name: "wordpress_saves".into(),
         ..hyscribe_testkit::fixture_database()
     };
-    let db = runtime.block_on(hyscribe_db::Db::connect(&database)).unwrap();
+    let db = runtime
+        .block_on(hyscribe_db::Db::connect(&database))
+        .unwrap();
     db.configure_cache(Some(hyscribe_db::cache::Settings {
         on: false,
         bytes: 1 << 20,

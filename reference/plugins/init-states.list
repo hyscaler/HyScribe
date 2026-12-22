@@ -1,7 +1,7 @@
 # state<TAB>SQL run before its requests (init-golden.sh, and its replay, run them in order)
 empty	SELECT 1
-row	INSERT INTO wp_ext_log (created, level, message) VALUES ('2026-12-01 10:00:00', 'ext_cat', 'row')
-transient	INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('_transient_ext_cache', 'ext_kind', 'off'), ('_transient_timeout_ext_cache', '4102444800', 'off')
-changed	UPDATE wp_options SET option_value = 'ext_odd' WHERE option_name = '_transient_ext_cache'
+row	INSERT INTO wp_ext_log (created, level, message) VALUES ('2026-12-01 10:00:00', 'ext_product_cat', 'row')
+transient	INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('_transient_ext_cache', 'ext_product_tag', 'off'), ('_transient_timeout_ext_cache', '4102444800', 'off')
+changed	UPDATE wp_options SET option_value = 'ext_cat_plain' WHERE option_name = '_transient_ext_cache'
 expired	UPDATE wp_options SET option_value = '1' WHERE option_name = '_transient_timeout_ext_cache'
 cleared	DELETE FROM wp_ext_log

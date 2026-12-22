@@ -3540,8 +3540,8 @@ fn accounts_round(args: Vec<Value>) -> Answer {
         }
         "fail" => {
             return rounds(&[
-                &users::wp_insert_user("ext_customer", &[("user_login", "fail")]),
                 &users::wp_insert_user("ext_shop", &ann),
+                &users::wp_insert_user("ext_customer", &ann),
                 &users::update_own_account(&[("first_name", "fail")], None),
                 &users::wp_signon("fail", "x", false),
                 &users::start_session(7, false),

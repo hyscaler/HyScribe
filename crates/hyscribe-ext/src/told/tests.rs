@@ -123,6 +123,40 @@ fn a_login_handed_first_needs_its_grant() {
     }
 }
 
+/// A login names its user as the extension's grants read them.
+#[test]
+fn a_login_tells_its_user_field_by_field() {
+    let names = ["ID", "user_login", "display_name"];
+    let data = names.map(|name| (Key::String(name.into()), text("x")));
+    let user = Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: vec![(Key::String(b"data".to_vec()), Value::Array(data.into()))],
+    };
+    let args = [text("ann"), user];
+    let said = |grants: &Grants| {
+        let told = told(grants, "wp_login", &args).unwrap();
+        let told = told.iter().map(hyscribe_phpser::json_encode);
+        let told = told.map(|json| String::from_utf8(json.unwrap()).unwrap());
+        told.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        said(&grants(false, false, &[])),
+        r#""" {"data":{"ID":"x"}}"#
+    );
+    assert_eq!(
+        said(&grants(true, false, &[])),
+        r#""" {"data":{"ID":"x","display_name":"x"}}"#
+    );
+    assert_eq!(
+        said(&grants(true, true, &[])),
+        r#""ann" {"data":{"ID":"x","user_login":"x","display_name":"x"}}"#
+    );
+    // Who logs out is told by their ID alone.
+    let id = [Value::Int(7)];
+    let out = told(&grants(false, false, &[]), "wp_logout", &id);
+    assert_eq!(out.unwrap()[..], id);
+}
+
 /// User meta is told as it is read; every other action's arguments pass.
 #[test]
 fn user_meta_is_told_as_it_is_read() {

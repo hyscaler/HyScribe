@@ -8,7 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A session without a password starts only for the account the same plugin created in the same request, or for the current user. A new account's role is one approved for the plugin and is checked as the account is made: `read` and the plugin's own capabilities, nothing more
 - Passwords are hashed and checked by HyScribe, through the login screen's own code and limits; accounts count for their address with those made by registration, one a request. No hash, key or session token reaches a plugin, and an answer that signs someone in or out is kept by no cache
 - Deliberate differences: a new address of an account that may do more than a customer's needs the current password, which PHP leaves to the plugin, and an account with no role named is refused, where PHP takes the site's default one
-- `user_register` now fires for a new user, without the password, the address and the role, and the fields given as each plugin's grants read them; `illegal_user_logins` is asked for a new user's login and an updated one's
+- `user_register` now fires for a new user, `wp_login` for a login and `wp_logout` for a logout, at the login screen too, without the password, the address and the role, the rest told as each plugin's grants read it; `illegal_user_logins` is asked for a new user's login and an updated one's
 - Tests: PHP's answers, login cookies and rows for 31 requests of a shop's account pages (`reference/accounts/golden.sh`), and each refusal
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent

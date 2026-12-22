@@ -9,8 +9,14 @@ use hyscribe_phpser::{Key, Value};
 
 use crate::Grants;
 
-/// The actions handed a login first, and `register_post` its address too.
-const LOGIN_FIRST: [&str; 3] = ["register_post", "retreive_password", "retrieve_password"];
+/// The actions handed a login first, `register_post` its address too and
+/// `wp_login` its user.
+const LOGIN_FIRST: [&str; 4] = [
+    "register_post",
+    "retreive_password",
+    "retrieve_password",
+    "wp_login",
+];
 
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
@@ -26,7 +32,7 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
         let given = args.iter().zip(0_usize..).map(|(arg, at)| match (at, arg) {
             (0, Value::String(_)) if grants.users(true).is_ok() => arg.clone(),
             (_, Value::String(_)) => Value::String(Vec::new()),
-            _ => arg.clone(),
+            _ => user(grants, arg.clone(), false),
         });
         return Some(Cow::Owned(given.collect()));
     }

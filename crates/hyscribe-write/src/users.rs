@@ -267,7 +267,7 @@ fn before_update(id: u64, found: Option<&(Vec<u8>, UserFields)>) -> Option<Value
 /// A user as an action hands it: a `WP_User` of its row as the database
 /// gives it, without what no extension is handed: the password, its key, the
 /// address, the roles.
-fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
+pub fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
     let id_text = id.to_string();
     let columns = [
         ("ID", id_text.as_bytes()),

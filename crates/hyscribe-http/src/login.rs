@@ -20,10 +20,10 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities};
 use hyscribe_auth::cookie::{generate_auth_cookie, parse_auth_cookie};
 use hyscribe_auth::sessions::Origin;
 use hyscribe_auth::{create_nonce, nonce_tick};
-use hyscribe_model::{Credentials, UserField};
+use hyscribe_model::{Credentials, UserField, hooks};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
-use hyscribe_write::users::{UserData, wp_set_password, wp_update_user};
+use hyscribe_write::users::{UserData, wp_set_password, wp_update_user, wp_user};
 use tokio::runtime::Handle;
 
 use crate::comment_post::Unnamed;
@@ -879,7 +879,7 @@ fn logout(
 }
 
 /// `wp_logout()` of the current user: `wp_destroy_current_session()`, then
-/// the cookies `wp_clear_auth_cookie()` sends.
+/// the cookies `wp_clear_auth_cookie()` sends and the action `wp_logout`.
 pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
     let (user, token) = &reads.current;
     // A visitor has no session token, so no session to end.
@@ -887,6 +887,7 @@ pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
         // A session that cannot be removed expires all the same.
         let _ = sessions.destroy(*user, token, reads.now);
     }
+    hooks::do_action("wp_logout", &[user]);
     let expired = (reads.now - YEAR, reads.now);
     let admin_path = format!("{}hs-admin", names.site_path);
     let auth = [names.auth(false), names.auth(true)];
@@ -1051,14 +1052,33 @@ pub(crate) fn wp_set_auth_cookie(
                 login: reads.now,
             };
             let token = sessions.create(id, expiration, &origin).ok()?;
-            Some(auth_cookies(
-                reads,
-                names,
-                (&user, token.as_bytes()),
-                (remember, secure),
-                salts,
-            ))
+            let session = (&user, token.as_bytes());
+            let cookies = auth_cookies(reads, names, session, (remember, secure), salts);
+            if keeping.signon {
+                fire_wp_login(reads, &user);
+            }
+            Some(cookies)
         })
+}
+
+/// `do_action( 'wp_login', $user->user_login, $user )`, the user as an
+/// action hands them to an extension: without the password hash, the reset
+/// key, the address and the roles. They are read only while one hears it.
+fn fire_wp_login(reads: &LoginReads, user: &Credentials) {
+    if !hooks::has_action("wp_login") {
+        return;
+    }
+    let db = &reads.site.db;
+    let found = reads.reads.wait(db.user(user.id)).unwrap_or_default();
+    let row = hyscribe_db::UserFields {
+        nicename: found.nicename,
+        url: found.url,
+        registered: reads.reads.wait(db.user_registered(user.id)),
+        display_name: found.display_name,
+        ..Default::default()
+    };
+    let account = wp_user(user.id, &user.login, &row);
+    hooks::do_action("wp_login", &[&user.login, &account]);
 }
 
 /// The `User-Agent` a session records.

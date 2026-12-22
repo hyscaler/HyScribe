@@ -2,12 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-22: A search counts its matches only when its page is full
+## 2026-12-22: A search reads and counts its matches at once
 
-- A search page ran two statements that each scanned every post's title, excerpt and content for the words: one for the page and one for the count. A page short of its limit already says how many posts match (the offset plus the posts shown), so the count is now taken only for a full page, or for a short one past the matches. Answers are unchanged, and the home page, archives, feeds and a search with sticky posts keep their two statements
-- Searches stay out of the page cache (ADR 0027): an answer that varies by any made up word is not kept
+- A search page reads its posts and counts its matches concurrently again. The short page optimization that read the page first and sometimes left out the count is removed, so a common search no longer serializes the two scans and a repeated short search answers both statements from the object cache. Answers are unchanged
+- Search statements have stable keys: their `LIKE` patterns escape the search without a changing placeholder, and an ordinary posts search is neither volatile nor secret. Searches stay out of the page cache (ADR 0027), so a warm home page has a whole page cache advantage that a search does not
 - The tests of the debug-only statement checks of the writer are skipped in a release build, so the cost measurements run with `--release` again
-- Measured over 5,000 posts of about 2 KB, as database time: a search statement 80 to 100 ms, its count 77 to 110 ms, so a search with few matches now costs one scan instead of two; one with many matches is read and counted one after the other
+- The two ignored measurements over 5,000 posts remain, covering the separate and concurrent statements and whole search pages with the object cache on and off
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

@@ -2736,6 +2736,25 @@ async fn search_feeds_are_not_sorted_by_relevance() {
     );
 }
 
+/// A repeated search answers both its page and its count from the object
+/// cache, including when the first page is short enough to give the count.
+#[tokio::test]
+async fn a_repeated_search_reads_both_statements_from_the_cache() {
+    let site = fixture_site(None).await;
+    let _cache = hyscribe_testkit::cache::on(&site.db).await;
+    let query = HashMap::from([("s".to_string(), "hello".to_string())]);
+    let posts = post_query(&site, &query, false, vec![], false);
+    let read = || list(&site, &query, false, (posts.clone(), Resolved::default()), None);
+    let (first, _) = read().await.unwrap();
+    assert_eq!(first.request.posts.len(), 1);
+    assert_eq!(first.request.found_posts, 1);
+    let hits = site.db.cache_stats().hits;
+    let (second, _) = read().await.unwrap();
+    assert_eq!(site.db.cache_stats().hits, hits + 2);
+    assert_eq!(second.request.posts, first.request.posts);
+    assert_eq!(second.request.found_posts, first.request.found_posts);
+}
+
 /// parse_search() runs only for a search with something in it, so an
 /// empty `sentence` search asks for no term.
 #[tokio::test]

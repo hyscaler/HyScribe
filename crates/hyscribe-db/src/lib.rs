@@ -431,7 +431,8 @@ impl Db {
 
     /// The rows `sql` selects, without those holding a secret when
     /// `unsecret`, from the object cache when it holds them.
-    async fn read(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+    async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        self.site.expand(&mut sql);
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
             return self.fetch(sql, unsecret).await;
         };
@@ -465,6 +466,20 @@ impl Db {
     async fn one(&self, sql: Sql) -> Result<Record, DbError> {
         let first = self.optional(sql).await?;
         first.ok_or(sqlx::Error::RowNotFound).map_err(db_error)
+    }
+
+    /// Keeps the comment types `types` out of this site's comment lists,
+    /// feeds, counts and queries, as WordPress's own `note` and `reaction`
+    /// are: the types the active extensions declare private. A name that
+    /// is not lower case letters, digits and `_`, at most 20 bytes, is
+    /// ignored.
+    pub fn set_private_comment_types(&self, types: &[String]) {
+        self.site.set_private(types);
+    }
+
+    /// The comment types [`Db::set_private_comment_types`] kept.
+    pub fn private_comment_types(&self) -> Vec<String> {
+        self.site.private()
     }
 
     /// What the object cache holds and has answered for this site.
@@ -1164,7 +1179,7 @@ impl Db {
     pub async fn comments(&self, post_id: u64) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt ASC, comment_ID ASC",
         );
         sql.bind(Bind::Int(post_id));
@@ -1183,7 +1198,7 @@ impl Db {
     ) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ('note', 'reaction') \
+             WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ({hidden}) \
              AND comment_author_email = ?",
         );
         sql.bind(Bind::Int(post_id));
@@ -1221,7 +1236,7 @@ impl Db {
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE (? IS NULL AND (post_status = 'publish' \
              OR (post_status = 'inherit' AND post_type = 'attachment')) OR comment_post_ID = ?) \
-             AND comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+             AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt DESC LIMIT ?",
         );
         sql.bind(Bind::Maybe(post));
@@ -1237,7 +1252,7 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE post_status = 'publish' AND comment_approved = '1' \
-             AND comment_type NOT IN ('note', 'reaction') \
+             AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?",
         );
         sql.bind(Bind::Int(limit));
@@ -1253,7 +1268,7 @@ impl Db {
         limit: u64,
     ) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
-            " FROM {prefix}comments WHERE comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+            " FROM {prefix}comments WHERE comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              AND comment_post_ID IN (SELECT ID FROM {prefix}posts WHERE ",
         );
         post_criteria(&mut sql, query);
@@ -1465,7 +1480,7 @@ impl Db {
              COUNT(CASE WHEN comment_approved = 'spam' THEN 1 END) AS spam, \
              COUNT(CASE WHEN comment_approved = 'trash' THEN 1 END) AS trash, \
              COUNT(CASE WHEN user_id = ? AND comment_approved IN ('0', '1') THEN 1 END) AS mine \
-             FROM {prefix}comments WHERE comment_type NOT IN ('note', 'reaction')",
+             FROM {prefix}comments WHERE comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Int(user));
         post_filter(&mut sql, post);
@@ -3055,7 +3070,7 @@ fn post_filter(sql: &mut Sql, post: u64) {
 
 /// The `WHERE` of `filter`.
 fn comment_filter(sql: &mut Sql, filter: &CommentFilter<'_>) {
-    sql.push("comment_type NOT IN ('note', 'reaction')");
+    sql.push("comment_type NOT IN ({hidden})");
     post_filter(sql, filter.post);
     sql.push(" AND comment_approved IN (");
     list(sql, filter.approved.iter().map(|v| Bind::Text((*v).into())));
@@ -3102,6 +3117,7 @@ pub enum StatusOrder {
 }
 
 /// SQL assembled only from fixed fragments, with bound values.
+#[derive(Clone)]
 struct Sql {
     text: String,
     binds: Vec<Bind>,

@@ -137,6 +137,9 @@ send = [
   "X-Robots-Tag",
 ]
 
+[comments]
+private_types = ["ext_private"]
+
 [users]
 profiles = true
 logins = true

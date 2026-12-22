@@ -866,6 +866,38 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
 }
 
+/// The comment types a plugin keeps private are those of its manifest for
+/// as long as it is active, approved or not, and follow the manifest when
+/// it changes.
+#[test]
+fn the_private_comment_types_are_the_active_plugins_manifest_types() {
+    let (_dir, folder, runtime) = installed();
+    let active = files(&[FILE, "missing/missing.php"]);
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
+    // Asked again, it answers from what it kept: a manifest of the same
+    // size and time, rewritten, is not read again.
+    let path = folder.join(manifest::FILE);
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let same = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_privatf");
+    std::fs::write(&path, same).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
+    assert!(runtime.private_comment_types(&[]).is_empty());
+    assert!(
+        runtime
+            .private_comment_types(&files(&["missing/missing.php"]))
+            .is_empty()
+    );
+    // Read again when the manifest changes, and once more when it goes back.
+    let changed = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_other");
+    std::fs::write(folder.join(manifest::FILE), format!("{changed}\n")).unwrap();
+    assert_eq!(runtime.private_comment_types(&active), ["ext_other"]);
+    std::fs::write(folder.join(manifest::FILE), MANIFEST).unwrap();
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
+}
+
 /// Each permission of the test extension refused alone: no call of its
 /// `init` traps or fails, and it loads, unless the transcript of answers its
 /// `init` checks itself against (`IN_INIT`) changed with the refusal; that

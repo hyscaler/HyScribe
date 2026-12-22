@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 use hashlink::LinkedHashMap;
 use hyscribe_config::{Database, Mode, ObjectCache};
 
-use crate::Bind;
 use crate::record::Record;
+use crate::{Bind, Sql};
 
 /// A WordPress core table, by its name without the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -562,6 +562,8 @@ pub(crate) struct Site {
     /// The autoloaded options decoded from an answer the store holds, gone
     /// with it.
     alloptions: Mutex<Option<Decoded>>,
+    /// The comment types the active extensions keep private.
+    private: RwLock<Vec<String>>,
     hits: AtomicU64,
     misses: AtomicU64,
     refused: AtomicU64,
@@ -609,7 +611,52 @@ impl Site {
             evicted: AtomicU64::new(0),
             unsettled: AtomicUsize::new(0),
             alloptions: Mutex::new(None),
+            private: RwLock::default(),
         }
+    }
+
+    /// Keeps `types` out of the lists and counts that leave out notes and
+    /// reactions, and out of the comment queries: each a name of lower case
+    /// letters, digits and `_` of at most 20 bytes, which a quoted SQL
+    /// string holds as it is; any other is dropped.
+    pub(crate) fn set_private(&self, types: &[String]) {
+        let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        let fit = |kind: &&String| (1..=20).contains(&kind.len()) && kind.bytes().all(named);
+        let kept: Vec<String> = types.iter().filter(fit).cloned().collect();
+        *self.private.write().unwrap_or_else(PoisonError::into_inner) = kept;
+    }
+
+    /// The types [`Site::set_private`] kept.
+    pub(crate) fn private(&self) -> Vec<String> {
+        self.private
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Expand `{hidden}` (notes, reactions and private types) and `{private}`
+    /// (extensions alone) from the names checked by [`Site::set_private`].
+    /// `{private}` of none is a name no type can have.
+    pub(crate) fn expand(&self, sql: &mut Sql) {
+        if !sql.text.contains("{hidden}") && !sql.text.contains("{private}") {
+            return;
+        }
+        let held = self.private();
+        let quoted: Vec<String> = held.iter().map(|kind| format!("'{kind}'")).collect();
+        let private = if quoted.is_empty() {
+            "'-'".to_owned()
+        } else {
+            quoted.join(", ")
+        };
+        let hidden = quoted
+            .iter()
+            .fold("'note', 'reaction'".to_owned(), |all, kind| {
+                format!("{all}, {kind}")
+            });
+        sql.text = sql
+            .text
+            .replace("{hidden}", &hidden)
+            .replace("{private}", &private);
     }
 
     /// The state of `config`'s site, made on first use with the settings

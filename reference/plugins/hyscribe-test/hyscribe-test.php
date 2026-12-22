@@ -107,7 +107,25 @@
  *   two pages as a store plugin creates its own, and writes terms, term meta
  *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
  *   keeping what they answered in `ext_locale`
+ * - comments of the type `ext_private` are left out of every comment query
+ *   and comment feed, as WooCommerce leaves out its order notes (the
+ *   manifest's `[comments] private_types`)
  */
+
+add_filter(
+	'comments_clauses',
+	function ( $clauses ) {
+		$clauses['where'] .= ( $clauses['where'] ? ' AND ' : '' ) . " comment_type != 'ext_private' ";
+		return $clauses;
+	}
+);
+
+add_filter(
+	'comment_feed_where',
+	function ( $where ) {
+		return $where . " AND comment_type != 'ext_private' ";
+	}
+);
 
 add_action(
 	'ext_event',

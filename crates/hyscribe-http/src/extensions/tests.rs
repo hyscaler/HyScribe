@@ -1553,7 +1553,9 @@ async fn a_user_is_edited_by_themselves_or_who_edits_users() {
         Arc::new(|cap: &str, args: &[Value]| cap == "edit_user" && args == [Value::Int(704)]),
     );
     assert_eq!(edits(&live).await, only(subscriber));
-    // An action's acting user, then the cron's no one.
+    // An action's acting user, then the cron's no one: neither has a REST
+    // route's user.
+    *lock(&live.4.rest) = None;
     for (user, expected) in [(1, every), (subscriber, only(subscriber)), (0, [None; 6])] {
         let acting = Posting { user, ..posting() };
         Arc::get_mut(&mut live).unwrap().6 = Some(acting);

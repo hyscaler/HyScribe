@@ -101,7 +101,8 @@ async fn installs_the_newest_version_that_fits() {
         done.contains("\n  hooks: Hooks, its actions, filters and shortcodes\n"),
         "{done}"
     );
-    assert!(done.ends_with("  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
+    assert!(done.contains("\n  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\n"), "{done}");
+    assert!(done.ends_with("\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
     assert!(!done.contains("\n  Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);

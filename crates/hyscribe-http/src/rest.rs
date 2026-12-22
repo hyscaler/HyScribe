@@ -84,33 +84,22 @@ struct Routes<'a> {
     token: Vec<u8>,
 }
 
-impl Routes<'_> {
-    /// `args` with the headers of a batch's request, which its first
-    /// argument carries, cut to those the manifest of extension `ext`
-    /// lets it read (`[headers] read`).
-    fn readable(&self, ext: usize, args: &[Value]) -> Vec<Value> {
-        let grants = self.running.request.grants(ext);
-        let mut args = args.to_vec();
-        if let Some(Value::Array(entries)) = args.first_mut() {
-            for (key, headers) in entries.iter_mut() {
-                if let (true, Value::Array(sent)) = (key.to_php_string() == b"headers", headers) {
-                    let reads = |name: &Key| {
-                        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
-                        grants.is_some_and(|grants| grants.reads(&name))
-                    };
-                    sent.retain(|(name, _)| reads(name));
-                }
+/// `args`, a callback's, with the headers of a batch's request cut to those
+/// its extension `reads` (`[headers] read`): the request is the one argument
+/// of a route's permission and main callbacks, and the second of an
+/// argument's `validate_callback` and `sanitize_callback`, whose first is
+/// the value, left as it is whatever its keys.
+fn with_read_headers(args: &[Value], reads: &dyn Fn(&str) -> bool) -> Vec<Value> {
+    let mut args = args.to_vec();
+    let request = usize::from(args.len() > 1);
+    if let Some(Value::Array(entries)) = args.get_mut(request) {
+        for (key, headers) in entries.iter_mut() {
+            if let (true, Value::Array(sent)) = (key.to_php_string() == b"headers", headers) {
+                sent.retain(|(name, _)| reads(&String::from_utf8_lossy(&name.to_php_string())));
             }
         }
-        args
     }
-}
-
-/// Whether `callback` of `route` is given the request, as its permission
-/// and main callbacks are; an argument's callback is given a value,
-/// whatever its keys.
-fn carries_request(route: &hyscribe_rest::PluginRoute, callback: u32) -> bool {
-    callback == route.permission || callback == route.callback
+    args
 }
 
 impl hyscribe_rest::Plugins for Routes<'_> {
@@ -149,11 +138,10 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         self.running.viewer.set(user, Arc::new(can));
         let token = if user == 0 { &[][..] } else { &self.token[..] };
         self.running.viewer.session(token);
-        let args = if carries_request(route, callback) {
-            self.readable(route.place.0, args)
-        } else {
-            args.to_vec()
-        };
+        let grants = self.running.request.grants(route.place.0);
+        let args = with_read_headers(args, &|name| {
+            grants.is_some_and(|grants| grants.reads(name))
+        });
         self.running.request.route(route.place, callback, &args)
     }
 

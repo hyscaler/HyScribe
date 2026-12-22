@@ -1017,7 +1017,10 @@ fn the_conditional_tags_name_a_post_or_a_term() {
         text("Hello World"),
         text("hello-world"),
     ] {
-        assert_eq!(is(&single, "is_single", &[wanted.clone()]), Ok(true));
+        assert_eq!(
+            is(&single, "is_single", std::slice::from_ref(&wanted)),
+            Ok(true)
+        );
         assert_eq!(is(&page, "is_single", &[wanted]), Ok(false));
     }
     assert_eq!(
@@ -1060,9 +1063,15 @@ fn the_conditional_tags_name_a_post_or_a_term() {
     let category = archive(Taxonomy::Category, Some(term.clone()));
     let tag = archive(Taxonomy::Tag, Some(term));
     for wanted in [text("5"), Value::Int(5), text("News Room"), text("news")] {
-        assert_eq!(is(&category, "is_category", &[wanted.clone()]), Ok(true));
-        assert_eq!(is(&tag, "is_tag", &[wanted.clone()]), Ok(true));
-        assert_eq!(is(&category, "is_tag", &[wanted.clone()]), Ok(false));
+        assert_eq!(
+            is(&category, "is_category", std::slice::from_ref(&wanted)),
+            Ok(true)
+        );
+        assert_eq!(is(&tag, "is_tag", std::slice::from_ref(&wanted)), Ok(true));
+        assert_eq!(
+            is(&category, "is_tag", std::slice::from_ref(&wanted)),
+            Ok(false)
+        );
         assert_eq!(is(&tag, "is_category", &[wanted]), Ok(false));
     }
     assert_eq!(

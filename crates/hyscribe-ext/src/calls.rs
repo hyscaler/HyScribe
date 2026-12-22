@@ -2489,21 +2489,23 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
 /// The most modules one script module imports.
 const MODULE_DEPENDENCIES: usize = 128;
 
+/// `register-module`'s arguments: id, source, dependencies, version,
+/// `in_footer` and `fetchpriority`.
+type ModuleArgs = (
+    String,
+    String,
+    Vec<(String, bool)>,
+    Option<String>,
+    bool,
+    String,
+);
+
 /// `wp_register_script_module()` (SDK 0.9): the id outside core's
 /// `@wordpress/` names, the source a file of `public/`, the dependencies
 /// named, the fetch priority one of PHP's (`auto` for any other, as PHP
 /// falls back to it).
-fn register_module(
-    state: &State,
-    (id, src, deps, version, in_footer, fetchpriority): (
-        String,
-        String,
-        Vec<(String, bool)>,
-        Option<String>,
-        bool,
-        String,
-    ),
-) -> Result<(), SdkError> {
+fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
+    let (id, src, deps, version, in_footer, fetchpriority) = args;
     if id.is_empty() || id.starts_with("@wordpress/") {
         return Err(SdkError::Invalid(format!(
             "{id} is not an id an extension registers a script module under"

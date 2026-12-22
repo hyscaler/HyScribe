@@ -13,10 +13,11 @@ $user = static fn() => array(
 	'role'       => 'editor',
 );
 
-// A visitor's comment, as the comment form's request gives it.
+// A visitor's comment, as the comment form's request gives it, `$_SERVER`
+// slashed as wp_magic_quotes() leaves it.
 $post_comment = function () {
 	$_SERVER['REMOTE_ADDR']     = '127.0.0.1';
-	$_SERVER['HTTP_USER_AGENT'] = "HyScribe's Test";
+	$_SERVER['HTTP_USER_AGENT'] = wp_slash( "HyScribe's Test" );
 	wp_new_comment(
 		wp_slash(
 			array(

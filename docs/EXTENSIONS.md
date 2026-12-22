@@ -98,6 +98,11 @@ cookies = ["cf7_pref"]                  # SDK 0.8: cookies it reads, a name or a
 set_cookies = ["cf7_*"]                 # SDK 0.9: cookies it sets and clears, the same way
 script_cookies = ["cf7_seen"]           # SDK 0.9: those of them the page's scripts read (not HttpOnly)
 
+[admin]                                 # SDK 0.9
+dashboard_widgets = ["wpcf7_dashboard"] # ids of the dashboard widgets it adds
+bar_nodes = ["wpcf7-bar"]               # ids of the admin bar items it adds
+core_settings = ["permalink"]           # the core Settings screens it adds sections and fields to (only Permalinks)
+
 [headers]                               # SDK 0.9
 read = ["Cart-Token"]                   # request headers it reads in REST requests, never a credential, a cookie or the client's address
 send = ["X-Robots-Tag", "Cart-Token"]   # response headers it sends, never a cookie, a security header or an Access-Control one

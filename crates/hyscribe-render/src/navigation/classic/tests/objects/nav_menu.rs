@@ -742,3 +742,113 @@ fn objects_answers_of_the_wrong_type_are_not_taken() {
     let long = [("wp_nav_menu_objects", many)];
     assert_eq!(printed(hooked(&site, args, &long).0), plain);
 }
+
+const MENU_ARGS: &str = r#"{"theme_location":"menu-1","fallback_cb":false}"#;
+
+/// The items `wp_nav_menu_objects` is handed, as the walker would print them.
+fn handed(site: &Menus) -> Vec<(Key, Value)> {
+    let (_, fired) = hooked(site, MENU_ARGS, &[]);
+    let at = fired
+        .iter()
+        .position(|(hook, ..)| hook == "wp_nav_menu_objects")
+        .unwrap();
+    items_of(&fired[at].1)
+}
+
+/// The items `nav_menu_item_title` was handed, in the order they print.
+fn shown(site: &Menus, answer: Vec<(Key, Value)>) -> Vec<Value> {
+    let answers = [("wp_nav_menu_objects", Value::Array(answer))];
+    let (_, fired) = hooked(site, MENU_ARGS, &answers);
+    fired
+        .iter()
+        .filter(|(hook, ..)| hook == "nav_menu_item_title")
+        .map(|(_, _, args)| args[0].clone())
+        .collect()
+}
+
+fn named(item: &Value) -> Vec<Vec<u8>> {
+    let Value::Object { properties, .. } = item else {
+        panic!("{item:?}");
+    };
+    properties
+        .iter()
+        .map(|(key, _)| key.to_php_string())
+        .collect()
+}
+
+/// An item with the classes a callback sets as a string, one given as an
+/// array of its properties and one added are read back as such; none of
+/// the properties core reads is kept twice.
+#[test]
+fn objects_answers_are_read_back_as_items() {
+    let site = golden_site();
+    let mut answer = handed(&site);
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let ids: Vec<String> = answer
+        .iter()
+        .map(|(_, item)| text(&property(item, "ID")))
+        .collect();
+    set(&mut answer[0].1, "classes", string("solo"));
+    set(&mut answer[1].1, "classes", string(""));
+    let Value::Object { properties, .. } = answer[2].1.clone() else {
+        panic!();
+    };
+    answer[2].1 = Value::Array(properties);
+    let mut added = answer[0].1.clone();
+    for (name, value) in [
+        ("ID", Value::Int(90001)),
+        ("db_id", Value::Int(90001)),
+        ("menu_item_parent", Value::Int(0)),
+        ("menu_order", Value::Int(90)),
+        ("ext_own", string("mine")),
+    ] {
+        set(&mut added, name, value);
+    }
+    answer.push((Key::Int(90), added));
+    let seen = shown(&site, answer);
+    assert_eq!(seen.len(), 12);
+    for item in &seen {
+        let mut names = named(item);
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "{item:?}");
+    }
+    let by = |id: &str| {
+        seen.iter()
+            .find(|item| text(&property(item, "ID")) == id)
+            .unwrap()
+    };
+    let classes = |item: &Value| items_of(&property(item, "classes")).len();
+    assert_eq!(classes(by(&ids[0])), 1);
+    assert_eq!(
+        text(&items_of(&property(by(&ids[0]), "classes"))[0].1),
+        "solo"
+    );
+    assert_eq!(classes(by(&ids[1])), 0);
+    assert!(!property(by(&ids[2]), "title").is_empty());
+    let new = by("90001");
+    assert_eq!(text(&property(new, "post_type")), "nav_menu_item");
+    assert_eq!(text(&property(new, "ext_own")), "mine");
+}
+
+/// An answer may hold as many items as were handed and 4096 more.
+#[test]
+fn objects_answers_may_add_a_bounded_number_of_items() {
+    let site = golden_site();
+    let base = handed(&site);
+    let with = |extra: usize| {
+        let mut answer = base.clone();
+        for at in 0..extra {
+            let mut item = base[0].1.clone();
+            let id = i64::try_from(100_000 + at).unwrap();
+            set(&mut item, "ID", Value::Int(id));
+            set(&mut item, "db_id", Value::Int(id));
+            set(&mut item, "menu_item_parent", Value::Int(0));
+            answer.push((Key::Int(id), item));
+        }
+        shown(&site, answer).len()
+    };
+    assert_eq!(with(4096), base.len() + 4096);
+    assert_eq!(with(4097), base.len());
+}

@@ -733,3 +733,64 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(answer, Value::Int(7));
     });
 }
+
+struct Odd;
+
+/// A flag's filter counts an answer of any type by PHP's truth, and leaves
+/// the flag as it was without an extension or for arguments that cannot
+/// cross.
+#[test]
+fn a_flag_filter_counts_an_answer_by_php_truth() {
+    for (answer, truth) in [
+        (Value::Bool(true), true),
+        (Value::Bool(false), false),
+        (Value::Int(1), true),
+        (Value::Int(0), false),
+        (text("yes"), true),
+        (text("0"), false),
+        (text(""), false),
+        (Value::Null, false),
+        (texts(&[]), false),
+        (texts(&["x"]), true),
+    ] {
+        let (answering, dispatch) = fixed(answer.clone());
+        for flag in [true, false] {
+            let got = scoped(&dispatch, || {
+                apply_filters_truthy("post_password_required", flag, &[&1_i64])
+            });
+            assert_eq!(got, truth, "{answer:?} for {flag}");
+        }
+        assert_eq!(seen(&answering).len(), 2);
+    }
+    assert!(apply_filters_truthy("unattached", true, &[]));
+    assert!(!apply_filters_truthy("unattached", false, &[]));
+    let (answering, dispatch) = fixed(Value::Bool(false));
+    let got = scoped(&dispatch, || {
+        apply_filters_truthy("post_password_required", true, &[&Odd])
+    });
+    assert!(got && seen(&answering).is_empty());
+}
+
+/// The untyped filter with lazy arguments makes them only for an attached
+/// hook, and takes an answer of any type.
+#[test]
+fn untyped_filters_make_their_arguments_when_attached() {
+    let made = std::cell::Cell::new(0);
+    let args = || {
+        made.set(made.get() + 1);
+        vec![Value::Int(7)]
+    };
+    let kept = apply_filters_among_untyped_with("unattached", Value::Bool(true), args, Vec::new());
+    assert_eq!((kept, made.get()), (Value::Bool(true), 0));
+    let (answering, dispatch) = fixed(Value::Int(1));
+    let got = scoped(&dispatch, || {
+        apply_filters_among_untyped_with(
+            "wp_kses_force_legacy_parser",
+            Value::Bool(false),
+            args,
+            Vec::new(),
+        )
+    });
+    assert_eq!((got, made.get()), (Value::Int(1), 1));
+    assert_eq!(seen(&answering)[0].2, [Value::Int(7)]);
+}

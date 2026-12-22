@@ -1038,3 +1038,138 @@ fn avatar_urls_are_gravatars() {
     let expected = "https://secure.gravatar.com/avatar/?s=96&d=mm&f=y&r=g";
     assert_eq!(String::from_utf8(forced).unwrap(), expected);
 }
+
+/// Answers `post_password_required` with `answer`, and notes that it ran.
+struct PasswordFilter {
+    answer: Value,
+    ran: std::sync::atomic::AtomicBool,
+}
+
+impl hyscribe_model::hooks::Dispatch for PasswordFilter {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_password_required"
+    }
+
+    fn filter(&self, hook: &str, _value: Value, args: &[Value]) -> Value {
+        assert_eq!(hook, "post_password_required");
+        assert_eq!(args.len(), 1);
+        self.ran.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.answer.clone()
+    }
+
+    fn action(&self, _hook: &str, _args: &[Value]) {}
+}
+
+/// A post with a password is hidden from a visitor without its cookie, and
+/// an extension's `post_password_required` answer counts by PHP's truth:
+/// anything not empty keeps it hidden, an empty one lets it show.
+#[test]
+fn an_extension_s_password_answer_counts_by_php_truth() {
+    let theme = twentytwentyfive();
+    let site = Fixture::default();
+    let context = Context {
+        theme: &theme,
+        site: &site,
+        request: &Request::default(),
+        post_id: None,
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    let post = Post {
+        id: 7,
+        password: b"pw".to_vec(),
+        ..Post::default()
+    };
+    assert!(context.password_required(&post));
+    let open = Post {
+        password: Vec::new(),
+        ..post.clone()
+    };
+    assert!(!context.password_required(&open));
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    for (answer, required) in [
+        (Value::Bool(true), true),
+        (Value::Int(1), true),
+        (text("yes"), true),
+        (Value::Bool(false), false),
+        (Value::Int(0), false),
+        (text("0"), false),
+        (text(""), false),
+        (Value::Null, false),
+        (Value::Array(Vec::new()), false),
+    ] {
+        let filter = std::sync::Arc::new(PasswordFilter {
+            answer: answer.clone(),
+            ran: false.into(),
+        });
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = filter.clone();
+        let (protected, unprotected) = hyscribe_model::hooks::scoped(&dispatch, || {
+            (
+                context.password_required(&post),
+                context.password_required(&open),
+            )
+        });
+        assert_eq!(protected, required, "{answer:?}");
+        assert_eq!(
+            unprotected, required,
+            "{answer:?} on a post with no password"
+        );
+        assert!(filter.ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}
+
+/// The cookie that is the hash of a post's password opens it, one that is
+/// not does not, and one request hashes at most 32 different passwords.
+#[test]
+fn a_cookie_opens_only_the_post_it_is_the_hash_of() {
+    let theme = twentytwentyfive();
+    let site = Fixture::default();
+    let hash = hyscribe_auth::postpass::hash_post_password_with(b"pw", [1; 6]);
+    let asking = |cookie: Option<Vec<u8>>| Request {
+        postpass: cookie,
+        ..Request::default()
+    };
+    let with = |request: &Request| Context {
+        theme: &theme,
+        site: &site,
+        request,
+        post_id: None,
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    };
+    let post = |password: &str| Post {
+        id: 7,
+        password: password.as_bytes().to_vec(),
+        ..Post::default()
+    };
+    let request = asking(Some(hash));
+    let context = with(&request);
+    assert!(!context.password_required(&post("pw")));
+    assert!(!context.password_required(&post("pw")), "from the memo");
+    assert!(context.password_required(&post("other")));
+    for n in 0..40 {
+        assert!(context.password_required(&post(&format!("x{n}"))));
+    }
+    assert!(
+        !context.password_required(&post("pw")),
+        "still the first check's"
+    );
+    let request = asking(Some(b"$P$Bnotahash".to_vec()));
+    assert!(with(&request).password_required(&post("pw")));
+    let request = asking(None);
+    assert!(with(&request).password_required(&post("pw")));
+}

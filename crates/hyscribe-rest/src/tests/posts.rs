@@ -713,6 +713,7 @@ fn numeric_sample_slugs_keep_their_suffix() {
         parameters: false,
         remote_addr: b"",
         postpass: None,
+        postpass_checks: Default::default(),
         user_agent: None,
         host: b"",
         now: 0,

@@ -266,7 +266,7 @@ fn can_read_post(context: &Context, params: &Params, post: &Post) -> bool {
         && (!matches!(params.get("post"), Some(Value::Array(_))) || posts.len() == 1))
         || params.get("id").is_some_and(|id| !id.is_empty());
     let unlocked = requested && can_access_password(context, params, post);
-    let asks = hyscribe_auth::postpass::post_password_required(&post.password, context.postpass);
+    let asks = context.post_password_required(&post.password);
     if asks && !unlocked {
         return context.can_for("edit_post", post.id);
     }

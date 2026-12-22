@@ -5,7 +5,7 @@
 //! `prepare_attributes_for_render()` leaves them.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
-use hyscribe_model::hooks::{apply_filters, apply_filters_among_with};
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with};
 use hyscribe_model::{Comment, Post, StatusFilter, User};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_trim, urlencode};
 
@@ -55,13 +55,12 @@ pub(crate) struct Context<'a> {
     pub(crate) passwords: Passwords,
     /// The passwords the request's `wp-postpass_` cookie was checked
     /// against, and whether it opened each; every copy shares them.
-    pub(crate) cookie_checks: std::rc::Rc<std::cell::RefCell<Vec<(Vec<u8>, bool)>>>,
+    pub(crate) cookie_checks: std::rc::Rc<std::cell::RefCell<hyscribe_auth::postpass::Checks>>,
     /// The terms query block's context and the term template's.
     pub(crate) terms: TermContext,
 }
 
 /// How many different post passwords one render hashes the cookie against.
-const MAX_COOKIE_CHECKS: usize = 32;
 
 /// Which posts ask for their password: a page asks for each's, and the REST
 /// API's `check_password_required()` filter lets some go without.
@@ -269,33 +268,20 @@ impl Context<'_> {
                 Passwords::Given(id) if id == post.id => false,
                 _ => !self.site.can_edit_post(post.id),
             };
-        let filtered = apply_filters_among_with(
+        let filtered = apply_filters_among_untyped_with(
             "post_password_required",
             Value::Bool(wanted),
             || vec![crate::post::wp_post(post)],
             Vec::new(),
         );
-        matches!(filtered, Value::Bool(true))
+        !filtered.is_empty()
     }
 
     /// Whether the `wp-postpass_` cookie fails to open a post with
-    /// `password`. Each distinct password is hashed once for the request,
-    /// and past `MAX_COOKIE_CHECKS` of them none opens: a page of posts
-    /// with a password each is no way to make the server hash for long.
+    /// `password`, each distinct password hashed once for the request.
     fn cookie_required(&self, password: &[u8]) -> bool {
-        let Some(cookie) = self.request.postpass.as_deref() else {
-            return true;
-        };
-        let mut checked = self.cookie_checks.borrow_mut();
-        if let Some((_, matched)) = checked.iter().find(|(known, _)| known == password) {
-            return !matched;
-        }
-        if checked.len() >= MAX_COOKIE_CHECKS {
-            return true;
-        }
-        let matched = hyscribe_auth::postpass::cookie_matches(password, cookie);
-        checked.push((password.to_vec(), matched));
-        !matched
+        let cookie = self.request.postpass.as_deref();
+        self.cookie_checks.borrow_mut().required(password, cookie)
     }
 
     /// The post in the `postId` context: outside a query block, the main

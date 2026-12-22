@@ -157,9 +157,16 @@ pub(crate) fn postpass_request(
     site: &Site,
     headers: &HeaderMap,
 ) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
-    let jar = cookies(headers.get_all(header::COOKIE).iter().map(HeaderValue::as_bytes));
+    let jar = cookies(
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .map(HeaderValue::as_bytes),
+    );
     let name = format!("wp-postpass_{}", Names::new(site).hash);
-    let referer = headers.get(header::REFERER).map(|value| value.as_bytes().to_vec());
+    let referer = headers
+        .get(header::REFERER)
+        .map(|value| value.as_bytes().to_vec());
     (cookie(&jar, &name).map(<[u8]>::to_vec), referer)
 }
 
@@ -885,9 +892,15 @@ fn wp_get_referer(reads: &LoginReads, asked: &Asked, request: &Request) -> Optio
         .request("_wp_http_referer")
         .filter(|referer| !referer.is_empty())
         .and_then(Value::as_bytes);
-    let sent = asked.headers.get(header::REFERER).map(HeaderValue::as_bytes);
+    let sent = asked
+        .headers
+        .get(header::REFERER)
+        .map(HeaderValue::as_bytes);
     let raw = given.or(sent.filter(|sent| !hyscribe_phpser::is_empty_string(sent)))?;
-    let query = asked.query.as_deref().map_or(String::new(), |q| format!("?{q}"));
+    let query = asked
+        .query
+        .as_deref()
+        .map_or(String::new(), |q| format!("?{q}"));
     let uri = format!("{PATH}{query}");
     let here = format!("{}{uri}", reads.site.home.trim_end_matches('/'));
     if raw == uri.as_bytes() || raw == here.as_bytes() {
@@ -940,16 +953,17 @@ fn postpass(
     }
     let limiter = &reads.site.limiter;
     let Some(_turn) = limiter.turn(reads.address()) else {
-        return busy();
+        return busy(reads, headers);
     };
     let Some(_check) = limiter.checks.start() else {
-        return busy();
+        return busy(reads, headers);
     };
     let Ok(hash) = hyscribe_auth::postpass::hash_post_password(password) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
     };
     let day = 10 * DAY;
-    let expires = hyscribe_model::hooks::apply_filters("post_password_expires", reads.now + day, &[]);
+    let expires =
+        hyscribe_model::hooks::apply_filters("post_password_expires", reads.now + day, &[]);
     let secure = redirect_to
         .as_deref()
         .filter(|to| !hyscribe_phpser::is_empty_string(to))
@@ -966,15 +980,25 @@ fn postpass(
 }
 
 /// A turn or a permit that did not come in time: nothing is hashed, and
-/// the visitor tries again.
-fn busy() -> (StatusCode, Vec<u8>) {
-    (StatusCode::SERVICE_UNAVAILABLE, Vec::new())
+/// the visitor is asked to try again.
+fn busy(
+    reads: &LoginReads,
+    headers: &mut Vec<(header::HeaderName, String)>,
+) -> (StatusCode, Vec<u8>) {
+    headers.push((header::RETRY_AFTER, "1".to_string()));
+    let message = "<p>Too many requests at once. Please try again in a moment.</p>";
+    let page = hyscribe_admin::die::page(reads.site.public(), "WordPress &rsaquo; Error", message);
+    (StatusCode::SERVICE_UNAVAILABLE, page)
 }
 
 /// PHP's critical error page, for the `TypeError` that an array given as
 /// `redirect_to` raises.
 fn fatal(reads: &LoginReads) -> (StatusCode, Vec<u8>) {
-    let page = hyscribe_admin::die::page(reads.site.public(), "WordPress &rsaquo; Error", crate::CRITICAL_MAILED);
+    let page = hyscribe_admin::die::page(
+        reads.site.public(),
+        "WordPress &rsaquo; Error",
+        crate::CRITICAL_MAILED,
+    );
     (StatusCode::INTERNAL_SERVER_ERROR, page)
 }
 

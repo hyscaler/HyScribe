@@ -1220,7 +1220,15 @@ async fn a_password_form_waits_for_its_turn_and_permit() {
     assert!(held.is_some());
     let capped = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
     assert_eq!(capped.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(capped.headers.get_all(header::SET_COOKIE).iter().all(|c| !c.to_str().unwrap().starts_with("wp-postpass_")));
+    assert_eq!(capped.headers[header::RETRY_AFTER], "1");
+    assert!(capped.body.contains("Please try again in a moment."));
+    assert!(
+        capped
+            .headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .all(|c| !c.to_str().unwrap().starts_with("wp-postpass_"))
+    );
     let unhashed = send_form("redirect_to=%2F%3Fp%3D1").await;
     assert_eq!(unhashed.status, StatusCode::FOUND);
     drop(held);

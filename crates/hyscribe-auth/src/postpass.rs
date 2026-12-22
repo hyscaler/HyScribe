@@ -61,3 +61,33 @@ pub fn post_password_required(post_password: &[u8], cookie: Option<&[u8]>) -> bo
     }
     cookie.is_none_or(|cookie| !cookie_matches(post_password, cookie))
 }
+
+/// How many different passwords one request's cookie is checked against.
+pub const MAX_CHECKS: usize = 32;
+
+/// The checks of one request's cookie: each distinct password is hashed
+/// once, and past [`MAX_CHECKS`] of them none opens, so a list of posts
+/// with a password each is no way to make the server hash for long.
+#[derive(Default)]
+pub struct Checks(Vec<(Vec<u8>, bool)>);
+
+impl Checks {
+    /// [`post_password_required`], remembering the answer.
+    pub fn required(&mut self, post_password: &[u8], cookie: Option<&[u8]>) -> bool {
+        if is_empty_string(post_password) {
+            return false;
+        }
+        let Some(cookie) = cookie else {
+            return true;
+        };
+        if let Some((_, matched)) = self.0.iter().find(|(known, _)| known == post_password) {
+            return !matched;
+        }
+        if self.0.len() >= MAX_CHECKS {
+            return true;
+        }
+        let matched = cookie_matches(post_password, cookie);
+        self.0.push((post_password.to_vec(), matched));
+        !matched
+    }
+}

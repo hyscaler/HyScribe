@@ -266,7 +266,7 @@ fn format_post(
     rendering: &mut Rendering,
 ) -> Result<Value, RestError> {
     let can_edit = context.can_for("edit_post", post.id);
-    let required = hyscribe_auth::postpass::post_password_required(&post.password, context.postpass);
+    let required = context.post_password_required(&post.password);
     let withheld = required && !can_edit;
     let wanted = |path: &str| included(path, fields);
     let kind = post.post_type.as_str();

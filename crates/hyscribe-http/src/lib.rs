@@ -1770,7 +1770,8 @@ async fn page(
         )
             .into_response(),
         Outcome::Feed(mut page, feed) => {
-            (page.request.postpass, page.request.referer) = login::postpass_request(&site, &headers);
+            (page.request.postpass, page.request.referer) =
+                login::postpass_request(&site, &headers);
             let page = requested(*page, &original, &uri);
             feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
@@ -1793,7 +1794,8 @@ async fn page(
             let embed = embeds(&query, &uri, page.request.singular);
             page.request.embed = embed;
             page.request.commenter = comment_post::commenter(&site, &headers);
-            (page.request.postpass, page.request.referer) = login::postpass_request(&site, &headers);
+            (page.request.postpass, page.request.referer) =
+                login::postpass_request(&site, &headers);
             let mut response =
                 html(render(&site, requested(*page, &original, &uri), viewer.clone()).await);
             if embed {

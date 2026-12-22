@@ -364,6 +364,9 @@ pub(crate) struct Context<'a> {
     pub(crate) remote_addr: &'a [u8],
     /// The `wp-postpass_` cookie's value, if one was sent.
     pub(crate) postpass: Option<&'a [u8]>,
+    /// The passwords that cookie was checked against; a request and its
+    /// embedded and batched requests share them.
+    postpass_checks: std::sync::Arc<std::sync::Mutex<hyscribe_auth::postpass::Checks>>,
     /// The `User-Agent` header.
     pub(crate) user_agent: Option<&'a [u8]>,
     /// `$_SERVER['HTTP_HOST']`.
@@ -376,6 +379,16 @@ pub(crate) struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// `post_password_required()` before its filter for a post with
+    /// `password`, each distinct password hashed once for the request.
+    pub(crate) fn post_password_required(&self, password: &[u8]) -> bool {
+        let mut checks = self
+            .postpass_checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        checks.required(password, self.postpass)
+    }
+
     /// `current_user_can( $cap )`.
     pub(crate) fn can(&self, cap: &str) -> bool {
         self.site.can(self.user, cap, &[])
@@ -602,6 +615,7 @@ pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<St
         given: (None, b""),
         remote_addr: b"",
         postpass: None,
+        postpass_checks: Default::default(),
         user_agent: None,
     };
     entities::script_modules(&context)
@@ -640,6 +654,7 @@ pub fn preload(
         given: (None, b""),
         remote_addr: b"",
         postpass: None,
+        postpass_checks: Default::default(),
         user_agent: None,
     };
     let response = match dispatch(&context, (method, route), (params, None), None) {
@@ -811,6 +826,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
             .any(|source| gives_parameters(source)),
         remote_addr: request.remote_addr,
         postpass: request.postpass,
+        postpass_checks: Default::default(),
         user_agent: request.user_agent,
         host: request.host.unwrap_or_default(),
         now: request.now,

@@ -438,7 +438,10 @@ fn decoded_salt(chars: &[u8]) -> [u8; 6] {
     let value = |c: &u8| PHPASS_ALPHABET.iter().position(|a| a == c).unwrap() as u32;
     let mut salt = [0; 6];
     for (group, out) in chars.chunks(4).zip(salt.chunks_mut(3)) {
-        let n = group.iter().enumerate().fold(0, |n, (i, c)| n | value(c) << (6 * i));
+        let n = group
+            .iter()
+            .enumerate()
+            .fold(0, |n, (i, c)| n | value(c) << (6 * i));
         out.copy_from_slice(&n.to_le_bytes()[..3]);
     }
     salt
@@ -463,7 +466,10 @@ fn post_password_hash_is_phpass_portable() {
 fn post_password_hash_of_a_long_password_is_a_star() {
     let long = vec![b'a'; 4097];
     assert_eq!(postpass::hash_post_password_with(&long, [0; 6]), b"*");
-    assert_eq!(postpass::hash_post_password_with(&long[..4096], [0; 6]).len(), 34);
+    assert_eq!(
+        postpass::hash_post_password_with(&long[..4096], [0; 6]).len(),
+        34
+    );
     let ok = postpass::hash_post_password_with(&long[..4096], [1; 6]);
     assert!(postpass::cookie_matches(&long[..4096], &ok));
     assert!(!postpass::cookie_matches(&long, &ok));
@@ -487,8 +493,45 @@ fn post_password_required_follows_php() {
     costly[3] = b'D';
     assert!(postpass::post_password_required(b"pw", Some(&costly)));
     assert!(postpass::post_password_required(b"pw", Some(&hash[..33])));
-    assert!(postpass::post_password_required(b"pw", Some(&[&hash[..], b"x"].concat())));
+    assert!(postpass::post_password_required(
+        b"pw",
+        Some(&[&hash[..], b"x"].concat())
+    ));
     let mut other = hash.clone();
     other[0] = b'#';
     assert!(postpass::post_password_required(b"pw", Some(&other)));
+}
+
+/// A request's checks hash each password once, answer as
+/// `post_password_required` does, and past 32 different passwords open none.
+#[test]
+fn a_requests_checks_are_memoised_and_capped() {
+    let hash = postpass::hash_post_password_with(b"pw", [7; 6]);
+    let mut checks = postpass::Checks::default();
+    assert!(!checks.required(b"", Some(&hash)));
+    assert!(!checks.required(b"0", None));
+    assert!(checks.required(b"pw", None));
+    assert!(!checks.required(b"pw", Some(&hash)));
+    assert!(!checks.required(b"pw", Some(&hash)));
+    assert!(checks.required(b"other", Some(&hash)));
+    let mut full = postpass::Checks::default();
+    for n in 0..postpass::MAX_CHECKS {
+        assert!(full.required(format!("x{n}").as_bytes(), Some(&hash)));
+    }
+    assert!(
+        full.required(b"pw", Some(&hash)),
+        "the 33rd password is not checked"
+    );
+    assert!(
+        full.required(b"x0", Some(&hash)),
+        "a remembered one answers as before"
+    );
+    let mut last = postpass::Checks::default();
+    for n in 0..postpass::MAX_CHECKS - 1 {
+        last.required(format!("x{n}").as_bytes(), Some(&hash));
+    }
+    assert!(
+        !last.required(b"pw", Some(&hash)),
+        "the 32nd password is checked"
+    );
 }

@@ -508,6 +508,28 @@ pub fn apply_filters_among_untyped(hook: &str, value: Value, core: Vec<CoreFilte
     filters_among(hook, value, || Some(Vec::new()), core, false)
 }
 
+/// [`apply_filters_among_untyped`] with arguments that are made only when an
+/// extension has a callback on `hook`.
+pub fn apply_filters_among_untyped_with(
+    hook: &str,
+    value: Value,
+    args: impl FnOnce() -> Vec<Value>,
+    core: Vec<CoreFilter<'_>>,
+) -> Value {
+    filters_among(hook, value, || Some(args()), core, false)
+}
+
+/// `(bool) apply_filters( $hook, $value, ...$args )` of a flag: an answer
+/// of any type counts by PHP's truth, and one that faults or cannot be read
+/// leaves the flag as it was.
+pub fn apply_filters_truthy(hook: &str, value: bool, args: &[&dyn Any]) -> bool {
+    let given = args
+        .iter()
+        .map(|arg| to_php(*arg))
+        .collect::<Option<Vec<_>>>();
+    !filters_among(hook, Value::Bool(value), || given, Vec::new(), false).is_empty()
+}
+
 /// [`apply_filters_among`] with arguments that are made only when an
 /// extension has a callback on `hook`.
 pub fn apply_filters_among_with(

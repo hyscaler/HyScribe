@@ -122,6 +122,7 @@ fn local_hosts_are_secure_contexts() {
             parameters: false,
             remote_addr: b"",
             postpass: None,
+            postpass_checks: Default::default(),
             user_agent: None,
             host,
             now: 0,

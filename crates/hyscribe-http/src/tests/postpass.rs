@@ -31,7 +31,11 @@ async fn database() -> hyscribe_config::Database {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    execute(&db, include_str!("../../../../reference/postpass/content.sql")).await;
+    execute(
+        &db,
+        include_str!("../../../../reference/postpass/content.sql"),
+    )
+    .await;
     db
 }
 
@@ -98,7 +102,10 @@ async fn send(app: axum::Router, asked: &Asked<'_>) -> Answer {
     Answer {
         status: parts.status,
         headers: parts.headers,
-        body: axum::body::to_bytes(body, usize::MAX).await.unwrap().to_vec(),
+        body: axum::body::to_bytes(body, usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
     }
 }
 
@@ -120,9 +127,12 @@ fn posted_password(kind: &str, body: &[u8]) -> Option<Vec<u8>> {
     }
     let mut found = None;
     for pair in body.split(|b| *b == b'&') {
-        let (name, value) = pair.split_at(pair.iter().position(|b| *b == b'=').unwrap_or(pair.len()));
+        let (name, value) =
+            pair.split_at(pair.iter().position(|b| *b == b'=').unwrap_or(pair.len()));
         if name == b"post_password" {
-            found = Some(hyscribe_phpser::urldecode(value.get(1..).unwrap_or_default()));
+            found = Some(hyscribe_phpser::urldecode(
+                value.get(1..).unwrap_or_default(),
+            ));
         }
     }
     found
@@ -143,12 +153,19 @@ fn masked(cookie: &str, password: Option<&[u8]>) -> String {
         assert!(password.len() > 4096);
         "%star%"
     } else {
-        assert!(hyscribe_auth::postpass::cookie_matches(password, &raw), "{cookie}");
+        assert!(
+            hyscribe_auth::postpass::cookie_matches(password, &raw),
+            "{cookie}"
+        );
         "%hash%"
     };
     let from = attributes.find("expires=").unwrap();
     let to = from + attributes[from..].find(';').unwrap();
-    format!("{name}={mark};{}expires=%expires%{}", &attributes[..from], &attributes[to..])
+    format!(
+        "{name}={mark};{}expires=%expires%{}",
+        &attributes[..from],
+        &attributes[to..]
+    )
 }
 
 /// Every submit of `reference/postpass/submit.list` is answered as PHP
@@ -183,7 +200,11 @@ async fn submits_match_php() {
         };
         let got = send(router(Arc::clone(&site)), &asked).await;
         let password = posted_password(kind, body.as_bytes());
-        let cookies: Vec<String> = got.cookies().iter().map(|c| masked(c, password.as_deref())).collect();
+        let cookies: Vec<String> = got
+            .cookies()
+            .iter()
+            .map(|c| masked(c, password.as_deref()))
+            .collect();
         let location = got
             .header(header::LOCATION)
             .replace("/hs-login", "/wp-login.php")
@@ -195,10 +216,19 @@ async fn submits_match_php() {
             got.header(header::CACHE_CONTROL).to_string(),
             hex(&got.body),
         ];
-        if ours.iter().map(String::as_str).ne(want[1..].iter().copied()) {
-            let text = |hex: &str| String::from_utf8_lossy(&hyscribe_testkit::unhex(hex)).into_owned();
+        if ours
+            .iter()
+            .map(String::as_str)
+            .ne(want[1..].iter().copied())
+        {
+            let text =
+                |hex: &str| String::from_utf8_lossy(&hyscribe_testkit::unhex(hex)).into_owned();
             let differ = super::first_difference(&text(want[5]), &text(&ours[4]));
-            failures.push(format!("{name}: {:?} {:?} {differ}", &ours[..4], &want[1..5]));
+            failures.push(format!(
+                "{name}: {:?} {:?} {differ}",
+                &ours[..4],
+                &want[1..5]
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -216,7 +246,9 @@ fn kept(path: &str, body: String) -> String {
         return body;
     }
     let lines = body.lines();
-    let kept = lines.filter(|l| l.contains("class=\"wp-embed post-") || l.contains("class=\"wp-embed-excerpt\""));
+    let kept = lines.filter(|l| {
+        l.contains("class=\"wp-embed post-") || l.contains("class=\"wp-embed-excerpt\"")
+    });
     kept.map(|line| format!("{line}\n")).collect()
 }
 
@@ -241,17 +273,40 @@ async fn views_match_php() {
     let mut failures = Vec::new();
     for (at, line) in golden.lines().enumerate() {
         let f: Vec<&str> = line.split('\t').collect();
-        let [path, referer, state, status, location, kind, control, digest] = f[..] else {
+        let [
+            path,
+            referer,
+            state,
+            status,
+            location,
+            kind,
+            control,
+            digest,
+        ] = f[..]
+        else {
             panic!("{line}");
         };
         let cookie = &states.iter().find(|(name, _)| *name == state).unwrap().1;
-        let referer = if referer == "-" { referer.to_string() } else { referer.replace("127.0.0.1:8081", "127.0.0.1:8081") };
-        let asked = Asked { target: path, referer: &referer, cookie, ..Asked::default() };
+        let referer = if referer == "-" {
+            referer.to_string()
+        } else {
+            referer.replace("127.0.0.1:8081", "127.0.0.1:8081")
+        };
+        let asked = Asked {
+            target: path,
+            referer: &referer,
+            cookie,
+            ..Asked::default()
+        };
         let got = send(router(Arc::clone(&site)), &asked).await;
-        let body = kept(path, as_wordpress(String::from_utf8(got.body.clone()).unwrap()));
+        let body = kept(
+            path,
+            as_wordpress(String::from_utf8(got.body.clone()).unwrap()),
+        );
         let ours = [
             got.status.as_str(),
-            &got.header(header::LOCATION).replace("/hs-login", "/wp-login.php"),
+            &got.header(header::LOCATION)
+                .replace("/hs-login", "/wp-login.php"),
             got.header(header::CONTENT_TYPE),
             got.header(header::CACHE_CONTROL),
             &sha256(&body),
@@ -260,10 +315,17 @@ async fn views_match_php() {
         // A redirect's content type and cache headers are the canonical
         // redirect's, which the cookie does not change.
         let redirect = status.starts_with('3');
-        let theirs = [status, location, if redirect { ours[2].as_str() } else { kind }, control, digest];
+        let theirs = [
+            status,
+            location,
+            if redirect { ours[2].as_str() } else { kind },
+            control,
+            digest,
+        ];
         if ours.iter().map(String::as_str).ne(theirs) {
             let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(3));
-            let php = php.map(|h| String::from_utf8_lossy(&hyscribe_testkit::unhex(h)).into_owned());
+            let php =
+                php.map(|h| String::from_utf8_lossy(&hyscribe_testkit::unhex(h)).into_owned());
             let differ = php.map(|php| super::first_difference(&kept(path, php), &body));
             failures.push(format!("{path} {state}: {ours:?} {differ:?}"));
         }
@@ -274,9 +336,15 @@ async fn views_match_php() {
 
 /// The site's routes behind a page cache and `CDN_CACHE_TTL`, as the
 /// service builds them.
-fn cached_routes(site: &Arc<Site>, dir: &std::path::Path) -> (axum::Router, Arc<crate::page_cache::PageCache>) {
-    let cache = Arc::new(crate::page_cache::PageCache::open(dir, &site.home, 600, 1 << 24).unwrap());
-    let routes = axum::Router::new().fallback(crate::page).with_state(Arc::clone(site));
+fn cached_routes(
+    site: &Arc<Site>,
+    dir: &std::path::Path,
+) -> (axum::Router, Arc<crate::page_cache::PageCache>) {
+    let cache =
+        Arc::new(crate::page_cache::PageCache::open(dir, &site.home, 600, 1 << 24).unwrap());
+    let routes = axum::Router::new()
+        .fallback(crate::page)
+        .with_state(Arc::clone(site));
     let routes = crate::cached(routes, (Some(Arc::clone(&cache)), Some(300)));
     let app = crate::layered(
         routes,
@@ -312,21 +380,39 @@ async fn a_page_shown_to_the_cookie_is_never_cached_or_shared() {
     let content = "Welcome to WordPress. This is your first post.";
     for target in targets {
         for (cookie, shown) in [(&right, true), (&wrong, false), (&right, true)] {
-            let asked = Asked { target, cookie, ..Asked::default() };
+            let asked = Asked {
+                target,
+                cookie,
+                ..Asked::default()
+            };
             let got = send(app.clone(), &asked).await;
             assert_eq!(got.status, StatusCode::OK, "{target}");
             let control = got.header(header::CACHE_CONTROL);
-            assert!(!control.contains("public") && !control.contains("s-maxage"), "{target}: {control}");
+            assert!(
+                !control.contains("public") && !control.contains("s-maxage"),
+                "{target}: {control}"
+            );
             assert!(got.headers.get("cdn-cache-control").is_none(), "{target}");
             let body = String::from_utf8_lossy(&got.body);
             let has = body.contains(content);
-            assert_eq!(has && target == "/?p=1", shown && target == "/?p=1", "{target} {cookie}");
+            assert_eq!(
+                has && target == "/?p=1",
+                shown && target == "/?p=1",
+                "{target} {cookie}"
+            );
         }
         assert_eq!(cache.held().0, 0, "{target} was stored");
     }
     // Nobody is then served what the cookie unlocked.
     for target in targets {
-        let got = send(app.clone(), &Asked { target, ..Asked::default() }).await;
+        let got = send(
+            app.clone(),
+            &Asked {
+                target,
+                ..Asked::default()
+            },
+        )
+        .await;
         let body = String::from_utf8_lossy(&got.body);
         let wanted = target == "/" || target.starts_with("/?feed") || target.starts_with("/?s=");
         assert!(wanted || !body.contains(content), "{target}");
@@ -355,7 +441,10 @@ async fn a_render_checks_a_cookie_against_few_passwords() {
         let site = Arc::clone(&site);
         async move {
             let cookie = cookie_of(&site, &hashed(password.as_bytes()));
-            let asked = Asked { cookie: &cookie, ..Asked::default() };
+            let asked = Asked {
+                cookie: &cookie,
+                ..Asked::default()
+            };
             let got = send(router(site), &asked).await;
             String::from_utf8(got.body).unwrap()
         }
@@ -365,5 +454,8 @@ async fn a_render_checks_a_cookie_against_few_passwords() {
     let inside = shown("p30").await;
     assert!(inside.contains("Marker30End") && !inside.contains("Marker29End"));
     let beyond = shown("p38").await;
-    assert!(!beyond.contains("Marker38End"), "past the cap it stays hidden");
+    assert!(
+        !beyond.contains("Marker38End"),
+        "past the cap it stays hidden"
+    );
 }

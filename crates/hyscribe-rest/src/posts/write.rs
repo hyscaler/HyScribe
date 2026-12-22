@@ -924,11 +924,11 @@ fn protection(
     }
     if sticky && id != 0 {
         let post = context.site.post(id);
-        let protected = post.as_ref().is_some_and(|post| {
-            hyscribe_auth::postpass::post_password_required(&post.password, context.postpass)
-        });
+        let protected = post
+            .as_ref()
+            .is_some_and(|post| context.post_password_required(&post.password));
         let args: [&dyn std::any::Any; 1] = [&post];
-        if crate::hooks::apply_filters("post_password_required", protected, &args) {
+        if crate::hooks::apply_filters_truthy("post_password_required", protected, &args) {
             let message = "A password protected post can not be set to sticky.";
             return Err(invalid("rest_invalid_field", message));
         }

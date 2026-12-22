@@ -44,8 +44,8 @@ impl Site for Fixture {
     }
 
     fn page_id_by_path(&self, path: &str, post_type: &str) -> Option<u64> {
-        let found = self.paths.iter();
-        let found = found.find(|(own, kind, _)| *own == path && *kind == post_type);
+        let mut paths = self.paths.iter();
+        let found = paths.find(|(own, kind, _)| *own == path && *kind == post_type);
         found.map(|(_, _, id)| *id)
     }
 

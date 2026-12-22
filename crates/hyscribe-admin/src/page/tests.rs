@@ -131,11 +131,23 @@ impl PageSite for Fake {
         match self.modules {
             true => (
                 vec![
-                    module("ext/admin", "/wp-content/plugins/x/admin.js", Some("1.0"), "high"),
-                    module("ext/bare", "/wp-content/plugins/x/bare.js", Some(""), "auto"),
+                    module(
+                        "ext/admin",
+                        "/wp-content/plugins/x/admin.js",
+                        Some("1.0"),
+                        "high",
+                    ),
+                    module(
+                        "ext/bare",
+                        "/wp-content/plugins/x/bare.js",
+                        Some(""),
+                        "auto",
+                    ),
                     module("ext/alias", "", None, "auto"),
                 ],
-                ["ext/admin", "ext/bare", "ext/alias"].map(String::from).to_vec(),
+                ["ext/admin", "ext/bare", "ext/alias"]
+                    .map(String::from)
+                    .to_vec(),
             ),
             false => (Vec::new(), Vec::new()),
         }
@@ -521,7 +533,9 @@ fn an_extension_s_script_modules_print_in_the_footer() {
     );
     assert!(html.contains(r#"fetchpriority="high""#), "{html}");
     assert!(
-        html.contains(r#"id="ext/bare-js-module" src="https://example.test/wp/wp-content/plugins/x/bare.js""#),
+        html.contains(
+            r#"id="ext/bare-js-module" src="https://example.test/wp/wp-content/plugins/x/bare.js""#
+        ),
         "{html}"
     );
     assert!(!html.contains("ext/alias-js-module"), "{html}");

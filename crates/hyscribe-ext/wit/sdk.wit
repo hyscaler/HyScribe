@@ -15,9 +15,9 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`, its
 /// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// (ADR 0032), and rewrite endpoints and tags (`rewrite`).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -622,6 +622,19 @@ interface rewrite {
     /// `$wp_query->set_404()` and `status_header( 404 )` on
     /// `template_redirect`: the request carries on to the 404 page.
     set-404: func() -> result<_, sdk-error>;
+
+    /// `add_rewrite_endpoint( $name, $places, $query_var )` (0.9): `places`
+    /// has the bits of WordPress's `EP_*` constants (`EP_PERMALINK` 1 to
+    /// `EP_PAGES` 4096, `EP_ALL` 8191), `query-var` none for `false`. The
+    /// query var is added as `add-query-var` adds one. In `init` only.
+    add-endpoint: func(name: string, places: u32, query-var: option<string>) -> result<_, sdk-error>;
+
+    /// `add_rewrite_tag( $tag, $regex, $query )` (0.9): a `%tag%` taking
+    /// `regex` in a structure, or the regex and query of a tag already
+    /// there; an empty `query` adds the tag's name as a query var and
+    /// `name=`. A tag shorter than 3 bytes or not between `%` changes
+    /// nothing, as in PHP. In `init` only.
+    add-tag: func(tag: string, regex: string, query: string) -> result<_, sdk-error>;
 }
 
 /// The request being served as PHP's superglobals hold it, read only; no

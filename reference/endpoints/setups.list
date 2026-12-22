@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The setups golden.sh records the rewrite rules of, with the test plugin's
+# endpoints and tags: structure<TAB>catalog<TAB>page_on_front, where
+# catalog 1 also registers the shop's post types and taxonomies.
+/%postname%/	0	0
+/%year%/%monthnum%/%day%/%postname%/	0	0
+/%category%/%postname%/	0	0
+/archives/%post_id%	0	0
+/%ext_code%/%postname%/	0	0
+/index.php/%postname%/	0	0
+/%postname%/	1	0
+/%postname%/	0	2

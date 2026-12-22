@@ -1337,6 +1337,20 @@ pub mod rewrite {
         })
     }
 
+    pub fn add_endpoint(name: &str, places: u32, query_var: Option<&str>) -> Result<(), SdkError> {
+        registering("rewrite.add-endpoint", |state| {
+            state
+                .endpoints
+                .push((name.into(), places, query_var.map(String::from)));
+        })
+    }
+
+    pub fn add_tag(tag: &str, regex: &str, query: &str) -> Result<(), SdkError> {
+        registering("rewrite.add-tag", |state| {
+            state.tags.push((tag.into(), regex.into(), query.into()));
+        })
+    }
+
     pub fn query_var(name: &str) -> Option<String> {
         with(|state| state.vars.get(name).cloned())
     }

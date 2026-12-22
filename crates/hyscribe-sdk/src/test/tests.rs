@@ -1234,12 +1234,18 @@ fn front_end_rules_and_answers() {
     let denied = Err(SdkError::Denied("registered in init only".into()));
     assert_eq!(rewrite::add_rule("x$", "index.php?x=1", true), denied);
     assert_eq!(rewrite::add_query_var("x"), denied);
+    assert_eq!(rewrite::add_endpoint("x", rewrite::EP_ALL, None), denied);
+    assert_eq!(rewrite::add_tag("%x%", "(.+)", ""), denied);
     host.state(|state| state.registering = true);
     assert_eq!(
         rewrite::add_rule("x$", "index.php?x=$matches[1]", false),
         Ok(())
     );
     assert_eq!(rewrite::add_query_var("x"), Ok(()));
+    let places = rewrite::EP_PAGES | rewrite::EP_ROOT;
+    assert_eq!(rewrite::add_endpoint("a/b", places, Some("b")), Ok(()));
+    assert_eq!(rewrite::add_endpoint("c", rewrite::EP_NONE, None), Ok(()));
+    assert_eq!(rewrite::add_tag("%x%", "(.+)", "x="), Ok(()));
     let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
     assert_eq!(rewrite::set_404(), in_init);
     host.state(|state| state.registering = false);
@@ -1247,6 +1253,12 @@ fn front_end_rules_and_answers() {
         let rule = ("x$".into(), "index.php?x=$matches[1]".into(), false);
         assert_eq!(state.rules, [rule]);
         assert_eq!(state.query_vars, ["x"]);
+        let endpoints = [
+            ("a/b".into(), 4160, Some("b".into())),
+            ("c".into(), 0, None),
+        ];
+        assert_eq!(state.endpoints, endpoints);
+        assert_eq!(state.tags, [("%x%".into(), "(.+)".into(), "x=".into())]);
         state.vars.insert("x".into(), "1".into());
     });
     assert_eq!(rewrite::query_var("x").as_deref(), Some("1"));
@@ -1262,6 +1274,7 @@ fn front_end_rules_and_answers() {
     assert_eq!(rewrite::respond(410, &[("X-A", "b")], b"gone"), Ok(()));
     let headers = vec![("X-A".to_string(), "b".to_string())];
     let sent = Answer::Sent(410, headers, b"gone".to_vec());
+    assert_eq!((rewrite::EP_ALL, rewrite::EP_ALL_ARCHIVES), (8191, 3644));
     assert_eq!(host.state(|state| state.answer.clone()), Some(sent));
     host.state(|state| state.fails.insert("rewrite.respond"));
     assert_eq!(

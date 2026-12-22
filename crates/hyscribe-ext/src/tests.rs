@@ -1824,7 +1824,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         .filter_map(|each| match each {
             Rewritten::PostType(name, _) => Some(name.as_str()),
             Rewritten::Taxonomy(taxonomy) => Some(taxonomy.name.as_str()),
-            Rewritten::Rule(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(

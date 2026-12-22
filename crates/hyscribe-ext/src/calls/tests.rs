@@ -368,6 +368,122 @@ fn routes_are_checked_when_registered() {
     assert_eq!((state.registered.routes.len(), first), (256, Some(true)));
 }
 
+/// Endpoints and rewrite tags (SDK 0.9) are checked and bounded before
+/// anything else; their query vars are added as PHP adds them; a tag PHP
+/// turns away changes nothing.
+#[test]
+fn endpoints_and_tags_are_checked_and_bounded() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let named = invalid(
+        "an endpoint and its query var are at most 64 bytes of letters, digits, _ and - between single slashes",
+    );
+    let endpoint =
+        |name: &str, places, var: Option<&str>| (name.to_string(), places, var.map(String::from));
+    for bad in ["", "/a", "a/", "a//b", "a.b", "a(b", "a b", &"x".repeat(65)] {
+        assert_eq!(add_endpoint(state, endpoint(bad, 1, None)), named, "{bad}");
+        assert_eq!(
+            add_endpoint(state, endpoint("a", 1, Some(bad))),
+            named,
+            "{bad}"
+        );
+    }
+    let places = invalid("an endpoint's places are bits of EP_ALL");
+    assert_eq!(add_endpoint(state, endpoint("a", 8192, None)), places);
+    assert_eq!(
+        add_endpoint(
+            state,
+            endpoint("wc/file/transient", 8191, Some("wc/file/transient"))
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        add_endpoint(state, endpoint(&"x".repeat(64), 0, Some("ext_x"))),
+        Ok(())
+    );
+    assert_eq!(add_endpoint(state, endpoint("orders", 4096, None)), Ok(()));
+    for n in 3..32 {
+        assert_eq!(
+            add_endpoint(state, endpoint(&format!("e{n}"), 1, None)),
+            Ok(())
+        );
+    }
+    let many = invalid("an extension adds at most 32 endpoints");
+    assert_eq!(add_endpoint(state, endpoint("f", 1, None)), many);
+    let first = state.registered.endpoints.first().cloned();
+    let wc = "wc/file/transient".to_string();
+    assert_eq!(
+        first,
+        Some(Endpoint {
+            name: wc.clone(),
+            places: 8191,
+            query_var: Some(wc.clone())
+        })
+    );
+    assert_eq!(state.registered.query_vars, [wc, "ext_x".to_string()]);
+    // A tag PHP's check turns away changes nothing.
+    let tag = |tag: &str, regex: &str, query: &str| {
+        (tag.to_string(), regex.to_string(), query.to_string())
+    };
+    for ignored in ["", "%", "%%", "x", "%x", "x%", "xx%"] {
+        assert_eq!(add_tag(state, tag(ignored, "(", "")), Ok(()), "{ignored}");
+    }
+    let tagged = invalid("a rewrite tag is 1 to 64 letters, digits, _ and - between two %");
+    let long = format!("%{}%", "x".repeat(65));
+    for bad in ["%%%", "%a b%", "%a/b%", &long] {
+        assert_eq!(add_tag(state, tag(bad, "(.+)", "")), tagged, "{bad}");
+    }
+    let unread = invalid("a tag's regex is of the syntax rewrite rules use, of at most 1024 bytes");
+    assert_eq!(add_tag(state, tag("%a%", "(", "")), unread);
+    assert_eq!(add_tag(state, tag("%a%", &"a".repeat(1025), "")), unread);
+    let query = invalid("a tag's query is at most 1024 bytes");
+    assert_eq!(add_tag(state, tag("%a%", "(.+)", &"q".repeat(1025))), query);
+    let exact = format!("%{}%", "x".repeat(64));
+    assert_eq!(
+        add_tag(state, tag(&exact, &"a".repeat(1024), &"q".repeat(1024))),
+        Ok(())
+    );
+    assert_eq!(add_tag(state, tag("%ext_tag%", "([0-9]+)", "")), Ok(()));
+    assert_eq!(add_tag(state, tag("%ext_zero%", "([0-9]+)", "0")), Ok(()));
+    assert_eq!(
+        add_tag(state, tag("%ext_code%", "([a-z]{2})", "code=")),
+        Ok(())
+    );
+    for n in 4..32 {
+        assert_eq!(
+            add_tag(state, tag(&format!("%t{n}%"), "(.+)", "t=")),
+            Ok(())
+        );
+    }
+    let many = invalid("an extension adds at most 32 rewrite tags");
+    assert_eq!(add_tag(state, tag("%u%", "(.+)", "u=")), many);
+    let queries: Vec<&str> = state
+        .registered
+        .tags
+        .iter()
+        .take(4)
+        .map(|t| t.query.as_str())
+        .collect();
+    assert_eq!(queries[1..], ["ext_tag=", "ext_zero=", "code="]);
+    assert_eq!(state.registered.query_vars[2..], ["ext_tag", "ext_zero"]);
+    let kinds = state
+        .registered
+        .order
+        .iter()
+        .map(|kind| format!("{kind:?}"));
+    let kinds: Vec<String> = kinds.collect();
+    assert_eq!(kinds.len(), 64);
+    assert_eq!((kinds[0].as_str(), kinds[63].as_str()), ("Endpoint", "Tag"));
+    // Off `init`, refused once checked.
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied(IN_INIT.into()));
+    assert_eq!(add_endpoint(state, endpoint("a", 1, None)), denied);
+    assert_eq!(add_tag(state, tag("%a%", "(.+)", "")), denied);
+    assert_eq!(add_tag(state, tag("a", "(", "")), Ok(()));
+}
+
 /// Rules, query vars and answers are checked and bounded before anything
 /// else, an answer then refused in `init`.
 #[test]
@@ -389,15 +505,15 @@ fn rules_query_vars_and_answers_are_bounded() {
     assert_eq!(add_rule(state, rule("a$", &long)), query);
     let exact = format!("index.php?{}", "x".repeat(1014));
     assert_eq!(add_rule(state, rule(&"a".repeat(1024), &exact)), Ok(()));
-    for n in 1..64 {
+    for n in 1..128 {
         assert_eq!(
             add_rule(state, rule(&format!("a{n}$"), "index.php?x=1")),
             Ok(())
         );
     }
-    let rules = invalid("an extension adds at most 64 rules");
+    let rules = invalid("an extension adds at most 128 rules");
     assert_eq!(add_rule(state, rule("b$", "index.php?x=1")), rules);
-    assert_eq!(state.registered.rules.len(), 64);
+    assert_eq!(state.registered.rules.len(), 128);
     let named = invalid("a query var is 1 to 64 letters, digits, _ and -");
     for bad in ["", "a b", "a.b", &"x".repeat(65)] {
         assert_eq!(add_query_var(state, bad.into()), named, "{bad}");
@@ -405,12 +521,27 @@ fn rules_query_vars_and_answers_are_bounded() {
     for good in ["a", "A_b-9", &"x".repeat(64), "a"] {
         assert_eq!(add_query_var(state, good.into()), Ok(()), "{good}");
     }
-    for n in 3..64 {
+    for n in 3..128 {
         assert_eq!(add_query_var(state, format!("v{n}")), Ok(()));
     }
-    assert_eq!(state.registered.query_vars.len(), 64);
-    let vars = invalid("an extension adds at most 64 query vars");
+    assert_eq!(state.registered.query_vars.len(), 128);
+    let vars = invalid("an extension adds at most 128 query vars");
     assert_eq!(add_query_var(state, "w".into()), vars);
+    // One already added is no more.
+    assert_eq!(add_query_var(state, "v3".into()), Ok(()));
+    // An endpoint's or a tag's var counts among them, and refused, adds nothing.
+    assert_eq!(add_endpoint(state, ("w".into(), 1, Some("w".into()))), vars);
+    assert_eq!(
+        add_tag(state, ("%w%".into(), "(.+)".into(), String::new())),
+        vars
+    );
+    assert_eq!(
+        add_endpoint(state, ("w".into(), 1, Some("v3".into()))),
+        Ok(())
+    );
+    assert_eq!(add_endpoint(state, ("w".into(), 1, None)), Ok(()));
+    assert!(state.registered.tags.is_empty());
+    assert_eq!(state.registered.endpoints.len(), 2);
     let in_init = Err(SdkError::Failed(IN_REQUEST.into()));
     let status = invalid("a status from 200 to 599, but a redirection");
     let sent = |status| respond(state, (status, Vec::new(), Vec::new()));

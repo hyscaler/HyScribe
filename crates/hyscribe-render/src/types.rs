@@ -10,8 +10,28 @@ use crate::formatting::sanitize_title_with_dashes;
 
 /// `EP_PERMALINK`.
 pub const EP_PERMALINK: i64 = 1;
+/// `EP_ATTACHMENT`.
+pub const EP_ATTACHMENT: i64 = 2;
+/// `EP_DATE`.
+pub const EP_DATE: i64 = 4;
+/// `EP_YEAR`.
+pub const EP_YEAR: i64 = 8;
+/// `EP_MONTH`.
+pub const EP_MONTH: i64 = 16;
+/// `EP_DAY`.
+pub const EP_DAY: i64 = 32;
 /// `EP_ROOT`.
 pub const EP_ROOT: i64 = 64;
+/// `EP_COMMENTS`.
+pub const EP_COMMENTS: i64 = 128;
+/// `EP_SEARCH`.
+pub const EP_SEARCH: i64 = 256;
+/// `EP_CATEGORIES`.
+pub const EP_CATEGORIES: i64 = 512;
+/// `EP_TAGS`.
+pub const EP_TAGS: i64 = 1024;
+/// `EP_AUTHORS`.
+pub const EP_AUTHORS: i64 = 2048;
 /// `EP_PAGES`.
 pub const EP_PAGES: i64 = 4096;
 
@@ -34,6 +54,8 @@ pub struct Permastruct {
     pub forcomments: bool,
     /// `walk_dirs`.
     pub walk_dirs: bool,
+    /// `endpoints`: whether the endpoints apply to its rules.
+    pub endpoints: bool,
 }
 
 impl Permastruct {
@@ -48,6 +70,7 @@ impl Permastruct {
             feed,
             forcomments: flag("forcomments", false),
             walk_dirs: flag("walk_dirs", true),
+            endpoints: flag("endpoints", true),
         }
     }
 

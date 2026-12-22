@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The requests golden.sh records, `state<TAB>path`, with the test plugin's
+# endpoints and tags: plain permalinks and /%postname%/. A request with an
+# endpoint's query var set is answered with those vars, a line each.
+plain	/?ext-orders=4
+plain	/?ext_pay=3&page_id=2
+plain	/?ext/file/x=abc
+pretty	/hello-world/ext-api/v3/
+pretty	/hello-world/ext-api/
+pretty	/sample-page/ext-orders/2/
+pretty	/sample-page/ext-orders/
+pretty	/sample-page/ext-pay/7/
+pretty	/ext-pay/5/
+pretty	/ext-api/
+pretty	/ext/file/x/abc/def/
+pretty	/category/uncategorized/ext-api/1/
+pretty	/2025/ext-year/1/
+pretty	/search/foo/ext-year/2/
+pretty	/author/admin/ext-year/
+pretty	/comments/ext-year/3/
+pretty	/hello-world/attachment/foo/ext-orders/9/
+pretty	/hello-world/foo/ext-orders/9/
+pretty	/?ext-orders=4

@@ -8,7 +8,10 @@ use hyscribe_model::Post;
 
 use crate::formatting::sanitize_title_for_query;
 use crate::permalinks::{Permalinks, tokens};
-use crate::types::{EP_PAGES, EP_PERMALINK, EP_ROOT, Permastruct, PostType, Taxonomy};
+use crate::types::{
+    EP_ATTACHMENT, EP_AUTHORS, EP_CATEGORIES, EP_COMMENTS, EP_DATE, EP_DAY, EP_MONTH, EP_PAGES,
+    EP_PERMALINK, EP_ROOT, EP_SEARCH, EP_TAGS, EP_YEAR, Permastruct, PostType, Taxonomy,
+};
 use hyscribe_phpser::{rawurlencode, urldecode};
 
 /// The options the rules depend on.
@@ -46,6 +49,32 @@ pub enum Registered {
     PostType(PostType),
     /// `register_taxonomy()`.
     Taxonomy(Taxonomy),
+    /// `add_rewrite_endpoint()`.
+    Endpoint(Endpoint),
+    /// `add_rewrite_tag()`.
+    Tag(Tag),
+}
+
+/// An endpoint an extension added with `add_rewrite_endpoint()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    /// `$name`, the path text after a structure's own.
+    pub name: String,
+    /// `$places`: the `EP_*` bits of the structures it follows.
+    pub places: i64,
+    /// `$query_var`, `None` for `false`.
+    pub query_var: Option<String>,
+}
+
+/// A rewrite tag an extension added with `add_rewrite_tag()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    /// `%name%`.
+    pub tag: String,
+    /// The regex it stands for in a structure.
+    pub regex: String,
+    /// The query it adds, `name=` and the like.
+    pub query: String,
 }
 
 /// A rule an extension added with `add_rewrite_rule()`.
@@ -67,8 +96,9 @@ const COMMENT_REGEX: &str = "comment-page-([0-9]{1,})/?$";
 const EMBED_REGEX: &str = "embed/?$";
 
 /// `generate_rewrite_rules()`'s arguments: the endpoint mask, which
-/// decides which comment page rules a structure gets, and whether it is
-/// paged, has feeds, has comment feeds and walks its folders.
+/// decides which comment page rules and endpoints a structure gets, and
+/// whether it is paged, has feeds, has comment feeds, walks its folders and
+/// takes endpoints.
 #[derive(Clone, Copy, PartialEq)]
 struct Mask {
     ep: i64,
@@ -76,6 +106,7 @@ struct Mask {
     feed: bool,
     forcomments: bool,
     walk_dirs: bool,
+    endpoints: bool,
 }
 
 impl Mask {
@@ -85,16 +116,10 @@ impl Mask {
         feed: true,
         forcomments: false,
         walk_dirs: true,
-    };
-    const PERMALINK: Mask = Mask {
-        ep: EP_PERMALINK,
-        ..Mask::NONE
-    };
-    const ROOT: Mask = Mask {
-        ep: EP_ROOT,
-        ..Mask::NONE
+        endpoints: true,
     };
     const COMMENTS: Mask = Mask {
+        ep: EP_COMMENTS,
         paged: false,
         forcomments: true,
         walk_dirs: false,
@@ -102,10 +127,7 @@ impl Mask {
     };
     /// `%pagename%` is one folder, so PHP's `walk_dirs` of false and this
     /// mask's true make the same rules.
-    const PAGES: Mask = Mask {
-        ep: EP_PAGES,
-        ..Mask::NONE
-    };
+    const PAGES: Mask = Mask::at(EP_PAGES);
 
     /// An extension's permastruct.
     fn of(permastruct: &Permastruct) -> Mask {
@@ -115,7 +137,13 @@ impl Mask {
             feed: permastruct.feed,
             forcomments: permastruct.forcomments,
             walk_dirs: permastruct.walk_dirs,
+            endpoints: permastruct.endpoints,
         }
+    }
+
+    /// A core structure's mask: `ep` and the defaults.
+    const fn at(ep: i64) -> Mask {
+        Mask { ep, ..Mask::NONE }
     }
 }
 
@@ -157,12 +185,15 @@ impl<const N: usize> From<[(String, String); N]> for Rules {
 }
 
 /// `WP_Rewrite`: the rewrite tags with their regexes and query vars, the
-/// page on the front, which gets the root's comment page rule, and the
-/// extensions' post types, whose tags make a structure a permalink's.
+/// page on the front, which gets the root's comment page rule, the
+/// extensions' post types, whose tags make a structure a permalink's, and
+/// their endpoints: the regex after a structure's, the places it goes and
+/// the query it appends, by regex in the order first added.
 struct Rewrite<'a> {
     tags: Vec<(String, String, String)>,
     page_on_front: &'a str,
     types: Vec<(String, bool)>,
+    endpoints: Vec<(String, i64, String)>,
 }
 
 /// The rules, in order.
@@ -194,12 +225,22 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         .into(),
         page_on_front: settings.page_on_front,
         types: Vec::new(),
+        endpoints: Vec::new(),
     };
-    // The extensions' rewrite tags and permastructs, in the order registered.
+    // The extensions' rewrite tags, endpoints and permastructs, in the
+    // order registered.
     let mut permastructs = Vec::new();
     for registered in settings.registered {
         let (name, regex, query, permastruct) = match registered {
             Registered::Rule(_) => continue,
+            Registered::Endpoint(endpoint) => {
+                rewrite.add_endpoint(endpoint);
+                continue;
+            }
+            Registered::Tag(tag) => {
+                rewrite.add_tag(&tag.tag, &tag.regex, &tag.query);
+                continue;
+            }
             Registered::PostType(kind) => {
                 rewrite.types.push((kind.name.clone(), kind.hierarchical));
                 let (regex, var) = if kind.hierarchical {
@@ -225,19 +266,20 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         let Some(permastruct) = permastruct else {
             continue;
         };
-        rewrite
-            .tags
-            .push((format!("%{name}%"), regex.to_string(), query));
+        rewrite.add_tag(&format!("%{name}%"), regex, &query);
         let structure = permastruct.structure(name, front, root);
         permastructs.push((structure, Mask::of(permastruct)));
     }
-    let extra: Vec<Rules> = ["category", "post_tag", "post_format"]
-        .iter()
-        .filter_map(|taxonomy| links.term_structure(taxonomy))
-        .map(|structure| (structure, Mask::NONE))
-        .chain(permastructs)
-        .map(|(structure, mask)| rewrite.generate(&structure, mask))
-        .collect();
+    let extra: Vec<Rules> = [
+        ("category", EP_CATEGORIES),
+        ("post_tag", EP_TAGS),
+        ("post_format", 0),
+    ]
+    .iter()
+    .filter_map(|(taxonomy, ep)| Some((links.term_structure(taxonomy)?, Mask::at(*ep))))
+    .chain(permastructs)
+    .map(|(structure, mask)| rewrite.generate(&structure, mask))
+    .collect();
 
     let mut top = Rules::from(
         [
@@ -283,7 +325,7 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     for rules in extra {
         top = top.merge(rules);
     }
-    let random = random_rules(settings, &links, &top);
+    let random = random_rules(settings, &links, &top, &rewrite.tags);
     if matches!(settings.home_path, "" | "/") {
         top = top.merge(Rules::from(
             [
@@ -306,19 +348,15 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
         .map(|(r, q)| (r.to_string(), q.to_string())),
     ));
 
-    let post = rewrite.generate(structure, Mask::PERMALINK);
-    let date = rewrite.generate(&links.date_structure(), Mask::NONE);
-    let root_rules = rewrite.generate(&format!("{root}/"), Mask::ROOT);
+    let post = rewrite.generate(structure, Mask::at(EP_PERMALINK));
+    let date = rewrite.generate(&links.date_structure(), Mask::at(EP_DATE));
+    let root_rules = rewrite.generate(&format!("{root}/"), Mask::at(EP_ROOT));
     let comments = rewrite.generate(&format!("{root}comments"), Mask::COMMENTS);
-    let search = rewrite.generate(&format!("{root}search/%search%"), Mask::NONE);
-    let author = rewrite.generate(&format!("{front}author/%author%"), Mask::NONE);
+    let search = rewrite.generate(&format!("{root}search/%search%"), Mask::at(EP_SEARCH));
+    let author = rewrite.generate(&format!("{front}author/%author%"), Mask::at(EP_AUTHORS));
     // `page_rewrite_rules()` widens the page name tag once the post rules
     // are built.
-    for tag in &mut rewrite.tags {
-        if tag.0 == "%pagename%" {
-            tag.1 = "(.?.+?)".into();
-        }
-    }
+    rewrite.add_tag("%pagename%", "(.?.+?)", "pagename=");
     let page = rewrite.generate(&format!("{root}%pagename%"), Mask::PAGES);
     let verbose = verbose_page_rules(structure);
     let (first, second) = if verbose { (page, post) } else { (post, page) };
@@ -346,6 +384,28 @@ fn preg_index(n: usize) -> String {
 }
 
 impl Rewrite<'_> {
+    /// `WP_Rewrite::add_rewrite_tag()`: a tag already there takes the new
+    /// regex and query in its place.
+    fn add_tag(&mut self, tag: &str, regex: &str, query: &str) {
+        let (regex, query) = (regex.to_string(), query.to_string());
+        match self.tags.iter_mut().find(|(seen, ..)| seen == tag) {
+            Some(seen) => (seen.1, seen.2) = (regex, query),
+            None => self.tags.push((tag.to_string(), regex, query)),
+        }
+    }
+
+    /// `generate_rewrite_rules()`'s `$ep_query_append` entry of an
+    /// endpoint: its name matched with anything after it, the query var
+    /// it fills, as text (`false` is empty).
+    fn add_endpoint(&mut self, endpoint: &Endpoint) {
+        let regex = format!("{}(/(.*))?/?$", endpoint.name);
+        let query = format!("&{}=", endpoint.query_var.as_deref().unwrap_or_default());
+        match self.endpoints.iter_mut().find(|(seen, ..)| *seen == regex) {
+            Some(seen) => (seen.1, seen.2) = (endpoint.places, query),
+            None => self.endpoints.push((regex, endpoint.places, query)),
+        }
+    }
+
     /// `str_replace( $this->rewritecode, $replacements, $subject )`.
     fn replace(&self, subject: &str, query: bool) -> String {
         self.tags
@@ -355,8 +415,10 @@ impl Rewrite<'_> {
             })
     }
 
-    /// `generate_rewrite_rules()`, without endpoints (none are registered).
+    /// `generate_rewrite_rules()`.
     fn generate(&self, structure: &str, mask: Mask) -> Rules {
+        let endpoints: &[(String, i64, String)] =
+            if mask.endpoints { &self.endpoints } else { &[] };
         let (paged, for_comments, walk_dirs) = (mask.paged, mask.forcomments, mask.walk_dirs);
         let feed_regex = format!("feed/{FEED_REGEX2}");
         let front = structure
@@ -385,6 +447,12 @@ impl Rewrite<'_> {
         let mut post_rewrite = Rules::default();
         let mut path = front.trim_start_matches('/').to_string();
         for dir in dirs {
+            let specific = match dir {
+                "%year%" => EP_YEAR,
+                "%monthnum%" => EP_MONTH,
+                "%day%" => EP_DAY,
+                _ => 0,
+            };
             path = format!("{path}{dir}/").trim_start_matches('/').to_string();
             let mut regex = self.replace(&path, false);
             let num_toks = tokens(&path).len();
@@ -431,6 +499,16 @@ impl Rewrite<'_> {
                     ),
                 );
             }
+            // The endpoints whose places fit.
+            let after = preg_index(num_toks + 2);
+            for (ep_regex, places, ep_query) in endpoints {
+                if places & mask.ep != 0 || places & specific != 0 {
+                    rewrite.set(
+                        format!("{regex}{ep_regex}"),
+                        format!("{INDEX}?{query}{ep_query}{after}"),
+                    );
+                }
+            }
             if num_toks > 0 {
                 let time = [
                     "%year%",
@@ -462,8 +540,8 @@ impl Rewrite<'_> {
                         format!("{INDEX}?{query}&tb=1"),
                     );
                     let base: String = regex.trim_end_matches('/').replace(['(', ')'], "");
+                    let attachment = format!("{INDEX}?attachment={}", preg_index(1));
                     let sub = |sub: &str| {
-                        let attachment = format!("{INDEX}?attachment={}", preg_index(1));
                         Rules::from([
                             (format!("{sub}?$"), attachment.clone()),
                             (
@@ -488,6 +566,17 @@ impl Rewrite<'_> {
                             ),
                         ])
                     };
+                    // An attachment's endpoints, at both of its forms.
+                    for (ep_regex, places, ep_query) in endpoints {
+                        if places & EP_ATTACHMENT != 0 {
+                            for sub in ["/([^/]+)/", "/attachment/([^/]+)/"] {
+                                rewrite.set(
+                                    format!("{base}{sub}{ep_regex}"),
+                                    format!("{attachment}{ep_query}{}", preg_index(3)),
+                                );
+                            }
+                        }
+                    }
                     regex = format!("{}(?:/([0-9]+))?/?$", regex.trim_end_matches('/'));
                     rewrite.set(regex, format!("{INDEX}?{query}&page={next}"));
                     rewrite = Rules::from([embed, trackback]).merge(rewrite);
@@ -534,7 +623,12 @@ fn archive_rules(kind: &PostType, front: &str, root: &str) -> Vec<(String, Strin
 /// post at the base, which a request makes (see [`taken`]), and
 /// `rewrite_rules()`'s steps on them: the rules `top` already has go, then
 /// the `random_rewrite_rules` filter.
-fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
+fn random_rules(
+    settings: &Settings,
+    links: &Permalinks,
+    top: &Rules,
+    tags: &[(String, String, String)],
+) -> Rules {
     let Some(slug) = settings.random_base else {
         return Rules::default();
     };
@@ -542,17 +636,15 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
     let mut rules = Rules::from([(format!("{base}/?$"), format!("{INDEX}?random=1"))]);
     // The author archive, then the taxonomies' in registration order, each
     // through `generate_rewrite_rules()` with no feeds, paging or endpoints:
-    // one rule, `/?$` after the tag's regex and the query var of the tag.
-    let core = [
-        ("author_name=", "([^/]+)", "author"),
-        ("category_name=", "(.+?)", links.category_slug()),
-        ("tag=", "([^/]+)", links.tag_slug()),
-        ("post_format=", "([^/]+)", "type"),
-    ];
-    let mut archives: Vec<(String, &str, &str)> = core
-        .into_iter()
-        .map(|(var, regex, slug)| (var.to_string(), regex, slug))
-        .collect();
+    // one rule, `/?$` after the tag's regex and the query of the tag.
+    let mut archives: Vec<(String, &str)> = [
+        ("author", "author"),
+        ("category", links.category_slug()),
+        ("post_tag", links.tag_slug()),
+        ("post_format", "type"),
+    ]
+    .map(|(name, slug)| (format!("%{name}%"), slug))
+    .into();
     // An extension's taxonomy with a permastruct, of a randomable post type.
     let randomable: Vec<&str> = settings
         .registered
@@ -576,18 +668,16 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
             .as_ref()
             .filter(|_| taxonomy.queryable && of_random)
         {
-            let var = taxonomy.query_var.as_ref().map_or_else(
-                || format!("taxonomy={}&term=", taxonomy.name),
-                |var| format!("{var}="),
-            );
-            archives.push((var, taxonomy.tag_regex(), &rewrite.slug));
+            archives.push((format!("%{}%", taxonomy.name), &rewrite.slug));
         }
     }
-    for (var, regex, slug) in archives {
-        rules.set(
-            format!("{base}/{slug}/{regex}/?$"),
-            format!("{INDEX}?{var}$matches[1]&random=1"),
-        );
+    for (tag, slug) in archives {
+        if let Some((_, regex, query)) = tags.iter().find(|(seen, ..)| *seen == tag) {
+            rules.set(
+                format!("{base}/{slug}/{regex}/?$"),
+                format!("{INDEX}?{query}$matches[1]&random=1"),
+            );
+        }
     }
     for (name, slug) in settings.random_types {
         rules.set(

@@ -150,9 +150,32 @@ pub struct Rule {
     pub top: bool,
 }
 
+/// `add_rewrite_endpoint()` (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// `$name`, path text: names between single slashes.
+    pub name: String,
+    /// `$places`, the bits of the `EP_*` constants.
+    pub places: u32,
+    /// `$query_var`, `None` for `false`.
+    pub query_var: Option<String>,
+}
+
+/// `add_rewrite_tag()` (SDK 0.9), with its query as PHP makes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    /// `%name%`.
+    pub tag: String,
+    /// `$regex`.
+    pub regex: String,
+    /// `$query`, or `name=` for an empty one.
+    pub query: String,
+}
+
 /// What the rewrite rules are made of, in the order `init` registered it:
 /// a post type's archive rules go among the rules added before and after it,
-/// and the types' and taxonomies' permastructs follow in their order.
+/// and the types' and taxonomies' permastructs follow in their order, as
+/// tags replace one another and endpoints keep their first place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rewritten {
     /// `add_rewrite_rule()`.
@@ -161,6 +184,10 @@ pub enum Rewritten {
     PostType(String, Value),
     /// `register_taxonomy()`.
     Taxonomy(Taxonomy),
+    /// `add_rewrite_endpoint()`.
+    Endpoint(Endpoint),
+    /// `add_rewrite_tag()`.
+    Tag(Tag),
 }
 
 /// Which list the next of [`Rewritten`] comes from.
@@ -169,6 +196,8 @@ pub(crate) enum Registered {
     Rule,
     PostType,
     Taxonomy,
+    Endpoint,
+    Tag,
 }
 
 /// `register_block_type()` from the package's `block.json`.
@@ -322,7 +351,10 @@ pub(crate) struct Registrations {
     pub(crate) blocks: Vec<Block>,
     pub(crate) templates: Vec<TemplateFile>,
     pub(crate) rules: Vec<Rule>,
-    /// The order rules, post types and taxonomies were registered in.
+    pub(crate) endpoints: Vec<Endpoint>,
+    pub(crate) tags: Vec<Tag>,
+    /// The order rules, post types, taxonomies, endpoints and tags were
+    /// registered in.
     pub(crate) order: Vec<Registered>,
     pub(crate) query_vars: Vec<String>,
     /// The image sizes it added (SDK 0.8).
@@ -623,17 +655,21 @@ impl Extension {
         &self.registered.routes
     }
 
-    /// Its rules, post types and taxonomies, in the order registered.
+    /// Its rules, post types, taxonomies, endpoints and tags, in the
+    /// order registered.
     pub fn rewritten(&self) -> Vec<Rewritten> {
         let registered = &self.registered;
         let (mut rules, mut types) = (registered.rules.iter(), registered.post_types.iter());
         let mut taxonomies = registered.taxonomies.iter();
+        let (mut endpoints, mut tags) = (registered.endpoints.iter(), registered.tags.iter());
         let each = registered.order.iter().filter_map(|kind| match kind {
             Registered::Rule => rules.next().cloned().map(Rewritten::Rule),
             Registered::PostType => types
                 .next()
                 .map(|(name, args)| Rewritten::PostType(name.clone(), args.clone())),
             Registered::Taxonomy => taxonomies.next().cloned().map(Rewritten::Taxonomy),
+            Registered::Endpoint => endpoints.next().cloned().map(Rewritten::Endpoint),
+            Registered::Tag => tags.next().cloned().map(Rewritten::Tag),
         });
         each.collect()
     }

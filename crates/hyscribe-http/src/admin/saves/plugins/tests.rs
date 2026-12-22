@@ -3929,6 +3929,83 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The test extension's endpoints and tags (SDK 0.9): a URL of an endpoint
+/// at a place it was added for gives its query var, set and empty when
+/// nothing follows the name, as PHP's `$matches` give it, and with plain
+/// permalinks the query string does.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_endpoints_give_their_query_vars() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let on = Value::String(b"1".to_vec());
+    update_option(&mut write, "ext_endpoints", &on, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let plain: &[(&str, &str)] = &[
+        ("/?ext-orders=4", "ext-orders=4"),
+        ("/?ext_pay=3&page_id=2", "ext_pay=3"),
+        ("/?ext/file/x=abc", "ext/file/x=abc"),
+    ];
+    let pretty: &[(&str, &str)] = &[
+        ("/hello-world/ext-api/v3/", "ext-api=v3"),
+        ("/hello-world/ext-api/", "ext-api="),
+        ("/sample-page/ext-orders/2/", "ext-orders=2"),
+        ("/sample-page/ext-orders/", "ext-orders="),
+        ("/sample-page/ext-pay/7/", "ext_pay=7"),
+        ("/ext-pay/5/", "ext_pay=5"),
+        ("/ext-api/", "ext-api="),
+        ("/ext/file/x/abc/def/", "ext/file/x=abc/def"),
+        ("/category/uncategorized/ext-api/1/", "ext-api=1"),
+        ("/2025/ext-year/1/", "ext-year=1"),
+        ("/search/foo/ext-year/2/", "ext-year=2"),
+        ("/author/admin/ext-year/", "ext-year="),
+        ("/comments/ext-year/3/", "ext-year=3"),
+        ("/hello-world/attachment/foo/ext-orders/9/", "ext-orders=9"),
+        ("/hello-world/foo/ext-orders/9/", "ext-orders=9"),
+        ("/?ext-orders=4", "ext-orders=4"),
+    ];
+    let mut failures = Vec::new();
+    for (structure, cases) in [("", plain), ("/%postname%/", pretty)] {
+        let mut write = writer.begin().await.unwrap();
+        let structure = Value::String(structure.into());
+        update_option(&mut write, "permalink_structure", &structure, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        for (uri, vars) in cases {
+            let response = live(&site, uri, "").await;
+            let status = response.status().as_u16();
+            let page = page_of(response).await;
+            if (status, page.as_str()) != (200, format!("{vars}\n").as_str()) {
+                failures.push(format!("{uri}: {status} {page:.200}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The `<i class="ext-bc">` spans of a page, or of the rendered content a
 /// REST answer holds, one a line, as `reference/plugins/blocks-golden.sh`
 /// keeps them.

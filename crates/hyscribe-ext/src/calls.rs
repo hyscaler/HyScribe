@@ -22,8 +22,8 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Taxonomy,
-    TemplateFile,
+    Block, Endpoint, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Tag,
+    Taxonomy, TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
@@ -2277,7 +2277,13 @@ fn route_args(args: &Value) -> Result<(), SdkError> {
 }
 
 /// The rewrite rules an extension may add, and its query vars.
-const MAX_RULES: usize = 64;
+const MAX_RULES: usize = 128;
+
+/// The endpoints an extension may add, and its rewrite tags (SDK 0.9).
+const MAX_ENDPOINTS: usize = 32;
+
+/// `EP_ALL`: the bits of every place an endpoint may follow.
+const EP_ALL: u32 = 8191;
 
 /// The longest rule, query var name or header an extension gives.
 const MAX_TEXT: usize = 1024;
@@ -2311,7 +2317,7 @@ fn add_rule(
     }
     let registered = state.registering()?;
     if registered.rules.len() >= MAX_RULES {
-        return invalid("an extension adds at most 64 rules");
+        return invalid("an extension adds at most 128 rules");
     }
     registered.rules.push(Rule { regex, query, top });
     registered.order.push(Registered::Rule);
@@ -2319,20 +2325,105 @@ fn add_rule(
 }
 
 fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
-    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    if !(1..=64).contains(&name.len()) || !name.bytes().all(known) {
+    if !(1..=64).contains(&name.len()) || !name.bytes().all(name_byte) {
         let why = "a query var is 1 to 64 letters, digits, _ and -";
         return Err(SdkError::Invalid(why.into()));
     }
-    let registered = state.registering()?;
+    query_var_added(state.registering()?, &name)
+}
+
+/// A byte of a query var's or a rewrite tag's name.
+fn name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// `$wp->add_query_var( $name )`: a name once, at most 128 of them.
+fn query_var_added(registered: &mut Registrations, name: &str) -> Result<(), SdkError> {
+    if registered.query_vars.iter().any(|seen| seen == name) {
+        return Ok(());
+    }
     if registered.query_vars.len() >= MAX_RULES {
-        return Err(SdkError::Invalid(
-            "an extension adds at most 64 query vars".into(),
-        ));
+        let why = "an extension adds at most 128 query vars";
+        return Err(SdkError::Invalid(why.into()));
     }
-    if !registered.query_vars.contains(&name) {
-        registered.query_vars.push(name);
+    registered.query_vars.push(name.into());
+    Ok(())
+}
+
+/// An endpoint's name or query var: at most 64 bytes of names of letters,
+/// digits, `_` and `-` between single slashes. The rules take the name as
+/// regex text, so it holds no regex syntax.
+fn endpoint_name_ok(name: &str) -> bool {
+    let part_ok = |part: &str| !part.is_empty() && part.bytes().all(name_byte);
+    name.len() <= 64 && name.split('/').all(part_ok)
+}
+
+/// `add_rewrite_endpoint( $name, $places, $query_var )` (SDK 0.9).
+fn add_endpoint(
+    state: &mut State,
+    (name, places, query_var): (String, u32, Option<String>),
+) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !endpoint_name_ok(&name) || !query_var.as_deref().is_none_or(endpoint_name_ok) {
+        return invalid(
+            "an endpoint and its query var are at most 64 bytes of letters, digits, _ and - between single slashes",
+        );
     }
+    if places & !EP_ALL != 0 {
+        return invalid("an endpoint's places are bits of EP_ALL");
+    }
+    let registered = state.registering()?;
+    if registered.endpoints.len() >= MAX_ENDPOINTS {
+        return invalid("an extension adds at most 32 endpoints");
+    }
+    if let Some(var) = &query_var {
+        query_var_added(registered, var)?;
+    }
+    registered.endpoints.push(Endpoint {
+        name,
+        places,
+        query_var,
+    });
+    registered.order.push(Registered::Endpoint);
+    Ok(())
+}
+
+/// `add_rewrite_tag( $tag, $regex, $query )` (SDK 0.9). A tag PHP's check
+/// turns away changes nothing; an empty query, as PHP's `empty()` reads it,
+/// adds the name as a query var.
+fn add_tag(
+    state: &mut State,
+    (tag, regex, query): (String, String, String),
+) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let name = tag
+        .strip_prefix('%')
+        .and_then(|rest| rest.strip_suffix('%'));
+    let Some(name) = name.filter(|_| tag.len() >= 3) else {
+        return Ok(());
+    };
+    if name.len() > 64 || !name.bytes().all(name_byte) {
+        return invalid("a rewrite tag is 1 to 64 letters, digits, _ and - between two %");
+    }
+    let readable = regex.len() <= MAX_TEXT && hyscribe_phpser::Pattern::new(&regex).is_some();
+    if !readable {
+        return invalid("a tag's regex is of the syntax rewrite rules use, of at most 1024 bytes");
+    }
+    if query.len() > MAX_TEXT {
+        return invalid("a tag's query is at most 1024 bytes");
+    }
+    let registered = state.registering()?;
+    if registered.tags.len() >= MAX_ENDPOINTS {
+        return invalid("an extension adds at most 32 rewrite tags");
+    }
+    let query = if matches!(query.as_str(), "" | "0") {
+        query_var_added(registered, name)?;
+        format!("{name}=")
+    } else {
+        query
+    };
+    registered.tags.push(Tag { tag, regex, query });
+    registered.order.push(Registered::Tag);
     Ok(())
 }
 
@@ -3574,6 +3665,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "respond" => |cx: Cx<'_>, args| answer(respond(cx.data(), args)),
             func_wrap "redirect" => |cx: Cx<'_>, args| answer(redirect(cx.data(), args)),
             func_wrap "set-404" => |cx: Cx<'_>, (): ()| answer(set_404(cx.data())),
+        }),
+        interface!(linker, "rewrite", 8, {
+            func_wrap "add-endpoint" => |mut cx: Cx<'_>, args| answer(add_endpoint(cx.data_mut(), args)),
+            func_wrap "add-tag" => |mut cx: Cx<'_>, args| answer(add_tag(cx.data_mut(), args)),
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),

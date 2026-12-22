@@ -12,8 +12,8 @@ use hyscribe_ext::Rewritten;
 use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::Permalinks;
 pub(crate) use hyscribe_render::rewrite_rules::{
-    AddedRule, Registered, Settings, page_by_path, page_by_path_of, page_path, rules,
-    verbose_page_rules,
+    AddedRule, Endpoint, Registered, Settings, Tag, page_by_path, page_by_path_of, page_path,
+    rules, verbose_page_rules,
 };
 use hyscribe_render::types::{PostType, Taxonomy};
 
@@ -37,6 +37,16 @@ pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
                 &taxonomy.object_types,
                 &taxonomy.args,
             )),
+            Rewritten::Endpoint(endpoint) => Registered::Endpoint(Endpoint {
+                name: endpoint.name.clone(),
+                places: endpoint.places.into(),
+                query_var: endpoint.query_var.clone(),
+            }),
+            Rewritten::Tag(tag) => Registered::Tag(Tag {
+                tag: tag.tag.clone(),
+                regex: tag.regex.clone(),
+                query: tag.query.clone(),
+            }),
         })
         .collect()
 }
@@ -92,7 +102,7 @@ impl Rewriter {
             match registered {
                 Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
                 Registered::Taxonomy(taxonomy) => rewriter.taxonomies.push(taxonomy.clone()),
-                Registered::Rule(_) => {}
+                _ => {}
             }
         }
         rewriter
@@ -615,18 +625,7 @@ mod tests {
                 top,
             })
         };
-        let added = [
-            rule(
-                "ext-([a-z]+?)([0-9]+)?\\.xml$",
-                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
-                true,
-            ),
-            rule("ext\\.css$", "index.php?ext_style=1", true),
-            rule("ext-late/?$", "index.php?ext_late=1", true),
-            rule("ext-early$", "index.php?ext_early=1", true),
-            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
-            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
-        ];
+        let added = front_rules();
         let settings = |registered| Settings {
             structure: "/%postname%/",
             registered,
@@ -661,10 +660,33 @@ mod tests {
         assert_eq!(made.len(), 99);
     }
 
-    /// A shop's post types and taxonomies make PHP's rules under two
-    /// structures (`reference/catalog/golden.sh`).
-    #[test]
-    fn an_extension_s_types_rules_are_php_s() {
+    /// The test extension's rules, as the plugin it stands in for adds them
+    /// on `init`.
+    fn front_rules() -> Vec<Registered> {
+        let rule = |regex: &str, query: &str, top| {
+            Registered::Rule(AddedRule {
+                regex: regex.into(),
+                query: query.into(),
+                top,
+            })
+        };
+        vec![
+            rule(
+                "ext-([a-z]+?)([0-9]+)?\\.xml$",
+                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+                true,
+            ),
+            rule("ext\\.css$", "index.php?ext_style=1", true),
+            rule("ext-late/?$", "index.php?ext_late=1", true),
+            rule("ext-early$", "index.php?ext_early=1", true),
+            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+        ]
+    }
+
+    /// The shop's post types and taxonomies of the test extension's
+    /// `ext_catalog` state, then its rules, and the types' random rules.
+    fn catalog() -> (Vec<Registered>, Vec<(String, String)>) {
         let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
         let product = ["ext_product".to_string()];
         let taxonomy =
@@ -687,14 +709,7 @@ mod tests {
                 .map(|(name, args)| (name.to_string(), json(args)))
                 .collect(),
         );
-        let rule = |regex: &str, query: &str, top| {
-            Registered::Rule(AddedRule {
-                regex: regex.into(),
-                query: query.into(),
-                top,
-            })
-        };
-        let registered = [
+        let mut registered = vec![
             taxonomy(
                 "ext_product_cat",
                 r#"{"hierarchical":true,"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
@@ -715,17 +730,16 @@ mod tests {
             kind(types[0].0, types[0].1),
             kind(types[1].0, types[1].1),
             kind(types[2].0, types[2].1),
-            rule(
-                "ext-([a-z]+?)([0-9]+)?\\.xml$",
-                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
-                true,
-            ),
-            rule("ext\\.css$", "index.php?ext_style=1", true),
-            rule("ext-late/?$", "index.php?ext_late=1", true),
-            rule("ext-early$", "index.php?ext_early=1", true),
-            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
-            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
         ];
+        registered.extend(front_rules());
+        (registered, random)
+    }
+
+    /// A shop's post types and taxonomies make PHP's rules under two
+    /// structures (`reference/catalog/golden.sh`).
+    #[test]
+    fn an_extension_s_types_rules_are_php_s() {
+        let (registered, random) = catalog();
         let golden = include_str!("../tests/golden/catalog-rules.tsv");
         let mut setups = 0;
         for setup in golden.split("setup\t").skip(1) {
@@ -745,6 +759,260 @@ mod tests {
             setups += 1;
         }
         assert_eq!(setups, 2);
+    }
+
+    /// The endpoints and rewrite tags of the test extension's
+    /// `ext_endpoints` state, as the extension layer hands them over: each
+    /// endpoint's query var, `None` for PHP's `false`, and each tag's query.
+    fn endpoints() -> Vec<Registered> {
+        let endpoint = |name: &str, places, var: Option<&str>| {
+            Registered::Endpoint(Endpoint {
+                name: name.into(),
+                places,
+                query_var: var.map(String::from),
+            })
+        };
+        let tag = |tag: &str, regex: &str, query: &str| {
+            Registered::Tag(Tag {
+                tag: tag.into(),
+                regex: regex.into(),
+                query: query.into(),
+            })
+        };
+        vec![
+            endpoint("ext-api", 8191, Some("ext-api")),
+            endpoint("ext/file/x", 8191, Some("ext/file/x")),
+            endpoint("ext-orders", 4096, Some("ext-orders")),
+            endpoint("ext-pay", 4096 | 64, Some("ext_pay")),
+            endpoint("ext-none", 64 | 1, None),
+            endpoint("ext-year", 8 | 256 | 2048 | 128, Some("ext-year")),
+            endpoint("ext-orders", 4096 | 2, Some("ext-orders")),
+            tag("%ext_code%", "([a-z]{2})", "ext_code="),
+            tag("%ext_num%", "([0-9]+)", "ext_num="),
+            tag("%post_id%", "([0-9]{1,9})", "p="),
+            tag("%author%", "([a-z0-9-]+)", "author_name="),
+            tag("%ext_product_tag%", "([a-z-]+)", "ext_product_tag="),
+        ]
+    }
+
+    /// Endpoints follow each structure whose places fit, after its comment
+    /// page rule and before its own, an attachment's two forms with
+    /// `$matches[3]`, the year, month and day of a date archive by their
+    /// folder, and a permastruct only while it takes endpoints; tags replace
+    /// core's and a taxonomy's in place, the random rules' too, as
+    /// `WP_Rewrite::generate_rewrite_rules()` makes them.
+    #[test]
+    fn an_extension_s_endpoints_and_tags_make_php_s_rules() {
+        let made = |structure: &str, front: &str, registered: &[Registered]| {
+            let settings = Settings {
+                structure,
+                page_on_front: front,
+                registered,
+                random_base: Some("random"),
+                ..Settings::default()
+            };
+            rules(&settings)
+        };
+        // The rules that follow `regex`, as `regex<TAB>query` lines.
+        let after = |made: &[(String, String)], regex: &str, n: usize| -> Vec<String> {
+            let at = made.iter().position(|(r, _)| r == regex).unwrap();
+            let next = made.iter().skip(at + 1).take(n);
+            next.map(|(r, q)| format!("{r}\t{q}")).collect()
+        };
+        let query = |made: &[(String, String)], regex: &str| {
+            let found = made.iter().find(|(r, _)| r == regex);
+            found.map(|(_, q)| q.clone())
+        };
+        let mut registered = front_rules();
+        registered.extend(endpoints());
+        let pretty = made("/%postname%/", "0", &registered);
+        let ep = "(/(.*))?/?$";
+        assert_eq!(
+            after(&pretty, "page/?([0-9]{1,})/?$", 4),
+            [
+                format!("ext-api{ep}\tindex.php?&ext-api=$matches[2]"),
+                format!("ext/file/x{ep}\tindex.php?&ext/file/x=$matches[2]"),
+                format!("ext-pay{ep}\tindex.php?&ext_pay=$matches[2]"),
+                format!("ext-none{ep}\tindex.php?&=$matches[2]"),
+            ]
+        );
+        let name = "index.php?name=$matches[1]";
+        let attachment = "index.php?attachment=$matches[1]";
+        assert_eq!(
+            after(&pretty, "([^/]+)/comment-page-([0-9]{1,})/?$", 10),
+            [
+                format!("([^/]+)/ext-api{ep}\t{name}&ext-api=$matches[3]"),
+                format!("([^/]+)/ext/file/x{ep}\t{name}&ext/file/x=$matches[3]"),
+                format!("([^/]+)/ext-none{ep}\t{name}&=$matches[3]"),
+                format!("[^/]+/([^/]+)/ext-api{ep}\t{attachment}&ext-api=$matches[3]"),
+                format!("[^/]+/attachment/([^/]+)/ext-api{ep}\t{attachment}&ext-api=$matches[3]"),
+                format!("[^/]+/([^/]+)/ext/file/x{ep}\t{attachment}&ext/file/x=$matches[3]"),
+                format!(
+                    "[^/]+/attachment/([^/]+)/ext/file/x{ep}\t{attachment}&ext/file/x=$matches[3]"
+                ),
+                format!("[^/]+/([^/]+)/ext-orders{ep}\t{attachment}&ext-orders=$matches[3]"),
+                format!(
+                    "[^/]+/attachment/([^/]+)/ext-orders{ep}\t{attachment}&ext-orders=$matches[3]"
+                ),
+                "([^/]+)(?:/([0-9]+))?/?$\tindex.php?name=$matches[1]&page=$matches[2]".into(),
+            ]
+        );
+        let page = "index.php?pagename=$matches[1]";
+        assert_eq!(
+            after(&pretty, "(.?.+?)/comment-page-([0-9]{1,})/?$", 5),
+            [
+                format!("(.?.+?)/ext-api{ep}\t{page}&ext-api=$matches[3]"),
+                format!("(.?.+?)/ext/file/x{ep}\t{page}&ext/file/x=$matches[3]"),
+                format!("(.?.+?)/ext-orders{ep}\t{page}&ext-orders=$matches[3]"),
+                format!("(.?.+?)/ext-pay{ep}\t{page}&ext_pay=$matches[3]"),
+                format!(".?.+?/([^/]+)/ext-api{ep}\t{attachment}&ext-api=$matches[3]"),
+            ]
+        );
+        let year = "index.php?year=$matches[1]";
+        assert_eq!(
+            after(&pretty, "([0-9]{4})/page/?([0-9]{1,})/?$", 4),
+            [
+                format!("([0-9]{{4}})/ext-api{ep}\t{year}&ext-api=$matches[3]"),
+                format!("([0-9]{{4}})/ext/file/x{ep}\t{year}&ext/file/x=$matches[3]"),
+                format!("([0-9]{{4}})/ext-year{ep}\t{year}&ext-year=$matches[3]"),
+                format!("([0-9]{{4}})/?$\t{year}"),
+            ]
+        );
+        // The month takes no `EP_YEAR` endpoint.
+        assert_eq!(
+            query(
+                &pretty,
+                &format!("([0-9]{{4}})/([0-9]{{1,2}})/ext-year{ep}")
+            ),
+            None
+        );
+        let found = [
+            (
+                format!("search/(.+)/ext-year{ep}"),
+                "index.php?s=$matches[1]&ext-year=$matches[3]",
+            ),
+            (
+                format!("author/([a-z0-9-]+)/ext-year{ep}"),
+                "index.php?author_name=$matches[1]&ext-year=$matches[3]",
+            ),
+            (
+                format!("comments/ext-year{ep}"),
+                "index.php?&ext-year=$matches[2]",
+            ),
+            (
+                format!("category/(.+?)/ext-api{ep}"),
+                "index.php?category_name=$matches[1]&ext-api=$matches[3]",
+            ),
+            (
+                format!("tag/([^/]+)/ext-api{ep}"),
+                "index.php?tag=$matches[1]&ext-api=$matches[3]",
+            ),
+            (
+                "random/author/([a-z0-9-]+)/?$".into(),
+                "index.php?author_name=$matches[1]&random=1",
+            ),
+        ];
+        for (regex, expected) in found {
+            assert_eq!(query(&pretty, &regex).as_deref(), Some(expected), "{regex}");
+        }
+        for absent in [
+            format!("type/([^/]+)/ext-api{ep}"),
+            format!("ext-year{ep}"),
+            format!("([^/]+)/ext-pay{ep}"),
+            format!("(.?.+?)/ext-none{ep}"),
+            format!("[^/]+/([^/]+)/ext-pay{ep}"),
+        ] {
+            assert_eq!(query(&pretty, &absent), None, "{absent}");
+        }
+        // A page on the front keeps its comment page rule before them.
+        let front = made("/%postname%/", "2", &registered);
+        assert_eq!(
+            after(&front, "page/?([0-9]{1,})/?$", 2),
+            [
+                "comment-page-([0-9]{1,})/?$\tindex.php?&page_id=2&cpage=$matches[1]".to_string(),
+                format!("ext-api{ep}\tindex.php?&ext-api=$matches[2]"),
+            ]
+        );
+        // Each tag's own `$matches[n]`, the endpoint's two after them.
+        let coded = made("/%ext_code%/%postname%/", "0", &registered);
+        let both = "index.php?ext_code=$matches[1]&name=$matches[2]";
+        for (regex, expected) in [
+            (
+                format!("([a-z]{{2}})/ext-api{ep}"),
+                "index.php?ext_code=$matches[1]&ext-api=$matches[3]".to_string(),
+            ),
+            (
+                format!("([a-z]{{2}})/([^/]+)/ext-api{ep}"),
+                format!("{both}&ext-api=$matches[4]"),
+            ),
+            (
+                "([a-z]{2})/([^/]+)(?:/([0-9]+))?/?$".into(),
+                format!("{both}&page=$matches[3]"),
+            ),
+        ] {
+            assert_eq!(query(&coded, &regex), Some(expected), "{regex}");
+        }
+        let archives = made("/archives/%post_id%", "0", &registered);
+        assert_eq!(
+            query(&archives, "archives/([0-9]{1,9})(?:/([0-9]+))?/?$").as_deref(),
+            Some("index.php?p=$matches[1]&page=$matches[2]")
+        );
+        assert_eq!(
+            query(
+                &archives,
+                &format!("archives/date/([0-9]{{4}})/ext-year{ep}")
+            )
+            .as_deref(),
+            Some("index.php?year=$matches[1]&ext-year=$matches[3]")
+        );
+        // A type's permastruct takes them, a taxonomy's of no places and
+        // one that takes no endpoints do not; a taxonomy's tag replaced.
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let (mut shop, random) = catalog();
+        let plain = r#"{"public":true,"rewrite":{"endpoints":false}}"#;
+        shop.push(Registered::PostType(PostType::registered(
+            "ext_plain",
+            &json(plain),
+        )));
+        shop.extend(endpoints());
+        let settings = Settings {
+            structure: "/%postname%/",
+            registered: &shop,
+            random_base: Some("random"),
+            random_types: &random,
+            ..Settings::default()
+        };
+        let catalog = rules(&settings);
+        assert_eq!(
+            query(&catalog, &format!("ext-product/([^/]+)/ext-api{ep}")).as_deref(),
+            Some("index.php?ext_product=$matches[1]&ext-api=$matches[3]")
+        );
+        assert_eq!(
+            query(&catalog, "ext-product-tag/([a-z-]+)/?$").as_deref(),
+            Some("index.php?ext_product_tag=$matches[1]")
+        );
+        for absent in [
+            format!("ext-product-tag/([a-z-]+)/ext-api{ep}"),
+            format!("ext_plain/([^/]+)/ext-api{ep}"),
+        ] {
+            assert_eq!(query(&catalog, &absent), None, "{absent}");
+        }
+        assert!(query(&catalog, "ext_plain/([^/]+)/embed/?$").is_some());
+        // The month's and the day's folders take their own.
+        let dated = [Registered::Endpoint(Endpoint {
+            name: "ext-md".into(),
+            places: 16 | 32,
+            query_var: Some("ext-md".into()),
+        })];
+        let dated = made("/%postname%/", "0", &dated);
+        let month = "([0-9]{4})/([0-9]{1,2})";
+        let day = format!("{month}/([0-9]{{1,2}})");
+        assert_eq!(
+            query(&dated, &format!("{month}/ext-md{ep}")).as_deref(),
+            Some("index.php?year=$matches[1]&monthnum=$matches[2]&ext-md=$matches[4]")
+        );
+        assert!(query(&dated, &format!("{day}/ext-md{ep}")).is_some());
+        assert_eq!(query(&dated, &format!("([0-9]{{4}})/ext-md{ep}")), None);
     }
 
     /// Every setup of `reference/rewrite/golden.sh`.

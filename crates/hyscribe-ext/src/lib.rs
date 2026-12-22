@@ -42,8 +42,8 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
-    Setting, Taxonomy, TemplateFile,
+    AdminPage, Block, Endpoint, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route,
+    Rule, Setting, Tag, Taxonomy, TemplateFile,
 };
 pub use grants::{Grants, ROLE_CEILING};
 

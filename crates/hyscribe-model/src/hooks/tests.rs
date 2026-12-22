@@ -751,7 +751,10 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         );
         assert!(widget_type("other").is_none());
         let both = [Value::Null, Value::Null];
-        assert_eq!(render_widget("ext_widget", both.clone()), Some(b"printed".to_vec()));
+        assert_eq!(
+            render_widget("ext_widget", both.clone()),
+            Some(b"printed".to_vec())
+        );
         assert!(render_widget("other", both).is_none());
         // An answer of `null` is taken, where `apply_filters` keeps the value.
         let answer = apply_filters_taking_any("maybe_null", Value::Int(1), Vec::new);

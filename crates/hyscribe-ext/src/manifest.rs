@@ -327,7 +327,9 @@ impl Manifest {
             return Err(format!("{key} needs SDK {sdk} or later"));
         }
         if self.grants.theme_part && !since(&self.sdk, HEADERS) {
-            return Err(format!("[templates] theme_part needs SDK {HEADERS} or later"));
+            return Err(format!(
+                "[templates] theme_part needs SDK {HEADERS} or later"
+            ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

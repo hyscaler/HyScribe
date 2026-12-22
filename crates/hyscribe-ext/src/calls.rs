@@ -1324,14 +1324,18 @@ fn register_widget(
         .iter()
         .any(|text| text.len() > MAX_WIDGET_TEXT)
     {
-        return Err(SdkError::Invalid("a widget's texts are at most 1000 bytes".into()));
+        return Err(SdkError::Invalid(
+            "a widget's texts are at most 1000 bytes".into(),
+        ));
     }
     if !state.admit(|grants| grants.widget(&id_base))? {
         return state.dropped();
     }
     let registered = state.registering()?;
     if registered.widgets.iter().any(|w| w.id_base == id_base) {
-        return Err(SdkError::Invalid(format!("{id_base} is registered already")));
+        return Err(SdkError::Invalid(format!(
+            "{id_base} is registered already"
+        )));
     }
     if registered.widgets.len() >= MAX_WIDGETS {
         return Err(SdkError::Invalid(format!(
@@ -1350,10 +1354,7 @@ fn register_widget(
 
 /// `plugin-templates.add`: a template file of the manifest's `[templates]
 /// own`, at most [`MAX_PAGE_TEMPLATES`], each once.
-fn add_page_template(
-    state: &mut State,
-    (file, render): (String, u32),
-) -> Result<(), SdkError> {
+fn add_page_template(state: &mut State, (file, render): (String, u32)) -> Result<(), SdkError> {
     if !crate::grants::template_file(&file) {
         return Err(SdkError::Invalid(format!(
             "{file} is not a PHP file inside the package"
@@ -1371,7 +1372,9 @@ fn add_page_template(
             "at most {MAX_PAGE_TEMPLATES} page templates an extension"
         )));
     }
-    registered.page_templates.push(PageTemplate { file, render });
+    registered
+        .page_templates
+        .push(PageTemplate { file, render });
     Ok(())
 }
 
@@ -1409,7 +1412,9 @@ fn theme_part(
         Value::String(file) => String::from_utf8(file).map_err(|_| failed("a file name".into()))?,
         _ => return Ok(Vec::new()),
     };
-    let printed = shared.render(&file).map_err(|fault| failed(format!("{fault:?}")))?;
+    let printed = shared
+        .render(&file)
+        .map_err(|fault| failed(format!("{fault:?}")))?;
     match printed.len() > MAX_CONTENT {
         true => Err(SdkError::Failed("the theme's part is over 8 MiB".into())),
         false => Ok(printed),

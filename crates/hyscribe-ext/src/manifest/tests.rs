@@ -178,11 +178,7 @@ fn refuses_what_the_format_does_not_allow() {
         ("[templates]\nother = []\n", "[templates] has no key other"),
         (
             "[widgets]\nregisters = ['Bad Name']\n",
-            "[widgets] registers Bad Name is not an id_base: at most 64 of a-z, 0-9, _ and -",
-        ),
-        (
-            "[templates]\nown = ['../shop.php']\n",
-            "[templates] own ../shop.php is not a PHP file inside the package",
+            "[widgets] registers must be a list of names without spaces",
         ),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
@@ -529,6 +525,11 @@ fn the_basics_and_headers_need_their_sdk() {
         let new = sdk(&plugin(extra), &format!("sdk = \"{since}\""));
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
+    let template = plugin("[templates]\nown = ['../shop.php']\n");
+    assert_eq!(
+        refused(&sdk(&template, "sdk = \"0.9\"")),
+        "[templates] own ../shop.php is not a PHP file inside the package"
+    );
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
     let own = sdk(&own, "sdk = \"0.8\"");
     assert_eq!(

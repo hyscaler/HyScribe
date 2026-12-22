@@ -1068,9 +1068,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 129);
+    assert_eq!(extension.hooks().len(), 131);
     assert_eq!(
-        extension.hooks().get(82),
+        extension.hooks().get(84),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,

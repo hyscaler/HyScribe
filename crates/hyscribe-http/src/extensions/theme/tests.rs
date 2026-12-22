@@ -1342,17 +1342,22 @@ async fn a_plugin_s_widget_and_page_template_print_as_php_does() {
 /// The marks of a page, as the golden keeps them, with the sidebar's own
 /// wrappers dropped from the widget's.
 fn kept(page: &str) -> Vec<String> {
-    let marks = ["<b class=\"ext-widget\">", "<main class=\"ext-template\">"];
+    let marks = [
+        ("<b class=\"ext-widget\">", "</b>"),
+        ("<main class=\"ext-template\">", "</main>"),
+    ];
     let mut out = Vec::new();
     let mut rest = page;
-    while let Some((at, mark)) = marks
-        .iter()
-        .filter_map(|mark| Some((rest.find(mark)?, mark)))
-        .min()
-    {
-        let tail = &rest[at..];
-        let end = tail.find(if mark.starts_with("<b") { "</b>" } else { "</main>" }).unwrap();
-        let found = &tail[..end];
+    loop {
+        let next = marks
+            .iter()
+            .filter_map(|(open, close)| Some((rest.find(open)?, *open, *close)))
+            .min();
+        let Some((_, open, close)) = next else {
+            return out;
+        };
+        let (_, tail) = rest.split_once(open).unwrap_or_default();
+        let (found, after) = tail.split_once(close).unwrap_or_default();
         out.push(match found.rsplit_once("}|") {
             Some((wrappers, instance)) => {
                 let id = wrappers.split("\"widget_id\":").nth(1).unwrap_or_default();
@@ -1361,9 +1366,8 @@ fn kept(page: &str) -> Vec<String> {
             }
             None => found.to_string(),
         });
-        rest = &tail[end..];
+        rest = after;
     }
-    out
 }
 
 /// The front end's answer to `uri`, over the site as the database has it.

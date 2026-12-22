@@ -4179,8 +4179,6 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
 const FILTERS: [(&str, Cb, i32, u32); 84] = [
-    ("ext_part", Cb::PartRound, 10, 1),
-    ("template_include", Cb::TemplateInclude, 10, 1),
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4268,6 +4266,8 @@ const FILTERS: [(&str, Cb, i32, u32); 84] = [
     ("wp_headers", Cb::WpHeaders, 10, 1),
     ("rest_exposed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
+    ("template_include", Cb::TemplateInclude, 10, 1),
+    ("ext_part", Cb::PartRound, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

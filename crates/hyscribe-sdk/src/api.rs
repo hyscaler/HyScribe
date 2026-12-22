@@ -1633,8 +1633,8 @@ pub mod plugin_templates {
     use alloc::vec::Vec;
 
     use super::SdkError;
-    pub use crate::sys::plugin_templates::ThemePartKind;
     use crate::sys::plugin_templates as wit;
+    pub use crate::sys::plugin_templates::ThemePartKind;
 
     /// A template file of the package, which `template_include` may name
     /// for a request of the extension's own post types and taxonomies (the

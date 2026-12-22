@@ -363,7 +363,8 @@ impl Renderer<'_> {
         if matches!(instance, Value::Null | Value::Bool(false)) {
             return Placed::Shown(Vec::new());
         }
-        let text = |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
+        let text =
+            |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
         let wrappers = Value::Array(vec![
             text("before_widget", &before_widget),
             text("after_widget", &args.after_widget),

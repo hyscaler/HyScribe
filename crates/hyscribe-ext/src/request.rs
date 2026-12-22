@@ -583,7 +583,9 @@ impl Request {
     /// of core's.
     pub fn template_include(&self, picked: &str, queried: &Queried) -> Option<Included> {
         let answer = self.filter("template_include", Value::String(picked.into()), &[]);
-        let name = answer.as_bytes().and_then(|name| String::from_utf8(name.to_vec()).ok());
+        let name = answer
+            .as_bytes()
+            .and_then(|name| String::from_utf8(name.to_vec()).ok());
         let name = name.filter(|name| name != picked)?;
         let list = self.0.extensions.list.iter().enumerate();
         list.filter(|(_, extension)| !extension.disabled() && extension.owns(queried))
@@ -1100,7 +1102,11 @@ impl Shared {
     /// An extension's page template, printed by its callback in the
     /// extension's instance for rendering, as the theme's `render` is.
     fn render_template(&self, included: &Included) -> Result<Vec<u8>, Fault> {
-        let Included { ext, callback, file } = included;
+        let Included {
+            ext,
+            callback,
+            file,
+        } = included;
         let extension = self.extensions.list.get(*ext);
         let extension = extension.ok_or(Fault::Refused("no extension".into()))?;
         let slot = self.renders.get(*ext).and_then(|slot| slot.try_lock().ok());
@@ -1125,7 +1131,10 @@ impl Shared {
         );
         let answer = self.settle((extension, *ext), file, Some(*callback), ran.map(|(a,)| a))?;
         let printed = lift(answer);
-        let printed = printed.as_ref().and_then(Value::as_bytes).map(<[u8]>::to_vec);
+        let printed = printed
+            .as_ref()
+            .and_then(Value::as_bytes)
+            .map(<[u8]>::to_vec);
         printed.ok_or(Fault::Value("its template did not print text".into()))
     }
 

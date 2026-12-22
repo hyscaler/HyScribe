@@ -627,9 +627,10 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
-        let theme_part = self
-            .theme_part
-            .then(|| "the theme's header.php and footer.php, so its page carries the theme's chrome".to_string());
+        let theme_part = self.theme_part.then(|| {
+            "the theme's header.php and footer.php, so its page carries the theme's chrome"
+                .to_string()
+        });
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -739,7 +740,10 @@ impl Grants {
                 "Page templates it may take over",
                 self.templates.iter().cloned().collect(),
             ),
-            ("Page templates with the theme's header and footer", theme_part.into_iter().collect()),
+            (
+                "Page templates with the theme's header and footer",
+                theme_part.into_iter().collect(),
+            ),
         ];
         lists
             .into_iter()

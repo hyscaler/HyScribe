@@ -421,7 +421,7 @@ fn loads_the_active_theme_after_the_plugins() {
     assert_eq!(both.1, Vec::new());
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.index("hyscribe-theme"), Some(1));
-    assert_eq!(request.templates().map(<[_]>::len), Some(7));
+    assert_eq!(request.templates().map(<[_]>::len), Some(9));
     let child = runtime
         .request(&[], theme("hyscribe-theme", "parent"), site())
         .0;
@@ -461,7 +461,7 @@ fn loads_the_active_theme_after_the_plugins() {
         alone
             .0
             .and_then(|request| request.templates().map(<[_]>::len)),
-        Some(7)
+        Some(9)
     );
     assert!(format!("{runtime:?}").contains("themes: "));
 }
@@ -879,4 +879,73 @@ fn init_reads_the_configured_constants() {
     let on: Arc<dyn Site> = TestSite::new();
     let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
     assert!(types(&request).contains(&"ext_limited".to_string()));
+}
+
+/// The test extension's `init` fails with the answers the host gave its
+/// registrations while the option `ext_probe` names a mode, which the
+/// report of the load carries.
+fn probed(mode: &str, more_templates: bool) -> String {
+    let (_dir, folder, runtime) = installed();
+    if more_templates {
+        let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+        let names: String = (0..128)
+            .map(|n| format!(", \"templates/t{n}.php\""))
+            .collect();
+        let own = "own = [\"templates/ext-archive.php\"";
+        let wider = manifest.replacen(own, &format!("{own}{names}"), 1);
+        assert_ne!(wider, manifest);
+        std::fs::write(folder.join(manifest::FILE), wider).unwrap();
+    }
+    approve(&runtime);
+    let site = TestSite::new();
+    site.update_option("ext_probe", text(mode), None).unwrap();
+    let on: Arc<dyn Site> = site;
+    let (request, reports) = runtime.request(&files(&[FILE]), None, on);
+    assert!(request.is_none());
+    match reports.as_slice() {
+        [
+            Report {
+                fault: Fault::Refused(said),
+                ..
+            },
+        ] => said.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A widget's registration is checked, bounded and counted by the host.
+#[test]
+fn a_widget_registration_is_checked_and_bounded() {
+    let said = probed("widgets", false);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid(\"{why}\"))");
+    let base = "is not an id_base: at most 64 of a-z, 0-9, _ and -";
+    let expected = [
+        invalid(&format!("Bad {base}")),
+        invalid(&format!(" {base}")),
+        invalid(&format!("{} {base}", "a".repeat(65))),
+        invalid("ext_widget is registered already"),
+        invalid("a widget's texts are at most 1000 bytes"),
+        "Ok(())x1".into(),
+        "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
+        "Ok(())x14".into(),
+        invalid("at most 16 widgets an extension"),
+    ];
+    assert!(said.contains(&expected.join(" ")), "{said}");
+}
+
+/// A page template's file is checked, named by the manifest, added once and
+/// counted.
+#[test]
+fn a_page_template_is_checked_and_bounded() {
+    let said = probed("templates", true);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid(\"{why}\"))");
+    let expected = [
+        invalid("../x.php is not a PHP file inside the package"),
+        invalid("x.html is not a PHP file inside the package"),
+        invalid("templates/ext-archive.php is added already"),
+        "Err(SdkError::Denied(\"template templates/other.php is not in the manifest\"))".into(),
+        "Ok(())x127".into(),
+        invalid("at most 128 page templates an extension"),
+    ];
+    assert!(said.contains(&expected.join(" ")), "{said}");
 }

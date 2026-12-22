@@ -1044,7 +1044,12 @@ impl hyscribe_model::hooks::Dispatch for Classes {
     fn attached(&self, _: &str) -> bool {
         false
     }
-    fn filter(&self, _: &str, value: hyscribe_phpser::Value, _: &[hyscribe_phpser::Value]) -> hyscribe_phpser::Value {
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
         value
     }
     fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
@@ -1058,7 +1063,9 @@ impl hyscribe_model::hooks::Dispatch for Classes {
     fn render_widget(&self, id_base: &str, args: [hyscribe_phpser::Value; 2]) -> Option<Vec<u8>> {
         let [wrappers, instance] = args;
         let field = |value: &hyscribe_phpser::Value, name: &str| {
-            value.get(&hyscribe_phpser::Key::String(name.into())).map(|v| v.to_php_string())
+            value
+                .get(&hyscribe_phpser::Key::String(name.into()))
+                .map(|v| v.to_php_string())
         };
         (id_base == "ext_widget").then(|| {
             let mut out = field(&wrappers, "before_widget").unwrap_or_default();
@@ -1105,8 +1112,12 @@ fn extension_widgets_print_in_a_sidebar() {
     };
     let mut renderer = Renderer::new(&theme, &site, &request);
     // No extension is running: a widget of a plugin that is not active.
-    assert_eq!(shown(renderer.sidebar_widget(b"ext_widget-2", &wrapped)), "unregistered");
-    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Classes);
+    assert_eq!(
+        shown(renderer.sidebar_widget(b"ext_widget-2", &wrapped)),
+        "unregistered"
+    );
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Classes);
     hyscribe_model::hooks::scoped(&dispatch, || {
         let mut renderer = Renderer::new(&theme, &site, &request);
         let mut run = |id: &[u8], args: &Args| shown(renderer.sidebar_widget(id, args));
@@ -1125,6 +1136,9 @@ fn extension_widgets_print_in_a_sidebar() {
         // A `before_widget` PHP's `sprintf()` refuses.
         assert_eq!(run(b"ext_widget-2", &args(b"%d")), "not ported");
         // The class alone, through a positional argument.
-        assert_eq!(run(b"ext_widget-2", &args(b"%2$s")), "widget_extext_widget-2|Ext Widget|<h2>|</h2>|Hey</section>");
+        assert_eq!(
+            run(b"ext_widget-2", &args(b"%2$s")),
+            "widget_extext_widget-2|Ext Widget|<h2>|</h2>|Hey</section>"
+        );
     });
 }

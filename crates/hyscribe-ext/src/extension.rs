@@ -688,8 +688,13 @@ impl Extension {
     pub(crate) fn owns(&self, queried: &crate::request::Queried) -> bool {
         let post_type = queried.post_type.as_ref();
         let taxonomy = queried.taxonomy.as_ref();
-        post_type.is_some_and(|name| self.registered.post_types.iter().any(|(own, _)| own == name))
-            || taxonomy.is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+        post_type.is_some_and(|name| {
+            self.registered
+                .post_types
+                .iter()
+                .any(|(own, _)| own == name)
+        }) || taxonomy
+            .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
     }
 
     /// The widgets it registered, in the order registered.
@@ -860,7 +865,9 @@ impl Extensions {
         let mut widget_names = BTreeMap::new();
         for (ext, extension) in list.iter().enumerate() {
             for (n, widget) in extension.registered.widgets.iter().enumerate() {
-                widget_names.entry(widget.id_base.clone()).or_insert((ext, n));
+                widget_names
+                    .entry(widget.id_base.clone())
+                    .or_insert((ext, n));
             }
         }
         Extensions {

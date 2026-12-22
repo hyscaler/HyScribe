@@ -42,7 +42,7 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, PageTemplate, Package, Rewritten,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, PageTemplate, Rewritten,
     Route, Rule, Setting, Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{Grants, ROLE_CEILING};

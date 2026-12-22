@@ -52,7 +52,8 @@ fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
     assert_eq!(request.widget_type("ext_widget"), Some(class));
     assert_eq!(request.widget_type("search"), None);
     let printed = request.render_widget("ext_widget", arguments());
-    let wrappers = r#"{"before_widget":"<section id=\"ext_widget-2\">","after_widget":"</section>"}"#;
+    let wrappers =
+        r#"{"before_widget":"<section id=\"ext_widget-2\">","after_widget":"<\/section>"}"#;
     let expected = format!("<b class=\"ext-widget\">{wrappers}|{{\"title\":\"Hey\"}}</b>");
     assert_eq!(printed, Some(expected.into_bytes()));
     assert_eq!(request.render_widget("search", arguments()), None);
@@ -91,7 +92,10 @@ fn template_include_takes_an_own_template_for_an_own_request() -> Result<(), Fau
     let request = loaded.request(&site);
     let own = "templates/ext-archive.php";
     // No callback answer changes the pick.
-    assert_eq!(request.template_include("single.php", &queried(Some("ext_item"), None)), None);
+    assert_eq!(
+        request.template_include("single.php", &queried(Some("ext_item"), None)),
+        None
+    );
     site.set_option("ext_template", own);
     let included = request.template_include("single.php", &queried(Some("ext_item"), None));
     let included = included.expect("the extension's own template");
@@ -107,7 +111,11 @@ fn template_include_takes_an_own_template_for_an_own_request() -> Result<(), Fau
         queried(Some("post"), Some("category")),
         queried(None, None),
     ] {
-        assert_eq!(request.template_include("single.php", &kind), None, "{kind:?}");
+        assert_eq!(
+            request.template_include("single.php", &kind),
+            None,
+            "{kind:?}"
+        );
     }
     // A name the extension did not list, or the pick itself, changes nothing.
     let own_request = queried(Some("ext_item"), None);
@@ -153,16 +161,16 @@ fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
     assert_eq!(request.render_template(&included)?, printed);
     request.filter("ext_trap", Value::Null, &[]);
     let stopped = request.render_template(&included);
-    assert_eq!(stopped, Err(Fault::Refused("stopped in this request".into())));
+    assert_eq!(
+        stopped,
+        Err(Fault::Refused("stopped in this request".into()))
+    );
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     extension
         .disabled
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(request.render_template(&included), Err(Fault::Disabled));
-    let missing = Included {
-        ext: 9,
-        ..included
-    };
+    let missing = Included { ext: 9, ..included };
     assert_eq!(
         request.render_template(&missing),
         Err(Fault::Refused("no extension".into()))
@@ -202,9 +210,10 @@ fn a_template_without_the_theme_s_parts_prints_the_refusal() -> Result<(), Fault
         .template_include("single.php", &queried(Some("ext_item"), None))
         .unwrap();
     let printed = request.render_template(&included)?;
-    let denied = r#"Denied("the theme's header and footer need [templates] theme_part")"#;
-    let expected = format!("Err({denied})<main class=\"ext-template\">templates/ext-archive.php</main>Err({denied})");
-    assert_eq!(String::from_utf8_lossy(&printed).replace("SdkError::", ""), expected);
+    let denied = r#"SdkError::Denied("the theme's header and footer need [templates] theme_part")"#;
+    let expected =
+        format!("{denied}<main class=\"ext-template\">templates/ext-archive.php</main>{denied}");
+    assert_eq!(String::from_utf8_lossy(&printed), expected);
     Ok(())
 }
 
@@ -217,7 +226,7 @@ fn a_widget_or_a_template_the_manifest_does_not_name_stops_init() {
     assert_eq!(
         denied,
         Some(Fault::Refused(
-            "Denied(\"widget ext_widget is not in the manifest\")".into()
+            "widget ext_widget is not in the manifest".into()
         ))
     );
     let mut without = grants();
@@ -226,7 +235,7 @@ fn a_widget_or_a_template_the_manifest_does_not_name_stops_init() {
     assert_eq!(
         denied,
         Some(Fault::Refused(
-            "Denied(\"template templates/ext-archive.php is not in the manifest\")".into()
+            "template templates/ext-archive.php is not in the manifest".into()
         ))
     );
 }

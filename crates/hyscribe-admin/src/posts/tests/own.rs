@@ -4,7 +4,7 @@
 //! reach: odd answers of the filters, and types registered in other ways.
 
 use hyscribe_model::hooks::{Dispatch, scoped};
-use hyscribe_phpser::json_decode;
+use hyscribe_phpser::{json_decode, lookup};
 
 use super::*;
 use crate::tests::{BROWSER, SITE};
@@ -512,7 +512,53 @@ fn row_actions_hand_no_post_password_to_an_extension() {
     });
     let args = seen.0.lock().unwrap();
     assert_eq!(args.len(), 1);
-    let shown = format!("{:?}", args[0]);
-    assert!(shown.contains("post_password"), "{shown}");
-    assert!(!shown.contains("hunter2"), "{shown}");
+    let Value::Object { properties, .. } = &args[0] else {
+        panic!("a WP_Post");
+    };
+    assert_eq!(
+        lookup(properties, "post_password"),
+        Some(&Value::String(Vec::new()))
+    );
+}
+
+/// A type registered with `capabilities` and no `map_meta_cap` asks for the
+/// registered names themselves: a user with only the one to list sees no
+/// Quick Edit data, so no password, and no row actions.
+#[test]
+fn explicit_capabilities_guard_the_screen_and_a_password() {
+    use crate::menu::{Look, admin_menu};
+
+    let screen = Screen {
+        pagenow: "edit.php",
+        typenow: "ext_raw",
+        taxonomy: "",
+        parent_file: None,
+        submenu_file: None,
+        plugin_page: None,
+    };
+    let list = |role: &'static str| {
+        let site = Role(role);
+        let uri = "/hs-admin/edit?post_type=ext_raw";
+        let args = ListArgs {
+            post_type: PostType::named(b"ext_raw", site.own_types()).unwrap(),
+            ..ListArgs::default()
+        };
+        edit(&site, &args, &format!("{SITE}{uri}"), SITE, uri, &BROWSER)
+    };
+    let nobody = Role("rawcaps:nobody");
+    assert!(matches!(list("rawcaps:nobody"), Some(Answer::Denied(_))));
+    let menu = admin_menu(&nobody, &screen, Look::Block).unwrap_or_default();
+    assert!(!menu.contains("edit?post_type=ext_raw"), "{menu}");
+
+    let only = page(list("rawcaps:lister"));
+    assert!(only.contains("Raw record"), "{only}");
+    assert!(!only.contains("s3cret"), "{only}");
+    assert!(!only.contains("id=\"inline_951\""), "{only}");
+    assert!(!only.contains("class=\"editinline\""), "{only}");
+
+    let full = page(list("rawcaps:full"));
+    assert!(full.contains("id=\"inline_951\""), "{full}");
+    assert!(full.contains("s3cret"), "{full}");
+    let menu = admin_menu(&Role("rawcaps:full"), &screen, Look::Block).unwrap();
+    assert!(menu.contains("edit?post_type=ext_raw"), "{menu}");
 }

@@ -759,6 +759,17 @@ impl Role {
 
     /// The posts and pages of the variant.
     fn posts(&self) -> Vec<hyscribe_model::Post> {
+        if self.variant() == "rawcaps" {
+            return vec![hyscribe_model::Post {
+                id: 951,
+                author: 1,
+                title: b"Raw record".to_vec(),
+                password: b"s3cret".to_vec(),
+                post_type: "ext_raw".into(),
+                status: "publish".into(),
+                ..crate::posts::tests::hello()
+            }];
+        }
         if self.variant() == "records" {
             return [(901, 1, "My record"), (902, 2, "Their record")]
                 .map(|(id, author, title)| hyscribe_model::Post {
@@ -907,6 +918,15 @@ impl CapabilityData for Role {
             let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
             return Some(hyscribe_phpser::encode(&caps));
         }
+        if self.variant() == "rawcaps" {
+            let grants = match role {
+                "lister" => r#"{"list_raw":true}"#,
+                "full" => r#"{"list_raw":true,"change_raw":true,"see_raw":true,"drop_raw":true}"#,
+                _ => r#"{"read":true}"#,
+            };
+            let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
+            return Some(hyscribe_phpser::encode(&caps));
+        }
         let denied = match self.variant() {
             "u3nocreate" => "create_users",
             "u3nopromote" => "promote_users",
@@ -1002,6 +1022,22 @@ impl MenuUser for Role {
             .unwrap();
             return vec![crate::own_types::OwnType::registered(
                 "ext_record",
+                &args,
+                Vec::new(),
+            )];
+        }
+        if self.variant() == "rawcaps" {
+            // `capabilities` without `map_meta_cap`: the meta capabilities
+            // are the registered names themselves.
+            let args = hyscribe_phpser::json_decode(
+                br#"{"public":true,"capabilities":{
+                    "edit_posts":"list_raw","edit_post":"change_raw",
+                    "read_post":"see_raw","delete_post":"drop_raw"
+                }}"#,
+            )
+            .unwrap();
+            return vec![crate::own_types::OwnType::registered(
+                "ext_raw",
                 &args,
                 Vec::new(),
             )];

@@ -350,7 +350,6 @@ pub(super) fn order<'a>(
         let mut sidebars = Vec::new();
         for (sidebar, ids) in sent {
             let ids = match ids {
-                ids if ids.is_empty() => Vec::new(),
                 Value::Array(_) => {
                     return Err(Error::Unported("a sidebar's order that is an array").into());
                 }

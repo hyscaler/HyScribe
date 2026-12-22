@@ -1145,6 +1145,12 @@ pub fn illegal_user_login(login: &[u8]) -> bool {
         Value::Array(Vec::new()),
         Vec::new,
     );
+    lists_login(&answer, login)
+}
+
+/// Whether `answer`, what `illegal_user_logins` gave, lists `login`, as
+/// [`illegal_user_login`] reads it.
+pub fn lists_login(answer: &Value, login: &[u8]) -> bool {
     let lower = login.to_ascii_lowercase();
     let names = |entry: &Value| {
         matches!(
@@ -1152,7 +1158,7 @@ pub fn illegal_user_login(login: &[u8]) -> bool {
             Value::String(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null
         ) && entry.to_php_string().to_ascii_lowercase() == lower
     };
-    match &answer {
+    match answer {
         Value::Array(entries) => entries.iter().any(|(_, entry)| names(entry)),
         other => names(other),
     }

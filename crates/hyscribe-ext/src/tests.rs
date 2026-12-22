@@ -1012,11 +1012,11 @@ impl Site for TestSite {
         }
     }
 
-    /// `wp_posts` fails, and `wp_comments` is there without columns to list.
+    /// `wp_posts` fails, and `wp_postmeta` is there without columns to list.
     fn has_table(&self, table: &str) -> Result<bool, String> {
         match table {
             "wp_posts" => Err("the connection dropped".into()),
-            "wp_comments" => Ok(true),
+            "wp_postmeta" => Ok(true),
             _ => Ok(self.columns(table).is_ok()),
         }
     }

@@ -488,9 +488,9 @@ fn tables_answer_their_shape_when_granted() -> Result<(), Fault> {
         shape("posts", "ID"),
         format!("{dropped}\t{dropped}\t{missing}")
     );
-    let absent = "error:Table 'wordpress.wp_comments' doesn't exist";
+    let absent = "error:Table 'wordpress.wp_postmeta' doesn't exist";
     assert_eq!(
-        shape("comments", "comment_ID"),
+        shape("postmeta", "meta_id"),
         format!("1\t{absent}\t{absent}")
     );
     assert_eq!(statements(&site), Vec::<String>::new());

@@ -1460,8 +1460,8 @@ fn theme_part(
     state: &State,
     (kind, name): (ThemePart, Option<String>),
 ) -> Result<Vec<u8>, SdkError> {
-    state.grants.theme_part().map_err(denied)?;
     let (_, shared, _) = state.live()?;
+    state.grants.theme_part().map_err(denied)?;
     let (kind, slug) = match kind {
         ThemePart::Header => (Part::Header, "header"),
         ThemePart::Footer => (Part::Footer, "footer"),
@@ -1976,8 +1976,8 @@ fn update_user(
 /// login_write` (SDK 0.9), for a person who may edit the user, and never
 /// where nobody acts.
 fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer, SdkError> {
-    state.grants.login_write().map_err(denied)?;
     let site = state.site()?;
+    state.grants.login_write().map_err(denied)?;
     may_edit_user(site.as_ref(), id, false)?;
     wrote(state);
     site.update_login(id, &login).map_err(failed)

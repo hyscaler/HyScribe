@@ -2284,7 +2284,11 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     let golden = include_str!("../../../../tests/golden/extension-admin.tsv");
     let note = "ext_note=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+";
     let mut seen = 0;
-    for line in golden.lines().filter(|line| line.starts_with("x31")) {
+    let elsewhere = ["x31media", "x31path"];
+    let forms = |line: &&str| {
+        line.starts_with("x31") && !elsewhere.iter().any(|other| line.starts_with(other))
+    };
+    for line in golden.lines().filter(forms) {
         let [variant, path, role, status, php] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };

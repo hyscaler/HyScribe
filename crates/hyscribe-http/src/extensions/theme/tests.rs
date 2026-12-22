@@ -971,9 +971,6 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
-/// `is_tax()` of an extension's taxonomy answers for the taxonomy, and a term
-/// named is false while the page names none.
-
 /// `set_theme_mod()` and `remove_theme_mod()` write PHP's rows (the
 /// `theme-mods-*` actions of `reference/writes/actions-sdk.php`), each
 /// answering as the SDK says, and a removal of the last mod deletes the
@@ -1181,8 +1178,8 @@ async fn a_changed_background_is_a_body_class_of_the_page() {
     });
 }
 
-/// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
-/// term named is not ported, so the call is refused.
+/// `is_tax()` of an extension's taxonomy answers for the taxonomy, and a term
+/// named is false while the page names none.
 #[tokio::test(flavor = "multi_thread")]
 async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
     let (site, mut request) = hello_page("/").await;

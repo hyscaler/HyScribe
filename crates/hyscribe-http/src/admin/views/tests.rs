@@ -116,7 +116,7 @@ async fn the_permalinks_view_refreshes_the_rules_as_php() {
 async fn the_block_editor_s_view_writes_before_its_page() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -199,7 +199,7 @@ async fn the_block_editor_s_view_writes_before_its_page() {
 async fn the_block_editor_s_page_is_served() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -358,7 +358,7 @@ fn preloaded_paths(page: &str) -> Vec<String> {
 async fn the_site_editor_s_page_is_served() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -521,7 +521,7 @@ async fn an_admin_request_schedules_the_cron_events_as_php_does() {
 async fn an_admin_screen_schedules_the_cron_events_first() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -609,7 +609,7 @@ fn only_a_free_attachment_takes_the_lock() {
 async fn the_permalinks_view_shows_its_rules_to_the_next_read() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -643,7 +643,7 @@ async fn a_settings_or_a_permalinks_view_writes_on_its_own() {
     use hyscribe_write::options::{delete_option, get_option};
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -746,7 +746,7 @@ async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
     use tower::ServiceExt as _;
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -906,7 +906,7 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
     use sqlx::Connection as _;
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

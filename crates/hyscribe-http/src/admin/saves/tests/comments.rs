@@ -549,7 +549,7 @@ async fn approving_without_a_referer_returns_to_the_posts_comments() {
     use crate::admin::tests::{SAVES, logged_in, send, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -559,7 +559,7 @@ async fn approving_without_a_referer_returns_to_the_posts_comments() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let site = std::sync::Arc::new(
         std::sync::Arc::into_inner(site)
             .unwrap()

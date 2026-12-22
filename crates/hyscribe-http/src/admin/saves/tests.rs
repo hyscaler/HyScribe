@@ -110,14 +110,14 @@ pub(super) async fn acted<T: Mailed>(
 pub(super) struct Scratch {
     pub db: hyscribe_db::Db,
     pub writer: Writer,
-    _turn: tokio::sync::MutexGuard<'static, ()>,
+    _turn: hyscribe_testkit::saves::Held<'static>,
 }
 
 impl Scratch {
     pub(super) async fn load() -> Scratch {
         let turn = crate::admin::tests::SAVES.lock().await;
         let config = hyscribe_config::Database {
-            name: "wordpress_saves".into(),
+            name: hyscribe_testkit::saves::name().into(),
             ..fixture_database()
         };
         hyscribe_testkit::writes::load_default_install(&config)

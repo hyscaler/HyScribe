@@ -26,7 +26,7 @@ use crate::admin::tests::{SAVES, location, logged_in, page_of, send, session_non
 /// the fixture.
 async fn copy() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -68,7 +68,7 @@ fn unaged(text: &str) -> String {
 /// A site on `wordpress_saves`, loaded afresh, logged in, in primary mode.
 async fn site(dir: &std::path::Path) -> (Arc<crate::Site>, String) {
     let config = copy().await;
-    let (site, cookies) = logged_in("wordpress_saves", dir).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
     let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
     (Arc::new(site), cookies)

@@ -157,7 +157,7 @@ use crate::uploads::store::Store;
 use hyscribe_storage::memory::{Call, Memory};
 
 /// The bucket tests share the reading permits, so they take turns.
-static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(in crate::uploads) static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A site serving a bucket of `store`, its files public at `public`.
 async fn bucketed(store: &Arc<Memory>, public: Option<&str>) -> Arc<Site> {

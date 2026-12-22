@@ -146,14 +146,14 @@ async fn option(config: &Database, name: &str, value: &str) {
 /// script leaves the next user's ID.
 async fn active(dir: &Path) -> (Arc<Site>, String, tempfile::TempDir, Database) {
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
         .await
         .unwrap();
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", writer, dir).await;
+    let (site, cookies, plugins) = served(hyscribe_testkit::saves::name(), writer, dir).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

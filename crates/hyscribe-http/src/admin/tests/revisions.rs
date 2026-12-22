@@ -11,7 +11,7 @@ use super::*;
 /// `sql`.
 async fn loaded(sql: &str) {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -91,7 +91,7 @@ async fn the_revisions_screen_is_php_s() {
         "subscriber",
     ] {
         loaded(&as_role(role)).await;
-        let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+        let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
         let rows = golden.lines().filter(|line| !line.contains("_wpnonce="));
         for line in rows.filter(|line| line.split('\t').nth(1) == Some(role)) {
             let f: Vec<&str> = line.split('\t').collect();
@@ -146,7 +146,7 @@ async fn a_restore_is_php_s() {
         .unwrap();
     let php = String::from_utf8(hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap())).unwrap();
     loaded("").await;
-    let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let nonce = session_nonce(&site, &cookies, "restore-post_1303").await;
     let query = format!("action=restore&revision=1303&_wpnonce={nonce}");
     let refused = answered(&site, &cookies, &query).await;
@@ -155,7 +155,7 @@ async fn a_restore_is_php_s() {
         "{refused}"
     );
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary).await;
@@ -206,7 +206,7 @@ async fn what_the_screen_does_not_port() {
     ]
     .concat();
     loaded(&sql).await;
-    let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     for query in [
         "revision=1342",
         "revision=1344",

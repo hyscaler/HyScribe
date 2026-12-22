@@ -16,7 +16,7 @@ use crate::tests::SAVES;
 /// `wordpress_saves`, holding the install `version` afresh.
 async fn saves(version: &str) -> Database {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     load_install(&db, version).await.unwrap();
@@ -46,7 +46,7 @@ fn lived(options: &[(String, Vec<u8>)]) -> Vec<String> {
 /// The default install again, as the tests that follow expect to find it.
 async fn restore() {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

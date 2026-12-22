@@ -43,7 +43,7 @@ fn marks(page: &str) -> String {
 async fn a_private_comment_type_is_left_out_as_php_leaves_it_out() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)

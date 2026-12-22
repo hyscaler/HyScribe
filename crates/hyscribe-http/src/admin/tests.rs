@@ -3033,7 +3033,7 @@ fn set_cookies(response: &Response) -> String {
 async fn page_views_and_screen_state_write_as_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3122,8 +3122,9 @@ async fn page_views_and_screen_state_write_as_php() {
     assert_eq!(golden.lines().count(), 17);
 }
 
-/// One test at a time over `wordpress_saves`, which each reloads.
-pub(crate) static SAVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The scratch databases, `wordpress_saves` and the copies beside it, which
+/// each test that takes one reloads: tests run side by side, one to a copy.
+pub(crate) static SAVES: hyscribe_testkit::saves::Saves = hyscribe_testkit::saves::Saves::new();
 
 /// One test at a time writing comments on the fixture database, whose rows
 /// two transactions inserting at once can deadlock on.
@@ -3135,7 +3136,7 @@ pub(crate) static COMMENT_ROWS: tokio::sync::Mutex<()> = tokio::sync::Mutex::con
 async fn a_saved_notice_shows_once() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3174,7 +3175,7 @@ async fn a_saved_notice_shows_once() {
 async fn the_permalinks_screen_refreshes_the_rules() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3424,7 +3425,7 @@ async fn an_attachment_edit_screen_takes_the_lock() {
     use sqlx::{Connection as _, Executor as _};
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3510,7 +3511,7 @@ async fn an_attachment_edit_screen_takes_the_lock() {
 async fn a_draft_s_comments_are_listed() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3540,7 +3541,7 @@ async fn a_draft_s_comments_are_listed() {
 async fn the_site_health_checks_answer_over_ajax() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3941,7 +3942,7 @@ async fn export_download_ends() {
 async fn export_language_matches_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let golden = include_str!("../../tests/golden/export.tsv");
@@ -3993,7 +3994,7 @@ async fn export_language_matches_php() {
 async fn export_stops_at_a_failed_read() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4024,7 +4025,7 @@ async fn export_cut_short_by_a_failed_read() {
     use hyper::body::Body as _;
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4084,7 +4085,7 @@ async fn export_download_needs_the_shared_site() {
 async fn export_holds_term_and_comment_meta() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4178,7 +4179,7 @@ fn export_parts(file: &[u8]) -> (String, Vec<String>) {
 async fn export_files_match_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let golden = include_str!("../../tests/golden/export.tsv");
@@ -4225,7 +4226,7 @@ async fn export_files_match_php() {
 async fn export_holds_an_extension_s_post_types() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

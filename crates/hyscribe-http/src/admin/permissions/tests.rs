@@ -22,7 +22,7 @@ async fn served() -> (
     tempfile::TempDir,
 ) {
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -34,7 +34,8 @@ async fn served() -> (
     let plugins = tempfile::tempdir().unwrap();
     install_undecided(plugins.path());
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies) = crate::admin::tests::logged_in("wordpress_saves", dir.path()).await;
+    let (site, cookies) =
+        crate::admin::tests::logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
     let site = site
         .with_extensions(plugins.path(), plugins.path())
@@ -128,7 +129,7 @@ async fn the_screen_decides_and_activates() {
         "{page}"
     );
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
@@ -231,7 +232,7 @@ async fn the_screen_decides_and_activates() {
     assert!(page_of(response).await.contains(MISSING));
     // One who may not activate plugins is refused.
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     // A form with nothing checked refuses every permission it may refuse.
@@ -338,7 +339,7 @@ const PAGE_ITEM: &str = "templates.pages:ext_shop_page";
 /// Runs `sql` on the scratch database and reloads the site over it.
 async fn changed(site: &Arc<crate::Site>, sql: &str) -> Arc<crate::Site> {
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::run_sql(&config, sql.to_string())

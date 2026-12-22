@@ -2307,8 +2307,7 @@ fn sited(state: &State) -> Result<(), SdkError> {
     if made < MAX_SITED {
         return Ok(());
     }
-    state.sited.store(MAX_SITED + 1, Ordering::Relaxed);
-    if made == MAX_SITED {
+    if first_past(made, MAX_SITED) {
         eprintln!(
             "extension {}: it registers more than {MAX_SITED} assets and theme settings, and the rest are refused",
             state.slug
@@ -2317,6 +2316,16 @@ fn sited(state: &State) -> Result<(), SdkError> {
     Err(SdkError::Invalid(format!(
         "an extension makes at most {MAX_SITED} such registrations"
     )))
+}
+
+/// Whether the refusal of a list is the first, which the log says once.
+fn first_refusal(capped: &mut bool) -> bool {
+    !std::mem::replace(capped, true)
+}
+
+/// Whether the call that is `made`th is the first past `max`.
+fn first_past(made: usize, max: usize) -> bool {
+    made == max
 }
 
 fn always(_: &Registrations) -> bool {
@@ -2339,7 +2348,7 @@ fn room<'a>(
     if !new(registered) || count(registered) < max {
         return Ok(registered);
     }
-    if !std::mem::replace(&mut registered.capped, true) {
+    if first_refusal(&mut registered.capped) {
         eprintln!(
             "extension {slug}: it registers more than {max} {what}, and the rest are refused"
         );

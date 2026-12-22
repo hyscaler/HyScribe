@@ -2004,3 +2004,15 @@ fn theme_setup_lengths_are_capped() {
     );
     assert_eq!(state.sited.load(Ordering::Relaxed), 0);
 }
+
+/// A refusal is logged for the first call past a cap only.
+#[test]
+fn first_refusals_are_told_once() {
+    let mut capped = false;
+    assert!(first_refusal(&mut capped));
+    assert!(capped);
+    assert!(!first_refusal(&mut capped));
+    assert!(first_past(MAX_SITED, MAX_SITED));
+    assert!(!first_past(MAX_SITED + 1, MAX_SITED));
+    assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}

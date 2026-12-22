@@ -649,6 +649,27 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
         .into_bytes()
 }
 
+/// `get_sample_permalink()`'s handling of page hierarchy: the link of a
+/// sample page, its `%pagename%` token kept, has the ancestors' path as the
+/// `editable_slug` filter's `urldecode()` leaves it, where a stored name is
+/// percent-encoded.
+pub fn sample_page_link(site: &dyn Site, sample: &Post, link: Vec<u8>) -> Vec<u8> {
+    let uri = page_uri(site, sample);
+    let Some((ancestors, _)) = uri.rsplit_once('/') else {
+        return link;
+    };
+    let encoded = format!("{ancestors}/%pagename%").into_bytes();
+    let decoded = hyscribe_phpser::urldecode(ancestors.as_bytes());
+    let Some(at) = link.windows(encoded.len()).position(|w| w == encoded) else {
+        return link;
+    };
+    let mut out = link[..at].to_vec();
+    out.extend_from_slice(&decoded);
+    out.extend_from_slice(b"/%pagename%");
+    out.extend_from_slice(&link[at + encoded.len()..]);
+    out
+}
+
 /// An extension's post type of `name`.
 fn registered_type<'a>(site: &'a dyn Site, name: &str) -> Option<&'a PostType> {
     site.post_types().iter().find(|kind| kind.name == name)

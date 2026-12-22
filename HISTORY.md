@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: A child page's edit link shows its parents' names decoded
+
+- A page's `permalink_template` in the edit context has the path of its ancestors as the `editable_slug` filter's `urldecode()` leaves it, so a parent whose stored name is percent-encoded shows its characters, as PHP's `get_sample_permalink()` does; the token stays in the link
+- `hyscribe_render::permalinks::sample_page_link` does it over the page link; tests: a sample page under a nested parent with an encoded name
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

@@ -253,6 +253,11 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
     };
     let link = match post.post_type.as_str() {
         "attachment" => crate::media::attachment_link(context, post, true),
+        "page" => hyscribe_render::permalinks::sample_page_link(
+            context.site.reads(),
+            &sample,
+            permalink(context.site.reads(), &sample),
+        ),
         _ => permalink(context.site.reads(), &sample),
     };
     let slug = hyscribe_render::formatting::sanitize_title(&post.title);

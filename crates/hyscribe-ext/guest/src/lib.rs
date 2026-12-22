@@ -1122,23 +1122,6 @@ fn load_page(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
-/// The string `name` holds in `json`, an object of strings as PHP writes
-/// it: `\/` and `\"` read back, no other escape.
-fn json_field(json: &str, name: &str) -> Option<String> {
-    let key = format!("\"{name}\":\"");
-    let rest = json.get(json.find(&key)? + key.len()..)?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => out.push(chars.next()?),
-            c => out.push(c),
-        }
-    }
-    None
-}
-
 /// The top page's form posted while `ext_hooks` is `forms` (SDK 0.9), in
 /// its `load-{$page_hook}` as the PHP plugin handles it: its own nonce and
 /// capability checked, a note saved with a settings notice, and back to the

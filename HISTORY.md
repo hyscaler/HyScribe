@@ -44,6 +44,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The export file of a published post of an extension's post type links it with the type's query var and the slug, as PHP does; a recorded export over such a post now checks it
 - Tests: the feeds of each site icon (an image, a PDF with and without a preview, none) against PHP's, and the export over a published post of the test extension's type
 
+## 2026-12-22: The switch-back suite runs for any extension
+
+- `reference/switch-back/run.sh` takes `HYSCRIBE_SWITCH_BACK_EXT=<folder>`: the extension is installed and active in HyScribe from a signed package, the PHP plugin it stands for is loaded in the PHP container, and the folder's own action and page lists and optional checks run over the default install, so a port kept in another repository brings its own
+- The `INSTALL` line of an action list names a built package (`-` is still the test extension); the suite signs it with a test key the site trusts and approves its permissions. `check.php` expects the plugin files the folder names in `active_plugins` and runs the folder's checks with those plugins loaded
+- With no folder named, the suite behaves and prints as before
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

@@ -37,6 +37,23 @@
 # /wp-content/uploads/ are asked of the bucket's address, as the site's links
 # name it. Then bucket.php has PHP upload the same files, compares the two
 # sites' attachments and deletes them all, which must empty the bucket.
+# HYSCRIBE_SWITCH_BACK_EXT=<folder> runs it for an extension (a port, in any
+# repository) over the default install, with the folder's own lists:
+#   actions.list, pages.list   as the suite's, the extension's `INSTALL` line
+#                              naming its built .hyx (a path in the folder,
+#                              signed here with a test key the site trusts,
+#                              then every permission approved), its activation
+#                              and the rest of its actions
+#   plugins/                   the PHP plugin it stands for, as plugins/<slug>/
+#                              (the original's own files), copied into the
+#                              PHP container's wp-content/plugins
+#   active.txt                 the plugin files `active_plugins` must hold
+#                              after the actions, one a line (`slug/file.php`)
+#   check.php                  optional: more checks run by PHP after the core
+#                              ones with the plugins loaded, adding a message
+#                              to $failures for each fault; $wpdb is at hand
+# The test extension and its plugin are then left out. No folder named: the
+# suite is as it was, for the test extension.
 # A "%case%" in pages.list is the ID that case's answer gave (ids.tsv), and
 # "%ym%" the year and month folder of today's uploads; the text "-" asks for
 # no text.
@@ -59,6 +76,19 @@ case "$FIXTURE" in
 esac
 export HYSCRIBE_TEST_DB_NAME="$DBNAME" HYSCRIBE_PHP_DB="$DBNAME" HYSCRIBE_DB_CONTAINER="$DB"
 export HYSCRIBE_SWITCH_BACK_LIST="$HERE/actions$SUFFIX.list"
+PAGES="$HERE/pages$SUFFIX.list"
+EXT="${HYSCRIBE_SWITCH_BACK_EXT:-}"
+if [ -n "$EXT" ]; then
+  [ "$FIXTURE" = default ] || { echo "HYSCRIBE_SWITCH_BACK_EXT runs over the default fixture" >&2; exit 2; }
+  [ -d "$EXT" ] || { echo "HYSCRIBE_SWITCH_BACK_EXT is not a folder: $EXT" >&2; exit 2; }
+  EXT="$(cd "$EXT" && pwd)"
+  for f in actions.list pages.list active.txt; do
+    [ -f "$EXT/$f" ] || { echo "$EXT has no $f" >&2; exit 2; }
+  done
+  export HYSCRIBE_SWITCH_BACK_EXT="$EXT"
+  HYSCRIBE_SWITCH_BACK_LIST="$EXT/actions.list"
+  PAGES="$EXT/pages.list"
+fi
 WP=/var/www/html
 STORAGE="${HYSCRIBE_SWITCH_BACK_STORAGE:-local}"
 BUCKET=switch-back
@@ -148,15 +178,27 @@ php_checks() {
   if [ "$STORAGE" = s3 ]; then
     "$DOCKER" exec -i "$NAME" sh -c "cat > $WP/wp-content/mu-plugins/hyscribe-s3-uploads.php" < "$ROOT/reference/s3-uploads/plugin.php" || return 1
   fi
-  # The plugin the test extension HyScribe activated stands in for (MVP 11.3).
-  "$DOCKER" exec "$NAME" mkdir -p "$WP/wp-content/plugins/hyscribe-test" || return 1
-  "$DOCKER" exec -i "$NAME" sh -c "cat > $WP/wp-content/plugins/hyscribe-test/hyscribe-test.php" \
-    < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php" || return 1
+  local ext_env=()
+  if [ -n "$EXT" ]; then
+    # The plugin the extension HyScribe activated stands in for, the original's own files.
+    if [ -d "$EXT/plugins" ]; then
+      "$DOCKER" cp "$EXT/plugins/." "$NAME:$WP/wp-content/plugins/" || return 1
+    fi
+    ext_env=(-e HYSCRIBE_SB_EXT=1 -e "HYSCRIBE_SB_PLUGINS=$(grep -v '^#' "$EXT/active.txt" | paste -sd, -)")
+    if [ -f "$EXT/check.php" ]; then
+      "$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/hyscribe-ext-check.php' < "$EXT/check.php" || return 1
+    fi
+  else
+    # The plugin the test extension HyScribe activated stands in for (MVP 11.3).
+    "$DOCKER" exec "$NAME" mkdir -p "$WP/wp-content/plugins/hyscribe-test" || return 1
+    "$DOCKER" exec -i "$NAME" sh -c "cat > $WP/wp-content/plugins/hyscribe-test/hyscribe-test.php" \
+      < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php" || return 1
+  fi
   "$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/hyscribe-rewrite-rules' < "$OUT/rewrite_rules.txt" || return 1
   "$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/hyscribe-rest.tsv' < "$OUT/rest.tsv" || return 1
 
   echo "WordPress's checks (log: $OUT/check.log)"
-  "$DOCKER" exec -i -e HYSCRIBE_SB_FIXTURE="$FIXTURE" "$NAME" php < "$HERE/check.php" > "$OUT/check.log" 2>&1 || failed=1
+  "$DOCKER" exec -i -e HYSCRIBE_SB_FIXTURE="$FIXTURE" "${ext_env[@]+"${ext_env[@]}"}" "$NAME" php < "$HERE/check.php" > "$OUT/check.log" 2>&1 || failed=1
   grep '^FAIL' "$OUT/check.log" >&2 || true
 
   # Logins through wp-login.php, the second with the password HyScribe hashed.
@@ -167,7 +209,7 @@ php_checks() {
     [ "$status" = 302 ] || { echo "FAIL login as $1: $status" >&2; return 1; }
   }
   log_in admin reference-only-password || failed=1
-  [ "$FIXTURE" != default ] || log_in switchback 'Switch back 1!' || failed=1
+  [ "$FIXTURE" != default ] || [ -n "$EXT" ] || log_in switchback 'Switch back 1!' || failed=1
 
   echo "Screens and pages (pages in $OUT)"
   local n=0 user path status text jar got id ym
@@ -201,7 +243,7 @@ php_checks() {
     if grep -qiE 'database error|Fatal error|<b>(Warning|Notice|Deprecated)</b>' "$OUT/page-$n.html"; then
       echo "FAIL $user $path shows an error (page-$n.html)" >&2; failed=1
     fi
-  done < "$HERE/pages$SUFFIX.list"
+  done < "$PAGES"
   echo "$n pages"
 
   if [ "$STORAGE" = s3 ]; then

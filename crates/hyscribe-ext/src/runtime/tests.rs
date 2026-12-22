@@ -609,6 +609,8 @@ folders = [\"ext_uploads\", \"ext-logs\"]
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
     );
+    let (before, after) = earlier.split_once("block_templates = [").unwrap();
+    let earlier = format!("{before}{}", after.split_once('\n').unwrap().1);
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
         "\n",

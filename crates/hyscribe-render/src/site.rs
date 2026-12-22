@@ -298,6 +298,13 @@ pub trait Site {
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
+    /// The block templates the extensions registered with
+    /// `register_block_template()`, in the order registered; none by
+    /// default.
+    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
+        Vec::new()
+    }
+
     /// The sizes the active theme and the extensions add with
     /// `add_image_size()`, in the order added; none by default.
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {

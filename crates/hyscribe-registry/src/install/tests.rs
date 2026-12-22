@@ -94,7 +94,7 @@ async fn installs_the_newest_version_that_fits() {
         .await
         .unwrap();
     assert!(done.starts_with(&format!(
-        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  capabilities.core_posts:page: WordPress posts it creates on activation and upgrade, page\n",
+        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  capabilities.block_templates:404: Block templates it adds, 404\n",
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
     assert!(

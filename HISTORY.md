@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Block templates registered by a plugin
+
+- A plugin registers block templates with `register_block_template()` (SDK 0.9, the `block-templates` interface): a template named `namespace//slug` in its own namespace, its slug listed under the manifest's `[capabilities] block_templates`, at most 64 an extension of at most 256 KiB each
+- A block theme serves one where its template hierarchy names the slug and neither the site's saved templates nor the theme's files have it, as PHP resolves them; the template routes list and answer them with their `plugin`, `origin` and author as PHP does
+- Decided: a plugin's namespace is its own id or the folder of the plugin it stands in for, a stricter rule than PHP's, so one plugin cannot register under another's name; saving a registered template as the site's own is answered 501 until it is recorded against PHP
+- Tests: the pages and template routes of the test extension's templates against PHP's (`reference/block-templates/golden.sh`), and the name checks, bounds and grant
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

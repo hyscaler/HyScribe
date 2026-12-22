@@ -83,6 +83,9 @@ pub struct Grants {
     /// `[capabilities] image_sizes`: the image sizes it adds with
     /// `add_image_size()` (SDK 0.8).
     pub image_sizes: BTreeSet<String>,
+    /// `[capabilities] block_templates`: the slugs of the block templates
+    /// it registers with `register_block_template()` (SDK 0.9).
+    pub block_templates: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -702,6 +705,10 @@ impl Grants {
                 "Image sizes it adds",
                 self.image_sizes.iter().cloned().collect(),
             ),
+            (
+                "Block templates it adds",
+                self.block_templates.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -1191,6 +1198,13 @@ impl Grants {
     pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
         allow(self.image_sizes.contains(name), || {
             format!("image size {name} is not in the manifest")
+        })
+    }
+
+    /// `register_block_template()` of `slug`: one the manifest names.
+    pub(crate) fn block_template(&self, slug: &str) -> Result<(), String> {
+        allow(self.block_templates.contains(slug), || {
+            format!("block template {slug} is not in the manifest")
         })
     }
 

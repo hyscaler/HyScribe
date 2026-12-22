@@ -269,10 +269,14 @@ fn found(context: &Context, params: &Params, kind: Kind) -> Result<Template, Res
 /// `update_item()` up to its write: a theme file's customised post
 /// inserted, a customised one updated, or one deleted to revert to its
 /// theme file. Reverting what has no customised post, or no theme file to
-/// fall back to, is not ported: PHP deletes nothing, or fails.
+/// fall back to, is not ported: PHP deletes nothing, or fails. Saving an
+/// extension's template as the site's own is not ported either.
 fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let kind = kind_of(params);
     let template = found(context, params, kind)?;
+    if template.source == "plugin" {
+        return Err(RestError::not_ported());
+    }
     if params.get("source") == Some(&text("theme")) {
         if template.wp_id == 0 || !template.has_theme_file {
             return Err(RestError::not_ported());

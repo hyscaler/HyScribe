@@ -772,9 +772,8 @@ fn templates_not_listed_are_not_ported() {
     let content = super::content::default_install_with(concat!(
         "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n",
         "INSERT INTO `wp_term_taxonomy` VALUES (761,761,'wp_theme','',0,1);\n",
-        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','Plugged','','publish','closed','closed','','plugged','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
+        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','','','publish','closed','closed','','single-book','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
         "INSERT INTO `wp_term_relationships` VALUES (762,761,0);\n",
-        "INSERT INTO `wp_postmeta` VALUES (761,762,'origin','plugin');\n",
     ));
     let site = Oracle {
         role: "administrator",

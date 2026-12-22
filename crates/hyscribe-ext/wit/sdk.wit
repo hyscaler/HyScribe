@@ -15,7 +15,8 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`, the
+/// block templates a plugin registers (`block-templates`) and its
 /// manifest's grant items it cannot run without, `[extension] requires`
 /// (ADR 0032).
 package hyscribe:sdk@0.9.0;
@@ -694,6 +695,7 @@ world plugin {
     import transactions;
     import core-indexes;
     import image-sizes;
+    import block-templates;
     export guest;
 }
 
@@ -1072,4 +1074,35 @@ interface image-sizes {
     /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
     /// or a list of two positions. In `init` only.
     add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
+}
+
+/// The block templates a plugin registers (0.9), as
+/// `register_block_template()` adds them to `WP_Block_Templates_Registry`:
+/// a block theme serves one where its hierarchy names its slug and neither
+/// the theme nor the site's own saved templates have that slug. Named
+/// `namespace//slug`, the namespace the extension's id or the folder of the
+/// plugin it stands in for, and the slug one of the manifest's
+/// `[capabilities] block_templates`; at most 64 templates an extension,
+/// each at most 256 KiB.
+interface block-templates {
+    use types.{sdk-error};
+
+    /// `register_block_template( $template_name, $args )`'s `$args`.
+    record template-args {
+        /// `title`: the template's name when none.
+        title: option<string>,
+        description: option<string>,
+        /// `content`: block markup.
+        content: list<u8>,
+        /// `post_types`: those a custom template is offered for.
+        post-types: list<string>,
+    }
+
+    /// `register_block_template( $template_name, $args )`, in `init` only:
+    /// `invalid` for a name PHP refuses (uppercase, no namespace, already
+    /// registered) or past the bounds.
+    register: func(name: string, args: template-args) -> result<_, sdk-error>;
+    /// `unregister_block_template( $template_name )` of one it registered,
+    /// in `init` only.
+    unregister: func(name: string) -> result<_, sdk-error>;
 }

@@ -269,6 +269,11 @@ impl RenderSite for Reads<'_> {
         self.site.added_image_sizes()
     }
 
+    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.block_templates())
+    }
+
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.styles())

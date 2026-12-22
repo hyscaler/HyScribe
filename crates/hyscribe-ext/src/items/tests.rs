@@ -32,6 +32,7 @@ fn every_grant_is_an_item() {
         "capabilities.filesystem:uploads/ext",
         "capabilities.hash_schemes:ext_scheme",
         "capabilities.image_sizes:ext_wide",
+        "capabilities.block_templates:404",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -200,6 +201,7 @@ fn marked() -> Grants {
         user_meta: one(),
         hash_schemes: one(),
         image_sizes: one(),
+        block_templates: one(),
         database: Tables {
             own: one(),
             read: one(),

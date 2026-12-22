@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
@@ -327,6 +328,8 @@ pub(crate) struct Registrations {
     pub(crate) query_vars: Vec<String>,
     /// The image sizes it added (SDK 0.8).
     pub(crate) image_sizes: Vec<AddedSize>,
+    /// The block templates it registered (SDK 0.9).
+    pub(crate) block_templates: Vec<RegisteredTemplate>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
 }
@@ -357,6 +360,8 @@ pub(crate) struct Prepared {
     init: ComponentExportIndex,
     exports: Exports,
     pub(crate) record: Record,
+    /// The manifest's `name`, which its block templates are shown by.
+    pub(crate) name: String,
 }
 
 /// A loaded extension.
@@ -475,6 +480,7 @@ impl Host {
             init,
             exports,
             record,
+            name: String::new(),
         })
     }
 }
@@ -541,6 +547,11 @@ impl Prepared {
         }
         let state = store.into_data();
         let block_types = block_types(&self.folder, &state.registered.blocks);
+        // Shown by the plugin's name, as `get_plugin_data()` reads it.
+        let mut block_templates = state.registered.block_templates;
+        for template in &mut block_templates {
+            template.author = self.name.clone().into_bytes();
+        }
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -551,7 +562,10 @@ impl Prepared {
             folder: self.folder.clone(),
             pre: self.pre.clone(),
             exports,
-            registered: state.registered,
+            registered: Registrations {
+                block_templates,
+                ..state.registered
+            },
             block_types,
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
@@ -641,6 +655,11 @@ impl Extension {
     /// The image sizes it added, in the order added.
     pub fn image_sizes(&self) -> &[AddedSize] {
         &self.registered.image_sizes
+    }
+
+    /// The block templates it registered, in the order registered.
+    pub fn block_templates(&self) -> &[RegisteredTemplate] {
+        &self.registered.block_templates
     }
 
     /// The query vars it added.

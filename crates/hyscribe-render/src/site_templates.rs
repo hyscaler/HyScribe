@@ -75,6 +75,28 @@ pub fn block_template(
             )
         })
         .collect::<Vec<_>>();
+    // Then those the extensions registered, leaving out a slug the theme
+    // has a file of or the site saved.
+    let registered = site.registered_templates();
+    let plugins = registered
+        .into_iter()
+        .filter(|template| slugs.contains(&template.slug.as_bytes()))
+        .filter(|template| {
+            !posts
+                .iter()
+                .any(|post| post.name == template.slug.as_bytes())
+        })
+        .filter(|template| {
+            theme
+                .template(std::slice::from_ref(&template.slug))
+                .is_none()
+        })
+        .map(|template| {
+            let text = Text::new(template.title, template.description, "publish", "plugin");
+            let slug = template.slug.into_bytes();
+            (priority(&slug), slug, template.content, text)
+        })
+        .collect::<Vec<_>>();
     let customised = posts.into_iter().map(|post| {
         let file = theme.template(&[String::from_utf8_lossy(&post.name).into_owned()]);
         let content = match file {
@@ -85,7 +107,10 @@ pub fn block_template(
         (priority(&post.name), post.name, content, text)
     });
     // The first of those of the highest priority, as PHP's sort is stable.
-    let first = customised.chain(files).min_by_key(|(at, ..)| *at);
+    let first = customised
+        .chain(files)
+        .chain(plugins)
+        .min_by_key(|(at, ..)| *at);
     first.map(|(_, slug, content, text)| {
         let context = template_context(&text.fields(theme, &slug, &content, None));
         let hooked = apply_block_hooks_to_content(

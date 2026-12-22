@@ -3123,6 +3123,42 @@ fn shop() -> Result<(), SdkError> {
     )
 }
 
+/// The block templates the plugin it stands in for registers while
+/// `ext_templates` is set: a product, its catalog and its categories, a
+/// cart page, a custom template and one of a slug the theme has.
+fn block_template_list() -> Result<(), SdkError> {
+    use hyscribe_sdk::block_templates::{self, TemplateArgs};
+    macro_rules! file {
+        ($slug:literal) => {
+            include_bytes!(concat!("../../../../reference/plugins/hyscribe-test/templates/", $slug, ".html"))
+        };
+    }
+    let templates: [(&str, &str, &str, &[&str], &[u8]); 6] = [
+        ("single-ext_product", "Single Product", "Displays a single product.", &[], file!("single-ext_product")),
+        ("archive-ext_product", "Product Catalog", "Displays the products.", &[], file!("archive-ext_product")),
+        (
+            "taxonomy-ext_product_cat",
+            "Products by Category",
+            "Displays the products of a category.",
+            &[],
+            file!("taxonomy-ext_product_cat"),
+        ),
+        ("page-ext-cart", "Page: Cart", "The cart.", &["page"], file!("page-ext-cart")),
+        ("404", "Shop 404", "Not shown: the theme has its own.", &[], file!("404")),
+        ("ext-landing", "Landing", "A landing page.", &["page", "ext_product"], file!("ext-landing")),
+    ];
+    for (slug, title, description, post_types, content) in templates {
+        let args = TemplateArgs {
+            title: Some(title.into()),
+            description: Some(description.into()),
+            content: content.to_vec(),
+            post_types: post_types.iter().map(|name| (*name).into()).collect(),
+        };
+        block_templates::register(&format!("hyscribe-test//{slug}"), &args)?;
+    }
+    Ok(())
+}
+
 /// The image sizes the plugin it stands in for adds: a width with any
 /// height, a square crop and one cropped from a corner.
 fn image_size_list() -> Result<(), SdkError> {
@@ -4300,6 +4336,9 @@ impl Plugin for Guest {
         routes().map_err(why)?;
         front_routes().map_err(why)?;
         image_size_list().map_err(why)?;
+        if matches!(options::get("ext_templates"), Ok(Some(_))) {
+            block_template_list().map_err(why)?;
+        }
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),

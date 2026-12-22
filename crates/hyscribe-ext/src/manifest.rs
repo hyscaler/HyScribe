@@ -41,7 +41,8 @@ pub const BASICS: &str = "0.8";
 pub const REQUIRES: &str = "0.9";
 
 /// The first SDK with the `headers` interface: cookies it sets and the
-/// request and response headers of `[headers]`.
+/// request and response headers of `[headers]`; and with
+/// `block-templates` and `[capabilities] block_templates`.
 pub const HEADERS: &str = "0.9";
 
 /// The SDK versions without the `theme` world (ADR 0023).
@@ -197,6 +198,7 @@ impl Manifest {
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
+                block_templates: capabilities.names("block_templates"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -310,6 +312,11 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            (
+                "[capabilities] block_templates",
+                &self.grants.block_templates,
+                HEADERS,
+            ),
         ];
         let early = keys
             .iter()

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The pages reference/block-templates/golden.sh records: a product, the
+# products' archive, a category's and a tag's (which no template of the
+# plugin names), the cart page and the landing page, a page with neither,
+# a post, and a page not found, whose slug the plugin also registers.
+/?ext_product=blue-shirt
+/?post_type=ext_product
+/?ext_product_cat=clothing
+/?ext_product_tag=blue
+/?page_id=981
+/?page_id=982
+/?page_id=958
+/?p=1
+/?p=999999

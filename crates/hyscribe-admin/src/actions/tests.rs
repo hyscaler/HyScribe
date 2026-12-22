@@ -1391,6 +1391,7 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
         for refusing in ["editor", "editor+delete_users", "subscriber"] {
             assert_eq!(ask(role(refusing), action, &nonce(7)), refused("cap"));
         }
+        assert_eq!(ask(role("administrator"), action, &nonce(1)), Ok(()));
         assert_eq!(ask(role("administrator"), action, &nonce(7)), Ok(()));
         let other = nonce(7).replace("id=7", "id=8");
         for rest in ["&id=7", &other] {

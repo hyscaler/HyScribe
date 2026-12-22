@@ -534,7 +534,7 @@ fn erased(admin: &Admin, turn: &Turn) -> Result<Erased, Stop> {
     })?;
     Ok(Erased {
         removed: changed > 0,
-        retained: changed < count,
+        retained: changed != count,
         messages: Vec::new(),
         // A page of nothing but addresses the collation takes for this one
         // would come again.

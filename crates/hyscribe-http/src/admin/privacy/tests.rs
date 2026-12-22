@@ -452,6 +452,14 @@ async fn sessions_kept_here_are_exported() {
     assert!(page.contains("{\"name\":\"IP\",\"value\":\"192.0.2.44\"}"));
     assert!(page.contains("{\"name\":\"User Agent\",\"value\":\"Browser\"}"));
     assert!(!page.contains(&token));
+    // Starting the first page again replaces what the earlier run kept.
+    let raw = "SELECT meta_value FROM wp_postmeta \
+               WHERE post_id = 7701 AND meta_key = '_export_data_raw'";
+    let kept = rows(&db, raw).await;
+    assert_eq!(kept.len(), 1);
+    let (status, _) = asked(&site, &admin, body, crate::now()).await;
+    assert_eq!(status, 200);
+    assert_eq!(rows(&db, raw).await, kept);
 }
 
 /// A site that writes nothing carries out no request, and one without an
@@ -468,7 +476,7 @@ async fn nothing_is_carried_out_in_part() {
     let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
     for body in [last, erase] {
         let (status, page) = asked(&shadow, &admin, body, crate::now()).await;
-        assert_eq!((status, &page[..]), (403, READ_ONLY));
+        assert_eq!((status, page.as_str()), (403, READ_ONLY));
     }
     let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
     let bare = Arc::into_inner(shadow).unwrap();
@@ -500,6 +508,22 @@ async fn nothing_is_carried_out_in_part() {
         "{page}"
     );
     execute(&db, "RENAME TABLE wp_comments_kept TO wp_comments").await;
+    assert_eq!(rows(&db, state).await, before);
+    // A read that fails through `Reads` stops an export before its page is kept.
+    let pretty_sql = "UPDATE wp_options SET option_value = '/%category%/%postname%/' \
+                      WHERE option_name = 'permalink_structure'";
+    execute(&db, pretty_sql).await;
+    let (pretty, _) = writing(&db, dir.path()).await;
+    let step = "action=wp-privacy-export-personal-data&id=7701&exporter=2&page=1&security=%nonce%";
+    let hide = "RENAME TABLE wp_term_relationships TO wp_term_relationships_kept";
+    let show = "RENAME TABLE wp_term_relationships_kept TO wp_term_relationships";
+    execute(&db, hide).await;
+    let (_, page) = asked(&pretty, &admin, step, crate::now()).await;
+    assert!(
+        page.contains("Error establishing a database connection"),
+        "{page}"
+    );
+    execute(&db, show).await;
     assert_eq!(rows(&db, state).await, before);
     assert!(exports(dir.path()).is_empty());
 }

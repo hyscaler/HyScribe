@@ -1128,7 +1128,7 @@ interface files {
     /// with its size and its modification time, by name: `scandir()` of it
     /// with `filesize()` and `filemtime()`. The folder is made, and kept from
     /// the web, where missing. `denied` for any other folder.
-    list: func(folder: string) -> result<list<tuple<string, u64, u64>>, sdk-error>;
+    %list: func(folder: string) -> result<list<tuple<string, u64, u64>>, sdk-error>;
 
     /// `fread()` of up to `limit` bytes (at most 1 MiB) of the file `path`
     /// from the byte `offset`; none past its end. `denied` for a path of

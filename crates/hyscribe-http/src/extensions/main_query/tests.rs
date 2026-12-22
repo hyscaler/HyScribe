@@ -203,7 +203,10 @@ fn an_archive_holds_the_tags_of_its_kind() {
         ["is_post_type_archive"]
     );
     assert_eq!(
-        kinds(Some(Archive::Custom("ext_kind".into(), Vec::new(), None)), None),
+        kinds(
+            Some(Archive::Custom("ext_kind".into(), Vec::new(), None)),
+            None
+        ),
         ["is_tax"]
     );
     assert_eq!(kinds(None, Some(Archive::Month)), ["is_month"]);

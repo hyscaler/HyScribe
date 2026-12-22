@@ -15,8 +15,7 @@ use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
 use hyscribe_sqlcheck::{
-    Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check,
-    prepare,
+    Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
 };
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};

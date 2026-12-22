@@ -609,16 +609,18 @@ folders = [\"ext_uploads\", \"ext-logs\"]
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
     );
-    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "
+    let earlier = earlier
+        .replace("[options]\nread = [\"users_can_register\"]\n\n", "")
+        .replace(
+            "
 [database]
 own = [\"ext_log\", \"ext_lookup\"]
 read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]
 write = [\"ext_fields\", \"postmeta\"]
 indexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]
 ",
-        "\n",
-    );
+            "\n",
+        );
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
     approve(&runtime);
     assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());

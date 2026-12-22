@@ -60,8 +60,6 @@ pub(crate) struct Context<'a> {
     pub(crate) terms: TermContext,
 }
 
-/// How many different post passwords one render hashes the cookie against.
-
 /// Which posts ask for their password: a page asks for each's, and the REST
 /// API's `check_password_required()` filter lets some go without.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

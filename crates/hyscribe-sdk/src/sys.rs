@@ -1396,6 +1396,28 @@ pub mod rewrite {
     }
 }
 
+pub mod files {
+    //! `files`.
+
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+    use crate::test::Answer;
+
+    pub fn serve(
+        path: &str,
+        filename: &str,
+        content_type: Option<&str>,
+        inline: bool,
+    ) -> Result<(), SdkError> {
+        live("files.serve", |state| {
+            let kind = content_type.map(String::from);
+            state.answer = Some(Answer::File(path.into(), filename.into(), kind, inline));
+        })
+    }
+}
+
 pub mod posts {
     //! `posts`.
 

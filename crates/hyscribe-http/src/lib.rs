@@ -108,6 +108,7 @@ pub mod fuzzing {
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
+    pub use crate::uploads::download::fuzz as download_range;
     pub use crate::uploads::htaccess::denies_all as htaccess_denies_all;
     pub use crate::uploads::range::fuzz as upload_range;
 }
@@ -648,6 +649,11 @@ impl Site {
         let (mailer, line) = hyscribe_mail::Mailer::new(mail, self.home.as_bytes(), hooks);
         let mailer = Arc::new(mailer);
         (Site { mailer, ..self }, line)
+    }
+
+    /// The mail transport, which a cron event's extensions mail through.
+    pub fn mailer(&self) -> Arc<hyscribe_mail::Mailer> {
+        Arc::clone(&self.mailer)
     }
 
     /// The site with the writer `Writer::open` gave (none in shadow mode),
@@ -1699,7 +1705,9 @@ async fn page(
     let parsed = index
         .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
         .flatten();
-    if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
+    if let Some(answered) =
+        parsed.and_then(|answer| front::response(&site, answer, Vec::new(), &headers))
+    {
         return sending::answered(answered);
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
@@ -1960,7 +1968,7 @@ async fn outcome(
     };
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
-    let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
+    let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked, headers)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
@@ -1991,7 +1999,7 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, (10, last), (sent(), &asked)) {
+        match redirected(site, outcome, (10, last), (sent(), &asked, headers)) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
@@ -2144,7 +2152,7 @@ fn redirected(
     site: &Arc<Site>,
     outcome: Outcome,
     priorities: (i32, i32),
-    (sent, asked): (Vec<(HeaderName, String)>, &Asked<'_>),
+    (sent, asked, headers): (Vec<(HeaderName, String)>, &Asked<'_>, &HeaderMap),
 ) -> ControlFlow<Outcome, Outcome> {
     let attached = site.running.as_ref();
     let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
@@ -2156,7 +2164,7 @@ fn redirected(
     let Some(answer) = answer else {
         return ControlFlow::Continue(outcome);
     };
-    match front::response(site, answer, sent) {
+    match front::response(site, answer, sent, headers) {
         Some(response) => ControlFlow::Break(Outcome::Answered(response)),
         None => ControlFlow::Continue(Outcome::Page(Box::new(not_found(site, false)))),
     }

@@ -25,6 +25,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use crate::Site;
 
 pub(crate) mod attach;
+pub(crate) mod download;
 mod edit;
 pub(crate) mod htaccess;
 mod prefilter;

@@ -383,6 +383,9 @@ pub enum Answer {
     NotFound,
     /// `admin.wp-die`: message, title and status.
     Died(String, String, u16),
+    /// `files.serve`: the file's path in the uploads folder, the name it is
+    /// saved under, its type and whether it is shown inline.
+    File(String, String, Option<String>, bool),
 }
 
 /// `register_setting()`.

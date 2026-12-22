@@ -989,6 +989,7 @@ fn uploads_are_checked_before_the_site() {
     let grants = crate::Grants {
         upload_files: ["a.png".to_string()].into(),
         upload_folders: ["logs".to_string()].into(),
+        serve_folders: ["downloads".to_string()].into(),
         ..crate::Grants::default()
     };
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
@@ -1504,4 +1505,28 @@ fn image_sizes_are_granted_and_bounded() {
     );
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
+}
+
+/// A type to send a file as is `type/subtype` of header token characters.
+#[test]
+fn a_media_type_is_two_tokens() {
+    for kind in ["text/plain", "application/x-ext", "image/svg+xml", "a/b"] {
+        assert!(media_type(kind), "{kind}");
+    }
+    for kind in [
+        "",
+        "text",
+        "text/",
+        "/plain",
+        "/",
+        "te xt/plain",
+        "text/pl ain",
+        "text/plain;x=y",
+        "text/plain/x",
+        "text\n/plain",
+        "t\u{e9}xt/plain",
+        "text/pl\u{e9}in",
+    ] {
+        assert!(!media_type(kind), "{kind:?}");
+    }
 }

@@ -621,7 +621,7 @@ fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<
     tokio::task::block_in_place(|| request.action(&load, &[]));
     let answer = request.answer()?;
     let hyscribe_ext::Answer::Died(message, title, status) = answer else {
-        return crate::front::response(admin.site, answer, nocache());
+        return crate::front::response(admin.site, answer, nocache(), &HeaderMap::new());
     };
     let title = match title.is_empty() {
         true => "HyScribe &rsaquo; Error",

@@ -25,6 +25,7 @@ post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "
 core_posts = ["page"]
 mail = true
 filesystem = ["uploads/ext"]
+serve_folders = ["ext_downloads"]
 
 [hooks]
 actions = [

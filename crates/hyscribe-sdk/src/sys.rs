@@ -1439,7 +1439,7 @@ pub mod files {
                 .unwrap_or(usize::MAX)
                 .min(bytes.len());
             let to = from.saturating_add(limit as usize).min(bytes.len());
-            Some(bytes[from..to].to_vec())
+            bytes.get(from..to).map(<[u8]>::to_vec)
         });
         read.and_then(|read| read.ok_or_else(|| SdkError::Failed(format!("{path} is not kept"))))
     }

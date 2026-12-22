@@ -2116,8 +2116,10 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
         ..posting()
     };
     let (_, live) = scratch(Theme::new(true), Some(placing)).await;
-    live.7
-        .set((Default::default(), vec![("tmp1".into(), Bytes::from("a,b\n"))]));
+    live.7.set((
+        Default::default(),
+        vec![("tmp1".into(), Bytes::from("a,b\n"))],
+    ));
     let calls = vec![
         KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
         KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
@@ -2134,20 +2136,37 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
         calls.iter().map(|call| live.keep(call)).collect::<Vec<_>>()
     });
     let answers = answers.await;
-    let sizes: Vec<_> = answers.iter().map(|answer| answer.as_ref().map(|kept| kept.size)).collect();
+    let sizes: Vec<_> = answers
+        .iter()
+        .map(|answer| answer.as_ref().map(|kept| kept.size))
+        .collect();
     assert_eq!(sizes[0], Ok(3));
     assert_eq!(sizes[1], Ok(6));
     assert_eq!(answers[2].as_ref().unwrap().bytes, b"etw");
     assert_eq!(sizes[3], Ok(4));
-    assert!(sizes[4].as_ref().unwrap_err().contains("already"), "{sizes:?}");
+    assert!(
+        sizes[4].as_ref().unwrap_err().contains("already"),
+        "{sizes:?}"
+    );
     assert_eq!(sizes[5], Err("no such file arrived".into()));
-    assert!(sizes[6].as_ref().unwrap_err().contains("not found"), "{sizes:?}");
+    assert!(
+        sizes[6].as_ref().unwrap_err().contains("not found"),
+        "{sizes:?}"
+    );
     assert!(answers[7].as_ref().unwrap().removed);
     assert!(!answers[8].as_ref().unwrap().removed);
     let listed = &answers[9].as_ref().unwrap().entries;
-    assert_eq!(listed.iter().map(|entry| (entry.0.as_str(), entry.1)).collect::<Vec<_>>(), [("in.csv", 4)]);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| (entry.0.as_str(), entry.1))
+            .collect::<Vec<_>>(),
+        [("in.csv", 4)]
+    );
     let (_, live) = scratch(Theme::new(true), Some(posting())).await;
-    let none = asked(&live, |live| live.keep(&KeptCall::List("logs".into())).map(drop));
+    let none = asked(&live, |live| {
+        live.keep(&KeptCall::List("logs".into())).map(drop)
+    });
     assert_eq!(none.await, Err("the site has no uploads folder".into()));
 }
 

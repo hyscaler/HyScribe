@@ -1692,7 +1692,9 @@ async fn page(
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
-    let parsed = index.then(|| front::ended(&site, "parse_request")).flatten();
+    let parsed = index
+        .then(|| front::ended(&site, "parse_request"))
+        .flatten();
     if let Some(answered) = parsed {
         return answered;
     }
@@ -1992,7 +1994,12 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, ("template_redirect", (10, last)), (sent(), &asked)) {
+        match redirected(
+            site,
+            outcome,
+            ("template_redirect", (10, last)),
+            (sent(), &asked),
+        ) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }

@@ -2337,7 +2337,10 @@ pub(crate) fn shutdown(running: Running) {
     let served = async move {
         tokio::task::block_in_place(|| running.request.action("shutdown", &[]));
         let reports = running.request.reports();
-        log(reports.get(seen..).unwrap_or_default(), &mut std::io::stderr());
+        log(
+            reports.get(seen..).unwrap_or_default(),
+            &mut std::io::stderr(),
+        );
     };
     tokio::spawn(hyscribe_model::hooks::within(Some(calls), served));
 }

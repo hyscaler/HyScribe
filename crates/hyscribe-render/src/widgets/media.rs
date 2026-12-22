@@ -17,14 +17,14 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Value, absint, is_empty_string, php_trim};
+use hyscribe_phpser::{Key, Value, absint, is_empty_string, php_trim, wp_parse_id_list};
 
 use super::{Args, titled, widget_title};
 use crate::attachment::{
     ImageOptions, Size, attachment_image, attachment_is_image, attachment_url, metadata,
 };
 use crate::media::{Filter, Given, Loading};
-use crate::shortcodes::{given, set_att, set_key, wp_parse_id_list};
+use crate::shortcodes::{given, set_att, set_key};
 use crate::site::Site;
 use crate::template::Renderer;
 

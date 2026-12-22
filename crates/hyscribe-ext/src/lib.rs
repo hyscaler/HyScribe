@@ -30,6 +30,7 @@ pub mod hyx;
 pub mod installed;
 pub mod items;
 mod limits;
+pub mod lists;
 pub mod manifest;
 pub mod origin;
 mod random;

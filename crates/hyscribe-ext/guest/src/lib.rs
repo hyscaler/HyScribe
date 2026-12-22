@@ -304,6 +304,7 @@ fn event(args: Vec<Value>) -> Answer {
     let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
     let ran = match switched().as_deref() {
         Some("unsent") => unsent(),
+        Some("userlist") => Value::Text(who_lists().into()),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
@@ -710,6 +711,8 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-sidebar-{hex}")]
             } else if on == "usermeta" {
                 vec![format!("ext-bios-{}", bios())]
+            } else if on == "userlist" {
+                vec![format!("ext-list-{}", who_lists())]
             } else {
                 let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
                 let mut added = vec!["ext-body".into(), format!("ext-n{calls}")];
@@ -2002,10 +2005,14 @@ fn user_meta_route(args: Vec<Value>) -> Answer {
 /// interface answers for the option, or the post's or user's meta, `key`,
 /// none where it refuses, and those a statement over its row scoped table
 /// reads (ADR 0025), with the statement's error; for `users`, the IDs of
-/// the users the statement reads.
+/// the users the statement reads, and for `list`, `WP_User_Query` of the
+/// arguments `key` spells in hexadecimal.
 fn scoped(args: Vec<Value>) -> Answer {
     let request = request(&args);
     let (kind, key) = (param(request, "kind"), param(request, "key"));
+    if kind == "list" {
+        return listed(&key);
+    }
     let id: u64 = param(request, "id").parse().unwrap_or_default();
     let (api, statement) = match kind.as_str() {
         "option" => {
@@ -2057,6 +2064,27 @@ fn scoped(args: Vec<Value>) -> Answer {
 fn bios() -> String {
     let count = |id| meta::get(ObjectKind::User, id, "_ext_bio").map_or(0, |values| values.len());
     format!("1-{}-701-{}-704-{}", count(1), count(701), count(704))
+}
+
+/// While `ext_hooks` is `userlist`: whether a list of the administrators is
+/// answered.
+fn who_lists() -> &'static str {
+    match reads::get_users(r#"{"role":"administrator","orderby":"ID","number":5}"#) {
+        Ok(_) => "listed",
+        Err(SdkError::Denied(_)) => "denied",
+        Err(_) => "failed",
+    }
+}
+
+/// What `WP_User_Query` answers for the arguments `hex` spells, or why not.
+fn listed(hex: &str) -> Answer {
+    let digits: Vec<u32> = hex.chars().filter_map(|c| c.to_digit(16)).collect();
+    let bytes = digits.chunks(2).map(|pair| pair.iter().fold(0, |byte, digit| byte * 16 + digit) as u8);
+    let args = String::from_utf8_lossy(&bytes.collect::<Vec<u8>>()).into_owned();
+    Ok(match reads::wp_user_query(&args) {
+        Ok(Value::Json(users)) => Value::Json(users),
+        other => Value::Json(json::string(&format!("{other:?}"))),
+    })
 }
 
 /// The page context and the host's escaping and text functions (SDK 0.6),
@@ -2156,6 +2184,9 @@ fn footer(args: Vec<Value>) -> Answer {
         (Some("trap"), _) => trap(Vec::new()),
         (Some("usermeta"), Value::Text(footer)) => {
             text(format!("{footer}<span id=\"ext-bios\">{}</span>", bios()))
+        }
+        (Some("userlist"), Value::Text(footer)) => {
+            text(format!("{footer}<span id=\"ext-list\">{}</span>", who_lists()))
         }
         (Some(_), Value::Text(footer)) => {
             let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2991,7 +3022,8 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_terms("{}"),
         &reads::get_author_posts_url(1),
         &reads::count_user_posts(1, &["post"]),
-        &reads::get_users("{}"),
+        &reads::get_users(r#"{"has_published_posts":true}"#),
+        &reads::wp_user_query(r#"{"role":"customer","orderby":"ID","number":5}"#),
         &format::get_avatar_url(&Value::Int(1), Some(96)),
         &reads::get_the_author_meta("display_name", 1),
         &reads::get_the_author_meta("user_nicename", 1),
@@ -4407,6 +4439,10 @@ impl Plugin for Guest {
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),
                     Some("dates") => record_dates().map_err(why),
+                    Some("userlist") => {
+                        let ran = Value::Text(who_lists().into());
+                        options::set("ext_ran", &ran, None).map(drop).map_err(why)
+                    }
                     Some("user-writes") => write_users().map_err(why),
                     // Signing with its own scheme stores the site's key.
                     Some("hash") => {

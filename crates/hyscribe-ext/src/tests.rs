@@ -590,6 +590,18 @@ impl Site for TestSite {
         })
     }
 
+    /// What was asked, or no one acting while `ext_list` is `none`.
+    fn list_users(&self, list: &lists::UserList) -> Result<Option<Value>, String> {
+        let asked = self.option("ext_list").map(|asked| asked.to_php_string());
+        let asked = asked.unwrap_or_default();
+        fails(&String::from_utf8_lossy(&asked))?;
+        let query = &list.query;
+        let told = (list.counted, list.login, list.email);
+        let listed = format!("{:?} {:?} {told:?}", query.every_role, query.limit);
+        assert!(list.time <= Duration::from_millis(500), "{:?}", list.time);
+        Ok((asked != b"none").then(|| text(&listed)))
+    }
+
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
         if self.option("ext_hooks") == Some(text("fail")) {
             return Err(FAIL.into());
@@ -3025,6 +3037,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_author_posts_url(1)")"#,
         not_a_count,
         r#"Ok(Text("get_users(Array)"))"#,
+        r#"Ok(Text("[\"customer\"] Some(5) (true, false, false)"))"#,
         r#"Ok("get_avatar_url(1,Array)")"#,
     ];
     let beyond = [
@@ -3070,7 +3083,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
             no_email.clone(),
         ],
     ]);
-    assert_eq!(reads_with(grants())?, all);
+    let with_logins = |all: String| all.replace("(true, false, false)", "(true, true, false)");
+    assert_eq!(reads_with(grants())?, with_logins(all));
     let no_logins = denied("[users] logins is not in the manifest");
     let profiles_only = Grants {
         logins: false,
@@ -3099,6 +3113,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         found.ends_with(r#"Ok(Text("get_user_by(email,a)"))"#),
         "{found}"
     );
+    assert!(found.contains("(true, true, true)"), "{found}");
     // The sign in names alone grant nothing; the extension's own meta
     // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
@@ -3108,7 +3123,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 9],
+        vec![no_profiles.clone(); 10],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
@@ -3116,6 +3131,51 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         vec![no_profiles; 3],
     ]);
     assert_eq!(reads_with(without_profiles)?, expected);
+    Ok(())
+}
+
+/// A list of users needs `[users] queries` and a person who may list users,
+/// whatever was approved, and makes the answer that person's alone, also
+/// where it is refused for want of one.
+#[test]
+fn users_are_listed_for_a_person_only() -> Result<(), Fault> {
+    let asked = |site: &Arc<TestSite>, grants: Grants| {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.9",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site: Arc<dyn Site> = site.clone();
+        let request = Request::new(&host, &extensions, site);
+        let listed = round(&request, "ext_reads");
+        Ok::<_, Fault>((listed, request.sending().personal))
+    };
+    let site = TestSite::new();
+    let (listed, personal) = asked(&site, grants())?;
+    assert!(listed.contains("Some(5) (true, true, false)"), "{listed}");
+    assert!(personal);
+    site.set_option("ext_list", "none");
+    let (listed, personal) = asked(&site, grants())?;
+    let denied = "Denied(\"no person who may list users is acting\")";
+    assert!(listed.contains(denied) && personal, "{listed}");
+    site.set_option("ext_list", "fail");
+    let (listed, _) = asked(&site, grants())?;
+    assert!(listed.contains(&format!("Failed({FAIL:?})")), "{listed}");
+    // Without the permission the person is not even asked for.
+    let without = Grants {
+        user_queries: false,
+        ..grants()
+    };
+    let (listed, personal) = asked(&site, without)?;
+    let denied = "Denied(\"[users] queries is not in the manifest\")";
+    assert!(listed.contains(denied) && !personal, "{listed}");
     Ok(())
 }
 

@@ -16,6 +16,7 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
+use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
@@ -68,9 +69,6 @@ pub(crate) use theme::{Failed, Theme};
 /// What a sign in name's change answers where no login sessions are kept
 /// to end with it.
 const NO_SESSIONS: &str = "a sign in name changes only where its sessions can end";
-
-/// What a host call answers that this host does not serve yet.
-const UNSERVED: &str = "not served by this host yet";
 
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
@@ -279,25 +277,11 @@ fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
     let reads = crate::reads::Reads::new(site, Handle::current());
     let user = reads.user(id);
     let prefix = site.db.prefix();
-    let caps = user.as_ref().and_then(|user| {
-        let caps = reads.wait(site.db.user_meta(user.id, &format!("{prefix}capabilities")));
-        caps.and_then(|caps| hyscribe_phpser::unserialize(&caps))
-    });
-    let defined = reads
-        .option(&format!("{prefix}user_roles"))
-        .unwrap_or_default();
-    let defined = hyscribe_phpser::unserialize(&defined);
-    let defined = defined
+    let caps = user
         .as_ref()
-        .and_then(Value::as_array)
-        .unwrap_or_default();
-    let held = caps.as_ref().and_then(Value::as_array).unwrap_or_default();
-    let roles = held
-        .iter()
-        .filter(|(role, held)| !held.is_empty() && defined.iter().any(|(known, _)| known == role));
-    let roles = (0_i64..)
-        .zip(roles)
-        .map(|(n, (role, _))| (Key::Int(n), Value::String(role.to_php_string())));
+        .and_then(|user| reads.wait(site.db.user_meta(user.id, &format!("{prefix}capabilities"))));
+    let defined = reads::entries(reads.option(&format!("{prefix}user_roles")));
+    let roles = reads::role_names(caps, &defined);
     let mut fields = vec![
         (
             "ID",
@@ -306,7 +290,7 @@ fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
                     .map_or(0, |user| i64::try_from(user.id).unwrap_or(0)),
             ),
         ),
-        ("roles", Value::Array(roles.collect())),
+        ("roles", roles),
     ];
     if let (Some(user), true) = (&user, profile) {
         fields.push(("display_name", Value::String(user.display_name.clone())));
@@ -1538,6 +1522,24 @@ impl hyscribe_ext::Site for Live {
             }
             _ => self.2.context(call, readable),
         }
+    }
+
+    /// For the REST route's user or the hs-admin screen's, when they may list
+    /// users; the front end lists no users to anyone. A cron event, an
+    /// activation, an upgrade and an uninstall have no such person, whoever
+    /// started them, and list none.
+    fn list_users(&self, list: &UserList) -> Result<Option<Value>, String> {
+        let reader = self.4.rest_reader();
+        let (_, lists_users) = reader.unwrap_or_else(|| self.4.logged_in());
+        let Some(site) = self.2.site().filter(|_| lists_users) else {
+            return Ok(None);
+        };
+        let users = tokio::task::block_in_place(|| {
+            let reads = crate::reads::Reads::new(&site, Handle::current());
+            let users = reads::listed((&site, &reads), list);
+            reads.finish().and(users)
+        });
+        users.map(Some).map_err(failed)
     }
 
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {

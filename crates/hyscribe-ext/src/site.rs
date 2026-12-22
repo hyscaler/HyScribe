@@ -11,6 +11,8 @@ use hyscribe_phpser::Value;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
 use wasmtime::component::{ComponentType, Lift, Lower};
 
+use crate::lists::UserList;
+
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
 #[derive(ComponentType, Lift, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(enum)]
@@ -559,6 +561,10 @@ pub trait Site: Send + Sync {
         call: &ContextCall,
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String>;
+    /// The users of `list`, or none when no person is acting or theirs may
+    /// not list users: an array of them, and with `counted` an array of
+    /// those `results` and the `total_users`.
+    fn list_users(&self, list: &UserList) -> Result<Option<Value>, String>;
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;

@@ -13,7 +13,11 @@ use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
 use sqlx::{Column as _, Either, Executor, Row as _, TypeInfo};
 
 use crate::delta::ddl;
-use crate::{Backend, Connection, Db, DbError, Row, Write, Writer};
+use crate::record::Record;
+use crate::{Backend, Connection, Db, DbError, Row, Sql, Write, Writer};
+
+/// A query with its values bound.
+type Query = sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments>;
 
 /// How long past its limit a statement runs before the watchdog kills it:
 /// the server's own limit ends it first where it has one.
@@ -48,6 +52,31 @@ fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
     unanswered
 }
 
+/// The rows each of `selections`, HyScribe's own, answers on `conn`, all of
+/// them in `time`, through whose `pool` they are killed past it.
+async fn selected(
+    conn: &mut Connection,
+    pool: &sqlx::Pool<Backend>,
+    selections: Vec<Query>,
+    time: Duration,
+) -> Result<Vec<Vec<Record>>, (Unanswered, u16)> {
+    let id = connection_id(conn).await.map_err(unanswered)?;
+    limit(conn, time.as_secs_f64()).await;
+    let answer = {
+        let read = std::pin::pin!(async {
+            let mut answers = Vec::new();
+            for query in selections {
+                let rows = query.fetch_all(&mut *conn).await.map_err(unanswered)?;
+                answers.push(Record::all(&rows));
+            }
+            Ok(answers)
+        });
+        watched(read, time + GRACE, (pool, id)).await
+    };
+    limit(conn, 0.0).await;
+    answer
+}
+
 /// Runs `statement` on `conn`, through which `pool` reaches the server to
 /// kill it: within `bounds`, the server error number with a failure.
 async fn run(
@@ -72,11 +101,11 @@ async fn run(
 
 /// `work`'s answer, or `TimedOut` once `time` has passed, when its
 /// statement is killed through `pool` by its connection's `id`.
-async fn watched(
-    work: Pin<&mut dyn Future<Output = Result<Answer, (Unanswered, u16)>>>,
+async fn watched<T>(
+    work: Pin<&mut dyn Future<Output = Result<T, (Unanswered, u16)>>>,
     time: Duration,
     (pool, id): (&sqlx::Pool<Backend>, u64),
-) -> Result<Answer, (Unanswered, u16)> {
+) -> Result<T, (Unanswered, u16)> {
     let answer = tokio::time::timeout(time, work).await;
     if answer.is_err() {
         kill(pool, id).await;
@@ -357,6 +386,21 @@ impl Db {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         self.unchecked(parts(statement), bounds).await
+    }
+
+    /// The rows each of `selections` answers, all of them in `time`.
+    pub(crate) async fn timed(
+        &self,
+        selections: Vec<Sql>,
+        time: Duration,
+    ) -> Result<Vec<Vec<Record>>, DbError> {
+        let selections = selections.into_iter();
+        let selections = selections.map(|sql| sql.query(&self.prefix)).collect();
+        let ran = match self.pool.acquire().await {
+            Ok(mut conn) => selected(&mut conn, &self.killer, selections, time).await,
+            Err(err) => Err(unanswered(err)),
+        };
+        ran.map_err(|(why, _)| DbError(format!("{why:?}")))
     }
 
     /// `sql` with its values, as [`Db::extension`] runs a checked one; the

@@ -6,9 +6,12 @@
 //! taxonomy and user grants; here a post is read of a readable type, a user
 //! when public on the site, and a list up to its `number`.
 
+use hyscribe_ext::lists::{UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::{Post, PostQuery, Term, User, UserField, UserOrder, UserQuery};
-use hyscribe_phpser::{Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim};
+use hyscribe_model::{ListedUser, Post, PostQuery, Term, User, UserField, UserOrder, UserQuery};
+use hyscribe_phpser::{
+    Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim, unserialize,
+};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::balance::force_balance_tags;
 use hyscribe_render::formatting::sanitize_user;
@@ -46,9 +49,6 @@ pub(super) const NAMES: [&str; 16] = [
 
 /// What a read of a post answers when the extension may not read its type.
 const UNREADABLE: &str = "the post's type is not in the manifest";
-
-/// The most terms or users one call lists.
-const MOST: i64 = 1000;
 
 /// The post types whose links are built as PHP builds them, and whose
 /// published posts make their authors public.
@@ -371,42 +371,9 @@ fn public_profile(user: &User) -> Value {
     ])
 }
 
-/// Whether a list's arguments are all among `served`.
-fn only(asked: &[(Key, Value)], served: &[&str]) -> Result<(), &'static str> {
-    let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if served.iter().any(|s| s.as_bytes() == key));
-    match asked.iter().all(known) {
-        true => Ok(()),
-        false => Err(UNSERVED),
-    }
-}
-
-/// `number` from 1 to [`MOST`], and `offset`.
-fn page(asked: &[(Key, Value)]) -> Result<(u64, u64), &'static str> {
-    let get = |name| lookup(asked, name);
-    let number = match get("number") {
-        Some(Value::Int(number)) if (1..=MOST).contains(number) => number.unsigned_abs(),
-        _ => return Err("a list names its number, from 1 to 1000"),
-    };
-    let offset = match get("offset") {
-        None | Some(Value::Null) => 0,
-        Some(Value::Int(offset)) if *offset >= 0 => offset.unsigned_abs(),
-        Some(_) => return Err(UNSERVED),
-    };
-    Ok((number, offset))
-}
-
-/// `WP_User_Query::parse_order()`: ascending by default, and for a string
-/// reading `ASC` only.
-fn ascending(order: Option<&Value>) -> bool {
-    match order {
-        None => true,
-        Some(Value::String(order)) => order.eq_ignore_ascii_case(b"asc"),
-        Some(_) => false,
-    }
-}
-
 /// `get_users( $args )` of the users with published posts, the only users
-/// listed, by `orderby` (`login`, `ID` or `display_name`) and `order`.
+/// listed without `[users] queries`, by `orderby` (`login`, `ID` or
+/// `display_name`) and `order`.
 fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuery, &'static str> {
     let served = [
         "has_published_posts",
@@ -436,6 +403,71 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
         offset,
         ..UserQuery::default()
     })
+}
+
+/// The users `asked` for, for a person who may list users: as `get_users()`
+/// answers them, or with the total as `WP_User_Query` holds them.
+pub(super) fn listed(
+    (site, reads): (&Site, &Reads<'_>),
+    asked: &UserList,
+) -> Result<Value, hyscribe_db::DbError> {
+    let prefix = site.db.prefix();
+    let query = UserQuery {
+        caps_key: format!("{prefix}capabilities"),
+        ..asked.query.clone()
+    };
+    let found = site.db.listed_users(&query, asked.counted, asked.time);
+    let (users, total) = reads.block_on(found)?;
+    let defined = reads.option(&format!("{prefix}user_roles"));
+    let defined = entries(defined);
+    let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
+    let users = list(users.iter().map(shown));
+    Ok(match asked.counted {
+        true => object(vec![("results", users), ("total_users", int(total))]),
+        false => users,
+    })
+}
+
+/// A user as a list for who may list users tells of them: the profile, when
+/// they registered and the names of their roles, the sign in name and the
+/// address where granted; never the password hash, a key, a session or a
+/// capability.
+fn account(user: &ListedUser, defined: &[(Key, Value)], (login, email): (bool, bool)) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let mut fields = vec![
+        ("ID", int(user.id)),
+        ("display_name", text(&user.display_name)),
+        ("user_nicename", text(&user.nicename)),
+        ("user_url", text(&user.url)),
+        ("user_registered", text(user.registered.as_bytes())),
+        (
+            "roles",
+            role_names(Some(user.capabilities.clone()), defined),
+        ),
+    ];
+    if login {
+        fields.push(("user_login", text(&user.login)));
+    }
+    if email {
+        fields.push(("user_email", text(&user.email)));
+    }
+    object(fields)
+}
+
+/// The array a stored value holds, empty for any other.
+pub(super) fn entries(stored: Option<Vec<u8>>) -> Vec<(Key, Value)> {
+    match unserialize(&stored.unwrap_or_default()) {
+        Some(Value::Array(entries)) => entries,
+        _ => Vec::new(),
+    }
+}
+
+/// `WP_User->roles` of the capabilities meta `caps`: those of its names that
+/// are roles `defined` on the site, held or not, as WordPress 7.2 reads them.
+pub(super) fn role_names(caps: Option<Vec<u8>>, defined: &[(Key, Value)]) -> Value {
+    let roles = entries(caps).into_iter().map(|(role, _)| role);
+    let roles = roles.filter(|role| defined.iter().any(|(known, _)| known == role));
+    list(roles.map(|role| Value::String(role.to_php_string())))
 }
 
 /// `get_terms( $args )` of one taxonomy of [`LISTED`], and whether its

@@ -65,11 +65,12 @@ const LISTS: [(&str, List); 34] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 6] = [
+const FLAGS: [(&str, Flag); 7] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
+    ("users.queries", |g| &mut g.user_queries),
     ("users.login_write", |g| &mut g.login_write),
     ("database.personal", |g| &mut g.database.personal),
 ];
@@ -114,7 +115,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 42] = [
+pub const HEADINGS: [(&str, &str); 43] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -152,6 +153,7 @@ pub const HEADINGS: [(&str, &str); 42] = [
     ("headers.send", "Response headers it sends"),
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
+    ("users.queries", "Lists of all users"),
     ("users.meta", "User meta it reads"),
     ("users.write", "User fields it writes"),
     ("users.login_write", "Sign in names it changes"),
@@ -190,9 +192,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.logins" => "sign in names".into(),
         "users.write" => format!("{name} of any user"),
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
-        "database.personal" => {
-            "commenters' email and IP addresses and browsers, posts' passwords".into()
+        "users.queries" => crate::grants::user_queries_words(manifest.grants.database.personal),
+        "database.personal" if manifest.grants.user_queries => {
+            format!("{}, users' email addresses", crate::tables::PERSONAL)
         }
+        "database.personal" => crate::tables::PERSONAL.into(),
         "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
         "roles.core_capabilities" => match crate::grants::reaching(name) {
             Some(what) => what.into(),
@@ -229,7 +233,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     match key {
         "hooks.sensitive" | "http.hosts" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
-        "users.write" | "users.login_write" => true,
+        "users.queries" | "users.write" | "users.login_write" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -379,6 +383,7 @@ fn every_field(grants: Grants, tables: Tables) {
         client: _,
         profiles: _,
         logins: _,
+        user_queries: _,
         user_meta: _,
         user_writes: _,
         login_write: _,

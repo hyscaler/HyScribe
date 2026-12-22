@@ -52,5 +52,5 @@ pub use query::{
 pub use value::{Key, Value, array_merge, lookup, wp_array_set};
 pub use wp::{
     Maybe, addslashes, is_serialized, maybe_unserialize, php_trim, stripslashes, wp_basename,
-    wp_slash,
+    wp_parse_id_list, wp_slash,
 };

@@ -48,6 +48,9 @@ pub const HEADERS: &str = "0.9";
 /// `[users] write` and the sign in names of `[users] login_write`.
 pub const USER_WRITES: &str = "0.9";
 
+/// The first SDK with `[users] queries`.
+pub const USER_QUERIES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -198,6 +201,7 @@ impl Manifest {
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
+                user_queries: users.flag("queries"),
                 user_meta: users.names("meta"),
                 user_writes: users.names("write"),
                 login_write: users.flag("login_write"),
@@ -328,6 +332,9 @@ impl Manifest {
             return Err(format!(
                 "[users] login_write needs SDK {USER_WRITES} or later"
             ));
+        }
+        if self.grants.user_queries && !since(&self.sdk, USER_QUERIES) {
+            return Err(format!("[users] queries needs SDK {USER_QUERIES} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

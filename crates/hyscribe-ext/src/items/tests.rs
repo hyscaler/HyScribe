@@ -57,6 +57,7 @@ fn every_grant_is_an_item() {
         "options.read:users_can_register",
         "users.profiles",
         "users.logins",
+        "users.queries",
         "users.meta:ext_title",
         "users.write:nickname",
         "users.login_write",
@@ -199,6 +200,7 @@ fn marked() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        user_queries: true,
         user_meta: one(),
         user_writes: one(),
         login_write: true,
@@ -436,7 +438,29 @@ fn every_item_is_described() {
             "changes the names users sign in with, which signs them out everywhere".into()
         )
     );
-    assert!(said("database.personal").1.starts_with("commenters' email"));
+    // Each of the two items that together tell addresses names them.
+    let lists = "lists and searches every user, customers included, with their roles";
+    let while_acting = "and when they registered, while the person acting may list users";
+    assert_eq!(
+        said("users.queries"),
+        (
+            "Lists of all users",
+            format!("{lists}, email addresses {while_acting}")
+        )
+    );
+    assert_eq!(
+        said("database.personal").1,
+        format!("{}, users' email addresses", crate::tables::PERSONAL)
+    );
+    let mut alone = manifest.clone();
+    alone.grants.database.personal = false;
+    assert_eq!(
+        described(&alone, "users.queries").unwrap().1,
+        format!("{lists} {while_acting}")
+    );
+    alone.grants.user_queries = false;
+    let personal = described(&alone, "database.personal").unwrap().1;
+    assert_eq!(personal, crate::tables::PERSONAL);
     assert_eq!(
         said("database.read:posts"),
         (
@@ -477,6 +501,7 @@ fn the_cautious_items() {
         "capabilities.mail",
         "request.client",
         "users.logins",
+        "users.queries",
         "users.write:nickname",
         "users.login_write",
         "database.personal",

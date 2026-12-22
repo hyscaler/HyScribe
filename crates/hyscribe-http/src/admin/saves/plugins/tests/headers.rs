@@ -55,7 +55,7 @@ async fn active(dir: &Path, cached: bool) -> (Arc<Site>, String, tempfile::TempD
 }
 
 /// `ext_hooks` set to `state`, or taken away for `-`.
-async fn hooks(config: &Database, state: &str) {
+pub(super) async fn hooks(config: &Database, state: &str) {
     let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();
     if state == "-" {
@@ -71,7 +71,7 @@ async fn hooks(config: &Database, state: &str) {
 
 /// `method` of `uri` with `sent` headers, as `serve` answers it: the
 /// status, the headers and the body.
-async fn asked_with(
+pub(super) async fn asked_with(
     site: &Arc<Site>,
     method: &str,
     uri: &str,

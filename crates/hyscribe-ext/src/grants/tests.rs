@@ -32,6 +32,7 @@ fn grants() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        user_queries: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         user_writes: set(&["nickname", "description"]),
         login_write: true,
@@ -766,6 +767,7 @@ fn lists_what_it_asks_for() {
             "Request headers it reads",
             "Response headers it sends",
             "Reads of users",
+            "Lists of all users",
             "User meta it reads",
             "User fields it writes",
             "Sign in names it changes",
@@ -800,22 +802,23 @@ fn lists_what_it_asks_for() {
             "sign in names"
         ]
     );
-    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[30].1, ["description", "nickname"]);
-    assert_eq!(listed[31].1, [crate::grants::LOGIN_WRITE]);
-    assert_eq!(listed[32].1, ["wpcf7_submission"]);
-    assert_eq!(listed[33].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[34].1, ["cf7_log"]);
+    assert_eq!(listed[29].1, [user_queries_words(true)]);
+    assert_eq!(listed[30].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[31].1, ["description", "nickname"]);
+    assert_eq!(listed[32].1, [crate::grants::LOGIN_WRITE]);
+    assert_eq!(listed[33].1, ["wpcf7_submission"]);
+    assert_eq!(listed[34].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[35].1, ["cf7_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[36].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[36].1, ["shared_log"]);
+    assert_eq!(listed[37].1, ["shared_log"]);
     assert_eq!(
-        listed[37].1,
+        listed[38].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -824,7 +827,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[38].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[39].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -848,6 +851,13 @@ fn term_and_user_reads_need_their_grants() {
     assert_eq!(profiles.users(false), Ok(()));
     let no_logins = Err("[users] logins is not in the manifest".into());
     assert_eq!(profiles.users(true), no_logins);
+    assert_eq!(profiles.user_queries(), Ok(()));
+    let unlisted = Grants {
+        user_queries: false,
+        ..grants.clone()
+    };
+    let no_queries = Err("[users] queries is not in the manifest".into());
+    assert_eq!(unlisted.user_queries(), no_queries);
     // The sign in names alone grant nothing.
     let logins = Grants {
         profiles: false,
@@ -855,6 +865,7 @@ fn term_and_user_reads_need_their_grants() {
     };
     let no_profiles = Err("[users] profiles is not in the manifest".into());
     assert_eq!(logins.users(false), no_profiles.clone());
+    assert_eq!(logins.user_queries(), no_profiles.clone());
     assert_eq!(logins.users(true), no_profiles);
 }
 

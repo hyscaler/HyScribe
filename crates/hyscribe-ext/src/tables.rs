@@ -56,6 +56,10 @@ fn named(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// What `personal` gives of the tables, as the screens say it.
+pub(crate) const PERSONAL: &str =
+    "commenters' email and IP addresses and browsers, posts' passwords";
+
 impl Tables {
     /// Whether it asks for no table.
     pub fn is_empty(&self) -> bool {
@@ -153,9 +157,7 @@ impl Tables {
             Some(words) => format!("{name}: {words}"),
             None => name.clone(),
         };
-        let personal = self.personal.then(|| {
-            "commenters' email and IP addresses and browsers, posts' passwords".to_string()
-        });
+        let personal = self.personal.then(|| PERSONAL.to_string());
         [
             (
                 "Database tables it creates",

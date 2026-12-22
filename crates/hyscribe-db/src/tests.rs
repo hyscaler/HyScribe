@@ -851,6 +851,9 @@ async fn every_query() -> Vec<DbError> {
             .await
             .unwrap_err(),
         db.user_registered(1).await.unwrap_err(),
+        db.listed_users(&UserQuery::default(), true, SECOND)
+            .await
+            .unwrap_err(),
     ]);
     errors
 }
@@ -2526,11 +2529,14 @@ async fn rest_queries_read_every_clause() {
     let users = UserQuery {
         caps_key: "wp_capabilities".into(),
         roles: vec!["administrator".into(), "editor".into()],
+        every_role: vec!["administrator".into()],
+        excluded_roles: vec!["editor".into(), "author".into()],
         level_key: Some("wp_user_level".into()),
         published: Some(vec!["post".into()]),
         nicenames: vec![b"admin".to_vec()],
         logins: vec![b"admin".to_vec()],
         search: Some((vec!["user_login".into(), "ID".into()], "dmi".into())),
+        anchored: (false, false),
         include: vec![1],
         exclude: vec![2],
         order: (UserOrder::Nicenames, false),
@@ -2575,6 +2581,85 @@ async fn rest_queries_read_every_clause() {
         ..UserQuery::default()
     };
     assert!(db.user_query(&none).await.unwrap().is_empty());
+}
+
+/// A time no statement of these tests takes.
+const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `WP_User_Query` for who may list users: its columns, its total past the
+/// limit and its time, on the Theme Test Data's users.
+#[tokio::test]
+async fn users_are_listed_in_time() {
+    use hyscribe_model::UserOrder;
+    let ttd = named("wordpress_ttd").await;
+    let caps_key = || "wp_capabilities".to_string();
+    let admin = UserQuery {
+        caps_key: caps_key(),
+        every_role: vec!["administrator".into()],
+        ..UserQuery::default()
+    };
+    let (users, found) = ttd.listed_users(&admin, true, SECOND).await.unwrap();
+    assert_eq!((users.len(), found), (1, 1));
+    let user = &users[0];
+    assert_eq!((user.id, user.login.as_slice()), (1, &b"admin"[..]));
+    assert_eq!(user.registered, ttd.user_registered(1).await.unwrap());
+    assert_eq!(user.capabilities, b"a:1:{s:13:\"administrator\";b:1;}");
+    let plain = ttd.user(1).await.unwrap().unwrap();
+    assert_eq!(
+        (&user.display_name, &user.nicename, &user.email, &user.url),
+        (
+            &plain.display_name,
+            &plain.nicename,
+            &plain.email,
+            &plain.url
+        )
+    );
+    // The total is of every user the query selects, and only when asked.
+    let everyone = UserQuery {
+        caps_key: caps_key(),
+        order: (UserOrder::Id, false),
+        limit: Some(1),
+        offset: 1,
+        ..UserQuery::default()
+    };
+    let every = ttd.count_user_query(&everyone).await.unwrap();
+    assert!(every > 2);
+    let (users, found) = ttd.listed_users(&everyone, true, SECOND).await.unwrap();
+    assert_eq!((users.len(), found), (1, every));
+    assert!(users[0].id > 1);
+    let (_, found) = ttd.listed_users(&everyone, false, SECOND).await.unwrap();
+    assert_eq!(found, 0);
+    // Without a role, but with roles; a text at an end of the login only.
+    let ids = async |query: UserQuery| {
+        let (users, _) = ttd.listed_users(&query, false, SECOND).await.unwrap();
+        users.iter().map(|user| user.id).collect::<Vec<_>>()
+    };
+    let without = |role: &str| UserQuery {
+        caps_key: caps_key(),
+        excluded_roles: vec!["nobody".into(), role.into()],
+        include: vec![1],
+        ..UserQuery::default()
+    };
+    assert_eq!(ids(without("administrator")).await, Vec::<u64>::new());
+    assert_eq!(ids(without("editor")).await, [1]);
+    for (text, anchored, found) in [
+        ("dmi", (false, false), true),
+        ("dmi", (true, false), false),
+        ("dmi", (false, true), false),
+        ("adm", (true, false), true),
+        ("adm", (true, true), false),
+        ("min", (false, true), true),
+        ("admin", (true, true), true),
+        ("a%n", (true, true), false),
+    ] {
+        let query = UserQuery {
+            search: Some((vec!["user_login".into()], text.into())),
+            anchored,
+            include: vec![1],
+            ..UserQuery::default()
+        };
+        assert_eq!(ids(query).await == [1], found, "{text} {anchored:?}");
+    }
 }
 
 /// Each clause of the REST API's comment and user queries narrows the

@@ -1342,6 +1342,7 @@ fn links_and_reads_cross_by_name() {
             text("3"),
         ),
         ("get_users[Json(\"{}\")]", json("[{\"ID\":1}]")),
+        ("WP_User_Query[Json(\"{}\")]", json("{\"total_users\":0}")),
         (
             "get_the_terms[Int(1), Text(\"category\")]",
             Value::Bool(false),
@@ -1380,6 +1381,8 @@ fn links_and_reads_cross_by_name() {
     assert_eq!(reads::get_user_meta(1, "twitter"), Ok(text("jo")));
     assert_eq!(reads::count_user_posts(1, &["post", "page"]), Ok(3));
     assert_eq!(reads::get_users("{}"), Ok(json("[{\"ID\":1}]")));
+    let counted = Ok(json("{\"total_users\":0}"));
+    assert_eq!(reads::wp_user_query("{}"), counted);
     let none = reads::get_the_terms(1, "category");
     assert_eq!(none, Ok(Value::Bool(false)));
     let term = reads::get_term(1, "category");

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Extensions reach the users list controls, and a login can be made illegal
+
+- The Users list fires `restrict_manage_users( $which )` inside the actions of the navigation above and below the table, after the change role menu, printing what extensions add (also over a list with no users); `user_row_actions( $actions, $user )` passes each row's links, keyed by class, and the row shows what the callbacks answer; `views_users( $views )` passes the role links as markup keyed by class and the list shows what they answer, none when they leave none. The user crosses as its ID, as no `WP_User` crosses to an extension yet; a class an extension gives is escaped, an answer that is no list leaves the core links, and a site without extensions prints the same page as before
+- The `illegal_user_logins` filter, asked with an empty list, refuses a login it lists, whatever its case, wherever WordPress checks a new login: `wp_insert_user()` (also for an update, after the check of a taken login) answers `invalid_username`, the registration form adds the same error where the login is none of empty, invalid or taken, the REST API's `username` is refused with its own message before anything is written, and Add User refuses the login as it does any login its form would show again with an error (that form is not ported, so it answers as not ported and writes nothing)
+- Not done: `manage_users_extra_tablenav`, which WordPress fires after the actions, is not offered
+- Tests: each hook with its arguments, order and markup over the list, a class given by an extension escaped, answers that are no list, the filter's list read as PHP reads it (case, numbers, a single string, entries that are no scalar), each place a listed login is refused, and a taken or invalid login refused before the list is read
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

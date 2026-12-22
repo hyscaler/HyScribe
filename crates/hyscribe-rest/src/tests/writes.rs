@@ -2721,3 +2721,52 @@ fn an_edit_answers_with_the_new_attachment() {
     assert_eq!(served.status, 500);
     assert!(text_of(&served).contains("image_save_error"));
 }
+
+/// A username `illegal_user_logins` lists is refused as
+/// `check_username()` refuses it, in any case; the filter is asked with an
+/// empty list, and a username it does not list is planned.
+#[test]
+fn a_listed_username_is_refused() {
+    let body =
+        |name: &str| format!(r#"{{"username":"{name}","email":"b@example.test","password":"pw"}}"#);
+    let list = Value::Array(vec![(Key::Int(0), Value::String(b"blocked".to_vec()))]);
+    let run = |name: &str| {
+        let asked = Asked::new("administrator", "POST", "/wp/v2/users", &body(name));
+        on(&oracle("administrator", &[]), &asked, Outcome::Written(9))
+    };
+    let answers = [("illegal_user_logins", list)];
+    let ((plan, served), fired) = hyscribe_testkit::hooks::recorded(&answers, || run("Blocked"));
+    let text = String::from_utf8_lossy(&served.body).into_owned();
+    assert!(plan.is_none() && served.status == 400, "{text}");
+    assert!(
+        text.contains("Sorry, that username is not allowed."),
+        "{text}"
+    );
+    assert!(text.contains("username"), "{text}");
+    let asked = fired
+        .iter()
+        .find(|(hook, ..)| hook == "illegal_user_logins");
+    assert_eq!(asked.map(|asked| &asked.1), Some(&Value::Array(vec![])));
+    let ((plan, served), _) = hyscribe_testkit::hooks::recorded(&answers, || run("allowed"));
+    assert!(plan.is_some() && served.status == 201);
+}
+
+/// A write `wp_insert_user()` refuses for a listed login answers its
+/// `invalid_username` as PHP's error reads.
+#[test]
+fn a_login_refused_at_the_write_reads_as_php_s() {
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/users",
+        r#"{"username":"fine","email":"b@example.test","password":"pw"}"#,
+    );
+    let outcome = Outcome::Refused("invalid_username");
+    let (_, served) = on(&oracle("administrator", &[]), &asked, outcome);
+    let text = String::from_utf8_lossy(&served.body).into_owned();
+    assert!(text.contains(r#""code":"invalid_username""#), "{text}");
+    assert!(
+        text.contains("Sorry, that username is not allowed."),
+        "{text}"
+    );
+}

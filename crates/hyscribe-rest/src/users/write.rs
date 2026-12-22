@@ -10,7 +10,7 @@
 
 use hyscribe_model::UserQuery;
 use hyscribe_phpser::{Key, Value, json_decode, lookup};
-use hyscribe_render::formatting::sanitize_user_strict;
+use hyscribe_render::formatting::{illegal_user_login, sanitize_user_strict};
 
 use super::{ITEM, ME, PREFERENCES, ROUTE, as_me, get_user, prepare};
 use crate::Context;
@@ -157,13 +157,20 @@ fn refused<T>(code: &'static str, message: &str) -> Checked<T> {
     Err(Refusal(Some(RestError::status(code, message, 400))))
 }
 
-/// `check_username()`: `validate_username()`, with no login made illegal.
+/// `check_username()`: `validate_username()`, then the logins
+/// `illegal_user_logins` lists.
 fn username(_: &Context, value: &Value) -> Checked<Value> {
     let username = value.to_php_string();
     // `validate_username()`, whose `empty()` refuses `0` too.
     if Value::String(username.clone()).is_empty() || sanitize_user_strict(&username) != username {
         let message = "This username is invalid because it uses illegal characters. Please enter a valid username.";
         return refused("rest_user_invalid_username", message);
+    }
+    if illegal_user_login(&username) {
+        return refused(
+            "rest_user_invalid_username",
+            "Sorry, that username is not allowed.",
+        );
     }
     Ok(text(username))
 }
@@ -429,6 +436,7 @@ fn insert_error(code: &str) -> &'static str {
         "empty_user_login" => "Cannot create a user with an empty login name.",
         "user_login_too_long" => "Username may not be longer than 60 characters.",
         "existing_user_login" => "Sorry, that username already exists!",
+        "invalid_username" => "Sorry, that username is not allowed.",
         "empty_user_nicename" => "Cannot create a user with an empty nicename.",
         "user_nicename_too_long" => "Nicename may not be longer than 50 characters.",
         "existing_user_email" => "Sorry, that email address is already used!",

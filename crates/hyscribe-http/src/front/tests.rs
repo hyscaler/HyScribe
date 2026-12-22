@@ -104,7 +104,7 @@ async fn a_file_answer_is_a_download() {
     let whole = response(&site, file("a.txt"), sent, &HeaderMap::new()).unwrap();
     assert_eq!(whole.status(), 200);
     assert_eq!(named(&whole, "x-own"), None);
-    assert_eq!(named(&whole, "content-type").unwrap(), "text/plain");
+    assert_eq!(named(&whole, "content-type").unwrap(), "text/plain;charset=UTF-8");
     assert!(named(&whole, "cache-control").unwrap().contains("no-store"));
     let mut asked = HeaderMap::new();
     asked.insert(header::RANGE, HeaderValue::from_static("bytes=2-4"));

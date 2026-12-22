@@ -93,6 +93,19 @@ fn a_type_reads_its_own_arguments() {
         &args(r#"{"show_ui":true,"show_in_menu":1,"capability_type":[]}"#),
         Vec::new(),
     );
+    let listed = OwnType::registered(
+        "ext_z",
+        &args(r#"{"label":"Shelves","labels":{"name":""},"supports":[]}"#),
+        Vec::new(),
+    );
+    assert_eq!(listed.labels.name, "Shelves");
+    assert_eq!(listed.supports, ["title", "editor"]);
+    let named = OwnType::registered(
+        "ext_z",
+        &args(r#"{"label":"Shelves","labels":{"name":"Racks"}}"#),
+        Vec::new(),
+    );
+    assert_eq!(named.labels.name, "Racks");
     // Only `true` itself gives a menu; what is true shows in the toolbar.
     assert!(!odd.own_menu && odd.in_admin_bar);
     assert_eq!(odd.caps, "posts");

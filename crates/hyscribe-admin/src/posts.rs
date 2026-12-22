@@ -1294,7 +1294,7 @@ fn inline_edit(
             )
         })
         .collect();
-    let options = if kind.hierarchical() && kind.supports("page-attributes") {
+    let options = if kind.hierarchical() {
         page_options(&published(site, kind), "0")
     } else {
         String::new()
@@ -1977,14 +1977,11 @@ fn tablenav(
     let which_value = Value::String(which.as_bytes().to_vec());
     let mut extra = String::new();
     if which == "top" {
-        let disabled = hooks::has_filter("disable_months_dropdown")
-            && !hooks::apply_filters_taking_any(
-                "disable_months_dropdown",
-                Value::Bool(false),
-                || vec![type_name.clone()],
-            )
-            .is_empty();
-        if !disabled {
+        let disabled =
+            hooks::apply_filters_taking_any("disable_months_dropdown", Value::Bool(false), || {
+                vec![type_name.clone()]
+            });
+        if disabled.is_empty() {
             extra.push_str(&months_dropdown(
                 months,
                 &listing.m,

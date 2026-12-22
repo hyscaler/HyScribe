@@ -9,16 +9,18 @@ use hyscribe_phpser::json_decode;
 use super::*;
 
 /// The extensions' callbacks: each filter's answer; each action prints its
-/// name.
+/// name. An answer of `same` is the value as it came.
 struct Answers(Vec<(&'static str, &'static str)>);
 
 impl Dispatch for Answers {
     fn attached(&self, hook: &str) -> bool {
         self.0.iter().any(|(name, _)| *name == hook)
     }
-    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
-        let answer = self.0.iter().find(|(name, _)| *name == hook);
-        json_decode(answer.unwrap().1.as_bytes()).unwrap()
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        match self.0.iter().find(|(name, _)| *name == hook).unwrap().1 {
+            "same" => value,
+            answer => json_decode(answer.as_bytes()).unwrap(),
+        }
     }
     fn action(&self, _: &str, _: &[Value]) {}
     fn printing(
@@ -103,6 +105,10 @@ fn columns_take_what_fits_of_an_answer() {
         let listed = of(&[("list_table_primary_column", answer)]);
         assert_eq!(primary(&listed), Some(column), "{answer}");
     }
+    // A callback is handed the columns, and may leave them.
+    let same = of(&[("manage_posts_columns", "same")]);
+    assert_eq!(keys(&same), ["cb", "title", "date"]);
+    assert_eq!(same.last().unwrap().label, "Date");
     // No array sorts nothing.
     let unsorted = of(&[("manage_edit-ext_item_sortable_columns", "null")]);
     assert!(unsorted.iter().all(|column| column.sort.is_none()));
@@ -307,4 +313,61 @@ fn a_list_links_to_its_type_s_archive() {
     for name in ["ext_private", "ext_off", "ext_none"] {
         assert!(!page(name).contains("wp-admin-bar-archive"), "{name}");
     }
+}
+
+/// Each column of a plugin's own has its boxes, core's have none; Quick
+/// Edit alone keeps the author of a type without authors.
+#[test]
+fn own_columns_have_boxes_in_both_editors() {
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let form = with(
+        &[
+            (
+                "manage_posts_columns",
+                r#"{"cb":"","title":"Title","sku":"SKU"}"#,
+            ),
+            ("quick_edit_custom_box", ""),
+            ("bulk_edit_custom_box", ""),
+        ],
+        || {
+            let listed = columns(&kind, "", false);
+            inline_edit(
+                &Role("administrator"),
+                &kind,
+                &item(),
+                (&listed, 3),
+                "",
+                false,
+            )
+        },
+    );
+    let (quick, bulk) = form.split_once("id=\"bulk-edit\"").unwrap();
+    assert_eq!(quick.matches("_custom_box ").count(), 1, "{quick}");
+    assert!(quick.contains("[quick_edit_custom_box sku ext_item ]"));
+    assert_eq!(bulk.matches("_custom_box ").count(), 1, "{bulk}");
+    assert!(bulk.contains("[bulk_edit_custom_box sku ext_item]"));
+    let author = "<input type=\"hidden\" name=\"post_author\" value=\"\" />";
+    assert!(quick.contains(author) && !bulk.contains(author));
+}
+
+#[test]
+fn a_filter_turns_the_months_off() {
+    let listing = Listing {
+        kind: kind(r#"{"show_ui":true}"#, Vec::new()),
+        ..Listing::default()
+    };
+    let nav = |answers: &[(&'static str, &'static str)]| {
+        with(answers, || {
+            tablenav(
+                &Role("administrator"),
+                &listing,
+                "top",
+                &[(2026, 12)],
+                String::new(),
+            )
+        })
+    };
+    assert!(nav(&[]).contains("filter-by-date"));
+    assert!(nav(&[("disable_months_dropdown", "false")]).contains("filter-by-date"));
+    assert!(!nav(&[("disable_months_dropdown", "true")]).contains("filter-by-date"));
 }

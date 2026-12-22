@@ -30,9 +30,7 @@ pub trait MenuUser {
         false
     }
     /// The post types and taxonomies the active extensions registered.
-    fn own_types(&self) -> Vec<OwnType> {
-        Vec::new()
-    }
+    fn own_types(&self) -> Vec<OwnType>;
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or

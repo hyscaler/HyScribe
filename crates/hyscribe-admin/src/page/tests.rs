@@ -20,6 +20,9 @@ struct Fake {
 }
 
 impl MenuUser for Fake {
+    fn own_types(&self) -> Vec<crate::own_types::OwnType> {
+        Vec::new()
+    }
     fn can(&self, cap: &str) -> bool {
         Role(if self.role.is_empty() {
             "administrator"

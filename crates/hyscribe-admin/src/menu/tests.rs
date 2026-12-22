@@ -211,6 +211,9 @@ fn the_admin_menu_is_php_s() {
 struct Caps(&'static [&'static str], u64, Option<&'static str>);
 
 impl MenuUser for Caps {
+    fn own_types(&self) -> Vec<OwnType> {
+        Vec::new()
+    }
     fn can(&self, cap: &str) -> bool {
         self.0.contains(&cap)
     }
@@ -504,6 +507,9 @@ fn links_name_screens_without_php() {
 struct Paged(&'static [&'static str], Vec<crate::menu::PluginPage>);
 
 impl MenuUser for Paged {
+    fn own_types(&self) -> Vec<OwnType> {
+        Vec::new()
+    }
     fn can(&self, cap: &str) -> bool {
         self.0.contains(&cap)
     }

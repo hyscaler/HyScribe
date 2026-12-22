@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-18: Extensions reach the users list controls, and a login can be made illegal
 
 - The Users list fires `restrict_manage_users( $which )` inside the actions of the navigation above and below the table, after the change role menu, printing what extensions add (also over a list with no users); `user_row_actions( $actions, $user )` passes each row's links, keyed by class, and the row shows what the callbacks answer; `views_users( $views )` passes the role links as markup keyed by class and the list shows what they answer, none when they leave none. The user crosses as its ID, as no `WP_User` crosses to an extension yet; a class an extension gives is escaped, an answer that is no list leaves the core links, and a site without extensions prints the same page as before

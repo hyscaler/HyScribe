@@ -1388,7 +1388,7 @@ fn page_modules(
     }
     let mut imports: Vec<String> = Vec::new();
     for id in extensions.imports {
-        if registry.iter().any(|known| known.id == id) && !imports.contains(&id) {
+        if !imports.contains(&id) {
             imports.push(id);
         }
     }

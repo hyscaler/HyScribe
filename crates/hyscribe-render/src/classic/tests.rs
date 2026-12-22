@@ -1062,6 +1062,8 @@ fn the_conditional_tags_name_a_post_or_a_term() {
     };
     let category = archive(Taxonomy::Category, Some(term.clone()));
     let tag = archive(Taxonomy::Tag, Some(term));
+    assert_eq!(is(&category, "is_archive", &[]), Ok(true));
+    assert_eq!(is(&Request::default(), "is_archive", &[]), Ok(false));
     for wanted in [text("5"), Value::Int(5), text("News Room"), text("news")] {
         assert_eq!(
             is(&category, "is_category", std::slice::from_ref(&wanted)),

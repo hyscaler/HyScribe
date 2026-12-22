@@ -1371,6 +1371,7 @@ fn extension_modules_join_the_page_s_script_modules() {
     assert!(!head.contains("ext/late"));
     assert!(!head.contains("ext/alias-js-module"));
     assert!(!head.contains("ext/unknown"));
+    assert!(!head.contains("ext/nowhere"));
     assert_eq!(head.matches(r#""ext/base":"#).count(), 1);
     let assets = Assets::default();
     let footer = footer::footer_actions(&site, "http://127.0.0.1:8081", &assets, false);

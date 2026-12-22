@@ -314,7 +314,7 @@ pub trait Site {
     /// The script modules the extensions registered and enqueued on the
     /// page, and the modules their scripts import; none by default.
     fn extension_modules(&self) -> ExtensionModules {
-        ExtensionModules::default()
+        Default::default()
     }
 
     /// The stylesheets the extensions enqueued on a block theme's page, in

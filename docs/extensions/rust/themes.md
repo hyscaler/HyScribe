@@ -477,13 +477,13 @@ Remove `php.sh` when you are done: `reference/default-install/php.sh down`.
 
 ### 3. Build it into HyScribe
 
-The binary embeds the themes of `themes/` and, with the `fixture-themes` feature of `hyscribe-render`, those of `fixtures/themes/`. That is how HyScribe's own test child theme runs. A theme of your own goes in `fixtures/themes/`, and the feature is switched on for the build. In the repository's `Cargo.toml`, change the workspace dependency:
+The binary embeds the themes of `themes/` and, with the `fixture-themes` feature of `hyscribe-render`, those of `fixtures/themes/`. That is how HyScribe's own test child theme runs. A theme of your own goes in `fixtures/themes/`, and the feature is switched on for the build:
 
-```toml
-hyscribe-render = { path = "crates/hyscribe-render", features = ["fixture-themes"] }
+```
+cargo build --release -p hyscribe --features hyscribe-render/fixture-themes
 ```
 
-then `cargo build --release -p hyscribe`. The binary now holds `hyscribe-hello-block`. Two things do not work, and each failed in testing: a folder in `themes/` is expected to be a theme bundled with WordPress 7.2 or pinned in `themes/pinned.tsv`, so a new folder there stops the `hyscribe-assets` build; and `cargo build -p hyscribe --features hyscribe-render/fixture-themes` does not switch the feature on, as `hyscribe` does not depend on `hyscribe-render` directly.
+The binary now holds `hyscribe-hello-block`. Not in `themes/`: a folder there must be a theme bundled with WordPress 7.2 or pinned in `themes/pinned.tsv`, and any other stops the `hyscribe-assets` build.
 
 ### 4. Activate and check
 
@@ -506,7 +506,7 @@ then `hyscribe cache flush` (the running service empties its object cache on its
 
 and the global styles carry the theme's `theme.json`: `--wp--preset--color--accent: #0b5cad`, `--wp--preset--font-family--serif: Georgia, 'Times New Roman', serif` and `--wp--style--global--content-size: 40rem`. A single post, a page and a 404 use `single.html`, `page.html` and `404.html`. The theme's files are served as a web server serves a theme folder: `style.css`, `theme.json`, `screenshot.png` and `templates/index.html` answer 200 and `patterns/banner.php` answers 404, as PHP is never served.
 
-A block theme is not a package. A `.hyx` with only `public/` and no component can be unpacked into `themes/` and may appear on the Themes screen, where it can be activated, but HyScribe cannot load it: the site falls back to Twenty Twenty-Five, the log says `load None: Refused(".../extension.wasm: No such file or directory")`. Switch back to another theme on the Themes screen. HyScribe 0.2.5 answered 501 to every switch away from an installed theme, so there set `template` and `stylesheet` back in the database.
+A block theme is not a package yet: HyScribe reads a block theme only when it is built in. `hyscribe theme install` refuses a `.hyx` without a component (`hyscribe-hello-block has no extension.wasm: a theme package runs its component, and block themes are served only when built into HyScribe`). A folder unpacked into `themes/` by hand without one cannot be loaded either: once activated, the site falls back to the default theme and the log says `load None: Refused(".../extension.wasm: No such file or directory")`; switch to another theme on the Themes screen.
 
 ## A child theme
 
@@ -582,23 +582,61 @@ Activated, the child changes the body class and the 404 page, and keeps everythi
 What a child cannot do today:
 
 - A style or script the parent enqueues is looked up in the active theme's `public/`, which is the child's. The parent's `style.css` and `hello.js` print with the child's URL (`.../hyscribe-hello-classic-child/hello.js`), and the child has no `hello.js`, so it answers 404. A child ships its own `style.css` (the parent's files are still served at the parent's URL, so the child's stylesheet can `@import` them) and its own copy of a script, or enqueues its own
-- A template the parent renders inline, such as `header.php` called from `index.php`, is the parent's. The child overrides a file the host picks from the hierarchy (`404.php`, `single.php`, `page.php`, `index.php`), or the parent must be written to take the part from the child
+- A template part the parent renders inline, such as `header.php` called from `index.php`, is the parent's unless the parent renders its parts through the theme the component exports. A parent written for a child does so by taking that theme as a type parameter, and the child overrides any part by its file name:
+
+```rust
+// The parent crate: a part is rendered by `T`, the child where there is one.
+pub fn render_as<T: Theme>(file: &str) -> Result<Vec<u8>, String> {
+    match file {
+        "index.php" => {
+            let mut page = Vec::new();
+            if let Some(header) = template::get_header(None, &[]) {
+                page.extend(T::render(&header)?);
+            }
+            page.extend(loop_html()?);
+            Ok(page)
+        }
+        "header.php" => header(),
+        other => Err(format!("{other} is not a template of the theme")),
+    }
+}
+
+impl Theme for Hello {
+    fn render(file: &str) -> Result<Vec<u8>, String> {
+        render_as::<Hello>(file)
+    }
+}
+
+// The child crate: its own header, the parent's everything else.
+impl Theme for Child {
+    fn render(file: &str) -> Result<Vec<u8>, String> {
+        match file {
+            "header.php" => child_header(),
+            _ => hello::render_as::<Child>(file),
+        }
+    }
+}
+```
+
+  A parent that calls its own functions for its parts keeps them; the child then overrides only the files the host picks from the hierarchy (`404.php`, `single.php`, `page.php`, `index.php`)
 - A child block theme is files only: `Template:` names the parent and a lookup tries the child's file first and then the parent's. It runs only as an embedded theme, see above
 
 ## Supports and what the host answers
 
 | What | In Rust | Notes |
 | --- | --- | --- |
-| Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` is not served by the running host |
+| Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` of `custom-header` and `custom-background` is not served |
 | Menu locations | `theme::register_nav_menus` | `wp_nav_menu` and `has_nav_menu` read them |
 | Widget areas | `theme::register_sidebar( json )` | `is_active_sidebar` and `dynamic_sidebar` read them |
 | Editor styles | `theme::add_editor_style( files )` | Files of `public/`; marks the support, and nothing reads the files yet |
 | Content width | `theme::set_content_width` | Accepted; nothing reads it yet |
 | Styles and scripts | `assets::register`, `assets::enqueue`, `add_inline`, `add_data`, `localize` | Printed in WordPress's order |
-| Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Not served by the running host |
-| Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served by the running host |
-| Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Not served by the running host |
-| Customizer | `customize::add`, `customize::remove` | Not served; the screen answers 501 |
+| Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |
+| Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served yet: `SdkError::Failed("not served by this host yet")` |
+| Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Not served yet, as above |
+| Customizer | `customize::add`, `customize::remove` | Not served yet (`remove` answers false); the Customizer screen answers 501 |
+
+The test host refuses the calls that are not served yet as the running host does, so a test of code that needs one fails as the page would.
 
 Template tags the host serves by name include the loop and the conditionals, `the_title`, `the_content`, `the_excerpt`, `the_permalink`, `the_post_thumbnail`, `post_class`, `body_class`, `language_attributes`, `bloginfo`, `home_url`, `wp_head`, `wp_footer`, `wp_body_open`, `wp_nav_menu`, `has_nav_menu`, `dynamic_sidebar`, `is_active_sidebar`, `get_the_date`, `get_the_author`, `get_the_author_meta`, `get_author_posts_url`, `edit_post_link`, `has_category`, `get_the_category_list`, `get_the_tag_list`, `the_posts_pagination`, `the_post_navigation`, `pings_open`, `wp_unique_id`, `get_template_directory_uri`, `comment_form`, `comments_template`, `wp_link_pages`, `wp_print_inline_script_tag` and `get_search_form`. A name the host does not serve answers `SdkError::Invalid`. The escaping functions (`esc_url`, `wp_strip_all_tags`) are host tags too, so a theme escapes host values with core's own ports.
 
@@ -620,7 +658,7 @@ let html = String::from_utf8(host.render("index.php").unwrap()).unwrap();
 - `host.state( |state| ... )` reads and fills the site: `printed` (what each template tag prints, by name, or by name and arguments), `conditionals`, `values`, `posts` (the loop), `options`, `mods`, and what the code registered: `supports`, `nav_menus`, `sidebars`, `assets`, `enqueued`, `templates`
 - `host.action( "wp_head", &[] )` fires an action and answers what its callbacks print; `host.filter( hook, value, &args )` runs a filter; `host.add( hook, priority, closure )` stands in for core's or another extension's callback
 - `host.render( file )` renders a template file
-- `state.fails` names a call (`options.get`, `theme-setup.add-support`) that must answer `SdkError::Failed`, for the error paths
+- `state.fails` names a call (`options.get`, `theme-setup.add-support`) that must answer `SdkError::Failed`, for the error paths; `state.unserved` holds the calls the running host does not serve yet (`hyscribe_sdk::test::UNSERVED`), refused as it refuses them
 - `hyscribe_sdk::page::check_port( root )` reads the theme's folder and refuses markup that would print unescaped (see [Security](#security-and-escaping)). Call it from a test, as the sample does
 
 The sample has ten tests and its child three:

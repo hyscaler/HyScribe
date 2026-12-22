@@ -10,6 +10,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A package may carry `NOTICE` at its top beside `LICENSE`, for the notices of a runtime a component bundles ([ADR 0022](docs/adr/0022-extension-host.md))
 - Tests: the manifest's `[schedules]` and its limits, the recurrences merged in load order as the site and the cron get them, an extension's `every_minute` event scheduled, due and rescheduled a minute on only with the extensions, `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
 
+## 2026-12-22: The SDK's test host refuses what the running host does not serve
+
+- A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
+- `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
+- The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

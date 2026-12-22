@@ -1155,6 +1155,18 @@ fn a_theme_install_refuses_what_it_may_not_take() {
     let error =
         install_theme((&themes, &packages), &broken, Vouch::Unsigned, &["ipsum"]).unwrap_err();
     assert!(error.contains("the component does not load"), "{error}");
+    // A block theme's files without a component are not read at run time.
+    let files = zip(&[
+        (manifest::FILE, THEME.as_bytes(), false),
+        ("public/", b"", false),
+        ("public/theme.json", b"{}", false),
+    ]);
+    let error =
+        install_theme((&themes, &packages), &files, Vouch::Unsigned, &["ipsum"]).unwrap_err();
+    assert_eq!(
+        error,
+        "hyscribe-theme has no extension.wasm: a theme package runs its component, and block themes are served only when built into HyScribe"
+    );
     // The id of a theme built into the binary is refused by name.
     let taken = THEME.replace("id = \"hyscribe-theme\"", "id = \"ipsum\"");
     let error = install_theme(

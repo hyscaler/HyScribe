@@ -298,13 +298,7 @@ pub(super) fn answer(
                         return Err(UNSERVED);
                     };
                     plain_name(name)?;
-                    by(TermQuery {
-                        taxonomy: taxonomy.clone().into_owned(),
-                        names: vec![name.clone()],
-                        // PHP asks for one, and names repeat within a taxonomy.
-                        limit: Some(1),
-                        ..TermQuery::default()
-                    })
+                    by(term_by_name(&taxonomy, name))
                 }
                 b"term_taxonomy_id" => return Err(UNSERVED),
                 _ => return Ok(Value::Bool(false)),
@@ -465,6 +459,17 @@ fn plain_name(name: &[u8]) -> Result<(), &'static str> {
     {
         true => Ok(()),
         false => Err(UNSERVED),
+    }
+}
+
+/// The query of `get_term_by( 'name', ... )`: one row, as PHP asks for,
+/// since names repeat within a taxonomy.
+fn term_by_name(taxonomy: &str, name: &[u8]) -> TermQuery {
+    TermQuery {
+        taxonomy: taxonomy.into(),
+        names: vec![name.to_vec()],
+        limit: Some(1),
+        ..TermQuery::default()
     }
 }
 

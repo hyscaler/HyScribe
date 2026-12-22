@@ -519,7 +519,8 @@ async fn terms_are_found_by_slug_and_id() {
     assert_eq!(by("slug", "\"child\"", "ext_kind"), Ok("false".into()));
     assert_eq!(by("id", "812", "ext_kind"), Ok("false".into()));
     // A name is compared as the column collates, whatever the case, in its
-    // taxonomy only.
+    // taxonomy only, and asks the database for one row.
+    assert_eq!(term_by_name("category", b"Child").limit, Some(1));
     for name in ["Child", "child", "CHILD"] {
         let name = format!("\"{name}\"");
         assert_eq!(by("name", &name, "category"), Ok(child.into()), "{name}");

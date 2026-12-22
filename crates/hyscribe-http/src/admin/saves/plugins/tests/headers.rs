@@ -291,6 +291,9 @@ async fn no_visitor_is_sent_another_s_answer() {
     assert_eq!(cache.held().0, 0);
     // The same for everyone: kept, and the hit carries the miss's headers.
     hooks(&config, "headers").await;
+    // Wait out the write's delayed repurge (ADR 0027) so it does not drop
+    // an entry stored during a slow render.
+    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
     for (held, uri) in [(1, "/"), (2, "/?p=1"), (3, "/?feed=rss2")] {
         let (_, miss, page) = asked_with(&site, "GET", uri, &ann).await;
         assert_eq!(cache.held().0, held, "{uri}");

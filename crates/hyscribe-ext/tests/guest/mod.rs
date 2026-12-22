@@ -260,6 +260,9 @@ impl Site for Quiet {
     fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
         Ok(0)
     }
+    fn edits_user(&self, _: u64) -> Option<bool> {
+        None
+    }
     fn update_user(&self, _: u64, _: &[(String, String)]) -> Result<Result<u64, String>, String> {
         Ok(Ok(0))
     }

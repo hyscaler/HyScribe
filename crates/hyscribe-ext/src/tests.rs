@@ -662,6 +662,14 @@ impl Site for TestSite {
         self.update_option(&format!("user:{name}"), value, None)
     }
 
+    /// Anyone, but no one while the option `ext_person` is `other`, and
+    /// nobody acts while it is `nobody`.
+    fn edits_user(&self, id: u64) -> Option<bool> {
+        assert_eq!(id, 4);
+        let person = self.option("ext_person");
+        (person != Some(text("nobody"))).then(|| person != Some(text("other")))
+    }
+
     /// A user write is noted; a login ending in `fail` fails.
     fn update_user(
         &self,
@@ -2626,6 +2634,31 @@ fn users_are_written_as_granted() -> Result<(), Fault> {
     let refused = denied("[users] login_write is not in the manifest");
     assert!(round(&request, "ext_users").contains(&refused));
     assert_eq!(site.logged().len(), 1);
+    Ok(())
+}
+
+/// A user is written for a person who may edit them; where nobody acts, in
+/// the cron, the fields are and a login is not. The refusal is the same
+/// whichever call asks, and nothing is written.
+#[test]
+fn users_are_written_for_who_may_edit_them() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let refused = r#"Err(SdkError::Denied("the person acting may not edit this user"))"#;
+    let fields = r#"update user 4 [("nickname", "n"), ("description", "d")]"#;
+    for (person, wrote) in [("other", None), ("nobody", Some(fields))] {
+        let site = TestSite::new();
+        site.set_option("ext_person", person);
+        let answered = round(&loaded.request(&site), "ext_users");
+        let first = if wrote.is_some() {
+            "Ok(Ok(4))"
+        } else {
+            refused
+        };
+        assert!(answered.starts_with(first), "{person}: {answered}");
+        let logins = format!("{refused} {refused}");
+        assert!(answered.ends_with(&logins), "{person}: {answered}");
+        assert_eq!(site.logged(), Vec::from_iter(wrote), "{person}");
+    }
     Ok(())
 }
 

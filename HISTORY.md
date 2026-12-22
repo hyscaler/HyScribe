@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions write a user only for a person who may edit them
+
+- `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference
+- In the cron, `upgrade` and `uninstall`, where nobody acts, the profile fields need the permission alone and a sign in name never changes
+- The extensions of a request make at most 20 user writes, and the page cache never keeps a request that made one
+- Tests: a visitor, a subscriber, an editor and the administrator on a page, in a REST route and in an action, the cron, the bound and the page cache mark
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

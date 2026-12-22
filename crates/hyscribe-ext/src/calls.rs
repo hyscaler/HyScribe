@@ -1885,8 +1885,18 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
 /// code.
 type UserAnswer = Result<u64, String>;
 
+/// Refuses a write of the user `id` to a person who may not edit them, in
+/// the same words whether or not the user exists; where nobody acts,
+/// `alone` says whether the grant is enough.
+fn may_edit_user(site: &dyn Site, id: u64, alone: bool) -> Result<(), SdkError> {
+    match site.edits_user(id).unwrap_or(alone) {
+        true => Ok(()),
+        false => Err(denied("the person acting may not edit this user".into())),
+    }
+}
+
 /// `wp_update_user()` of the user `id` (SDK 0.9), each field one `[users]
-/// write` grants.
+/// write` grants, for a person who may edit the user, or where nobody acts.
 fn update_user(
     state: &State,
     (id, fields): (u64, Vec<(String, String)>),
@@ -1895,15 +1905,18 @@ fn update_user(
         state.grants.user_write(field).map_err(denied)?;
     }
     let site = state.site()?;
+    may_edit_user(site.as_ref(), id, true)?;
     wrote(state);
     site.update_user(id, &fields).map_err(failed)
 }
 
 /// The user `id`'s sign in name changed to `login`, under `[users]
-/// login_write` (SDK 0.9).
+/// login_write` (SDK 0.9), for a person who may edit the user, and never
+/// where nobody acts.
 fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer, SdkError> {
     state.grants.login_write().map_err(denied)?;
     let site = state.site()?;
+    may_edit_user(site.as_ref(), id, false)?;
     wrote(state);
     site.update_login(id, &login).map_err(failed)
 }

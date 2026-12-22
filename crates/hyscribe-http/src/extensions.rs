@@ -380,12 +380,18 @@ pub(crate) struct Held(
     std::sync::atomic::AtomicBool,
     /// The post writes the request's extensions made.
     std::sync::atomic::AtomicU32,
+    /// The user writes they made.
+    std::sync::atomic::AtomicU32,
 );
 
 /// The most post writes (inserts, updates, trashes, deletes and term writes)
 /// the extensions of one request make, so a hook looping over them cannot
 /// write without end inside the request's time.
 const MAX_POST_WRITES: u32 = 500;
+
+/// The most user writes (profile fields and sign in names) the extensions
+/// of one request make.
+const MAX_USER_WRITES: u32 = 20;
 
 /// The files of a request that arrived, by their `tmp_name`: slices of its
 /// body, as no file is written.
@@ -1667,11 +1673,20 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    fn edits_user(&self, id: u64) -> Option<bool> {
+        if self.6.as_ref().is_some_and(|posting| posting.user == 0) {
+            return None;
+        }
+        let may = |id| self.user_can("edit_user", &[Value::Int(id)]);
+        Some(self.current() != 0 && i64::try_from(id).is_ok_and(may))
+    }
+
     fn update_user(
         &self,
         id: u64,
         fields: &[(String, String)],
     ) -> Result<Result<u64, String>, String> {
+        self.writes_user()?;
         let data = user_data(id, fields)?;
         self.ask(Box::new(move |write| {
             Box::pin(async move { refused(wp_update_user(write, &data).await.map(|done| done.id)) })
@@ -1681,6 +1696,7 @@ impl hyscribe_ext::Site for Live {
     /// The login's change, then every session of the user it changed ends;
     /// refused where there are no sessions to end, in cron and `uninstall`.
     fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
+        self.writes_user()?;
         let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
         let login = login.as_bytes().to_vec();
         let changed = self.ask(Box::new(move |write| {
@@ -2010,6 +2026,22 @@ impl hyscribe_ext::Site for Live {
 }
 
 impl Live {
+    /// Counts a user write of a request, which stays out of the page cache
+    /// and may make [`MAX_USER_WRITES`] at most; an action's are not counted.
+    fn writes_user(&self) -> Result<(), String> {
+        if self.6.is_some() {
+            return Ok(());
+        }
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        let written = self.7.3.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match written < MAX_USER_WRITES {
+            true => Ok(()),
+            false => Err(format!(
+                "a request makes at most {MAX_USER_WRITES} user writes"
+            )),
+        }
+    }
+
     /// Who a post write is made as: an action's acting user, else the
     /// request's, which stays out of the page cache and may write
     /// [`MAX_POST_WRITES`] times at most.

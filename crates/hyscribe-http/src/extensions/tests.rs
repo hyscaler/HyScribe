@@ -1515,6 +1515,79 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(read().await.0, b"robert");
 }
 
+/// Who may write a user through an extension: on a page, in a REST route and
+/// in an action, the person acting themselves, or any user for one who holds
+/// `edit_users`; a visitor no one, whatever a check answers. Nobody acts in
+/// the cron. An answer for a user there is none of is the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_is_edited_by_themselves_or_who_edits_users() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let theme = Theme::new(false);
+    let (_writer, mut live) = scratch(theme, None).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    hyscribe_testkit::writes::run_sql(&saves(), users.to_string())
+        .await
+        .unwrap();
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    live.2.read_from(&site);
+    let (editor, subscriber, missing) = (701, 704, 999_999);
+    let edits = async |live: &Arc<Live>| {
+        let targets = [1, editor, subscriber, missing, 0, u64::MAX];
+        asked(live, move |live| targets.map(|id| live.edits_user(id))).await
+    };
+    let only = |own: u64| [1, editor, subscriber, missing, 0, u64::MAX].map(|id| Some(id == own));
+    let every = [true, true, true, true, true, false].map(Some);
+    // A page view: a visitor, a subscriber, an editor and the administrator.
+    assert_eq!(edits(&live).await, only(u64::MAX - 1));
+    live.4.log_in(subscriber, false);
+    assert_eq!(edits(&live).await, only(subscriber));
+    live.4.log_in(editor, true);
+    assert_eq!(edits(&live).await, only(editor));
+    live.4.log_in(1, true);
+    assert_eq!(edits(&live).await, every);
+    // A REST route's user is asked in place of the page's.
+    live.4.set(0, Arc::new(|_: &str, _: &[Value]| true));
+    assert_eq!(edits(&live).await, only(u64::MAX - 1));
+    live.4.set(
+        subscriber,
+        Arc::new(|cap: &str, args: &[Value]| cap == "edit_user" && args == [Value::Int(704)]),
+    );
+    assert_eq!(edits(&live).await, only(subscriber));
+    // An action's acting user, then the cron's no one.
+    for (user, expected) in [(1, every), (subscriber, only(subscriber)), (0, [None; 6])] {
+        let acting = Posting { user, ..posting() };
+        Arc::get_mut(&mut live).unwrap().6 = Some(acting);
+        assert_eq!(edits(&live).await, expected, "{user}");
+    }
+}
+
+/// A request makes 20 user writes at most, each kind counted, and is not a
+/// page to keep once it made one; an action's are not counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_user_writes_are_bounded_and_not_kept() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, mut live) = scratch(Theme::new(false), None).await;
+    let dir = tempfile::tempdir().unwrap();
+    Arc::get_mut(&mut live).unwrap().10 = Some(Arc::new(Sessions::new(dir.path())));
+    let kept = |live: &Live| live.7.1.load(std::sync::atomic::Ordering::Relaxed);
+    let write = async |live: &Arc<Live>| {
+        let fields = [("nickname".to_string(), "n".to_string())];
+        asked(live, move |live| {
+            (live.update_user(1, &fields), live.update_login(1, "admin"))
+        })
+        .await
+    };
+    assert!(!kept(&live));
+    for _ in 0..10 {
+        assert_eq!(write(&live).await, (Ok(Ok(1)), Ok(Ok(1))));
+        assert!(kept(&live));
+    }
+    let full = || Err("a request makes at most 20 user writes".to_string());
+    assert_eq!(write(&live).await, (full(), full()));
+    Arc::get_mut(&mut live).unwrap().6 = Some(posting());
+    assert_eq!(write(&live).await, (Ok(Ok(1)), Ok(Ok(1))));
+}
+
 /// `wp_hash()` with a plugin's scheme signs under `secret_key`, drawn and
 /// stored once and again over an empty value. A core scheme is never signed.
 #[tokio::test(flavor = "multi_thread")]

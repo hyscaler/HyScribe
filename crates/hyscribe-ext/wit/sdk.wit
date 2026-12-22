@@ -1169,7 +1169,12 @@ interface image-sizes {
 }
 
 /// A user's profile fields and sign in name (0.9), written as PHP writes
-/// them, for any user once the grant is approved, as PHP lets a plugin. An
+/// them. A person acting (a request's user, the Plugins screen's
+/// administrator) writes the users they may edit alone, themselves or any
+/// with `edit_users`: `denied` for another and for a visitor, where PHP
+/// leaves the check to the plugin. Where nobody acts (the cron, `upgrade`,
+/// `uninstall`) the fields of any user are written and a sign in name is
+/// `denied`. A request makes at most 20 of these writes. An
 /// update or a change PHP refuses answers its `WP_Error` code.
 interface users {
     use types.{sdk-error};

@@ -47,7 +47,8 @@ pub fn get_user_by_email(email: &str) -> Result<Value, SdkError> {
 /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
 /// profile field `[users] write` names and its value slashed, as PHP takes
 /// it: the user's ID, or the code of PHP's `WP_Error`, as
-/// `invalid_user_id`.
+/// `invalid_user_id`. `denied` for a person who may not edit the user, as
+/// `current_user_can( 'edit_user', $id )` says, and for a visitor.
 pub fn wp_update_user(
     id: u64,
     fields: &[(&str, &str)],
@@ -64,7 +65,8 @@ pub fn wp_update_user(
 /// end. The user's ID, or the code of the check it failed:
 /// `user_login_too_short`, `user_login_too_long`, `invalid_username` or
 /// `existing_user_login`, `empty_user_nicename` where nothing of it is left
-/// for a nicename that follows, or `invalid_user_id`.
+/// for a nicename that follows, or `invalid_user_id`. `denied` as
+/// [`wp_update_user`] is, and in the cron, `upgrade` and `uninstall`.
 pub fn update_login(id: u64, login: &str) -> Result<Result<u64, alloc::string::String>, SdkError> {
     crate::sys::users::update_login(id, login)
 }

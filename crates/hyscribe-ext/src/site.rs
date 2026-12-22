@@ -602,6 +602,11 @@ pub trait Site: Send + Sync {
     fn user_option(&self, name: &str) -> Result<Option<Value>, String>;
     /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
+    /// Whether the person acting may edit the user `id`, as
+    /// `current_user_can( 'edit_user', $id )` answers: themselves, or any
+    /// user with `edit_users`, a visitor none. None where nobody acts: in
+    /// the cron, `upgrade` and `uninstall`.
+    fn edits_user(&self, id: u64) -> Option<bool>;
     /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
     /// profile field its grant names and its value slashed (SDK 0.9): the
     /// ID, or the code of PHP's `WP_Error`.

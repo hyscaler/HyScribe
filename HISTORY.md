@@ -14,6 +14,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Tests: the order of the hooks and how many times each had fired, over pages of each kind, a 404, a feed, an error, answers on other hooks and both redirects, against PHP's (`reference/lifecycle/golden.sh`)
 - Already served and left as it was: the headers an extension sends on an ordinary page view (`nocache_headers()`, `send_headers`, `wp_headers` and named headers under the `[headers]` grant)
 
+## 2026-12-18: A child page's edit link shows its parents' names decoded
+
+- A page's `permalink_template` in the edit context has the path of its ancestors as the `editable_slug` filter's `urldecode()` leaves it, so a parent whose stored name is percent-encoded shows its characters, as PHP's `get_sample_permalink()` does; the token stays in the link
+- `hyscribe_render::permalinks::sample_page_link` does it over the page link; tests: a sample page under a nested parent with an encoded name
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

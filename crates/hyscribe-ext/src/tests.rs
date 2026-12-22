@@ -1991,7 +1991,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     let outside = "other/a.pdf";
     let not_granted = |path: &str| {
         format!(
-            "Err(SdkError::Denied(\"{path} is not in a folder the manifest's serve_folders grants\"))"
+            "SdkError::Denied(\"{path} is not in a folder the manifest's serve_folders grants\")"
         )
     };
     for (which, why) in [
@@ -1999,13 +1999,12 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         ("hidden", not_granted("ext_downloads/.htaccess")),
         (
             "name",
-            r#"Err(SdkError::Invalid("a file name of 1 to 255 bytes with no control character"))"#
+            r#"SdkError::Invalid("a file name of 1 to 255 bytes with no control character")"#
                 .into(),
         ),
         (
             "type",
-            r#"Err(SdkError::Invalid("a type of the form type/subtype of at most 255 bytes"))"#
-                .into(),
+            r#"SdkError::Invalid("a type of the form type/subtype of at most 255 bytes")"#.into(),
         ),
     ] {
         asked(&[("ext_file", which)]);

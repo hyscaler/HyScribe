@@ -169,6 +169,12 @@ fn conditionals_take_their_arguments() {
     assert!(is(&site, &missing, "is_singular", &[list(&[])]));
     assert!(!is(&site, &missing, "is_singular", &[list(&["post"])]));
     assert!(!is(&site, &Request::default(), "is_singular", &[]));
+    let front = Request {
+        front_page: true,
+        ..Request::default()
+    };
+    assert!(is(&site, &front, "is_front_page", &[]));
+    assert!(!is(&site, &page, "is_front_page", &[]));
     assert!(is(&site, &page, "is_privacy_policy", &[]));
     assert!(!is(&site, &Request::default(), "is_privacy_policy", &[]));
     assert!(!is(&Fixture::default(), &page, "is_privacy_policy", &[]));

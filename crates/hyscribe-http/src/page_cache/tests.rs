@@ -1413,6 +1413,112 @@ async fn a_hit_tells_what_its_miss_told() {
     assert!(!told(&get(&app, "GET", "/?p=1", &cookie).await));
 }
 
+/// A page rendered while a commit whose caller left may still land is not
+/// kept, and the commit purges again when it lands.
+#[tokio::test]
+async fn a_commit_landing_late_leaves_no_stale_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::tests::fixture_config();
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    let opened = PageCache::open(dir.path(), "http://site.test", 600, 1 << 20).unwrap();
+    let cache = Arc::new(opened.hearing(db.clone()));
+    let heard = Arc::downgrade(&cache);
+    db.on_change(Box::new(move |changes| {
+        if let Some(cache) = heard.upgrade() {
+            cache.changed(changes);
+        }
+    }));
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    let name = "hyscribe_page_cache_late";
+    let mut write = writer.begin().await.unwrap();
+    write.add_option(name, b"1", "off").await.unwrap();
+    // Polled once, so its task starts but does not run before this one yields.
+    let mut commit = Box::pin(write.commit());
+    std::future::poll_fn(|cx| {
+        assert!(commit.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(commit);
+    assert_eq!(cache.held().0, 0, "purged when its caller left");
+    let generation = cache.lock().generation;
+    assert!(!cache.store(Key([7; 32]), generation, &entry()));
+    assert!(
+        !cache.root.join("tmp").exists(),
+        "nothing written meanwhile"
+    );
+    let mut left = 10_000;
+    while db.unsettled() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(
+        !cache.store(Key([7; 32]), generation, &entry()),
+        "purged when it landed"
+    );
+    get(&app, "GET", "/", &[]).await;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    let mut write = writer.begin().await.unwrap();
+    write.delete_option(name).await.unwrap();
+    write.commit().await.unwrap();
+}
+
+/// A body past the largest entry is not read whole: the response starts
+/// while the route is still sending, and it is not kept.
+#[tokio::test]
+async fn a_body_past_the_limit_is_not_read_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 30);
+    let route = || async {
+        let head = (0..9).map(|_| Ok::<_, std::io::Error>(vec![b'x'; 1 << 20]));
+        let body = futures_util::stream::iter(head).chain(futures_util::stream::pending());
+        let mut response = Response::new(Body::from_stream(body));
+        response.extensions_mut().insert(Cacheable);
+        response
+    };
+    let app = Router::new()
+        .fallback(route)
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&cache),
+            serve,
+        ));
+    let asked = axum::http::Request::builder().uri("/").body(Body::empty());
+    let response = app.oneshot(asked.unwrap());
+    let response = tokio::time::timeout(Duration::from_secs(5), response).await;
+    let response = response.expect("answered before the body ends").unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    let mut read = 0;
+    while read < 9 << 20 {
+        read += stream.next().await.unwrap().unwrap().len();
+    }
+    assert_eq!(read, 9 << 20);
+    assert_eq!(cache.held(), (0, 0));
+}
+
+/// A body just past the largest entry is sent whole and not kept.
+#[tokio::test]
+async fn a_body_just_past_the_limit_is_sent_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 30);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let mut body = vec![b'x'; MAX_ENTRY + 1];
+    body[MAX_ENTRY] = b'y';
+    let answer = Answer {
+        body: body.clone(),
+        ..Answer::default()
+    };
+    let app = app(&cache, answer, &renders);
+    let got = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+    assert_eq!((got.status, got.body), (StatusCode::OK, body));
+    assert!(!got.headers.contains_key(header::VARY));
+    assert_eq!(cache.held(), (0, 0));
+}
+
 /// The mark [`shared`] leaves lets only its own `Cache-Control` by: an
 /// answer that gained a cookie or a `Vary` since is not kept.
 #[test]

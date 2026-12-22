@@ -37,6 +37,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A source that is not listed still passes when every capability copied, or changed by a sync, is one the manifest names under `[roles] capabilities`, so a role made only of the plugin's own capabilities needs no declaration. The checks of user meta grants and of core user meta in user options are unchanged
 - Tests: an approved copy of a core role, a refused and a pending one, an unlisted core role refused, an unlisted role of the plugin's own capabilities allowed, for both the copy and the sync
 
+## 2026-12-18: The caches wait for a commit that may still land
+
+- A write whose request was cut off during its commit, by the time limit or a client that left, could land after the caches stopped waiting for it, which then served pages and rows from before it until they expired. The commit now runs to its end in a task of its own: while it may still land, neither the object cache nor the page cache keeps anything, and once it ends the site is told of the change again. A commit that lost its connection holds the caches back for a minute more, past the time a server waits on a connection that stopped sending. One the server keeps waiting longer than a minute, as under a backup's lock, stops holding them back, and what they kept meanwhile is dropped when it lands. The page cache writes no file for a page it would refuse meanwhile
+- A page larger than the page cache keeps is no longer read whole into memory first: past the limit, it is sent on as it comes, the part already read included
+
 ## 2026-12-17: Each permission of a plugin approved or refused apart (ADR 0032)
 
 - A plugin now runs with the permissions approved for it, item by item, and nothing more: the runtime builds its grants from nothing out of the approved items of its manifest, and a pending item is withheld like a refused one. The decisions live in `plugins/<id>/grants.txt`, read strictly without following links, written whole with mode 0600 under the install lock and fuzzed (`ext_grants`); a package may not carry one. A plugin approved before reads its `approved.ext.toml` once as every item approved, and the copy goes at the first decision

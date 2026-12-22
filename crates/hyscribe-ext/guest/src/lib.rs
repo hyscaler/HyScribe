@@ -1113,6 +1113,8 @@ fn quick_box(args: Vec<Value>) -> Answer {
 /// `bulk_edit_custom_box`.
 fn bulk_box(args: Vec<Value>) -> Answer {
     price_box(&args, true)
+}
+
 /// The hook suffix of the extension's top level page, `$page_hook`.
 const PAGE: &str = "toplevel_page_hyscribe-test-top";
 

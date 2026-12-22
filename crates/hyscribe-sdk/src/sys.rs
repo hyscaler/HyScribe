@@ -497,6 +497,7 @@ pub mod assets {
 
     use super::live;
     use super::types::SdkError;
+    use crate::test::RegisteredModule;
 
     /// `asset-kind`.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -595,6 +596,32 @@ pub mod assets {
             state
                 .assets
                 .retain(|asset| (asset.kind, asset.handle.as_str()) != (kind, handle));
+        })
+    }
+
+    pub fn register_module(
+        id: &str,
+        src: &str,
+        deps: &[(String, bool)],
+        version: Option<&str>,
+        in_footer: bool,
+        fetchpriority: &str,
+    ) -> Result<(), SdkError> {
+        live("assets.register-module", |state| {
+            state.modules.push(RegisteredModule {
+                id: id.into(),
+                src: src.into(),
+                deps: deps.to_vec(),
+                version: version.map(Into::into),
+                in_footer,
+                fetchpriority: fetchpriority.into(),
+            });
+        })
+    }
+
+    pub fn enqueue_module(id: &str) -> Result<(), SdkError> {
+        live("assets.enqueue-module", |state| {
+            state.module_queue.push(id.into());
         })
     }
 

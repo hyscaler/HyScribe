@@ -33,8 +33,8 @@ use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Setting, Site, TermCall, Termed,
+    ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2486,6 +2486,57 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
         .map_err(failed)
 }
 
+/// The most modules one script module imports.
+const MODULE_DEPENDENCIES: usize = 128;
+
+/// `wp_register_script_module()` (SDK 0.9): the id outside core's
+/// `@wordpress/` names, the source a file of `public/`, the dependencies
+/// named, the fetch priority one of PHP's (`auto` for any other, as PHP
+/// falls back to it).
+fn register_module(
+    state: &State,
+    (id, src, deps, version, in_footer, fetchpriority): (
+        String,
+        String,
+        Vec<(String, bool)>,
+        Option<String>,
+        bool,
+        String,
+    ),
+) -> Result<(), SdkError> {
+    if id.is_empty() || id.starts_with("@wordpress/") {
+        return Err(SdkError::Invalid(format!(
+            "{id} is not an id an extension registers a script module under"
+        )));
+    }
+    if !src.is_empty() && !relative(&src) {
+        return Err(SdkError::Invalid(format!(
+            "{src} is not a file inside public/"
+        )));
+    }
+    if deps.len() > MODULE_DEPENDENCIES || deps.iter().any(|(dep, _)| dep.is_empty()) {
+        return Err(SdkError::Invalid(
+            "a dependency names a script module".into(),
+        ));
+    }
+    let fetchpriority = match fetchpriority.as_str() {
+        "low" | "high" => fetchpriority,
+        _ => "auto".into(),
+    };
+    let module = ScriptModule {
+        id,
+        src,
+        deps,
+        version,
+        in_footer,
+        fetchpriority,
+    };
+    state
+        .site()?
+        .script_module(&state.slug, &module)
+        .map_err(failed)
+}
+
 fn schedule(
     state: &State,
     (timestamp, recurrence, hook, args): (i64, Option<String>, String, Vec<Lifted>),
@@ -3500,6 +3551,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "is" => |cx: Cx<'_>, (kind, handle, status): (AssetKind, String, String)| {
                 answer(asset_call(cx.data(), AssetCall::Is(kind, handle, status)).map(|is| is == Value::Bool(true)))
+            },
+        }),
+        interface!(linker, "assets", 8, {
+            func_wrap "register-module" => |cx: Cx<'_>, args| answer(register_module(cx.data(), args)),
+            func_wrap "enqueue-module" => |cx: Cx<'_>, (id,): (String,)| {
+                let site = cx.data().site();
+                answer(site.and_then(|site| site.enqueue_script_module(&id).map_err(failed)))
             },
         }),
         interface!(linker, "cron", 0, {

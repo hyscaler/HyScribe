@@ -83,6 +83,7 @@ fn script_modules_match_php() {
         let ours = Modules {
             registry: &registry,
             queue: &queue,
+            imports: &[],
         }
         .head();
         if ours != php {
@@ -712,6 +713,7 @@ fn script_module_data_matches_php() {
         let modules = Modules {
             registry: &registry,
             queue: &renderer.assets.modules,
+            imports: &[],
         };
         assert_eq!(
             String::from_utf8_lossy(&modules.data(&renderer.assets.config, &renderer.assets.state)),
@@ -737,6 +739,7 @@ fn script_module_data_needs_the_interactivity_api() {
         Modules {
             registry: &registry,
             queue: &queue,
+            imports: &[],
         }
         .data(&[], &state)
     };
@@ -762,6 +765,7 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
     let data = Modules {
         registry: &registry,
         queue: &queue,
+        imports: &[],
     }
     .data(&[], &state);
     let data = String::from_utf8(data).unwrap();
@@ -775,6 +779,7 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
     let data = Modules {
         registry: &registry,
         queue: &plain,
+        imports: &[],
     }
     .data(&[], &state);
     assert!(!String::from_utf8(data).unwrap().contains("i18n"));
@@ -782,13 +787,14 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
         modules,
         ..Assets::default()
     };
-    let regions = footer::a11y_container("http://s.test", &assets(queue));
+    let site = oracle_site();
+    let regions = footer::a11y_container(&site, "http://s.test", &assets(queue));
     assert!(
         String::from_utf8(regions)
             .unwrap()
             .contains("a11y-speak-polite")
     );
-    assert!(footer::a11y_container("http://s.test", &assets(plain)).is_empty());
+    assert!(footer::a11y_container(&site, "http://s.test", &assets(plain)).is_empty());
 }
 
 /// The router's footer markup follows the state data, only on a page with a
@@ -797,10 +803,22 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
 fn the_router_region_adds_the_loading_bar_to_the_footer() {
     let site = oracle_site();
     let mut assets = Assets::default();
-    let plain = String::from_utf8(footer::footer_actions(&site, "http://s.test", &assets)).unwrap();
+    let plain = String::from_utf8(footer::footer_actions(
+        &site,
+        "http://s.test",
+        &assets,
+        false,
+    ))
+    .unwrap();
     assert!(!plain.contains("wp-interactivity-router-loading-bar"));
     assets.router_region = true;
-    let with = String::from_utf8(footer::footer_actions(&site, "http://s.test", &assets)).unwrap();
+    let with = String::from_utf8(footer::footer_actions(
+        &site,
+        "http://s.test",
+        &assets,
+        false,
+    ))
+    .unwrap();
     assert!(with.ends_with(ROUTER_MARKUP), "{with}");
     assert!(with.contains("wp-interactivity-router-loading-bar"));
     let regions = |id: &str| {
@@ -808,7 +826,7 @@ fn the_router_region_adds_the_loading_bar_to_the_footer() {
             modules: vec![id.to_string()],
             ..Assets::default()
         };
-        footer::a11y_container("http://s.test", &assets)
+        footer::a11y_container(&site, "http://s.test", &assets)
     };
     assert!(!regions("@wordpress/block-library/query/view").is_empty());
     // A module with imports that do not include the a11y module.
@@ -820,6 +838,7 @@ fn the_router_region_adds_the_loading_bar_to_the_footer() {
             let deps = Modules {
                 registry: &registry,
                 queue: &queue,
+                imports: &[],
             }
             .dependencies(&queue, false);
             !deps.is_empty() && !deps.iter().any(|d| d == "@wordpress/a11y")
@@ -1258,4 +1277,132 @@ fn an_embed_card_escapes_a_class_a_callback_adds() {
         page.contains("<div class=\"x&quot; onmouseover=&quot;y\">"),
         "{page}"
     );
+}
+
+/// A site whose extensions registered script modules.
+struct Modular(Options, crate::site::ExtensionModules);
+
+impl Site for Modular {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn extension_modules(&self) -> crate::site::ExtensionModules {
+        self.1.clone()
+    }
+}
+
+fn extension_module(id: &str, src: &str, in_footer: bool) -> crate::site::ScriptModule {
+    crate::site::ScriptModule {
+        id: id.into(),
+        src: src.into(),
+        version: Value::Bool(false),
+        dependencies: Vec::new(),
+        in_footer,
+        fetchpriority: "auto".into(),
+    }
+}
+
+/// An extension's modules join core's: the first registration of an id
+/// stays, one with no file has no tag, the classic scripts' imports reach the
+/// import map, and a block theme prints its footer modules in the footer
+/// while a classic theme's footer prints the map and every module.
+#[test]
+fn extension_modules_join_the_page_s_script_modules() {
+    let mut view = extension_module("ext/view", "/wp-content/plugins/x/view.js", false);
+    view.dependencies = vec![("ext/base".into(), "static".into())];
+    let again = extension_module("ext/view", "/wp-content/plugins/x/other.js", false);
+    let base = extension_module("ext/base", "/wp-content/plugins/x/base.js", false);
+    let late = extension_module("ext/late", "/wp-content/plugins/x/late.js", true);
+    let alias = extension_module("ext/alias", "", false);
+    let core = extension_module("@wordpress/a11y", "/wp-content/plugins/x/a11y.js", false);
+    let modules = crate::site::ExtensionModules {
+        registered: vec![view, again, base.clone(), late, alias, core],
+        queue: [
+            "ext/view",
+            "ext/late",
+            "ext/alias",
+            "ext/unknown",
+            "ext/view",
+        ]
+        .map(String::from)
+        .to_vec(),
+        imports: ["ext/base", "ext/base", "ext/nowhere"]
+            .map(String::from)
+            .to_vec(),
+    };
+    let site = Modular(oracle_site(), modules);
+    let theme = crate::theme::twentytwentyfive();
+    let request = site.0.base.request("p=1");
+    let head = wp_head(
+        &theme,
+        &site,
+        &request,
+        &Assets::default(),
+        &DocumentTitle::of_site("T"),
+    );
+    let head = String::from_utf8(head).unwrap();
+    assert!(
+        head.contains(
+            r#"id="ext/view-js-module" src="http://127.0.0.1:8081/wp-content/plugins/x/view.js?ver=7.2""#
+        ),
+        "{head}"
+    );
+    assert!(!head.contains("other.js"));
+    assert!(!head.contains("a11y.js"));
+    assert!(
+        head.contains(r#""ext/base":"http://127.0.0.1:8081/wp-content/plugins/x/base.js?ver=7.2""#)
+    );
+    assert!(head.contains(r#"id="ext/base-js-modulepreload""#));
+    assert!(!head.contains("ext/late"));
+    assert!(!head.contains("ext/alias-js-module"));
+    assert!(!head.contains("ext/unknown"));
+    assert_eq!(head.matches(r#""ext/base":"#).count(), 1);
+    let assets = Assets::default();
+    let footer = footer::footer_actions(&site, "http://127.0.0.1:8081", &assets, false);
+    let footer = String::from_utf8(footer).unwrap();
+    assert!(footer.contains(r#"id="ext/late-js-module""#), "{footer}");
+    assert!(!footer.contains("ext/view-js-module"));
+    assert!(!footer.contains("importmap"));
+    let classic = footer::footer_actions(&site, "http://127.0.0.1:8081", &assets, true);
+    let classic = String::from_utf8(classic).unwrap();
+    for wanted in [
+        r#"type="importmap""#,
+        r#"id="ext/view-js-module""#,
+        r#"id="ext/late-js-module""#,
+        r#"id="ext/base-js-modulepreload""#,
+    ] {
+        assert!(classic.contains(wanted), "{wanted} {classic}");
+    }
+    assert!(!classic.contains("ext/alias-js-module"));
+    // Without extensions the classic footer prints no import map.
+    let plain = oracle_site();
+    let none = footer::footer_actions(&plain, "http://127.0.0.1:8081", &assets, true);
+    assert!(!String::from_utf8(none).unwrap().contains("importmap"));
+    // An import an extension's script names is a dependency of the page's
+    // import map even when no module is queued.
+    let only = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            registered: vec![base],
+            imports: vec!["ext/base".into()],
+            ..Default::default()
+        },
+    );
+    let map = footer::footer_actions(&only, "http://127.0.0.1:8081", &assets, true);
+    assert!(String::from_utf8(map).unwrap().contains(r#""ext/base":"#));
 }

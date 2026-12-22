@@ -285,7 +285,7 @@ impl ClassicPage<'_> {
         let siteurl = siteurl(self.site);
         let assets = Assets::default();
         let mut core = vec![
-            Core::at(10, || footer_actions(self.site, &siteurl, &assets)),
+            Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
             Core::at(20, || {
                 self.capture();
                 footer_scripts(self.site, &assets)

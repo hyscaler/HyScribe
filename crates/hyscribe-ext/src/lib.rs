@@ -64,7 +64,7 @@ pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
-    Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    Post, Removal, ScriptModule, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 pub use tables::Tables;
 

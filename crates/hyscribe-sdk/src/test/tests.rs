@@ -653,6 +653,27 @@ fn queries_routes_assets_cron_and_mail() {
         assert_eq!(state.data, [data]);
         assert_eq!(state.translations, [("demo".into(), "demo".into(), None)]);
     });
+    let module = assets::ScriptModule {
+        id: "demo/view".into(),
+        src: "js/view.js".into(),
+        deps: vec![("demo/base".into(), true)],
+        version: None,
+        in_footer: true,
+        fetchpriority: "high".into(),
+    };
+    assert_eq!(assets::register_module(&module), Ok(()));
+    assert_eq!(assets::enqueue_module("demo/view"), Ok(()));
+    host.state(|state| {
+        let kept = &state.modules[0];
+        assert_eq!(
+            (kept.id.as_str(), kept.src.as_str()),
+            ("demo/view", "js/view.js")
+        );
+        assert_eq!(kept.deps, [("demo/base".to_string(), true)]);
+        assert_eq!((kept.version.as_deref(), kept.in_footer), (None, true));
+        assert_eq!(kept.fetchpriority, "high");
+        assert_eq!(state.module_queue, ["demo/view"]);
+    });
     let args = [Value::Int(1)];
     assert_eq!(cron::schedule(20, Some("daily"), "demo_job", &args), Ok(()));
     assert_eq!(cron::schedule(10, None, "demo_job", &args), Ok(()));

@@ -250,6 +250,17 @@ interface assets {
     /// `wp_script_is( $handle, $status )` or `wp_style_is()` (0.8):
     /// `registered`, `enqueued`, `to_do` or `done`.
     is: func(kind: asset-kind, handle: string, status: string) -> result<bool, sdk-error>;
+    /// `wp_register_script_module( $id, $src, $deps, $version, $args )` (0.9):
+    /// `src` a path inside `public/` (empty for a module with no file), each
+    /// dependency's id and whether it is a dynamic import, `version` none for
+    /// WordPress's (PHP's `false`) and empty for none (`null`), `fetchpriority`
+    /// `auto`, `low` or `high`. A module already registered, core's included,
+    /// is left as it is; an id under `@wordpress/` is refused.
+    register-module: func(id: string, src: string, deps: list<tuple<string, bool>>, version: option<string>, in-footer: bool, fetchpriority: string) -> result<_, sdk-error>;
+    /// `wp_enqueue_script_module( $id )` (0.9) of a module an extension or
+    /// core registered. A script's `module_dependencies` are `add-data` of
+    /// that key, its value the JSON list `wp_script_add_data()` takes.
+    enqueue-module: func(id: string) -> result<_, sdk-error>;
 }
 
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.

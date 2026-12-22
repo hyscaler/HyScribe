@@ -192,7 +192,6 @@ pub fn wp_head(
     let charset = site.option("blog_charset").unwrap_or_default();
     let mut out = [&b"<head>\n\t<meta charset=\""[..], &charset, b"\" />\n\t"].concat();
     let siteurl = head.siteurl();
-    let registry = registered_modules(&siteurl);
     let head = &head;
     // _block_template_viewport_meta_tag(), wp_robots() and
     // _block_template_render_title_tag().
@@ -213,10 +212,6 @@ pub fn wp_head(
         let styles = head.styles(assets).into_iter();
         styles.flat_map(|style| style.print(siteurl)).collect()
     };
-    let modules = Modules {
-        registry: &registry,
-        queue: &assets.modules,
-    };
     core.extend([
         Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
         Core::at(2, || head.feed_links()),
@@ -231,7 +226,15 @@ pub fn wp_head(
         Core::at(10, || head.rest_links()),
         Core::at(10, generator),
         Core::at(10, || head.canonical(true, assets.cpage)),
-        Core::late(10, move || modules.head()),
+        Core::late(10, move || {
+            let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
+            let modules = Modules {
+                registry: &registry,
+                queue: &queue,
+                imports: &imports,
+            };
+            modules.head()
+        }),
         Core::at(50, || head.font_faces()),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
@@ -1350,10 +1353,55 @@ fn registered_modules(siteurl: &str) -> Vec<Module> {
         .collect()
 }
 
+/// The modules a page registers and queues, with the registered modules its
+/// classic scripts import: core's and the extensions' (a module registered
+/// already keeps its first registration), the queue the blocks' first.
+fn page_modules(
+    site: &dyn Site,
+    siteurl: &str,
+    queued: &[String],
+) -> (Vec<Module>, Vec<String>, Vec<String>) {
+    let mut registry = registered_modules(siteurl);
+    let extensions = site.extension_modules();
+    for module in extensions.registered {
+        if registry.iter().all(|known| known.id != module.id) {
+            let src = if module.src.is_empty() {
+                String::new()
+            } else {
+                format!("{siteurl}{}", module.src)
+            };
+            registry.push(Module {
+                id: module.id,
+                src,
+                version: module.version,
+                dependencies: module.dependencies,
+                in_footer: module.in_footer,
+                fetchpriority: module.fetchpriority,
+            });
+        }
+    }
+    let mut queue = queued.to_vec();
+    for id in extensions.queue {
+        if !queue.contains(&id) {
+            queue.push(id);
+        }
+    }
+    let mut imports: Vec<String> = Vec::new();
+    for id in extensions.imports {
+        if registry.iter().any(|known| known.id == id) && !imports.contains(&id) {
+            imports.push(id);
+        }
+    }
+    (registry, queue, imports)
+}
+
 /// `WP_Script_Modules` over a registry and its queue.
 struct Modules<'a> {
     registry: &'a [Module],
     queue: &'a [String],
+    /// The registered modules the page's classic scripts import
+    /// (`module_dependencies`), which the import map holds too.
+    imports: &'a [String],
 }
 
 /// `$priorities`, lowest first.
@@ -1479,6 +1527,19 @@ impl Modules<'_> {
             .collect()
     }
 
+    /// The modules the import map holds: those classic scripts import, then
+    /// what they and the queue import.
+    fn map_ids(&self) -> Vec<String> {
+        let mut ids = self.imports.to_vec();
+        let wanted = [self.queue, self.imports].concat();
+        for id in self.dependencies(&wanted, false) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     /// `print_import_map()` of `ids`.
     fn import_map(&self, ids: &[String]) -> Vec<u8> {
         let imports: Vec<(hyscribe_phpser::Key, Value)> = ids
@@ -1511,7 +1572,7 @@ impl Modules<'_> {
     /// `print_import_map()`, `print_head_enqueued_script_modules()` and
     /// `print_script_module_preloads()`.
     fn head(&self) -> Vec<u8> {
-        let mut out = self.import_map(&self.dependencies(self.queue, false));
+        let mut out = self.import_map(&self.map_ids());
         for id in self.sorted(self.queue, false) {
             if let Some(module) = self.module(&id).filter(|_| self.in_head(&id)) {
                 out.extend(self.script(module));
@@ -1630,6 +1691,19 @@ impl Modules<'_> {
                 &hyscribe_phpser::json_encode_script_data(data).unwrap_or_default(),
             )),
         )
+    }
+
+    /// A classic theme's footer: the import map, every queued module and the
+    /// preloads, as its `wp_footer` actions print them in this order.
+    fn all(&self) -> Vec<u8> {
+        let mut out = self.import_map(&self.map_ids());
+        for id in self.sorted(self.queue, false) {
+            if let Some(module) = self.module(&id).filter(|_| self.queue.contains(&id)) {
+                out.extend(self.script(module));
+            }
+        }
+        out.extend(self.preloads());
+        out
     }
 
     /// `print_enqueued_script_modules()` in the footer: the queued modules
@@ -1755,6 +1829,7 @@ pub fn admin_script_modules(
     let modules = Modules {
         registry: &registry,
         queue,
+        imports: &[],
     };
     let mut ids: Vec<String> = Vec::new();
     for id in imports.iter().filter(|id| modules.module(id).is_some()) {

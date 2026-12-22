@@ -1406,6 +1406,14 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue(kind, handle)
     }
 
+    fn script_module(&self, slug: &str, module: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        self.2.register_module(slug, module)
+    }
+
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String> {
+        self.2.enqueue_module(id)
+    }
+
     /// `wp_add_inline_script()` or `wp_add_inline_style()`; a style has no
     /// position, so `before` is a script's only.
     fn add_inline(

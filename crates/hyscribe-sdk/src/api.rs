@@ -403,6 +403,9 @@ pub mod blocks {
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends.
 pub mod assets {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use super::SdkError;
     use crate::sys::assets as wit;
     pub use crate::sys::assets::{Asset, AssetKind};
@@ -470,6 +473,45 @@ pub mod assets {
     /// `registered`, `enqueued`, `to_do` or `done`.
     pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
         wit::is(kind, handle, status)
+    }
+
+    /// `wp_register_script_module()`'s arguments (SDK 0.9).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct ScriptModule {
+        /// `$id`, not under `@wordpress/`.
+        pub id: String,
+        /// `$src`, a file of the package's `public/`, empty for none.
+        pub src: String,
+        /// `$deps`: each module's id and whether it is a dynamic import.
+        pub deps: Vec<(String, bool)>,
+        /// `$version`: none for WordPress's, empty for none.
+        pub version: Option<String>,
+        /// `in_footer`, which only a block theme's head tells apart.
+        pub in_footer: bool,
+        /// `fetchpriority`: `auto`, `low` or `high`.
+        pub fetchpriority: String,
+    }
+
+    /// `wp_register_script_module()` (SDK 0.9): a module already registered,
+    /// core's included, stays as it is.
+    pub fn register_module(module: &ScriptModule) -> Result<(), SdkError> {
+        let version = module.version.as_deref();
+        let (id, src) = (&module.id, &module.src);
+        wit::register_module(
+            id,
+            src,
+            &module.deps,
+            version,
+            module.in_footer,
+            &module.fetchpriority,
+        )
+    }
+
+    /// `wp_enqueue_script_module( $id )` (SDK 0.9): a module an extension or
+    /// core registered. A script's `module_dependencies` go through
+    /// [`add_data`], their JSON list as its value.
+    pub fn enqueue_module(id: &str) -> Result<(), SdkError> {
+        wit::enqueue_module(id)
     }
 }
 

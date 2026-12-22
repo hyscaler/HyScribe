@@ -922,6 +922,16 @@ fn what_is_not_served_yet() {
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
     let no_page = Err("no page is being rendered".to_string());
     assert_eq!(live.enqueue(AssetKind::Style, "h"), no_page);
+    let module = hyscribe_ext::ScriptModule {
+        id: "ext/h".into(),
+        src: String::new(),
+        deps: Vec::new(),
+        version: None,
+        in_footer: false,
+        fetchpriority: "auto".into(),
+    };
+    assert_eq!(live.script_module("ext", &module), Ok(()));
+    assert_eq!(live.enqueue_script_module("ext/h"), no_page);
     assert_eq!(live.add_inline(AssetKind::Script, "h", "", false), Ok(()));
     let data = live.add_asset_data(AssetKind::Style, "h", ("alt", "1"));
     assert_eq!(data, unserved.clone().map(|()| true));

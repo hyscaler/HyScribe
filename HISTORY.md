@@ -16,6 +16,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Script modules, conditional tags naming a post or a term, for extensions
+
+- SDK 0.9 `assets::register_module` and `assets::enqueue_module` are `wp_register_script_module()` and `wp_enqueue_script_module()`: a module's file lives in the extension's `public/`, its dependencies are static or dynamic imports, and `in_footer` and `fetchpriority` are kept. A script's `module_dependencies` go through `add_data` as a JSON list and reach the import map as PHP builds it
+- Decided: an id registered already, core's included, keeps its first registration, and an extension may not register under `@wordpress/`; a block theme prints the head's modules and preloads in `wp_head` and the rest in the footer, a classic theme's footer prints the import map, every module and the preloads
+- Conditional tags that name a post or a term (`is_single`, `is_page`, `is_category`, `is_tag`, `is_tax` with an id, a slug, a title or a list) answer as `WP_Query` does; a page named by a path (`is_page( 'a/b' )`) is still refused
+- `post_class` already crosses to extensions wherever `get_post_class()` runs; its record stays in the oracle goldens
+- Tests: the catalog golden gained the conditional tags over seven pages and a new golden holds the module tags of three block theme pages, both recorded from the PHP plugin the test extension stands in for; the not yet served notes of `docs/EXTENSIONS.md` were updated
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

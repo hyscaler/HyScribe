@@ -680,3 +680,15 @@ fn a_classic_child_takes_its_parent_s_theme_json() {
     assert_eq!(size, Some(&Value::String(b"123px".to_vec())));
     assert_eq!(custom(&global(Some(child), None)), Some(Value::Bool(true)));
 }
+
+/// The core blocks' style handles are in the registry's order, dynamic
+/// blocks first, and have none of a theme's.
+#[test]
+fn core_style_handles_follow_the_registry() {
+    let handles = core_style_handles();
+    let at = |handle: &str| handles.iter().position(|known| known == handle).unwrap();
+    assert!(at("wp-block-heading") < at("wp-block-paragraph"));
+    assert!(at("wp-block-paragraph") < at("wp-block-quote"));
+    assert!(handles.iter().all(|handle| !handle.ends_with("-theme")));
+    assert!(!handles.iter().any(|handle| handle == "wp-block-query"));
+}

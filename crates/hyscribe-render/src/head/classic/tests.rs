@@ -245,4 +245,59 @@ fn the_content_s_block_styles_are_on_the_page() {
     assert!(!queue.is_enqueued("wp-block-quote"));
     queue.blocks.push("wp-block-quote".into());
     assert!(queue.is_enqueued("wp-block-quote"));
+    assert!(!queue.is_enqueued("wp-block-heading"));
+    queue.style(Queued::Core("wp-emoji-styles"));
+    assert!(queue.is_enqueued("wp-emoji-styles"));
+    assert!(!queue.is_enqueued("wp-block-library"));
+}
+
+/// The footer prints the content's core block styles, in the registry's
+/// order, inlined, after the block library's, which the buffer moves up.
+#[test]
+fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let queue = Mutex::new(Enqueued::default());
+    let styles = ["wp-block-quote".to_string(), "wp-block-heading".to_string()];
+    let page = ClassicPage {
+        theme: &theme,
+        global: theme.global_styles(),
+        site: &Bar(false),
+        request: &request,
+        title: &title,
+        supports: &|_| false,
+        stylesheet: "t",
+        enqueued: &queue,
+        hole: "<!-- hole -->",
+        body_opened: false,
+        content_styles: &styles,
+    };
+    let head = page.wp_head();
+    let footer = page.wp_footer();
+    let text = [
+        &b"<head>\n"[..],
+        &head,
+        b"</head>\n<body>\n",
+        &footer,
+        b"</body>",
+    ]
+    .concat();
+    let text = String::from_utf8(hoist(&text, &queue, "<!-- hole -->")).unwrap();
+    let at = |id: &str| {
+        text.find(&format!("<style id=\"{id}-inline-css\">"))
+            .unwrap()
+    };
+    let (library, heading, quote) = (
+        at("wp-block-library"),
+        at("wp-block-heading"),
+        at("wp-block-quote"),
+    );
+    assert!(library < heading && heading < quote, "{text}");
+    assert!(quote < at("global-styles"));
+    assert_eq!(text.matches("wp-block-quote-inline-css").count(), 1);
 }

@@ -1209,6 +1209,20 @@ impl Grants {
         )
     }
 
+    /// A file kept in a folder of its own, `folder/name`: the folder one of
+    /// `[uploads] folders` and the name one [`kept_name`] allows. The folder
+    /// and the name.
+    pub(crate) fn kept(&self, path: &str) -> Result<(String, String), String> {
+        let split = path.rsplit_once('/');
+        let found =
+            split.filter(|(folder, name)| kept_name(name) && self.upload_folders.contains(*folder));
+        found
+            .map(|(folder, name)| (folder.to_string(), name.to_string()))
+            .ok_or_else(|| {
+                format!("{path} is not a file of a folder the manifest's [uploads] folders names")
+            })
+    }
+
     /// A folder of its own, `[uploads] folders`.
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
@@ -1284,6 +1298,22 @@ fn kept(name: &str) -> bool {
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+}
+
+/// The longest name of a file an extension keeps.
+const MAX_KEPT_NAME: usize = 128;
+
+/// Whether `name` is one a file an extension keeps may have: 1 to 128 ASCII
+/// letters, digits, `.`, `_` and `-`, never starting with a dot, holding
+/// `..` or being the folder's own `index.html`, so it names a plain file of
+/// its folder and no path.
+pub fn kept_name(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    (1..=MAX_KEPT_NAME).contains(&name.len())
+        && name.bytes().all(known)
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name != "index.html"
 }
 
 /// Whether `folder` is one folder of its own in the uploads folder: one

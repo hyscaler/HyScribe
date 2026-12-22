@@ -1,0 +1,38 @@
+# case<TAB>method<TAB>path<TAB>role<TAB>body
+# The requests of golden.sh, in order, to the plugin the test extension
+# stands in for (reference/plugins/hyscribe-test, ext_hooks files) and to
+# the host's guest extension (ext_files): its Ajax action over the files it
+# keeps in uploads/ext_uploads, and its top page's download and upload.
+# %nonce% is user 1's nonce of the action ext-files. A body is - for none,
+# or upload:<name>:<content of the file> for the multipart form of an upload.
+list-empty	GET	admin-ajax.php?action=ext_files&step=list&security=%nonce%	administrator	-
+ajax-nonce	GET	admin-ajax.php?action=ext_files&step=list&security=0123456789	administrator	-
+ajax-subscriber	GET	admin-ajax.php?action=ext_files&step=list&security=%nonce%	subscriber	-
+export-1	GET	admin-ajax.php?action=ext_files&step=append&name=export.csv&restart=1&data=%EF%BB%BFid%2Cname%0A1%2Ca%0A&security=%nonce%	administrator	-
+export-2	GET	admin-ajax.php?action=ext_files&step=append&name=export.csv&data=2%2Cb%0A3%2C%22c%2Cd%22%0A&security=%nonce%	administrator	-
+export-3	GET	admin-ajax.php?action=ext_files&step=append&name=export.csv&data=&security=%nonce%	administrator	-
+log-1	GET	admin-ajax.php?action=ext_files&step=append&name=wc.log&data=line+one%0A&security=%nonce%	administrator	-
+log-2	GET	admin-ajax.php?action=ext_files&step=append&name=wc.log&data=line+two%0A&security=%nonce%	administrator	-
+list	GET	admin-ajax.php?action=ext_files&step=list&security=%nonce%	administrator	-
+read-start	GET	admin-ajax.php?action=ext_files&step=read&name=export.csv&offset=0&limit=8&security=%nonce%	administrator	-
+read-middle	GET	admin-ajax.php?action=ext_files&step=read&name=export.csv&offset=8&limit=6&security=%nonce%	administrator	-
+read-end	GET	admin-ajax.php?action=ext_files&step=read&name=export.csv&offset=20&limit=100&security=%nonce%	administrator	-
+read-past	GET	admin-ajax.php?action=ext_files&step=read&name=export.csv&offset=500&limit=10&security=%nonce%	administrator	-
+read-zero	GET	admin-ajax.php?action=ext_files&step=read&name=export.csv&offset=3&limit=0&security=%nonce%	administrator	-
+read-missing	GET	admin-ajax.php?action=ext_files&step=read&name=none.csv&offset=0&limit=8&security=%nonce%	administrator	-
+remove-missing	GET	admin-ajax.php?action=ext_files&step=remove&name=none.csv&security=%nonce%	administrator	-
+download	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=export.csv&_wpnonce=%nonce%	administrator	-
+download-log	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=wc.log&_wpnonce=%nonce%	administrator	-
+download-missing	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=none.csv&_wpnonce=%nonce%	administrator	-
+download-nonce	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=export.csv&_wpnonce=0123456789	administrator	-
+download-none	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=export.csv	administrator	-
+download-subscriber	GET	admin.php?page=hyscribe-test-top&ext_files=download&name=export.csv&_wpnonce=%nonce%	subscriber	-
+upload	POST	admin.php?page=hyscribe-test-top	administrator	upload:import.csv:id,name\n1,a\n2,b\n
+upload-again	POST	admin.php?page=hyscribe-test-top	administrator	upload:import.csv:other\n
+upload-subscriber	POST	admin.php?page=hyscribe-test-top	subscriber	upload:sub.csv:x\n
+read-import	GET	admin-ajax.php?action=ext_files&step=read&name=import.csv&offset=0&limit=100&security=%nonce%	administrator	-
+list-after	GET	admin-ajax.php?action=ext_files&step=list&security=%nonce%	administrator	-
+export-restart	GET	admin-ajax.php?action=ext_files&step=append&name=export.csv&restart=1&data=new%0A&security=%nonce%	administrator	-
+remove	GET	admin-ajax.php?action=ext_files&step=remove&name=import.csv&security=%nonce%	administrator	-
+remove-again	GET	admin-ajax.php?action=ext_files&step=remove&name=import.csv&security=%nonce%	administrator	-
+list-final	GET	admin-ajax.php?action=ext_files&step=list&security=%nonce%	administrator	-

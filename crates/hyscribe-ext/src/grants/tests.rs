@@ -1014,6 +1014,49 @@ fn files_are_sent_from_the_folders_granted() {
     assert_eq!(folder("2026x").check(), Ok(()));
 }
 
+/// A file it keeps is `folder/name` of one of its `[uploads] folders`, the
+/// name of letters, digits, dots, underscores and hyphens: never hidden,
+/// holding `..`, the folder's `index.html`, or over 128 bytes.
+#[test]
+fn files_are_kept_in_the_folders_granted() {
+    let grants = Grants {
+        upload_folders: set(&["wc-logs", "a/b"]),
+        ..Grants::default()
+    };
+    for path in [
+        "wc-logs/a.log",
+        "wc-logs/fatal-errors_2026-12-22.log",
+        "a/b/c",
+    ] {
+        let (folder, name) = grants.kept(path).unwrap();
+        assert_eq!(format!("{folder}/{name}"), path);
+    }
+    let long = format!("wc-logs/{}", "a".repeat(129));
+    for path in [
+        "wc-logs",
+        "wc-logs/",
+        "wc-logs/.htaccess",
+        "wc-logs/.a",
+        "wc-logs/index.html",
+        "wc-logs/a..b",
+        "wc-logs/../a",
+        "wc-logs/a b",
+        "wc-logs/a/b",
+        "other/a",
+        "a/a",
+        "wc-logs\\a",
+        "/wc-logs/a",
+        &long,
+    ] {
+        let why =
+            format!("{path} is not a file of a folder the manifest's [uploads] folders names");
+        assert_eq!(grants.kept(path), Err(why), "{path}");
+    }
+    assert!(kept_name(&"a".repeat(128)));
+    assert!(!kept_name(&"a".repeat(129)) && !kept_name("") && !kept_name("é"));
+    assert!(kept_name("a.b-c_d") && kept_name("index.htm") && !kept_name("index.html"));
+}
+
 /// A file it places is one `[uploads] files` names or one right inside one
 /// of its folders, never a hidden name or a path leading out.
 #[test]

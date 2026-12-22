@@ -1281,8 +1281,13 @@ pub mod rewrite {
     }
 }
 
-/// A file of the uploads folder sent as the request's answer (SDK 0.9).
+/// A file of the uploads folder sent as the request's answer (SDK 0.9), and
+/// the files an extension keeps in a folder of its own: its exports, the
+/// CSV an import reads in pieces and its logs.
 pub mod files {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use super::SdkError;
     use crate::sys::files as wit;
 
@@ -1291,7 +1296,9 @@ pub mod files {
     /// handler sends it: saved as `filename`, typed `content_type` or by its
     /// extension, shown in the browser when `inline`. The host streams it,
     /// answers a `Range` request and ends the request, on `parse_request`
-    /// and `template_redirect`.
+    /// and `template_redirect`, and in the `load-{$page_hook}` action of one
+    /// of the extension's admin pages once a nonce passed in the request,
+    /// where it is always saved, never shown.
     pub fn serve(
         path: &str,
         filename: &str,
@@ -1299,6 +1306,35 @@ pub mod files {
         inline: bool,
     ) -> Result<(), SdkError> {
         wit::serve(path, filename, content_type, inline)
+    }
+
+    /// The files of a folder the manifest's `[uploads] folders` names, each
+    /// with its size and modification time, by name.
+    pub fn list(folder: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
+        wit::list(folder)
+    }
+
+    /// Up to `limit` bytes (at most 1 MiB) of the file `path`, kept in such
+    /// a folder, from `offset`; none past its end.
+    pub fn read(path: &str, offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        wit::read(path, offset, limit)
+    }
+
+    /// `bytes` (at most 4 MiB) added to the file `path`, made where
+    /// missing, or the file started over with `restart`: its size after.
+    pub fn append(path: &str, bytes: &[u8], restart: bool) -> Result<u64, SdkError> {
+        wit::append(path, bytes, restart)
+    }
+
+    /// `move_uploaded_file()` of a file of `$_FILES` that arrived in this
+    /// admin page request, kept as `path` where none is: its size.
+    pub fn keep_upload(tmp_name: &str, path: &str) -> Result<u64, SdkError> {
+        wit::keep_upload(tmp_name, path)
+    }
+
+    /// Deletes the kept file `path`: whether one was deleted.
+    pub fn remove(path: &str) -> Result<bool, SdkError> {
+        wit::remove(path)
     }
 }
 

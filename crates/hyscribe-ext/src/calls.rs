@@ -32,9 +32,9 @@ use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed,
+    ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2406,6 +2406,19 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
+/// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass noted for the
+/// request, which a download from an admin page follows.
+fn verified(state: &State, nonce: &str, action: &str) -> u8 {
+    let Ok((site, shared, _)) = state.live() else {
+        return 0;
+    };
+    let tick = site.verify_nonce(nonce, action);
+    if tick != 0 {
+        shared.pass_nonce();
+    }
+    tick
+}
+
 /// The longest name or type a served file is given.
 const MAX_NAME: usize = 255;
 
@@ -2442,8 +2455,82 @@ fn serve(
     {
         return invalid("a type of the form type/subtype of at most 255 bytes");
     }
-    let shared = answering(state, &ANSWERED_ON)?;
+    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
+    // An admin page's download is saved, never shown, and follows a nonce
+    // that passed in this request (the page's capability the host checked).
+    if shared.current().is_some_and(|hook| hook.starts_with(LOAD)) {
+        if inline {
+            return invalid("a download from an admin page is saved, never shown");
+        }
+        if !shared.nonce_checked() {
+            let why = "a download from an admin page follows a nonce that passed in the request";
+            return Err(SdkError::Denied(why.into()));
+        }
+    }
     answer_request(&shared, Reply::File(path, filename, kind, inline))
+}
+
+/// The most bytes one `files.read` gives and one `files.append` takes.
+const MAX_PIECE: u32 = 1 << 20;
+const MAX_APPEND: usize = 4 << 20;
+
+/// A call on the files the extension keeps, run by the host.
+fn keep(state: &State, call: &KeptCall) -> Result<Kept, SdkError> {
+    state.site()?.keep(call).map_err(failed)
+}
+
+/// `files.list` (SDK 0.9): the files of a folder of `[uploads] folders`.
+fn kept_list(state: &State, folder: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
+    state.grants.upload_folder(folder).map_err(denied)?;
+    keep(state, &KeptCall::List(folder.to_string())).map(|kept| kept.entries)
+}
+
+/// `files.read`: up to `limit` bytes of a kept file from `offset`.
+fn kept_read(
+    state: &State,
+    (path, offset, limit): (String, u64, u32),
+) -> Result<Vec<u8>, SdkError> {
+    let (folder, name) = state.grants.kept(&path).map_err(denied)?;
+    if limit > MAX_PIECE {
+        return Err(SdkError::Invalid(
+            "at most 1 MiB is read in one call".into(),
+        ));
+    }
+    keep(state, &KeptCall::Read(folder, name, offset, limit)).map(|kept| kept.bytes)
+}
+
+/// `files.append`: `bytes` added to a kept file, made if missing, or the
+/// file started over: its size after.
+fn kept_append(
+    state: &State,
+    (path, bytes, restart): (String, Vec<u8>, bool),
+) -> Result<u64, SdkError> {
+    let (folder, name) = state.grants.kept(&path).map_err(denied)?;
+    if bytes.len() > MAX_APPEND {
+        return Err(SdkError::Invalid(
+            "at most 4 MiB is appended in one call".into(),
+        ));
+    }
+    let (_, shared, _) = state.live()?;
+    if !shared.charge(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request writes at most 16 MiB to kept files".into(),
+        ));
+    }
+    keep(state, &KeptCall::Append(folder, name, bytes, restart)).map(|kept| kept.size)
+}
+
+/// `files.keep-upload`: a file of the request's `$_FILES` that arrived,
+/// kept as `path` where no file is: its size.
+fn kept_take(state: &State, (tmp_name, path): (String, String)) -> Result<u64, SdkError> {
+    let (folder, name) = state.grants.kept(&path).map_err(denied)?;
+    keep(state, &KeptCall::Take(folder, name, tmp_name)).map(|kept| kept.size)
+}
+
+/// `files.remove`: whether a kept file was deleted.
+fn kept_remove(state: &State, path: &str) -> Result<bool, SdkError> {
+    let (folder, name) = state.grants.kept(path).map_err(denied)?;
+    keep(state, &KeptCall::Remove(folder, name)).map(|kept| kept.removed)
 }
 
 fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Result<(), SdkError> {
@@ -2815,7 +2902,7 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .map(Value::to_php_string)
                 .unwrap_or_default();
             let action = String::from_utf8_lossy(&text(action)?).into_owned();
-            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action) {
+            match verified(state, &String::from_utf8_lossy(&nonce), &action) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -2834,7 +2921,7 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .or_else(|| named(b"_wpnonce"));
             let nonce = nonce.map(|nonce| nonce.to_php_string()).unwrap_or_default();
             let (nonce, action) = (String::from_utf8_lossy(&nonce), text(action)?);
-            match site.verify_nonce(&nonce, &String::from_utf8_lossy(&action)) {
+            match verified(state, &nonce, &String::from_utf8_lossy(&action)) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -3599,7 +3686,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action)),))
             },
             func_wrap "verify-nonce" => |cx: Cx<'_>, (nonce, action): (String, String)| {
-                Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action)),))
+                Ok((verified(cx.data(), &nonce, &action),))
             },
         }),
         interface!(linker, "auth", 7, {
@@ -3840,6 +3927,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "files", 8, {
             func_wrap "serve" => |cx: Cx<'_>, args| answer(serve(cx.data(), args)),
+            func_wrap "list" => |cx: Cx<'_>, (folder,): (String,)| answer(kept_list(cx.data(), &folder)),
+            func_wrap "read" => |cx: Cx<'_>, args| answer(kept_read(cx.data(), args)),
+            func_wrap "append" => |cx: Cx<'_>, args| answer(kept_append(cx.data(), args)),
+            func_wrap "keep-upload" => |cx: Cx<'_>, args| answer(kept_take(cx.data(), args)),
+            func_wrap "remove" => |cx: Cx<'_>, (path,): (String,)| answer(kept_remove(cx.data(), &path)),
         }),
         interface!(linker, "headers", 7, {
             func_wrap "set-cookie" => |cx: Cx<'_>, args| answer(set_cookie(cx.data(), args)),

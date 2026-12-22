@@ -268,7 +268,8 @@ async fn a_file_that_is_not_there_is_not_found() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-/// Uploads kept in a bucket are never sent this way.
+/// Uploads kept in a bucket are never sent this way, the files extensions
+/// keep on this machine are.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bucket_sends_nothing() {
     let values: std::collections::HashMap<String, String> = [
@@ -290,10 +291,29 @@ async fn a_bucket_sends_nothing() {
     let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
     let store = Arc::new(hyscribe_storage::memory::Memory::new());
     let objects = store as Arc<dyn hyscribe_storage::Objects>;
-    let uploads = Uploads::bucket(objects, &config, 1 << 20, ImageLimits::default());
+    let uploads = Uploads::bucket(objects.clone(), &config, 1 << 20, ImageLimits::default());
     let site = site.with_uploads(uploads);
     let response = download(&site, &served("dl/a.pdf", "a.pdf"), None);
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // With the folder the exports are kept in, an extension's own files lie
+    // there, and are sent from it, never the exports.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("dl")).unwrap();
+    std::fs::create_dir_all(dir.path().join("wp-personal-data-exports")).unwrap();
+    std::fs::write(dir.path().join("dl/a.pdf"), b"kept").unwrap();
+    std::fs::write(dir.path().join("wp-personal-data-exports/a.pdf"), b"mine").unwrap();
+    let uploads = Uploads::bucket(objects, &config, 1 << 20, ImageLimits::default());
+    let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
+    let site = site.with_uploads(uploads.with_exports_in(dir.path().to_path_buf()));
+    let response = download(&site, &served("dl/a.pdf", "a.pdf"), None);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body(response).await, b"kept");
+    let private = download(
+        &site,
+        &served("wp-personal-data-exports/a.pdf", "a.pdf"),
+        None,
+    );
+    assert_eq!(private.status(), StatusCode::NOT_FOUND);
 }
 
 /// A file of more than the 8 MiB an answer's body takes is streamed in

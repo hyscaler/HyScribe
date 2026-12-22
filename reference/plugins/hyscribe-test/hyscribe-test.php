@@ -1297,6 +1297,117 @@ function hyscribe_test_forms_page() {
 	);
 }
 
+/**
+ * The folder the files its `files` state keeps lie in (SDK 0.9), kept from
+ * the web as the host keeps it.
+ *
+ * @return string The folder's path, with a slash.
+ */
+function hyscribe_test_kept() {
+	$uploads = wp_get_upload_dir();
+	$dir     = $uploads['basedir'] . '/ext_uploads/';
+	wp_mkdir_p( $dir );
+	if ( ! file_exists( $dir . 'index.html' ) ) {
+		file_put_contents( $dir . 'index.html', '' );
+	}
+	if ( ! file_exists( $dir . '.htaccess' ) ) {
+		file_put_contents( $dir . '.htaccess', 'deny from all' );
+	}
+	return $dir;
+}
+
+// The top page's load action while `ext_hooks` is `files`: a kept file's
+// download and the upload of one, each after its nonce and capability.
+function hyscribe_test_files_load() {
+	$action = isset( $_GET['ext_files'] ) ? wp_unslash( $_GET['ext_files'] ) : '';
+	if ( '' === $action && ! isset( $_POST['ext_upload'] ) ) {
+		return;
+	}
+	$nonce = isset( $_GET['_wpnonce'] ) ? wp_unslash( $_GET['_wpnonce'] ) : ( isset( $_POST['_wpnonce'] ) ? wp_unslash( $_POST['_wpnonce'] ) : '' );
+	if ( ! wp_verify_nonce( $nonce, 'ext-files' ) ) {
+		wp_die( '<p>The link you followed has expired.</p>', 'Link Expired', array( 'response' => 403 ) );
+	}
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( '<p>Sorry, you are not allowed to do that.</p>', '', array( 'response' => 403 ) );
+	}
+	$dir = hyscribe_test_kept();
+	if ( 'download' === $action && isset( $_GET['name'] ) ) {
+		$name = wp_unslash( $_GET['name'] );
+		$file = $dir . $name;
+		if ( ! is_file( $file ) ) {
+			wp_die( 'File not found', 'Error', array( 'response' => 404 ) );
+		}
+		$check = wp_check_filetype( $name );
+		nocache_headers();
+		header( 'X-Robots-Tag: noindex, nofollow' );
+		header( 'Content-Description: File Transfer' );
+		header( 'Content-Type: ' . ( $check['type'] ? $check['type'] : 'application/force-download' ) );
+		header( 'Content-Disposition: attachment; filename="' . str_replace( array( '"', '\\' ), '_', $name ) . '";' );
+		header( 'Content-Transfer-Encoding: binary' );
+		header( 'Content-Length: ' . filesize( $file ) );
+		readfile( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		exit;
+	}
+	$name = isset( $_POST['name'] ) ? wp_unslash( $_POST['name'] ) : '';
+	$size = 0;
+	if ( isset( $_FILES['ext_csv'] ) && '' !== $name && ! file_exists( $dir . $name ) && move_uploaded_file( $_FILES['ext_csv']['tmp_name'], $dir . $name ) ) { // phpcs:ignore
+		$size = filesize( $dir . $name );
+	}
+	wp_safe_redirect( admin_url( 'admin.php?page=hyscribe-test-top&kept=' . $size ) );
+	exit;
+}
+
+// Its Ajax action over the files it keeps (SDK 0.9): append, read, list and
+// remove, after its nonce and capability.
+add_action(
+	'wp_ajax_ext_files',
+	function () {
+		if ( ! wp_verify_nonce( isset( $_REQUEST['security'] ) ? wp_unslash( $_REQUEST['security'] ) : '', 'ext-files' ) ) {
+			wp_die( '-1', '', 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( '-2', '', 403 );
+		}
+		$dir  = hyscribe_test_kept();
+		$name = isset( $_REQUEST['name'] ) ? wp_unslash( $_REQUEST['name'] ) : '';
+		$file = $dir . $name;
+		$said = '';
+		switch ( isset( $_REQUEST['step'] ) ? $_REQUEST['step'] : '' ) {
+			case 'append':
+				$put  = file_put_contents( $file, isset( $_REQUEST['data'] ) ? wp_unslash( $_REQUEST['data'] ) : '', isset( $_REQUEST['restart'] ) && '1' === $_REQUEST['restart'] ? 0 : FILE_APPEND );
+				$said = false === $put ? 'refused' : 'size=' . filesize( $file );
+				break;
+			case 'read':
+				if ( ! is_file( $file ) ) {
+					$said = 'missing';
+					break;
+				}
+				$handle = fopen( $file, 'rb' );
+				fseek( $handle, (int) $_REQUEST['offset'] );
+				$limit = (int) $_REQUEST['limit'];
+				$bytes = $limit > 0 ? (string) fread( $handle, $limit ) : '';
+				fclose( $handle );
+				$said = 'len=' . strlen( $bytes ) . "\n" . $bytes;
+				break;
+			case 'list':
+				$names = array();
+				foreach ( scandir( $dir ) as $entry ) {
+					if ( is_file( $dir . $entry ) && '.' !== $entry[0] && 'index.html' !== $entry ) {
+						$names[] = $entry;
+					}
+				}
+				foreach ( $names as $entry ) {
+					$said .= $entry . ' ' . filesize( $dir . $entry ) . "\n";
+				}
+				break;
+			case 'remove':
+				$said = 'removed=' . ( is_file( $file ) && unlink( $file ) ? '1' : '0' );
+				break;
+		}
+		wp_die( $said, '', 200 );
+	}
+);
+
 // Its top level page's load action (SDK 0.8): wp_die() or
 // wp_safe_redirect() while `ext_hooks` asks for one.
 add_action(
@@ -1317,6 +1428,9 @@ add_action(
 				exit;
 			case 'forms':
 				hyscribe_test_forms_load();
+				break;
+			case 'files':
+				hyscribe_test_files_load();
 				break;
 		}
 	}

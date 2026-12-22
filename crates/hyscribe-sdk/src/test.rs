@@ -202,6 +202,9 @@ pub struct State {
     pub inserted: Vec<String>,
     /// Each call of the `uploads` interface, with its arguments.
     pub placed: Vec<String>,
+    /// The files an extension keeps (`files::append`, `files::keep_upload`),
+    /// by `folder/name`.
+    pub kept: BTreeMap<String, Vec<u8>>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,

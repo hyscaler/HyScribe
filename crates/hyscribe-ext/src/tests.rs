@@ -889,6 +889,22 @@ impl Site for TestSite {
         Ok(())
     }
 
+    /// Each call logged, answered with what its call fills: a file `boom`
+    /// fails.
+    fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
+        held(&self.log).push(format!("keep {call:?}"));
+        let mut kept = Kept::default();
+        match call {
+            KeptCall::Read(_, name, ..) if name == "boom" => return Err(FAIL.into()),
+            KeptCall::List(_) => kept.entries = vec![("a.csv".into(), 3, 100)],
+            KeptCall::Read(..) => kept.bytes = b"abc".to_vec(),
+            KeptCall::Append(_, _, bytes, _) => kept.size = bytes.len() as u64,
+            KeptCall::Take(..) => kept.size = 5,
+            KeptCall::Remove(..) => kept.removed = true,
+        }
+        Ok(kept)
+    }
+
     /// The URL's length, or a failure for one ending in `fail`.
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {
         fails(url)?;
@@ -1910,7 +1926,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         r#"Err(SdkError::Invalid("at most 64 capabilities"))"#,
         init,
-        &denied("parse_request or template_redirect"),
+        &denied("parse_request or template_redirect or load-*"),
     ];
     assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
     let asked = |vars: &[(&str, &str)]| {
@@ -2128,6 +2144,242 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
         to(&sent).contains("admin.php?page=hyscribe-test-top&saved=1"),
         "{sent:?}"
     );
+    Ok(())
+}
+
+/// The files an extension keeps (SDK 0.9) are those of its own folders by
+/// names the host checks, read and appended in bounded pieces, a request
+/// writing only so much; a download from an admin page needs a nonce that
+/// passed.
+#[test]
+fn the_files_an_extension_keeps_are_its_own_and_bounded() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let kept = |path: &str| {
+        denied(&format!(
+            "{path} is not a file of a folder the manifest's [uploads] folders names"
+        ))
+    };
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let read = "Ok([97, 98, 99])".to_string();
+    let long = format!("ext_uploads/{}", "a".repeat(129));
+    let bound = invalid("a request writes at most 16 MiB to kept files");
+    let expected = [
+        r#"Ok([("a.csv", 3, 100)])"#.to_string(),
+        denied("other is not a folder the manifest's [uploads] grants"),
+        read.clone(),
+        read.clone(),
+        invalid("at most 1 MiB is read in one call"),
+        format!("Err(SdkError::Failed({FAIL:?}))"),
+        kept("other/a.csv"),
+        kept("ext_uploads/../a.csv"),
+        kept("ext_uploads/a..csv"),
+        kept("ext_uploads/.htaccess"),
+        kept("ext_uploads/index.html"),
+        kept("ext_uploads/a b"),
+        kept("ext_uploads/"),
+        kept(&long),
+        read,
+        "Ok(3)".to_string(),
+        "Ok(2)".to_string(),
+        invalid("at most 4 MiB is appended in one call"),
+        "Ok(4194304)".to_string(),
+        "Ok(4194304)".to_string(),
+        "Ok(4194304)".to_string(),
+        bound.clone(),
+        "Ok(1)".to_string(),
+        "Ok(5)".to_string(),
+        kept("other/in.csv"),
+        "Ok(true)".to_string(),
+        kept("ext_uploads/a b"),
+        denied("answered on parse_request or template_redirect or load-* only"),
+    ];
+    assert_eq!(round(&request, "ext_kept"), expected.join(" "));
+    let log = held(&site.log).clone();
+    let calls: Vec<&String> = log
+        .iter()
+        .filter(|line| line.starts_with("keep "))
+        .collect();
+    assert_eq!(calls[0], r#"keep List("ext_uploads")"#);
+    assert_eq!(calls[1], r#"keep Read("ext_uploads", "a.csv", 1, 2)"#);
+    assert_eq!(
+        calls[calls.len() - 2],
+        r#"keep Take("ext_uploads", "in.csv", "hyscribe-upload-1")"#
+    );
+    assert_eq!(
+        calls[calls.len() - 1],
+        r#"keep Remove("ext_uploads", "a.csv")"#
+    );
+    Ok(())
+}
+
+/// A kept file sent from an admin page's load action (SDK 0.9) is a
+/// download that follows a nonce which passed, as WooCommerce's export does,
+/// and an upload is kept as the page's `$_FILES` gave it.
+#[test]
+fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "files");
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let fields = |fields: &[(&str, &str)]| {
+        let fields = fields.iter().map(|(name, value)| (key(name), text(value)));
+        Value::Array(fields.collect())
+    };
+    let ask = |get: &[(&str, &str)], post: &[(&str, &str)], files: Value| {
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            get: fields(get),
+            post: fields(post),
+            files,
+            ..Superglobals::default()
+        });
+        request.action(load, &[]);
+        request.answer()
+    };
+    let died = |message: &str, title: &str| Some(Answer::Died(message.into(), title.into(), 403));
+    // Another page's request, or no request of the sort: nothing happens.
+    assert_eq!(ask(&[], &[], Value::Array(Vec::new())), None);
+    let expired = died("<p>The link you followed has expired.</p>", "Link Expired");
+    let download = [("ext_files", "download"), ("name", "export.csv")];
+    assert_eq!(ask(&download, &[], Value::Array(Vec::new())), expired);
+    let nonced = |name: &'static str| [download[0], download[1], ("_wpnonce", name)];
+    assert_eq!(
+        ask(&nonced("nonce-other"), &[], Value::Array(Vec::new())),
+        expired
+    );
+    let refused = died("<p>Sorry, you are not allowed to do that.</p>", "");
+    assert_eq!(
+        ask(&nonced("nonce-ext-files"), &[], Value::Array(Vec::new())),
+        refused
+    );
+    site.set_option("ext_manage", "1");
+    let file = |path: &str| Answer::File(path.into(), "export.csv".into(), None, false);
+    let answer = ask(&nonced("nonce-ext-files"), &[], Value::Array(Vec::new()));
+    assert_eq!(answer, Some(file("ext_uploads/export.csv")));
+    // An upload is kept from `$_FILES` and the page goes back to itself.
+    let upload = Value::Array(vec![(
+        key("ext_csv"),
+        fields(&[("name", "a.csv"), ("tmp_name", "hyscribe-upload-1")]),
+    )]);
+    let post = [
+        ("ext_upload", "1"),
+        ("_wpnonce", "nonce-ext-files"),
+        ("name", "in.csv"),
+    ];
+    let sent = ask(&[], &post, upload);
+    let to = match sent {
+        Some(Answer::Redirect(to, 302, _)) => to,
+        other => format!("{other:?}"),
+    };
+    assert!(
+        to.ends_with("admin.php?page=hyscribe-test-top&kept=5"),
+        "{to}"
+    );
+    let calls = held(&site.log).clone();
+    assert!(
+        calls.contains(&r#"keep Take("ext_uploads", "in.csv", "hyscribe-upload-1")"#.to_string())
+    );
+    Ok(())
+}
+
+/// A download an admin page sends is never shown, and one sent before a
+/// nonce passed in the request is refused.
+#[test]
+fn an_admin_download_is_saved_and_needs_a_nonce_that_passed() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "files");
+    let request = loaded.request(&site);
+    let get = Value::Array(vec![(Key::String(b"ext_files".to_vec()), text("probe"))]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        get,
+        ..Superglobals::default()
+    });
+    request.action("load-toplevel_page_hyscribe-test-top", &[]);
+    let invalid =
+        r#"Err(SdkError::Invalid("a download from an admin page is saved, never shown"))"#;
+    let nonce = r#"Err(SdkError::Denied("a download from an admin page follows a nonce that passed in the request"))"#;
+    let ran = format!("{invalid} {nonce} 1 {invalid} Ok(())");
+    assert_eq!(site.option("ext_ran"), Some(text(&ran)));
+    assert_eq!(
+        request.answer(),
+        Some(Answer::File(
+            "ext_uploads/a.csv".into(),
+            "a.csv".into(),
+            None,
+            false
+        ))
+    );
+    Ok(())
+}
+
+/// `wp_ajax_ext_files` (SDK 0.9) after its nonce and capability: the steps
+/// it runs on the kept files.
+#[test]
+fn the_ajax_steps_run_on_the_kept_files() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let ask = |fields: &[(&str, &str)]| {
+        let fields = fields.iter().map(|(name, value)| (key(name), text(value)));
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(fields.collect()),
+            ..Superglobals::default()
+        });
+        request.action("wp_ajax_ext_files", &[]);
+        match request.answer() {
+            Some(Answer::Sent(status, _, body)) => {
+                format!("{status} {}", String::from_utf8_lossy(&body))
+            }
+            other => format!("{other:?}"),
+        }
+    };
+    assert_eq!(ask(&[("security", "x")]), "403 -1");
+    let step = |name: &'static str| {
+        [
+            ("security", "nonce-ext-files"),
+            ("step", name),
+            ("name", "a.csv"),
+        ]
+    };
+    assert_eq!(ask(&step("list")), "403 -2");
+    site.set_option("ext_manage", "1");
+    assert_eq!(ask(&step("list")), "200 a.csv 3\n");
+    assert_eq!(ask(&step("remove")), "200 removed=1");
+    assert_eq!(ask(&step("other")), "200 ");
+    let read = [
+        step("read")[0],
+        step("read")[1],
+        step("read")[2],
+        ("offset", "0"),
+        ("limit", "9"),
+    ];
+    assert_eq!(ask(&read), "200 len=3\nabc");
+    let append = [
+        step("append")[0],
+        step("append")[1],
+        step("append")[2],
+        ("data", "x"),
+        ("restart", "1"),
+    ];
+    assert_eq!(ask(&append), "200 size=1");
+    let boom = [
+        ("security", "nonce-ext-files"),
+        ("step", "read"),
+        ("name", "boom"),
+    ];
+    assert_eq!(ask(&boom), "200 missing");
+    let boom = [
+        ("security", "nonce-ext-files"),
+        ("step", "append"),
+        ("name", "../x"),
+    ];
+    assert_eq!(ask(&boom), "200 refused");
     Ok(())
 }
 

@@ -323,7 +323,7 @@ pub fn grants() -> Grants {
              ext_meta ext_query ext_mail ext_auth ext_assets ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
-             wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
+             wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
@@ -340,7 +340,7 @@ pub fn grants() -> Grants {
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
-             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",
@@ -380,7 +380,7 @@ pub fn grants() -> Grants {
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         upload_files: names("ext-placeholder.png"),
         upload_folders: names("ext_uploads ext-logs"),
-        serve_folders: names("ext_downloads"),
+        serve_folders: names("ext_downloads ext_uploads"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

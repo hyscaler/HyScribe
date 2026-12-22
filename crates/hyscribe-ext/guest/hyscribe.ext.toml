@@ -25,14 +25,14 @@ post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "
 core_posts = ["page"]
 mail = true
 filesystem = ["uploads/ext"]
-serve_folders = ["ext_downloads"]
+serve_folders = ["ext_downloads", "ext_uploads"]
 
 [hooks]
 actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_head", "save_post_ext_item",
   "wp_enqueue_scripts", "admin_enqueue_scripts", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
-  "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_heartbeat",
+  "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
   "load-toplevel_page_hyscribe-test-top",
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
@@ -45,7 +45,7 @@ filters = [
   "ext_auth", "ext_assets", "ext_fire", "ext_chain", "ext_remove", "ext_current",
   "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest",
   "body_class", "admin_footer_text", "ext_transients", "ext_roles", "ext_http",
-  "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite",
+  "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite", "ext_kept",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
   "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",

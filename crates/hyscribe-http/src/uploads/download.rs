@@ -5,7 +5,9 @@
 //! of `download_headers()`, its reading of one `Range` and its answers to a
 //! range it cannot give, the body streamed from the open file. The file is
 //! opened inside the uploads folder as an upload is, never through a link,
-//! and never from a bucket: protected folders are kept on this machine.
+//! and never from a bucket: protected folders are kept on this machine. An
+//! admin page's download (SDK 0.9) is sent the same way, saved and never
+//! shown.
 
 use std::sync::Arc;
 
@@ -14,7 +16,6 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use hyscribe_image::upload::wp_check_filetype;
 
-use super::Place;
 use super::serve::{Source, Streamed, ascii};
 use crate::Site;
 
@@ -178,7 +179,8 @@ pub(crate) fn download(site: &Site, served: &Served<'_>, range: Option<&str>) ->
     let Some(uploads) = &site.uploads else {
         return missing();
     };
-    let Place::Folder(local) = uploads.place() else {
+    // With a bucket, the files of the extensions lie on this machine.
+    let Some(local) = uploads.kept_in() else {
         return missing();
     };
     if super::private(served.path) {

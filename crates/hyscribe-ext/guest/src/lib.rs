@@ -92,6 +92,7 @@ hyscribe_sdk::callbacks! {
         Front => front,
         LateFront => late_front,
         RewriteRound => rewrite_round,
+        KeptRound => kept_round,
         HeadZero => head_zero,
         HeadOne => head_one,
         HeadTen => head_ten,
@@ -154,6 +155,7 @@ hyscribe_sdk::callbacks! {
         AjaxEcho => ajax_echo,
         AjaxNonce => ajax_nonce,
         AjaxDie => ajax_die,
+        AjaxFiles => ajax_files,
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
@@ -881,6 +883,7 @@ fn admin_print(markup: String) -> Answer {
 fn load_page(_: Vec<Value>) -> Answer {
     let answered = match switched().as_deref() {
         Some("forms") => return forms_load(),
+        Some("files") => return files_load(),
         Some("settings-errors") => return settings_errors_round(),
         Some("die") => admin::wp_die("<p>Not <em>now</em>.</p>", "Stopped", 403),
         Some("die-plain") => admin::wp_die("Plain.", "", 500),
@@ -1055,6 +1058,98 @@ fn ajax_nonce(_: Vec<Value>) -> Answer {
     if hyscribe_sdk::ajax::check_ajax_referer("wp_rest", None).map_err(why)?.is_some() {
         hyscribe_sdk::ajax::wp_send_json("{\"ok\":1}", None).map_err(why)?;
     }
+    Ok(Value::Null)
+}
+
+/// The folder the files its `files` state keeps lie in.
+const KEPT: &str = "ext_uploads";
+
+/// `wp_ajax_ext_files` (SDK 0.9): the files it keeps, a step of the request
+/// at a time as a shop's export and import work: append, read, list and
+/// remove, after its nonce and capability.
+fn ajax_files(_: Vec<Value>) -> Answer {
+    let request = superglobals::request().map_err(why)?;
+    let field = |name: &str| json_field(&request, name).unwrap_or_default();
+    if auth::verify_nonce(&field("security"), "ext-files") == 0 {
+        hyscribe_sdk::ajax::wp_die("-1", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    if !auth::can("manage_options", &[]) {
+        hyscribe_sdk::ajax::wp_die("-2", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let path = format!("{KEPT}/{}", field("name"));
+    let said = match field("step").as_str() {
+        "append" => {
+            let size = files::append(&path, field("data").as_bytes(), field("restart") == "1");
+            size.map_or_else(|_| "refused".into(), |size| format!("size={size}"))
+        }
+        "read" => {
+            let (offset, limit) = (field("offset").parse().unwrap_or(0), field("limit").parse().unwrap_or(0));
+            files::read(&path, offset, limit).map_or_else(
+                |_| "missing".into(),
+                |bytes| format!("len={}\n{}", bytes.len(), String::from_utf8_lossy(&bytes)),
+            )
+        }
+        "list" => {
+            let listed = files::list(KEPT).unwrap_or_default();
+            listed.iter().map(|(name, size, _)| format!("{name} {size}\n")).collect::<String>()
+        }
+        "remove" => format!("removed={}", u8::from(files::remove(&path).unwrap_or(false))),
+        _ => String::new(),
+    };
+    hyscribe_sdk::ajax::wp_die(&said, 200).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The top page's load action while `ext_hooks` is `files` (SDK 0.9): a
+/// download of a kept file and the upload of one, each after its nonce and
+/// capability, as the PHP plugin handles them.
+fn files_load() -> Answer {
+    let get = superglobals::get().map_err(why)?;
+    let post = superglobals::post().map_err(why)?;
+    let (action, upload) = (json_field(&get, "ext_files"), json_field(&post, "ext_upload"));
+    if action.is_none() && upload.is_none() {
+        return Ok(Value::Null);
+    }
+    if action.as_deref() == Some("probe") {
+        return probe_download();
+    }
+    let nonce = json_field(&get, "_wpnonce").or_else(|| json_field(&post, "_wpnonce"));
+    if auth::verify_nonce(&nonce.unwrap_or_default(), "ext-files") == 0 {
+        let message = "<p>The link you followed has expired.</p>";
+        admin::wp_die(message, "Link Expired", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    if !auth::can("manage_options", &[]) {
+        admin::wp_die("<p>Sorry, you are not allowed to do that.</p>", "", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    if let Some(name) = json_field(&get, "name").filter(|_| action.as_deref() == Some("download")) {
+        let sent = files::serve(&format!("{KEPT}/{name}"), &name, None, false);
+        return sent.map(|()| Value::Null).map_err(why);
+    }
+    let name = json_field(&post, "name").unwrap_or_default();
+    let tmp = json_field(&superglobals::files().map_err(why)?, "tmp_name");
+    let kept = tmp.map(|tmp| files::keep_upload(&tmp, &format!("{KEPT}/{name}")));
+    let size = kept.and_then(Result::ok).unwrap_or(0);
+    let to = urls::admin_url(&format!("admin.php?page=hyscribe-test-top&kept={size}"), None).map_err(why)?;
+    admin::wp_safe_redirect(&to, 302).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What a download from the page does before a nonce passed, and after:
+/// shown inline, refused without a nonce, refused inline with one, and
+/// sent, kept as `ext_ran`.
+fn probe_download() -> Answer {
+    let path = format!("{KEPT}/a.csv");
+    let inline = files::serve(&path, "a.csv", None, true);
+    let bare = files::serve(&path, "a.csv", None, false);
+    let passed = auth::verify_nonce(&auth::create_nonce("ext-files"), "ext-files");
+    let shown = files::serve(&path, "a.csv", None, true);
+    let sent = files::serve(&path, "a.csv", None, false);
+    let ran = rounds(&[&inline, &bare, &passed, &shown, &sent])?;
+    options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -3207,6 +3302,43 @@ fn late_answer(answer: bool, body: &[u8]) -> Answer {
     Ok(Value::Null)
 }
 
+/// What the files an extension keeps take and refuse (SDK 0.9): its folder
+/// and names, a path of another folder or with a step the host does not
+/// keep, what a call may read or append, and an upload that arrived.
+fn kept_round(_: Vec<Value>) -> Answer {
+    let big = vec![0u8; (4 << 20) + 1];
+    rounds(&[
+        &files::list("ext_uploads"),
+        &files::list("other"),
+        &files::read("ext_uploads/a.csv", 1, 2),
+        &files::read("ext_uploads/a.csv", 0, 1 << 20),
+        &files::read("ext_uploads/a.csv", 0, (1 << 20) + 1),
+        &files::read("ext_uploads/boom", 0, 1),
+        &files::read("other/a.csv", 0, 1),
+        &files::read("ext_uploads/../a.csv", 0, 1),
+        &files::read("ext_uploads/a..csv", 0, 1),
+        &files::read("ext_uploads/.htaccess", 0, 1),
+        &files::read("ext_uploads/index.html", 0, 1),
+        &files::read("ext_uploads/a b", 0, 1),
+        &files::read("ext_uploads/", 0, 1),
+        &files::read(&format!("ext_uploads/{}", "a".repeat(129)), 0, 1),
+        &files::read(&format!("ext_uploads/{}", "a".repeat(128)), 0, 1),
+        &files::append("ext_uploads/a.csv", b"abc", false),
+        &files::append("ext_uploads/a.csv", b"de", true),
+        &files::append("ext_uploads/a.csv", &big, false),
+        &files::append("ext_uploads/a.csv", &big[1..], false),
+        &files::append("ext_uploads/a.csv", &big[1..], false),
+        &files::append("ext_uploads/a.csv", &big[1..], false),
+        &files::append("ext_uploads/a.csv", &big[1..], false),
+        &files::append("ext_uploads/a.csv", b"x", false),
+        &files::keep_upload("hyscribe-upload-1", "ext_uploads/in.csv"),
+        &files::keep_upload("hyscribe-upload-1", "other/in.csv"),
+        &files::remove("ext_uploads/a.csv"),
+        &files::remove("ext_uploads/a b"),
+        &files::serve("ext_uploads/a.csv", "a.csv", None, false),
+    ])
+}
+
 /// What the host refuses off the front end's hooks, and once `init` is over.
 fn rewrite_round(_: Vec<Value>) -> Answer {
     rounds(&[
@@ -4258,6 +4390,7 @@ const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("ext_slow", Cb::Slow, 10, 1),
     ("wp_sitemaps_enabled", Cb::SitemapsOff, 10, 1),
     ("ext_rewrite", Cb::RewriteRound, 10, 1),
+    ("ext_kept", Cb::KeptRound, 10, 1),
     ("pre_get_document_title", Cb::PreTitle, 10, 1),
     ("document_title_separator", Cb::TitleSep, 10, 1),
     ("document_title_parts", Cb::TitleParts, 10, 1),
@@ -4426,6 +4559,7 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
             ("wp_ajax_ext_nonce", Cb::AjaxNonce),
             ("wp_ajax_ext_die", Cb::AjaxDie),
+            ("wp_ajax_ext_files", Cb::AjaxFiles),
             ("wp_ajax_ext_cookie", Cb::AjaxCookie),
             ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
             ("send_headers", Cb::SendHeaders),

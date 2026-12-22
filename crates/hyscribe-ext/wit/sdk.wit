@@ -1096,7 +1096,19 @@ interface image-sizes {
 /// the folder, never through a link, answers `Range` requests and streams
 /// the body, so it never enters the extension's memory and is not held to
 /// the 8 MiB of `rewrite.respond`. Answered on `parse_request` and
-/// `template_redirect` only; the request ends, as PHP's `exit` ends it.
+/// `template_redirect`, and in the `load-{$page_hook}` action of one of its
+/// admin pages once a nonce passed in the request, as a download only; the
+/// request ends, as PHP's `exit` ends it.
+///
+/// The files an extension keeps (exports it builds over several requests,
+/// the CSV an import reads in pieces, its logs) lie in a folder of its own,
+/// one of the manifest's `[uploads] folders`, which the host keeps from the
+/// web: `list`, `read`, `append`, `keep-upload` and `remove`. A file is
+/// `folder/name`, the name 1 to 128 letters, digits, `.`, `_` and `-`, no
+/// leading dot or `..`. A folder holds at most 512 files of 256 MiB; a call
+/// reads or appends at most 1 MiB or 4 MiB, a request writes at most 16 MiB.
+/// They answer in any request but an action or a cron event, and are kept on
+/// this machine whether the uploads are in a bucket or not.
 interface files {
     use types.{sdk-error};
 
@@ -1111,4 +1123,32 @@ interface files {
     /// granted, `invalid` for one that is not a plain file there or a
     /// name or type with a line break or over 255 bytes.
     serve: func(path: string, filename: string, content-type: option<string>, inline: bool) -> result<_, sdk-error>;
+
+    /// The files of a folder the manifest's `[uploads] folders` names, each
+    /// with its size and its modification time, by name: `scandir()` of it
+    /// with `filesize()` and `filemtime()`. The folder is made, and kept from
+    /// the web, where missing. `denied` for any other folder.
+    list: func(folder: string) -> result<list<tuple<string, u64, u64>>, sdk-error>;
+
+    /// `fread()` of up to `limit` bytes (at most 1 MiB) of the file `path`
+    /// from the byte `offset`; none past its end. `denied` for a path of
+    /// another folder or a name the host does not keep, `failed` for a file
+    /// that is not there.
+    read: func(path: string, offset: u64, limit: u32) -> result<list<u8>, sdk-error>;
+
+    /// `file_put_contents( $path, $bytes, FILE_APPEND )`, or without
+    /// `FILE_APPEND` when `restart` is set: `bytes` (at most 4 MiB) added to
+    /// the file, made where missing, or the file started over. Its size
+    /// after. `failed` past 512 files in the folder or 256 MiB in the file.
+    append: func(path: string, bytes: list<u8>, restart: bool) -> result<u64, sdk-error>;
+
+    /// `move_uploaded_file( $tmp_name, $path )` of a file of `$_FILES` that
+    /// arrived in this request, in an admin page: kept as `path` where none
+    /// is kept; its size. `failed` where `path` is kept already or the
+    /// request holds no such file.
+    keep-upload: func(tmp-name: string, path: string) -> result<u64, sdk-error>;
+
+    /// `wp_delete_file( $path )` of a file the extension keeps: whether one
+    /// was deleted. A link, a folder or a file that is not there is not.
+    remove: func(path: string) -> result<bool, sdk-error>;
 }

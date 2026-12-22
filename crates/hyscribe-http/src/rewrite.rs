@@ -862,7 +862,10 @@ mod tests {
             ..Settings::default()
         };
         let catalog = rules(&settings);
-        assert_eq!(query(&catalog, &format!("ext_plain/([^/]+)/ext-api{ep}")), None);
+        assert_eq!(
+            query(&catalog, &format!("ext_plain/([^/]+)/ext-api{ep}")),
+            None
+        );
         assert!(query(&catalog, "ext_plain/([^/]+)/embed/?$").is_some());
         let dated = [Registered::Endpoint(Endpoint {
             name: "ext-md".into(),

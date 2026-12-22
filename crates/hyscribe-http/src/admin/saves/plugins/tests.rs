@@ -3984,10 +3984,7 @@ async fn the_extension_s_endpoints_give_their_query_vars() {
             let page = page_of(response).await;
             let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
             if (status.as_str(), kind.as_str(), page.as_str()) != (row[2], row[3], php.as_str()) {
-                failures.push(format!(
-                    "{state} {}: {status} {kind} {page:.200}",
-                    row[1]
-                ));
+                failures.push(format!("{state} {}: {status} {kind} {page:.200}", row[1]));
             }
             seen += 1;
         }
@@ -4036,12 +4033,7 @@ async fn an_answer_without_a_status_keeps_the_pages_own() {
         let response = live(&site, uri, "").await;
         got.push((response.status().as_u16(), page_of(response).await));
     }
-    let expected = [
-        (200, "core"),
-        (404, "core"),
-        (200, "keep"),
-        (200, "keep"),
-    ];
+    let expected = [(200, "core"), (404, "core"), (200, "keep"), (200, "keep")];
     let expected: Vec<(u16, String)> = expected.iter().map(|(n, s)| (*n, (*s).into())).collect();
     assert_eq!(got, expected);
 }

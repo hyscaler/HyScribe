@@ -41,7 +41,7 @@ actions = [
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after",
+  "comment_form_logged_in_after", "restrict_manage_users",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -58,7 +58,7 @@ filters = [
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
   "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items", "wp_nav_menu_objects",
-  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups", "ext_random", "ext_constants",
+  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "views_users", "user_row_actions", "illegal_user_logins", "ext_lookups", "ext_random", "ext_constants",
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",

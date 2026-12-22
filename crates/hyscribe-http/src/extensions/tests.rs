@@ -1912,9 +1912,10 @@ async fn an_extension_s_writes_are_counted() {
     assert_eq!(counted("count-lock"), Some(1));
     assert_eq!(counted("count-write"), Some(3));
     // A table change is counted for every extension: the three above.
+    // Read first, the count only growing while other tests run beside this.
+    let mine = live.writes("count-write");
     let after = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
     assert!(after >= before + 3);
-    let mine = live.writes("count-write");
     assert!(mine >= 3 + before + 3 && mine <= 3 + after);
     assert_eq!(counted("count-other"), None);
     assert!(live.writes("count-other") >= before + 3);

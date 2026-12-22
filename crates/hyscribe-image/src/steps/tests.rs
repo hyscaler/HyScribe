@@ -173,6 +173,19 @@ fn what_is_over_a_limit_is_an_error() {
         within(&flat, Limits::default()),
         error("image_resize_error")
     );
+    let low = [
+        Step::Crop {
+            from: (0, 0),
+            size: (10, 1),
+            to: (0, 0),
+        },
+        Step::Crop {
+            from: (0, 0),
+            size: (0, 0),
+            to: (1, 0),
+        },
+    ];
+    assert_eq!(within(&low, Limits::default()), error("image_resize_error"));
     let thin = Step::Crop {
         from: (0, 0),
         size: (-1, -1),
@@ -215,6 +228,25 @@ fn a_call_s_work_is_bounded() {
     assert_eq!(within(&steps), Ok(()));
     steps.insert(0, Step::Flip(true, false));
     assert_eq!(within(&steps), Err(Stop::Bounds));
+    // What a step makes counts where it is more than it is made from.
+    let mut steps = flips(13);
+    steps.extend([small.clone(), whole.clone(), small, whole]);
+    assert_eq!(within(&steps), Err(Stop::Bounds));
+    let (_, turned) = made(&png, &[Step::Rotate(45.0)]).unwrap();
+    let canvas = Limits {
+        area: u64::from(turned.0) * u64::from(turned.1),
+        ..Limits::default()
+    };
+    let upright = Step::Crop {
+        from: (0, 0),
+        size: (width.cast_signed(), height.cast_signed()),
+        to: (0, 0),
+    };
+    let mut turns = [Step::Rotate(45.0), upright].repeat(8);
+    let within = |steps: &[Step]| run(&png, steps, &canvas, &NoHooks, soon()).map(|_| ());
+    assert_eq!(within(&turns), Ok(()));
+    turns.push(Step::Rotate(45.0));
+    assert_eq!(within(&turns), Err(Stop::Bounds));
     // The memory limit bounds it where the area does not.
     let memory = Limits {
         memory: area * (WORKING + 8),

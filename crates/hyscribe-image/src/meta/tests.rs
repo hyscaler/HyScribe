@@ -334,6 +334,17 @@ fn resets_the_orientation_alone() {
         reset_orientation(&mut whole);
         assert_ne!(whole, before);
     }
+    // The block after others, one of them XMP and one no metadata at all.
+    let block = with_exif(&three_entries(false));
+    let segment = |marker: u8, body: &[u8]| {
+        let length = (body.len() + 2) as u16;
+        [&[0xFF, marker][..], &length.to_be_bytes(), body].concat()
+    };
+    let (xmp, note) = (segment(0xE1, b"http://ns"), segment(0xE2, b"Exif\0\0none"));
+    let mut photo = [&block[..2], &xmp, &note, &block[2..]].concat();
+    assert_eq!(exif_orientation(&photo), Some(6));
+    reset_orientation(&mut photo);
+    assert_eq!(exif_orientation(&photo), Some(1));
     // A block cut short of its directory's place, and one with no
     // orientation.
     let mut other = three_entries(false);

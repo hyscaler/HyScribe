@@ -1197,11 +1197,11 @@ impl Grants {
     }
 
     /// The file `path` of the uploads folder, `serve_folders`' folder and
-    /// any depth below it, never a hidden step.
+    /// any depth below it, never a hidden step or an empty one.
     pub(crate) fn serve(&self, path: &str) -> Result<(), String> {
         let inside = |folder: &String| {
             path.strip_prefix(folder.as_str())
-                .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+                .is_some_and(|rest| rest.starts_with('/'))
         };
         allow(
             uploaded(path) && self.serve_folders.iter().any(inside),

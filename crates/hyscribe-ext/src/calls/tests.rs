@@ -1506,3 +1506,27 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
+
+/// A type to send a file as is `type/subtype` of header token characters.
+#[test]
+fn a_media_type_is_two_tokens() {
+    for kind in ["text/plain", "application/x-ext", "image/svg+xml", "a/b"] {
+        assert!(media_type(kind), "{kind}");
+    }
+    for kind in [
+        "",
+        "text",
+        "text/",
+        "/plain",
+        "/",
+        "te xt/plain",
+        "text/pl ain",
+        "text/plain;x=y",
+        "text/plain/x",
+        "text\n/plain",
+        "t\u{e9}xt/plain",
+        "text/pl\u{e9}in",
+    ] {
+        assert!(!media_type(kind), "{kind:?}");
+    }
+}

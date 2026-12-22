@@ -410,10 +410,11 @@ pub(crate) fn core_capability(cap: &str) -> bool {
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
 /// let through; or whose answer decides a check: a grant of their own.
-const SENSITIVE: [&str; 37] = [
+const SENSITIVE: [&str; 38] = [
     "after_password_reset",
     "authenticate",
     "determine_current_user",
+    "heartbeat_received",
     "lostpassword_errors",
     "lostpassword_user_data",
     "map_meta_cap",

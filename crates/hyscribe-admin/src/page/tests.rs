@@ -231,6 +231,37 @@ fn the_footer_text_goes_through_its_filter() {
     );
 }
 
+/// `admin_body_class` starts from nothing and what it answers comes before
+/// the screen's own classes, printed through `esc_attr()`.
+#[test]
+fn the_body_class_goes_through_its_filter() {
+    let body = |html: &str| {
+        let at = html.find("<body class=\"").unwrap() + 13;
+        html[at..at + html[at..].find('"').unwrap()].to_string()
+    };
+    let plain = body(&render(&site(), &page(&[], "", "")));
+    let answers = [(
+        "admin_body_class",
+        Value::String(b"woocommerce-admin <b>x</b>".to_vec()),
+    )];
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded(&answers, || render(&site(), &page(&[], "", "")));
+    let shown = body(&html);
+    assert_eq!(
+        shown,
+        plain.replacen(
+            "wp-admin wp-core-ui no-js ",
+            "wp-admin wp-core-ui no-js woocommerce-admin &lt;b&gt;x&lt;/b&gt; ",
+            1
+        )
+    );
+    let given = fired.iter().find(|(hook, ..)| hook == "admin_body_class");
+    assert_eq!(
+        given.map(|(_, value, args)| (value, args.len())),
+        Some((&Value::String(Vec::new()), 0))
+    );
+}
+
 /// `get_user_setting()`'s `mfold` folds the menu and a truthy `unfold` stops
 /// it folding by itself; the cookie wins over the stored settings.
 #[test]

@@ -102,6 +102,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "user_request_key_expiration",
         "post_password_required",
         "wp_handle_upload",
+        // It hands the extension what each page sends on a timer.
+        "heartbeat_received",
     ];
     for hook in around {
         let mut named = grants();

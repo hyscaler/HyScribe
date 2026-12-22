@@ -494,10 +494,14 @@ HyScribe needs a `.env` in its folder with the database and, for a login to work
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-go-0.1.0.hyx
-Installed HyScribe Hello (Go) 0.1.0 into plugins/hyscribe-hello-go/, standing in for hyscribe-hello-go/hyscribe-hello-go.php, unsigned (no signature out/hyscribe-hello-go-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello (Go) 0.1.0 into plugins/hyscribe-hello-go/, standing in for hyscribe-hello-go/hyscribe-hello-go.php, unsigned (no signature out/hyscribe-hello-go-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-go` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
-The package is read and its component loaded once with its grants and its `init` run, so a package that does not load changes nothing. Activate it on the Plugins screen, `/hs-admin/plugins`, as an administrator; approving the grants writes `approved.ext.toml`, adds the plugin to `active_plugins` and runs `Activate`, after which `wp_hello_log` exists. Signing, the browser install and deleting are the same as for any extension: [section 12 of the Rust guide](../rust/plugins.md#12-install-and-activate).
+The package is read and its component loaded once with its grants and its `init` run, so a package that does not load changes nothing. Activate it on the Plugins screen, `/hs-admin/plugins`, as an administrator; deciding its permissions on the Permissions screen it opens writes `grants.txt` (ADR 0032), and activating adds the plugin to `active_plugins` and runs `Activate`, after which `wp_hello_log` exists. Signing, the browser install and deleting are the same as for any extension: [section 12 of the Rust guide](../rust/plugins.md#12-install-and-activate).
 
 Without a browser, log in with curl at `/hs-login` (the form needs the cookie `hyscribe_test_cookie=WP Cookie check`), fetch `/hs-admin/plugins` and follow the Activate link, which carries a nonce. The administrator's REST nonce is in `wpApiSettings` on the dashboard.
 

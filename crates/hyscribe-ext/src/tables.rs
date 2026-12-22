@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
+use hyscribe_sqlcheck::{CoreIndex, NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
 
 /// `[database]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,13 +22,20 @@ pub struct Tables {
     /// `personal`: the [`hyscribe_sqlcheck::PERSONAL`] columns of the tables
     /// it reads.
     pub personal: bool,
+    /// `indexes`: the indexes it adds to WordPress's tables, each
+    /// `table.name(column,column)` (SDK 0.9, the exception of ADR 0003).
+    pub indexes: BTreeSet<String>,
 }
+
+/// The most indexes an extension adds to WordPress's tables, each a cost to
+/// every write of its table.
+const MAX_INDEXES: usize = 8;
 
 /// The longest name, so `{prefix}{name}` fits 64 bytes with a prefix of 16.
 const MAX_NAME: usize = 48;
 
 /// What reading the core table `name` shows, none for another table.
-fn shows(name: &str) -> Option<&'static str> {
+pub(crate) fn shows(name: &str) -> Option<&'static str> {
     let core = WHOLE_CORE.iter().chain(&SCOPED_CORE);
     core.into_iter()
         .find(|(core, _)| *core == name)
@@ -37,7 +44,7 @@ fn shows(name: &str) -> Option<&'static str> {
 
 /// Whether `name` is one of WordPress's tables, a single site's or a
 /// network's.
-fn core(name: &str) -> bool {
+pub(crate) fn core(name: &str) -> bool {
     shows(name).is_some() || NETWORK_CORE.contains(&name)
 }
 
@@ -109,11 +116,39 @@ impl Tables {
                 "{name} is WordPress's: the [users] and meta interfaces write it"
             ));
         }
-        Ok(())
+        self.check_indexes()
+    }
+
+    /// The checks of `indexes`: each of the form the host takes, on a
+    /// core table and not named as one of WordPress's own, no name twice.
+    fn check_indexes(&self) -> Result<(), String> {
+        let mut names = BTreeSet::new();
+        for declared in &self.indexes {
+            let Some(index) = CoreIndex::read(declared) else {
+                return Err(format!(
+                    "[database] indexes {declared} is not table.name(column,column) of one of WordPress's tables, with a name that is not WordPress's"
+                ));
+            };
+            if !names.insert((index.table().to_owned(), index.name().to_owned())) {
+                return Err(format!("[database] indexes names {declared} twice"));
+            }
+        }
+        match names.len() > MAX_INDEXES {
+            true => Err(format!("[database] indexes takes at most {MAX_INDEXES}")),
+            false => Ok(()),
+        }
+    }
+
+    /// The declared index `name`, as `table.name`.
+    pub(crate) fn index(&self, name: &str) -> Result<CoreIndex, String> {
+        let found = self
+            .core_indexes()
+            .find(|index| format!("{}.{}", index.table(), index.name()) == name);
+        found.ok_or_else(|| format!("{name} is not in the manifest's [database] indexes"))
     }
 
     /// What the Plugins screen lists before activation.
-    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 4] {
+    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 5] {
         let shown = |name: &String| match shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.clone(),
@@ -138,6 +173,10 @@ impl Tables {
                 "Personal data in the database",
                 personal.into_iter().collect(),
             ),
+            (
+                "Indexes it adds to WordPress's tables",
+                self.indexes.iter().cloned().collect(),
+            ),
         ]
     }
 
@@ -149,10 +188,37 @@ impl Tables {
         }
     }
 
+    /// The declared indexes, read.
+    fn core_indexes(&self) -> impl Iterator<Item = CoreIndex> {
+        self.indexes
+            .iter()
+            .filter_map(|index| CoreIndex::read(index))
+    }
+
+    /// Whether it declares an index of `index`'s name on its table.
+    pub(crate) fn names_index(&self, index: &CoreIndex) -> bool {
+        self.core_indexes().any(|other| same(index, &other))
+    }
+
+    /// The index it declares under a name `other` gives to other columns.
+    pub(crate) fn index_clash(&self, other: &Tables) -> Option<&String> {
+        let clashes = |mine: &CoreIndex| {
+            let mut theirs = other.core_indexes();
+            theirs.any(|their| same(mine, &their) && !mine.is_on(their.columns()))
+        };
+        let mut declared = self.indexes.iter();
+        declared.find(|index| CoreIndex::read(index).is_some_and(|index| clashes(&index)))
+    }
+
     /// The own names it shares with `other`'s.
     pub fn clashes<'a>(&'a self, other: &'a Tables) -> impl Iterator<Item = &'a String> {
         self.own.intersection(&other.own)
     }
+}
+
+/// Whether the two are one index to the server, by table and name.
+fn same(one: &CoreIndex, other: &CoreIndex) -> bool {
+    (one.table(), one.name()) == (other.table(), other.name())
 }
 
 #[cfg(test)]

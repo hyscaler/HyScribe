@@ -88,6 +88,32 @@ $media_delete = function ( $id ) use ( $media_content, $media_ajax ) {
 	);
 };
 
+// wp_ajax_image_editor()'s restore of the attachment `$id`, after `$sql`: the
+// backup sizes of an edit are rows of the setup, and the suffix of the
+// copies it keeps (`full-<time><rand>`) is masked.
+$media_restore = function ( $id, $sql = '', $nothing = false ) use ( $media_content_with, $media_ajax ) {
+	return array(
+		'nothing' => $nothing,
+		'setup'   => $media_content_with( $sql ),
+		'action'  => function () use ( $media_ajax, $id ) {
+			$media_ajax(
+				'image-editor',
+				array(
+					'postid'      => (string) $id,
+					'do'          => 'restore',
+					'_ajax_nonce' => wp_create_nonce( "image_editor-$id" ),
+				)
+			);
+		},
+	);
+};
+
+// A backup of the sizes an edit replaced, as `wp_save_image()` keeps them.
+$media_backup = function ( $id, $sizes ) {
+	return 'INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (' . (int) $id
+		. ", '_wp_attachment_backup_sizes', '" . str_replace( "'", "''", serialize( $sizes ) ) . "')";
+};
+
 // upload.php's bulk action `$doaction` on `$ids`, with the request's `$more`.
 $media_bulk = function ( $doaction, $ids, $more = array() ) use ( $media_content, $admin_code, $admin_run ) {
 	return array(
@@ -227,6 +253,73 @@ return array(
 	'media-delete-post-song'                   => $media_delete( 817 ),
 	'media-delete-post-media-trash'            => $media_delete( 801 ),
 	'media-delete-post-trashed-media-trash'    => $media_delete( 810 ),
+	'media-image-restore'                      => $media_restore(
+		812,
+		$media_backup(
+			812,
+			array(
+				'full-orig'      => array(
+					'width'    => 2560,
+					'height'   => 1280,
+					'filesize' => 600000,
+					'file'     => 'big.jpg',
+				),
+				'thumbnail-orig' => array(
+					'file'      => 'big-orig-150x150.jpg',
+					'width'     => 150,
+					'height'    => 150,
+					'mime-type' => 'image/jpeg',
+					'filesize'  => 4000,
+				),
+			)
+		)
+	),
+	'media-image-restore-sizes'                => $media_restore(
+		801,
+		$media_backup(
+			801,
+			array(
+				'thumbnail-orig' => array(
+					'file'      => 'sunset-orig-150x150.jpg',
+					'width'     => 150,
+					'height'    => 150,
+					'mime-type' => 'image/jpeg',
+				),
+				'medium-orig'    => array(
+					'file'      => 'sunset-300x150.jpg',
+					'width'     => 300,
+					'height'    => 150,
+					'mime-type' => 'image/jpeg',
+				),
+			)
+		)
+	),
+	'media-image-restore-inconsistent'         => $media_restore(
+		812,
+		$media_backup( 812, array( 'full-orig' => array( 'width' => 100, 'height' => 50, 'file' => 'big-scaled.jpg' ) ) )
+	),
+	'media-image-restore-unchanged'            => $media_restore(
+		812,
+		$media_backup(
+			812,
+			array(
+				'full-orig'      => array(
+					'width'  => 2560,
+					'height' => 1280,
+					'file'   => 'big-scaled.jpg',
+				),
+				'thumbnail-orig' => array(
+					'file'      => 'big-150x150.jpg',
+					'width'     => 150,
+					'height'    => 150,
+					'mime-type' => 'image/jpeg',
+					'filesize'  => 4000,
+				),
+			)
+		),
+		true
+	),
+	'media-image-restore-no-backup'            => $media_restore( 801, '', true ),
 	'media-bulk-delete'                        => $media_bulk( 'delete', array( 801, 802 ) ),
 	'media-bulk-delete-media-trash'            => $media_bulk( 'delete', array( 801, 810 ) ),
 	'media-bulk-trash-media-trash'             => $media_bulk( 'trash', array( 801, 802 ) ),

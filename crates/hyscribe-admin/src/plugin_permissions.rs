@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The permissions screen of an installed plugin (ADR 0032), HyScribe's
+//! own: each permission its manifest asks for, grouped as the Plugins
+//! screen groups them, approved or refused with a checkbox. Required ones
+//! are shown checked and cannot be unchecked.
+
+use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_phpser::urlencode;
+
+use crate::admin_bar::BarSite;
+use crate::list_table::wp_nonce_field;
+use crate::menu::Screen;
+use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
+use crate::posts::{Answer, PostsSite};
+use crate::text;
+
+const OVERVIEW: &str = "<p>A plugin runs with the permissions approved on this screen. A refused permission is withheld: the plugin&#8217;s calls that need it are refused, and what it would register with it is left out. Permissions not yet decided are withheld until they are.</p><p>A permission the plugin requires cannot be refused: it does not run without it. Approving a permission asks for your password.</p><p>Changes take effect from the next request. An update that asks for more leaves the new permissions undecided, and the plugin runs without them until they are approved.</p>";
+
+/// Where a permission stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Approved.
+    Approved,
+    /// Refused.
+    Refused,
+    /// Not decided yet.
+    Pending,
+}
+
+/// A permission as the screen lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permission {
+    /// Its name, which the form posts: `http.hosts:api.example`.
+    pub item: String,
+    /// The group it is listed under.
+    pub heading: &'static str,
+    /// What it gives, in words.
+    pub words: String,
+    /// Whether the plugin requires it.
+    pub required: bool,
+    /// Where it stands.
+    pub standing: Standing,
+    /// Whether it is shown unchecked while undecided.
+    pub cautious: bool,
+}
+
+/// The plugin the screen decides for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Permissions {
+    /// `Plugin Name`.
+    pub name: String,
+    /// `Version`.
+    pub version: String,
+    /// The plugin file, as `active_plugins` names it.
+    pub file: String,
+    /// The SHA-256 of the manifest shown, which the save checks.
+    pub sha256: String,
+    /// Its permissions, each group's together.
+    pub items: Vec<Permission>,
+    /// Why it does not run with what is decided, if it does not.
+    pub stopped: Option<String>,
+    /// Whether the save activates it.
+    pub activate: bool,
+}
+
+/// What the screen says above the form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said<'a> {
+    /// Nothing.
+    Nothing,
+    /// The save went through.
+    Saved,
+    /// The save was refused, with why.
+    Refused(&'a str),
+}
+
+/// The menu's place of the screen: under Plugins.
+const SCREEN: Screen<'static> = Screen {
+    pagenow: "plugin-permissions.php",
+    typenow: "",
+    taxonomy: "",
+    parent_file: Some("plugins.php"),
+    submenu_file: Some("plugins.php"),
+    plugin_page: None,
+};
+
+/// The screen's URL for `file`, with `activate=1` when the save activates.
+pub fn url(site: &dyn PostsSite, file: &str, activate: bool) -> String {
+    let plugin = text(&urlencode(file.as_bytes()));
+    let activate = if activate { "&activate=1" } else { "" };
+    BarSite::admin_url(
+        site,
+        &format!("plugin-permissions.php?plugin={plugin}{activate}"),
+    )
+}
+
+/// The nonce action of the save for `file`.
+pub fn nonce_action(file: &str) -> String {
+    format!("plugin-permissions_{file}")
+}
+
+/// The screen of `plugin`, with what the last save said.
+pub fn plugin_permissions(
+    site: &dyn PostsSite,
+    request: &Request,
+    plugin: &Permissions,
+    said: Said,
+) -> Answer {
+    // Refused as the Plugins screen refuses, before anything is shown.
+    if !site.can("activate_plugins") {
+        return Answer::from_page(None);
+    }
+    let name = esc_html(plugin.name.as_bytes());
+    let mut content = format!("<div class=\"wrap\"><h1>Permissions for {name}</h1>\n");
+    let notice = match said {
+        Said::Nothing => String::new(),
+        Said::Saved => wp_admin_notice(
+            "<p>Permissions saved.</p>",
+            "",
+            "notice-success is-dismissible",
+            false,
+            "",
+        ),
+        Said::Refused(why) => wp_admin_notice(
+            &format!("<p>Nothing was changed: {}.</p>", esc_html(why.as_bytes())),
+            "",
+            "notice-error",
+            false,
+            "",
+        ),
+    };
+    content.push_str(&notice);
+    if let Some(why) = &plugin.stopped {
+        content.push_str(&wp_admin_notice(
+            &format!(
+                "<p><strong>This plugin does not run:</strong> {}.</p>",
+                esc_html(why.as_bytes())
+            ),
+            "",
+            "notice-warning inline",
+            false,
+            "",
+        ));
+    }
+    content.push_str(&format!(
+        "<p>{name} {} asks for the permissions below. Check the ones you allow.</p>\n",
+        esc_html(plugin.version.as_bytes())
+    ));
+    content.push_str(&form(site, request, plugin));
+    content.push_str("</div>\n");
+    let help = [HelpTab {
+        id: "overview",
+        title: "Overview",
+        content: OVERVIEW,
+    }];
+    let page = Page {
+        screen: SCREEN,
+        id: "plugin-permissions",
+        title: "Plugin Permissions",
+        help: &help,
+        sidebar: "",
+        screen_options: "",
+        styles: &[],
+        scripts: &[],
+        late_scripts: &[],
+        script_data: &[],
+        script_after: &[],
+        late_styles: &[],
+        admin_head: "",
+        admin_footer: "",
+        footer_scripts: "",
+        content: &content,
+        canonical: request.canonical,
+        origin: request.origin,
+        view: None,
+    };
+    Answer::from_page(admin_page(site, &page, request.browser))
+}
+
+/// The form: a row of checkboxes for each group, the password and the
+/// button.
+fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String {
+    let action = url(site, &plugin.file, plugin.activate);
+    let mut rows = String::new();
+    let mut at = 0;
+    for group in plugin.items.chunk_by(|a, b| a.heading == b.heading) {
+        let first = group.first().map_or("", |item| item.heading);
+        let boxes: Vec<String> = group
+            .iter()
+            .enumerate()
+            .map(|(n, item)| checkbox(item, at + n))
+            .collect();
+        let sensitive = if first == "Sensitive hooks" {
+            "<div class=\"notice notice-warning inline\"><p>They can change who is logged in, what they may do, or what is filtered.</p></div>"
+        } else {
+            ""
+        };
+        rows.push_str(&format!(
+            "<tr>\n<th scope=\"row\">{0}</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>{0}</span></legend>{1}</fieldset>{sensitive}</td>\n</tr>\n",
+            first,
+            boxes.join("<br />\n"),
+        ));
+        at += group.len();
+    }
+    let button = if plugin.activate {
+        "Activate with these permissions"
+    } else {
+        "Save Changes"
+    };
+    format!(
+        "<form method=\"post\" action=\"{}\">\n{}<input type=\"hidden\" name=\"package\" value=\"{}\" />\n<table class=\"form-table\" role=\"presentation\">\n{rows}<tr>\n<th scope=\"row\"><label for=\"pass\">Your password</label></th>\n<td><input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" aria-describedby=\"pass-description\" />\n<p class=\"description\" id=\"pass-description\">Needed when you approve a permission.</p></td>\n</tr>\n</table>\n<p class=\"submit\"><input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button button-primary\" value=\"{button}\" /></p></form>\n",
+        text(&esc_url(action.as_bytes())),
+        wp_nonce_field(site, &nonce_action(&plugin.file), "_wpnonce", request.uri),
+        esc_attr(plugin.sha256.as_bytes()),
+    )
+}
+
+/// One permission's checkbox: checked when approved, and when undecided
+/// unless it is a cautious one; a required one checked and disabled.
+fn checkbox(item: &Permission, n: usize) -> String {
+    let checked = match item.standing {
+        Standing::Approved => true,
+        Standing::Refused => false,
+        Standing::Pending => !item.cautious,
+    };
+    let checked = if checked || item.required {
+        " checked='checked'"
+    } else {
+        ""
+    };
+    let disabled = if item.required {
+        " disabled='disabled'"
+    } else {
+        ""
+    };
+    let note = match (item.required, item.standing) {
+        (true, _) => " <span class=\"description\">Required by this plugin</span>",
+        (false, Standing::Pending) => " <span class=\"description\">Not yet decided</span>",
+        (false, _) => "",
+    };
+    format!(
+        "<label for=\"permission-{n}\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-{n}\" value=\"{}\"{checked}{disabled} /> {}</label>{note}",
+        esc_attr(item.item.as_bytes()),
+        esc_html(item.words.as_bytes()),
+    )
+}
+
+#[cfg(test)]
+mod tests;

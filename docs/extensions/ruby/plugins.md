@@ -430,14 +430,18 @@ HyScribe needs a `.env` in its folder with the database and the eight keys and s
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-ruby-0.1.0.hyx
-Installed HyScribe Hello (Ruby) 0.1.0 into plugins/hyscribe-hello-ruby/, standing in for hyscribe-hello-ruby/hyscribe-hello-ruby.php, unsigned (no signature out/hyscribe-hello-ruby-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello (Ruby) 0.1.0 into plugins/hyscribe-hello-ruby/, standing in for hyscribe-hello-ruby/hyscribe-hello-ruby.php, unsigned (no signature out/hyscribe-hello-ruby-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-ruby` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 The package is read and its component loaded once, with its grants and its `init` run, so a package whose Ruby raises at load changes nothing: the error is the Ruby exception's full message, for example `Refused("eval:201:in 'HyScribe::Native.add_hook': denied: the_content is not in the manifest (HyScribe::Error) from plugin.rb:22:in '<main>' ...")`. Signing for your own site and the registry are the same as for any language, see [the Rust guide](../rust/plugins.md#what-signing-means-for-you).
 
 ### Activate
 
-Activation is on the Plugins screen, `/hs-admin/plugins`, as an administrator, which shows the grants and writes `approved.ext.toml`. Without a browser, log in at `/hs-login` and follow the Activate link, which carries a nonce:
+Activation is on the Plugins screen, `/hs-admin/plugins`, as an administrator, after its permissions are decided on its Permissions screen, which activation opens, or with `./hyscribe plugin grants <id> --approve-all` (ADR 0032). Without a browser, decide them with that command, then log in at `/hs-login` and follow the Activate link, which carries a nonce:
 
 ```sh
 B=http://127.0.0.1:18471

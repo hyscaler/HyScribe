@@ -29,6 +29,7 @@ use crate::redirect::wp_validate_redirect;
 mod comments;
 pub(super) mod dashboard;
 pub(super) mod heartbeat;
+mod image_editor;
 pub(super) mod media;
 pub(super) mod options;
 pub(super) mod plugins;
@@ -68,7 +69,7 @@ pub(super) type Saving<'a, T = Answer> = Pin<Box<dyn Future<Output = Result<T, S
 
 /// What a handler reads of the site and the current user as the checks
 /// read them, not seeing the action's writes; each call goes through [`read`].
-pub(super) trait Acting: ActionSite {
+pub(crate) trait Acting: ActionSite {
     /// `admin_url( $path )`.
     fn admin_url(&self, path: &str) -> String;
     /// `get_comment_link()` of the comment `id`.
@@ -98,12 +99,16 @@ pub(super) trait Acting: ActionSite {
     fn settle_files(&self, _committed: bool) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
+    /// The uploads folder, where an activation's extensions place files.
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>>;
     /// The extensions' database accounts, where the site makes them.
     fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
     /// Notes that the action made the extension `id`'s account.
     fn account_made(&self, id: &str);
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
+    /// The names of the image sizes themes and extensions added.
+    fn added_image_names(&self) -> Vec<String>;
     /// The sidebars the request's active theme registered.
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
@@ -120,6 +125,10 @@ pub(super) trait Mailed {
 impl Acting for Admin<'_> {
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
+    }
+    fn added_image_names(&self) -> Vec<String> {
+        let added = self.site.added_image_sizes();
+        added.into_iter().map(|size| size.name).collect()
     }
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         let running = self.site.running.as_ref();
@@ -161,6 +170,9 @@ impl Acting for Admin<'_> {
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.site.extensions.as_deref()
+    }
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
+        self.site.uploads.clone()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         self.site.accounts.as_deref()
@@ -208,6 +220,9 @@ pub(super) enum Ajax {
     PostRow(u64),
     /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )`.
     Attachment(u64),
+    /// `wp_ajax_image_editor()`'s answer to a restore of the attachment: the
+    /// message and the panel as the rows left it.
+    ImageEditor(u64, image_editor::Message),
 }
 
 /// The handler of `action` (as `hyscribe_admin::actions::action` names it)
@@ -271,6 +286,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"save-attachment" => Some(media::save_attachment),
         b"save-attachment-compat" => Some(media::save_attachment_compat),
         b"delete-post" => Some(media::delete_post),
+        b"image-editor" => Some(image_editor::image_editor),
         b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
@@ -297,6 +313,7 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::TermAdded(taxonomy, added) => (XML, term_added(admin, taxonomy, &added, &referer())),
         Ajax::CommentRow(row) => (XML, row.sent(admin, asked)),
         Ajax::PostRow(id) => (HTML, post_row(admin, asked, id)),
+        Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),
         Ajax::Attachment(id) => {
             let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
             reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
@@ -312,6 +329,32 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         }
     };
     ajax_text(StatusCode::OK, kind, body.into_bytes())
+}
+
+/// `wp_ajax_image_editor()`'s answer after a restore: the panel over the
+/// rows as they are now, with the message, as `wp_send_json_success()` or,
+/// for an error, `wp_send_json_error()`.
+fn image_editor_served(admin: &Admin, id: u64, message: image_editor::Message) -> Response {
+    use hyscribe_admin::media::image_editor::Note;
+    let mut reads = LoginReads::new(admin.site, Handle::current(), admin.reads.now);
+    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let fresh = Admin::new(&reads, admin.site, admin.user.clone());
+    let (note, name, said, success) = match message {
+        image_editor::Message::Msg(said) => (Note::Msg(said), "msg", said, true),
+        image_editor::Message::Error(said) => (Note::Error(said), "error", said, false),
+    };
+    let html = match super::media::printed_editor(&fresh, id, Some(note)) {
+        None => return super::not_ported(),
+        Some(Err(died)) => return ajax_text(StatusCode::OK, HTML, died.into()),
+        Some(Ok(html)) => html,
+    };
+    let data = super::object(vec![
+        ("message", super::object(vec![(name, super::text(said))])),
+        ("html", super::text(html)),
+    ]);
+    let json = super::object(vec![("success", Value::Bool(success)), ("data", data)]);
+    let json = hyscribe_phpser::json_encode(&json).unwrap_or_default();
+    ajax_text(StatusCode::OK, JSON, json)
 }
 
 /// `wp_ajax_inline_save()`'s row of the post `id`, on the list `screen`
@@ -340,7 +383,7 @@ fn id_of(value: Option<&Value>) -> u64 {
     u64::try_from(value.map_or(0, Value::to_int)).unwrap_or_default()
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(super) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 

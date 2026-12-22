@@ -104,6 +104,135 @@ fn in_init() -> wasmtime::Store<State> {
     )
 }
 
+/// A store in `init` whose manifest grants every name in `names`.
+fn granting(names: &[String]) -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        post_types: names.iter().cloned().collect(),
+        taxonomies: names.iter().cloned().collect(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    State::store(
+        &engine,
+        (&grants, &slug),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    )
+}
+
+/// An extension registers at most 64 post types and 64 taxonomies; a name
+/// registered again replaces the first, in its place, as a PHP array's key
+/// does.
+#[test]
+fn types_are_bounded_and_registered_again_in_place() {
+    let names: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let kind = |state: &mut State, name: &str, args: &str| {
+        register_post_type(state, (name.into(), args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(kind(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 post types".into(),
+    ));
+    assert_eq!(kind(state, "t64", "{}"), many);
+    assert_eq!(kind(state, "t3", r#"{"public":true}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.post_types.len(), 64);
+    assert_eq!(registered.order.len(), 64);
+    assert_eq!(registered.post_types[3].0, "t3");
+    assert_eq!(
+        json_encode(&registered.post_types[3].1),
+        Some(br#"{"public":true}"#.to_vec())
+    );
+    let tax = |state: &mut State, name: &str, args: &str| {
+        register_taxonomy(state, (name.into(), vec!["t0".into()], args.into()))
+    };
+    for name in &names[..64] {
+        assert_eq!(tax(state, name, "{}"), Ok(()));
+    }
+    let many = Err(SdkError::Invalid(
+        "an extension registers at most 64 taxonomies".into(),
+    ));
+    assert_eq!(tax(state, "t64", "{}"), many);
+    assert_eq!(tax(state, "t5", r#"{"public":false}"#), Ok(()));
+    let registered = &state.registered;
+    assert_eq!(registered.taxonomies.len(), 64);
+    assert_eq!(registered.order.len(), 128);
+    assert_eq!(registered.taxonomies[5].name, "t5");
+    assert_eq!(
+        json_encode(&registered.taxonomies[5].args),
+        Some(br#"{"public":false}"#.to_vec())
+    );
+}
+
+/// A slug is plain: a rewrite slug and a string `has_archive` that hold
+/// regex syntax, or run past 128 bytes, are refused; the paths shops use,
+/// with rewrite tags and non-Latin letters, are not.
+#[test]
+fn slugs_hold_no_regex_syntax() {
+    let names = ["a".to_string()];
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let refused = Err(SdkError::Invalid(
+        "a slug is at most 128 letters, digits, _, - and /, with %tags%".into(),
+    ));
+    let long = "a".repeat(129);
+    let bad = [
+        "(.*)", "a.b", "a|b", "a b", "/a", "a/", "a//b", "%a", "%%", "%A%", "%a b%", "a%", &long,
+        "a?", "a$", "^a", "[a]",
+    ];
+    for slug in bad {
+        let rewrite = format!(r#"{{"rewrite":{{"slug":"{slug}"}}}}"#);
+        let archive = format!(r#"{{"has_archive":"{slug}"}}"#);
+        for args in [rewrite, archive] {
+            let kind = register_post_type(state, ("a".into(), args.clone()));
+            assert_eq!(kind, refused, "{args}");
+            let tax = register_taxonomy(state, ("a".into(), Vec::new(), args.clone()));
+            assert_eq!(tax, refused, "{args}");
+        }
+    }
+    let good = [
+        "shop",
+        "product-category",
+        "shop/%product_cat%",
+        "a/b/c",
+        &"a".repeat(128),
+        "produit_é",
+        "商品",
+        "%a-b%/x",
+    ];
+    for slug in good {
+        let args = format!(r#"{{"rewrite":{{"slug":"{slug}"}},"has_archive":"{slug}"}}"#);
+        assert_eq!(
+            register_post_type(state, ("a".into(), args)),
+            Ok(()),
+            "{slug}"
+        );
+    }
+    let by_hand = |args: &str| crate::slugs_valid(&json_decode(args.as_bytes()).unwrap());
+    assert!(by_hand(r#"{"rewrite":{"slug":"shop/%product_cat%"}}"#));
+    assert!(!by_hand(r#"{"has_archive":"(.*)"}"#));
+    // Not strings: no slug to check.
+    for args in [
+        r#"{"has_archive":true,"rewrite":{"slug":""}}"#,
+        r#"{"has_archive":false,"rewrite":false}"#,
+        r#"{"rewrite":{"slug":null},"has_archive":null}"#,
+        r#"{"rewrite":{"slug":12}}"#,
+        "[]",
+    ] {
+        assert_eq!(
+            register_post_type(state, ("a".into(), args.into())),
+            Ok(()),
+            "{args}"
+        );
+    }
+}
+
 /// A field added again takes its own first place, not another's; one
 /// whose arguments are not JSON is refused.
 #[test]
@@ -397,14 +526,16 @@ fn query_args_answer_as_php() {
     assert_eq!(answer, Ok(Value::String(b"/x?0=a".to_vec())));
 }
 
-/// A store in `init` whose manifest names an option, a role and a
-/// capability, so each call goes on to the site, which it has none of.
+/// A store in `init` whose manifest names an option, a role, a role it
+/// copies and a capability, so each call goes on to the site, which it has
+/// none of.
 fn granted_in_init() -> wasmtime::Store<State> {
     let engine = wasmtime::Engine::default();
     let grants = crate::Grants {
         options: ["o".to_string()].into(),
         roles: ["r".to_string()].into(),
         capabilities: ["c".to_string()].into(),
+        copy_from: ["editor".to_string()].into(),
         cookies: ["k".to_string()].into(),
         ..crate::Grants::default()
     };
@@ -476,6 +607,43 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }
 
+/// Pages and term writes check their grants and arguments
+/// before they ask the site, and with none to ask fail there.
+#[test]
+fn page_and_term_calls_check_before_the_site() {
+    let engine = wasmtime::Engine::default();
+    let mut grants = crate::Grants::default();
+    let (ungranted, slug) = (Arc::new(crate::Grants::default()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let store = State::store(&engine, (&ungranted, &slug), Phase::Init, 1 << 20, &clock);
+    let page = r#"{"post_type":"page"}"#;
+    let refused = insert_post(store.data(), page);
+    assert_eq!(
+        refused,
+        Err(SdkError::Denied(
+            "post type page is not in the manifest's [capabilities] core_posts".into()
+        ))
+    );
+    grants.core_posts = ["page".to_string()].into();
+    let grants = Arc::new(grants);
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let state = store.data_mut();
+    state.lifecycle = Some(Lifecycle::Activate);
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    let not_json = || SdkError::Invalid("not JSON".into());
+    assert_eq!(insert_post(state, page).unwrap_err(), none());
+    assert_eq!(update_post(state, "{").unwrap_err(), not_json());
+    let term = ("t".to_string(), "A".to_string(), "{".to_string());
+    assert_eq!(insert_term(state, term).unwrap_err(), not_json());
+    assert_eq!(
+        update_term(state, ("t".into(), 1, "{".into())).unwrap_err(),
+        not_json()
+    );
+    assert_eq!(delete_term(state, ("t".into(), 1)).unwrap_err(), none());
+    let set = (1, "1".to_string(), "t".to_string(), false);
+    assert_eq!(set_object_terms(state, set).unwrap_err(), none());
+}
+
 /// `init` reads granted options from the site it loads on, each read kept;
 /// on no site it reads none, and an option it is not granted is refused.
 #[test]
@@ -512,4 +680,828 @@ fn init_reads_granted_options_and_keeps_each_read() {
     let ended = SdkError::Failed("the request ended".into());
     assert_eq!(get_option(state, "o_fail"), Err(ended));
     assert_eq!(state.init_reads, Vec::new());
+}
+
+/// A store in `init` that runs with `grants` of a manifest declaring
+/// `declared` (ADR 0032).
+fn withheld_in_init(grants: crate::Grants, declared: crate::Grants) -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    store.data_mut().declared = Arc::new(declared);
+    store
+}
+
+/// The manifest the withheld calls are checked against: one name of each
+/// list a registration or a role call reads.
+fn declared() -> crate::Grants {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    crate::Grants {
+        actions: names(&["a"]),
+        sensitive: names(&["map_meta_cap"]),
+        shortcodes: names(&["s"]),
+        options: names(&["o"]),
+        meta: names(&["m"]),
+        post_types: names(&["t", "u"]),
+        taxonomies: names(&["x"]),
+        rest: names(&["ns/v1"]),
+        roles: names(&["r"]),
+        capabilities: names(&["ext_c", "ext_d"]),
+        copy_from: names(&["author"]),
+        image_sizes: names(&["img"]),
+        database: crate::Tables {
+            own: names(&["log"]),
+            ..crate::Tables::default()
+        },
+        ..crate::Grants::default()
+    }
+}
+
+/// A constant the manifest names but the site withheld reads as not
+/// defined; one the manifest does not name is denied.
+#[test]
+fn a_withheld_constant_reads_as_not_defined() {
+    let declared = crate::Grants {
+        constants: ["EXT_LIMIT".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    assert_eq!(constant(state, "EXT_LIMIT"), Ok(None));
+    assert_eq!(
+        constant(state, "OTHER"),
+        Err(SdkError::Denied(
+            "constant OTHER is not in the manifest's [constants] read".into()
+        ))
+    );
+}
+
+/// A registration the manifest declares but the site withheld answers as
+/// made and registers nothing; one it does not declare is denied; past
+/// `init` a withheld one is refused as any registration is.
+#[test]
+fn a_withheld_registration_is_dropped() {
+    let mut store = withheld_in_init(crate::Grants::default(), declared());
+    let state = store.data_mut();
+    let hook = |name: &str| (name.to_string(), HookKind::Action, 1, 10, 1);
+    assert_eq!(add(state, hook("a")), Ok(()));
+    assert_eq!(add(state, hook("map_meta_cap")), Ok(()));
+    let route = |namespace: &str| RouteIn {
+        namespace: namespace.into(),
+        path: "/x".into(),
+        methods: vec!["GET".into()],
+        callback: 1,
+        permission: 2,
+        args: "{}".into(),
+    };
+    assert_eq!(register_route(state, route("ns/v1")), Ok(()));
+    assert_eq!(add_shortcode(state, ("s".into(), 1)), Ok(()));
+    assert_eq!(register_post_type(state, ("t".into(), "{}".into())), Ok(()));
+    let taxonomy = ("x".into(), vec!["t".into()], "{}".into());
+    assert_eq!(register_taxonomy(state, taxonomy), Ok(()));
+    let meta = (ObjectKind::Post, "post".into(), "m".into(), "{}".into());
+    assert_eq!(register_meta(state, meta), Ok(()));
+    let setting = ("ext".into(), "o".into(), "{}".into(), Some(3));
+    assert_eq!(register_setting(state, setting), Ok(()));
+    assert_eq!(
+        map_meta_cap(state, ("ext_c".into(), vec!["edit_posts".into()])),
+        Ok(())
+    );
+    let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
+    assert_eq!(add_image_size(state, ("img".into(), 1, 1, crop())), Ok(()));
+    let registered = &state.registered;
+    assert!(registered.image_sizes.is_empty());
+    assert!(registered.hooks.is_empty() && registered.routes.is_empty());
+    assert!(registered.shortcodes.is_empty() && registered.post_types.is_empty());
+    assert!(registered.taxonomies.is_empty() && registered.meta.is_empty());
+    assert!(registered.settings.is_empty() && registered.meta_caps.is_empty());
+    // A name the manifest does not declare is a bug of the port's.
+    let denied = |why: &str| Err(SdkError::Denied(why.into()));
+    assert_eq!(add(state, hook("b")), denied("b is not in the manifest"));
+    assert_eq!(
+        register_route(state, route("other/v1")),
+        denied("REST namespace other/v1 is not in the manifest")
+    );
+    assert_eq!(
+        add_shortcode(state, ("z".into(), 1)),
+        denied("shortcode z is not in the manifest")
+    );
+    assert_eq!(
+        register_post_type(state, ("q".into(), "{}".into())),
+        denied("post type q is not in the manifest")
+    );
+    assert_eq!(
+        add_image_size(state, ("big".into(), 1, 1, crop())),
+        denied("image size big is not in the manifest")
+    );
+    let other = (ObjectKind::Post, "post".into(), "n".into(), "{}".into());
+    assert_eq!(
+        register_meta(state, other),
+        denied("meta key n is not in the manifest")
+    );
+    let other = ("ext".into(), "p".into(), "{}".into(), None);
+    assert_eq!(
+        register_setting(state, other),
+        denied("option p is not in the manifest")
+    );
+    assert_eq!(
+        map_meta_cap(state, ("ext_z".into(), Vec::new())),
+        denied("ext_z is not its own capability in [roles] capabilities")
+    );
+    // Past init, a withheld registration is refused as any is.
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(add(state, hook("a")), Err(SdkError::Denied(IN_INIT.into())));
+}
+
+/// A taxonomy granted for a withheld post type is registered without it;
+/// one for a post type the manifest does not declare is denied.
+#[test]
+fn a_taxonomy_leaves_out_a_withheld_post_type() {
+    let grants = crate::Grants {
+        taxonomies: ["x".to_string()].into(),
+        post_types: ["u".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants, declared());
+    let state = store.data_mut();
+    let taxonomy = ("x".into(), vec!["t".into(), "u".into()], "{}".into());
+    assert_eq!(register_taxonomy(state, taxonomy), Ok(()));
+    assert_eq!(state.registered.taxonomies[0].object_types, ["u"]);
+    let taxonomy = ("x".into(), vec!["q".into()], "{}".into());
+    assert_eq!(
+        register_taxonomy(state, taxonomy),
+        Err(SdkError::Denied(
+            "post type q is not in the manifest".into()
+        ))
+    );
+}
+
+/// A role call of a withheld role, capability or role it copies answers
+/// `false` and asks the site nothing, whatever capabilities it names; an
+/// undeclared role, role it copies, or capability of a granted role is
+/// denied; a granted one goes on to the site, which a store in `init` has
+/// none of.
+#[test]
+fn a_withheld_role_call_changes_nothing() {
+    let grants = crate::Grants {
+        capabilities: ["ext_d".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants, declared());
+    let state = store.data_mut();
+    let none = || Err(SdkError::Failed(IN_REQUEST.into()));
+    let caps = vec![("ext_c".to_string(), true), ("ext_d".to_string(), true)];
+    assert_eq!(
+        add_role(state, ("r".into(), "R".into(), caps.clone())),
+        Ok(false)
+    );
+    let from = |from: &str| ("r".to_string(), "R".to_string(), from.to_string());
+    assert_eq!(add_role_from(state, from("author")), Ok(false));
+    assert_eq!(sync_role(state, ("r".into(), "author".into())), Ok(false));
+    assert_eq!(remove_role(state, "r"), Ok(false));
+    assert_eq!(role_cap(state, "editor", "ext_c", Some(true)), Ok(false));
+    assert_eq!(role_cap(state, "editor", "ext_d", Some(true)), none());
+    let denied = |why: &str| Err(SdkError::Denied(why.into()));
+    assert_eq!(
+        add_role(state, ("q".into(), "Q".into(), Vec::new())),
+        denied("role q is not in the manifest")
+    );
+    let undeclared = ("q".to_string(), "Q".to_string(), "author".to_string());
+    assert_eq!(
+        add_role_from(state, undeclared),
+        denied("role q is not in the manifest")
+    );
+    // A withheld role answers `false` before its capabilities are asked.
+    let unknown = vec![("ext_z".to_string(), true)];
+    assert_eq!(
+        add_role(state, ("r".into(), "R".into(), unknown.clone())),
+        Ok(false)
+    );
+    assert_eq!(
+        remove_role(state, "q"),
+        denied("role q is not in the manifest")
+    );
+    // In `uninstall`, a declared role is removed whatever was approved.
+    state.lifecycle = Some(Lifecycle::Uninstall);
+    assert_eq!(remove_role(state, "r"), none());
+    assert_eq!(
+        remove_role(state, "q"),
+        denied("role q is not in the manifest")
+    );
+    // With the role granted, the call goes on, the withheld capability left out.
+    state.grants = Arc::new(crate::Grants {
+        roles: ["r".to_string()].into(),
+        ..(*state.grants).clone()
+    });
+    assert_eq!(add_role(state, ("r".into(), "R".into(), caps)), none());
+    // Its source withheld, a copy or a sync answers `false` and asks the
+    // site nothing; approved, it goes on.
+    assert_eq!(add_role_from(state, from("author")), Ok(false));
+    assert_eq!(sync_role(state, ("r".into(), "author".into())), Ok(false));
+    state.grants = Arc::new(crate::Grants {
+        copy_from: ["author".to_string()].into(),
+        ..(*state.grants).clone()
+    });
+    assert_eq!(add_role_from(state, from("author")), none());
+    assert_eq!(sync_role(state, ("r".into(), "author".into())), none());
+    // A source it does not declare it copies from is not denied outright: its
+    // capabilities are checked one by one, which asks the site.
+    assert_eq!(add_role_from(state, from("editor")), none());
+    assert_eq!(sync_role(state, ("r".into(), "editor".into())), none());
+    // An undeclared capability of a granted role is denied.
+    assert_eq!(
+        add_role(state, ("r".into(), "R".into(), unknown)),
+        denied(
+            "capability ext_z is not its own in [roles] capabilities, or one it may give role r"
+        )
+    );
+}
+
+/// `dbDelta()` with every own table withheld fails, as its tables are not
+/// there to make; `DROP TABLE` in `uninstall` takes any table the manifest
+/// declares its own, approved or not, and no other.
+#[test]
+fn own_tables_withheld_fail_but_uninstall_drops_them() {
+    let mut store = withheld_in_init(crate::Grants::default(), declared());
+    let state = store.data_mut();
+    state.lifecycle = Some(Lifecycle::Activate);
+    assert_eq!(
+        delta(state, "CREATE TABLE log (id int)"),
+        Err(SdkError::Failed(
+            "none of its own tables is approved".into()
+        ))
+    );
+    assert_eq!(
+        drop_table(state, "log"),
+        Err(SdkError::Failed(
+            "a table is dropped in uninstall only".into()
+        ))
+    );
+    state.lifecycle = Some(Lifecycle::Uninstall);
+    assert_eq!(
+        drop_table(state, "log"),
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    );
+    assert!(matches!(
+        drop_table(state, "other"),
+        Err(SdkError::Denied(_))
+    ));
+    state.declared = Arc::new(crate::Grants::default());
+    assert_eq!(
+        delta(state, "CREATE TABLE log (id int)"),
+        Err(SdkError::Denied(
+            "[database] own is not in the manifest".into()
+        ))
+    );
+}
+
+/// A granted meta key WordPress keeps of its own users is still refused
+/// as a user's meta to register.
+#[test]
+fn a_granted_core_user_meta_key_is_not_registered() {
+    let grants = crate::Grants {
+        meta: ["nickname".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    let meta = (
+        ObjectKind::User,
+        "user".into(),
+        "nickname".into(),
+        "{}".into(),
+    );
+    assert!(register_meta(state, meta).is_err());
+    assert!(state.registered.meta.is_empty());
+}
+
+/// The uploads calls check their grant, then their arguments, before they
+/// reach the site, which `init` has none of.
+#[test]
+fn uploads_are_checked_before_the_site() {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        upload_files: ["a.png".to_string()].into(),
+        upload_folders: ["logs".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let package = tempfile::tempdir().unwrap();
+    std::fs::create_dir(package.path().join("public")).unwrap();
+    std::fs::write(package.path().join("public/x.png"), b"x").unwrap();
+    store.data_mut().folder = package.path().into();
+    let state = store.data();
+    fn none<T>() -> Result<T, SdkError> {
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    }
+    fn denied<T>(path: &str) -> Result<T, SdkError> {
+        let why = format!("{path} is not a file the manifest's [uploads] grants");
+        Err(SdkError::Denied(why))
+    }
+    assert_eq!(copy_file(state, "x.png", "b.png"), denied("b.png"));
+    let missing = Err(SdkError::Invalid(
+        "y.png is not a file of the package".into(),
+    ));
+    assert_eq!(copy_file(state, "y.png", "a.png"), missing);
+    assert_eq!(copy_file(state, "x.png", "a.png"), none());
+    assert_eq!(copy_file(state, "x.png", "logs/c.png"), none());
+    assert_eq!(
+        copy_file(state, "x.png", "logs/d/c.png"),
+        denied("logs/d/c.png")
+    );
+    assert_eq!(insert_attachment(state, "{}", "b.png"), denied("b.png"));
+    fn invalid<T>(why: &str) -> Result<T, SdkError> {
+        Err(SdkError::Invalid(why.into()))
+    }
+    assert_eq!(insert_attachment(state, "{", "a.png"), invalid("not JSON"));
+    assert_eq!(
+        insert_attachment(state, "1", "a.png"),
+        invalid("$attachment is an object")
+    );
+    let id = r#"{"ID":3}"#;
+    assert_eq!(
+        insert_attachment(state, id, "a.png"),
+        invalid("ID is not served")
+    );
+    let nested = r#"{"guid":[1]}"#;
+    let not_text = invalid("guid is a string or a number");
+    assert_eq!(insert_attachment(state, nested, "a.png"), not_text);
+    let fields = r#"{"guid":"g","post_mime_type":"image/png","post_title":"t","post_content":"","post_excerpt":"","post_status":"inherit"}"#;
+    assert_eq!(insert_attachment(state, fields, "a.png"), none());
+    assert_eq!(generate_metadata(state, 1, "b.png"), denied("b.png"));
+    assert_eq!(generate_metadata(state, 1, "a.png"), none());
+    let folder = Err(SdkError::Denied(
+        "x is not a folder the manifest's [uploads] grants".into(),
+    ));
+    assert_eq!(protect_folder(state, "x", "deny from all"), folder);
+    let htaccess = invalid(".htaccess is deny from all or Options -Indexes");
+    assert_eq!(protect_folder(state, "logs", "Allow from all"), htaccess);
+    assert_eq!(protect_folder(state, "logs", "deny from all"), none());
+    assert_eq!(protect_folder(state, "logs", "Options -Indexes"), none());
+}
+
+/// A package's file is a plain file of its `public/` folder, no larger
+/// than 16 MiB, never a path or link leading out of it.
+#[test]
+fn a_package_file_stays_in_its_public_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let public = dir.path().join("public");
+    std::fs::create_dir_all(public.join("assets")).unwrap();
+    std::fs::write(public.join("assets/a.png"), b"PNG").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), b"secret").unwrap();
+    std::fs::write(public.join("big.bin"), vec![0; (MAX_COPY + 1) as usize]).unwrap();
+    std::fs::write(public.join("max.bin"), vec![0; MAX_COPY as usize]).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("secret.txt"), public.join("out.txt")).unwrap();
+    assert_eq!(package_file(&public, "assets/a.png"), Ok(b"PNG".to_vec()));
+    assert_eq!(
+        package_file(&public, "max.bin").map(|bytes| bytes.len() as u64),
+        Ok(MAX_COPY)
+    );
+    let unread = |source: &str| {
+        Err(SdkError::Invalid(format!(
+            "{source} is not a file of the package"
+        )))
+    };
+    for source in [
+        "../secret.txt",
+        "/etc/passwd",
+        "assets",
+        "missing.png",
+        "a//b",
+    ] {
+        assert_eq!(package_file(&public, source), unread(source), "{source}");
+    }
+    #[cfg(unix)]
+    assert_eq!(package_file(&public, "out.txt"), unread("out.txt"));
+    let big = Err(SdkError::Invalid("big.bin is larger than 16 MiB".into()));
+    assert_eq!(package_file(&public, "big.bin"), big);
+}
+
+/// A taxonomy's term writes are served over the extension's own post
+/// types, counted as core counts them and without a default term; its
+/// `assign_terms` capability is `edit_posts` unless it names its own.
+#[test]
+fn taxonomies_whose_term_writes_are_ported() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let taxonomy = |args: Vec<(&str, Value)>| Taxonomy {
+        name: "ext_cat".into(),
+        object_types: vec!["ext_item".into()],
+        args: Value::Array(
+            args.into_iter()
+                .map(|(k, v)| (Key::String(k.into()), v))
+                .collect(),
+        ),
+    };
+    let own = |hierarchical| OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical,
+        object_types: vec!["ext_item".into()],
+    };
+    let types = ["ext_item"];
+    assert_eq!(
+        ported(&taxonomy(vec![]), &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let caps = Value::Array(vec![(
+        Key::String(b"assign_terms".to_vec()),
+        text("ext_assign"),
+    )]);
+    let given = taxonomy(vec![
+        ("hierarchical", Value::Bool(true)),
+        ("default_term", text("")),
+        ("update_count_callback", text("_update_post_term_count")),
+        ("capabilities", caps),
+    ]);
+    assert_eq!(ported(&given, &types), Ok((own(true), "ext_assign".into())));
+    let empty = taxonomy(vec![("update_count_callback", text(""))]);
+    assert_eq!(
+        ported(&empty, &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
+    let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
+    assert_eq!(
+        ported(&defaulted, &types),
+        unported("a taxonomy with a default term")
+    );
+    let counted = taxonomy(vec![("update_count_callback", text("_shop_term_recount"))]);
+    assert_eq!(
+        ported(&counted, &types),
+        unported("a count callback of its own")
+    );
+    assert_eq!(
+        ported(&taxonomy(vec![]), &["ext_note"]),
+        unported("a taxonomy of post types the extension did not register")
+    );
+}
+
+/// A site that answers a term write with another kind of answer than the
+/// call asks for is a failure, not a guess.
+#[test]
+fn a_term_answer_of_another_kind_is_a_failure() {
+    let ids_given = Termed::Ids(1, 2);
+    let (deleted_given, set_given) = (Termed::Deleted(true), Termed::Set(vec![3]));
+    assert_eq!(ids(ids_given.clone()), Some((1, 2)));
+    assert_eq!(deleted(deleted_given.clone()), Some(true));
+    assert_eq!(set(set_given.clone()), Some(vec![3]));
+    assert_eq!(ids(set_given.clone()), None);
+    assert_eq!(deleted(ids_given.clone()), None);
+    assert_eq!(set(deleted_given), None);
+    assert_eq!(
+        termed(set_given, ids),
+        Err(SdkError::Failed("Set([3]) does not answer the call".into()))
+    );
+    assert_eq!(termed(ids_given, ids), Ok(Ok((1, 2))));
+    assert_eq!(termed(Termed::Deleted(false), deleted), Ok(Ok(false)));
+    assert_eq!(termed(Termed::Set(vec![4]), set), Ok(Ok(vec![4])));
+    assert_eq!(
+        termed(Termed::Ids(1, 2), deleted),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
+    assert_eq!(
+        termed(Termed::Ids(1, 2), set),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
+    let error = Termed::Error("term_exists".into(), 5);
+    let refused = || ("term_exists".to_string(), 5);
+    assert_eq!(termed(error.clone(), deleted), Ok(Err(refused())));
+    assert_eq!(termed(error.clone(), set), Ok(Err(refused())));
+    assert_eq!(termed(error, ids), Ok(Err(refused())));
+}
+
+/// A taxonomy of `tax_input` the extension may not write or did not register
+/// is left out; one that is not ported fails the insert.
+#[test]
+fn tax_input_leaves_out_what_php_leaves_out() {
+    let own = || OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical: false,
+        object_types: vec![],
+    };
+    let found = (own(), "edit_posts".to_string());
+    assert_eq!(left_out(Ok(found.clone())), Ok(Some(found)));
+    assert_eq!(left_out(Err(SdkError::Denied("no".into()))), Ok(None));
+    assert_eq!(left_out(Err(SdkError::Invalid("no".into()))), Ok(None));
+    assert_eq!(
+        left_out(Err(SdkError::Failed("not ported".into()))),
+        Err(SdkError::Failed("not ported".into()))
+    );
+}
+
+/// A store in a request over the test site, with the manifest `grants` and
+/// the request that keeps its phase alive.
+fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
+    let host = crate::Host::new().unwrap();
+    let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    let request = crate::Request::new(&host, &extensions, site.clone());
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut store = State::store(&host.engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    store.data_mut().phase = Phase::Live {
+        site: site.clone(),
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    (store, request, site)
+}
+
+fn strings<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+/// A `[meta] keys` grant names post meta: it writes no user's meta, which
+/// takes `[users] meta`, as reading it does.
+#[test]
+fn a_post_meta_grant_writes_no_user_meta() {
+    let text = |text: &str| (crate::value::Kind::Text, 0, 0.0, text.to_string());
+    let denied = || SdkError::Denied("user meta x is not in the manifest's [users] meta".into());
+    let post = crate::Grants {
+        meta: strings(["x"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(post);
+    let state = store.data();
+    let add = (ObjectKind::User, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Err(denied()));
+    let update = (
+        ObjectKind::User,
+        1,
+        "x".to_string(),
+        text("v"),
+        Some(text("w")),
+    );
+    assert_eq!(update_meta(state, update), Err(denied()));
+    let delete = (ObjectKind::User, 1, "x".to_string(), None);
+    assert_eq!(delete_meta(state, delete), Err(denied()));
+    // The same grant still writes a post's.
+    let add = (ObjectKind::Post, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Ok(Some(1)));
+
+    let users = crate::Grants {
+        user_meta: strings(["x"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(users);
+    let state = store.data();
+    let add = (ObjectKind::User, 1, "x".to_string(), text("v"), false);
+    assert_eq!(add_meta(state, add), Ok(Some(1)));
+    let update = (
+        ObjectKind::User,
+        1,
+        "x".to_string(),
+        text("v"),
+        Some(text("w")),
+    );
+    assert_eq!(update_meta(state, update), Ok(false));
+    let delete = (ObjectKind::User, 1, "x".to_string(), None);
+    assert_eq!(delete_meta(state, delete), Ok(true));
+}
+
+fn caps(role: &str, named: &[(&str, bool)]) -> (String, crate::site::Caps) {
+    let caps = named.iter().map(|(cap, on)| (cap.to_string(), *on));
+    (role.to_string(), caps.collect())
+}
+
+/// `roles.add-from` copies a role's capabilities only where the manifest
+/// names each, as `roles.add` does.
+#[test]
+fn add_from_needs_each_capability_it_copies() {
+    let from = || {
+        (
+            "mine".to_string(),
+            "Mine".to_string(),
+            "administrator".to_string(),
+        )
+    };
+    let bare = crate::Grants {
+        roles: strings(["mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(bare);
+    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
+    assert_eq!(add_role_from(store.data(), from()), Err(denied));
+    assert_eq!(site.role("mine"), Ok(None));
+    let named = crate::Grants {
+        roles: strings(["mine", "other"]),
+        capabilities: strings(["manage_options"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(named);
+    assert_eq!(add_role_from(store.data(), from()), Ok(true));
+    let copied = caps("mine", &[("manage_options", true)]);
+    assert_eq!(site.role("mine"), Ok(Some(copied.1)));
+    // A source that is no role copies nothing.
+    let none = (
+        "other".to_string(),
+        "Other".to_string(),
+        "nobody".to_string(),
+    );
+    assert_eq!(add_role_from(store.data(), none), Ok(false));
+}
+
+/// A source the manifest lists under `[roles] copy_from` and the owner
+/// approved is copied as stored, whatever the manifest names under
+/// `[roles] capabilities`; one it lists that is refused or pending changes
+/// nothing, and one it does not list keeps the per capability check.
+#[test]
+fn an_approved_source_is_copied_without_naming_its_capabilities() {
+    let from = |source: &str| ("mine".to_string(), "Mine".to_string(), source.to_string());
+    let sync = |source: &str| ("mine".to_string(), source.to_string());
+    let approved = crate::Grants {
+        roles: strings(["mine"]),
+        copy_from: strings(["administrator"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(approved.clone());
+    assert_eq!(add_role_from(store.data(), from("administrator")), Ok(true));
+    let copied = caps("mine", &[("manage_options", true)]);
+    assert_eq!(site.role("mine"), Ok(Some(copied.1)));
+    // Brought in line with the source, a capability it differs on is taken.
+    let held = caps("mine", &[("manage_options", false)]);
+    let (store, _request, site) = live_store(approved.clone());
+    site.add_role("mine", "Mine", &held.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("administrator")), Ok(true));
+    let synced = caps("mine", &[("manage_options", true)]);
+    assert_eq!(site.role("mine"), Ok(Some(synced.1)));
+    // Listed but not approved: nothing is copied or changed.
+    let (mut store, _request, site) = live_store(crate::Grants {
+        copy_from: strings([]),
+        ..approved.clone()
+    });
+    store.data_mut().declared = Arc::new(approved.clone());
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Ok(false)
+    );
+    assert_eq!(site.role("mine"), Ok(None));
+    site.add_role("mine", "Mine", &held.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("administrator")), Ok(false));
+    assert_eq!(site.role("mine"), Ok(Some(held.1)));
+    // Not listed: the capabilities copied have to be named.
+    let unlisted = crate::Grants {
+        copy_from: strings(["editor"]),
+        ..approved
+    };
+    let (store, _request, site) = live_store(unlisted);
+    let denied = || SdkError::Denied("capability manage_options is not in the manifest".into());
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Err(denied())
+    );
+    assert_eq!(site.role("mine"), Ok(None));
+    let held = caps("mine", &[("manage_options", false)]);
+    site.add_role("mine", "Mine", &held.1).unwrap();
+    assert_eq!(
+        sync_role(store.data(), sync("administrator")),
+        Err(denied())
+    );
+}
+
+/// `roles.sync` changes a capability's value only where the manifest names
+/// it; a capability the values agree on needs no grant.
+#[test]
+fn sync_needs_each_capability_it_changes() {
+    let sync = || ("mine".to_string(), "administrator".to_string());
+    let bare = crate::Grants {
+        roles: strings(["mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(bare);
+    let mine = caps("mine", &[("manage_options", false), ("read", true)]);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
+    assert_eq!(sync_role(store.data(), sync()), Err(denied));
+    assert_eq!(site.role("mine"), Ok(Some(mine.1.clone())));
+    // A role the source agrees with, and a missing source, change nothing.
+    let agree = ("mine".to_string(), "mine".to_string());
+    assert_eq!(sync_role(store.data(), agree), Ok(true));
+    let missing = ("mine".to_string(), "nobody".to_string());
+    assert_eq!(sync_role(store.data(), missing), Ok(false));
+    let named = crate::Grants {
+        roles: strings(["mine"]),
+        capabilities: strings(["manage_options"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(named);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync()), Ok(true));
+    let mut synced = site.role("mine").unwrap().unwrap();
+    synced.sort();
+    let want = caps("mine", &[("manage_options", true), ("read", true)]);
+    assert_eq!(synced, want.1);
+}
+
+/// An options grant naming WordPress's own user meta reads and writes none
+/// of it through the user options, before the site is reached.
+#[test]
+fn user_options_refuse_wordpress_own_user_meta() {
+    let grants = crate::Grants {
+        options: strings(["show_admin_bar_front", "admin_color", "locale", "mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants);
+    let state = store.data();
+    for name in CORE_USER_META {
+        let refused = || SdkError::Denied(format!("{name} is not a user option"));
+        let value = (crate::value::Kind::Null, 0, 0.0, String::new());
+        assert_eq!(get_user_option(state, name), Err(refused()));
+        let update = (name.to_string(), value, false);
+        assert_eq!(update_user_option(state, update), Err(refused()));
+    }
+    assert_eq!(get_user_option(state, "mine"), Ok(None));
+}
+
+/// A site that fails to read a role stops the copy and the sync before
+/// anything is written.
+#[test]
+fn role_reads_that_fail_stop_the_calls() {
+    let grants = crate::Grants {
+        roles: strings(["mine", "ext_fail"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    let state = store.data();
+    let failed = || SdkError::Failed("the database went away".into());
+    let copy = (
+        "mine".to_string(),
+        "Mine".to_string(),
+        "ext_fail".to_string(),
+    );
+    assert_eq!(add_role_from(state, copy), Err(failed()));
+    assert_eq!(site.role("mine"), Ok(None));
+    site.add_role("mine", "Mine", &[]).unwrap();
+    let from = ("mine".to_string(), "ext_fail".to_string());
+    assert_eq!(sync_role(state, from), Err(failed()));
+    let role = ("ext_fail".to_string(), "mine".to_string());
+    assert_eq!(sync_role(state, role), Err(failed()));
+}
+
+/// A plugin adds the image sizes its manifest names, at most 32, each side
+/// at most 4096, and only in `init`.
+#[test]
+fn image_sizes_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let names = (0..40)
+        .map(|n| format!("s{n}"))
+        .chain(["ok".into(), "huge".into()]);
+    let grants = Arc::new(crate::Grants {
+        image_sizes: names.collect(),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let crop = || (crate::value::Kind::Boolean, 1, 0.0, String::new());
+    let size = |name: &str, side: u32| (name.to_string(), side, side, crop());
+    let denied = add_image_size(state, size("other", 1));
+    assert!(matches!(denied, Err(SdkError::Denied(_))), "{denied:?}");
+    let bad = (crate::value::Kind::Json, 0, 0.0, "{".to_string());
+    let undecoded = add_image_size(state, ("ok".into(), 1, 1, bad));
+    assert!(
+        matches!(undecoded, Err(SdkError::Invalid(_))),
+        "{undecoded:?}"
+    );
+    let huge = add_image_size(state, size("huge", 4097));
+    assert_eq!(
+        huge,
+        Err(SdkError::Invalid(
+            "an image size's width and height are at most 4096".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("ok", 4096)), Ok(()));
+    for n in 1..32 {
+        assert_eq!(
+            add_image_size(state, size(&format!("s{n}"), 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    let full = add_image_size(state, size("s33", 1));
+    assert_eq!(
+        full,
+        Err(SdkError::Invalid(
+            "a site adds at most 32 image sizes".into()
+        ))
+    );
+    assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
+    assert_eq!(state.registered.image_sizes.len(), 32);
 }

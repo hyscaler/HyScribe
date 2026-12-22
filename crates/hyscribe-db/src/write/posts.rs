@@ -87,7 +87,7 @@ impl Write<'_> {
         &mut self,
         names: &[Vec<u8>],
     ) -> Result<Vec<hyscribe_model::Post>, DbError> {
-        let sql = crate::named_sql(names, "'page', 'attachment'");
+        let sql = crate::named_sql(names, &["page", "attachment"]);
         let rows = self.rows(sql.query(&self.writer.prefix)).await?;
         rows.iter().map(crate::post).collect()
     }
@@ -98,7 +98,7 @@ impl Write<'_> {
         &mut self,
         names: &[Vec<u8>],
     ) -> Result<Vec<hyscribe_model::Post>, DbError> {
-        let sql = crate::named_sql(names, "'post', 'attachment'");
+        let sql = crate::named_sql(names, &["post", "attachment"]);
         let rows = self.rows(sql.query(&self.writer.prefix)).await?;
         rows.iter().map(crate::post).collect()
     }

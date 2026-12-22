@@ -20,6 +20,7 @@
 
 mod calls;
 mod clock;
+pub mod decisions;
 mod extension;
 pub mod faults;
 mod grants;
@@ -32,6 +33,8 @@ mod limits;
 mod main_query;
 pub mod manifest;
 pub mod origin;
+mod random;
+pub use random::wp_rand_text;
 mod request;
 mod runtime;
 pub mod signature;
@@ -40,23 +43,30 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Route, Rule, Setting,
-    Taxonomy, TemplateFile,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
+    Setting, Taxonomy, TemplateFile,
 };
-pub use grants::Grants;
+pub use grants::{Grants, ROLE_CEILING};
+
+/// Whether `args` of a post type or taxonomy hold only slugs a registration
+/// takes (the fuzz target's way to the check).
+#[doc(hidden)]
+pub fn slugs_valid(args: &hyscribe_phpser::Value) -> bool {
+    calls::slugs_checked(args).is_ok()
+}
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
 /// The SQL checker whose statements [`Site::statement`] runs (ADR 0025).
 pub use hyscribe_sqlcheck as sql;
-pub use limits::{BACKSTOP, CEILING, DEFAULT, Limits};
+pub use limits::{DEFAULT, Limits};
 pub use main_query::Changed;
 pub use manifest::Manifest;
-pub use request::{Answer, Report, Request};
+pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
-    Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post, Removal, Site,
-    Superglobals, ThemeCall, Unmade, Unread,
+    Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
+    DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
+    Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 pub use tables::Tables;
 

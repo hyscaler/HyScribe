@@ -20,7 +20,9 @@ plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 [capabilities]
 options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored"]
+image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc"]
+core_posts = ["page"]
 mail = true
 filesystem = ["uploads/ext"]
 
@@ -31,6 +33,7 @@ actions = [
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_heartbeat",
   "load-toplevel_page_hyscribe-test-top",
+  "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "pre_get_posts",
@@ -46,15 +49,17 @@ filters = [
   "document_title", "wp_robots",
   "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
+  "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
   "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items",
-  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups",
+  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups", "ext_random", "ext_constants",
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
   "comment_id_fields", "cancel_comment_reply_link", "posts_where", "posts_join", "posts_orderby",
   "posts_clauses",
+  "ext_headers", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
 ]
 shortcodes = ["ext", "ext_gone"]
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
@@ -62,13 +67,20 @@ sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_in
 [options]
 read = ["users_can_register"]
 
+[constants]
+read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
+
+[uploads]
+files = ["ext-placeholder.png"]
+folders = ["ext_uploads", "ext-logs"]
+
 [meta]
 keys = ["_ext", "_ext_*"]
 read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
-write = ["ext_kind", "ext_kind_named_far_too_long_for_wp"]
+write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd"]
 
 [rest]
 namespaces = ["ext/v1"]
@@ -78,8 +90,19 @@ names = ["ext_cache", "ext_tmp_*"]
 site = ["ext_site*"]
 
 [roles]
-names = ["ext_manager", "ext_fail"]
+names = ["ext_base", "ext_manager", "ext_fail", "ext_shop"]
 capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
+core_capabilities = [
+  "level_9", "level_8", "level_7", "level_6", "level_5", "level_4", "level_3", "level_2", "level_1",
+  "level_0", "read", "read_private_pages", "read_private_posts", "edit_posts", "edit_pages",
+  "edit_published_posts", "edit_published_pages", "edit_private_pages", "edit_private_posts",
+  "edit_others_posts", "edit_others_pages", "publish_posts", "publish_pages", "delete_posts",
+  "delete_pages", "delete_private_pages", "delete_private_posts", "delete_published_pages",
+  "delete_published_posts", "delete_others_posts", "delete_others_pages", "manage_categories",
+  "manage_links", "moderate_comments", "upload_files", "export", "import", "list_users",
+  "edit_theme_options",
+]
+copy_from = ["author", "administrator"]
 
 [http]
 hosts = ["api.test", "redirect.test"]
@@ -87,13 +110,23 @@ hosts = ["api.test", "redirect.test"]
 [request]
 client = true
 cookies = ["ext_pref", "ext_c_*"]
+set_cookies = ["ext_pref", "ext_c_*"]
+script_cookies = ["ext_c_*"]
+
+[headers]
+read = ["Nonce", "Cart-Token"]
+send = [
+  "Cache-Control", "Cart-Token", "Nonce", "Vary", "X-Ext-Count", "X-Ext-Given", "X-Ext-Page", "X-Ext-Sent", "X-Ext-Visit",
+  "X-Robots-Tag",
+]
 
 [users]
 profiles = true
 logins = true
-meta = ["ext_title", "ext_note_*"]
+meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 
 [database]
 own = ["ext_log", "ext_lookup"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
+indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

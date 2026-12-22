@@ -27,6 +27,10 @@ plain	/?feed=rss2&ext_ctx=show	200	text/plain; charset=UTF-8							5245515545535
 plain	/?ext_ctx=maint&x='a'	503	text/html; charset=UTF-8							3c68313e556e646572206d61696e74656e616e63653c2f68313e3c703e2f3f6578745f6374783d6d61696e7426616d703b783d26233033393b6126233033393b3c2f703e0a
 plain	/?ext_ctx=map	200	text/xml; charset=UTF-8							3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c75726c736574206c616e673d22656e5f5553223e3c75726c3e3c6c6f633e687474703a2f2f3132372e302e302e313a383038312f3c2f6c6f633e3c2f75726c3e3c2f75726c7365743e0a
 plain	/?random=1	302	text/html; charset=UTF-8	http://127.0.0.1:8081/?p=1	WordPress	noindex, follow		no-cache, must-revalidate, max-age=0, no-store, private	Wed, 11 Jan 1984 05:00:00 GMT	
+plain	/?random=1&ext_late=1	200	text/plain; charset=UTF-8							6c617465
+plain	/?random=1&ext_late=99	200	text/plain; charset=UTF-8							3939
+plain	/?random=1&ext_late=100	200	text/plain; charset=UTF-8							313030
+plain	/?random=1&ext_late=101	302	text/html; charset=UTF-8	http://127.0.0.1:8081/?p=1	WordPress	noindex, follow		no-cache, must-revalidate, max-age=0, no-store, private	Wed, 11 Jan 1984 05:00:00 GMT	
 pretty	/ext-list.xml	200	text/xml; charset=UTF-8			noindex, follow				3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c6c697374206e3d2230222f3e0a
 pretty	/ext-list2.xml	200	text/xml; charset=UTF-8			noindex, follow				3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c6c697374206e3d2232222f3e0a
 pretty	/ext-list1.xml	301	text/html; charset=UTF-8	/ext-list.xml	HyScribe Test					

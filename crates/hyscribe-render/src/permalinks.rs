@@ -12,6 +12,7 @@ use hyscribe_phpser::{Value, absint, remove_query_arg, urlencode};
 
 use crate::link;
 use crate::site::Site;
+use crate::types::{PostType, Taxonomy};
 
 /// The permalink options, as `WP_Rewrite::init()` reads them.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -295,7 +296,7 @@ impl Permalinks {
 
     /// A feed under a link: `get_post_comments_feed_link()`,
     /// `get_term_feed_link()` and `get_author_feed_link()`.
-    pub fn feed_under(&self, link: &str, feed: &str) -> String {
+    pub(crate) fn feed_under(&self, link: &str, feed: &str) -> String {
         if feed == "rss2" {
             self.under(link, "feed")
         } else {
@@ -450,6 +451,9 @@ pub(crate) fn post_permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
 /// A post's link with `front_page` as the page on the front.
 fn link_with_front(site: &dyn Site, post: &Post, front_page: Option<u64>) -> Vec<u8> {
     let links = Permalinks::of(site);
+    if let Some(kind) = registered_type(site, &post.post_type) {
+        return post_permalink_of(site, &links, kind, post);
+    }
     let home = site.home_url();
     if !links.pretty() {
         return link::permalink(&home, front_page, post);
@@ -549,6 +553,9 @@ pub fn post_page(site: &dyn Site, post: &Post, link: &[u8], page: usize) -> Vec<
 
 /// `get_term_link( $term, $taxonomy )` on `site`, pretty or plain.
 pub fn term_link(site: &dyn Site, taxonomy: &str, term: &Term) -> Vec<u8> {
+    if let Some(registered) = site.taxonomies().iter().find(|t| t.name == taxonomy) {
+        return registered_term_link(site, registered, term);
+    }
     let home = site.home_url();
     // Only the category rewrite is hierarchical: a flat taxonomy's link
     // ignores a stored parent.
@@ -617,7 +624,15 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
         let query = match taxonomy {
             "category" => format!("cat={}", term.id).into_bytes(),
             "post_tag" => [&b"tag="[..], &term.slug].concat(),
-            _ => [format!("{taxonomy}=").as_bytes(), &term.slug].concat(),
+            _ => {
+                let registered = site.taxonomies().iter().find(|t| t.name == taxonomy);
+                let var = registered.map_or(Some(taxonomy), |t| t.query_var.as_deref());
+                [
+                    format!("{}=", var.unwrap_or_default()).as_bytes(),
+                    &term.slug,
+                ]
+                .concat()
+            }
         };
         return [
             &site.home_url()[..],
@@ -632,6 +647,101 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
     links
         .feed_under(&String::from_utf8_lossy(&link), feed)
         .into_bytes()
+}
+
+/// An extension's post type of `name`.
+fn registered_type<'a>(site: &'a dyn Site, name: &str) -> Option<&'a PostType> {
+    site.post_types().iter().find(|kind| kind.name == name)
+}
+
+/// `get_post_permalink()`: the type's permastruct, else its query var
+/// with the slug; a post a visitor cannot see keeps `?post_type=&p=`.
+fn post_permalink_of(site: &dyn Site, links: &Permalinks, kind: &PostType, post: &Post) -> Vec<u8> {
+    let home = String::from_utf8_lossy(&site.home_url()).into_owned();
+    // `wp_force_plain_post_permalink()`.
+    let shown = post.status == "publish" || post.status == "private" && site.can_read_post(post.id);
+    let slug = if kind.hierarchical {
+        page_uri(site, post)
+    } else {
+        String::from_utf8_lossy(&post.name).into_owned()
+    };
+    let name = &kind.name;
+    let link = match (&kind.rewrite, &kind.query_var) {
+        (Some(rewrite), _) if shown && links.pretty() => {
+            let structure = rewrite.structure(name, links.front(), links.root());
+            let path = structure.replace(&format!("%{name}%"), &slug);
+            home_url(&home, &links.trailing(&path))
+        }
+        (_, Some(var)) if shown => format!("{home}/?{var}={slug}"),
+        _ => format!("{home}/?post_type={name}&p={}", post.id),
+    };
+    link.into_bytes()
+}
+
+/// `get_term_link()` of a term of an extension's taxonomy: its
+/// permastruct, with the ancestors' slugs for a hierarchical rewrite, else
+/// its query var.
+fn registered_term_link(site: &dyn Site, taxonomy: &Taxonomy, term: &Term) -> Vec<u8> {
+    let links = Permalinks::of(site);
+    let home = String::from_utf8_lossy(&site.home_url()).into_owned();
+    let name = &taxonomy.name;
+    let slug = String::from_utf8_lossy(&term.slug).into_owned();
+    let link = match (&taxonomy.rewrite, &taxonomy.query_var) {
+        (Some(rewrite), _) if links.pretty() => {
+            let slugs = if taxonomy.rewrite_hierarchical {
+                term_slugs(site, name, term).join("/")
+            } else {
+                slug
+            };
+            let structure = rewrite.structure(name, links.front(), links.root());
+            let path = structure.replace(&format!("%{name}%"), &slugs);
+            home_url(&home, &links.trailing(&path))
+        }
+        (_, Some(var)) => format!("{home}/?{var}={slug}"),
+        _ => format!("{home}/?taxonomy={name}&term={slug}"),
+    };
+    link.into_bytes()
+}
+
+/// `get_post_type_archive_link( $post_type )` of an extension's type;
+/// none without an archive.
+pub fn post_type_archive_link(site: &dyn Site, name: &str) -> Option<Vec<u8>> {
+    let kind = registered_type(site, name)?;
+    let archive = kind.archive.as_ref()?;
+    let links = Permalinks::of(site);
+    let home = String::from_utf8_lossy(&site.home_url()).into_owned();
+    let link = match &kind.rewrite {
+        Some(rewrite) if links.pretty() => {
+            let before = if rewrite.with_front {
+                links.front()
+            } else {
+                links.root()
+            };
+            home_url(&home, &links.trailing(&format!("{before}{archive}")))
+        }
+        _ => format!("{home}/?post_type={name}"),
+    };
+    Some(link.into_bytes())
+}
+
+/// `get_post_type_archive_feed_link( $post_type, $feed )`.
+pub fn post_type_archive_feed_link(site: &dyn Site, name: &str, feed: &str) -> Option<Vec<u8>> {
+    let kind = registered_type(site, name)?;
+    let link = String::from_utf8_lossy(&post_type_archive_link(site, name)?).into_owned();
+    let pretty = Permalinks::of(site).pretty() && kind.rewrite.is_some() && kind.archive_feeds;
+    let link = if pretty {
+        let named = if feed == "rss2" {
+            String::new()
+        } else {
+            format!("{feed}/")
+        };
+        format!("{}feed/{named}", trailingslashit(&link))
+    } else {
+        let feed = [(&b"feed"[..], Some(feed.as_bytes()))];
+        String::from_utf8_lossy(&hyscribe_phpser::add_query_arg(&feed, link.as_bytes()))
+            .into_owned()
+    };
+    Some(link.into_bytes())
 }
 
 /// `get_search_link( $search )` on `site`, pretty or plain.

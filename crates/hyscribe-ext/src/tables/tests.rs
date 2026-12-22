@@ -140,6 +140,7 @@ fn what_the_lists_take() {
         ]),
         write: set(&["other_log", "links", "options", "postmeta"]),
         personal: true,
+        indexes: set(&[]),
     };
     assert_eq!(tables.check(), Ok(()));
     assert!(!tables.is_empty());
@@ -183,6 +184,7 @@ fn how_the_screen_lists_them() {
         ]),
         write: set(&["w"]),
         personal: false,
+        indexes: set(&[]),
     };
     let listed = tables.listed();
     assert_eq!(
@@ -208,5 +210,57 @@ fn how_the_screen_lists_them() {
     assert_eq!(
         listed[3],
         ("Personal data in the database", Vec::<String>::new())
+    );
+}
+
+fn indexes(names: &[&str]) -> Tables {
+    Tables {
+        indexes: set(names),
+        ..Tables::default()
+    }
+}
+
+#[test]
+fn declared_indexes() {
+    let tables = indexes(&[
+        "comments.shop_a(comment_type)",
+        "posts.shop_a(post_type,ID)",
+    ]);
+    assert_eq!(tables.check(), Ok(()));
+    assert!(!tables.is_empty());
+    let index = tables.index("posts.shop_a").unwrap();
+    assert_eq!((index.table(), index.name()), ("posts", "shop_a"));
+    for other in ["posts.shop_b", "shop_a", "terms.shop_a"] {
+        let why = format!("{other} is not in the manifest's [database] indexes");
+        assert_eq!(tables.index(other), Err(why));
+    }
+    assert_eq!(
+        tables.listed()[4],
+        (
+            "Indexes it adds to WordPress's tables",
+            vec![
+                "comments.shop_a(comment_type)".to_string(),
+                "posts.shop_a(post_type,ID)".to_string()
+            ]
+        )
+    );
+    for refused in ["log.a(b)", "comments.meta_key(comment_type)", "comments.a"] {
+        let why = indexes(&[refused]).check().unwrap_err();
+        let start = format!("[database] indexes {refused} is not table.name(column,column)");
+        assert!(why.starts_with(&start), "{why}");
+    }
+    let twice = indexes(&["comments.a(comment_type)", "comments.a(user_id)"]);
+    assert_eq!(
+        twice.check(),
+        Err("[database] indexes names comments.a(user_id) twice".into())
+    );
+    let many = |count: usize| {
+        let names: Vec<String> = (0..count).map(|n| format!("posts.i{n}(ID)")).collect();
+        indexes(&names.iter().map(String::as_str).collect::<Vec<_>>()).check()
+    };
+    assert_eq!(many(MAX_INDEXES), Ok(()));
+    assert_eq!(
+        many(MAX_INDEXES + 1),
+        Err("[database] indexes takes at most 8".into())
     );
 }

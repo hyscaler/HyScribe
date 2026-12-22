@@ -174,7 +174,7 @@ fn staged_install(
     absent(site.home, &manifest.id)?;
     let plugins = site.home.join("plugins");
     let vouch = Vouch::Signed(signer, &key, &file);
-    installed::install((&plugins, &site.home.join("packages")), &bytes, vouch)
+    installed::install_new((&plugins, &site.home.join("packages")), &bytes, vouch)
 }
 
 /// Removes what `user` staged, if anything.
@@ -213,7 +213,7 @@ fn stage(
         return Err(format!("cannot write {}: {e}", packages.display()));
     }
     Ok(Staged {
-        asks: asks(&manifest, None),
+        asks: asks(&manifest),
         manifest,
         from,
         signer,

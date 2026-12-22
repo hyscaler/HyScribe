@@ -443,9 +443,11 @@ async fn the_screens_answer_as_php() {
     let (_, plugins) = test.get("/hs-admin/plugins").await;
     let (_, php) = golden("x30on", "plugins.php", "administrator");
     let php = php.replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
-    // The grants an activation approves, which PHP does not have.
-    let (before, after) = plugins.split_once("<div class=\"hyscribe-grants ").unwrap();
-    let plugins = before.to_string() + after.split_once("</div>").unwrap().1;
+    // Where its permissions stand, which PHP does not have.
+    let mut plugins = plugins;
+    while let Some((before, after)) = plugins.split_once("<div class=\"hyscribe-grants ") {
+        plugins = before.to_string() + after.split_once("</div>").unwrap().1;
+    }
     same(&php, &plugins, "plugins");
     let (_, dashboard) = test.get("/hs-admin/").await;
     let (_, php) = golden("x30on", "index.php", "administrator");

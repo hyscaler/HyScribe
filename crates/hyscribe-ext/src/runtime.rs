@@ -2,7 +2,8 @@
 
 //! The embedder's extensions (MVP 11.3): the host, made when an extension
 //! first needs it, each installed extension loaded once per installed
-//! version with the grants its approval holds, and the set `active_plugins`
+//! version with the grants its approval holds (a plugin's approved items,
+//! ADR 0032), and the set `active_plugins`
 //! names with the active theme's component last (ADR 0023), kept until one
 //! of them changes.
 
@@ -14,15 +15,35 @@ use std::time::Duration;
 use crate::extension::Prepared;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
+use crate::manifest::Kind;
 use crate::{
-    Extension, Extensions, Fault, Grants, Host, Package, Report, Request, Site, manifest, origin,
+    Extension, Extensions, Fault, Grants, Host, Limits, Package, Report, Request, Site, Tables,
+    decisions, items, manifest, origin,
 };
 
-/// The files an extension loads from; a change to any is a new version.
-const FILES: [&str; 4] = [manifest::FILE, APPROVED, COMPONENT, origin::FILE];
+/// The files an extension loads from; a change to any is a new version, so
+/// a decision on a plugin's items takes effect at the next request.
+const FILES: [&str; 5] = [
+    manifest::FILE,
+    APPROVED,
+    decisions::FILE,
+    COMPONENT,
+    origin::FILE,
+];
 
 /// Those and `upgraded.txt`: a change to any is looked at for an upgrade.
-const STAMPED: [&str; 5] = [manifest::FILE, APPROVED, COMPONENT, origin::FILE, UPGRADED];
+const STAMPED: [&str; 6] = [
+    manifest::FILE,
+    APPROVED,
+    decisions::FILE,
+    COMPONENT,
+    origin::FILE,
+    UPGRADED,
+];
+
+/// What a plugin whose mandatory item is withheld is reported with, after
+/// the item and why.
+const DECIDE: &str = "approve it on the plugin's Permissions screen in hs-admin";
 
 /// Each of [`FILES`] as it stands: device, inode, size and modification
 /// time, none for a missing one.
@@ -96,6 +117,8 @@ pub struct Runtime {
     /// plugin alone claims with its id, read again when the folder changes
     /// (an install or a deletion renames a folder in it).
     claims: Mutex<(Version, BTreeMap<String, String>)>,
+    /// The constants configured for extensions.
+    constants: Arc<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -199,7 +222,15 @@ impl Runtime {
             cache: Mutex::default(),
             upgraded: Mutex::default(),
             claims: Mutex::default(),
+            constants: Arc::default(),
         }
+    }
+
+    /// The runtime with the constants configured for extensions, each read
+    /// by an extension whose manifest names it.
+    pub fn with_constants(self, constants: BTreeMap<String, String>) -> Runtime {
+        let constants = Arc::new(constants);
+        Runtime { constants, ..self }
     }
 
     /// The plugins folder, `hyscribe/plugins/`.
@@ -212,29 +243,39 @@ impl Runtime {
         &self.themes
     }
 
-    /// The package of `installed` compiled, with the grants and limits of
-    /// `manifest`, its component read no larger than a package's entry,
-    /// and the host it is of, made at the first load.
+    /// The package of `installed` compiled, with the grants and limits
+    /// `granted` gives it, its manifest's own grants declared beside them,
+    /// its component read no larger than a package's entry, and the host it
+    /// is of, made at the first load.
     fn prepare(
         &self,
         installed: &Installed,
-        manifest: manifest::Manifest,
+        (grants, limits): (Grants, Limits),
     ) -> Result<(Prepared, &Host), Fault> {
+        let manifest = &installed.manifest;
         let path = installed.folder.join(COMPONENT);
         let wasm = installed::read_at_most(&path, MAX_ENTRY);
         let wasm = wasm.map_err(|e| Fault::Refused(format!("{}: {e}", path.display())))?;
-        let host = self.host.get_or_init(Host::new).as_ref();
+        let made = || {
+            Host::new().map(|mut host| {
+                host.constants = self.constants.clone();
+                host
+            })
+        };
+        let host = self.host.get_or_init(made).as_ref();
         host.map_err(Clone::clone).and_then(|host| {
             let package = Package {
                 kind: manifest.kind,
                 sdk: &manifest.sdk,
                 slug: &manifest.id,
                 wasm: &wasm,
-                grants: manifest.grants,
-                limits: manifest.limits,
+                grants,
+                limits,
                 folder: &installed.folder,
             };
-            host.prepare(package).map(|prepared| (prepared, host))
+            let declared = manifest.grants.clone();
+            let prepared = host.prepare_declared(package, declared);
+            prepared.map(|prepared| (prepared, host))
         })
     }
 
@@ -292,14 +333,15 @@ impl Runtime {
                         .as_ref()
                         .and_then(|why| why.gone)
                         .map(|why| Err(Fault::Refused(why.into()))),
-                    Ok(Some(found)) => match installed::approval(&found) {
-                        Some(approved) => Some(
-                            self.prepare(&found, approved)
+                    Ok(Some(found)) => match runs_with(&found) {
+                        Ok(Some(granted)) => Some(
+                            self.prepare(&found, granted)
                                 .map(|(prepared, _)| Box::new(prepared)),
                         ),
-                        None => served
+                        Ok(None) => served
                             .as_ref()
                             .map(|why| Err(Fault::Refused(why.unapproved.into()))),
+                        Err(why) => Some(Err(Fault::Refused(format!("{why}; {DECIDE}")))),
                     },
                 };
                 (prepared, WAIT)
@@ -458,48 +500,72 @@ impl Runtime {
     }
 
     /// The request activating `installed`: the extensions active for
-    /// `files` and, last, `installed`'s, loaded with the grants its
-    /// activation approves.
+    /// `files` and, last, `installed`'s, loaded with the grants its approved
+    /// items give; refused while it needs approving or a mandatory item is
+    /// withheld.
     pub fn activating(
         &self,
         files: &[String],
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
+        let granted = match runs_with(installed) {
+            Ok(Some(granted)) => granted,
+            Ok(None) => return Err(Fault::Refused("its permissions are not decided".into())),
+            Err(why) => return Err(Fault::Refused(format!("{why}; {DECIDE}"))),
+        };
         let (set, _) = self.set(files, None, &site);
-        self.with(set.list.clone(), installed, site)
+        self.with(set.list.clone(), Vec::new(), installed, granted, site)
     }
 
     /// The request running the `uninstall` export of `installed`, which is
-    /// inactive, alone, with the grants of its manifest.
+    /// inactive, alone, with the grants its approved items give, whatever
+    /// its mandatory ones: the tables and roles its manifest declares it
+    /// may drop and remove all the same (ADR 0032). The plugins active for
+    /// `files` keep the indexes they declare too.
     pub fn uninstalling(
         &self,
+        files: &[String],
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        self.with(Vec::new(), installed, site)
+        let approved = decisions::approved(installed).ok().flatten();
+        let manifest = &installed.manifest;
+        let grants = items::effective(manifest, &approved.unwrap_or_default());
+        let others = installed::list(&self.plugins).into_iter();
+        let active = |file: &String| files.contains(file);
+        let others = others.filter(|other| other.manifest.replaces.as_ref().is_some_and(active));
+        let others = others.map(|other| other.manifest.grants.database);
+        let granted = (grants, manifest.limits);
+        self.with(Vec::new(), others.collect(), installed, granted, site)
     }
 
-    /// A request over `list` and, last, `installed` loaded anew.
+    /// A request over `list` and, last, `installed` loaded anew with
+    /// `granted`, beside the tables of `others`.
     fn with(
         &self,
         mut list: Vec<Arc<Extension>>,
+        others: Vec<Tables>,
         installed: &Installed,
+        granted: (Grants, Limits),
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
+        let (prepared, host) = self.prepare(installed, granted)?;
         list.push(Arc::new(prepared.start(Some(&site))?));
-        let set = Arc::new(Extensions::new(list));
+        let mut set = Extensions::new(list);
+        set.others = others;
+        let set = Arc::new(set);
         Ok(Request::new(host, &set, site))
     }
 
-    /// The cron hooks of the approved extensions of `files`.
+    /// The cron hooks of the approved extensions of `files`, as their
+    /// approved items grant them.
     pub fn cron_hooks(&self, files: &[String]) -> CronHooks {
         let found = files
             .iter()
             .filter_map(|file| installed::find(&self.plugins, file));
-        let approved = found.filter_map(|found| installed::approval(&found));
-        CronHooks(approved.map(|manifest| manifest.grants).collect())
+        let granted = found.filter_map(|found| decisions::effective(&found).ok().flatten());
+        CronHooks(granted.map(|(grants, _)| grants).collect())
     }
 
     /// The approved extensions of `files` (SDK 0.7 or later) whose
@@ -542,6 +608,19 @@ impl Runtime {
             done.insert(file.clone(), now);
         }
         (pending, reports)
+    }
+}
+
+/// What `found` runs with: a theme the grants and limits of its approved
+/// copy, a plugin those of its approved items; none while it needs
+/// approving, and an error naming a plugin's mandatory item withheld.
+fn runs_with(found: &Installed) -> Result<Option<(Grants, Limits)>, String> {
+    match found.manifest.kind {
+        Kind::Theme => {
+            let approved = installed::approval(found);
+            Ok(approved.map(|manifest| (manifest.grants, manifest.limits)))
+        }
+        Kind::Plugin => decisions::effective(found),
     }
 }
 

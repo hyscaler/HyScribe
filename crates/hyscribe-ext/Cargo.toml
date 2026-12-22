@@ -15,6 +15,8 @@ publish.workspace = true
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 blake2 = { version = "0.10.6", default-features = false }
 crc32fast = "1.4"
+hyscribe-auth.workspace = true
+hyscribe-config.workspace = true
 hyscribe-kses.workspace = true
 hyscribe-model.workspace = true
 hyscribe-phpser.workspace = true
@@ -24,7 +26,7 @@ hyscribe-sqlcheck.workspace = true
 # Raw deflate for the `.hyx` package's entries.
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 ring = { version = "0.17.14", default-features = false }
-wasmtime = { version = "=50.0.4", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+wasmtime = { version = "=50.0.5", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 
 # The thread's CPU clock, which budgets count (ADR 0022's 2026-11-30
 # amendment); Windows has none fine enough and counts wall time.

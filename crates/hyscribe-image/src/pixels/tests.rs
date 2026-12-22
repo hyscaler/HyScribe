@@ -113,3 +113,148 @@ fn filters_down_first_from_a_quarter_of_the_area() {
     assert!(!image.horizontal_first(53, 200));
     assert!(image.horizontal_first(54, 200));
 }
+
+#[test]
+fn plans_turns_as_rotate_image_does() {
+    // A quarter turn to within the shears' epsilon is whole quarters.
+    for (degrees, quarters) in [
+        (0.0, 0),
+        (360.0, 0),
+        (360.0 + 1e-11, 0),
+        (90.0, 1),
+        (450.0, 1),
+        (450.0 - 1e-11, 1),
+        (180.0, 2),
+        (270.0, 3),
+        (-90.0, 3),
+        (630.0, 3),
+        (1e300, 0),
+    ] {
+        assert_eq!(
+            plan_turn(degrees),
+            Ok(Turn::Quarters(quarters)),
+            "{degrees}"
+        );
+    }
+    for degrees in [360.0 + 1e-9, 361.0, 405.0, 330.0, -45.0, 90.00001, 1e18] {
+        assert_eq!(plan_turn(degrees), Ok(Turn::Free), "{degrees}");
+    }
+    // The shears decide, each under EPSILON: an angle of 1e-12 radians is
+    // none (the shear of x, half of it, alone would take 1.5e-12), and one
+    // 0.02% under 1e-12 stays none whether or not 360 degrees were added to
+    // it on the way, which costs the last bits.
+    assert_eq!(plan_turn(4.0107e-11), Ok(Turn::Quarters(0)));
+    assert_eq!(plan_turn(5.728e-11), Ok(Turn::Quarters(0)));
+    assert_eq!(plan_turn(8.594e-11), Ok(Turn::Free));
+    for degrees in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(plan_turn(degrees), Err(Error::Rotate), "{degrees}");
+    }
+}
+
+#[test]
+fn makes_the_canvases_imagick_makes() {
+    // `turn-sizes.tsv`: Imagick's sizes of 1872 turns, quarters and shears.
+    let golden = include_str!("../../tests/golden/turn-sizes.tsv");
+    for line in golden.lines() {
+        let [angle, width, height, to_width, to_height] = line.split('\t').collect::<Vec<_>>()[..]
+        else {
+            panic!("{line}");
+        };
+        let (angle, width, height): (f64, u32, u32) = (
+            angle.parse().unwrap(),
+            width.parse().unwrap(),
+            height.parse().unwrap(),
+        );
+        let degrees = 360.0 + angle;
+        let size = match plan_turn(degrees).unwrap() {
+            Turn::Quarters(quarters) if quarters % 2 == 1 => (height, width),
+            Turn::Quarters(_) => (width, height),
+            Turn::Free => turned_size((width, height), degrees).unwrap(),
+        };
+        assert_eq!(
+            format!("{}\t{}", size.0, size.1),
+            format!("{to_width}\t{to_height}"),
+            "{line}"
+        );
+    }
+    // No canvas past what a size holds.
+    assert_eq!(turned_size((u32::MAX, u32::MAX), 405.0), None);
+    assert_eq!(turned_size((3, 3), f64::NAN), None);
+    // The largest canvas is a size, a pixel more is not: 360 degrees adds two.
+    assert_eq!(turned_size((u32::MAX - 2, 1), 360.0), Some((u32::MAX, 3)));
+    assert_eq!(turned_size((u32::MAX - 1, 1), 360.0), None);
+    assert_eq!(turned_size((1, u32::MAX - 1), 360.0), None);
+}
+
+#[test]
+fn turns_freely_onto_a_transparent_canvas() {
+    // A flat opaque image: its colour inside, none outside, alpha added.
+    let flat = Pixels {
+        width: 20,
+        height: 12,
+        channels: 3,
+        data: [10, 20, 30].repeat(240),
+    };
+    let degrees = 390.0;
+    let size = turned_size((20, 12), degrees).unwrap();
+    let turned = flat.turn(degrees, size);
+    assert_eq!(
+        (turned.width, turned.height, turned.channels),
+        (size.0, size.1, 4)
+    );
+    let at = |x: u32, y: u32| {
+        let from = (y as usize * turned.width as usize + x as usize) * 4;
+        turned.data[from..from + 4].to_vec()
+    };
+    assert_eq!(at(size.0 / 2, size.1 / 2), [10, 20, 30, 255]);
+    assert_eq!(at(0, 0), [0, 0, 0, 0]);
+    assert_eq!(at(size.0 - 1, size.1 - 1), [0, 0, 0, 0]);
+    // Its edge is mixed with the nothing past it, the colour not darkened.
+    let edge = turned
+        .data
+        .chunks(4)
+        .filter(|p| p[3] > 0 && p[3] < 255)
+        .collect::<Vec<_>>();
+    assert!(!edge.is_empty());
+    assert!(edge.iter().all(|p| p[..3] == [10, 20, 30]));
+    // The turn moves clockwise: the top left corner stays the highest point, left of the middle.
+    let corner = |x: u32, y: u32| at(x, y)[3];
+    let top = (0..size.1)
+        .find(|&y| (0..size.0).any(|x| corner(x, y) > 128))
+        .unwrap();
+    let top_x = (0..size.0).find(|&x| corner(x, top) > 128).unwrap();
+    assert!(top_x < size.0 / 2);
+}
+
+#[test]
+fn keeps_alpha_and_gives_grey_one() {
+    // Half transparent stays half transparent, its colour unmixed.
+    let veiled = Pixels {
+        width: 16,
+        height: 16,
+        channels: 4,
+        data: [200, 100, 50, 128].repeat(256),
+    };
+    let size = turned_size((16, 16), 400.0).unwrap();
+    let turned = veiled.turn(400.0, size);
+    let middle = (size.1 as usize / 2 * size.0 as usize + size.0 as usize / 2) * 4;
+    assert_eq!(turned.data[middle..middle + 4], [200, 100, 50, 128]);
+    // Grey gains an alpha channel, grey and alpha keep theirs.
+    let grey = Pixels {
+        width: 16,
+        height: 16,
+        channels: 1,
+        data: vec![77; 256],
+    };
+    let turned = grey.turn(400.0, size);
+    assert_eq!(turned.channels, 2);
+    let middle = (size.1 as usize / 2 * size.0 as usize + size.0 as usize / 2) * 2;
+    assert_eq!(turned.data[middle..middle + 2], [77, 255]);
+    let both = Pixels {
+        channels: 2,
+        data: [77, 128].repeat(256),
+        ..grey
+    };
+    assert_eq!(both.turn(400.0, size).channels, 2);
+    assert_eq!(both.turn(400.0, size).data[middle..middle + 2], [77, 128]);
+}

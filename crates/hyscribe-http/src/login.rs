@@ -216,7 +216,7 @@ impl<'a> LoginReads<'a> {
     }
 
     /// `get_user_locale( $id )`: the user's own, else the site's.
-    fn locale(&self, id: u64) -> Vec<u8> {
+    pub(crate) fn locale(&self, id: u64) -> Vec<u8> {
         self.user_meta(id, "locale")
             .filter(|locale| !locale.is_empty())
             .or_else(|| self.reads.option("WPLANG").filter(|lang| !lang.is_empty()))

@@ -11,6 +11,7 @@ use hyscribe_render::blocks::{Block, parse_blocks, serialize_blocks};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::theme::{Theme, under_site};
 
+use super::query::{Kind, Template};
 use crate::response::{RestError, text};
 
 /// `$attrs[ $key ] = $value`, in place when it is set.
@@ -35,6 +36,45 @@ fn inject_theme(blocks: &mut [Block], theme: &[u8]) {
     }
 }
 
+/// The template as `apply_block_hooks_to_content()` leaves it once an
+/// extension hooked a block, or filters `hooked_block_types`; none while
+/// none does, when [`hooked`] gives it.
+pub(crate) fn extension_hooked(
+    template: &Template,
+    stylesheet: &[u8],
+    ignored: Option<&Value>,
+) -> Option<Vec<u8>> {
+    use hyscribe_render::block_hooks::template_context;
+    use hyscribe_render::block_hooks::{Callback, TemplateFields, active};
+    use hyscribe_render::block_hooks::{apply_block_hooks_to_content, in_template_part};
+    if !active() {
+        return None;
+    }
+    let part = template.kind == Kind::Part;
+    let context = template_context(&TemplateFields {
+        theme: &template.theme,
+        slug: &template.slug,
+        kind: if part {
+            "wp_template_part"
+        } else {
+            "wp_template"
+        },
+        area: template.area.as_deref(),
+        title: &template.title,
+        description: &template.description,
+        status: &template.status,
+        source: template.source,
+        content: &template.content,
+    });
+    let both = Callback::InsertAndSet;
+    let content = &template.content;
+    Some(if part {
+        in_template_part(content, ignored, &context, both, stylesheet)
+    } else {
+        apply_block_hooks_to_content(content, &context, both, stylesheet)
+    })
+}
+
 /// `apply_block_hooks_to_content()` of a template, or of a template part
 /// in a template part block that `remove_serialized_parent_block()` takes
 /// off again.
@@ -49,7 +89,7 @@ pub(crate) fn hooked(content: &[u8], part: bool, theme: &[u8]) -> Vec<u8> {
 
 /// `apply_block_hooks_to_content()` of `content` in a `parent` block, which
 /// `remove_serialized_parent_block()` takes off again.
-pub(crate) fn in_parent(content: &[u8], parent: &[u8], theme: &[u8]) -> Vec<u8> {
+fn in_parent(content: &[u8], parent: &[u8], theme: &[u8]) -> Vec<u8> {
     let wrapped = if is_empty_string(content) {
         [&b"<!-- wp:"[..], parent, b" /-->"].concat()
     } else {

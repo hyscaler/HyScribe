@@ -261,7 +261,15 @@ impl Server {
             .arg(&file)
             .output()
             .unwrap();
-        String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
+        // Every permission it asks for approved, as the activation below
+        // would otherwise open the Permissions screen first (ADR 0032).
+        let decided = Command::new(self.home.join("hyscribe"))
+            .env_clear()
+            .args(["plugin", "grants", "hyscribe-test", "--approve-all"])
+            .output()
+            .unwrap();
+        let all = [output.stdout, output.stderr, decided.stdout, decided.stderr];
+        String::from_utf8_lossy(&all.concat()).into_owned()
     }
 
     fn service(&self, verb: &str) -> String {

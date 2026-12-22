@@ -11,6 +11,7 @@
 
 mod check;
 pub mod clauses;
+mod index;
 mod lex;
 mod prepare;
 mod scope;
@@ -23,6 +24,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use sqlparser::ast::Statement;
 
 pub use hyscribe_phpser::{Float, Value};
+pub use index::CoreIndex;
 pub use prepare::{Prepared, prepare};
 
 /// The largest statement text, in bytes.
@@ -90,12 +92,17 @@ pub const SECRET_OPTIONS: [&str; 11] = [
     "mailserver_pass",
 ];
 
+/// The tails of option names WordPress builds from a table prefix or a
+/// recovery session, which no grant reads or writes whatever comes before.
+pub const SECRET_TAILS: [&str; 2] = ["user_roles", "_paused_extensions"];
+
 /// Whether no grant reads or writes the option `name`: a [`SECRET_OPTIONS`]
-/// name or the roles of any table prefix, compared without case, as the
-/// option names' collation compares them.
+/// name, the roles of any table prefix or a recovery session's paused
+/// extensions, compared without case, as the option names' collation
+/// compares them.
 pub fn secret_option(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    SECRET_OPTIONS.contains(&name.as_str()) || name.ends_with("user_roles")
+    SECRET_OPTIONS.contains(&name.as_str()) || SECRET_TAILS.iter().any(|tail| name.ends_with(tail))
 }
 
 /// User meta no grant serves: a user's sessions, application passwords and
@@ -232,6 +239,7 @@ pub struct CheckedStatement {
     params: Vec<String>,
     kind: Kind,
     scoped: bool,
+    locking: bool,
 }
 
 impl CheckedStatement {
@@ -254,6 +262,12 @@ impl CheckedStatement {
     /// holds to their scope.
     pub fn scoped(&self) -> bool {
         self.scoped
+    }
+
+    /// Whether it locks rows it reads (`FOR UPDATE`, `LOCK IN SHARE MODE`),
+    /// so a `SELECT` runs where writes do.
+    pub fn locking(&self) -> bool {
+        self.locking
     }
 }
 
@@ -359,8 +373,8 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     }
     let mut statement = lex::parse(query, false)?;
     let mut values = Vec::new();
-    let (kind, marked, scoped) = check::walked(policy, &mut statement, Some(&mut values))?;
-    let (sql, order) = unmark(&marked);
+    let walked = check::walked(policy, &mut statement, Some(&mut values))?;
+    let (sql, order) = unmark(&walked.sql);
     let params = order
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
@@ -368,8 +382,9 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     round_trip(policy, &statement, &sql).map(|()| CheckedStatement {
         sql,
         params,
-        kind,
-        scoped,
+        kind: walked.kind,
+        scoped: walked.scoped,
+        locking: walked.locking,
     })
 }
 

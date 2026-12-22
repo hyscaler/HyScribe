@@ -449,3 +449,390 @@ fn helpers_read_the_columns_of_granted_tables() -> Result<(), Fault> {
     assert_eq!(statements(&site), Vec::<String>::new());
     Ok(())
 }
+
+/// What the `ext_db` filter's shop round answers.
+fn shop_round(request: &Request) -> String {
+    let answered = request.filter("ext_db", text("shop"), &[]);
+    String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+}
+
+/// Term writes of its own taxonomy, `tax_input` of a new post and what
+/// their grants refuse; pages outside the lifecycle fail.
+#[test]
+fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = |why: &str| format!("Err(SdkError::Failed({why:?}))");
+    let gone = failed("the database went away");
+    let expected = [
+        r#"Ok(Err(("term_exists", 5)))"#.to_string(),
+        gone.clone(),
+        invalid("parent is of another type"),
+        invalid("name is not served"),
+        invalid("slug is of another type"),
+        invalid("the arguments are an object"),
+        denied("taxonomy category is not in the manifest"),
+        invalid("a taxonomy the extension registered"),
+        "Ok(Ok((5, 6)))".into(),
+        failed("Deleted(true) does not answer the call"),
+        failed("the database went away"),
+        "Ok(true)".into(),
+        "Ok(false)".into(),
+        failed("invalid_term"),
+        failed("Set([]) does not answer the call"),
+        "Ok(Ok([6]))".into(),
+        r#"Ok(Err(("invalid_taxonomy", 0)))"#.into(),
+        failed("Ids(5, 6) does not answer the call"),
+        invalid("a term is an ID or a text"),
+        denied("post type post is not in the manifest"),
+        invalid("a post of a type the extension registered"),
+        gone,
+        invalid("a post type the extension registered"),
+        denied("taxonomy post_tag is not in the manifest"),
+        invalid("not JSON"),
+        "Ok(Ok([6]))".into(),
+        failed("the database went away"),
+        "Ok(7)".into(),
+        "Ok(7)".into(),
+        invalid("a term of tax_input is an ID or a text"),
+        invalid("a term is an ID or a text"),
+        invalid("a term is an ID or a text"),
+        invalid("tax_input is an object"),
+        "Ok(7)".into(),
+        invalid("post_author is not served"),
+        failed("a page is inserted in activate and upgrade only"),
+    ];
+    assert_eq!(shop_round(&request), expected.join(" "));
+    let logged = site.logged();
+    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"] }"#;
+    let calls = [
+        format!(r#"Insert({own}, [116, 97, 107, 101, 110], Array([]))"#),
+        format!("Update({own}, 9, Array([]))"),
+        format!("SetObject({own}, 70, [Int(5), String([83, 104, 111, 101, 115])], false)"),
+        format!("SetObject({own}, 70, [Int(5)], true)"),
+        format!("SetObject({own}, 70, [], false)"),
+    ];
+    for call in calls {
+        assert!(logged.contains(&call), "{call} {logged:?}");
+    }
+    let kept = r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}} as {"public":true} ["ext_cat [5,\"Shoes\"]"]"#;
+    assert!(logged.contains(&kept.to_string()), "{logged:?}");
+    // A user who may not assign its terms inserts the post without them.
+    site.set_option("ext_hooks", "visitor");
+    shop_round(&request);
+    let skipped =
+        r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}} as {"public":true} []"#;
+    assert!(site.logged().contains(&skipped.to_string()));
+    Ok(())
+}
+
+/// A `tax_input` taxonomy whose term writes are not ported fails the insert,
+/// where an unknown one is left out.
+#[test]
+fn tax_input_of_an_unported_taxonomy_fails_the_insert() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let answered = loaded
+        .request(&site)
+        .filter("ext_db", text("unported"), &[]);
+    let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+    assert_eq!(
+        answered,
+        r#"Err(SdkError::Failed("a taxonomy with a default term is not ported"))"#
+    );
+    Ok(())
+}
+
+/// Activation adds its role with the WordPress capabilities the manifest
+/// declares, creates pages and writes its terms; upgrade creates its pages
+/// again, and uninstall may not.
+#[test]
+fn activation_opens_a_shop() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "shop");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(text("0 true true true true"))
+    );
+    let logged = site.logged();
+    let page = r#"insert page {"post_status":"publish","post_type":"page","post_author":1,"post_name":"shop""#;
+    assert!(
+        logged.iter().any(|call| call.starts_with(page)),
+        "{logged:?}"
+    );
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "shop");
+    let request = loaded.request(&site);
+    assert_eq!(request.upgrade(0, "0.0.1"), Ok(()));
+    assert!(site.logged().iter().any(|call| call.starts_with(page)));
+    assert_eq!(request.uninstall(0), Ok(()));
+    let refused = r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#;
+    assert_eq!(site.option("ext_locale"), Some(text(refused)));
+    Ok(())
+}
+
+/// What a page refuses in the lifecycle: a page neither a draft nor
+/// published, an author that is no user's ID, keys and meta not served.
+#[test]
+fn what_pages_refuse_in_activation() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "page-refusals");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = |why: &str| format!("Err(SdkError::Failed({why:?}))");
+    let refused = [
+        invalid("a page is a draft or published"),
+        invalid("post_author is a user's ID"),
+        invalid("post_author is a user's ID"),
+        failed("the database went away"),
+        invalid("tax_input is not served"),
+        denied("meta key _other is not in the manifest"),
+    ];
+    let kept = format!("[{}] Ok(7)", refused.join(", "));
+    assert_eq!(site.option("ext_locale"), Some(text(&kept)));
+    Ok(())
+}
+
+/// The log without the statements' texts.
+fn steps(site: &TestSite) -> Vec<String> {
+    let logged = site.logged().into_iter();
+    logged
+        .map(|line| match line.starts_with("statement ") {
+            true => "statement".into(),
+            false => line,
+        })
+        .collect()
+}
+
+/// A transaction is committed when its work answers, and rolled back when it
+/// answers an error, traps, runs out of time or returns without ending it.
+#[test]
+fn a_transaction_ends_with_its_call() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let committed = ["begin ext", "statement", "commit Transaction"];
+    let undone = ["begin ext", "statement", "rollback Transaction"];
+    let cases = [
+        ("keep", "Ok(Begun::Transaction)", committed, None),
+        ("error", "Err(SdkError::Invalid(\"undone\"))", undone, None),
+        ("left", "Ok(Begun::Transaction)", undone, None),
+        ("loop", "transaction", undone, Some(Fault::Timeout)),
+        (
+            "nested",
+            "Err(SdkError::Invalid(\"the extension's transaction is open already\"))",
+            undone,
+            None,
+        ),
+        (
+            "truncate",
+            "Err(SdkError::Invalid(\"a table is not dropped or emptied in a transaction\"))",
+            undone,
+            None,
+        ),
+        (
+            "statement",
+            "Err(SdkError::Invalid(\"a table is not dropped or emptied in a transaction\"))",
+            undone,
+            None,
+        ),
+    ];
+    for (how, answered, ran, fault) in cases {
+        let site = TestSite::new();
+        let request = loaded.request(&site);
+        assert_eq!(
+            sql(&request, "transaction", &[text(how)]),
+            answered,
+            "{how}"
+        );
+        assert_eq!(steps(&site), ran, "{how}");
+        let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+        assert_eq!(faults, fault.into_iter().collect::<Vec<_>>(), "{how}");
+    }
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert_eq!(sql(&request, "transaction", &[text("trap")]), "transaction");
+    assert_eq!(steps(&site), undone);
+    Ok(())
+}
+
+/// What ends no open transaction is refused, and the next call of the same
+/// instance opens one again.
+#[test]
+fn a_transaction_is_ended_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let none = "Err(SdkError::Invalid(\"no transaction is open\"))";
+    assert_eq!(sql(&request, "transaction", &[text("twice")]), none);
+    assert_eq!(sql(&request, "transaction", &[text("back")]), none);
+    sql(&request, "transaction", &[text("left")]);
+    let again = sql(&request, "transaction", &[text("keep")]);
+    assert_eq!(again, "Ok(Begun::Transaction)");
+    Ok(())
+}
+
+/// The site's answer is the guest's: a savepoint in a transaction open
+/// already, a transaction that does not open and one that is not kept.
+#[test]
+fn a_transaction_answers_as_the_site_does() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let failed = "Err(SdkError::Failed(\"the database went away\"))";
+    let cases: [(&str, &str, &[&str]); 3] = [
+        (
+            "savepoint",
+            "Ok(Begun::Savepoint)",
+            &["begin ext", "statement", "commit Savepoint"],
+        ),
+        ("begin", failed, &["begin ext"]),
+        (
+            "commit",
+            failed,
+            &["begin ext", "statement", "commit Transaction"],
+        ),
+    ];
+    for (asked, answered, ran) in cases {
+        let site = TestSite::new();
+        site.set_option("ext_sql", asked);
+        let request = loaded.request(&site);
+        let ended = sql(&request, "transaction", &[text("keep")]);
+        assert_eq!(ended, answered, "{asked}");
+        assert_eq!(steps(&site), ran, "{asked}");
+    }
+    Ok(())
+}
+
+/// The time a transaction takes to open is the call's, and one opened past
+/// it is rolled back.
+#[test]
+fn a_transaction_s_time_counts_in_the_budget() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    loaded.host.stop.store(true, Ordering::Relaxed);
+    let site = TestSite::new();
+    site.set_option("ext_sql", "slow-begin");
+    let request = loaded.request(&site);
+    sql(&request, "transaction", &[text("keep")]);
+    let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+    assert_eq!(faults, [Fault::Timeout]);
+    assert_eq!(steps(&site), ["begin ext", "rollback Transaction"]);
+    Ok(())
+}
+
+/// A transaction needs a table the manifest lets it write.
+#[test]
+fn a_transaction_needs_a_table_to_write() -> Result<(), Fault> {
+    let tables = |own: &str, write: &str| Tables {
+        own: guest::names(own),
+        write: guest::names(write),
+        ..guest::grants().database
+    };
+    let opened = |database| {
+        let loaded = loaded_with(
+            Grants {
+                database,
+                ..guest::grants()
+            },
+            |_| {},
+        )?;
+        let site = TestSite::new();
+        let answered = sql(&loaded.request(&site), "transaction", &[text("twice")]);
+        Ok::<_, Fault>((answered, steps(&site)))
+    };
+    let (answered, ran) = opened(tables("", ""))?;
+    assert_eq!(
+        answered,
+        "Err(SdkError::Denied(\"[database] own and write are not in the manifest\"))"
+    );
+    assert_eq!(ran, Vec::<String>::new());
+    for tables in [tables("ext_log", ""), tables("", "postmeta")] {
+        assert_eq!(opened(tables)?.1, ["begin ext", "commit Transaction"]);
+    }
+    Ok(())
+}
+
+/// A declared index is added in `activate` and `upgrade` and dropped in
+/// `uninstall`, before any statement; nothing else is.
+#[test]
+fn declared_indexes_follow_the_lifecycle() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "index");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(site.option("ext"), Some(Value::Bool(true)));
+    assert_eq!(request.upgrade(0, "0.1.0"), Ok(()));
+    assert_eq!(request.deactivate(0), Ok(()));
+    assert_eq!(request.uninstall(0), Ok(()));
+    let call = "index comments ext_idx_type [\"comment_type\", \"comment_post_ID\"]";
+    let calls = [true, true, false].map(|add| format!("{call} {add}"));
+    assert_eq!(site.logged(), calls);
+    site.set_option("ext_fail", "1");
+    assert_eq!(
+        request.uninstall(0),
+        Err(Fault::Guest("the database went away".into()))
+    );
+    let refused = [
+        (
+            "index-other",
+            "comments.other is not in the manifest's [database] indexes",
+        ),
+        (
+            "index-late",
+            "an index is added or dropped before the extension's first statement",
+        ),
+        (
+            "index-early",
+            "an index is added in activate and upgrade, and dropped in uninstall, only",
+        ),
+    ];
+    for (asked, why) in refused {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", asked);
+        let request = loaded.request(&site);
+        assert_eq!(
+            request.activate(0),
+            Err(Fault::Guest(why.into())),
+            "{asked}"
+        );
+        assert!(!site.logged().iter().any(|line| line.starts_with("index")));
+    }
+    // A write to WordPress's tables holds locks an index build would wait on.
+    for written in ["page", "term", "edit", "trash", "option"] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", &format!("index-after-{written}"));
+        let request = loaded.request(&site);
+        let why =
+            "an index is added or dropped before the extension's first write to WordPress's tables";
+        assert_eq!(
+            request.activate(0),
+            Err(Fault::Guest(why.into())),
+            "{written}"
+        );
+        assert!(!site.logged().iter().any(|line| line.starts_with("index")));
+    }
+    // A transaction that did not open holds nothing.
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "index-unopened");
+    site.set_option("ext_sql", "begin");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(site.logged(), ["begin ext".into(), format!("{call} true")]);
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "held");
+    let request = loaded.request(&site);
+    assert_eq!(
+        request.uninstall(0),
+        Err(Fault::Guest(
+            "a table is not dropped or emptied in a transaction".into()
+        ))
+    );
+    assert_eq!(site.logged(), ["begin ext", "rollback Transaction"]);
+    Ok(())
+}

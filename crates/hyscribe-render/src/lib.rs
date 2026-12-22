@@ -9,6 +9,7 @@ pub mod attachment;
 pub mod autop;
 pub mod balance;
 mod bindings;
+pub mod block_hooks;
 pub mod blocks;
 mod categories;
 pub mod classic;
@@ -28,6 +29,7 @@ mod dimensions;
 pub mod duotone;
 mod elements;
 mod embed;
+mod ext_blocks;
 pub use embed::embeds_own_site;
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
@@ -35,6 +37,7 @@ pub use navigation::{
     Classic, Fallback, NavMenu, NavMenuArgs, Printed, navigation_fallback, wp_nav_menu,
 };
 mod custom_css;
+pub mod export;
 pub mod feed;
 mod figure;
 mod file_block;
@@ -83,10 +86,11 @@ pub mod term_template;
 pub mod text_diff;
 pub mod theme;
 mod title;
+pub mod types;
 mod variations;
 mod widgets;
 pub mod xml;
 
 pub use categories::{Walk, walk};
 pub use query_loop::{order_by, search_count, search_terms, sticky_posts};
-pub use widgets::core_widgets;
+pub use widgets::{RegisteredWidget, core_widgets, registered_widgets};

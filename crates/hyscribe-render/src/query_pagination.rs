@@ -12,6 +12,7 @@ use hyscribe_phpser::{
 use crate::blocks::Block;
 use crate::core_blocks::{number_format, prepared, render};
 use crate::formatting::{encode_ampersands, html_entity_decode};
+use crate::permalinks::Permalinks;
 use crate::query_loop::{inherits, own_counts, own_page, own_query};
 use crate::site::Request;
 use crate::supports::get_block_wrapper_attributes;
@@ -97,7 +98,7 @@ impl Renderer<'_> {
             if is_single(request) || request.paged <= 1 {
                 return Vec::new();
             }
-            let href = esc_url(&pagenum_link(request, &self.home(), request.paged - 1));
+            let href = esc_url(&self.page_link(request.paged - 1));
             return link(&href, &wrapper, &encode_ampersands(&label, false));
         }
         let (key, page) = own_page(&self.context);
@@ -121,7 +122,7 @@ impl Renderer<'_> {
             if is_single(request) || i64::try_from(next).unwrap_or(i64::MAX) > self.total(max) {
                 return Vec::new();
             }
-            let href = esc_url(&pagenum_link(request, &self.home(), next));
+            let href = esc_url(&self.page_link(next));
             return link(&href, &wrapper, &encode_ampersands(&label, false));
         }
         // Past the query's `pages`, or on its last page, there is no next.
@@ -147,6 +148,7 @@ impl Renderer<'_> {
             let max = i64::try_from(request.max_pages).unwrap_or(i64::MAX);
             let numbers = Numbers {
                 base: None,
+                pretty: self.pretty().map(|slash| (self.page_link(1), slash)),
                 key: b"paged".to_vec(),
                 args: Vec::new(),
                 current: request.paged.max(1),
@@ -171,6 +173,7 @@ impl Renderer<'_> {
             let current = u64::try_from(page.max(1)).unwrap_or(1);
             let numbers = Numbers {
                 base: Some(Vec::new()),
+                pretty: None,
                 key,
                 args,
                 current,
@@ -210,6 +213,24 @@ impl Renderer<'_> {
 
     fn home(&self) -> Vec<u8> {
         self.context.site.home_url()
+    }
+
+    /// Whether permalinks are pretty, and then whether they end in a slash.
+    fn pretty(&self) -> Option<bool> {
+        let structure = self.context.site.option("permalink_structure");
+        let structure = structure.unwrap_or_default();
+        (!structure.is_empty()).then(|| structure.ends_with(b"/"))
+    }
+
+    /// `get_pagenum_link( $page )` of the main query, pretty or plain.
+    fn page_link(&self, page: u64) -> Vec<u8> {
+        let request = self.context.request;
+        let home = self.home();
+        let structure = self.context.site.option("permalink_structure");
+        let structure = String::from_utf8_lossy(&structure.unwrap_or_default()).into_owned();
+        Permalinks::new(&structure, "", "")
+            .pagenum_link(&String::from_utf8_lossy(&home), &request.uri, page)
+            .map_or_else(|| pagenum_link(request, &home, page), String::into_bytes)
     }
 
     /// A link's wrapper attributes and label: the `label` attribute, or
@@ -333,6 +354,9 @@ pub(crate) fn home_path(home: &[u8]) -> Vec<u8> {
 /// the request's query without `key`, on every link.
 struct Numbers {
     base: Option<Vec<u8>>,
+    /// Pretty permalinks' first page link and whether they end in a slash:
+    /// `page/<n>` follows the base, as `paginate_links()`'s format there.
+    pretty: Option<(Vec<u8>, bool)>,
     key: Vec<u8>,
     args: Vec<(Key, Value)>,
     current: u64,
@@ -348,7 +372,10 @@ impl Numbers {
         if total < 2 {
             return Vec::new();
         }
-        let (mut path, query) = current_url(request, home);
+        let (mut path, query) = match &self.pretty {
+            Some((first, _)) => split_url(first),
+            None => current_url(request, home),
+        };
         if path.last() != Some(&b'/') {
             path.push(b'/');
         }
@@ -375,10 +402,17 @@ impl Numbers {
         let mid = u64::try_from(self.mid_size).unwrap_or(2);
         page_numbers(total, self.current, mid, |n| {
             let mut link = base.clone();
-            if n > 1 {
-                link.extend_from_slice(
+            match (&self.pretty, n > 1) {
+                (_, false) => {}
+                (Some((_, slash)), true) => {
+                    link.extend_from_slice(format!("page/{n}").as_bytes());
+                    if *slash {
+                        link.push(b'/');
+                    }
+                }
+                (None, true) => link.extend_from_slice(
                     &[b"?", &self.key[..], b"=", n.to_string().as_bytes()].concat(),
-                );
+                ),
             }
             with_args(&self.args, link)
         })
@@ -388,7 +422,12 @@ impl Numbers {
 /// `paginate_links()`'s current URL, `get_pagenum_link()`: its path and
 /// its query args, URL encoded.
 pub(crate) fn current_url(request: &Request, home: &[u8]) -> (Vec<u8>, Value) {
-    let first = html_entity_decode(&pagenum_link(request, home, 1));
+    split_url(&pagenum_link(request, home, 1))
+}
+
+/// A page link's path and its query args, URL encoded.
+fn split_url(link: &[u8]) -> (Vec<u8>, Value) {
+    let first = html_entity_decode(link);
     let mut parts = first.splitn(2, |&b| b == b'?');
     let path = parts.next().unwrap_or_default().to_vec();
     (

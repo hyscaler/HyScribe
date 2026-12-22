@@ -14,7 +14,7 @@ use hyscribe_render::formatting::sanitize_title;
 
 use crate::options::{Meta, add_metadata, delete_metadata, get_metadata, update_metadata};
 use crate::terms::{
-    Taxonomy, TermError, TermList, TermRef, wp_set_post_categories, wp_set_post_terms,
+    Registered, Taxonomy, TermError, TermList, TermRef, wp_set_post_categories, wp_set_post_terms,
 };
 use crate::{Error, cron};
 
@@ -32,8 +32,8 @@ pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
-    PostType, Prepared, Removal, wp_insert_post_data, wp_insert_registered_post,
-    wp_remove_registered_post, wp_update_post_data,
+    PostType, Prepared, Removal, wp_insert_page_data, wp_insert_post_data,
+    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
@@ -117,6 +117,10 @@ pub struct PostArgs {
     /// takes them, slashed; the caller passes only taxonomies whose terms
     /// the user may assign.
     pub tax_input: Vec<(Taxonomy, Vec<u8>)>,
+    /// `tax_input` of the taxonomies an extension registered: a text, or a
+    /// list of IDs and texts, slashed; the caller passes only those the
+    /// user may assign.
+    pub registered_terms: Vec<(Registered, Value)>,
     /// `meta_input`: meta values `update_post_meta()` writes, slashed.
     pub meta_input: Vec<(&'static str, Value)>,
     /// `guid`: a new attachment's URL; other posts' is their permalink.
@@ -223,6 +227,15 @@ impl Kind {
             | Kind::Attachment
             | Kind::Registered(_) => &[],
         }
+    }
+}
+
+/// A term of a `tax_input` list: an integer is an ID (the host never passes
+/// a negative one), anything else a text.
+fn term_ref(term: &Value) -> TermRef<'_> {
+    match term {
+        Value::Int(id) => TermRef::Id(id.cast_unsigned()),
+        term => TermRef::Text(term.as_bytes().unwrap_or_default()),
     }
 }
 
@@ -351,6 +364,7 @@ async fn update_args(
         edit_date: false,
         page_template: Vec::new(),
         tax_input: Vec::new(),
+        registered_terms: Vec::new(),
         meta_input: Vec::new(),
         guid: Vec::new(),
     };
@@ -958,6 +972,20 @@ async fn store(
     }
     for (taxonomy, terms) in &args.tax_input {
         wp_set_post_terms(write, id, TermList::Text(terms), *taxonomy, false).await?;
+    }
+    for (taxonomy, terms) in &args.registered_terms {
+        let (list, text) = match terms {
+            Value::Array(list) => (
+                list.iter().map(|(_, term)| term_ref(term)).collect(),
+                Vec::new(),
+            ),
+            _ => (Vec::<TermRef<'_>>::new(), terms.to_php_string()),
+        };
+        let terms = match terms {
+            Value::Array(_) => TermList::List(&list),
+            _ => TermList::Text(&text),
+        };
+        wp_set_post_terms(write, id, terms, taxonomy, false).await?;
     }
     let given = args.meta_input.iter().map(|(key, value)| (*key, value));
     let more = meta.iter().map(|(key, value)| (key.as_str(), value));

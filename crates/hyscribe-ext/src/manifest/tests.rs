@@ -173,6 +173,7 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities]\nfilesystem = ['../x']\n",
             "filesystem ../x is not a folder",
         ),
+        ("[constants]\nwrite = []\n", "[constants] has no key write"),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
             "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
@@ -180,6 +181,22 @@ fn refuses_what_the_format_does_not_allow() {
         (
             "[capabilities]\nhash_schemes = ['a b']\n",
             "[capabilities] hash_schemes must be a list of names without spaces",
+        ),
+        (
+            "[capabilities]\noptions = ['woo*']\n",
+            "option prefix woo* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['woocommerce_*', 'blog_*']\n",
+            "option prefix blog_* is under 4 bytes, has a * inside, or reaches an option of WordPress's or HyScribe's own",
+        ),
+        (
+            "[capabilities]\noptions = ['wp_x_*']\n",
+            "option prefix wp_x_* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['a*b']\n",
+            "option a*b: a * ends a prefix",
         ),
         (
             "[capabilities]\ndb_tables = []\n",
@@ -419,17 +436,72 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
-/// `[request] cookies` and `[options] read` are of SDK 0.8 or later.
+/// `[request] cookies`, `[options] read`, `[constants] read` and `[uploads]`
+/// are of SDK 0.8 or later, the cookies it sets and `[headers]` of 0.9 or
+/// later.
 #[test]
-fn cookies_and_option_reads_need_sdk_0_8() {
+fn the_basics_and_headers_need_their_sdk() {
     let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
-    for (extra, what) in [
-        ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
-        ("[options]\nread = ['blogname']\n", "[options] read"),
+    for (extra, what, (before, since)) in [
+        (
+            "[request]\ncookies = ['a_cookie']\n",
+            "[request] cookies",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[options]\nread = ['blogname']\n",
+            "[options] read",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[constants]\nread = ['WC_REMOVE_ALL_DATA']\n",
+            "[constants] read",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[uploads]\nfiles = ['a.png']\n",
+            "[uploads]",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[uploads]\nfolders = ['logs']\n",
+            "[uploads]",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[headers]\nread = ['Nonce']\n",
+            "[headers] read",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[headers]\nsend = ['Nonce']\n",
+            "[headers] send",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[request]\nset_cookies = ['cart']\n",
+            "[request] set_cookies",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[request]\nset_cookies = ['cart']\nscript_cookies = ['cart']\n",
+            "[request] set_cookies",
+            ("0.8", "0.9"),
+        ),
     ] {
-        let old = sdk(&plugin(extra), "sdk = \"0.7\"");
-        assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));
-        let new = sdk(&plugin(extra), "sdk = \"0.8\"");
+        let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
+        assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));
+        let new = sdk(&plugin(extra), &format!("sdk = \"{since}\""));
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
@@ -438,6 +510,37 @@ fn cookies_and_option_reads_need_sdk_0_8() {
         refused(&own),
         "wordpress_logged_in_x is WordPress's own cookie: no extension reads it"
     );
+    let secrets = [
+        (
+            "'WC_REMOVE_ALL_DATA', 'AUTH_KEY'",
+            "AUTH_KEY is a secret: no extension reads it",
+        ),
+        (
+            "'DB_PASSWORD'",
+            "DB_PASSWORD is a secret: no extension reads it",
+        ),
+        (
+            "'wc_lower'",
+            "[constants] read wc_lower is not a constant's name",
+        ),
+    ];
+    let outside = ["'../a.png'", "'.htaccess'", "'logs/.x'", "'/a'"];
+    for path in outside {
+        let named = sdk(
+            &plugin(&format!("[uploads]\nfiles = [{path}]\n")),
+            "sdk = \"0.8\"",
+        );
+        let path = path.trim_matches('\'');
+        let why = format!("[uploads] {path} is not a path within the uploads folder");
+        assert_eq!(refused(&named), why);
+    }
+    for (names, why) in secrets {
+        let named = sdk(
+            &plugin(&format!("[constants]\nread = [{names}]\n")),
+            "sdk = \"0.8\"",
+        );
+        assert_eq!(refused(&named), why);
+    }
 }
 
 /// `[extension] requires` (SDK 0.9, ADR 0032) names items the manifest

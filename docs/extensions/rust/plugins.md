@@ -589,7 +589,11 @@ AUTH_KEY=...          the eight keys and salts, each 64 random characters
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-0.1.0.hyx
-Installed HyScribe Hello 0.1.0 into plugins/hyscribe-hello/, standing in for hyscribe-hello/hyscribe-hello.php, unsigned (no signature out/hyscribe-hello-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello 0.1.0 into plugins/hyscribe-hello/, standing in for hyscribe-hello/hyscribe-hello.php, unsigned (no signature out/hyscribe-hello-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 - The package is read and its component loaded once with its grants and its `init` run, so a package that does not load changes nothing. It is kept as `packages/hyscribe-hello-0.1.0.hyx` and unpacked into `plugins/hyscribe-hello/` with an `origin.txt` (`unsigned <sha256>`)
@@ -598,9 +602,9 @@ Installed HyScribe Hello 0.1.0 into plugins/hyscribe-hello/, standing in for hys
 
 ### Activate
 
-Activation is on the Plugins screen, `/hs-admin/plugins`, as an administrator. The row shows the grants the manifest asks for, with the note "Unsigned package, installed from a local file by the server's operator". Activating approves them: the host writes `approved.ext.toml` in the plugin's folder, writes `hyscribe-hello/hyscribe-hello.php` to `active_plugins` as PHP would, and runs your `activate` export. Without a browser, the Activate link carries a nonce, so fetch the Plugins page while logged in and follow it (this is how the example was activated from a script).
+Activation is on the Plugins screen, `/hs-admin/plugins`, as an administrator. The row has the note "Unsigned package, installed from a local file by the server's operator" and a link to the plugin's Permissions screen. Activating opens that screen first, one checkbox per permission the manifest asks for; saving it with your password records the decisions in `grants.txt` in the plugin's folder (ADR 0032), then the host writes `hyscribe-hello/hyscribe-hello.php` to `active_plugins` as PHP would, and runs your `activate` export. Without a browser, decide the permissions with `./hyscribe plugin grants hyscribe-hello --approve-all`, then follow the Activate link, which carries a nonce: fetch the Plugins page while logged in. A refused permission is withheld: the calls it gates answer `denied`, and what `init` registers with it is left out.
 
-After activation the table `wp_hello_log` exists. Deactivating takes the approval back and leaves the table and the option in place.
+After activation the table `wp_hello_log` exists. Deactivating keeps the decisions and leaves the table and the option in place.
 
 ### What was checked
 
@@ -644,7 +648,11 @@ To sign for your own site with [minisign](https://jedisct1.github.io/minisign/) 
 
 ```
 $ ./hyscribe plugin install out/hyscribe-hello-0.1.0.hyx
-Installed HyScribe Hello 0.1.0 into plugins/hyscribe-hello/, standing in for hyscribe-hello/hyscribe-hello.php, signed by key 81C67F3DA68BA993, which EXTENSION_TRUSTED_KEYS trusts. Activate it from the Plugins screen.
+Installed HyScribe Hello 0.1.0 into plugins/hyscribe-hello/, standing in for hyscribe-hello/hyscribe-hello.php, signed by key 81C67F3DA68BA993, which EXTENSION_TRUSTED_KEYS trusts.
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 Without the key trusted and no key list kept, the command says no key list is kept in `registry/` and that an unsigned package installs only with `--unsigned`. Publishing to the hosted registry is a separate process, outside this guide. The rules are in [ADR 0024](../../adr/0024-registry-and-package-signing.md).
@@ -707,7 +715,7 @@ Wall time bounds a call and a request at ten times the budget, so a call a busy 
 | `hyscribe-hello is active: deactivate it from the Plugins screen first` | Deactivate before `plugin delete` |
 | A login answers a bare 500 with nothing in the log | The eight authentication keys and salts are missing from `.env`. Add them |
 | The login redirects to another host | The site's stored `home` and `siteurl` name a host you are not on. Set `WP_HOME` and `WP_SITEURL` for the trial |
-| The plugin is installed but nothing changes | It must be activated on the Plugins screen. Check `plugins/<id>/approved.ext.toml` exists |
+| The plugin is installed but nothing changes | It must be activated on the Plugins screen, and what it requires approved: `./hyscribe plugin grants <id>` lists each permission |
 | A callback's change does not show | Look for its fault in `logs/hyscribe.log`; three faults in ten minutes disable the plugin until it is activated again |
 | A call answers `Denied` | The manifest lacks the grant for it, such as an option, a table or a transient |
 | `/wp-json/...` answers a redirect | On plain permalinks use `/index.php?rest_route=/ns/route` |

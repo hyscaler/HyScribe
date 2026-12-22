@@ -843,3 +843,91 @@ for name in ('sample.doc', 'sample.xls'):
         put('cfb-cut-real-%s-%05d.bin' % (name.split('.')[1], n), real[:n])
     put('cfb-real-%s-padded.bin' % name.split('.')[1], real + b'\0' * 700)
     put('cfb-real-%s-doubled.bin' % name.split('.')[1], real + real)
+
+# An ISO base media box smaller than its own header, first and later.
+for size in (0, 1, 4, 7):
+    put('box-first-%d.bin' % size, struct.pack('>I', size) + b'ftyp\0\0\0\0')
+put('box-later-4.bin', b'\0\0\0\x0cftypavif\0\0\0\x04free')
+
+# HTML and script files, which an administrator may upload where
+# DISALLOW_UNFILTERED_HTML is false: the openers of libmagic's markup tests
+# in each case and after each kind of blank, with a body of prose, then the
+# same openers where they do not start the file, and script files.
+openers = ['<!DOCTYPE html>', '<!doctype html>', '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN">', '<!DOCTYPE  html>', '<!DOCTYPE svg>', '<!DOCTYPE note>',
+           '<html>', '<HTML>', '<Html lang="en">', '<html\n', '<htmlx>', '<head>', '<title>t</title>', '<body>', '<BODY BGCOLOR="#fff">', '<script>1</script>',
+           '<script src="a.js"></script>', '<style>a{}</style>', '<table>', '<a href="x">y</a>', '<h1>t</h1>', '<H2>t</H2>', '<h7>t</h7>', '<p>t</p>', '<P>t', '<div>t</div>',
+           '<br>', '<br/>', '<hr>', '<font>t</font>', '<center>t</center>', '<img src="a.png">', '<ul><li>t</li></ul>', '<form></form>', '<link rel="a">',
+           '<meta charset="utf-8">', '<span>t</span>', '<b>t</b>', '<i>t</i>', '<!-- comment -->', '<!--x', '<?xml version="1.0"?><html></html>', '<svg></svg>', '<a>', '<a name="x">',
+           '<ahref="x">', '<x>', '<html', '<html/>', '<htm>', '<!DOCTYPE', '<!', '<', '< html>', '<html >', '<html\t>', '<html\r\n>']
+blanks = [b'', b' ', b'\n', b'\r\n', b'\t', b'\n\n  ', b'\xef\xbb\xbf', b'\xef\xbb\xbf\n', b'\x0c', b'\x00']
+for n, opener in enumerate(openers):
+    for m, blank in enumerate(blanks):
+        if m and n % 3:
+            continue
+        put('html-%02d-%d.html' % (n, m), blank + opener.encode() + b'\n' + sentence().encode() + b'\n')
+    put('html-bare-%02d.html' % n, opener.encode())
+    put('html-crlf-%02d.html' % n, opener.encode() + b'\r\nLazy dog.\r\n')
+    put('html-late-%02d.html' % n, (sentence() + '\n' + opener + '\n' + sentence() + '\n').encode())
+    put('html-mid-%02d.html' % n, (sentence() + ' ' + opener + '\n').encode())
+for n, body in enumerate([b'<html><body><h1>hi</h1><script>1</script></body></html>\n', b'<html>\n<head><title>x</title></head>\n<body>{ braces } and \\ slashes</body>\n</html>\n',
+                          b'<html>\xe2\x82\xac text</html>\n', b'<html>\xff</html>\n', b'<html>\x01</html>\n', b'<html>\0</html>\n', b'<html>' + b'x' * 5000 + b'</html>\n',
+                          b'<html>' + b'line\n' * 30000, b'<HTML><BODY onload="a()">Upper</BODY></HTML>\r\n', b'<html>\n' + b'\n' * 100 + b'</html>\n',
+                          b'<html><?php echo 1; ?></html>\n', b'<?php echo 1; ?><html></html>\n', b'<html>\n\x1b[0m</html>\n']):
+    put('html-body-%02d.html' % n, body)
+scripts = ['console.log( 1 );', '#!/usr/bin/env node', '#!/usr/bin/node', '#!/usr/bin/nodejs', '#!/usr/bin/env nodejs', '#!/usr/bin/env deno', '"use strict";', "'use strict';",
+           '(function () {})();', '!function () {}();', 'var a = 1;', 'let a = 1;', 'const a = 1;', 'import x from "y";', 'import { x } from "y";', 'export default 1;', 'export const a = 1;',
+           '// comment', '/* comment */', '/** @license MIT */', '//# sourceMappingURL=a.map', 'function f() { return 1; }', 'function f(a) {}', 'module.exports = {};', 'exports.a = 1;',
+           'require("x");', 'window.a = 1;', 'document.write("x");', 'jQuery(function ($) {});', '$(document).ready(function () {});', 'define(["a"], function (a) {});',
+           'var _ = require("x");', 'alert(1);', 'a = 1', '{ "a": 1 }', 'async function f() {}', 'class A {}', 'if (a) { b(); }', 'for (;;) {}', 'try { a(); } catch (e) {}',
+           'self.addEventListener("fetch", f);', '/*! v1 */', '/*\n * File\n */\nvar a;', '@charset "UTF-8";', 'a { color: red; }']
+for n, script in enumerate(scripts):
+    put('js-%02d.js' % n, script.encode() + b'\n')
+    put('js-prose-%02d.js' % n, script.encode() + b'\n' + sentence().encode() + b'\n')
+    put('js-late-%02d.js' % n, (sentence() + '\n' + script + '\n').encode())
+put('js-big.js', b'var a = 1;\n' * 5000)
+put('js-min.js', b'!function(e){e.a=1}(window);' * 200)
+put('js-crlf.js', b'var a = 1;\r\nvar b = 2;\r\n')
+put('js-bom.js', b'\xef\xbb\xbfvar a = 1;\n')
+put('js-latin1.js', b'var a = "\xe9";\n')
+
+# Where an opener of the HTML tests ends, how far from the start it may
+# stand, and what else in a file that starts as HTML may take it from them.
+names = ['head', 'title', 'html', 'script', 'style', 'table']
+followers = [' ', '>', '/', '\t', '\n', '\r', '\r\n', 'x', '-', '"', '=', ':', '1', '_', '.', '!']
+for name in names:
+    for n, follow in enumerate(followers):
+        put('htmlend-%s-%02d.html' % (name, n), ('<%s%s\n' % (name, follow)).encode() + sentence().encode() + b'\n')
+        put('htmlend-%s-%02d-eof.html' % (name, n), ('<%s%s' % (name, follow)).encode())
+        put('htmlend-%s-%02d-upper.html' % (name, n), ('<%s%s\n' % (name.upper(), follow)).encode() + sentence().encode() + b'\n')
+    put('htmlend-%s-mixed.html' % name, ('<%s>\n' % ''.join(c.upper() if i % 2 else c for i, c in enumerate(name))).encode() + sentence().encode() + b'\n')
+for n, opener in enumerate(['<a href="x">', '<a  href="x">', '<a\thref="x">', '<a\nhref="x">', '<A HREF="x">', '<a href>', '<a href =x>', '<a href', '<a hrefx>',
+                            '<ahref', '<a  >', '<a class="c" href="x">', '<a id=1 href=x>', '<!doctype htmlx>', '<!doctype html\n', '<!doctype html5>', '<!doctype\thtml>',
+                            '<!doctype\nhtml>', '<!doctypehtml>', '<! doctype html>', '<!doctype html', '<!DOCTYPE HTML>', '<!DocType Html>', '<!doctype  \t html>',
+                            '<!doctype html system "x">', '<!doctype xhtml>', '<!doctype html5', '<!doctype hTML']):
+    put('htmlopen-%02d.html' % n, opener.encode() + b'\n' + sentence().encode() + b'\n')
+    put('htmlopen-%02d-eof.html' % n, opener.encode())
+for count in (1, 2, 8, 50, 100, 101, 200, 500, 1000, 4000, 4090, 4096, 5000, 8191, 8192, 9000, 20000, 70000):
+    for blank in (b' ', b'\n'):
+        put('htmlgap-%s-%d.html' % ('s' if blank == b' ' else 'n', count), blank * count + b'<html>\n' + sentence().encode() + b'\n')
+for count in (100, 1000, 4000, 4096, 8192, 20000, 100000):
+    put('htmlfar-%d.html' % count, (sentence() + '\n').encode() * (count // 30) + b'<html>\n' + sentence().encode() + b'\n')
+    put('htmlbig-%d.html' % count, b'<html>\n' + b'x' * count + b'\n')
+foreign = ['<?php echo 1; ?>', '<?php', '<?=1?>', '<? echo 1 ?>', '#include <stdio.h>', 'int main() { return 0; }', 'import os', 'import java.util.List;', 'def f():', 'use strict;',
+           'package main', 'package a.b;', '#!/bin/sh', '#!/usr/bin/env python', '#!/usr/bin/perl', '#!/usr/bin/php', '#!/usr/bin/env node', 'From: a@b.c', 'Subject: x',
+           'To: a@b.c', 'Date: Mon', 'Received: from x', 'From a@b.c Mon Jan 1 00:00:00 2000', 'BEGIN:VCALENDAR', 'BEGIN:VCARD', 'WEBVTT', '{"a": 1}', '[1, 2]', '<svg></svg>',
+           '<svg xmlns="http://www.w3.org/2000/svg"></svg>', '<?xml version="1.0"?>', '<?xml version="1.0"?><rss></rss>', 'diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -1 +1 @@',
+           '%PDF-1.4', '%!PS-Adobe-3.0', '\\documentclass{article}', '\\begin{document}', '"use strict";', 'module.exports = {};', 'class A {}', 'SELECT 1;', '<%= 1 %>',
+           '<%@ page language="java" %>', '{{x}}', '{% if x %}', '---', 'key: value', '[section]', 'key=value', '# comment', '// comment', '/* c */', '<![CDATA[x]]>', '<rss></rss>',
+           '<feed></feed>', '<kml></kml>', '@import "a.css";', '<!ENTITY a "b">', '<!DOCTYPE svg>', '<!DOCTYPE note>', '<?xml-stylesheet href="a"?>', 'GIF89a', '\x7fELF', 'MZ',
+           'ID3', 'RIFF', '#EXTM3U', '#EXTINF:1', 'Content-Type: text/html', 'Content-type: text/plain', 'HTTP/1.1 200 OK', 'X-Mailer: x', 'Message-ID: <a@b>',
+           'Index: x', 'Path: x', 'Newsgroups: x', 'Xref: x', 'Return-Path: <a@b>', 'MIME-Version: 1.0', '=begin', '=head1 NAME', 'begin 644 x', 'end', 'a,b,c', 'a,b,c\n1,2,3',
+           'a\tb\tc', '$ x', '> x', '| a | b |', '`code`', '~~~', '\\x', 'x\\y', '{', '}', '@@', '%%', '!x', '+x', '=x', ';x', '--x']
+for n, snippet in enumerate(foreign):
+    for kind, opener in (('html', '<html>'), ('doctype', '<!DOCTYPE html>'), ('script', '<script>1</script>'), ('head', '<head>')):
+        body = snippet.encode()
+        put('htmlmix-%s-%03d-after.html' % (kind, n), opener.encode() + b'\n' + body + b'\n' + sentence().encode() + b'\n')
+        if kind in ('html', 'doctype'):
+            put('htmlmix-%s-%03d-end.html' % (kind, n), opener.encode() + b'\n' + sentence().encode() + b'\n' + body + b'\n')
+            put('htmlmix-%s-%03d-same.html' % (kind, n), opener.encode() + body + b'\n' + sentence().encode() + b'\n')
+            put('htmlmix-%s-%03d-before.html' % (kind, n), body + b'\n' + opener.encode() + b'\n' + sentence().encode() + b'\n')
+    put('htmlmix-lone-%03d.html' % n, snippet.encode() + b'\n' + sentence().encode() + b'\n')

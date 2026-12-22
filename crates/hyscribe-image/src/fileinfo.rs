@@ -39,14 +39,23 @@ pub fn finfo_candidates(bytes: &[u8]) -> Result<Vec<&'static str>, Unported> {
         _ => {}
     }
     if let Some(mime) = image_mime(bytes) {
-        // A header with no size may be what libmagic calls text.
-        return getimagesize(bytes).map(|_| vec![mime]).ok_or(Unported);
+        // An AVIF's brand is what libmagic reads, whether or not its boxes
+        // hold a size. Any other header with no size may be what it calls
+        // text.
+        let avif = mime == "image/avif";
+        return getimagesize(bytes)
+            .map(|_| vec![mime])
+            .or_else(|| avif.then(|| vec![mime]))
+            .ok_or(Unported);
     }
     if let Some(found) = signature(bytes) {
         return Ok(found);
     }
     if let Some(found) = media::media(bytes) {
         return Ok(found);
+    }
+    if unnamed_box(bytes) {
+        return Ok(vec!["application/octet-stream"]);
     }
     if bytes.starts_with(b"PK\x03\x04") {
         return zip::zip(bytes);
@@ -57,8 +66,19 @@ pub fn finfo_candidates(bytes: &[u8]) -> Result<Vec<&'static str>, Unported> {
     text::text(bytes).ok_or(Unported)
 }
 
-/// `%PDF-` starting within the first 1,025 bytes, behind nothing but text.
+/// An `ftyp` box too small for its own header, with no brand: libmagic
+/// calls it data.
+fn unnamed_box(b: &[u8]) -> bool {
+    let size = b.first_chunk::<4>().map(|size| u32::from_be_bytes(*size));
+    size.is_some_and(|size| size < 8) && b.get(4..12) == Some(b"ftyp\0\0\0\0")
+}
+
+/// `%PDF-` starting within the first 1,025 bytes, behind nothing but text,
+/// in a file that does not open as HTML.
 fn pdf(bytes: &[u8]) -> bool {
+    if text::opens_html(bytes) {
+        return false;
+    }
     let head = bytes.get(..bytes.len().min(1029)).unwrap_or_default();
     let Some(at) = head.windows(5).position(|w| w == b"%PDF-") else {
         return false;

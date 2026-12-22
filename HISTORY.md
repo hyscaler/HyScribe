@@ -2,6 +2,227 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-20: A plugin copies a core role only with the owner's consent
+
+- Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing
+- A source that is not listed still passes when every capability copied, or changed by a sync, is one the manifest names under `[roles] capabilities`, so a role made only of the plugin's own capabilities needs no declaration. The checks of user meta grants and of core user meta in user options are unchanged
+- Tests: an approved copy of a core role, a refused and a pending one, an unlisted core role refused, an unlisted role of the plugin's own capabilities allowed, for both the copy and the sync
+
+## 2026-12-17: Each permission of a plugin approved or refused apart (ADR 0032)
+
+- A plugin now runs with the permissions approved for it, item by item, and nothing more: the runtime builds its grants from nothing out of the approved items of its manifest, and a pending item is withheld like a refused one. The decisions live in `plugins/<id>/grants.txt`, read strictly without following links, written whole with mode 0600 under the install lock and fuzzed (`ext_grants`); a package may not carry one. A plugin approved before reads its `approved.ext.toml` once as every item approved, and the copy goes at the first decision
+- A withheld registration answers success and is dropped, so a port's `init` never fails over a refusal; a name the manifest does not declare is still denied. Decided: refusing an own table or a role is real: the table is not made, the role not added. In `uninstall` alone the plugin may still drop every table and remove every role its manifest declares, so deleting it leaves nothing an earlier approval let it make; `--keep-data` still skips that. A role copied from another (`roles::add_from`) or brought in line with one (`roles::sync`) now needs its source named under the new `[roles] copy_from` (SDK 0.9), one permission each: before, a plugin with one role of its own could copy the administrator's capabilities, which approval never showed. An undeclared source is denied, a refused one changes nothing, and a copy of the administrator or of a role holding site, user or plugin management capabilities is shown unchecked.
+- Activation opens the new Permissions screen in hs-admin while anything is undecided: a checkbox per item under the Plugins screen's headings, required items checked and disabled, the cautious ones unchecked until chosen. A save that approves asks for the password, checked as the login checks it; one that only refuses does not. It checks the nonce and `activate_plugins`, refuses a form shown for another manifest, logs each decision and makes an active plugin's database account again for its tables. The Plugins row links the screen and counts what is undecided or refused
+- `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
+- An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
+- Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
+
+- A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once
+- Finding an upload's description has its own time limit, well below the request's, and the bucket's read place is kept until the bucket answers
+- A body streamed from the bucket stops its pending read when the client leaves
+- The marker of the address uploads are served from is written inside a folder only the service can enter, and the file is readable by the service alone
+
+## 2026-12-18: Feed headers of extensions are checked against PHP's order
+
+- Tests: a feed with an `error` of 0 is answered as one without it, with its type, `Last-Modified` and `ETag` and a 304 for the `ETag` it sent, as `empty()` decides in PHP; a feed the client already has ends at `send_headers`, before any extension's `template_redirect` callback runs
+- The extension headers hooks are looked up as one list, which the tests cover for each hook
+
+## 2026-12-17: Extensions set cookies and send headers
+
+- SDK 0.9 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
+- `wp_headers` and `send_headers` fire on page views, feeds, random content redirects and `wp-trackback.php`, and extensions add names to the REST API's CORS headers; a header or a name goes out by the grant of the extension that set it, never another's on the same filter
+- All the extensions of a request send at most 12 KiB of cookies and headers together
+- An extension's cookie replaces only its own of that name, so two extensions with overlapping grants each send theirs, as PHP sends each `setcookie()`; a random content redirect goes out after the extensions' `template_redirect` callbacks up to priority 100, as core adds its own at 100 after them
+- An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
+- A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
+
+## 2026-12-18: A GET of xmlrpc.php is refused as PHP refuses it
+
+- A GET or HEAD of `/xmlrpc.php` now answers `405` with `Allow: POST` and the text "XML-RPC server accepts POST requests only." (no body for a HEAD), as WordPress's XML-RPC server does, where pretty permalinks used to send it to `/xmlrpc.php/` and on to a 404. The answer comes before any canonical redirect, also under a folder; `?rsd` and a POST are answered as before
+
+## 2026-12-19: Extensions reach the profile forms and the users list
+
+- The Profile and Edit User forms fire `show_user_profile` and `edit_user_profile` where WordPress does, after the application passwords section, and print what extensions add there; the user crosses as its ID, as no `WP_User` object crosses to an extension yet
+- Saving either form fires `personal_options_update` (one's own profile) or `edit_user_profile_update` (another user) with the user's ID before the update
+- The Users list passes its column headers through `manage_users_columns` and the cells of a column an extension adds through `manage_users_custom_column`; a site without extensions prints the same pages as before
+
+## 2026-12-18: Tools, Export no longer answers 501 for its download
+
+- The Export screen's download, which answered 501, is built from the database as `export_wp()` writes it, for all content, posts, pages, media or one post type, with the author, category, date and status filters; a user without `export` is refused as `wp-admin/export.php` refuses
+- The files and the post IDs of each filtered download are checked against recorded `export_wp()` goldens, the file is streamed a batch at a time and not held whole, and the operators' list of what is not supported no longer names the export (only the hooks plugins attach to `export_wp()` are left out)
+- Checked on a merge of the current development branch: coverage at 100 percent, the workspace tests over MariaDB and MySQL, lints, formatting, the fuzz crates and the mutants of the changed code
+
+## 2026-12-19: Upload hooks reach extensions
+
+- `wp_handle_upload_prefilter` and `wp_handle_sideload_prefilter` now run extensions' filters over the file array as `$_FILES` gives it; a changed name or type is taken, and a message or a code above 0 in `error` stops the upload with that message, as WordPress does
+- `upload_size_limit` runs over the upload size limit, so an extension can lower it; it can never raise it past `UPLOAD_MAX_SIZE`. The filtered limit is what hs-admin prints and what the upload handler holds a file to
+- A site without extensions answers every upload as before; the recorded upload answers are unchanged
+
+## 2026-12-18: The classic image editor opens in the media library
+
+- The Edit Image button of the media library no longer answers 501 with a spinning wheel: the Ajax actions `image-editor`, `imgedit-preview` and `crop-image` run the checks PHP runs before anything else (the post id, `edit_post` on it and the `image_editor-<id>` nonce, `crop-image` reading its nonce from `nonce` alone), and the editor's panel is printed byte for byte as `wp_image_editor()` prints it, matched against PHP over 22 recorded requests
+- `imgedit-preview` streams the image as PHP does: the history of turns, flips and crops applied to the original, then scaled to fit 600 pixels, matched on 16 recorded requests (size and type); a history of another shape, a file outside the uploads and an AVIF or HEIC image still answer 501
+- `Restore original image` (`do=restore`) restores the sizes and the file from the backup sizes as `wp_restore_image()` does, over folder and bucket uploads; its writes match PHP's rows on five recorded cases. Saving an edit (`do=save`), scaling and `crop-image` still answer 501 after their checks
+- The editor's thumbnail settings (`image_edit_thumbnails_separately`) are not ported and answer 501
+
+## 2026-12-17: Deleting an attachment's files cannot be steered out of the uploads
+
+- On Unix, deleting an attachment's files and reading a file's size opened each folder on the way from the one above it without following a link, and unlink the file from its open parent. A folder swapped for a link between the check and the delete used to lead the delete outside the uploads (the check resolved the paths, the delete resolved them again); now the open of that folder fails and the file is left
+- A link to a folder inside the uploads is no longer followed to delete a file, where PHP resolves it, and a link as the file itself is left alone; a file name that is not UTF-8 is left alone. Windows keeps the path-based delete
+- Serving an upload opens the file the same way (no link followed at any step) and reads from the open file, so a file swapped for a link after the checks is not served. The body is no longer read whole into memory: it is streamed in chunks as the client takes them, under the same reading permits and idle cutoff as the bucket's, `Range` and `If-Range` are honoured as for a bucket, and a HEAD is answered from the file's size and time without reading it
+- A served file's bytes are read from its offset with the standard seek and exact read, in place of a loop of positioned reads, and a test serves a local file larger than two chunks whole and by a range from its second chunk into its third, comparing every byte. The mutation settings name the Windows-only way of opening an upload, which no Unix run compiles.
+
+## 2026-12-18: HTML and Node.js script uploads where unfiltered HTML is allowed
+
+- With `DISALLOW_UNFILTERED_HTML` false, a user who holds `unfiltered_html` (an administrator or an editor) can upload `.html`, `.htm` and `.js` files as WordPress allows, through the media library, Add New Media and the REST media route; the file is stored and its attachment written as PHP writes them. Every other user is refused with the same message as before
+- The upload's type check now recognises HTML the way WordPress's file type detection does (a document that opens with a doctype, `<html>`, `<head>`, `<title>`, `<script>`, `<style>`, `<table>` or a link) and a script whose first line names Node.js. A script WordPress's detection takes for plain text is refused, as it refuses it. A file of either kind that something else in it could make another type to the detection still answers 501 rather than being guessed
+- Plain text that the detection takes for JavaScript (a `"use strict"` line, `import` or `export` statements, `require(` calls) is no longer taken for plain text, so a `.txt` file holding one answers 501 where it was stored, as WordPress refuses such a file
+- Stored HTML and scripts are served as downloads with `X-Content-Type-Options: nosniff`, never shown as a page, as before
+- The detection was checked against about 1,900 new sample files of the HTML and script shapes, and the upload routes against WordPress's answers with unfiltered HTML allowed (`reference/upload-routes/cases-unfiltered.list`)
+
+## 2026-12-18: Unused code pruned
+
+- Code with no production caller was removed or narrowed: the cache's free change listener and table-set union, the REST crate's public `serve` (now test-only), the archive date check copied in the front end query code (it uses the write crate's calendar check, with out-of-range parts treated as invalid), and three admin items made private or moved into their tests
+
+## 2026-12-18: The daily trash emptying deletes expired attachments
+
+- With the media trash on, an attachment in the trash for longer than `EMPTY_TRASH_DAYS` made the daily `wp_scheduled_delete` job fail on every run, so the trashed comments after it were never emptied. The job now hands the attachment to the attachment delete, as PHP's `wp_delete_post()` does, and its files are removed from the site's uploads store (the folder or the bucket) once the job's action commits; a job that fails leaves its files in place
+- Cron, in the service and as `hyscribe cron run`, is given the uploads store the site configures
+- Tests: an expired trashed attachment and an expired trashed comment run through the job (row, files and comment gone, the next run clean), the files given to the store only after the commit, and the store's deletes from a folder and a bucket
+
+## 2026-12-17: Blocks of extensions get their context and are hooked
+
+- Extensions' blocks registered with a `block.json` render through their callback with the block's context and parsed inner blocks, as `WP_Block` hands them, and the `render_block_context` filter runs
+- Hooked blocks (`blockHooks`, `hooked_block_types`, `hooked_block` and `hooked_block_{$type}`, `ignoredHookedBlocks`) are applied to templates, template parts, patterns, navigation and post content as WordPress 7.2 applies them; a page with no extension hooked runs as before. No WIT change: the host reads each `block.json` from the package's folder
+- A hook of the Block Hooks algorithm is handed the whole `WP_Block_Template` (title, description, status, source, content) or the registered pattern, a block of `supports.multiple` false is placed once in each run as PHP does (recorded over a home of several posts), and its support is read from the filtered type.
+- A REST save writes `_wp_ignored_hooked_blocks` as PHP 7.2 writes it, and the edit-context read shows it as meta; write goldens compare the rows with PHP's on MariaDB
+
+## 2026-12-19: The classic Widgets screen, read only
+
+- hs-admin serves Appearance > Widgets (`/hs-admin/widgets`) for a classic theme, with its edit and new widget forms, byte for byte with PHP for each role over `reference/widgets/golden.sh`; saves, accessibility mode and every state where PHP would write answer 501
+- A classic theme extension can remove theme features, and core adds the block widgets editor back on `after_setup_theme` as PHP does
+
+## 2026-12-18: Extension grants for user meta, user options and copied roles
+
+- Security fix: an extension granted post meta keys under `[meta]` could add, update and delete the same key on any user. A user meta write now needs `[users] meta`, as a read does; a `[meta]` grant still writes post, term and comment meta.
+- Security fix: `roles.add-from` copied every capability of the source role, so an extension allowed one role of its own could make a copy of the administrator role, and `roles.sync` could turn a held capability on. Each capability copied, and each one `sync` would change, now has to be in `[roles] capabilities`, as `roles.add` already requires. A manifest cannot name WordPress's own capabilities beyond `read` and `view_site_health_checks`, so a core role such as `author` is no longer a source for a copy; the role of the test extension is made from a base role of its own.
+- Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
+- Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
+
+## 2026-12-18: Image edits and media uploads: negative parent and the edited file's fate
+
+- A media upload naming a negative `post` is refused with 403 `rest_cannot_edit`, as PHP refuses it (no post has a negative ID); it was checked as the post of its absolute value and could be attached to it
+- An image edit whose new attachment cannot be inserted now leaves its `-edited` file in the uploads folder, as PHP does, where it deleted it
+- Tests: the upload with a negative parent, and the edit's failed insert at each statement keeping the file
+
+## 2026-12-18: Extension context reads are denied unless listed
+
+- Security fix: a context read an extension made with a name the host does not list needed no grant, so `get_avatar_url` returned any user's avatar URL, which carries the hash of their email address, with an empty `[capabilities]` table. Context reads are now denied by default: an explicit list of the reads that need no grant is allowed, and `get_avatar_url` needs `[users] profiles`
+- Tests: an unlisted read is refused before the site is reached, `get_avatar_url` without the users grant is refused, and with it still answers
+
+## 2026-12-18: Browser plugin installs never replace a plugin another install just made
+
+- A plugin confirmed in the browser is checked as new again once the install holds the plugins folder's lock, so two installs of one id (two administrators, or a confirm beside `hyscribe plugin install`) cannot replace each other past the update and replace rules; the second is refused as already installed and nothing of the first is touched
+
+## 2026-12-18: An index change after an extension's write to a core table is refused
+
+- An extension that adds or drops a declared index after it has written a post, a page, a term or a user option in the same action now gets an error naming the reason. Those writes sit in the action's open transaction, and the index build, on a connection of its own, would wait on its locks until the lock limit, so the refusal comes first, as it does after a statement
+- Tests: each kind of write, then an index add, in the test extension's lifecycle
+
+## 2026-12-18: Deep or looping term and page trees render safely
+
+- The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
+- The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
+- Hiding empty terms of a deep tree takes time linear in the terms, not cubic
+
+## 2026-12-18: A loop of comment parents no longer stalls a comment post
+
+- A REST update can set a comment's parent to itself or to one of its replies, as PHP allows. A later comment posted under such a loop made the walk up the thread, which finds the comment's page, read the database until the request's time limit. The walk now stops at the first comment it sees twice and takes the last one before it as the top of the thread.
+- The note thread check already stopped at a repeat. A test inserts two comments that are each other's parent and shows the walk answers at once.
+
+## 2026-12-17: Extensions hold transactions and declare indexes on core tables
+
+- `db::transaction( callback )` (SDK 0.9) makes an extension's statements and writes one unit: committed together, or undone together by an error, a trap, a timeout, or a return that leaves it open, and by the host 2 seconds after it opened whatever the extension does. Within an action or another extension's transaction it is a savepoint, and says so ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amended)
+- The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
+- Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
+
+## 2026-12-18: The block context and hooked-block code is covered in full
+
+- The paths of the block context and Block Hooks code that no test reached are tested: a core block of one instance a filter adds, a hooked block a filter answers with something that is no block, a query without a layout, an answer key that is no name, and a provided attribute the block lacks
+
+## 2026-12-18: The extension runtime is updated to Wasmtime 50.0.5
+
+- Wasmtime moves from 50.0.4 to 50.0.5 (with Cranelift and the other crates of its family) for three upstream security advisories. None of them applies to HyScribe's configuration, which uses no async support, no Winch and no garbage-collected types, but the dependency audit stays clean and the fix comes with the update
+
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Uploads of ISO boxes smaller than their headers answer as PHP does
+
+- An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
+- The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
+
+## 2026-12-18: Extensions' option writes are sanitized
+
+- An extension's `update_option` and `add_option` run `sanitize_option()` on the value, as PHP's functions do, so a core option an extension may write (a site address, a posts-per-page count) is stored as PHP would store it; the settings error is dropped, as PHP drops it where no Settings screen collects it, and an extension's own options are stored as given
+- A value PHP cannot sanitize (an array for a text setting) is an error to the extension, and nothing is stored
+
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
+## 2026-12-17: image sizes from extensions and themes
+
+- A theme's `add_image_size()` and `set_post_thumbnail_size()` and a plugin's `add_image_size()` (SDK 0.8, the `image-sizes` interface and the manifest's `[capabilities] image_sizes`) register sizes that uploads, the REST media routes, the media screen and the named size lookups use, in PHP's order; at most 32 added sizes of at most 4096 pixels a side; `intermediate_image_sizes_advanced` reaches extensions; matched against PHP in `reference/image-sizes/golden.sh`
+
+## 2026-12-17: A failed cron job is tried again in the next run
+
+- The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
+- A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
+## 2026-12-17: The secret of a sandboxed embed is drawn from the secure random source
+
+- The ten character secret that ties an untrusted provider's sandboxed embed to its page was made from a hash seeded once per call; it is now ten letters and digits each drawn from the system's secure random source with no bias, as WordPress's password generator draws it. If the source fails, the embed is dropped. Tests cover the alphabet, the length, that two secrets differ, the drop on a failing source, and the rejection of biased bytes
+
+## 2026-12-17: Only who may switch themes switches them
+
+- Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes
+- Tests: an editor and an author are refused as PHP refuses them, one who may only edit theme options is shown the screen with the theme unchanged, an administrator without the nonce or with another action's is refused, and with it the theme switches. The other screen actions the admin saves were checked for the same flaw: each checks the capability its write needs, or its write refuses what it does not handle, before anything is written
+
+## 2026-12-17: Random values, constants and uploads for extensions
+
+- Extensions draw random bytes, `wp_rand()`, `wp_generate_password()` and `wp_generate_uuid4()` from the host's random source, which HyScribe's own keys use, and read the machine clock (`microtime()`) and a monotonic timer, also in `init`, so a component never makes up its own randomness or time; the password alphabets, `wp_rand()` ranges and UUID form are checked against PHP
+- An extension reads the `wp-config.php` constants its manifest names under `[constants] read`, from the site's `.env` file alone (never the process environment), typed as PHP holds them, an empty value as a defined empty string; a manifest naming a secret or the address of a service (by name: keys, salts, passwords, tokens, authentication, database, DSN, access keys, and the settings HyScribe reads for them) is refused, and a value with a login in it is never given, also at the read
+- An extension places files in the uploads folder under `[uploads]`: a file of its package copied in, its attachment with the site's image sizes, and folders of its own with `index.html` and `.htaccess`, as WooCommerce's installer makes them, through the uploads folder's checked writes; the rows and sizes are checked against PHP
+- A file in a folder of the uploads, the uploads folder itself included, whose `.htaccess` denies every request (`deny from all`, `Require` but `all granted`, also inside the sections that apply to every request) is no longer served, a deny for some files alone keeps nothing else back; a file an extension reads for its metadata is read whole or refused
+
+## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
+
+- An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names
+- A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
+- The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
+- A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+- A reply from the comments list refuses a type of note, reaction or anything but lowercase letters, digits, `_` and `-`, drops a parent that belongs to another post, and compares the unfiltered-HTML nonce in constant time, as PHP does
+
+## 2026-12-17: Tools, Export downloads the WXR file
+
+- `hs-admin/export?download` answers as `wp-admin/export.php` does: the `export` capability check, the screen's `content` and filters (author, category, status, dates), and `export_wp()`'s headers and file name, read from the database a statement at a time and written to the response without a write
+- The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page`, but for the order of terms of one name, which MariaDB answers differently on each run; a type that cannot be exported exports the posts, an unknown one every type, and the language is the acting user's locale, else `WPLANG`, else `en-US`
+- Goldens recorded by `reference/export/golden.sh` from `export_wp()` over the cases of `reference/export/cases.list` hold the post IDs each filtered download has, the language for a site and a user locale, and the three files of each fixture; the filters, a category that is none (a negative one is read with `absint()`), a negative author and the types are tested against them
+- The WXR generator in `hyscribe_render::export` writes the file's bytes from a plain `Export`; the hooks only plugins use are not ported
+- The post types an extension registers are exported with core's (one with `can_export` off exports the posts), and a month or day `00` in a date filter is read as `strtotime()` reads it
+- The file is sent as it is read, twenty posts at a time as PHP reads them, so memory holds one batch, not the file; a database error before the first byte is the 500 page, and one after it, or a batch read that takes over 30 seconds, cuts the connection before the closing tags, so the browser reports a failed download rather than keeping a short file that looks whole
+- `<wp:term>` holds what `export_wp()` puts there: the terms of the taxonomies extensions register, alone, while one is registered, and every taxonomy's terms while none is; an extension's post carries its terms of those taxonomies. The `rss2_head` output has the site icon's `<image>` after the generator when a site icon is set. Both are matched against whole files PHP wrote over the default install
+
+## 2026-12-17: Page views at once with an extension active no longer hang
+
+- A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do
+- A test serves rounds of three page views at once with the test extension active on a runtime of one worker, and fails the test run when they hang
+
 ## 2026-12-17: Theme packages install and delete from the command line
 
 - `hyscribe theme install <file>` and `hyscribe theme delete <id>` are the theme side of the plugin commands of ADR 0024: the same signature rules (`<file>.minisig` against the registry's key list or `EXTENSION_TRUSTED_KEYS`, `--unsigned` without one, the claim's id, version and SDK as the manifest's), the same staging folder and swap, the same kept packages, now under `packages/themes/` so a plugin and a theme of one id each keep their own, and the same approval and fault record across an update. Install and delete share one code path with the plugins'
@@ -70,6 +291,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `wp_site_health_scheduled_check` is now one of the core jobs HyScribe runs: it runs the Status tab's own checks and stores the good, recommended and critical counts in the `health-check-site-status-result` transient, the same form the tab's save writes, so the Dashboard widget answers before anyone opens Site Health
 - The job is answered by the binary itself (the HTTP crate's host, wired through a new `SiteHealth` seam in the cron module); without a host, as under the testkit, the event stays in the `cron` option for PHP WordPress
+
+## 2026-12-17: The REST API edits an image
+
+- `POST /wp/v2/media/<id>/edit`, the block editor's image tools, is answered: the image is read from the uploads (the folder or the bucket, ADR 0029), turned upright by its EXIF orientation, given the modifiers (flip, turn, crop; or the older `x`, `y`, `width`, `height`, `rotation` and `flip` fields, `modifiers` first) and written as `-edited` under the unique-name code, as a new attachment that keeps the original's title, caption, description and alt text unless the request gives its own, with its sizes, a `parent_image` and the `_wp_attachment_edit_root_id` of the chain; the answer is `201` with `Location`
+- `hyscribe-image` gains `trim` (the rectangle `cropImage()` takes with no destination size) and `modifiers::resolve`, which walks the modifiers as `edit_media_item()` does: each crop's percentages of the size the edits before it left, PHP's rounding, a crop of the whole image skipped, the crops PHP refuses refused
+- The golden `media-edit.jsonl` records 103 requests from PHP by `reference/media-edit/golden.php`, all matched
+
+## 2026-12-17: An image turns by any angle
+
+- The editor's turn is `RotateImage()` as the Imagick editor calls it: a multiple of a quarter turn (to within Imagick's epsilon of 1e-12 on its shears) turns the pixels in place, any other angle puts the image on the canvas Imagick makes of it, its corners turned about the centre and spanned from the pixel below the least to the pixel at the most, transparent black around, an alpha channel added (a JPEG is written without it, so its corners are black as PHP's are). The canvas matches PHP's in all 1872 recorded sizes; the pixels are bilinear, close to Imagick's elliptical filter and not equal, within the bounds ADR 0015 sets (PSNR 37 dB and SSIM 0.98 or more over the 13 recorded images)
+- The canvas is checked against the image limits (sides, area, memory with the old image still held) before anything is allocated, and no angle can panic: no finite angle (`1e999`) answers PHP's `rest_image_rotation_failed`, as does a canvas over a limit
+- An edit's work is bounded before any is run: at most 32 modifiers (over that, `rest_invalid_param` with `rest_too_many_items`, as a `maxItems` answers, without reading the file) and the pixels its operations make in all within 16 passes over an image at the area limit, so one request cannot hold a worker of the image pool, which the uploads share, as PHP's `max_execution_time` would stop it
+- An edit reads the EXIF orientation alone, as `maybe_exif_rotate()` does, so a field the metadata reader does not port (the `XPComment` tag Windows writes) no longer stops it with 501
+- A crop that starts before the first pixel or runs past the last is cut to what lies inside, as the PHP oracle answers (640 by 480, `left: -10` and `width: 50` give 256 wide, `left: 90` and `width: 20` give 64); one that ends before the first pixel leaves a single transparent white pixel, and a start at or past the last pixel fails with `rest_image_crop_failed`
 
 ## 2026-12-17: v0.2.7
 
@@ -189,6 +424,22 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Plugins' and themes' assets stay on the local disk
 - Built: the store clients and their signing in the `hyscribe-storage` crate (S3 API and Azure Blob, tested against MinIO and Azurite pinned by digest, started by `db.sh up` with `HYSCRIBE_MINIO=on`), the uploads over a store trait with the folder and the bucket behind it, public URL mode (a 301 for the old paths, `upload_url_path` for every URL made) and proxy mode (chunked ranges, bounded reads), `storage check`, `push`, `pull` and `verify`, the host's role as credentials, the read only status in Settings, Media, and a page cache flush when the public URL changes
 - Hardened after review: a read from the bucket holds one of 32 permits only while it runs and a client that stops reading is cut off; a size that cannot be put is left out of the metadata and the original and its row stay, as PHP does for a size it cannot write; an image's size is read from the first 64 KiB of the original; `storage check` puts its probe twice and fails when the store ignores `If-None-Match`; personal data exports stay in the uploads folder and are served from it in both modes; `storage pull` makes folders one at a time without following a link and writes to a new file with a name of its own; text a store supplies is written out before it is printed, and a request's debug output holds no credential or signature
+
+## 2026-12-15: Extensions' post types and taxonomies served on the front end
+
+- The rewrite rules generator takes an extension's rules, post types and taxonomies in the order registered: post type archive rules among the top rules, then the permastructs after core's taxonomies', as `WP_Post_Type::add_rewrite_rules()` and `WP_Taxonomy::add_rewrite_rules()` add them; their query vars are public query vars
+- Their posts, archives and term archives are routed by a module of their own before core's singular and list routing, and render through the same pages: the archive kinds are new variants of the render crate's `Archive`, so titles, body classes, feed links and the conditional tags follow them
+- Links come from the render crate's `Site::post_types()` and `Site::taxonomies()`, which the live site answers from the registrations; under plain permalinks an extension's post links read through the site, as its plain link is its query var
+- A hierarchical type's posts are found by their path of names as `get_page_by_path()` finds them (the type's query var goes to `pagename`, `name` stays flat), a missed name is guessed as `redirect_guess_404_permalink()` guesses it, and a user who may edit a draft of a type previews it
+- Bounds for a sandboxed extension: at most 64 post types and 64 taxonomies, a name registered again replacing the first in its place, and rewrite slugs and string `has_archive` limited to 128 characters of letters, digits, `_`, `-`, `/` and `%tags%`; the fuzz target `ext_type_args` reads the arguments
+- A publicly queryable type without `has_archive` lists its posts for `post_type` as the blog does, not as an archive; a query var that is one of core's own is left to core; a feed's last build date covers the public types of extensions; a single asked by ID sends `feed=rss` to `feed=rss2` as PHP does; a term's path by its query var is taken by the rewrite's own `hierarchical` flag; and the queried object of a post type archive carries its label, `has_archive`, `hierarchical` and `public`
+- A taxonomy's query var holding a list is parsed as `WP_Query` parses it: `a+b` is one clause for each term (all of them), `a,b` one clause of the terms, sorted, so a term that is not found only drops out of it (the queried object is the first term, and a request with no object and no posts is a 404), a hierarchical taxonomy adds the children, and `is_tax( 'post_format', 'post-format-aside' )` on a format archive answers as PHP does. A post type or taxonomy registered by two extensions keeps the later registration in the first one's place
+- Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
+## 2026-12-15: Extensions' roles, pages and terms
+
+- An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
+- An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
+- An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
 
 ## 2026-12-15: The main query's hooks for extensions (ADR 0033, proposed)
 

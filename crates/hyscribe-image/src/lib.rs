@@ -6,13 +6,16 @@
 #![forbid(unsafe_code)]
 
 pub mod codec;
+pub mod edit;
 pub mod editor;
 pub mod fileinfo;
 pub mod getid3;
 pub mod header;
+pub mod history;
 pub mod hooks;
 pub mod iptc;
 pub mod meta;
+pub mod modifiers;
 pub mod pixels;
 pub mod pool;
 pub mod subsizes;

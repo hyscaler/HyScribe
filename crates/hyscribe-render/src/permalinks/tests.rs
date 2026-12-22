@@ -599,6 +599,125 @@ fn the_taxonomy_bases_are_filtered_as_get_option_answers() {
     assert_eq!(links.category_slug(), "category");
 }
 
+/// A site with an extension's post types and taxonomies registered.
+struct Shop {
+    structure: &'static str,
+    types: Vec<PostType>,
+    taxonomies: Vec<Taxonomy>,
+    readable: bool,
+}
+
+impl Site for Shop {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "permalink_structure").then(|| self.structure.as_bytes().to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        HOME.as_bytes().to_vec()
+    }
+
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+
+    fn can_read_post(&self, _: u64) -> bool {
+        self.readable
+    }
+
+    fn post_types(&self) -> &[PostType] {
+        &self.types
+    }
+
+    fn taxonomies(&self) -> &[Taxonomy] {
+        &self.taxonomies
+    }
+}
+
+/// An extension's term with no query var is linked by `taxonomy` and
+/// `term`, and its archive's feeds, past the default one, by name.
+#[test]
+fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure| Shop {
+        readable: false,
+        structure,
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(r#"{"public":true,"has_archive":true,"rewrite":{"slug":"items"}}"#),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_item".to_string()],
+            &json(r#"{"rewrite":false,"query_var":false}"#),
+        )],
+    };
+    let plain = site("");
+    assert_eq!(
+        String::from_utf8(term_link(&plain, "ext_group", &term(1, "red", 0))).unwrap(),
+        format!("{HOME}/?taxonomy=ext_group&term=red")
+    );
+    // A core taxonomy's link is core's, beside the extension's.
+    assert_eq!(
+        String::from_utf8(term_link(&plain, "category", &term(1, "red", 0))).unwrap(),
+        format!("{HOME}/?cat=1")
+    );
+    let pretty = site("/%postname%/");
+    assert_eq!(
+        String::from_utf8(post_type_archive_feed_link(&pretty, "ext_item", "atom").unwrap())
+            .unwrap(),
+        format!("{HOME}/items/feed/atom/")
+    );
+    assert_eq!(
+        String::from_utf8(post_type_archive_feed_link(&pretty, "ext_item", "rss2").unwrap())
+            .unwrap(),
+        format!("{HOME}/items/feed/")
+    );
+}
+
+/// A private post of an extension's type has its link for a user who may
+/// read it, and the plain one for the rest; a type with no archive, or none
+/// registered, has no archive link or feed.
+#[test]
+fn an_extension_s_private_posts_and_archives_without_links() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |readable| Shop {
+        readable,
+        structure: "/%postname%/",
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(r#"{"public":true,"rewrite":{"slug":"items"}}"#),
+        )],
+        taxonomies: Vec::new(),
+    };
+    let private = post(5, "ext_item", "private", "mine", "");
+    let link = |site: &Shop| String::from_utf8(permalink(site, &private)).unwrap();
+    assert_eq!(link(&site(true)), format!("{HOME}/items/mine/"));
+    assert_eq!(
+        link(&site(false)),
+        format!("{HOME}/?post_type=ext_item&p=5")
+    );
+    let pretty = site(true);
+    assert_eq!(post_type_archive_link(&pretty, "ext_item"), None);
+    assert_eq!(post_type_archive_link(&pretty, "other"), None);
+    assert_eq!(
+        post_type_archive_feed_link(&pretty, "ext_item", "rss2"),
+        None
+    );
+    assert_eq!(post_type_archive_feed_link(&pretty, "other", "rss2"), None);
+}
+
 #[test]
 fn numeric_slugs_read_as_dates_where_the_structure_says() {
     let conflicts = |slug: &str, name: &str, structure: &str| {
@@ -625,4 +744,112 @@ fn numeric_slugs_read_as_dates_where_the_structure_says() {
         "",
         "/%year%/%postname%/"
     ));
+}
+
+/// An extension's links by its structure, its query var or its plain form,
+/// as the permalink structure and what the type or taxonomy registers say.
+#[test]
+fn an_extension_s_links_follow_the_structure_and_the_registration() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure, feeds| Shop {
+        readable: true,
+        structure,
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(&format!(
+                r#"{{"public":true,"has_archive":true,"query_var":"item","rewrite":{{"slug":"items","feeds":{feeds}}}}}"#
+            )),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_item".to_string()],
+            &json(r#"{"public":true,"query_var":"grp","rewrite":{"slug":"groups"}}"#),
+        )],
+    };
+    let published = post(5, "ext_item", "publish", "one", "");
+    let red = term(1, "red", 0);
+    let pretty = site("/%postname%/", true);
+    let plain = site("", true);
+    let url = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    assert_eq!(
+        url(permalink(&pretty, &published)),
+        format!("{HOME}/items/one/")
+    );
+    assert_eq!(
+        url(permalink(&plain, &published)),
+        format!("{HOME}/?item=one")
+    );
+    assert_eq!(
+        url(term_link(&pretty, "ext_group", &red)),
+        format!("{HOME}/groups/red/")
+    );
+    assert_eq!(
+        url(term_link(&plain, "ext_group", &red)),
+        format!("{HOME}/?grp=red")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&pretty, "ext_item").unwrap()),
+        format!("{HOME}/items/")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&plain, "ext_item").unwrap()),
+        format!("{HOME}/?post_type=ext_item")
+    );
+    let feed = |site: &Shop| url(post_type_archive_feed_link(site, "ext_item", "rss2").unwrap());
+    assert_eq!(feed(&pretty), format!("{HOME}/items/feed/"));
+    assert_eq!(
+        feed(&plain),
+        format!("{HOME}/?post_type=ext_item&feed=rss2")
+    );
+    assert_eq!(
+        feed(&site("/%postname%/", false)),
+        format!("{HOME}/items/?feed=rss2")
+    );
+    // A core taxonomy's feed link is core's, beside the extension's.
+    assert_eq!(
+        url(term_feed_link(&plain, "genre", &red, "rss2")),
+        format!("{HOME}/?feed=rss2&amp;genre=red")
+    );
+    assert_eq!(
+        url(term_feed_link(&plain, "ext_group", &red, "rss2")),
+        format!("{HOME}/?feed=rss2&amp;grp=red")
+    );
+}
+
+/// A hierarchical type's link is its path of names, a hierarchical
+/// taxonomy's its path of slugs, and a type's archive without the front
+/// goes from the root; a type with no archive has no archive link.
+#[test]
+fn an_extension_s_hierarchical_and_rootless_links() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |archive: &str| Shop {
+        readable: true,
+        structure: "/blog/%postname%/",
+        types: vec![PostType::registered(
+            "ext_doc",
+            &json(&format!(
+                r#"{{"public":true,"hierarchical":true,{archive}"rewrite":{{"slug":"docs","with_front":false}}}}"#
+            )),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_doc".to_string()],
+            &json(
+                r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"groups","hierarchical":true}}"#,
+            ),
+        )],
+    };
+    let url = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    let shop = site(r#""has_archive":true,"#);
+    let guide = post(5, "ext_doc", "publish", "guide", "");
+    assert_eq!(url(permalink(&shop, &guide)), format!("{HOME}/docs/guide/"));
+    assert_eq!(
+        url(term_link(&shop, "ext_group", &term(1, "red", 0))),
+        format!("{HOME}/blog/groups/red/")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&shop, "ext_doc").unwrap()),
+        format!("{HOME}/docs/")
+    );
+    assert_eq!(post_type_archive_link(&site(""), "ext_doc"), None);
 }

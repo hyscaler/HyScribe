@@ -31,6 +31,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_types:ext_item",
         "capabilities.filesystem:uploads/ext",
         "capabilities.hash_schemes:ext_scheme",
+        "capabilities.image_sizes:ext_wide",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -43,17 +44,28 @@ fn every_grant_is_an_item() {
         "transients.site:ext_site*",
         "roles.names:ext_manager",
         "roles.capabilities:read",
+        "roles.core_capabilities:level_9",
+        "roles.copy_from:author",
+        "capabilities.core_posts:page",
         "http.hosts:api.test",
         "request.client",
         "request.cookies:ext_pref",
+        "request.set_cookies:ext_pref",
+        "request.script_cookies:ext_c_*",
+        "headers.read:Nonce",
+        "headers.send:X-Ext-Page",
         "options.read:users_can_register",
         "users.profiles",
         "users.logins",
         "users.meta:ext_title",
+        "constants.read:WC_REMOVE_ALL_DATA",
+        "uploads.files:ext-placeholder.png",
+        "uploads.folders:ext_uploads",
         "database.own:ext_log",
         "database.read:users",
         "database.write:postmeta",
         "database.personal",
+        "database.indexes:comments.ext_idx_type(comment_type,comment_post_ID)",
         "limits",
     ] {
         assert!(items.contains(item), "{item}");
@@ -178,20 +190,32 @@ fn marked() -> Grants {
         site_transients: one(),
         roles: one(),
         capabilities: one(),
+        core_capabilities: one(),
+        copy_from: one(),
+        core_posts: one(),
         hosts: one(),
         client: true,
         profiles: true,
         logins: true,
         user_meta: one(),
         hash_schemes: one(),
+        image_sizes: one(),
         database: Tables {
             own: one(),
             read: one(),
             write: one(),
             personal: true,
+            indexes: one(),
         },
         read_options: one(),
         cookies: one(),
+        constants: one(),
+        upload_files: one(),
+        upload_folders: one(),
+        set_cookies: one(),
+        script_cookies: one(),
+        read_headers: one(),
+        send_headers: one(),
         plugin_file: None,
     }
 }
@@ -285,6 +309,51 @@ fn a_required_read_of_users_needs_the_profiles() {
 }
 
 #[test]
+fn a_script_cookie_goes_with_the_cookie_set() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("request.set_cookies:ext_c_*");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.script_cookies.is_empty());
+    assert_eq!(grants.set_cookies, set(&["ext_pref"]));
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['request.script_cookies:ext_c_*']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err("request.script_cookies:ext_c_* is required but needs request.set_cookies, which is not approved".into())
+    );
+}
+
+#[test]
+fn core_capabilities_go_with_the_roles() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.retain(|item| !item.starts_with("roles.names:"));
+    assert!(items.contains("roles.core_capabilities:read"));
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.roles.is_empty() && grants.core_capabilities.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['roles.core_capabilities:read']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "roles.core_capabilities:read is required but needs a roles.names item, which is not approved"
+                .into()
+        )
+    );
+}
+
+#[test]
 fn no_withheld_item_leaves_grants_the_checks_refuse() {
     let manifest = full(false);
     let items = of(&manifest);
@@ -309,4 +378,131 @@ fn a_hook_exempt_by_a_refused_option_is_dropped() {
     // With the option approved it stays.
     let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
     assert!(grants.actions.contains("pre_option_ext"));
+}
+
+/// Every item has a heading and words, worded as the Plugins screen words
+/// its grant; a name that is no item has none.
+#[test]
+fn every_item_is_described() {
+    let manifest = full(true);
+    for item in of(&manifest) {
+        let (heading, words) = described(&manifest, &item).unwrap();
+        assert!(!heading.is_empty() && !words.is_empty(), "{item}");
+    }
+    let said = |item: &str| described(&manifest, item).unwrap();
+    assert_eq!(
+        said("hooks"),
+        ("Hooks", "its actions, filters and shortcodes".into())
+    );
+    assert_eq!(
+        said("limits"),
+        (
+            "Limits",
+            "100 ms a call, 250 ms a request and 16 MiB".into()
+        )
+    );
+    assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    assert_eq!(
+        said("roles.copy_from:author"),
+        (
+            "Roles it copies",
+            "creates roles with the capabilities of author".into()
+        )
+    );
+    assert_eq!(
+        said("request.client"),
+        (
+            "Reads of the request",
+            "the client's address, user agent and referer".into()
+        )
+    );
+    assert!(said("users.profiles").1.starts_with("display names"));
+    assert_eq!(
+        said("users.logins"),
+        ("Reads of users", "sign in names".into())
+    );
+    assert!(said("database.personal").1.starts_with("commenters' email"));
+    assert_eq!(
+        said("database.read:posts"),
+        (
+            "Database tables it reads",
+            format!("posts: {}", crate::tables::shows("posts").unwrap())
+        )
+    );
+    assert_eq!(
+        said("database.read:ext_other"),
+        ("Database tables it reads", "ext_other".into())
+    );
+    assert_eq!(
+        said("http.hosts:api.test"),
+        ("Sends requests to", "api.test".into())
+    );
+    // A capability that reaches past content says so; any other is its name.
+    let (heading, words) = said("roles.core_capabilities:level_9");
+    assert_eq!(heading, "WordPress capabilities its roles hold");
+    assert!(words.starts_with("level_9: ranks the role above an editor"));
+    assert_eq!(
+        said("roles.core_capabilities:edit_pages"),
+        (heading, "edit_pages".into())
+    );
+    assert_eq!(described(&manifest, "nothing"), None);
+    assert_eq!(described(&manifest, "nothing:x"), None);
+}
+
+/// The items shown unchecked until decided (ADR 0032's defaults): a copy
+/// of the administrator, or of any role holding a capability that manages
+/// the site, its users or its plugins, among them.
+#[test]
+fn the_cautious_items() {
+    // `shop_admin` holds `manage_options`; `author` holds none of them.
+    let holds = |role: &str, cap: &str| role == "shop_admin" && cap == "manage_options";
+    for item in [
+        "hooks.sensitive:map_meta_cap",
+        "http.hosts:api.test",
+        "capabilities.mail",
+        "request.client",
+        "users.logins",
+        "database.personal",
+        "database.write:postmeta",
+        "roles.copy_from:administrator",
+        "roles.copy_from:shop_admin",
+    ] {
+        assert!(cautious(item, &holds), "{item}");
+    }
+    for item in [
+        "hooks",
+        "limits",
+        "capabilities.options:ext",
+        "users.profiles",
+        "database.write:ext_fields",
+        "database.read:posts",
+        "roles.copy_from:author",
+    ] {
+        assert!(!cautious(item, &holds), "{item}");
+    }
+    for cap in ESCALATING {
+        let holds = |role: &str, held: &str| role == "custom" && held == cap;
+        assert!(cautious("roles.copy_from:custom", &holds), "{cap}");
+    }
+}
+
+/// `named` accepts the items `of` names and nothing else: a list's key with a
+/// printable name of 1 to 255 bytes, a flag, hooks or limits.
+#[test]
+fn named_items_are_those_of_names() {
+    assert!(named("capabilities.options:blogname"));
+    assert!(named(&format!("capabilities.options:{}", "a".repeat(255))));
+    assert!(!named(&format!("capabilities.options:{}", "a".repeat(256))));
+    assert!(!named("capabilities.options:"));
+    assert!(!named("capabilities.options:has space"));
+    assert!(!named("capabilities.options:tab\t"));
+    assert!(!named("capabilities.options:caf\u{e9}"));
+    assert!(!named("unknown.list:name"));
+    assert!(!named("capabilities.mail:name"));
+    assert!(named("capabilities.mail"));
+    assert!(named("users.logins"));
+    assert!(named(HOOKS));
+    assert!(named(LIMITS));
+    assert!(!named("capabilities.options"));
+    assert!(!named("nothing"));
 }

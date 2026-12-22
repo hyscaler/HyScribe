@@ -288,17 +288,40 @@ impl Uploads {
         ctx: &Context,
         prepared: &Prepared,
     ) -> Result<u64, Refused> {
-        let inserted = inserted(actions.begin().await, ctx, prepared).await;
-        let id = inserted.map_err(|err| {
+        let id = self.insert(&mut actions, ctx, prepared).await?;
+        self.finish(site, &mut actions, ctx, &prepared.handled, id)
+            .await?;
+        Ok(id)
+    }
+
+    /// The attachment of `prepared` inserted in one action and announced as
+    /// added: its ID. The upload is deleted again where the insert stops.
+    pub(crate) async fn insert(
+        &self,
+        actions: &mut Actions<'_>,
+        ctx: &Context,
+        prepared: &Prepared,
+    ) -> Result<u64, Refused> {
+        let inserted = self.insert_keeping_file(actions, ctx, prepared).await;
+        inserted.map_err(|err| {
             // PHP leaves the file where wpdb refuses the row's text.
             if !matches!(err, hyscribe_write::Error::InvalidText(_)) {
                 self.discard(&prepared.handled);
             }
             Refused::from(err)
-        })?;
+        })
+    }
+
+    /// [`Uploads::insert`] that leaves the file where the insert stops, as
+    /// the attachments controller's `edit_media_item()` does.
+    pub(crate) async fn insert_keeping_file(
+        &self,
+        actions: &mut Actions<'_>,
+        ctx: &Context,
+        prepared: &Prepared,
+    ) -> Result<u64, hyscribe_write::Error> {
+        let id = inserted(actions.begin().await, ctx, prepared).await?;
         self.added(id);
-        self.finish(site, &mut actions, ctx, &prepared.handled, id)
-            .await?;
         Ok(id)
     }
 
@@ -385,7 +408,7 @@ pub(crate) enum Actions<'a> {
 
 impl Actions<'_> {
     /// Starts the action's write transaction, on the pool or (in tests) a given connection.
-    async fn begin(&mut self) -> Result<Write<'_>, DbError> {
+    pub(super) async fn begin(&mut self) -> Result<Write<'_>, DbError> {
         match self {
             Actions::Pool(writer) => writer.begin().await,
             #[cfg(test)]

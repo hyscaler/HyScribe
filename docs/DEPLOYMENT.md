@@ -123,7 +123,7 @@ hyscribe/
       templates/
       languages/
       faults.txt              the extension's last faults and whether it is disabled (ADR 0022); absent while it has none
-      approved.ext.toml       the manifest as approved at activation (ADR 0022); absent while it is not active
+      grants.txt              each permission approved or refused, with when and by whom (ADR 0032); absent until decided
       origin.txt              who signed the package and its SHA-256, and a revocation once the registry revokes it (ADR 0024)
   themes/                     installed themes, one folder per WordPress slug (M6, M7)
     twentytwentyfive/
@@ -212,7 +212,7 @@ Steps and the compatibility scan are described in [SETUP_WIZARD.md](SETUP_WIZARD
 
 ## Database changes on boot
 
-Unlike products that run migrations on start, HyScribe never alters WordPress tables (ADR 0003). On boot it only checks `db_version` and creates `{prefix}hyscribe_*` tables if a feature needs them.
+Unlike products that run migrations on start, HyScribe never alters WordPress tables on start (ADR 0003). On boot it only checks `db_version` and creates `{prefix}hyscribe_*` tables if a feature needs them.
 
 ## Upgrades
 

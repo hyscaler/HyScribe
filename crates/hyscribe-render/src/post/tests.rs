@@ -112,6 +112,112 @@ fn post_classes_match_php() {
     assert!(count >= 64);
 }
 
+/// What a callback of `reference/post-class/golden.php` does to the classes.
+struct PostClassFilter(&'static str);
+
+impl hyscribe_model::hooks::Dispatch for PostClassFilter {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_class" && self.0 != "none"
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        assert_eq!(hook, "post_class");
+        let mut classes: Vec<Vec<u8>> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, class)| class.to_php_string())
+            .collect();
+        let given: Vec<Vec<u8>> = args[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, class)| class.to_php_string())
+            .collect();
+        let id = args[1].to_int();
+        match self.0 {
+            "add" => classes
+                .extend(["product", "type-product", "instock"].map(|c| c.as_bytes().to_vec())),
+            "remove" => classes.retain(|c| c != b"hentry" && c != b"status-publish"),
+            "repeat" => classes
+                .extend(["hentry", "post-1", "again", "again"].map(|c| c.as_bytes().to_vec())),
+            "replace" => classes = vec![b"only".to_vec()],
+            "raw" => classes.push(b"a\"b<c".to_vec()),
+            "args" => {
+                let given = given.join(&b'_');
+                classes.push([b"args-", &given[..], format!("-{id}").as_bytes()].concat());
+            }
+            "first" => classes.insert(0, b"first".to_vec()),
+            other => panic!("{other}"),
+        }
+        let list = classes
+            .into_iter()
+            .enumerate()
+            .map(|(at, class)| (Key::Int(at as i64), Value::String(class)))
+            .collect();
+        Value::Array(list)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `get_post_class()` under the `post_class` filter: its classes escaped
+/// before the callbacks see them, the extra classes and the ID as their
+/// arguments, repeats dropped after them, as PHP does
+/// (`reference/post-class/golden.php`).
+#[test]
+fn post_class_filter_matches_php() {
+    let golden = include_str!("../../tests/golden/post-class-filter.tsv");
+    let mut count = 0;
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let &[name, id, class, php] = fields.as_slice() else {
+            panic!("{line}");
+        };
+        let names = [
+            "none", "add", "remove", "repeat", "replace", "raw", "args", "first",
+        ];
+        let name = names.into_iter().find(|known| *known == name).unwrap();
+        let (id, class) = (id.parse::<u64>().unwrap(), unhex(class));
+        let page = id == 2;
+        let site = Fixture {
+            terms: HashMap::from([(
+                "category".to_string(),
+                if page {
+                    Vec::new()
+                } else {
+                    vec![Term {
+                        id: 1,
+                        slug: b"uncategorized".to_vec(),
+                        ..Term::default()
+                    }]
+                },
+            )]),
+            thumbnail: Vec::new(),
+            sticky: Vec::new(),
+        };
+        let post = Post {
+            id,
+            status: "publish".into(),
+            post_type: if page { "page" } else { "post" }.into(),
+            ..Post::default()
+        };
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(PostClassFilter(name));
+        let class = String::from_utf8(class).unwrap();
+        let ours = hyscribe_model::hooks::scoped(&dispatch, || {
+            post_class(&site, Some(&Request::default()), &class, &post)
+        });
+        assert_eq!(
+            String::from_utf8_lossy(&ours),
+            String::from_utf8_lossy(&unhex(php)),
+            "{line}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 32);
+}
+
 /// The admin's classes: no bare post type, and `status-sticky`.
 #[test]
 fn admin_post_classes() {
@@ -427,4 +533,47 @@ fn a_password_given_changes_the_class() {
     assert!(class("x", true).contains("post-password-required"));
     assert!(class("x", false).contains("post-password-protected"));
     assert!(!class("", false).contains("post-password"));
+}
+
+/// A paged post type archive is `post-type-paged-N`, and the class of its
+/// kind, `post-type-archive`, is its own.
+#[test]
+fn a_paged_post_type_archive_has_its_class() {
+    use crate::site::PostTypeObject;
+    struct Bare;
+    impl Site for Bare {
+        fn option(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn home_url(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn post(&self, _: u64) -> Option<Post> {
+            None
+        }
+        fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+            Vec::new()
+        }
+        fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn query(&self, _: &PostQuery) -> Vec<Post> {
+            Vec::new()
+        }
+    }
+    let request = Request {
+        archive: Some(Archive::PostType(
+            "ext_item".into(),
+            PostTypeObject {
+                label: "Items".into(),
+                has_archive: b"items".to_vec(),
+                hierarchical: false,
+                public: true,
+            },
+        )),
+        paged: 2,
+        ..Request::default()
+    };
+    let class = String::from_utf8(body_class(&Bare, &request, ("t", "t"))).unwrap();
+    assert!(class.contains(" paged-2 post-type-paged-2 "), "{class}");
 }

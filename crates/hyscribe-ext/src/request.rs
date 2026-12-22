@@ -22,6 +22,7 @@ use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
+use crate::told::told;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
     AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Setting, Site, Taxonomy,
@@ -741,8 +742,12 @@ impl Shared {
             if hook == MAP_META_CAP && !self.owns_cap(ext, args.get(1)) {
                 continue;
             }
-            let accepted = args.len().min(registered.accepted_args as usize);
-            let given = args.get(..accepted).unwrap_or_default();
+            let grants = self.extensions.list.get(ext).map(|e| &e.grants);
+            let Some(told) = grants.and_then(|grants| told(grants, hook, args)) else {
+                continue;
+            };
+            let accepted = told.len().min(registered.accepted_args as usize);
+            let given = told.get(..accepted).unwrap_or_default();
             let answer = self.call(
                 ext,
                 registered.callback,

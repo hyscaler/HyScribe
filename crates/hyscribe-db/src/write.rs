@@ -1040,16 +1040,31 @@ impl<'w> Write<'w> {
     }
 
     /// A login change as the Change Username plugin makes it: `user_login`
-    /// from `old` to `new`, and `user_nicename` and `display_name` to `new`
-    /// where they equal `old`, each as the column's collation compares.
-    pub async fn rename_user(&mut self, id: u64, old: &[u8], new: &[u8]) -> Result<(), DbError> {
+    /// from `old` to `new`, `display_name` to `new` and `user_nicename` to
+    /// `nicename` where they equal `old`, each as the column's collation
+    /// compares.
+    pub async fn rename_user(
+        &mut self,
+        id: u64,
+        old: &[u8],
+        (new, nicename): (&[u8], &[u8]),
+    ) -> Result<(), DbError> {
         let statements = [
-            "UPDATE {prefix}users SET user_login = ? WHERE ID = ? AND user_login = ?",
-            "UPDATE {prefix}users SET user_nicename = ? WHERE ID = ? AND user_nicename = ?",
-            "UPDATE {prefix}users SET display_name = ? WHERE ID = ? AND display_name = ?",
+            (
+                "UPDATE {prefix}users SET user_login = ? WHERE ID = ? AND user_login = ?",
+                new,
+            ),
+            (
+                "UPDATE {prefix}users SET user_nicename = ? WHERE ID = ? AND user_nicename = ?",
+                nicename,
+            ),
+            (
+                "UPDATE {prefix}users SET display_name = ? WHERE ID = ? AND display_name = ?",
+                new,
+            ),
         ];
-        for statement in statements {
-            let query = self.sql(statement).bind(new).bind(id).bind(old);
+        for (statement, value) in statements {
+            let query = self.sql(statement).bind(value).bind(id).bind(old);
             self.change(Table::Users, query).await?;
         }
         Ok(())

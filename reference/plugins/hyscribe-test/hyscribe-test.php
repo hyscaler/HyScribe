@@ -485,7 +485,8 @@ function hyscribe_test_shown( $values ) {
 // The user `$id`'s login changed to `$login` as the extension's `[users]
 // login_write` changes it: the Change Username plugin's checks and its three
 // updates, which move the nicename and display name only where they were the
-// old login, then the user cache cleared, `profile_update` and the user's
+// old login (the login itself, which HyScribe sanitizes as wp_insert_user()
+// does), then the user cache cleared, `profile_update` and the user's
 // sessions ended. The ID, or a WP_Error of the check it failed.
 function hyscribe_test_update_login( $id, $login ) {
 	global $wpdb;

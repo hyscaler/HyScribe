@@ -999,13 +999,14 @@ async fn writes_users() {
         ..changed.clone()
     };
     assert_eq!(write.update_user(id, &shown).await.unwrap(), 1);
-    write.rename_user(id, b"admin", b"robert").await.unwrap();
+    let new = (&b"Robert B"[..], &b"robert-b"[..]);
+    write.rename_user(id, b"admin", new).await.unwrap();
     assert_eq!(
         json(&mut write, USER, id).await,
-        r#"["robert", "$wp$hash", "robert", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "1700000000:key", 0, "Ann Admin"]"#
+        r#"["Robert B", "$wp$hash", "robert-b", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "1700000000:key", 0, "Ann Admin"]"#
     );
     // Another user's login is never matched by ID.
-    write.rename_user(1, b"robert", b"other").await.unwrap();
+    write.rename_user(1, b"Robert B", new).await.unwrap();
     assert_eq!(write.user_id_by_login(b"admin").await.unwrap(), Some(1));
 
     sqlx::query("INSERT INTO wp_links (link_owner) VALUES (?), (?)")
@@ -1548,7 +1549,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.delete_comment(1).await.err()),
         alone!(w.insert_user(b"u", &user).await.err()),
         alone!(w.update_user(1, &user).await.err()),
-        alone!(w.rename_user(1, b"u", b"v").await.err()),
+        alone!(w.rename_user(1, b"u", (b"v", b"v")).await.err()),
         alone!(w.reassign_links(1, 2).await.err()),
         alone!(w.delete_user(1).await.err()),
         alone!(w.add_option("o", b"v", "on").await.err()),

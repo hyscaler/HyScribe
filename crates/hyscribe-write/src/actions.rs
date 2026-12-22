@@ -95,13 +95,21 @@ const WITHHELD: [&[u8]; 6] = [
     b"user_email",
 ];
 
-/// `value` without the [`WITHHELD`] fields, at any depth: a user's
-/// `WP_User` holds its row in `data`.
-fn withheld(value: Value) -> Value {
-    let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));
+/// A user's roles and capabilities, which `profile_update` hands no
+/// extension, as none reads another user's.
+const ROLES: [&[u8]; 5] = [b"caps", b"cap_key", b"roles", b"allcaps", b"role"];
+
+/// `value` without the [`WITHHELD`] fields, nor with `user` a user's
+/// [`ROLES`], at any depth: a `WP_User` holds its row in `data`.
+fn withheld(value: Value, user: bool) -> Value {
+    let keep = |(key, _): &(Key, Value)| {
+        !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..])
+            || user && ROLES.contains(&&name[..]))
+    };
     let strip = |entries: Vec<(Key, Value)>| {
         let kept = entries.into_iter().filter(keep);
-        kept.map(|(key, value)| (key, withheld(value))).collect()
+        kept.map(|(key, value)| (key, withheld(value, user)))
+            .collect()
     };
     match value {
         Value::Object { class, properties } => Value::Object {
@@ -130,7 +138,9 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    Some(args.into_iter().map(withheld).collect())
+    let user = hook == "profile_update";
+    let args = args.into_iter().map(|arg| withheld(arg, user));
+    Some(args.collect())
 }
 
 /// `do_action( $hook, ...$args )` from within `write`: the callbacks run

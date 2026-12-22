@@ -20,7 +20,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Built: SDK 0.9's `users` interface. Under `[users] write`, a plugin updates the profile fields it names (display name, nicename, URL, first and last name, nickname, biography) of any user through `wp_update_user()`, sanitized and unique as PHP makes them. Under `[users] login_write`, it changes a sign in name as the Change Username plugin does, with its checks; the nicename and display name follow where they were the old login, and the user's sessions end. Each field and the login change are approved apart on the Permissions screen, unchecked until then
 - The address, the password, the login through `wp_update_user()` and the roles are never written this way: a manifest naming one is refused
-- `profile_update` now fires for every user update, with the user as it was; the user's address, password hash and reset key are left out of what extensions are handed, inside a `WP_User` too
+- A nicename that follows a changed login is made as WordPress makes one for a new user, sanitized and no other user's, where the plugin stores the login itself: a deliberate difference, as an author's URL depends on it
+- `profile_update` now fires for every user update, with the user as it was. A hook tells an extension no more of a user than its grants read: the sign in name, the profile and each user meta key are left out of `profile_update`, the user meta actions, `retrieve_password` and `register_post` for an extension without the grant. The address, password hash, reset key and roles are left out for all
 - Tests: the rows, refusals and answers of the PHP stand-in's activation, the save actions of both writes as PHP fires them, and each check of a login change
 
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker

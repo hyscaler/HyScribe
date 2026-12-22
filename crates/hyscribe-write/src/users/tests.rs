@@ -907,7 +907,6 @@ async fn changes_a_login_as_php_does() {
         );
         let (login, admin) = write.user(1).await.unwrap().unwrap();
         assert_eq!(login, "a".repeat(60).as_bytes());
-        // The nicename's column holds 50, cut as PHP's session cuts it.
         assert_eq!(admin.nicename, "a".repeat(50).as_bytes());
         assert_eq!(admin.display_name, "a".repeat(60).as_bytes());
         let (login, kept) = write.user(author).await.unwrap().unwrap();
@@ -955,6 +954,50 @@ async fn login_changes_return_each_database_error() {
     fails_at_each_step(setup, async |write, id| {
         update_login(write, id, b"oracle-changed").await?;
         Ok(())
+    })
+    .await;
+}
+
+/// A nicename that follows its login is made as `wp_insert_user()` makes
+/// one: sanitized, at most 50 characters and no other user's.
+#[tokio::test]
+async fn a_following_nicename_is_made_as_a_new_user_s() {
+    rolled_back(async |write| {
+        let taken = UserData {
+            user_nicename: some("taken"),
+            ..new_user("oracle-other")
+        };
+        insert_ok(write, taken).await;
+        let id = insert_ok(write, new_user("oracle-old")).await;
+        for (login, nicename) in [
+            ("Bob Smith@x.com", "bob-smithx-com"),
+            ("Oracle-Plain", "bob-smithx-com"),
+        ] {
+            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            let (_, row) = write.user(id).await.unwrap().unwrap();
+            assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
+        }
+        for (from, login, nicename) in [
+            ("oracle-a", "taken", "taken-2"),
+            ("oracle-b", "Oracle-B2", "oracle-b2"),
+        ] {
+            let id = insert_ok(write, new_user(from)).await;
+            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            let (_, row) = write.user(id).await.unwrap().unwrap();
+            assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
+        }
+        // Nothing is left of it: refused, unless the nicename stays.
+        let id = insert_ok(write, new_user("oracle-c")).await;
+        let empty = update_login(write, id, b"@@@").await;
+        assert!(refused(empty, "empty_user_nicename"));
+        assert_eq!(write.user(id).await.unwrap().unwrap().0, b"oracle-c");
+        let kept = UserData {
+            user_nicename: some("kept"),
+            ..new_user("oracle-d")
+        };
+        let id = insert_ok(write, kept).await;
+        assert!(update_login(write, id, b"@@@").await.unwrap());
+        assert_eq!(write.user(id).await.unwrap().unwrap().1.nicename, b"kept");
     })
     .await;
 }

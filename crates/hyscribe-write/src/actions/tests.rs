@@ -796,6 +796,12 @@ fn secrets_never_reach_an_extension() {
     let given = redacted("profile_update", args).unwrap();
     let expected = r#"[{"ID":"secret","data":{"ID":"secret"}},{"ID":"secret","data":{"ID":"secret"}},"user_pass"]"#;
     assert_eq!(json_list(given), expected);
+    // A user's roles are never read: `profile_update` leaves them out.
+    let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
+    let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
+    let given = redacted("profile_update", fields()).unwrap();
+    assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#);
+    assert_eq!(redacted("save_post", fields()), Some(fields()));
 }
 
 /// A secret option's change and a missing post's trashing fire nothing.

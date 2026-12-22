@@ -63,7 +63,8 @@ pub fn wp_update_user(
 /// login_write`, as the Change Username plugin does it; their sessions
 /// end. The user's ID, or the code of the check it failed:
 /// `user_login_too_short`, `user_login_too_long`, `invalid_username` or
-/// `existing_user_login`, or `invalid_user_id`.
+/// `existing_user_login`, `empty_user_nicename` where nothing of it is left
+/// for a nicename that follows, or `invalid_user_id`.
 pub fn update_login(id: u64, login: &str) -> Result<Result<u64, alloc::string::String>, SdkError> {
     crate::sys::users::update_login(id, login)
 }

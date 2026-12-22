@@ -3,7 +3,7 @@
 //! `WP_User::set_role()`: the user's `{prefix}capabilities` meta, and the
 //! `{prefix}user_level` its roles give.
 
-use hyscribe_db::{DbError, Meta, UserFields, Write};
+use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::options::{get_metadata, get_option, update_metadata};
@@ -66,74 +66,6 @@ impl User {
         update_metadata(write, Meta::User, self.id, &key, &Value::Int(level), &none).await?;
         Ok(())
     }
-}
-
-/// `get_userdata( $id )` of a user as it is now, as an action's argument:
-/// `WP_User`'s public properties in their order, `data` the row as the
-/// database gives it, `allcaps` the roles' capabilities with the user's own
-/// over them, as `get_role_caps()` merges them.
-pub(super) async fn wp_user(
-    write: &mut Write<'_>,
-    id: u64,
-    (login, row): (&[u8], &UserFields),
-) -> Result<Value, DbError> {
-    let user = User::load(write, id).await?;
-    let text = |text: &[u8]| Value::String(text.to_vec());
-    let columns = [
-        ("ID", text(id.to_string().as_bytes())),
-        ("user_login", text(login)),
-        ("user_pass", text(row.pass.as_bytes())),
-        ("user_nicename", text(&row.nicename)),
-        ("user_email", text(&row.email)),
-        ("user_url", text(&row.url)),
-        ("user_registered", text(row.registered.as_bytes())),
-        ("user_activation_key", text(row.activation_key.as_bytes())),
-        // WordPress writes no other status on a single site.
-        ("user_status", text(b"0")),
-        ("display_name", text(&row.display_name)),
-    ];
-    let data = Value::Object {
-        class: b"stdClass".to_vec(),
-        properties: columns
-            .map(|(name, value)| (Key::String(name.into()), value))
-            .into(),
-    };
-    let roles = user.roles();
-    let mut allcaps = Vec::new();
-    let granted = roles.iter().filter_map(|role| {
-        let role = user.registry.get(role);
-        role.and_then(|role| role.get_str("capabilities"))
-            .and_then(Value::as_array)
-    });
-    for (cap, grant) in granted.flatten().chain(&user.caps) {
-        match allcaps.iter_mut().find(|(key, _)| key == cap) {
-            Some(entry) => *entry = (cap.clone(), grant.clone()),
-            None => allcaps.push((cap.clone(), grant.clone())),
-        }
-    }
-    let roles = (0..).map(Key::Int).zip(
-        roles
-            .into_iter()
-            .map(|role| Value::String(role.to_php_string())),
-    );
-    let properties = [
-        ("data", data),
-        ("ID", Value::Int(id.cast_signed())),
-        ("caps", Value::Array(user.caps)),
-        (
-            "cap_key",
-            text(format!("{}capabilities", write.prefix()).as_bytes()),
-        ),
-        ("roles", Value::Array(roles.collect())),
-        ("allcaps", Value::Array(allcaps)),
-        ("filter", Value::Null),
-    ];
-    Ok(Value::Object {
-        class: b"WP_User".to_vec(),
-        properties: properties
-            .map(|(name, value)| (Key::String(name.into()), value))
-            .into(),
-    })
 }
 
 /// `level_reduction()`: the level of a `/^level_(10|[0-9])$/i` key.

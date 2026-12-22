@@ -1091,8 +1091,9 @@ interface users {
     /// The user `id`'s sign in name changed to `login` under `[users]
     /// login_write`, as the Change Username plugin changes it: between 3 and
     /// 60 characters, as `sanitize_user( $login, true )` keeps it, allowed by
-    /// `illegal_user_logins` and no user's yet; the nicename and display
-    /// name follow where they were the old login, `profile_update` fires and
-    /// every session of the user ends. The user's ID.
+    /// `illegal_user_logins` and no user's yet; the display name and,
+    /// made as `wp_insert_user()` makes one of a login, the nicename follow
+    /// where they were the old login, `profile_update` fires and every
+    /// session of the user ends. The user's ID.
     update-login: func(id: u64, login: string) -> result<result<u64, string>, sdk-error>;
 }

@@ -605,6 +605,12 @@ folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
+    let earlier: String = earlier
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line.starts_with("write = [\"user_nicename\"") && *line != "login_write = true\n"
+        })
+        .collect();
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",

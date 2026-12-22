@@ -1051,7 +1051,7 @@ async fn a_changed_sign_in_name_signs_the_user_out() {
     assert!(location(&response).contains("activate=true"));
     assert_eq!(sessions.count(1, crate::now()), 0);
     let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
-    assert!(location(&response).contains("wp-login.php"));
+    assert!(location(&response).contains("/hs-login?"));
 }
 
 /// An activation whose export fails writes nothing of its own (PHP's

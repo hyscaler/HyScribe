@@ -110,7 +110,6 @@ hyscribe_sdk::callbacks! {
         InsertData => insert_data,
         Saved => saved,
         Posts => posts_round,
-        Users => users_round,
         Parsed => parsed,
         Superglobals => superglobals_round,
         Form => form_route,
@@ -168,6 +167,7 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        Users => users_round,
     }
 }
 
@@ -4097,7 +4097,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 83] = [
+const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4144,7 +4144,6 @@ const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("ext_core", Cb::CoreRound, 10, 1),
     ("ext_context", Cb::Context, 10, 1),
     ("ext_posts", Cb::Posts, 10, 1),
-    ("ext_users", Cb::Users, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
@@ -4294,6 +4293,7 @@ impl Plugin for Guest {
         hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
+        hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),

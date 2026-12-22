@@ -186,14 +186,13 @@ pub async fn wp_insert_user(write: &mut Write<'_>, data: &UserData) -> Result<u6
 }
 
 /// The keys of `$userdata` a caller gives, in the order `wp_insert_user()`
-/// reads an `ArrayAccess` one.
+/// reads an `ArrayAccess` one, but the password, its key, the address and
+/// the role, which no extension is handed.
 fn given(data: &UserData) -> Vec<(String, Value)> {
     let fields = [
-        ("user_pass", &data.user_pass),
         ("user_login", &data.user_login),
         ("user_nicename", &data.user_nicename),
         ("user_url", &data.user_url),
-        ("user_email", &data.user_email),
         ("display_name", &data.display_name),
         ("nickname", &data.nickname),
         ("first_name", &data.first_name),
@@ -206,9 +205,7 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
         ("admin_color", &data.admin_color),
         ("use_ssl", &data.use_ssl),
         ("user_registered", &data.user_registered),
-        ("user_activation_key", &data.user_activation_key),
         ("show_admin_bar_front", &data.show_admin_bar_front),
-        ("role", &data.role),
         ("locale", &data.locale),
     ];
     let mut given = vec![("ID".to_string(), Value::Int(data.id.cast_signed()))];
@@ -256,14 +253,78 @@ async fn profile_update(
 
 /// `get_userdata()` of the user `found` before an update, while an
 /// extension is on [`PROFILE_UPDATE`].
-async fn before_update(
-    steps: &mut Steps<'_, '_, Error>,
-    id: u64,
-    found: Option<&(Vec<u8>, UserFields)>,
-) -> Option<Value> {
+fn before_update(id: u64, found: Option<&(Vec<u8>, UserFields)>) -> Option<Value> {
     let (login, row) = found.filter(|_| crate::actions::fired(PROFILE_UPDATE))?;
-    let read = async |w: &mut Write<'_>| roles::wp_user(w, id, (login, row)).await;
-    Some(steps.run(read).await)
+    Some(wp_user(id, login, row))
+}
+
+/// A user as an action hands it: a `WP_User` of its row as the database
+/// gives it, without what no extension is handed: the password, its key, the
+/// address, the roles.
+fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
+    let id_text = id.to_string();
+    let columns = [
+        ("ID", id_text.as_bytes()),
+        ("user_login", login),
+        ("user_nicename", &row.nicename),
+        ("user_url", &row.url),
+        ("user_registered", row.registered.as_bytes()),
+        // WordPress writes no other status on a single site.
+        ("user_status", b"0"),
+        ("display_name", &row.display_name),
+    ];
+    let columns =
+        columns.map(|(name, text)| (Key::String(name.into()), Value::String(text.to_vec())));
+    let data = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: columns.into(),
+    };
+    let properties = [
+        ("data", data),
+        ("ID", Value::Int(id.cast_signed())),
+        ("filter", Value::Null),
+    ];
+    Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: properties
+            .map(|(name, value)| (Key::String(name.into()), value))
+            .into(),
+    }
+}
+
+/// What `wp_insert_user()` makes a nicename of without one: the first 50
+/// characters of the login.
+fn from_login(login: &[u8]) -> Vec<u8> {
+    login.iter().copied().take(50).collect()
+}
+
+/// The `user_nicename` `wp_insert_user()` stores for `name`: sanitized, and
+/// with a number after it while a user of another login than `login` has it.
+async fn own_nicename(
+    steps: &mut Steps<'_, '_, Error>,
+    name: &[u8],
+    login: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let nicename = sanitize_title(name);
+    if is_empty_string(&nicename) {
+        return Err(Error::Refused("empty_user_nicename"));
+    }
+    if mb_strlen(&nicename) > 50 {
+        return Err(Error::Refused("user_nicename_too_long"));
+    }
+    if step!(steps, nicename_owner(&nicename, login)).is_none() {
+        return Ok(nicename);
+    }
+    let base = String::from_utf8_lossy(&nicename).into_owned();
+    let mut suffix = 2;
+    loop {
+        let length = 49 - suffix.to_string().len();
+        let alt = format!("{}-{suffix}", base.chars().take(length).collect::<String>());
+        if step!(steps, nicename_owner(alt.as_bytes(), login)).is_none() {
+            return Ok(alt.into_bytes());
+        }
+        suffix += 1;
+    }
 }
 
 /// The password `wp_insert_user()` stores.
@@ -293,7 +354,7 @@ async fn insert(
         id => step!(steps, user(id)),
     };
     let hash = steps.keep(hash.map_err(Error::Random));
-    let before = before_update(steps, data.id, found.as_ref()).await;
+    let before = before_update(data.id, found.as_ref());
     let old = match data.id {
         0 => None,
         _ => Some(found.ok_or(Error::Refused("invalid_user_id"))?.1),
@@ -313,27 +374,9 @@ async fn insert(
     }
     let nicename = match &data.user_nicename {
         Some(name) if !is_empty_string(name) => sanitize_user_strict(name),
-        _ => login.iter().copied().take(50).collect(),
+        _ => from_login(&login),
     };
-    let mut nicename = sanitize_title(&nicename);
-    if is_empty_string(&nicename) {
-        return Err(Error::Refused("empty_user_nicename"));
-    }
-    if mb_strlen(&nicename) > 50 {
-        return Err(Error::Refused("user_nicename_too_long"));
-    }
-    if step!(steps, nicename_owner(&nicename, &login)).is_some() {
-        let base = String::from_utf8_lossy(&nicename).into_owned();
-        let mut suffix = 2;
-        nicename = loop {
-            let length = 49 - suffix.to_string().len();
-            let alt = format!("{}-{suffix}", base.chars().take(length).collect::<String>());
-            if step!(steps, nicename_owner(alt.as_bytes(), &login)).is_none() {
-                break alt.into_bytes();
-            }
-            suffix += 1;
-        };
-    }
+    let nicename = own_nicename(steps, &nicename, &login).await?;
     let email = wp_filter_kses(
         &sanitize_email(php_trim(&or(&data.user_email, b""))),
         wp_kses_data,
@@ -498,12 +541,9 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
     let mut own = vec![
         column("ID", data.id.to_string().as_bytes()),
         column("user_login", &login),
-        column("user_pass", user.pass.as_bytes()),
         column("user_nicename", &user.nicename),
-        column("user_email", &user.email),
         column("user_url", &user.url),
         column("user_registered", user.registered.as_bytes()),
-        column("user_activation_key", user.activation_key.as_bytes()),
         column("user_status", b"0"),
         column("display_name", &user.display_name),
     ];
@@ -558,7 +598,8 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
 /// 60 characters, kept whole by `sanitize_user( $login, true )`, not in the
 /// `illegal_user_logins` filter's list and no user's yet, as the database
 /// compares names. Their nicename and display name follow where they were
-/// the old login. Then [`PROFILE_UPDATE`] fires, given the user before and
+/// the old login, the nicename as `wp_insert_user()` makes one of a login,
+/// where the plugin stores the login as it is. Then [`PROFILE_UPDATE`] fires, given the user before and
 /// `ID` and `user_login`. Whether it changed: not when the login is the
 /// user's own already. The caller ends the sessions of a user it changed,
 /// which the old login signed.
@@ -570,7 +611,7 @@ pub async fn update_login(write: &mut Write<'_>, id: u64, login: &[u8]) -> Resul
 
 async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Result<bool, Error> {
     let found = step!(steps, user(id));
-    let Some((old, _)) = &found else {
+    let Some((old, row)) = &found else {
         return Err(Error::Refused("invalid_user_id"));
     };
     if old == login {
@@ -592,8 +633,14 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
     if step!(steps, user_id_by_login(login)).is_some() {
         return Err(Error::Refused("existing_user_login"));
     }
-    let before = before_update(steps, id, found.as_ref()).await;
-    step!(steps, rename_user(id, old, login));
+    // The plugin stores the login itself: an author URL needs a nicename.
+    let nicename = if row.nicename.eq_ignore_ascii_case(old) {
+        own_nicename(steps, &from_login(login), old).await?
+    } else {
+        row.nicename.clone()
+    };
+    let before = before_update(id, found.as_ref());
+    step!(steps, rename_user(id, old, (login, &nicename)));
     let raw = vec![
         ("ID".to_string(), Value::Int(id.cast_signed())),
         ("user_login".to_string(), Value::String(login.to_vec())),

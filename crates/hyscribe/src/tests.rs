@@ -331,16 +331,25 @@ fn closed_stdout_is_an_error() {
 
 const CHILD_HOME: &str = "HYSCRIBE_TEST_CHILD_HOME";
 
-/// When started by [`child_server`], this test binary runs `hyscribe start`
-/// in process. Run normally, it does nothing.
+/// The words after `hyscribe` a child runs; `start` when not set.
+const CHILD_COMMAND: &str = "HYSCRIBE_TEST_CHILD_COMMAND";
+
+/// When started by [`child_server`] or [`child_run`], this test binary runs
+/// `hyscribe start`, or the command given, in process. Run normally, it does
+/// nothing.
 #[test]
 fn child_server_main() {
     let Ok(home) = std::env::var(CHILD_HOME) else {
         return;
     };
+    let command = std::env::var(CHILD_COMMAND).unwrap_or_else(|_| "start".into());
     // Real standard output, which is the log, so lines appear while it runs.
     let code = run(Context {
-        args: ["hyscribe", "start"].map(OsString::from).to_vec(),
+        args: ["hyscribe"]
+            .into_iter()
+            .chain(command.split(' '))
+            .map(OsString::from)
+            .collect(),
         env: std::env::vars().collect(),
         home: PathBuf::from(home),
         euid: USER,
@@ -362,6 +371,21 @@ fn child_server() -> (PathBuf, Vec<OsString>) {
             .map(OsString::from)
             .to_vec(),
     )
+}
+
+/// Runs `hyscribe` with `command` in a process of its own, as an operator
+/// does: the object cache's settings, its stamp file's place among them,
+/// are the process's, and a test running beside this one may set its own.
+fn child_run(command: &str, env: &HashMap<String, String>, home: &std::path::Path) {
+    let (program, args) = child_server();
+    let ran = std::process::Command::new(program)
+        .args(args)
+        .envs(env)
+        .env(CHILD_HOME, home)
+        .env(CHILD_COMMAND, command)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
 }
 
 /// The port the test site in `home` listens on: a free one, picked once.

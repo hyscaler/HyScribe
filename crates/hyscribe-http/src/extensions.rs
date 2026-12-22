@@ -100,6 +100,15 @@ fn written(slug: Option<&str>) {
     }
 }
 
+/// A write of an extension's, counted by [`written`] when dropped.
+struct Counted(String);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        written(Some(&self.0));
+    }
+}
+
 /// Where an extension's database calls run.
 enum Through {
     /// Each in a transaction of its own, committed at once; an extension's
@@ -1708,41 +1717,38 @@ impl hyscribe_ext::Site for Live {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
-        let answer = (|| -> Result<Rows, Unanswered> {
-            if let Some((reader, accounts, handle)) = self.read_session() {
-                // A row scoped table's rows are the checker's alone to hold.
-                let accounts = accounts.as_ref().filter(|_| !statement.scoped());
-                let own = accounts.map(|accounts| accounts.db(slug));
-                let (closed, holds) = {
-                    let opened = lock(&self.9);
-                    (opened.closed(), opened.holds(slug))
-                };
-                let on = match (own, statement.kind()) {
-                    (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
-                    (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
-                    _ if !closed => None,
-                    // DDL, which the main account runs.
-                    (Some(Some(_)), Kind::Truncate) => None,
-                    (Some(Some(own)), _) => Some(own),
-                    // The read session is read only, and locks nothing.
-                    (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
-                    (None, _) => None,
-                };
-                if let Some(db) = on {
-                    let ran = db.extension(statement, bounds);
-                    return tokio::task::block_in_place(|| handle.block_on(ran));
-                }
+        // Counted when the call ends, whichever way it does.
+        let _counted = (statement.kind() != Kind::Select || statement.locking())
+            .then(|| Counted(slug.to_string()));
+        if let Some((reader, accounts, handle)) = self.read_session() {
+            // A row scoped table's rows are the checker's alone to hold.
+            let accounts = accounts.as_ref().filter(|_| !statement.scoped());
+            let own = accounts.map(|accounts| accounts.db(slug));
+            let (closed, holds) = {
+                let opened = lock(&self.9);
+                (opened.closed(), opened.holds(slug))
+            };
+            let on = match (own, statement.kind()) {
+                (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
+                _ if !closed => None,
+                // DDL, which the main account runs.
+                (Some(Some(_)), Kind::Truncate) => None,
+                (Some(Some(own)), _) => Some(own),
+                // The read session is read only, and locks nothing.
+                (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
+                (None, _) => None,
+            };
+            if let Some(db) = on {
+                let ran = db.extension(statement, bounds);
+                return tokio::task::block_in_place(|| handle.block_on(ran));
             }
-            let statement = statement.clone();
-            let ran = self.ask(Box::new(move |write| {
-                Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
-            }));
-            ran.map_err(Unanswered::Failed).and_then(|answer| answer)
-        })();
-        if statement.kind() != Kind::Select || statement.locking() {
-            written(Some(slug));
         }
-        answer
+        let statement = statement.clone();
+        let ran = self.ask(Box::new(move |write| {
+            Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
+        }));
+        ran.map_err(Unanswered::Failed).and_then(|answer| answer)
     }
 
     fn writes(&self, slug: &str) -> u64 {

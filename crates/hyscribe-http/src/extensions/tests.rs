@@ -1892,22 +1892,32 @@ async fn an_extension_s_writes_are_counted() {
     let counted = |slug: &str| lock(&WRITES).get(slug).copied();
     let live = Arc::new(live);
     let read = check("SELECT 1 FROM wp_ext_count");
+    let locking = check("SELECT 1 FROM wp_ext_count FOR UPDATE");
     let write = check("UPDATE wp_ext_count SET a = 1 WHERE b = 2");
-    let (read, write) = asked(&live, move |live| {
-        let read = live.statement("count-read", &read, bounds);
-        let write = live.statement("count-write", &write, bounds);
-        (read.is_err(), write.is_err())
+    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    let failed = asked(&live, move |live| {
+        let mut failed = vec![live.statement("count-read", &read, bounds).is_err()];
+        failed.push(live.statement("count-lock", &locking, bounds).is_err());
+        for _ in 0..3 {
+            failed.push(live.statement("count-write", &write, bounds).is_err());
+        }
+        failed.push(live.drop_table("ext_count").is_err());
+        failed.push(live.truncate_table("ext_count").is_err());
+        failed.push(live.delta("", &BTreeSet::new()).is_err());
+        failed
     })
     .await;
-    assert!(read && write, "no table, no writer: both fail");
+    assert!(failed.iter().all(|failed| *failed), "no table, no writer");
     assert_eq!(counted("count-read"), None);
-    assert_eq!(counted("count-write"), Some(1));
-    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
-    written(None);
-    assert!(CHANGES.load(std::sync::atomic::Ordering::Relaxed) > before);
-    let mine = hyscribe_ext::Site::writes(&*live, "count-write");
-    assert!(mine >= 2);
+    assert_eq!(counted("count-lock"), Some(1));
+    assert_eq!(counted("count-write"), Some(3));
+    // A table change is counted for every extension: the three above.
+    let after = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(after >= before + 3);
+    let mine = live.writes("count-write");
+    assert!(mine >= 3 + before + 3 && mine <= 3 + after);
     assert_eq!(counted("count-other"), None);
+    assert!(live.writes("count-other") >= before + 3);
 }
 
 /// A post type whose arguments the writes do not port fails every post

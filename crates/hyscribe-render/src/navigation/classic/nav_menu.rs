@@ -682,21 +682,22 @@ impl Walker<'_> {
 /// extension answers as one. None while no extension has a callback, or when
 /// the answer is no array.
 fn item_args(object: &Value, item: &NavMenuItem, depth: &Value) -> Option<(NavMenuArgs, Value)> {
-    let Value::Object { class, properties } = object else {
-        return None;
+    let (class, properties) = match object {
+        Value::Object { class, properties } if has_filter("nav_menu_item_args") => {
+            (class, properties)
+        }
+        _ => return None,
     };
-    if !has_filter("nav_menu_item_args") {
-        return None;
-    }
     let given = || vec![item_object(item), depth.clone()];
     let handed = Value::Array(properties.clone());
     let answer = apply_filters_among_with("nav_menu_item_args", handed, given, Vec::new());
-    let entries = answer.as_array()?.to_vec();
-    let object = Value::Object {
-        class: class.clone(),
-        properties: entries.clone(),
-    };
-    Some((NavMenuArgs::read(entries), object))
+    answer.as_array().map(|entries| {
+        let object = Value::Object {
+            class: class.clone(),
+            properties: entries.to_vec(),
+        };
+        (NavMenuArgs::read(entries.to_vec()), object)
+    })
 }
 
 /// A string filter of the walker's, with `args`.

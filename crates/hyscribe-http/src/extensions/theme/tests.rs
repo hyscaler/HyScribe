@@ -1175,6 +1175,12 @@ async fn a_changed_background_is_a_body_class_of_the_page() {
         plain.begin((&tinted, &request), &hello_files(), (&untitled(), None));
         assert!(!has(plain.answer(&body)));
         assert_eq!(classes(&legacy, &["d1e4dd"]), Err(UNSERVED.into()));
+        // Without arguments the default color is none.
+        let bare = Theme::default();
+        let support = ThemeCall::AddSupport("custom-background".into(), Vec::new());
+        assert_eq!(bare.answer(&support), Ok(Value::Null));
+        bare.begin((&tinted, &request), &hello_files(), (&untitled(), None));
+        assert!(has(bare.answer(&body)));
     });
 }
 

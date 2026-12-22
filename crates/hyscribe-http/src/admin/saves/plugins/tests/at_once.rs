@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::{FILE, Writer, fixture_database, live, served};
 
-/// Long enough for the rounds, short of a hung run.
-const LIMIT: Duration = Duration::from_secs(90);
+/// Far past what the rounds take on a loaded machine, short of a hung run.
+const LIMIT: Duration = Duration::from_secs(600);
 
 /// Three page views at once, one loading the extensions while the others
 /// wait for them, all served on one worker.

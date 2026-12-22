@@ -1030,6 +1030,11 @@ fn avatar_urls_are_gravatars() {
 /// The avatar block over the fixture, as its user 1 or as the commenter of
 /// a comment, with avatars shown.
 fn avatar_block(comment: Option<hyscribe_model::Comment>) -> String {
+    avatar_block_of(1, comment)
+}
+
+/// [`avatar_block`] of `user` where there is no comment.
+fn avatar_block_of(user: u64, comment: Option<hyscribe_model::Comment>) -> String {
     let theme = twentytwentyfive();
     let site = Fixture {
         options: HashMap::from([
@@ -1053,8 +1058,8 @@ fn avatar_block(comment: Option<hyscribe_model::Comment>) -> String {
         oembeds: Default::default(),
         passwords: Default::default(),
     };
-    let markup = br#"<!-- wp:avatar {"userId":1,"size":48} /-->"#;
-    String::from_utf8(render_markup(&context, markup)).unwrap()
+    let markup = format!(r#"<!-- wp:avatar {{"userId":{user},"size":48}} /-->"#);
+    String::from_utf8(render_markup(&context, markup.as_bytes())).unwrap()
 }
 
 fn commenter(kind: &str, user_id: u64) -> hyscribe_model::Comment {
@@ -1118,6 +1123,8 @@ fn avatars() -> Vec<String> {
         text(avatar_url(&options, b" A@b.test", b"", 24)),
         text(user_avatar_url(&options, &user, 24)),
         text(forced_avatar_url(&options, 96)),
+        // Of a user who is no more.
+        avatar_block_of(99, None),
     ]
 }
 

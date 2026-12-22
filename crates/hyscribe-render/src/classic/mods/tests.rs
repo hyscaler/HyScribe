@@ -70,6 +70,7 @@ fn mods_are_read_as_php_reads_them() {
     assert_eq!(with_mods(b"b:0;").entries(), &[][..]);
     assert_eq!(with_mods(b"N;").entries(), &[][..]);
     assert_eq!(with_mods(b"not serialized").entries(), &[][..]);
+    assert_eq!(with_mods(b"a:1:{i:0;}").entries(), &[][..]);
     assert_eq!(with_mods(b"a:1:{s:1:\"a\";i:1;}").entries().len(), 1);
     let none = site(&[("current_theme", b"T")]);
     assert_eq!(Mods::read(&none, ("p", "t")).unwrap().entries(), &[][..]);
@@ -187,5 +188,7 @@ fn custom_background_needs_a_change() {
     let pattern = (text("d1e4dd"), text("%s/i.png"));
     assert_eq!(none.custom_background(&plain, pattern), Ok(true));
     let bad = (text("d1e4dd"), text("%3$s"));
+    assert_eq!(none.custom_background(&plain, bad), Err(Unserved));
+    let bad = (text("%3$s"), text(""));
     assert_eq!(none.custom_background(&plain, bad), Err(Unserved));
 }

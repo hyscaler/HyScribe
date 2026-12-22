@@ -101,6 +101,12 @@ add_action(
 		}
 		if ( get_option( 'ext_catalog' ) ) {
 			hyscribe_test_catalog();
+		} elseif ( isset( $_GET['ext_reads'] ) ) {
+			// The taxonomies the extension registers in its `init`, listed
+			// by the reads (`ext_reads`) only, as other requests do not ask.
+			register_taxonomy( 'ext_kind', 'ext_item' );
+			register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
+			register_taxonomy( 'ext_odd', 'ext_item', array( 'default_term' => 'none' ) );
 		}
 	}
 );

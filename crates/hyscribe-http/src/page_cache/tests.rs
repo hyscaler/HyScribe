@@ -1447,6 +1447,10 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
     assert_eq!(cache.held().0, 0, "purged when its caller left");
     let generation = cache.lock().generation;
     assert!(!cache.store(Key([7; 32]), generation, &entry()));
+    assert!(
+        !cache.root.join("tmp").exists(),
+        "nothing written meanwhile"
+    );
     let mut left = 10_000;
     while db.unsettled() && left > 0 {
         left -= 1;

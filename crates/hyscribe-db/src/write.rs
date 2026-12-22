@@ -255,6 +255,8 @@ impl Tx<'_> {
 
 /// How long a commit whose answer never came may still land: a server drops
 /// a connection that stops sending within `net_read_timeout`, 30 s by default.
+/// A commit with no answer by then is given up as one that lost its
+/// connection, so the caches are never held back for good.
 const UNANSWERED: Duration = Duration::from_secs(60);
 
 /// Where an action's caller and the task carrying its commit meet.
@@ -301,11 +303,40 @@ async fn carried(
         state: Arc::clone(&state),
     };
     let task = tokio::spawn(async move {
-        let committed = commit.await;
-        ended(&site, &changes, &state, committed.as_ref().err());
+        // Ends the commit as unanswered unless told otherwise, so a task
+        // lost on the way, as by a panic, settles too.
+        let mut end = End {
+            site,
+            changes,
+            state,
+            unanswered: true,
+        };
+        let given_up = || Err(sqlx::Error::Io(std::io::ErrorKind::TimedOut.into()));
+        let committed = tokio::time::timeout(UNANSWERED, commit)
+            .await
+            .unwrap_or_else(|_| given_up());
+        end.unanswered = committed
+            .as_ref()
+            .is_err_and(|err| err.as_database_error().is_none());
+        drop(end);
         committed.map_err(db_error)
     });
     joined(task.await)
+}
+
+/// The end of a carried commit, told to the site when dropped.
+struct End {
+    site: Arc<Site>,
+    changes: Changes,
+    state: Arc<Mutex<Commit>>,
+    /// Whether the server did not answer the commit, which may still land.
+    unanswered: bool,
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        ended(&self.site, &self.changes, &self.state, self.unanswered);
+    }
 }
 
 /// The answer of a commit's task, an error when the task was lost.
@@ -313,13 +344,12 @@ fn joined(task: Result<Result<(), DbError>, tokio::task::JoinError>) -> Result<(
     task.unwrap_or_else(|err| Err(DbError(err.to_string())))
 }
 
-/// Announces a commit that ended with `err`, and settles the hold of a
-/// caller that left. A mark settles when the server answered the commit,
-/// even with an error; with no answer, as when the connection broke, the
-/// commit may still land, so the mark stays [`UNANSWERED`] longer and the
-/// change is announced again then.
-fn ended(site: &Arc<Site>, changes: &Changes, state: &Mutex<Commit>, err: Option<&sqlx::Error>) {
-    let unanswered = err.is_some_and(|err| err.as_database_error().is_none());
+/// Announces a commit that ended, and settles the hold of a caller that
+/// left. A mark settles when the server answered the commit, even with an
+/// error; with no answer, as when the connection broke, the commit may
+/// still land, so the mark stays [`UNANSWERED`] longer and the change is
+/// announced again then.
+fn ended(site: &Arc<Site>, changes: &Changes, state: &Mutex<Commit>, unanswered: bool) {
     let left = {
         let mut state = lock(state);
         let left = *state == Commit::Left;

@@ -651,6 +651,10 @@ impl PageCache {
     /// still land: written to a temporary file, then renamed into place.
     /// Whether it was stored.
     fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
+        // Checked before anything is written: no file for an entry refused.
+        if self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled) {
+            return false;
+        }
         let bytes = entry.encode();
         let tmp = self.root.join("tmp");
         // One fill per key at a time, so the key names its temporary file.
@@ -674,10 +678,8 @@ impl PageCache {
         }
         let allowed = self.check || index.fills.1 < FILLS_PER_SECOND;
         let path = self.root.join(key.relative_path());
-        let unsettled = self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled);
         let placed = written.is_ok()
             && allowed
-            && !unsettled
             && index.generation == generation
             && path.parent().is_some_and(|dir| private_dir(dir).is_ok())
             && std::fs::rename(&name, &path).is_ok();

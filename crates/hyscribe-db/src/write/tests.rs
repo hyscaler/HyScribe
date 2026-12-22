@@ -2267,6 +2267,47 @@ async fn an_unanswered_commit_holds_answers_back_for_a_while() {
     );
 }
 
+/// A commit the server never answers is given up after [`UNANSWERED`] as
+/// one that lost its connection, whether its caller waited or left, so the
+/// caches are not held back for good.
+#[tokio::test(start_paused = true)]
+async fn a_commit_never_answered_is_given_up() {
+    let (site, told) = told_site();
+    let commit = carried(std::future::pending(), Arc::clone(&site), posts_changed());
+    let err = tokio::time::timeout(UNANSWERED * 2, commit).await;
+    assert!(err.expect("given up").unwrap_err().0.contains("timed out"));
+    assert!(site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 1);
+    left(carried(
+        std::future::pending(),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
+    assert_eq!(*told.lock().unwrap(), 2);
+    tokio::time::sleep(UNANSWERED * 3).await;
+    assert!(!site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 5);
+}
+
+/// A commit whose task is lost, as by a panic, settles as one that lost its
+/// connection: the change is told and told again after [`UNANSWERED`].
+#[tokio::test(start_paused = true)]
+async fn a_commit_whose_task_is_lost_settles() {
+    let (site, told) = told_site();
+    let commit = async { panic!("lost") };
+    assert!(
+        carried(commit, Arc::clone(&site), posts_changed())
+            .await
+            .is_err()
+    );
+    assert!(site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 1);
+    tokio::time::sleep(UNANSWERED + std::time::Duration::from_secs(1)).await;
+    assert!(!site.unsettled());
+    assert_eq!(*told.lock().unwrap(), 2);
+}
+
 /// An action on the caller's transaction rolls back to its savepoint and
 /// leaves the caller's transaction open.
 #[tokio::test]

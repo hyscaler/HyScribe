@@ -585,6 +585,9 @@ impl PageCache {
     /// The stored entry of `key`, if it is still fresh.
     async fn lookup(&self, key: Key) -> Option<Entry> {
         self.refresh();
+        if self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled) {
+            return None;
+        }
         let path = {
             let mut index = self.lock();
             self.follow(&mut index);

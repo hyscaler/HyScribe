@@ -254,10 +254,8 @@ impl Tx<'_> {
     }
 }
 
-/// How long a commit whose answer never came may still land: a server drops
-/// a connection that stops sending within `net_read_timeout`, 30 s by default.
-/// Also how long a commit still waiting for its answer holds the caches back,
-/// so one that never comes does not hold them for good.
+/// How long the local hold lasts. This is no bound on when the server
+/// can commit. The installation's stamp stays marked until an answer.
 const UNANSWERED: Duration = Duration::from_secs(60);
 
 /// Where an action's caller and the task carrying its commit meet.
@@ -310,8 +308,11 @@ async fn carried(mut commit: Committing, site: Arc<Site>, changes: Changes) -> R
             site,
             changes,
             state,
-            unanswered: true,
+            unanswered: false,
+            mark: None,
         };
+        end.mark = end.site.sending(&end.changes)?;
+        end.unanswered = true;
         let committed = match tokio::time::timeout(UNANSWERED, &mut commit).await {
             Ok(committed) => committed,
             Err(_) => {
@@ -334,6 +335,8 @@ struct End {
     state: Arc<Mutex<Commit>>,
     /// Whether the server did not answer the commit, which may still land.
     unanswered: bool,
+    /// The stamp marked before sending, if the installation caches reads.
+    mark: Option<std::path::PathBuf>,
 }
 
 impl End {
@@ -351,41 +354,36 @@ impl End {
 
 impl Drop for End {
     fn drop(&mut self) {
-        ended(&self.site, &self.changes, &self.state, self.unanswered);
+        let left = {
+            let mut state = lock(&self.state);
+            let left = *state == Commit::Left;
+            *state = Commit::Over;
+            if self.unanswered && self.mark.is_none() && !left {
+                self.site.hold();
+            }
+            left
+        };
+        match &self.mark {
+            Some(path) if !self.unanswered => self.site.answered(&self.changes, path),
+            _ => self.site.changed(&self.changes),
+        }
+        if self.unanswered && self.mark.is_none() {
+            // Without an installation stamp only the local hold applies.
+            let (site, changes) = (Arc::clone(&self.site), self.changes.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(UNANSWERED).await;
+                site.changed(&changes);
+                site.settle();
+            });
+        } else if left {
+            self.site.settle();
+        }
     }
 }
 
 /// The answer of a commit's task, an error when the task was lost.
 fn joined(task: Result<Result<(), DbError>, tokio::task::JoinError>) -> Result<(), DbError> {
     task.unwrap_or_else(|err| Err(DbError(err.to_string())))
-}
-
-/// Announces a commit that ended, and settles the hold of a caller that
-/// left. A mark settles when the server answered the commit, even with an
-/// error; with no answer, as when the connection broke, the commit may
-/// still land, so the mark stays [`UNANSWERED`] longer and the change is
-/// announced again then.
-fn ended(site: &Arc<Site>, changes: &Changes, state: &Mutex<Commit>, unanswered: bool) {
-    let left = {
-        let mut state = lock(state);
-        let left = *state == Commit::Left;
-        *state = Commit::Over;
-        if unanswered && !left {
-            site.hold();
-        }
-        left
-    };
-    site.changed(changes);
-    if unanswered {
-        let (site, changes) = (Arc::clone(site), changes.clone());
-        tokio::spawn(async move {
-            tokio::time::sleep(UNANSWERED).await;
-            site.changed(&changes);
-            site.settle();
-        });
-    } else if left {
-        site.settle();
-    }
 }
 
 /// What a statement writes by name.

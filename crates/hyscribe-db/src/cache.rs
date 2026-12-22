@@ -8,8 +8,9 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -196,6 +197,9 @@ pub type Heard = dyn Fn(&Changes) + Send + Sync;
 pub struct Settings {
     /// Whether reads are cached at all.
     pub on: bool,
+    /// Whether the installation caches rows or pages, even when this
+    /// process is a command that keeps neither.
+    pub track_commits: bool,
     /// The most the cache holds, in bytes.
     pub bytes: usize,
     /// How long an entry is answered.
@@ -213,6 +217,7 @@ impl Settings {
         let mib = usize::try_from(config.size_mib).unwrap_or(usize::MAX);
         Settings {
             on: config.on_in(mode),
+            track_commits: config.on_in(mode),
             bytes: mib.saturating_mul(1 << 20),
             ttl: Duration::from_secs(config.ttl_seconds.into()),
             stamp,
@@ -471,14 +476,20 @@ impl Store {
 /// What tells one version of the stamp file from another.
 type Stamp = Option<(Option<SystemTime>, u64, u64)>;
 
-/// The stamp file's version, `None` while there is none.
-fn stamp_of(path: &Path) -> Stamp {
-    let metadata = fs::metadata(path).ok()?;
+/// A missing stamp is idle. An unreadable one may be marked.
+type Observed = Result<Stamp, std::io::ErrorKind>;
+
+fn stamp_of(path: &Path) -> Observed {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.kind()),
+    };
     #[cfg(unix)]
     let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
     #[cfg(not(unix))]
     let inode = 0;
-    Some((metadata.modified().ok(), metadata.len(), inode))
+    Ok(Some((metadata.modified().ok(), metadata.len(), inode)))
 }
 
 /// `cache/`, the stamp file's folder, made mode 0700 whatever the umask.
@@ -522,9 +533,56 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
     file.lock().ok().map(|()| file)
 }
 
+/// One little-endian count per core table, in table order. The idle
+/// stamp is empty, as it was before commits were marked.
+type Pending = [[u8; 4]; Table::ALL.len()];
+
+enum Mark {
+    Sending,
+    Answered,
+    Keep,
+}
+
+fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
+    let mut counts = Pending::default();
+    if stamp.is_some_and(|(_, len, _)| len == size_of::<Pending>() as u64) {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, no_follow());
+        let mut file = options.open(path).ok()?;
+        file.read_exact(counts.as_flattened_mut()).ok()?;
+    }
+    Some(counts)
+}
+
+fn marked(counts: Pending) -> Tables {
+    let mut tables = Tables::NONE;
+    for (table, count) in Table::ALL.into_iter().zip(counts) {
+        if u32::from_le_bytes(count) != 0 {
+            tables = tables.with(table);
+        }
+    }
+    tables
+}
+
+/// On a race with replacement or a read error, wait for the next stamp.
+fn held(path: &Path, stamp: Observed) -> Tables {
+    let counts = stamp.ok().and_then(|stamp| pending(path, stamp));
+    counts.map_or(Tables::ALL, marked)
+}
+
+fn initial(path: Option<&Path>) -> (Observed, Tables) {
+    let Some(path) = path else {
+        return (Ok(None), Tables::NONE);
+    };
+    let stamp = stamp_of(path);
+    (stamp, held(path, stamp))
+}
+
 /// Replaces the stamp file, written beside it and renamed: the version it
 /// wrote, which the rename keeps.
-fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
+fn write_stamp(path: &Path, last: &Stamp, counts: &Pending) -> Stamp {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let dir = stamp_folder(path);
     // Dated past the last version to the nanosecond, as the file system's
@@ -537,10 +595,15 @@ fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     // making it fails.
     let _ = fs::remove_file(&temp);
     let made = dir.and_then(|()| stamp_options().create_new(true).open(&temp));
-    let dated = made.and_then(|file| file.set_modified(modified));
-    let version = dated.ok().and_then(|()| stamp_of(&temp));
-    let renamed = fs::rename(&temp, path).ok();
-    renamed.and(version)
+    let mut file = made.ok()?;
+    if *counts != Pending::default() {
+        file.write_all(counts.as_flattened()).ok()?;
+    }
+    file.set_modified(modified).ok()?;
+    drop(file);
+    let version = stamp_of(&temp).ok()??;
+    fs::rename(&temp, path).ok()?;
+    Some(version)
 }
 
 /// The cache state of one site.
@@ -552,7 +615,9 @@ pub(crate) struct Site {
     listeners: Mutex<Vec<Arc<Heard>>>,
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
-    stamp: Mutex<Stamp>,
+    stamp: Mutex<Observed>,
+    /// The tables whose commits have no answer in the shared stamp.
+    pending: AtomicU16,
     /// The commits whose end was not seen, any of which may still land:
     /// while one is, no answer is kept.
     unsettled: AtomicUsize,
@@ -592,13 +657,14 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Site {
     pub(crate) fn new(settings: Settings) -> Site {
-        let stamp = settings.stamp.as_deref().and_then(stamp_of);
+        let (stamp, pending) = initial(settings.stamp.as_deref());
         Site {
             settings: RwLock::new(settings),
             generations: Default::default(),
             listeners: Mutex::default(),
             store: Mutex::default(),
             stamp: Mutex::new(stamp),
+            pending: AtomicU16::new(pending.0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
@@ -640,22 +706,77 @@ impl Site {
         counters.filter_map(move |(table, counter)| tables.contains(table).then_some(counter))
     }
 
-    /// Records what a commit or a flush of this process changed: the
-    /// generations move, the stamp file tells the other processes.
+    /// Publishes the mark before the first poll of COMMIT. A command
+    /// that keeps no answers itself still marks for the service.
+    pub(crate) fn sending(&self, changes: &Changes) -> Result<Option<PathBuf>, crate::DbError> {
+        let settings = self.settings();
+        if !settings.track_commits {
+            return Ok(None);
+        }
+        let path = settings.stamp.clone();
+        drop(settings);
+        if let Some(path) = &path {
+            self.publish(path, changes, Mark::Sending).ok_or_else(|| {
+                crate::DbError("cannot mark the commit in the object cache stamp".into())
+            })?;
+        }
+        Ok(path)
+    }
+
+    /// Writers take turns, so neither an intervening write nor another
+    /// commit's outstanding counts can be overwritten unseen.
+    fn publish(&self, path: &Path, changes: &Changes, mark: Mark) -> Option<()> {
+        let mut seen = lock(&self.stamp);
+        let turn = writers_turn(path)?;
+        let last = stamp_of(path).ok()?;
+        let mut counts = pending(path, last)?;
+        for (table, count) in Table::ALL.into_iter().zip(&mut counts) {
+            if changes.tables.contains(table) {
+                let n = u32::from_le_bytes(*count);
+                *count = match mark {
+                    Mark::Sending => n.checked_add(1)?,
+                    Mark::Answered => n.checked_sub(1)?,
+                    Mark::Keep => n,
+                }
+                .to_le_bytes();
+            }
+        }
+        let other = Ok(last) != *seen;
+        let version = write_stamp(path, &last, &counts)?;
+        // A second reader may see this version before the listeners have
+        // purged their entries. Keep it out of both caches until they have.
+        self.hold();
+        *seen = Ok(Some(version));
+        self.pending.store(marked(counts).0, Ordering::SeqCst);
+        drop(turn);
+        drop(seen);
+        if other {
+            self.forget(&Changes::everything());
+        } else if !matches!(mark, Mark::Sending) {
+            self.forget(changes);
+        }
+        self.settle();
+        Some(())
+    }
+
+    /// Only a server answer can retire the mark. A failed replacement
+    /// leaves the old mark in place, just as a lost connection does.
+    pub(crate) fn answered(&self, changes: &Changes, path: &Path) {
+        if self.publish(path, changes, Mark::Answered).is_none() {
+            self.forget(&Changes::everything());
+        }
+    }
+
+    /// A flush or an announcement alone settles no commit.
     pub(crate) fn changed(&self, changes: &Changes) {
         let path = self.settings().stamp.clone();
-        let other = path.is_some_and(|path| {
-            let mut seen = lock(&self.stamp);
-            // Writers take turns, so another process's stamp is never replaced unseen.
-            let _turn = writers_turn(&path);
-            let last = stamp_of(&path);
-            let other = last != *seen;
-            *seen = write_stamp(&path, &last);
-            other
-        });
-        match other {
-            true => self.forget(&Changes::everything()),
-            false => self.forget(changes),
+        match path {
+            Some(path) => {
+                if self.publish(&path, changes, Mark::Keep).is_none() {
+                    self.forget(&Changes::everything());
+                }
+            }
+            None => self.forget(changes),
         }
     }
 
@@ -674,7 +795,12 @@ impl Site {
 
     /// Whether a commit whose end was not seen may still land.
     pub(crate) fn unsettled(&self) -> bool {
+        self.waiting(Tables::ALL)
+    }
+
+    fn waiting(&self, tables: Tables) -> bool {
         self.unsettled.load(Ordering::SeqCst) > 0
+            || self.pending.load(Ordering::SeqCst) & tables.0 != 0
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -705,7 +831,9 @@ impl Site {
 
     /// Runs with `settings` from now on, holding nothing kept before.
     fn reset(&self, settings: Settings) {
-        *lock(&self.stamp) = settings.stamp.as_deref().and_then(stamp_of);
+        let (stamp, pending) = initial(settings.stamp.as_deref());
+        *lock(&self.stamp) = stamp;
+        self.pending.store(pending.0, Ordering::SeqCst);
         *self
             .settings
             .write()
@@ -723,12 +851,15 @@ impl Site {
         let Some(path) = self.settings().stamp.clone() else {
             return;
         };
-        let now = stamp_of(&path);
         let mut seen = lock(&self.stamp);
+        let now = stamp_of(&path);
         if *seen != now {
+            self.hold();
             *seen = now;
+            self.pending.store(held(&path, now).0, Ordering::SeqCst);
             drop(seen);
             self.forget(&Changes::everything());
+            self.settle();
         }
     }
 
@@ -747,6 +878,10 @@ impl Site {
     /// The answer kept for `key`, if it is still the database's.
     pub(crate) fn lookup(&self, key: &Key, tables: Tables) -> Option<Arc<[Record]>> {
         self.refresh();
+        if self.waiting(tables) {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         let (clock, ttl) = {
             let settings = self.settings();
             (settings.clock, settings.ttl)
@@ -782,7 +917,7 @@ impl Site {
         let Before { generation, born } = before;
         let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
-        if weight > size / 16 || holds_secret(&records) || self.unsettled() {
+        if weight > size / 16 || holds_secret(&records) || self.waiting(tables) {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }

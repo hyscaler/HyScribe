@@ -9,6 +9,7 @@ fn settings(on: bool) -> Settings {
         bytes: 1 << 20,
         ttl: Duration::from_secs(60),
         stamp: None,
+        track_commits: true,
         clock: Instant::now,
     }
 }
@@ -436,7 +437,10 @@ async fn the_stamp_file_carries_writes_between_processes() {
     std::fs::write(&dir, "not a folder").unwrap();
     blocked.changed(&options);
     std::fs::remove_file(&dir).unwrap();
-    assert_eq!(write_stamp(Path::new("/"), &None), None);
+    assert_eq!(
+        write_stamp(Path::new("/"), &None, &Pending::default()),
+        None
+    );
 }
 
 /// The answer decides too: a secret's row or column is never kept, however
@@ -535,7 +539,7 @@ fn a_stamp_replaced_alike_is_another() {
     let path = dir.join("stamp");
     std::fs::write(&path, "1").unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    let before = stamp_of(&path);
+    let before = stamp_of(&path).unwrap();
     let temp = dir.join("temp");
     std::fs::write(&temp, "2").unwrap();
     std::fs::File::options()
@@ -545,7 +549,7 @@ fn a_stamp_replaced_alike_is_another() {
         .set_modified(modified)
         .unwrap();
     std::fs::rename(&temp, &path).unwrap();
-    let after = stamp_of(&path);
+    let after = stamp_of(&path).unwrap();
     assert_eq!(before.map(|s| (s.0, s.1)), after.map(|s| (s.0, s.1)));
     assert_ne!(before, after);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -614,12 +618,12 @@ fn answers_wait_while_a_commit_may_land() {
 fn each_stamp_is_dated_past_the_last() {
     let dir = std::env::temp_dir().join(format!("hyscribe-dated-{}", std::process::id()));
     let path = dir.join("stamp");
-    let first = write_stamp(&path, &None);
-    let second = write_stamp(&path, &first);
+    let first = write_stamp(&path, &None, &Pending::default());
+    let second = write_stamp(&path, &first, &Pending::default());
     let time = |stamp: &Stamp| stamp.and_then(|(modified, _, _)| modified).unwrap();
     assert!(time(&second) > time(&first));
     let ahead = SystemTime::now() + Duration::from_secs(3600);
-    let after = write_stamp(&path, &Some((Some(ahead), 0, 0)));
+    let after = write_stamp(&path, &Some((Some(ahead), 0, 0)), &Pending::default());
     assert_eq!(time(&after), ahead + Duration::from_nanos(1));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -641,7 +645,7 @@ fn the_stamp_is_its_owner_s_alone() {
     std::fs::write(&target, "theirs").unwrap();
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::os::unix::fs::symlink(&target, &temp).unwrap();
-    assert!(write_stamp(&path, &None).is_some());
+    assert!(write_stamp(&path, &None, &Pending::default()).is_some());
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert!(
         std::fs::symlink_metadata(&path)
@@ -653,7 +657,7 @@ fn the_stamp_is_its_owner_s_alone() {
     assert_eq!(mode(&target), 0o644);
     std::fs::write(&temp, "left").unwrap();
     std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(write_stamp(&path, &None).is_some());
+    assert!(write_stamp(&path, &None, &Pending::default()).is_some());
     assert_eq!(mode(&dir.join("cache")), 0o700);
     assert_eq!(
         (mode(&path), mode(&path.with_extension("lock"))),

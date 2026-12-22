@@ -951,6 +951,7 @@ fn object_cache(config: &Config, home: &Path, serving: bool) {
     let stamp = home.join("cache").join("object-cache.stamp");
     let mut settings =
         hyscribe_db::cache::Settings::new(config.object_cache, config.mode, Some(stamp));
+    settings.track_commits |= config.page_cache.on;
     settings.on &= serving;
     hyscribe_db::cache::configure(settings);
 }

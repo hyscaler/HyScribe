@@ -102,5 +102,5 @@ async fn the_extension_s_downloads_are_php_s() {
         assert_eq!(sum, row[13], "{what}");
         seen += 1;
     }
-    assert_eq!(seen, 33);
+    assert_eq!(seen, 35);
 }

@@ -57,7 +57,8 @@ fn number(text: &str) -> Option<u64> {
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+'));
     let value: f64 = text.parse().ok().filter(|_| shaped)?;
-    Some(value as u64)
+    // PHP casts an infinity to 0, and a number past the integers to the largest.
+    Some(if value.is_finite() { value as u64 } else { 0 })
 }
 
 /// What `header`, a request's `Range`, asks of a file of `size` bytes, as

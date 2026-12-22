@@ -1067,7 +1067,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 132);
+    assert_eq!(extension.hooks().len(), 133);
     assert_eq!(
         extension.hooks().get(82),
         Some(&Hook {
@@ -2026,6 +2026,46 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
         let line = format!("{hook} {body} {moved}\n");
         assert_eq!(site.option("ext_life"), Some(text(&line)), "{hook}");
         request.answer();
+    }
+    Ok(())
+}
+
+/// A cookie, `nocache_headers()` and a header go with the answer from
+/// `wp_loaded` and `wp`, under the grants the manifest names, and with a
+/// redirect made there; WordPress's own cookie names stay refused.
+#[test]
+fn the_answer_gains_cookies_and_headers_from_wp_loaded_and_wp() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    for (hook, name) in [("wp_loaded", "loaded"), ("wp", "wp")] {
+        let request = loaded.request(&site);
+        let mode = format!("send-{name}-redirect");
+        request.set_query_vars([("ext_life".to_string(), mode)].into());
+        request.action(hook, &[]);
+        let sending = request.sending();
+        let cookie = Cookie {
+            name: "ext_pref".into(),
+            value: name.as_bytes().to_vec(),
+            expires: 0,
+            scripts: false,
+        };
+        assert_eq!(sending.cookies, [cookie], "{hook}");
+        let header = Header::Named("X-Ext-Sent".into(), name.into());
+        assert_eq!(sending.headers, [Header::Nocache, header], "{hook}");
+        assert!(sending.personal, "{hook}");
+        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+        assert_eq!(request.answer(), Some(away), "{hook}");
+        // Its own names only: WordPress's are refused.
+        let request = loaded.request(&site);
+        let mode = format!("send-{name}-core");
+        request.set_query_vars([("ext_life".to_string(), mode)].into());
+        request.action(hook, &[]);
+        let kept = request.sending().cookies;
+        assert_eq!(kept.len(), 1, "{hook}");
+        assert!(
+            kept.iter().all(|cookie| cookie.name == "ext_pref"),
+            "{hook}"
+        );
     }
     Ok(())
 }

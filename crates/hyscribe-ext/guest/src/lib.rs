@@ -170,6 +170,7 @@ hyscribe_sdk::callbacks! {
         LifeLoaded => life_loaded,
         LifeWp => life_wp,
         LifeShutdown => life_shutdown,
+        LifeShutdown0 => life_shutdown0,
     }
 }
 
@@ -3148,7 +3149,8 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)?;
     hooks::on_action("wp_loaded", Cb::LifeLoaded, 10, 0)?;
     hooks::on_action("wp", Cb::LifeWp, 10, 0)?;
-    hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)
+    hooks::on_action("shutdown", Cb::LifeShutdown, 10, 0)?;
+    hooks::on_action("shutdown", Cb::LifeShutdown0, 0, 0)
 }
 
 /// `wp_loaded`, `wp` and `shutdown` while the query var `ext_life` is set
@@ -3160,6 +3162,9 @@ fn life(hook: &str) -> Answer {
     let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
         return Ok(Value::Null);
     };
+    if let Some(sending) = mode.strip_prefix("send-") {
+        return life_send(hook.trim_start_matches("wp_"), sending);
+    }
     let before = match options::get("ext_life").map_err(why)? {
         Some(Value::Text(before)) => before,
         _ => String::new(),
@@ -3182,12 +3187,62 @@ fn life(hook: &str) -> Answer {
     Ok(Value::Null)
 }
 
+/// What `send-<hook>[-<part>...]` of `ext_life` sends from `hook`
+/// (`loaded`, `wp`, `shutdown` or `shutdown0`, the last `shutdown` at
+/// priority 0, where it is its name): the parts `cookie`, `nocache`
+/// (`nocache_headers()`) and `header`, all three when none is named, then
+/// `public` (a `Cache-Control` that opens the answer to every cache) and
+/// `core` (cookies of WordPress's own names) where asked, and `redirect`
+/// ends the request there. Nothing is logged, so what PHP sends is all that
+/// is compared, and a call that answers an error is left alone, as a plugin
+/// leaves what `setcookie()` returns.
+fn life_send(hook: &str, sending: &str) -> Answer {
+    let mut flags = sending.split('-');
+    if flags.next() != Some(hook) {
+        return Ok(Value::Null);
+    }
+    let flags: Vec<&str> = flags.collect();
+    let parts = ["cookie", "nocache", "header"];
+    let all = !flags.iter().any(|flag| parts.contains(flag));
+    let sends = |part: &str| all || flags.contains(&part);
+    if sends("cookie") {
+        let _ = headers::set_cookie("ext_pref", hook.as_bytes(), 0);
+    }
+    if sends("nocache") {
+        let _ = headers::nocache_headers();
+    }
+    if sends("header") {
+        let _ = headers::header("X-Ext-Sent", hook);
+    }
+    if flags.contains(&"public") {
+        let _ = headers::header("Cache-Control", "public, max-age=600");
+    }
+    if flags.contains(&"core") {
+        for name in ["wordpress_x", "wp-settings-1", "comment_author_x"] {
+            let _ = headers::set_cookie(name, b"1", 0);
+        }
+    }
+    if flags.contains(&"redirect") {
+        let _ = rewrite::redirect("/ext-life-moved", 302, "HyScribe Test");
+    }
+    Ok(Value::Null)
+}
+
 fn life_loaded(_: Vec<Value>) -> Answer {
     life("wp_loaded")
 }
 
 fn life_wp(_: Vec<Value>) -> Answer {
     life("wp")
+}
+
+/// `shutdown` at priority 0, as WooCommerce sends its cart cookies from it:
+/// only the `send-` modes act here, the log is the other callback's.
+fn life_shutdown0(_: Vec<Value>) -> Answer {
+    match rewrite::query_var("ext_life").as_deref().and_then(|mode| mode.strip_prefix("send-")) {
+        Some(sending) => life_send("shutdown0", sending),
+        None => Ok(Value::Null),
+    }
 }
 
 fn life_shutdown(_: Vec<Value>) -> Answer {

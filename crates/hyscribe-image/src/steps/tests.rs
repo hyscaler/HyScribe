@@ -242,7 +242,8 @@ fn a_call_s_work_is_bounded() {
         size: (width.cast_signed(), height.cast_signed()),
         to: (0, 0),
     };
-    let mut turns = [Step::Rotate(45.0), upright].repeat(8);
+    let turn = [Step::Rotate(45.0), upright];
+    let mut turns: Vec<Step> = std::iter::repeat_n(turn, 8).flatten().collect();
     let within = |steps: &[Step]| run(&png, steps, &canvas, &NoHooks, soon()).map(|_| ());
     assert_eq!(within(&turns), Ok(()));
     turns.push(Step::Rotate(45.0));

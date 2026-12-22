@@ -7,6 +7,111 @@ use hyscribe_model::hooks::{Dispatch, scoped};
 use hyscribe_phpser::json_decode;
 
 use super::*;
+use crate::tests::{BROWSER, SITE};
+
+fn records(site: &Role, status: &str) -> Option<Answer> {
+    let args = ListArgs {
+        post_type: PostType::named(b"ext_record", site.own_types()).unwrap(),
+        status: status.into(),
+        all_posts: Some("1".into()),
+        ..ListArgs::default()
+    };
+    let uri = format!("/hs-admin/edit?post_type=ext_record&all_posts=1&post_status={status}");
+    edit(site, &args, &format!("{SITE}{uri}"), SITE, &uri, &BROWSER)
+}
+
+#[test]
+fn the_list_and_its_menu_need_the_registered_capability() {
+    use crate::menu::{Look, admin_menu};
+
+    let screen = Screen {
+        pagenow: "edit.php",
+        typenow: "ext_record",
+        taxonomy: "",
+        parent_file: None,
+        submenu_file: None,
+        plugin_page: None,
+    };
+    for (role, list, create) in [
+        ("records:editor", false, false),
+        ("records:administrator", false, false),
+        ("records:creator", false, true),
+        ("records:clerk", true, true),
+        ("records:reviewer", true, false),
+        ("records:manager", true, true),
+        ("records:owner", true, true),
+    ] {
+        let site = Role(role);
+        let bar = crate::admin_bar::admin_bar(&site, &BROWSER, None);
+        assert_eq!(
+            bar.contains("wp-admin-bar-new-ext_record"),
+            create,
+            "{role}"
+        );
+        if !list {
+            assert!(matches!(records(&site, ""), Some(Answer::Denied(_))));
+            let menu = admin_menu(&site, &screen, Look::Block).unwrap_or_default();
+            assert!(!menu.contains("edit?post_type=ext_record"), "{role}");
+            assert!(!menu.contains("post-new?post_type=ext_record"), "{role}");
+            continue;
+        }
+        let menu = admin_menu(&site, &screen, Look::Block).unwrap();
+        assert!(menu.contains("edit?post_type=ext_record"), "{role}");
+        assert_eq!(
+            menu.contains("post-new?post_type=ext_record"),
+            create,
+            "{role}"
+        );
+        let page = page(records(&site, ""));
+        assert!(page.contains("My record"), "{role}");
+        assert_eq!(page.contains("page-title-action"), create, "{role}");
+    }
+}
+
+/// With only All Items left, PHP folds the submenu into its parent.
+/// Without a submenu match, admin.php can refuse edit.php before edit.php
+/// gets to its own check. Even a redirect must wait for that check.
+#[test]
+fn a_menu_refusal_precedes_the_lists_redirect() {
+    let site = Role("records:limited");
+    let args = ListArgs {
+        post_type: PostType::named(b"ext_record", site.own_types()).unwrap(),
+        sent_back: true,
+        ..ListArgs::default()
+    };
+    assert!(site.can("list_records"));
+    assert!(matches!(
+        edit(&site, &args, SITE, SITE, "/hs-admin/edit", &BROWSER),
+        Some(Answer::Denied(
+            "Sorry, you are not allowed to access this page."
+        ))
+    ));
+}
+
+#[test]
+fn private_rows_and_view_counts_use_the_same_registered_capability() {
+    for (role, count) in [
+        ("records:clerk", 1),
+        ("records:reviewer", 1),
+        ("records:manager", 2),
+        ("records:owner", 2),
+    ] {
+        for status in ["", "private"] {
+            let page = page(records(&Role(role), status));
+            let count_label = format!(r#"<span class="count">({count})</span>"#);
+            for label in ["All", "Private"] {
+                assert!(page.contains(&format!("{label} {count_label}")), "{role}");
+            }
+            assert!(page.contains("My record"));
+            assert_eq!(page.contains("Their record"), count == 2, "{role}");
+            let manager = role == "records:manager";
+            assert_eq!(page.contains("action=trash"), manager, "{role}");
+            assert_eq!(page.contains("id=\"inline_902\""), manager, "{role}");
+            assert!(page.contains("id=\"inline_901\""), "{role}");
+            assert!(!page.contains(r#"<option value="publish">"#), "{role}");
+        }
+    }
+}
 
 /// The extensions' callbacks: each filter's answer; each action prints its
 /// name. An answer of `first` keeps the first entry of what it is handed.
@@ -304,8 +409,15 @@ fn a_list_links_to_its_type_s_archive() {
         isolated: false,
     };
     let page = |name: &str| {
-        let kind = PostType::named(name.as_bytes(), site.own_types()).unwrap();
-        edit_page(&site, &kind, (&url, crate::tests::SITE), &browser, "", "").unwrap()
+        let args = ListArgs {
+            post_type: PostType::named(name.as_bytes(), site.own_types()).unwrap(),
+            ..ListArgs::default()
+        };
+        let answer = edit(&site, &args, &url, SITE, "/hs-admin/edit", &browser);
+        let Some(Answer::Page(html)) = answer else {
+            panic!("{answer:?}");
+        };
+        html
     };
     let shown = page("ext_item");
     assert!(shown.contains("id='wp-admin-bar-archive'"), "{shown}");

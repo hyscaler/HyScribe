@@ -1,10 +1,12 @@
 # Progress
 
-Last updated: 2026-12-17
+Last updated: 2026-12-22
 
 ## Current phase
 
 **The MVP is met (9.1, 2026-11-20, at `54a73e35`, [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).** Every criterion of GOALS.md passes, and CI ran them all on that commit (checks, coverage, package, switch-back, screenshots, fuzz). CI now runs for a release tag and by hand; the same gates run before every merge.
+
+- [x] Plugin post lists use the registered capabilities for access, private rows and counts, row actions and Add New in the list, menu and toolbar. [Extensions](docs/EXTENSIONS.md) lists the actions hs-admin refuses.
 
 **Image sizes from extensions and themes (2026-12-17).** A theme's and a plugin's `add_image_size()` register sizes in one site registry (core's, the theme's, then the extensions', bounded to 32 added sizes of at most 4096 pixels a side, a grant of its own for a plugin); uploads, the REST media routes, the media screen and the named size lookups use it, and `intermediate_image_sizes_advanced` reaches extensions (docs/EXTENSIONS.md). Not built: generating a missing size on first view, the `intermediate_image_sizes` filter and image edits.
 

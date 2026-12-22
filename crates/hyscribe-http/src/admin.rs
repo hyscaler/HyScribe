@@ -279,7 +279,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        Admin {
+        let mut admin = Admin {
             caps,
             reads,
             site,
@@ -300,7 +300,11 @@ impl<'a> Admin<'a> {
             files: RefCell::default(),
             made: RefCell::default(),
             shared: None,
+        };
+        for kind in admin.own_types() {
+            admin.caps.register_post_type(&kind.name, kind.caps);
         }
+        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.

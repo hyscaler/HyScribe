@@ -574,7 +574,7 @@ impl Registry {
                 &file,
                 sub(
                     &kind.labels.add_new_item,
-                    &edit,
+                    &kind.cap("create_posts"),
                     &format!("post-new.php?post_type={}", kind.name),
                 ),
             );

@@ -528,7 +528,7 @@ impl Bar {
         let mut actions: Vec<(String, String, String)> =
             core.into_iter().filter_map(action).collect();
         for kind in site.own_types() {
-            if kind.in_admin_bar && site.can(&kind.cap("edit_posts")) {
+            if kind.in_admin_bar && site.can(&kind.cap("create_posts")) {
                 // Not the parent node's ID, for a type named `content`.
                 let id = match kind.name.as_str() {
                     "content" => "add-new-content".into(),

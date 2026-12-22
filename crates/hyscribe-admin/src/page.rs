@@ -453,6 +453,17 @@ pub fn admin_page_with(
     browser: &Browser,
     extras: &Extras,
 ) -> Option<String> {
+    let menu = page_menu(site, &page.screen)?;
+    Some(page_with_menu(site, page, browser, extras, menu))
+}
+
+/// The menu that admitted this screen, kept so its hooks run only once.
+pub(crate) struct PageMenu {
+    look: Look,
+    html: String,
+}
+
+pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu> {
     // A missing child of an embedded theme has its parent's `theme.json`.
     let parent = site.template() == site.active_theme().slug();
     let look = if has_block_theme(site) {
@@ -460,7 +471,17 @@ pub fn admin_page_with(
     } else {
         Look::Classic(parent)
     };
-    let menu = admin_menu(site, &page.screen, look)?;
+    let html = admin_menu(site, screen, look)?;
+    Some(PageMenu { look, html })
+}
+
+pub(crate) fn page_with_menu(
+    site: &dyn PageSite,
+    page: &Page,
+    browser: &Browser,
+    extras: &Extras,
+    PageMenu { look, html: menu }: PageMenu,
+) -> String {
     let urls: &dyn Urls = site;
     let scheme = scheme(&site.admin_color().unwrap_or_default());
     let mut assets = Assets::new();
@@ -568,7 +589,7 @@ pub fn admin_page_with(
     }
     html.push_str(page.content);
     html.push_str(&footer(site, (page, extras), &mut assets));
-    Some(clean_links(&html))
+    clean_links(&html)
 }
 
 /// The styles `wp_prefetch_admin_assets()` fetches ahead for the block

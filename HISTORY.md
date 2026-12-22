@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Permissions on plugin post lists
+
+- hs-admin checks each type's registered capabilities for the list, private items and counts, row actions and Add New. A role with only the type's permissions can open its list. An editor or administrator without them cannot.
+
 ## 2026-12-22: The list screens of a plugin's post types
 
 - hs-admin now serves `edit.php?post_type=<type>` for a post type a plugin registers with a screen of its own (`show_ui`), and adds its menu after Comments or at its `menu_position`, as `wp-admin/menu.php` does, and the toolbar has its item under New and the link to its archive; its labels, supports, taxonomies and capability type decide the heading, links, columns, Quick Edit and Bulk Edit fields as in `WP_Posts_List_Table`. The term screens of a plugin's taxonomies are not served, so their menu links are left out

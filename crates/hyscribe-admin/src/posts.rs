@@ -34,7 +34,7 @@ use crate::login::set_url_scheme;
 use crate::menu::Screen;
 use crate::menu::esc_link;
 use crate::own_types::{Labels, OwnTaxonomy, OwnType};
-use crate::page::{HelpTab, Page, admin_page, wp_admin_notice};
+use crate::page::{Extras, HelpTab, Page, PageMenu, page_menu, page_with_menu, wp_admin_notice};
 use crate::page::{PageSite, user_setting};
 use crate::text;
 
@@ -232,12 +232,11 @@ impl PostType {
         self.own.as_ref().is_none_or(|own| own.viewable)
     }
 
-    /// The type's own `*_posts` capability.
+    /// The registered capability, including core's defaults for posts and pages.
     fn cap(&self, cap: &str) -> String {
         match &self.own {
             Some(own) => own.cap(cap),
-            None if *self == PAGE => cap.replacen("posts", "pages", 1),
-            None => cap.to_string(),
+            None => hyscribe_auth::caps::post_type_cap(&self.name, cap).unwrap_or_default(),
         }
     }
 
@@ -2082,14 +2081,21 @@ fn list_content(
     // `edit.php` removes its notices' arguments from the request first.
     let request_uri = text(&remove_query_arg(&NOTICE_ARGS, request_uri.as_bytes()));
     let unpaged = crate::list_table::columns_url(origin, &request_uri);
-    let new_post = kind.file("post-new.php");
+    let add_new = if site.can(&kind.cap("create_posts")) {
+        let new_post = kind.file("post-new.php");
+        format!(
+            " <a href=\"{}\" class=\"page-title-action\">{}</a>",
+            text(&esc_url(BarSite::admin_url(site, &new_post).as_bytes())),
+            esc_html(labels.add_new_item.as_bytes()),
+        )
+    } else {
+        String::new()
+    };
     let links: Vec<(String, String)> = view_links(&links);
     let links = filtered_entries(&format!("views_edit-{}", kind.name), links, Vec::new);
     let mut out = format!(
-        "<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n <a href=\"{}\" class=\"page-title-action\">{}</a>{}\n<hr class=\"wp-header-end\">\n\n{}\n{}\n<form id=\"posts-filter\" method=\"get\">\n\n{}\n<input type=\"hidden\" name=\"post_status\" class=\"post_status_page\" value=\"{}\" />\n<input type=\"hidden\" name=\"post_type\" class=\"post_type_page\" value=\"{}\" />\n\n{}\n{}\n",
+        "<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n{add_new}{}\n<hr class=\"wp-header-end\">\n\n{}\n{}\n<form id=\"posts-filter\" method=\"get\">\n\n{}\n<input type=\"hidden\" name=\"post_status\" class=\"post_status_page\" value=\"{}\" />\n<input type=\"hidden\" name=\"post_type\" class=\"post_type_page\" value=\"{}\" />\n\n{}\n{}\n",
         esc_html(labels.name.as_bytes()),
-        text(&esc_url(BarSite::admin_url(site, &new_post).as_bytes())),
-        esc_html(labels.add_new_item.as_bytes()),
         query_subtitle(listing.search.as_deref().unwrap_or_default()),
         listing.notice,
         view_items(&labels.filter_items_list, &links),
@@ -2756,13 +2762,13 @@ fn list_query(
 fn edit_page(
     site: &dyn PostsSite,
     kind: &PostType,
+    (screen, menu): (Screen, PageMenu),
     (canonical, origin): (&str, &str),
     browser: &Browser,
     content: &str,
     screen_options: &str,
-) -> Option<String> {
+) -> String {
     let (help, sidebar) = help(kind);
-    let file = kind.file("edit.php");
     let id = format!("edit-{}", kind.name);
     let labels = kind.labels();
     let title = labels.name;
@@ -2774,14 +2780,7 @@ fn edit_page(
         .and_then(|own| site.archive_link(&own.name));
     let view_items = esc_html(labels.view_items.as_bytes());
     let page = Page {
-        screen: Screen {
-            pagenow: "edit.php",
-            typenow: &kind.name,
-            taxonomy: "",
-            parent_file: Some(&file),
-            submenu_file: Some(&file),
-            plugin_page: None,
-        },
+        screen,
         id: &id,
         title: &title,
         help: &help,
@@ -2805,7 +2804,7 @@ fn edit_page(
             about: About::Archive,
         }),
     };
-    admin_page(site, &page, browser)
+    page_with_menu(site, &page, browser, &Extras::default(), menu)
 }
 
 /// `edit.php` for `args`: the list, a redirect from a page past the last or
@@ -2819,11 +2818,18 @@ pub fn edit(
     browser: &Browser,
 ) -> Option<Answer> {
     let kind = &args.post_type;
-    // The menu has the Posts list for who may edit posts; of another
-    // type's, the screen refuses.
-    if !site.can("edit_posts") {
+    let file = kind.file("edit.php");
+    let screen = Screen {
+        pagenow: "edit.php",
+        typenow: &kind.name,
+        taxonomy: "",
+        parent_file: Some(&file),
+        submenu_file: Some(&file),
+        plugin_page: None,
+    };
+    let Some(menu) = page_menu(site, &screen) else {
         return Some(Answer::from_page(None));
-    }
+    };
     if !site.can(&kind.cap("edit_posts")) {
         return Some(Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit posts in this post type.</p>",
@@ -2911,15 +2917,15 @@ pub fn edit(
         request_uri,
     );
     let screen_options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
-    edit_page(
+    Some(Answer::Page(edit_page(
         site,
         kind,
+        (screen, menu),
         (canonical, origin),
         browser,
         &content,
         &screen_options,
-    )
-    .map(Answer::Page)
+    )))
 }
 
 #[cfg(test)]

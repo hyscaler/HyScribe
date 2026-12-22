@@ -1599,7 +1599,7 @@ fn image_sizes_are_granted_and_bounded() {
 }
 
 /// A template's arguments: titled `title`, or not at all.
-fn template_args(title: Option<&str>, content: usize) -> TemplateArgs {
+fn sized_template_args(title: Option<&str>, content: usize) -> TemplateArgs {
     TemplateArgs {
         title: title.map(Into::into),
         description: Some("About".into()),
@@ -1634,45 +1634,45 @@ fn block_templates_are_granted_and_bounded() {
     };
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     assert_eq!(
-        register(state, "Ext//t0", template_args(None, 1)),
+        register(state, "Ext//t0", sized_template_args(None, 1)),
         invalid("Template names must not contain uppercase characters.")
     );
     assert_eq!(
-        register(state, "t0", template_args(None, 1)),
+        register(state, "t0", sized_template_args(None, 1)),
         invalid(
             "Template names must contain a namespace prefix. Example: my-plugin//my-custom-template"
         )
     );
     assert_eq!(
-        register(state, "other//t0", template_args(None, 1)),
+        register(state, "other//t0", sized_template_args(None, 1)),
         Err(SdkError::Denied(
             "other is not the extension's own namespace".into()
         ))
     );
     assert_eq!(
-        register(state, "ext//single", template_args(None, 1)),
+        register(state, "ext//single", sized_template_args(None, 1)),
         Err(SdkError::Denied(
             "block template single is not in the manifest".into()
         ))
     );
     assert_eq!(
-        register(state, "ext//single-product", template_args(None, 2)),
+        register(state, "ext//single-product", sized_template_args(None, 2)),
         Ok(())
     );
     assert_eq!(
         register(
             state,
             "shop//single-product",
-            template_args(Some("Shop"), 2)
+            sized_template_args(Some("Shop"), 2)
         ),
         Ok(())
     );
     assert_eq!(
-        register(state, "ext//single-product", template_args(None, 2)),
+        register(state, "ext//single-product", sized_template_args(None, 2)),
         invalid("The template is already registered.")
     );
     assert_eq!(
-        register(state, "ext//t0", template_args(None, 256 * 1024)),
+        register(state, "ext//t0", sized_template_args(None, 256 * 1024)),
         invalid("a block template or template part is at most 256 KiB")
     );
     let registered = &state.registered.block_templates;
@@ -1685,13 +1685,13 @@ fn block_templates_are_granted_and_bounded() {
     for n in 0..62 {
         let name = format!("ext//t{n}");
         assert_eq!(
-            register(state, &name, template_args(None, 1)),
+            register(state, &name, sized_template_args(None, 1)),
             Ok(()),
             "{n}"
         );
     }
     assert_eq!(
-        register(state, "ext//t62", template_args(None, 1)),
+        register(state, "ext//t62", sized_template_args(None, 1)),
         invalid("an extension registers at most 64 block templates and 64 template parts")
     );
     assert_eq!(unregister_block_template(state, "ext//t0"), Ok(()));
@@ -1713,7 +1713,10 @@ fn block_templates_are_granted_and_bounded() {
         me: 0,
     };
     let past = Err(SdkError::Denied("registered in init only".into()));
-    assert_eq!(register(state, "ext//t62", template_args(None, 1)), past);
+    assert_eq!(
+        register(state, "ext//t62", sized_template_args(None, 1)),
+        past
+    );
     assert_eq!(unregister_block_template(state, "ext//t1"), past);
 }
 
@@ -1728,13 +1731,16 @@ fn a_withheld_block_template_is_dropped() {
     };
     let mut store = withheld_in_init(crate::Grants::default(), declared);
     let state = store.data_mut();
-    let args = template_args(None, 1);
+    let args = sized_template_args(None, 1);
     assert_eq!(
         register_block_template(state, ("ext//tpl".into(), args)),
         Ok(())
     );
     assert!(state.registered.block_templates.is_empty());
-    let foreign = register_block_template(state, ("ext-test//tpl".into(), template_args(None, 1)));
+    let foreign = register_block_template(
+        state,
+        ("ext-test//tpl".into(), sized_template_args(None, 1)),
+    );
     assert!(matches!(foreign, Err(SdkError::Denied(_))), "{foreign:?}");
 }
 

@@ -27,6 +27,7 @@ mod grants;
 mod hierarchy;
 mod host;
 pub mod hyx;
+mod images;
 pub mod installed;
 pub mod items;
 mod limits;
@@ -63,8 +64,9 @@ pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
-    Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, Site, Superglobals, TermCall, Termed,
+    ThemeCall, Unedited, Unmade, Unread,
 };
 pub use tables::Tables;
 

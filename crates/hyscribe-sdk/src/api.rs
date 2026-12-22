@@ -1688,6 +1688,117 @@ pub mod uploads {
     }
 }
 
+/// `wp_get_image_editor()`, behind the manifest's `[capabilities] images`:
+/// the host edits the picture and saves the result as a new file or a new
+/// attachment.
+///
+/// ```no_run
+/// # use hyscribe_sdk::{SdkError, images::Editor};
+/// # fn run() -> Result<(), SdkError> {
+/// let mut editor = Editor::of_attachment(12);
+/// editor.resize(400, 300, &true.into()).rotate(90.0);
+/// let id = editor.save_attachment(r#"{"post_title":"Turned"}"#, None)?;
+/// # Ok(())
+/// # }
+/// ```
+pub mod images {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::images as wit;
+    use crate::sys::images::{ImageSource, ImageStep};
+
+    /// An editor of one picture: the calls made on it run in order, on the
+    /// host, when it saves. The first that fails is the save's answer.
+    #[derive(Clone, Debug)]
+    pub struct Editor {
+        source: ImageSource,
+        steps: Vec<ImageStep>,
+    }
+
+    impl Editor {
+        /// `wp_get_image_editor( get_attached_file( $id ) )`.
+        pub fn of_attachment(id: u64) -> Editor {
+            Editor::new(ImageSource::Attachment(id))
+        }
+
+        /// `wp_get_image_editor( <uploads>/<file> )` of a file the
+        /// manifest's `[uploads]` grants.
+        pub fn of_file(file: &str) -> Editor {
+            Editor::new(ImageSource::File(file.into()))
+        }
+
+        fn new(source: ImageSource) -> Editor {
+            Editor {
+                source,
+                steps: Vec::new(),
+            }
+        }
+
+        fn step(&mut self, step: ImageStep) -> &mut Editor {
+            self.steps.push(step);
+            self
+        }
+
+        /// `resize( $max_w, $max_h, $crop )`, 0 for `null`: `crop` is a
+        /// boolean or the list of two positions.
+        pub fn resize(&mut self, max_w: u32, max_h: u32, crop: &Value) -> &mut Editor {
+            self.step(ImageStep::Resize((max_w, max_h, crop.__to_wit())))
+        }
+
+        /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`: `from`
+        /// and `size` of the picture, scaled `to` a size, 0 for `null`.
+        pub fn crop(&mut self, from: (i32, i32), size: (i32, i32), to: (u32, u32)) -> &mut Editor {
+            self.step(ImageStep::Crop((
+                from.0, from.1, size.0, size.1, to.0, to.1,
+            )))
+        }
+
+        /// `rotate( $angle )`, degrees counter-clockwise.
+        pub fn rotate(&mut self, angle: f64) -> &mut Editor {
+            self.step(ImageStep::Rotate(angle))
+        }
+
+        /// `flip( $horz, $vert )`: upside down, and left to right.
+        pub fn flip(&mut self, horz: bool, vert: bool) -> &mut Editor {
+            self.step(ImageStep::Flip((horz, vert)))
+        }
+
+        /// `set_quality( $quality )`; a `resize` after it without a crop
+        /// sets the default again, as in PHP.
+        pub fn set_quality(&mut self, quality: i32) -> &mut Editor {
+            self.step(ImageStep::SetQuality(quality))
+        }
+
+        /// `maybe_exif_rotate()`.
+        pub fn maybe_exif_rotate(&mut self) -> &mut Editor {
+            self.step(ImageStep::MaybeExifRotate)
+        }
+
+        /// `save( <uploads>/<file> )` of a file the manifest's `[uploads]`
+        /// grants, where none is yet: its array as JSON, or the code of
+        /// PHP's `WP_Error`.
+        pub fn save(&self, file: &str) -> Result<Result<String, String>, SdkError> {
+            wit::save(&self.source, &self.steps, file)
+        }
+
+        /// The result saved in the uploads folder of the month and inserted
+        /// as an attachment of `$attachment`, JSON of `post_title`,
+        /// `post_content`, `post_excerpt` and `post_status`, with its sizes:
+        /// its ID, or the code of PHP's `WP_Error`. The file is named `name`,
+        /// or after the picture with its new size, and made unique.
+        pub fn save_attachment(
+            &self,
+            attachment: &str,
+            name: Option<&str>,
+        ) -> Result<Result<u64, String>, SdkError> {
+            wit::save_attachment(&self.source, &self.steps, attachment, name)
+        }
+    }
+}
+
 /// The `wp-config.php` constants the manifest's `[constants] read` names.
 pub mod constants {
     use super::SdkError;

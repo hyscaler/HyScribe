@@ -67,23 +67,28 @@ pub fn edit(
         _ => Stopped::Crop,
     })?;
     for operation in operations {
-        match operation {
-            Operation::Flip {
-                horizontal,
-                vertical,
-            } => editor.flip(vertical, horizontal),
-            Operation::Rotate { quarters } => editor.rotate((4 - u32::from(quarters)) * 90),
-            Operation::Turn { degrees, size } => editor.turn(degrees, size),
-            Operation::Blank => editor.blank(),
-            Operation::Crop {
-                x,
-                y,
-                width,
-                height,
-            } => editor.trim(x, y, width, height),
-        }
+        apply(&mut editor, operation);
     }
     saved(&editor)
+}
+
+/// `operation` run on `editor`.
+pub(crate) fn apply(editor: &mut Editor<'_>, operation: Operation) {
+    match operation {
+        Operation::Flip {
+            horizontal,
+            vertical,
+        } => editor.flip(vertical, horizontal),
+        Operation::Rotate { quarters } => editor.rotate((4 - u32::from(quarters)) * 90),
+        Operation::Turn { degrees, size } => editor.turn(degrees, size),
+        Operation::Blank => editor.blank(),
+        Operation::Crop {
+            x,
+            y,
+            width,
+            height,
+        } => editor.trim(x, y, width, height),
+    }
 }
 
 /// `save()`: the editor's image as a file.

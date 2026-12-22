@@ -207,6 +207,9 @@ impl Site for Empty {
     fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
         Err("read only".into())
     }
+    fn edit_image(&self, _: &hyscribe_ext::ImageEdit) -> Result<Value, hyscribe_ext::Unedited> {
+        Ok(Value::Null)
+    }
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Err("read only".into())
     }

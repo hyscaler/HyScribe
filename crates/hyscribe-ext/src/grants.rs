@@ -10,6 +10,10 @@ use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
 use crate::Tables;
 
+/// What `[capabilities] images` gives, in words.
+pub(crate) const EDITS_IMAGES: &str =
+    "edits copies of the media library's images, saved as new files and attachments";
+
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
 /// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]`, 0.6's
 /// `[request]` and `[users]`, 0.7's `[database]` and 0.9's `[headers]`, once
@@ -92,6 +96,9 @@ pub struct Grants {
     pub cookies: BTreeSet<String>,
     /// `[constants] read`: the constants it reads, never a secret.
     pub constants: BTreeSet<String>,
+    /// `[capabilities] images`: the image editor (`images`), over the
+    /// attachments its user may see and the files `[uploads]` grants.
+    pub images: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -600,6 +607,7 @@ impl Grants {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
         });
+        let images = self.images.then(|| EDITS_IMAGES.to_string());
         let logins = self.logins.then(|| "sign in names".to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
@@ -662,6 +670,7 @@ impl Grants {
                 "Constants it reads",
                 self.constants.iter().cloned().collect(),
             ),
+            ("Images", images.into_iter().collect()),
             (
                 "Files it places in the uploads folder",
                 self.upload_files.iter().cloned().collect(),
@@ -1184,6 +1193,13 @@ impl Grants {
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
             format!("{folder} is not a folder the manifest's [uploads] grants")
+        })
+    }
+
+    /// `wp_get_image_editor()`.
+    pub(crate) fn images(&self) -> Result<(), String> {
+        allow(self.images, || {
+            "editing images is not in the manifest".into()
         })
     }
 

@@ -64,8 +64,9 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
+    ("capabilities.images", |g| &mut g.images),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -142,6 +143,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("request.client", "Reads of the request"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
+    ("capabilities.images", "Images"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("request.set_cookies", "Cookies it sets"),
@@ -178,6 +180,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             )
         }
         "capabilities.mail" => "wp_mail()".into(),
+        "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
@@ -360,6 +363,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read_taxonomies: _,
         rest: _,
         mail: _,
+        images: _,
         filesystem: _,
         transients: _,
         site_transients: _,

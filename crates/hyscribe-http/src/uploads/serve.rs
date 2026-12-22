@@ -48,7 +48,7 @@ fn shown(name: &str) -> Option<&'static str> {
 /// Whether a folder on the way to `path` below `dir`, the uploads folder
 /// itself included, has an `.htaccess` that denies every request. The walk
 /// ends at the first folder that is not there: nothing below it is.
-fn denied(dir: &std::path::Path, path: &str) -> bool {
+pub(super) fn denied(dir: &std::path::Path, path: &str) -> bool {
     let mut folder = dir.to_path_buf();
     if super::htaccess::denies(&folder) {
         return true;

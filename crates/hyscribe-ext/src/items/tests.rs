@@ -33,6 +33,7 @@ fn every_grant_is_an_item() {
         "capabilities.hash_schemes:ext_scheme",
         "capabilities.image_sizes:ext_wide",
         "capabilities.mail",
+        "capabilities.images",
         "hooks",
         "hooks.sensitive:map_meta_cap",
         "meta.keys:_ext_*",
@@ -185,6 +186,7 @@ fn marked() -> Grants {
         read_taxonomies: one(),
         rest: one(),
         mail: true,
+        images: true,
         filesystem: one(),
         transients: one(),
         site_transients: one(),
@@ -402,6 +404,8 @@ fn every_item_is_described() {
         )
     );
     assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    let edits = "edits copies of the media library's images, saved as new files and attachments";
+    assert_eq!(said("capabilities.images"), ("Images", edits.into()));
     assert_eq!(
         said("roles.copy_from:author"),
         (

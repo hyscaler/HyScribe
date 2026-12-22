@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The image editor for extensions
+
+- SDK 0.9 gains `images`, `wp_get_image_editor()` for extensions: resize (with a crop and its position), crop, rotate, flip, quality and the EXIF turn of an attachment's image or of a file of the extension's own folders, made by the host with the code that makes the uploads' sizes, and saved as a new file or as a new attachment with its sizes. An extension never holds the pixels, never names a path outside its folders and never replaces a file
+- It needs the manifest's `[capabilities] images`, a permission of its own on the Permissions screen. In a request it serves only a user who may upload files, and only the attachments a visitor sees or that user may edit
+- Each call and each request is bounded in steps, pixels, memory and time, before a step allocates anything
+- The crop follows Imagick's for rectangles outside the image and for sides below none, and a JPEG saved by an extension's edit keeps its EXIF, IPTC and XMP blocks with the orientation reset, as PHP's does
+- Checked against PHP: 81 calls over the image corpus, 14 of them by their pixels (`reference/image-editor/golden.sh`), and the rows, files and metadata of an activation that edits images and saves two as attachments
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

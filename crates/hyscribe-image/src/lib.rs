@@ -18,6 +18,7 @@ pub mod meta;
 pub mod modifiers;
 pub mod pixels;
 pub mod pool;
+pub mod steps;
 pub mod subsizes;
 pub mod upload;
 

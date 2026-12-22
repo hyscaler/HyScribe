@@ -91,9 +91,19 @@ impl<'a> Editor<'a> {
             .max(1);
     }
 
+    /// `set_quality( $quality )`: 0 is 1; `false`, the quality left as it
+    /// was, for one outside 0 to 100.
+    pub(crate) fn give_quality(&mut self, quality: i32) -> bool {
+        let given = u8::try_from(quality).ok().filter(|&q| q <= 100);
+        if let Some(quality) = given {
+            self.quality = quality.max(1);
+        }
+        given.is_some()
+    }
+
     /// `thumbnail_image()`: point sampled to 5 times a big reduction, measured
     /// against `size`, then the triangle filter (a JPEG's unsharp mask changes no pixel).
-    fn thumbnail(&mut self, (width, height): (u32, u32), size: (u32, u32)) {
+    pub(crate) fn thumbnail(&mut self, (width, height): (u32, u32), size: (u32, u32)) {
         let ratio = f64::from(width) / f64::from(size.0) * (f64::from(height) / f64::from(size.1));
         if ratio < 0.111 && width > 25 && height > 25 {
             self.image = self.image.sample(width * 5, height * 5);

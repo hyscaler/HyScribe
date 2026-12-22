@@ -6,7 +6,9 @@
 //! grant; the host has, before it calls any of these.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
+use hyscribe_model::image_steps::Step;
 use hyscribe_phpser::Value;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
 use wasmtime::component::{ComponentType, Lift, Lower};
@@ -643,6 +645,58 @@ pub trait Site: Send + Sync {
     /// `index.html`, empty, and its `.htaccess` of `htaccess`, each where
     /// missing.
     fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String>;
+    /// The picture of `edit` with its steps made and saved: `save()`'s
+    /// array for a file, or the new attachment's ID.
+    fn edit_image(&self, edit: &ImageEdit) -> Result<Value, Unedited>;
+}
+
+/// An edit of a picture (SDK 0.9), its grants checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageEdit {
+    /// The picture.
+    pub source: ImageSource,
+    /// The editor's calls, in order.
+    pub steps: Vec<Step>,
+    /// Where the result goes.
+    pub target: ImageTarget,
+    /// The time left to it: no step begins after it.
+    pub time: Duration,
+}
+
+/// The picture an edit reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImageSource {
+    /// An attachment's file, by the attachment's ID.
+    Attachment(u64),
+    /// A file within the uploads folder the manifest grants.
+    File(String),
+}
+
+/// Where an edit's result goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImageTarget {
+    /// A new file within the uploads folder the manifest grants.
+    File(String),
+    /// A new attachment, its file in the uploads folder of the month.
+    Attachment {
+        /// Its `$attachment` fields, checked.
+        fields: Value,
+        /// The file's name, none for the picture's with its new size.
+        name: Option<String>,
+    },
+}
+
+/// Why an edit saved nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unedited {
+    /// The `WP_Error` PHP answers: its code.
+    Error(String),
+    /// A picture or a call the user may not have (`sdk-error.denied`).
+    Hidden(String),
+    /// An argument the site does not take (`sdk-error.invalid`).
+    Invalid(String),
+    /// The site could not do it (`sdk-error.failed`).
+    Failed(String),
 }
 
 /// A call of the `attachments` interface, its arguments checked.

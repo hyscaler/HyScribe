@@ -71,6 +71,7 @@ Each item, refused:
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
+| `capabilities.images` | Each call of the image editor (SDK 0.9) answers `denied`; nothing is read or written |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |

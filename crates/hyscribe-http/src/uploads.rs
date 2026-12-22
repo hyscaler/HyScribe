@@ -27,6 +27,7 @@ use crate::Site;
 pub(crate) mod attach;
 mod edit;
 pub(crate) mod htaccess;
+pub(crate) mod picture;
 mod prefilter;
 pub(crate) mod range;
 mod remote;
@@ -845,14 +846,11 @@ impl Uploads {
         };
         // Only the default folder and URL are ported.
         // A bucket keeps the files where its prefix says, whatever the options.
-        let option = |name: &str| site.raw_option(name);
-        let path = hyscribe_phpser::php_trim(option("upload_path"));
-        let default = is_empty_string(path) || path == b"wp-content/uploads";
-        let folder = matches!(self.place, Place::Folder(_));
-        if folder && (!default || !is_empty_string(option("upload_url_path"))) {
+        let option = |name: &str| site.raw_option(name).to_vec();
+        if self.elsewhere(&option) {
             return Err(Refused::Unported);
         }
-        let (file, url) = match self.write_file(site, time, &name, &sent.bytes, who) {
+        let (file, url) = match self.write_file(&option, time, &name, &sent.bytes, who) {
             Ok(written) => written,
             Err(Unwritten::Folder(shown)) => {
                 return Err(Refused::Message(format!(
@@ -877,18 +875,28 @@ impl Uploads {
         Ok(Handled { file, ..filtered })
     }
 
+    /// Whether the options `option` reads put the uploads anywhere but the
+    /// default folder and URL; a bucket's are where its prefix says.
+    fn elsewhere(&self, option: &dyn Fn(&str) -> Vec<u8>) -> bool {
+        let path = option("upload_path");
+        let path = hyscribe_phpser::php_trim(&path);
+        let default = is_empty_string(path) || path == b"wp-content/uploads";
+        let folder = matches!(self.place, Place::Folder(_));
+        folder && (!default || !is_empty_string(&option("upload_url_path")))
+    }
+
     /// `bytes` written as `name`, numbered past the files of the uploads
     /// folder of the month `time` (`wp_upload_dir( $time )`), made if
     /// missing: the file's path within the uploads folder and its URL.
     fn write_file(
         &self,
-        site: &Site,
+        option: &dyn Fn(&str) -> Vec<u8>,
         time: &str,
         name: &[u8],
         bytes: &[u8],
         who: Who,
     ) -> Result<(String, Vec<u8>), Unwritten> {
-        let subdir = match is_empty_string(site.raw_option("uploads_use_yearmonth_folders")) {
+        let subdir = match is_empty_string(&option("uploads_use_yearmonth_folders")) {
             true => String::new(),
             false => {
                 let part = |range| time.get(range).unwrap_or_default();
@@ -913,8 +921,7 @@ impl Uploads {
                 Err(fault) => return Err(fault.at(shown)),
             }
         };
-        let base =
-            hyscribe_render::attachment::upload_baseurl(&|name| site.raw_option(name).to_vec());
+        let base = hyscribe_render::attachment::upload_baseurl(option);
         let file = format!("{}/{unique}", subdir.trim_start_matches('/'));
         let file = file.trim_start_matches('/').to_string();
         Ok((file.clone(), [&base[..], b"/", file.as_bytes()].concat()))
@@ -936,8 +943,9 @@ impl Uploads {
             unfiltered_html: false,
             unfiltered_upload: false,
         };
+        let option = |name: &str| site.raw_option(name).to_vec();
         let (file, url) = self
-            .write_file(site, time, name.as_bytes(), bits, nobody)
+            .write_file(&option, time, name.as_bytes(), bits, nobody)
             .ok()?;
         Some(Handled {
             file,

@@ -48,6 +48,8 @@ exclude_re = [
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace match guard top with true in rules",
     # render rewrite rules: the page and permalink endpoint masks name different bits, so `|` and `^` join them alike.
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
+    # hyscribe-image run: the time an edit has is compared with a clock, which no input makes equal to the nanosecond.
+    "hyscribe-image/src/steps\\.rs:.*replace >= with > in run",
     # hyscribe-http Local::open: the non-Unix body is not compiled on the machines that run the mutants (the Windows runner builds and tests it).
     "hyscribe-http/src/uploads/store\\.rs:.*replace Local::open -> Option<Opened> with",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.

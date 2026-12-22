@@ -13,7 +13,7 @@ fn uploads(dir: &Path) -> Uploads {
     Uploads::new(dir.into(), 1 << 20, ImageLimits::default())
 }
 
-fn corpus(name: &str) -> Bytes {
+pub(super) fn corpus(name: &str) -> Bytes {
     let path = format!(
         "{}/../hyscribe-image/tests/corpus/{name}",
         env!("CARGO_MANIFEST_DIR")

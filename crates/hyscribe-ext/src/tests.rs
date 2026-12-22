@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hyscribe_phpser::{Key, Value, lookup};
 
 use hyscribe_model::image_sizes::AddedSize;
+use hyscribe_model::image_steps::Step;
 
 use super::*;
 use crate::clock::{Clock, Times};
@@ -876,6 +877,18 @@ impl Site for TestSite {
     fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
         held(&self.log).push(format!("protect {folder} {htaccess}"));
         Ok(())
+    }
+
+    /// Each edit kept in the log with the seconds left to it, one that
+    /// sets the quality to 101 PHP's error.
+    fn edit_image(&self, edit: &ImageEdit) -> Result<Value, Unedited> {
+        let (left, source) = (edit.time.as_secs(), &edit.source);
+        let line = format!("edit {left} {source:?} {:?} {:?}", edit.steps, edit.target);
+        held(&self.log).push(line);
+        match edit.steps.contains(&Step::Quality(101)) {
+            true => Err(Unedited::Error("invalid_image_quality".into())),
+            false => Ok(Value::Int(9)),
+        }
     }
 
     /// The URL's length, or a failure for one ending in `fail`.
@@ -3365,5 +3378,88 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(request.block_type("hyscribe-test/card").is_none());
     assert!(request.block_hooks().is_empty());
+    Ok(())
+}
+
+/// An activation's image edits reach the site with their steps in order,
+/// each by the attachment or a file its manifest grants, and a `WP_Error`'s
+/// code comes back; a 17th call in the request is not made.
+#[test]
+fn an_activation_edits_images_through_the_site() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    let made = std::fs::create_dir_all(&public)
+        .and_then(|()| std::fs::write(public.join("placeholder.png"), b"PNG"))
+        .and_then(|()| std::fs::write(public.join("side.jpg"), b"JPG"));
+    made.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "images");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let log = held(&site.log).clone();
+    let edits: Vec<&String> = log.iter().filter(|l| l.starts_with("edit ")).collect();
+    assert_eq!(edits.len(), 16, "{log:?}");
+    let placeholder = "Attachment(7)";
+    let side = r#"File("ext_uploads/side.jpg")"#;
+    let positions =
+        r#"Array([(Int(0), String([108, 101, 102, 116])), (Int(1), String([116, 111, 112]))])"#;
+    for (at, expected) in [
+        (
+            0,
+            format!(
+                "edit 20 {placeholder} [Resize {{ width: 300, height: 200, crop: Bool(false) }}] File(\"ext_uploads/edit-0.png\")"
+            ),
+        ),
+        (
+            2,
+            format!(
+                "edit 20 {placeholder} [Resize {{ width: 300, height: 0, crop: {positions} }}] File(\"ext_uploads/edit-2.png\")"
+            ),
+        ),
+        (
+            5,
+            format!(
+                "edit 20 {placeholder} [Crop {{ from: (100, 50), size: (400, 300), to: (200, 0) }}] File(\"ext_uploads/edit-5.png\")"
+            ),
+        ),
+        (
+            13,
+            format!(
+                "edit 20 {side} [Crop {{ from: (0, 0), size: (100, 50), to: (0, 0) }}, Quality(0)] File(\"ext_uploads/edit-13.jpg\")"
+            ),
+        ),
+        (
+            12,
+            format!(
+                "edit 20 {side} [ExifRotate, Resize {{ width: 100, height: 100, crop: Bool(true) }}] File(\"ext_uploads/edit-12.jpg\")"
+            ),
+        ),
+    ] {
+        // Edits that take no time leave all of it but what the clock moved.
+        let shown = edits[at].replacen("edit 19 ", "edit 20 ", 1);
+        assert_eq!(shown, expected);
+    }
+    let turned = "[Rotate(90.0), Flip(true, false), Resize { width: 100";
+    assert!(edits[8].contains(turned), "{}", edits[8]);
+    assert!(edits[14].contains("name: None"), "{}", edits[14]);
+    assert!(
+        edits[15].contains("name: Some(\"ext side.jpg\")"),
+        "{}",
+        edits[15]
+    );
+    let kept = site.option("ext_locale").map(|kept| kept.to_php_string());
+    let kept = String::from_utf8(kept.unwrap_or_default()).unwrap_or_default();
+    assert!(
+        kept.contains("quality 101: invalid_image_quality\n"),
+        "{kept}"
+    );
+    assert!(kept.contains("rotate 30: 9\n"), "{kept}");
+    // The calls are counted over the request, not each callback.
+    let again = format!("{:?}", request.activate(0));
+    assert!(
+        again.contains("the request edits no more images"),
+        "{again}"
+    );
     Ok(())
 }

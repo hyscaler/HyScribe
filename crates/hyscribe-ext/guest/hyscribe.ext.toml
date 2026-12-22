@@ -24,6 +24,7 @@ image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc"]
 core_posts = ["page"]
 mail = true
+images = true
 filesystem = ["uploads/ext"]
 
 [hooks]

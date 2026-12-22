@@ -273,3 +273,98 @@ fn a_segment_shorter_than_its_length_field_holds_no_exif() {
     assert_eq!(exif_segment(&jpeg), None);
     assert!(read_exif(&jpeg).is_ok());
 }
+
+/// A TIFF block of three short entries, the last the orientation 6, its
+/// directory 4 bytes past the header, in either byte order.
+fn three_entries(little: bool) -> Vec<u8> {
+    let short = |n: u16| {
+        if little {
+            n.to_le_bytes()
+        } else {
+            n.to_be_bytes()
+        }
+    };
+    let long = |n: u32| {
+        if little {
+            n.to_le_bytes()
+        } else {
+            n.to_be_bytes()
+        }
+    };
+    let mut out = if little { b"II" } else { b"MM" }.to_vec();
+    out.extend(short(42));
+    out.extend(long(12));
+    out.extend([0xEE; 4]);
+    out.extend(short(3));
+    for (tag, value) in [(0x0100_u16, 640_u16), (0x0101, 480), (0x0112, 6)] {
+        out.extend(short(tag));
+        out.extend(short(3));
+        out.extend(long(1));
+        out.extend(short(value));
+        out.extend([0, 0]);
+    }
+    out.extend(long(0));
+    out
+}
+
+/// The orientation alone is made upright, where the block has one whole.
+#[test]
+fn resets_the_orientation_alone() {
+    for little in [false, true] {
+        let block = three_entries(little);
+        let mut photo = with_exif(&block);
+        assert_eq!(exif_orientation(&photo), Some(6));
+        let before = photo.clone();
+        reset_orientation(&mut photo);
+        assert_eq!(exif_orientation(&photo), Some(1), "{little}");
+        let changed: Vec<usize> = (0..photo.len())
+            .filter(|&n| photo[n] != before[n])
+            .collect();
+        assert_eq!(changed.len(), 1);
+        // Cut before the number's end, it is not the block's to write.
+        let value = block.len() - 8;
+        for cut in [value, value + 1] {
+            let mut photo = with_exif(&block[..cut]);
+            let before = photo.clone();
+            reset_orientation(&mut photo);
+            assert_eq!(photo, before);
+        }
+        let mut whole = with_exif(&block[..value + 2]);
+        let before = whole.clone();
+        reset_orientation(&mut whole);
+        assert_ne!(whole, before);
+    }
+    // No block, and one whose directory is past its end.
+    let mut none = corpus("small.jpg");
+    let before = none.clone();
+    reset_orientation(&mut none);
+    assert_eq!(none, before);
+    let mut past = with_exif(b"MM\x00\x2a\xff\xff\xff\xff");
+    let before = past.clone();
+    reset_orientation(&mut past);
+    assert_eq!(past, before);
+}
+
+/// The metadata blocks are the `APP1` and `APP13` segments before the
+/// scan, whole; what is cut short or no segment ends them.
+#[test]
+fn keeps_the_metadata_blocks_alone() {
+    let segment = |marker: u8, body: &[u8]| {
+        let length = (body.len() + 2) as u16;
+        [&[0xFF, marker][..], &length.to_be_bytes(), body].concat()
+    };
+    let (exif, iptc) = (segment(0xE1, b"Exif\0\0x"), segment(0xED, b"Photoshop"));
+    let empty = segment(0xE2, b"");
+    let kept = |parts: &[&[u8]]| metadata_segments(&[&[0xFF, 0xD8][..], &parts.concat()].concat());
+    let both = [&exif[..], &iptc].concat();
+    let quiet = segment(0xDB, b"tables");
+    assert_eq!(kept(&[&exif, &empty, &quiet, &iptc]), both);
+    assert_eq!(kept(&[&exif, &segment(0xDA, b"scan"), &iptc]), exif);
+    assert_eq!(kept(&[&exif, &iptc[..iptc.len() - 1]]), exif);
+    assert_eq!(kept(&[&exif, b"x", &iptc]), exif);
+    for length in [0, 1] {
+        assert_eq!(kept(&[&exif, &[0xFF, 0xE1, 0, length], &iptc]), exif);
+    }
+    assert_eq!(kept(&[&segment(0xE1, b"")]), segment(0xE1, b""));
+    assert_eq!(kept(&[]), b"");
+}

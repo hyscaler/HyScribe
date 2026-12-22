@@ -6,6 +6,7 @@
 
 pub mod hooks;
 pub mod image_sizes;
+pub mod image_steps;
 
 /// A row of `{prefix}posts`, with the columns rendering needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

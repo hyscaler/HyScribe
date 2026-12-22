@@ -44,6 +44,9 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with the `images` interface, the image editor.
+pub const IMAGES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -164,6 +167,7 @@ impl Manifest {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
                 mail: capabilities.flag("mail"),
+                images: capabilities.flag("images"),
                 filesystem: capabilities.names("filesystem"),
                 actions: hooks.names("actions"),
                 filters: hooks.names("filters"),
@@ -323,6 +327,9 @@ impl Manifest {
         let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
         if uploads > 0 && !since(&self.sdk, BASICS) {
             return Err(format!("[uploads] needs SDK {BASICS} or later"));
+        }
+        if self.grants.images && !since(&self.sdk, IMAGES) {
+            return Err(format!("[capabilities] images needs SDK {IMAGES} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

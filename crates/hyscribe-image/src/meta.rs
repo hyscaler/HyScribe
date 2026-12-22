@@ -51,6 +51,11 @@ struct ExifFields {
 
 /// The first JPEG `APP1` segment holding EXIF, without its `Exif` header.
 fn exif_segment(b: &[u8]) -> Option<&[u8]> {
+    exif_range(b).and_then(|range| b.get(range))
+}
+
+/// Where [`exif_segment`] is.
+fn exif_range(b: &[u8]) -> Option<std::ops::Range<usize>> {
     let mut at = 2;
     loop {
         let (0xFF, marker) = (*b.get(at)?, *b.get(at + 1)?) else {
@@ -61,15 +66,12 @@ fn exif_segment(b: &[u8]) -> Option<&[u8]> {
         }
         let length = usize::from(u16::from_be_bytes([*b.get(at + 2)?, *b.get(at + 3)?]));
         // The TIFF block within its segment, as PHP reads it.
-        if let (0xE1, Some(tiff)) = (
-            marker,
-            b.get(at + 4..at + 2 + length)
-                .unwrap_or_default()
-                .strip_prefix(b"Exif\0\0"),
-        ) {
-            return Some(tiff);
+        let end = at + 2 + length;
+        let segment = b.get(at + 4..end).unwrap_or_default();
+        if marker == 0xE1 && segment.starts_with(b"Exif\0\0") {
+            return Some(at + 10..end);
         }
-        at += 2 + length;
+        at = end;
     }
 }
 
@@ -162,6 +164,63 @@ pub(crate) fn exif_orientation(b: &[u8]) -> Option<u32> {
         .fields()
         .find(|field| field.ifd_num == In::PRIMARY && field.tag.number() == 0x0112)?;
     unsigned(&field.value).ok().filter(|&n| n != 0)
+}
+
+/// The JPEG `b`'s `APP1` and `APP13` segments, whole: its EXIF, XMP and
+/// IPTC, which the editor's `strip_meta()` keeps.
+pub(crate) fn metadata_segments(b: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut at = 2;
+    while let Some(&[0xFF, marker, high, low]) = b.get(at..at + 4) {
+        let length = usize::from(u16::from_be_bytes([high, low]));
+        // The scan ends the headers, and a segment holds its own length.
+        if marker == 0xDA || length < 2 {
+            break;
+        }
+        let Some(segment) = b.get(at..at + 2 + length) else {
+            break;
+        };
+        if matches!(marker, 0xE1 | 0xED) {
+            kept.extend_from_slice(segment);
+        }
+        at += segment.len();
+    }
+    kept
+}
+
+/// Sets the orientation of the JPEG `b`'s EXIF block to upright, where its
+/// first directory has one: the entry's two byte number.
+pub(crate) fn reset_orientation(b: &mut [u8]) {
+    if let Some((at, little)) = orientation_at(b)
+        && let Some(value) = b.get_mut(at..at + 2)
+    {
+        value.copy_from_slice(if little { &[1, 0] } else { &[0, 1] });
+    }
+}
+
+/// Where the JPEG `b`'s EXIF orientation is, and whether its numbers are
+/// little endian.
+fn orientation_at(b: &[u8]) -> Option<(usize, bool)> {
+    let range = exif_range(b)?;
+    let start = range.start;
+    let tiff = b.get(range)?;
+    let little = tiff.starts_with(b"II");
+    let number = |at: usize, bytes: usize| {
+        let field = tiff.get(at..at.checked_add(bytes)?)?;
+        let digit = |n: usize, &b: &u8| n * 256 + usize::from(b);
+        Some(match little {
+            true => field.iter().rev().fold(0, digit),
+            false => field.iter().fold(0, digit),
+        })
+    };
+    let directory = number(4, 4)?;
+    let entries = number(directory, 2)?;
+    let entry = (0..entries)
+        .map(|n| directory + 2 + 12 * n)
+        .find(|&at| number(at, 2) == Some(0x0112))?;
+    // The number lies in the block whole, or it is not one of its own.
+    number(entry + 8, 2)?;
+    Some((start + entry + 8, little))
 }
 
 /// `strtotime()` of IPTC's `CCYYMMDD HHMMSS` and EXIF's

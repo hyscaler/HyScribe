@@ -1,0 +1,116 @@
+# The rows PHP WordPress writes for the action admin-plugins-activate-images (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 03:05:05 to 2026-12-22 03:05:06 UTC.
+# %wp_posts:1% is 4.
+# %wp_posts:2% is 5.
+# %wp_posts:3% is 6.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_postmeta:3% is 5.
+# %wp_postmeta:4% is 6.
+# %wp_postmeta:5% is 7.
+# %wp_options:1% is 131.
+# %wp_options:2% is 132.
+# %wp_options:3% is 133.
+# %wp_options:4% is 134.
+wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
+wp_options	ext_active	+	autoload	auto
+wp_options	ext_active	+	option_id	%wp_options:2%
+wp_options	ext_active	+	option_name	ext_active
+wp_options	ext_active	+	option_value	1
+wp_options	ext_locale	+	autoload	auto
+wp_options	ext_locale	+	option_id	%wp_options:3%
+wp_options	ext_locale	+	option_name	ext_locale
+wp_options	ext_locale	+	option_value	resize 300 200 0: "file":"edit-0.png","width":275,"height":200,"mime-type":"image\\/png"\nresize 300 200 1: "file":"edit-1.png","width":300,"height":200,"mime-type":"image\\/png"\nresize 300 0 left,top: "file":"edit-2.png","width":300,"height":218,"mime-type":"image\\/png"\nresize 2000 2000 0: error_getting_dimensions\nresize 2000 300 1: "file":"edit-4.png","width":1100,"height":300,"mime-type":"image\\/png"\ncrop 100 50 400 300 200 0: "file":"edit-5.png","width":200,"height":300,"mime-type":"image\\/png"\ncrop 1000 700 400 300 0 0: "file":"edit-6.png","width":100,"height":100,"mime-type":"image\\/png"\ncrop 1200 0 50 50 0 0: "file":"edit-7.png","width":1,"height":1,"mime-type":"image\\/png"\nrotate 90;flip 1 0;resize 100 100 0: "file":"edit-8.png","width":73,"height":100,"mime-type":"image\\/png"\nrotate 30: "file":"edit-9.png","width":1354,"height":1244,"mime-type":"image\\/png"\nquality 101: invalid_image_quality\nrotate 0: "file":"edit-11.jpg","width":320,"height":200,"mime-type":"image\\/jpeg"\nexif;resize 100 100 1: "file":"edit-12.jpg","width":100,"height":100,"mime-type":"image\\/jpeg"\ncrop 0 0 100 50 0 0;quality 0: "file":"edit-13.jpg","width":100,"height":50,"mime-type":"image\\/jpeg"\n
+wp_options	recently_activated	+	autoload	off
+wp_options	recently_activated	+	option_id	%wp_options:4%
+wp_options	recently_activated	+	option_name	recently_activated
+wp_options	recently_activated	+	option_value	a:1:{i:0;b:0;}
+wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
+wp_postmeta	%wp_postmeta:1%	+	meta_value	ext-placeholder.png
+wp_postmeta	%wp_postmeta:1%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:2%	+	meta_id	%wp_postmeta:2%
+wp_postmeta	%wp_postmeta:2%	+	meta_key	_wp_attached_file
+wp_postmeta	%wp_postmeta:2%	+	meta_value	%ym%/ext-placeholder-300x400-1.png
+wp_postmeta	%wp_postmeta:2%	+	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
+wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_attachment_metadata
+wp_postmeta	%wp_postmeta:3%	+	meta_value	a:6:{s:5:"width";i:300;s:6:"height";i:400;s:4:"file";s:37:"%ym%/ext-placeholder-300x400-1.png";s:8:"filesize";i:%filesize%;s:5:"sizes";a:2:{s:6:"medium";a:5:{s:4:"file";s:37:"ext-placeholder-300x400-1-225x300.png";s:5:"width";i:225;s:6:"height";i:300;s:9:"mime-type";s:9:"image/png";s:8:"filesize";i:%filesize%;}s:9:"thumbnail";a:5:{s:4:"file";s:37:"ext-placeholder-300x400-1-150x150.png";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:9:"image/png";s:8:"filesize";i:%filesize%;}}s:10:"image_meta";a:13:{s:8:"aperture";s:1:"0";s:6:"credit";s:0:"";s:6:"camera";s:0:"";s:7:"caption";s:0:"";s:17:"created_timestamp";s:1:"0";s:9:"copyright";s:0:"";s:12:"focal_length";s:1:"0";s:3:"iso";s:1:"0";s:13:"shutter_speed";s:1:"0";s:5:"title";s:0:"";s:11:"orientation";s:1:"0";s:8:"keywords";a:0:{}s:3:"alt";s:0:"";}}
+wp_postmeta	%wp_postmeta:3%	+	post_id	%wp_posts:2%
+wp_postmeta	%wp_postmeta:4%	+	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	+	meta_key	_wp_attached_file
+wp_postmeta	%wp_postmeta:4%	+	meta_value	%ym%/ext-side-rotated.jpg
+wp_postmeta	%wp_postmeta:4%	+	post_id	%wp_posts:3%
+wp_postmeta	%wp_postmeta:5%	+	meta_id	%wp_postmeta:5%
+wp_postmeta	%wp_postmeta:5%	+	meta_key	_wp_attachment_metadata
+wp_postmeta	%wp_postmeta:5%	+	meta_value	a:7:{s:5:"width";i:100;s:6:"height";i:200;s:4:"file";s:28:"%ym%/ext-side-rotated.jpg";s:8:"filesize";i:%filesize%;s:5:"sizes";a:1:{s:9:"thumbnail";a:5:{s:4:"file";s:20:"ext-side-100x150.jpg";s:5:"width";i:100;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:%filesize%;}}s:10:"image_meta";a:13:{s:8:"aperture";s:1:"0";s:6:"credit";s:0:"";s:6:"camera";s:0:"";s:7:"caption";s:0:"";s:17:"created_timestamp";s:1:"0";s:9:"copyright";s:0:"";s:12:"focal_length";s:1:"0";s:3:"iso";s:1:"0";s:13:"shutter_speed";s:1:"0";s:5:"title";s:0:"";s:11:"orientation";i:1;s:8:"keywords";a:0:{}s:3:"alt";s:0:"";}s:14:"original_image";s:12:"ext-side.jpg";}
+wp_postmeta	%wp_postmeta:5%	+	post_id	%wp_posts:3%
+wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
+wp_posts	%wp_posts:1%	+	comment_count	0
+wp_posts	%wp_posts:1%	+	comment_status	open
+wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/wp-content/uploads/%ym%/ext-placeholder.png
+wp_posts	%wp_posts:1%	+	menu_order	0
+wp_posts	%wp_posts:1%	+	ping_status	closed
+wp_posts	%wp_posts:1%	+	pinged	
+wp_posts	%wp_posts:1%	+	post_author	1
+wp_posts	%wp_posts:1%	+	post_content	
+wp_posts	%wp_posts:1%	+	post_content_filtered	
+wp_posts	%wp_posts:1%	+	post_date	%now%
+wp_posts	%wp_posts:1%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:1%	+	post_excerpt	
+wp_posts	%wp_posts:1%	+	post_mime_type	image/png
+wp_posts	%wp_posts:1%	+	post_modified	%now%
+wp_posts	%wp_posts:1%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:1%	+	post_name	ext-placeholder
+wp_posts	%wp_posts:1%	+	post_parent	0
+wp_posts	%wp_posts:1%	+	post_password	
+wp_posts	%wp_posts:1%	+	post_status	inherit
+wp_posts	%wp_posts:1%	+	post_title	ext-placeholder
+wp_posts	%wp_posts:1%	+	post_type	attachment
+wp_posts	%wp_posts:1%	+	to_ping	
+wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	comment_count	0
+wp_posts	%wp_posts:2%	+	comment_status	open
+wp_posts	%wp_posts:2%	+	guid	http://127.0.0.1:8081/wp-content/uploads/%ym%/ext-placeholder-300x400-1.png
+wp_posts	%wp_posts:2%	+	menu_order	0
+wp_posts	%wp_posts:2%	+	ping_status	closed
+wp_posts	%wp_posts:2%	+	pinged	
+wp_posts	%wp_posts:2%	+	post_author	1
+wp_posts	%wp_posts:2%	+	post_content	
+wp_posts	%wp_posts:2%	+	post_content_filtered	
+wp_posts	%wp_posts:2%	+	post_date	%now%
+wp_posts	%wp_posts:2%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_excerpt	A caption
+wp_posts	%wp_posts:2%	+	post_mime_type	image/png
+wp_posts	%wp_posts:2%	+	post_modified	%now%
+wp_posts	%wp_posts:2%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_name	edited
+wp_posts	%wp_posts:2%	+	post_parent	0
+wp_posts	%wp_posts:2%	+	post_password	
+wp_posts	%wp_posts:2%	+	post_status	inherit
+wp_posts	%wp_posts:2%	+	post_title	Edited
+wp_posts	%wp_posts:2%	+	post_type	attachment
+wp_posts	%wp_posts:2%	+	to_ping	
+wp_posts	%wp_posts:3%	+	ID	%wp_posts:3%
+wp_posts	%wp_posts:3%	+	comment_count	0
+wp_posts	%wp_posts:3%	+	comment_status	open
+wp_posts	%wp_posts:3%	+	guid	http://127.0.0.1:8081/wp-content/uploads/%ym%/ext-side.jpg
+wp_posts	%wp_posts:3%	+	menu_order	0
+wp_posts	%wp_posts:3%	+	ping_status	closed
+wp_posts	%wp_posts:3%	+	pinged	
+wp_posts	%wp_posts:3%	+	post_author	1
+wp_posts	%wp_posts:3%	+	post_content	
+wp_posts	%wp_posts:3%	+	post_content_filtered	
+wp_posts	%wp_posts:3%	+	post_date	%now%
+wp_posts	%wp_posts:3%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_excerpt	
+wp_posts	%wp_posts:3%	+	post_mime_type	image/jpeg
+wp_posts	%wp_posts:3%	+	post_modified	%now%
+wp_posts	%wp_posts:3%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_name	ext-side
+wp_posts	%wp_posts:3%	+	post_parent	0
+wp_posts	%wp_posts:3%	+	post_password	
+wp_posts	%wp_posts:3%	+	post_status	inherit
+wp_posts	%wp_posts:3%	+	post_title	ext-side
+wp_posts	%wp_posts:3%	+	post_type	attachment
+wp_posts	%wp_posts:3%	+	to_ping	

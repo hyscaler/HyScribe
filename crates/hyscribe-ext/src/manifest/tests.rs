@@ -479,6 +479,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.7", "0.8"),
         ),
         (
+            "[capabilities]\nimages = true\n",
+            "[capabilities] images",
+            ("0.8", "0.9"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),

@@ -4,7 +4,8 @@
 //! metadata, the decoders, the resampler and the encoders. Nothing panics,
 //! no size is larger than the image, and every file made decodes again. An
 //! edit of the bytes by any angle the bytes name (NaN, infinite or huge
-//! included) and a crop stays within the limits too.
+//! included) and a crop stays within the limits too, as do an extension's
+//! steps, whose JPEG keeps the metadata blocks it was given.
 
 #![no_main]
 
@@ -13,6 +14,7 @@ use hyscribe_image::edit::edit;
 use hyscribe_image::header::{getimagesize, image_type};
 use hyscribe_image::hooks::NoHooks;
 use hyscribe_image::modifiers::Modifier;
+use hyscribe_image::steps::{Step, run};
 use hyscribe_image::subsizes::{Crop, SubSize, Upload, wp_generate_attachment_metadata};
 use libfuzzer_sys::fuzz_target;
 
@@ -41,6 +43,24 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(edited) = edit(data, &[Modifier::Rotate { angle }, crop], &limits, &NoHooks) {
         let size = getimagesize(&edited.bytes).expect("an edited image has a header");
         assert!(u64::from(size.width) * u64::from(size.height) <= limits.area);
+    }
+    let side = |at: usize| i32::from(bits[at].cast_signed());
+    let steps = [
+        Step::Rotate(angle),
+        Step::Crop {
+            from: (side(2), side(3)),
+            size: (side(4), side(5)),
+            to: (u32::from(bits[6]), u32::from(bits[7])),
+        },
+        Step::ExifRotate,
+    ];
+    for steps in [&steps[..], &steps[1..], &[]] {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        if let Ok((edited, size)) = run(data, steps, &limits, &NoHooks, until) {
+            let made = getimagesize(&edited.bytes).expect("a picture saved has a header");
+            assert_eq!((made.width, made.height), size);
+            assert!(u64::from(size.0) * u64::from(size.1) <= limits.area);
+        }
     }
     let sizes = vec![
         SubSize {

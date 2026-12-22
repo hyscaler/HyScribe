@@ -1,0 +1,82 @@
+# file<TAB>steps<TAB>the file the result is kept as, for its pixels
+photo.jpg	resize 300 300 0	resize.jpg
+photo.jpg	resize 300 300 1	resize-crop.jpg
+photo.jpg	resize 300 100 left,bottom	resize-place.jpg
+photo.jpg	resize 640 480 1
+photo.jpg	resize 640 0 0
+photo.jpg	resize 639 479 0
+photo.jpg	resize 0 200 0
+photo.jpg	resize 0 200 1
+photo.jpg	resize 0 0 0
+photo.jpg	resize 0 0 1
+photo.jpg	resize 5000 5000 0
+photo.jpg	resize 5000 200 1
+photo.jpg	crop 10 20 300 200 0 0	crop.jpg
+photo.jpg	crop 10 20 300 200 150 100	crop-down.jpg
+photo.jpg	crop 10 20 100 80 300 240	crop-up.jpg
+photo.jpg	crop 10 20 300 200 150 0
+photo.jpg	crop 10 20 300 200 0 100
+photo.jpg	crop 600 400 300 200 0 0
+photo.jpg	crop 600 400 300 200 150 0
+photo.jpg	crop 640 0 10 10 0 0
+photo.jpg	crop 0 480 10 10 5 5
+photo.jpg	crop -20 -20 100 100 0 0
+photo.jpg	crop -100 0 50 480 0 0
+photo.jpg	crop -100 0 50 480 40 30
+photo.jpg	crop 10 10 0 0 0 0
+photo.jpg	crop 10 10 0 0 100 0
+photo.jpg	crop 10 10 -5 20 0 0
+photo.jpg	crop 10 10 20 -5 30 30
+photo.jpg	crop 10 10 -5 20 0 30
+photo.jpg	crop 10 10 0 0 0 100
+photo.jpg	crop 10 0 -10 20 0 0
+photo.jpg	crop 641 0 10 10 0 0
+photo.jpg	crop 641 480 10 10 0 0
+photo.jpg	crop 0 0 640 1 1 0
+photo.jpg	crop 0 0 0 1 0 2
+photo.jpg	rotate 90	rotate.jpg
+photo.jpg	rotate -90
+photo.jpg	rotate 180
+photo.jpg	rotate 360
+photo.jpg	rotate 30	rotate-free.jpg
+photo.jpg	flip 1 0	flip.jpg
+photo.jpg	flip 0 1	flop.jpg
+photo.jpg	flip 1 1
+photo.jpg	flip 0 0
+photo.jpg	quality 0
+photo.jpg	quality 1
+photo.jpg	quality 100
+photo.jpg	quality 101
+photo.jpg	quality -1
+photo.jpg	exif
+photo.jpg	resize 5000 5000 0;crop 0 0 10 10 0 0
+photo.jpg	rotate 90;crop 0 0 480 100 0 0;resize 100 0 0	chain.jpg
+orient-6.jpg	resize 100 100 0
+orient-6.jpg	crop 0 0 50 40 0 0
+orient-6.jpg	rotate 0
+orient-6.jpg	rotate 90
+orient-6.jpg	flip 0 0
+orient-6.jpg	exif	upright.jpg
+orient-6.jpg	exif;exif
+orient-6.jpg	rotate 90;exif
+orient-6.jpg	quality 50
+orient-1.jpg	resize 100 100 0
+orient-1.jpg	exif
+orient-2.jpg	quality 50
+orient-3.jpg	exif
+orient-5.jpg	exif
+orient-7.jpg	exif;resize 50 0 0
+orient-8.jpg	quality 90
+orient-9.jpg	exif
+orient-9.jpg	flip 0 0
+combined.jpg	resize 100 100 1
+iptc.jpg	resize 100 100 1
+cmyk.jpg	resize 100 100 1
+gray.jpg	rotate 90
+rgba.png	crop 0 0 100 100 60 0	crop.png
+rgba.png	resize 100 100 1;rotate 45	turn.png
+indexed.png	resize 120 0 0
+still.gif	crop 5 5 40 40 20 20
+anim.gif	resize 20 20 1
+lossy.webp	resize 100 100 1;flip 1 0
+not-a-picture.bin	resize 10 10 0

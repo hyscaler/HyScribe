@@ -117,7 +117,7 @@ pub fn registered_image_subsizes(
 
 /// A size's `$crop` as `wp_get_registered_image_subsizes()` keeps it: no
 /// crop for anything empty, a list kept as given, else a centred crop.
-fn crop_of(crop: &Value) -> Crop {
+pub(crate) fn crop_of(crop: &Value) -> Crop {
     if crop.is_empty() {
         return Crop::No;
     }

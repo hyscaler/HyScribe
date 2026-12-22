@@ -1864,6 +1864,76 @@ pub mod uploads {
     }
 }
 
+pub mod images {
+    //! `images`: each call kept in `State::edited`, answered with the
+    //! code `State::edit_error` holds, if any.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// `image-source`.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum ImageSource {
+        /// An attachment's file.
+        Attachment(u64),
+        /// A file within the uploads folder.
+        File(String),
+    }
+
+    /// `image-step`.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum ImageStep {
+        /// `resize()`.
+        Resize((u32, u32, Wire)),
+        /// `crop()`.
+        Crop((i32, i32, i32, i32, u32, u32)),
+        /// `rotate()`.
+        Rotate(f64),
+        /// `flip()`.
+        Flip((bool, bool)),
+        /// `set_quality()`.
+        SetQuality(i32),
+        /// `maybe_exif_rotate()`.
+        MaybeExifRotate,
+    }
+
+    /// The array names the file and nothing else.
+    pub fn save(
+        source: &ImageSource,
+        steps: &[ImageStep],
+        file: &str,
+    ) -> Result<Result<String, String>, SdkError> {
+        let call = format!("save {source:?} {steps:?} {file}");
+        live("images.save", |state| {
+            state.edited.push(call);
+            match &state.edit_error {
+                Some(code) => Err(code.clone()),
+                None => Ok(crate::json::object(&[("file", &crate::json::string(file))])),
+            }
+        })
+    }
+
+    /// The attachment's ID is its call's place in `State::edited`.
+    pub fn save_attachment(
+        source: &ImageSource,
+        steps: &[ImageStep],
+        attachment: &str,
+        name: Option<&str>,
+    ) -> Result<Result<u64, String>, SdkError> {
+        let call = format!("attach {source:?} {steps:?} {attachment} {name:?}");
+        live("images.save-attachment", |state| {
+            state.edited.push(call);
+            match &state.edit_error {
+                Some(code) => Err(code.clone()),
+                None => Ok(state.edited.len() as u64),
+            }
+        })
+    }
+}
+
 pub mod headers {
     //! `headers`: what is sent is kept in `set_cookies` and `sent_headers`.
 

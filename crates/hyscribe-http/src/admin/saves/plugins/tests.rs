@@ -14,9 +14,9 @@ use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::{Autoload, Meta, delete_option, update_metadata, update_option};
 
-use super::super::handler;
 use super::super::tests::unread::Unread;
 use super::super::tests::{SITE, acted, asked, fields, turn, writer};
+use super::super::{act, handler};
 use super::*;
 
 use crate::admin::saves::posts::tests::unnonced;
@@ -136,7 +136,12 @@ async fn in_uploads(
             dir.map(|dir| Runtime::new(dir, dir)),
             uploads.clone(),
         );
-        let answer = acted(writer, conn, (handler, &site), &asked).await;
+        let answer = match golden {
+            // Once, as each run makes every picture; its statements' failures
+            // are tested with a small one (`extensions/images/tests.rs`).
+            "activate-images" => act(writer.begin_on(conn).await, handler, &asked, &site).await,
+            _ => acted(writer, conn, (handler, &site), &asked).await,
+        };
         let to = format!("{SITE}/hs-admin/plugins?{done}=true&plugin_status=all&paged=1&s=");
         assert_eq!(answer.map_err(|e| format!("{e:?}"))?, Answer::Redirect(to));
         if golden.ends_with("-hash") {
@@ -412,6 +417,50 @@ async fn an_activation_places_uploads_as_php() {
             (Vec::new(), htaccess.into())
         );
     }
+}
+
+/// An activation editing images with the SDK's editor answers what PHP's
+/// answers for the same calls and writes PHP's rows for the two it saves as
+/// attachments; the files are its own folder's and the month's.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_edits_images_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, folder) = plugins();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).unwrap();
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
+    let side = include_bytes!("../../../../../hyscribe-image/tests/corpus/orient-6.jpg");
+    std::fs::write(public.join("placeholder.png"), picture).unwrap();
+    std::fs::write(public.join("side.jpg"), side).unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = Arc::new(crate::Uploads::new(base.path().into(), 1 << 20, limits));
+    let state = (&[][..], None, Some("images"));
+    let activate = (b"activate".as_slice(), "activate");
+    let at = (Some(dir.path()), Some(uploads));
+    in_uploads(&writer, "activate-images", state, activate, at).await;
+    let names = |folder: &Path| {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let own = names(&base.path().join("ext_uploads"));
+    // Twelve edits, the picture edited and what keeps the folder.
+    assert_eq!(own.len(), 15, "{own:?}");
+    assert!(own.contains("edit-0.png") && !own.contains("edit-3.png"));
+    let year = base.path().join(names(base.path()).first().unwrap());
+    let month = year.join(names(&year).first().unwrap());
+    let made = names(&month);
+    let expected = [
+        "ext-placeholder-300x400-1-150x150.png",
+        "ext-placeholder-300x400-1-225x300.png",
+        "ext-placeholder-300x400-1.png",
+        "ext-side-100x150.jpg",
+        "ext-side-rotated.jpg",
+        "ext-side.jpg",
+    ];
+    assert_eq!(made, expected.map(String::from).into());
 }
 
 /// An activation adding its role with WordPress capabilities, creating

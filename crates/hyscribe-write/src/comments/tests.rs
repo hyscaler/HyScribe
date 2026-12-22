@@ -997,6 +997,56 @@ async fn a_comment_count_is_told_to_either_action() {
     }
 }
 
+/// What a `preprocess_comment` answer changes: the name, the URL, the text,
+/// the type and the parent, unslashed, and nothing of the post, the user or
+/// the commenter; a text too long, a value that is no text and an answer
+/// that is no array change nothing.
+#[test]
+fn preprocess_comment_changes_what_it_may() {
+    let given = || NewComment {
+        post_id: 3,
+        user_id: 4,
+        author: b"Ann".to_vec(),
+        author_email: b"ann@example.test".to_vec(),
+        author_url: b"http://ann.test".to_vec(),
+        author_ip: b"192.0.2.1".to_vec(),
+        agent: b"Browser".to_vec(),
+        content: b"Text".to_vec(),
+        parent: 5,
+        ..NewComment::default()
+    };
+    let after = |answer: &str| {
+        let mut comment = given();
+        let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+        fired::preprocessed(&mut comment, &answer);
+        format!("{comment:?}")
+    };
+    let kept = format!("{:?}", given());
+    let changed = NewComment {
+        author: b"O'Neil".to_vec(),
+        author_url: b"u".to_vec(),
+        content: b"New".to_vec(),
+        comment_type: "review".into(),
+        parent: 6,
+        ..given()
+    };
+    let answer = r#"{"comment_post_ID":9,"user_id":1,"user_ID":1,"comment_author_email":"x","comment_author_IP":"x","comment_agent":"x","comment_approved":1,"comment_author":"O\\'Neil","comment_author_url":"u","comment_content":"New","comment_type":"review","comment_parent":"6"}"#;
+    assert_eq!(after(answer), format!("{changed:?}"));
+    for answer in ["{}", "false", r#"{"comment_author":1,"comment_type":null}"#] {
+        assert_eq!(after(answer), kept, "{answer}");
+    }
+    for (name, most) in [
+        ("comment_author", 245),
+        ("comment_author_url", 200),
+        ("comment_content", 65_525),
+        ("comment_type", 20),
+    ] {
+        let of = |length: usize| format!(r#"{{"{name}":"{}"}}"#, "a".repeat(length));
+        assert_ne!(after(&of(most)), kept, "{name}");
+        assert_eq!(after(&of(most + 1)), kept, "{name}");
+    }
+}
+
 /// `comment_post`'s arguments: the status as PHP leaves it, a number for
 /// `0` and `1` and text for the rest, the empty type as `comment`, and the
 /// keys `wp_new_comment()` ends with.

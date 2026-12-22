@@ -47,6 +47,10 @@ pub const HEADERS: &str = "0.9";
 /// The first SDK with the `comments` interface: `[comments] types`.
 pub const COMMENTS: &str = "0.9";
 
+/// The first SDK with the `users` interface: the profile fields of
+/// `[users] write` and the sign in names of `[users] login_write`.
+pub const USER_WRITES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -131,9 +135,9 @@ impl Manifest {
         let mut database = taken("database");
         let mut options = taken("options");
         let mut constants = taken("constants");
-        let mut comments = taken("comments");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
+        let mut comments = taken("comments");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -200,6 +204,8 @@ impl Manifest {
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
+                user_writes: users.names("write"),
+                login_write: users.flag("login_write"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
                 database: Tables {
@@ -239,9 +245,9 @@ impl Manifest {
             database,
             options,
             constants,
-            comments,
             uploads,
             headers,
+            comments,
         ] {
             keys.done()?;
         }
@@ -317,12 +323,18 @@ impl Manifest {
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
             ("[comments] types", &self.grants.comment_types, COMMENTS),
+            ("[users] write", &self.grants.user_writes, USER_WRITES),
         ];
         let early = keys
             .iter()
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        if self.grants.login_write && !since(&self.sdk, USER_WRITES) {
+            return Err(format!(
+                "[users] login_write needs SDK {USER_WRITES} or later"
+            ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

@@ -33,6 +33,8 @@ fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
+        user_writes: set(&["nickname", "description"]),
+        login_write: true,
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
@@ -766,6 +768,8 @@ fn lists_what_it_asks_for() {
             "Response headers it sends",
             "Reads of users",
             "User meta it reads",
+            "User fields it writes",
+            "Sign in names it changes",
             "Signs with its schemes",
             "Image sizes it adds",
             "Database tables it creates",
@@ -798,19 +802,21 @@ fn lists_what_it_asks_for() {
         ]
     );
     assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[30].1, ["wpcf7_submission"]);
-    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
+    assert_eq!(listed[30].1, ["description", "nickname"]);
+    assert_eq!(listed[31].1, [crate::grants::LOGIN_WRITE]);
+    assert_eq!(listed[32].1, ["wpcf7_submission"]);
+    assert_eq!(listed[33].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[34].1, ["cf7_log"]);
     assert_eq!(
-        listed[33].1,
+        listed[35].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(listed[36].1, ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[37].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -819,7 +825,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[38].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -933,6 +939,54 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
     );
+}
+
+/// `[users] write` names profile fields only, never what signs a user in,
+/// reaches them or decides their role; each field and a login change is
+/// written only as granted.
+#[test]
+fn users_are_written_as_granted() {
+    let grants = Grants {
+        user_writes: set(&["nickname", "user_url"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.user_write("nickname"), Ok(()));
+    assert_eq!(
+        grants.user_write("first_name"),
+        Err("first_name is not under [users] write in the manifest".into())
+    );
+    assert_eq!(
+        grants.login_write(),
+        Err("[users] login_write is not in the manifest".into())
+    );
+    let login = Grants {
+        login_write: true,
+        ..Grants::default()
+    };
+    assert_eq!(login.login_write(), Ok(()));
+    let every = Grants {
+        user_writes: USER_FIELDS.iter().map(|field| field.to_string()).collect(),
+        ..Grants::default()
+    };
+    assert_eq!(every.check(), Ok(()));
+    for field in ["user_email", "user_pass", "user_login", "role", "roles"] {
+        let named = Grants {
+            user_writes: set(&["nickname", field]),
+            ..Grants::default()
+        };
+        let why = format!(
+            "{field} is a user field no extension writes: [users] login_write changes the login"
+        );
+        assert_eq!(named.check(), Err(why), "{field}");
+    }
+    let other = Grants {
+        user_writes: set(&["user_registered"]),
+        ..Grants::default()
+    };
+    let why = "user_registered is not a field [users] write names: display_name, \
+               user_nicename, user_url, first_name, last_name, nickname, description";
+    assert_eq!(other.check(), Err(why.into()));
 }
 
 /// A constant is read only where the manifest names it.

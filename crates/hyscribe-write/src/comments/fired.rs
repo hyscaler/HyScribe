@@ -4,7 +4,7 @@
 //! `get_comment()` gives it.
 
 use hyscribe_db::CommentFields;
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, absint, addslashes, stripslashes};
 
 use super::NewComment;
 
@@ -63,26 +63,16 @@ pub(super) fn edit_data(row: &CommentFields) -> Value {
     Value::Array(properties(0, row).into_iter().skip(1).collect())
 }
 
-/// `wp_new_comment()`'s `do_action( 'comment_post', $comment_id,
-/// $commentdata['comment_approved'], $commentdata )`: the status as PHP
-/// leaves it (`1` and `0` as numbers, `spam` and `trash` as text) and the
-/// data as the request's comment form builds it, then the keys
-/// `wp_new_comment()` adds: `user_ID`, the commenter's address and browser,
-/// the dates, the status and the `filtered` mark `wp_filter_comment()` adds.
-pub(super) fn comment_post(id: u64, comment: &NewComment) -> Vec<Value> {
-    let text = |text: &[u8]| Value::String(text.to_vec());
+/// `wp_new_comment()`'s `$commentdata` as `preprocess_comment` takes it, its
+/// texts slashed: what the request's comment form gives, then `user_ID` and
+/// the commenter's address and browser.
+pub(super) fn commentdata(comment: &NewComment) -> Vec<(Key, Value)> {
+    let text = |text: &[u8]| Value::String(addslashes(text));
     let number = |n: u64| Value::Int(n.cast_signed());
-    let approved = comment.approved.clone().unwrap_or_default();
-    let status = match approved.as_str() {
-        "0" => Value::Int(0),
-        "1" => Value::Int(1),
-        other => Value::String(other.as_bytes().to_vec()),
-    };
     let kind = match comment.comment_type.as_str() {
         "" | "0" => "comment",
         kind => kind,
     };
-    let date = |date: &Option<String>| text(date.as_deref().unwrap_or_default().as_bytes());
     let data = [
         ("comment_post_ID", number(comment.post_id)),
         ("comment_author", text(&comment.author)),
@@ -95,11 +85,67 @@ pub(super) fn comment_post(id: u64, comment: &NewComment) -> Vec<Value> {
         ("user_ID", number(comment.user_id)),
         ("comment_author_IP", text(&comment.author_ip)),
         ("comment_agent", text(&comment.agent)),
+    ];
+    data.map(|(name, value)| (Key::String(name.into()), value))
+        .into()
+}
+
+/// The texts of `$commentdata` a `preprocess_comment` callback may change,
+/// and the bytes each column holds.
+const CHANGED_TEXTS: [(&str, usize); 4] = [
+    ("comment_author", 245),
+    ("comment_author_url", 200),
+    ("comment_content", 65_525),
+    ("comment_type", 20),
+];
+
+/// Takes what `preprocess_comment` answered into `comment`: the author's
+/// name and URL, the text, the type and the parent, each checked after this
+/// as the form's own are. A key left out, a value of another type or a text
+/// over its column's width leaves the field as it was, and so does a change
+/// of anything else: the post and the user were checked before the filter,
+/// and the address, the IP and the browser are the request's.
+pub(super) fn preprocessed(comment: &mut NewComment, answer: &Value) {
+    for (name, most) in CHANGED_TEXTS {
+        let given = answer.get_str(name).and_then(Value::as_bytes);
+        let Some(text) = given.map(stripslashes).filter(|text| text.len() <= most) else {
+            continue;
+        };
+        match name {
+            "comment_author" => comment.author = text,
+            "comment_author_url" => comment.author_url = text,
+            "comment_content" => comment.content = text,
+            _ => comment.comment_type = String::from_utf8_lossy(&text).into_owned(),
+        }
+    }
+    if let Some(parent) = answer.get_str("comment_parent") {
+        comment.parent = absint(parent);
+    }
+}
+
+/// `wp_new_comment()`'s `do_action( 'comment_post', $comment_id,
+/// $commentdata['comment_approved'], $commentdata )`: the status as PHP
+/// leaves it (`1` and `0` as numbers, `spam` and `trash` as text) and
+/// [`commentdata`] with the keys `wp_new_comment()` adds: the dates, the
+/// status and the `filtered` mark of `wp_filter_comment()`.
+pub(super) fn comment_post(id: u64, comment: &NewComment) -> Vec<Value> {
+    let approved = comment.approved.clone().unwrap_or_default();
+    let status = match approved.as_str() {
+        "0" => Value::Int(0),
+        "1" => Value::Int(1),
+        other => Value::String(other.as_bytes().to_vec()),
+    };
+    let date = |date: &Option<String>| {
+        let date = date.as_deref().unwrap_or_default();
+        Value::String(date.as_bytes().to_vec())
+    };
+    let added = [
         ("comment_date", date(&comment.date)),
         ("comment_date_gmt", date(&comment.date_gmt)),
         ("comment_approved", status.clone()),
         ("filtered", Value::Bool(true)),
     ];
-    let data = data.map(|(name, value)| (Key::String(name.into()), value));
-    vec![number(id), status, Value::Array(data.into())]
+    let mut data = commentdata(comment);
+    data.extend(added.map(|(name, value)| (Key::String(name.into()), value)));
+    vec![Value::Int(id.cast_signed()), status, Value::Array(data)]
 }

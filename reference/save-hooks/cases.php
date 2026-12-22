@@ -13,6 +13,27 @@ $user = static fn() => array(
 	'role'       => 'editor',
 );
 
+// A visitor's comment, as the comment form's request gives it.
+$post_comment = function () {
+	$_SERVER['REMOTE_ADDR']     = '127.0.0.1';
+	$_SERVER['HTTP_USER_AGENT'] = "HyScribe's Test";
+	wp_new_comment(
+		wp_slash(
+			array(
+				'comment_post_ID'      => 1,
+				'comment_author'       => "Ann O'Neil",
+				'comment_author_email' => 'ann@example.com',
+				'comment_author_url'   => '',
+				'comment_content'      => 'Great <b>stuff</b>, it\'s "new"',
+				'comment_type'         => 'review',
+				'comment_parent'       => 0,
+				'user_id'              => 0,
+			)
+		),
+		true
+	);
+};
+
 return array(
 	'post-insert-draft'   => array(
 		'action' => fn() => wp_insert_post(
@@ -176,6 +197,20 @@ return array(
 			delete_user_meta( 1, '_ext' );
 		},
 	),
+	'user-update'           => array(
+		'action' => fn() => wp_update_user(
+			array(
+				'ID'           => 1,
+				'display_name' => 'Ann <b>Admin</b>',
+				'first_name'   => 'Ann',
+				'user_url'     => 'example.test/ann',
+				'description'  => 'Bio',
+			)
+		),
+	),
+	'user-login'            => array(
+		'action' => fn() => hyscribe_test_update_login( 1, 'oracle-admin' ),
+	),
 	'comment-meta'          => array(
 		'action' => function () {
 			update_comment_meta( 1, '_ext', 'a' );
@@ -209,7 +244,7 @@ return array(
 	'user-insert'           => array(
 		'action' => fn() => wp_insert_user( $user() ),
 	),
-	'user-update'           => array(
+	'user-insert-update'    => array(
 		'setup'  => fn() => wp_insert_user( $user() ),
 		'action' => fn( $id ) => wp_insert_user(
 			array(
@@ -247,24 +282,26 @@ return array(
 		),
 	),
 	'comment-new'           => array(
-		'action' => function () {
-			$_SERVER['REMOTE_ADDR']     = '127.0.0.1';
-			$_SERVER['HTTP_USER_AGENT'] = 'HyScribe Test';
-			wp_new_comment(
+		'action' => fn() => $post_comment(),
+	),
+	// A plugin's `preprocess_comment` changing what it may.
+	'comment-preprocess'    => array(
+		'action' => function () use ( $post_comment ) {
+			$change = fn( $data ) => array_merge(
+				$data,
 				wp_slash(
 					array(
-						'comment_post_ID'      => 1,
-						'comment_author'       => 'Ann',
-						'comment_author_email' => 'ann@example.com',
-						'comment_author_url'   => '',
-						'comment_content'      => 'Great <b>stuff</b>',
-						'comment_type'         => 'review',
-						'comment_parent'       => 0,
-						'user_id'              => 0,
+						'comment_author'     => "Bob O'Neil",
+						'comment_author_url' => 'example.org',
+						'comment_content'    => "It's <i>new</i> <script>x</script>",
+						'comment_type'       => 'ext_review',
+						'comment_parent'     => 1,
 					)
-				),
-				true
+				)
 			);
+			add_filter( 'preprocess_comment', $change );
+			$post_comment();
+			remove_filter( 'preprocess_comment', $change );
 		},
 	),
 	'comment-update'        => array(

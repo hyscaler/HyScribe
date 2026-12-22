@@ -23,7 +23,7 @@ use hyscribe_auth::{create_nonce, nonce_tick};
 use hyscribe_model::{Credentials, UserField, hooks};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
-use hyscribe_write::users::{UserData, wp_set_password, wp_update_user};
+use hyscribe_write::users::{UserData, wp_set_password, wp_update_user, wp_user};
 use tokio::runtime::Handle;
 
 use crate::reads::Reads;
@@ -891,31 +891,20 @@ fn auth_cookies(
         |salt: &[u8]| generate_auth_cookie(&user.login, &user.pass, expiration, token, salt);
     let (auth, logged_in) = (cookie(&auth_salt), cookie(&logged_in_salt));
     // `do_action( 'set_auth_cookie', $cookie, $expire, $expiration, $user_id, $scheme, $token )`
-    // and `set_logged_in_cookie` after it, before the cookies are sent.
-    let scheme: &'static str = if secure { "secure_auth" } else { "auth" };
-    let given = (expires, expiration, user.id);
-    hooks::do_action(
-        "set_auth_cookie",
-        &[
-            &auth,
-            &given.0,
-            &given.1,
-            &given.2,
-            &scheme,
-            &token.to_vec(),
-        ],
-    );
-    hooks::do_action(
-        "set_logged_in_cookie",
-        &[
-            &logged_in,
-            &given.0,
-            &given.1,
-            &given.2,
-            &"logged_in",
-            &token.to_vec(),
-        ],
-    );
+    // and `set_logged_in_cookie` after it, before the cookies are sent. The
+    // cookie and the token each sign in as the user, so both are handed
+    // empty, whatever an extension's grants.
+    let scheme = if secure { "secure_auth" } else { "auth" };
+    for (hook, scheme) in [
+        ("set_auth_cookie", scheme),
+        ("set_logged_in_cookie", "logged_in"),
+    ] {
+        let withheld = "";
+        hooks::do_action(
+            hook,
+            &[&withheld, &expires, &expiration, &user.id, &scheme, &withheld],
+        );
+    }
     let home = reads.site.home.to_ascii_lowercase();
     let secure_logged_in = secure && home.starts_with("https:");
     let admin_path = format!("{}hs-admin", names.site_path);
@@ -1042,13 +1031,31 @@ fn logged_in(
                 (remember, secure),
                 salts,
             );
-            // `do_action( 'wp_login', $user->user_login, $user )`, after the cookies.
-            let account = hyscribe_write::actions::wp_user(id, &user.login);
-            hooks::do_action("wp_login", &[&user.login, &account]);
+            fire_wp_login(reads, &user);
             let caps = Capabilities::load(reads, site.db.prefix(), id);
             let can = |cap: &str| caps.has_cap(reads, cap, &[]);
             Some((cookies, location(reads, &can, (id, secure), redirect_to)))
         })
+}
+
+/// `do_action( 'wp_login', $user->user_login, $user )`, the user as an
+/// action hands them to an extension: without the password hash, the reset
+/// key, the address and the roles. They are read only while one hears it.
+fn fire_wp_login(reads: &LoginReads, user: &Credentials) {
+    if !hooks::has_action("wp_login") {
+        return;
+    }
+    let db = &reads.site.db;
+    let found = reads.reads.wait(db.user(user.id)).unwrap_or_default();
+    let row = hyscribe_db::UserFields {
+        nicename: found.nicename,
+        url: found.url,
+        registered: reads.reads.wait(db.user_registered(user.id)),
+        display_name: found.display_name,
+        ..Default::default()
+    };
+    let account = wp_user(user.id, &user.login, &row);
+    hooks::do_action("wp_login", &[&user.login, &account]);
 }
 
 /// Where the login screen sends a user who logged in, who `can` what; with

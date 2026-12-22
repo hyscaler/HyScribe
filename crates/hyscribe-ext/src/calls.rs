@@ -1853,6 +1853,33 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
     site.remove_post(id, &own, removal).map_err(failed)
 }
 
+/// What a user write answers the guest: the user's ID, or PHP's `WP_Error`
+/// code.
+type UserAnswer = Result<u64, String>;
+
+/// `wp_update_user()` of the user `id` (SDK 0.9), each field one `[users]
+/// write` grants.
+fn update_user(
+    state: &State,
+    (id, fields): (u64, Vec<(String, String)>),
+) -> Result<UserAnswer, SdkError> {
+    for (field, _) in &fields {
+        state.grants.user_write(field).map_err(denied)?;
+    }
+    let site = state.site()?;
+    wrote(state);
+    site.update_user(id, &fields).map_err(failed)
+}
+
+/// The user `id`'s sign in name changed to `login`, under `[users]
+/// login_write` (SDK 0.9).
+fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer, SdkError> {
+    state.grants.login_write().map_err(denied)?;
+    let site = state.site()?;
+    wrote(state);
+    site.update_login(id, &login).map_err(failed)
+}
+
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
     let value = state.site()?.current_time(&kind, gmt).map_err(failed)?;
     crossed(&value)
@@ -3881,6 +3908,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
+        }),
+        interface!(linker, "users", 8, {
+            func_wrap "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
+            func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

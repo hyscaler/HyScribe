@@ -24,6 +24,7 @@ $submit = function ( $body, $cookie ) {
 	$body = preg_replace_callback( '/%a(\d+)%/', fn( $m ) => str_repeat( 'a', (int) $m[1] ), $body );
 	$body = str_replace( '%nonce%', wp_create_nonce( 'unfiltered-html-comment_1' ), $body );
 	parse_str( $body, $post );
+	$_POST   = $post;
 	$_COOKIE = array();
 	if ( '-' !== $cookie ) {
 		list( $name, $value ) = explode( '=', $cookie, 2 );
@@ -62,4 +63,15 @@ foreach ( file( $cases, FILE_IGNORE_NEW_LINES ) as $line ) {
 		},
 	);
 }
+
+// A form with a rating, posted while the plugin the test extension stands
+// in for makes a comment a review and keeps its rating.
+$posts['comment-post-review'] = array(
+	'setup'  => function () {
+		update_option( 'ext_hooks', 'reviews' );
+		wp_set_current_user( 0 );
+		require __DIR__ . '/plugins/hyscribe-test.php';
+	},
+	'action' => fn() => $submit( 'comment_post_ID=1&author=Ann+O%27Neil&email=ann%40example.test&url=&comment=It%27s+a+good+one.&rating=4', '-' ),
+);
 return $posts;

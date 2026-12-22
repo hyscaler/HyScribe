@@ -15,7 +15,6 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
-use crate::actions::{fired, wp_user};
 use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
@@ -182,8 +181,156 @@ pub async fn wp_insert_user(write: &mut Write<'_>, data: &UserData) -> Result<u6
         _ => Pass::Hashed(Ok(String::from_utf8_lossy(pass).into_owned())),
     };
     let mut steps = Steps::new(write);
-    let id = insert(&mut steps, data, pass).await;
+    let id = insert(&mut steps, data, pass, given(data)).await;
     steps.finish(id)
+}
+
+/// The keys of `$userdata` a caller gives, in the order `wp_insert_user()`
+/// reads an `ArrayAccess` one, but the password, its key, the address and
+/// the role, which no extension is handed.
+fn given(data: &UserData) -> Vec<(String, Value)> {
+    let fields = [
+        ("user_login", &data.user_login),
+        ("user_nicename", &data.user_nicename),
+        ("user_url", &data.user_url),
+        ("display_name", &data.display_name),
+        ("nickname", &data.nickname),
+        ("first_name", &data.first_name),
+        ("last_name", &data.last_name),
+        ("description", &data.description),
+        ("rich_editing", &data.rich_editing),
+        ("syntax_highlighting", &data.syntax_highlighting),
+        ("infinite_scrolling", &data.infinite_scrolling),
+        ("comment_shortcuts", &data.comment_shortcuts),
+        ("admin_color", &data.admin_color),
+        ("use_ssl", &data.use_ssl),
+        ("user_registered", &data.user_registered),
+        ("show_admin_bar_front", &data.show_admin_bar_front),
+        ("locale", &data.locale),
+    ];
+    let id = (data.id != 0).then(|| Value::Int(data.id.cast_signed()));
+    let mut given: Vec<_> = id.map(|id| ("ID".to_string(), id)).into_iter().collect();
+    for (key, field) in fields {
+        let field = field.as_ref().map(|value| Value::String(value.clone()));
+        given.extend(field.map(|value| (key.to_string(), value)));
+    }
+    let meta = data
+        .meta_input
+        .iter()
+        .map(|(key, value)| (Key::String(key.clone().into_bytes()), value.clone()));
+    let meta = (!data.meta_input.is_empty()).then(|| Value::Array(meta.collect()));
+    given.extend(meta.map(|meta| ("meta_input".to_string(), meta)));
+    given
+}
+
+/// `do_action( 'profile_update', $user_id, $old_user_data, $userdata )`,
+/// which an update fires last; the old user is read only for an extension
+/// on it.
+const PROFILE_UPDATE: &str = "profile_update";
+
+/// Fires [`PROFILE_UPDATE`] for user `id`, `before` as `get_userdata()`
+/// read it before the update.
+async fn profile_update(
+    steps: &mut Steps<'_, '_, Error>,
+    id: u64,
+    before: Option<Value>,
+    raw: Vec<(String, Value)>,
+) {
+    let Some(before) = before else { return };
+    let args = vec![Value::Int(id.cast_signed()), before, array(raw)];
+    fire(steps, PROFILE_UPDATE, args).await;
+}
+
+/// `$userdata` as an action takes it.
+fn array(raw: Vec<(String, Value)>) -> Value {
+    let raw = raw.into_iter();
+    let raw = raw.map(|(key, value)| (Key::String(key.into_bytes()), value));
+    Value::Array(raw.collect())
+}
+
+/// `do_action( $hook, ...$args )` as a step of the action.
+async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
+    let fire = async |w: &mut Write<'_>| {
+        crate::actions::do_action(w, hook, args);
+        Ok::<(), Error>(())
+    };
+    steps.run(fire).await;
+}
+
+/// `get_userdata()` of the user `found` before an update, while an
+/// extension is on [`PROFILE_UPDATE`].
+fn before_update(id: u64, found: Option<&(Vec<u8>, UserFields)>) -> Option<Value> {
+    let (login, row) = found.filter(|_| crate::actions::fired(PROFILE_UPDATE))?;
+    Some(wp_user(id, login, row))
+}
+
+/// A user as an action hands it: a `WP_User` of its row as the database
+/// gives it, without what no extension is handed: the password, its key, the
+/// address, the roles.
+pub fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
+    let id_text = id.to_string();
+    let columns = [
+        ("ID", id_text.as_bytes()),
+        ("user_login", login),
+        ("user_nicename", &row.nicename),
+        ("user_url", &row.url),
+        ("user_registered", row.registered.as_bytes()),
+        // WordPress writes no other status on a single site.
+        ("user_status", b"0"),
+        ("display_name", &row.display_name),
+    ];
+    let columns =
+        columns.map(|(name, text)| (Key::String(name.into()), Value::String(text.to_vec())));
+    let data = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: columns.into(),
+    };
+    let properties = [
+        ("data", data),
+        ("ID", Value::Int(id.cast_signed())),
+        ("filter", Value::Null),
+    ];
+    Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: properties
+            .map(|(name, value)| (Key::String(name.into()), value))
+            .into(),
+    }
+}
+
+/// What `wp_insert_user()` makes a nicename of without one: the first 50
+/// characters of the login.
+fn from_login(login: &[u8]) -> Vec<u8> {
+    login.iter().copied().take(50).collect()
+}
+
+/// The `user_nicename` `wp_insert_user()` stores for `name`: sanitized, and
+/// with a number after it while a user of another login than `login` has it.
+async fn own_nicename(
+    steps: &mut Steps<'_, '_, Error>,
+    name: &[u8],
+    login: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let nicename = sanitize_title(name);
+    if is_empty_string(&nicename) {
+        return Err(Error::Refused("empty_user_nicename"));
+    }
+    if mb_strlen(&nicename) > 50 {
+        return Err(Error::Refused("user_nicename_too_long"));
+    }
+    if step!(steps, nicename_owner(&nicename, login)).is_none() {
+        return Ok(nicename);
+    }
+    let base = String::from_utf8_lossy(&nicename).into_owned();
+    let mut suffix = 2;
+    loop {
+        let length = 49 - suffix.to_string().len();
+        let alt = format!("{}-{suffix}", base.chars().take(length).collect::<String>());
+        if step!(steps, nicename_owner(alt.as_bytes(), login)).is_none() {
+            return Ok(alt.into_bytes());
+        }
+        suffix += 1;
+    }
 }
 
 /// The password `wp_insert_user()` stores.
@@ -201,6 +348,7 @@ async fn insert(
     steps: &mut Steps<'_, '_, Error>,
     data: &UserData,
     pass: Pass<'_>,
+    raw: Vec<(String, Value)>,
 ) -> Result<u64, Error> {
     let hash = match pass {
         Pass::Plain(pass) => hash_password(pass).map(Some),
@@ -212,12 +360,10 @@ async fn insert(
         id => step!(steps, user(id)),
     };
     let hash = steps.keep(hash.map_err(Error::Random));
-    let (old_login, old) = match data.id {
-        0 => (Vec::new(), None),
-        _ => {
-            let (login, old) = found.ok_or(Error::Refused("invalid_user_id"))?;
-            (login, Some(old))
-        }
+    let before = before_update(data.id, found.as_ref());
+    let old = match data.id {
+        0 => None,
+        _ => Some(found.ok_or(Error::Refused("invalid_user_id"))?.1),
     };
     let pass = hash
         .or_else(|| old.as_ref().map(|old| old.pass.clone()))
@@ -234,27 +380,9 @@ async fn insert(
     }
     let nicename = match &data.user_nicename {
         Some(name) if !is_empty_string(name) => sanitize_user_strict(name),
-        _ => login.iter().copied().take(50).collect(),
+        _ => from_login(&login),
     };
-    let mut nicename = sanitize_title(&nicename);
-    if is_empty_string(&nicename) {
-        return Err(Error::Refused("empty_user_nicename"));
-    }
-    if mb_strlen(&nicename) > 50 {
-        return Err(Error::Refused("user_nicename_too_long"));
-    }
-    if step!(steps, nicename_owner(&nicename, &login)).is_some() {
-        let base = String::from_utf8_lossy(&nicename).into_owned();
-        let mut suffix = 2;
-        nicename = loop {
-            let length = 49 - suffix.to_string().len();
-            let alt = format!("{}-{suffix}", base.chars().take(length).collect::<String>());
-            if step!(steps, nicename_owner(alt.as_bytes(), &login)).is_none() {
-                break alt.into_bytes();
-            }
-            suffix += 1;
-        };
-    }
+    let nicename = own_nicename(steps, &nicename, &login).await?;
     let email = wp_filter_kses(
         &sanitize_email(php_trim(&or(&data.user_email, b""))),
         wp_kses_data,
@@ -325,73 +453,15 @@ async fn insert(
     if let Some(role) = role {
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
-    let hook = if old.is_some() {
-        "profile_update"
-    } else {
-        "user_register"
-    };
-    if fired(hook) {
-        // `profile_update( $user_id, $old_user_data, $userdata )` or
-        // `user_register( $user_id, $userdata )`.
-        let id_arg = Value::Int(id.cast_signed());
-        let mut args = vec![id_arg];
-        args.extend(old.is_some().then(|| wp_user(id, &old_login)));
-        args.push(userdata(data));
-        fire(steps, hook, args).await;
-    }
     if old.is_none() {
+        // `do_action( 'user_register', $user_id, $userdata )`.
+        let args = vec![Value::Int(id.cast_signed()), array(raw)];
+        fire(steps, "user_register", args).await;
         update_user_count(steps).await;
+    } else {
+        profile_update(steps, id, before, raw).await;
     }
     Ok(id)
-}
-
-/// `do_action( $hook, ...$args )` as a step of the action.
-async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
-    let fire = async |write: &mut Write<'_>| {
-        crate::actions::do_action(write, hook, args);
-        Ok::<(), Error>(())
-    };
-    steps.run(fire).await;
-}
-
-/// The array `wp_insert_user()` was given, as an action takes it: the
-/// fields it held, in the order `wp_insert_user()` lists them.
-fn userdata(data: &UserData) -> Value {
-    let fields = [
-        ("user_pass", &data.user_pass),
-        ("user_login", &data.user_login),
-        ("user_nicename", &data.user_nicename),
-        ("user_url", &data.user_url),
-        ("user_email", &data.user_email),
-        ("display_name", &data.display_name),
-        ("nickname", &data.nickname),
-        ("first_name", &data.first_name),
-        ("last_name", &data.last_name),
-        ("description", &data.description),
-        ("rich_editing", &data.rich_editing),
-        ("syntax_highlighting", &data.syntax_highlighting),
-        ("infinite_scrolling", &data.infinite_scrolling),
-        ("comment_shortcuts", &data.comment_shortcuts),
-        ("admin_color", &data.admin_color),
-        ("use_ssl", &data.use_ssl),
-        ("user_registered", &data.user_registered),
-        ("user_activation_key", &data.user_activation_key),
-        ("show_admin_bar_front", &data.show_admin_bar_front),
-        ("locale", &data.locale),
-        ("role", &data.role),
-    ];
-    let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    let id = (data.id != 0).then(|| (key("ID"), Value::Int(data.id.cast_signed())));
-    let given = fields.into_iter().filter_map(|(name, field)| {
-        let text = field.as_ref()?;
-        Some((key(name), Value::String(text.clone())))
-    });
-    let meta = Some(&data.meta_input).filter(|meta| !meta.is_empty());
-    let meta = meta.map(|meta| {
-        let meta = meta.iter().map(|(name, value)| (key(name), value.clone()));
-        (key("meta_input"), Value::Array(meta.collect()))
-    });
-    Value::Array(id.into_iter().chain(given).chain(meta).collect())
 }
 
 /// `array_merge()` of string keys: a key `more` repeats takes its value in
@@ -476,6 +546,17 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         .clone()
         .filter(|email| *email != addslashes(&user.email));
     let mut merged = data.clone();
+    // `$user`, the row and the meta below as `wp_update_user()` reads them.
+    let column = |key: &str, value: &[u8]| (key.to_string(), Value::String(addslashes(value)));
+    let mut own = vec![
+        column("ID", data.id.to_string().as_bytes()),
+        column("user_login", &login),
+        column("user_nicename", &user.nicename),
+        column("user_url", &user.url),
+        column("user_registered", user.registered.as_bytes()),
+        column("user_status", b"0"),
+        column("display_name", &user.display_name),
+    ];
     // `add_magic_quotes()` on the user's own values.
     let fill = |field: &mut Option<Vec<u8>>, value: &[u8]| {
         field.get_or_insert_with(|| addslashes(value));
@@ -508,9 +589,11 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         let values = steps.run(async |w| get_metadata(w, Meta::User, data.id, key).await);
         let values = values.await;
         let value = values.first().map(Value::to_php_string).unwrap_or_default();
+        own.push(column(key, &value));
         fill(field, &value);
     }
-    let id = insert(steps, &merged, Pass::Hashed(pass)).await?;
+    let raw = merge(own, &given(data));
+    let id = insert(steps, &merged, Pass::Hashed(pass), raw).await?;
     Ok(Updated {
         id,
         login,
@@ -518,6 +601,83 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         password_changed: changed.is_some(),
         new_email,
     })
+}
+
+/// `update_login( $id, $new_login )`: the user's sign in name changed as
+/// the Change Username plugin changes it, after its checks: between 3 and
+/// 60 characters, kept whole by `sanitize_user( $login, true )`, not in the
+/// `illegal_user_logins` filter's list and no user's yet, as the database
+/// compares names. Their nicename and display name follow where they were
+/// the old login, the nicename as `wp_insert_user()` makes one of a login,
+/// where the plugin stores the login as it is. Then [`PROFILE_UPDATE`] fires, given the user before and
+/// `ID` and `user_login`. Whether it changed: not when the login is the
+/// user's own already. The caller ends the sessions of a user it changed,
+/// which the old login signed.
+pub async fn update_login(write: &mut Write<'_>, id: u64, login: &[u8]) -> Result<bool, Error> {
+    let mut steps = Steps::new(write);
+    let renamed = rename(&mut steps, id, login).await;
+    steps.finish(renamed)
+}
+
+async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Result<bool, Error> {
+    let found = step!(steps, user(id));
+    let Some((old, row)) = &found else {
+        return Err(Error::Refused("invalid_user_id"));
+    };
+    if old == login {
+        return Ok(false);
+    }
+    let length = mb_strlen(login);
+    if length < 3 {
+        return Err(Error::Refused("user_login_too_short"));
+    }
+    if length > 60 {
+        return Err(Error::Refused("user_login_too_long"));
+    }
+    if !register::validate_username(login) {
+        return Err(Error::Refused("invalid_username"));
+    }
+    if illegal(steps, login).await {
+        return Err(Error::Refused("invalid_username"));
+    }
+    if step!(steps, user_id_by_login(login)).is_some() {
+        return Err(Error::Refused("existing_user_login"));
+    }
+    // The plugin stores the login itself: an author URL needs a nicename.
+    let nicename = if row.nicename.eq_ignore_ascii_case(old) {
+        own_nicename(steps, &from_login(login), old).await?
+    } else {
+        row.nicename.clone()
+    };
+    let before = before_update(id, found.as_ref());
+    step!(steps, rename_user(id, old, (login, &nicename)));
+    let raw = vec![
+        ("ID".to_string(), Value::Int(id.cast_signed())),
+        ("user_login".to_string(), Value::String(login.to_vec())),
+    ];
+    profile_update(steps, id, before, raw).await;
+    Ok(true)
+}
+
+/// Whether `login` is in the `illegal_user_logins` filter's list, compared
+/// without case.
+async fn illegal(steps: &mut Steps<'_, '_, Error>, login: &[u8]) -> bool {
+    const HOOK: &str = "illegal_user_logins";
+    if !crate::actions::fired(HOOK) {
+        return false;
+    }
+    let listed = async |w: &mut Write<'_>| {
+        let none = Value::Array(Vec::new());
+        Ok::<_, Error>(crate::actions::apply_filters(w, HOOK, none, Vec::new()))
+    };
+    // `(array)` of the answer: a list's values, or the answer alone.
+    let listed = match steps.run(listed).await {
+        Value::Array(names) => names.into_iter().map(|(_, name)| name).collect(),
+        name => vec![name],
+    };
+    listed
+        .iter()
+        .any(|name| name.to_php_string().eq_ignore_ascii_case(login))
 }
 
 /// A password reset key kept for a user, for the mail that carries it.
@@ -725,19 +885,15 @@ async fn delete(
     reassign: Option<u64>,
     request: &crate::posts::Context,
 ) -> Result<bool, Error> {
-    let Some((login, _)) = step!(steps, user(id)) else {
+    let Some((login, row)) = step!(steps, user(id)) else {
         return Ok(false);
     };
-    // `do_action( 'delete_user', $id, $reassign, $user )` and, with the user
-    // gone, `deleted_user`.
-    let action = |hook: &str| {
-        let heir = reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed()));
-        let args = vec![Value::Int(id.cast_signed()), heir, wp_user(id, &login)];
-        fired(hook).then_some(args)
-    };
-    if let Some(args) = action("delete_user") {
-        fire(steps, "delete_user", args).await;
-    }
+    // `do_action( 'delete_user', $id, $reassign, $user )` and, once the user
+    // and its meta are gone, `deleted_user`.
+    let heir = reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed()));
+    let user = wp_user(id, &login, &row);
+    let args = vec![Value::Int(id.cast_signed()), heir, user];
+    fire(steps, "delete_user", args.clone()).await;
     if let Some(heir) = reassign {
         step!(steps, reassign_posts(id, heir));
         step!(steps, reassign_links(id, heir));
@@ -757,9 +913,7 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
         .await;
     step!(steps, delete_user(id));
-    if let Some(args) = action("deleted_user") {
-        fire(steps, "deleted_user", args).await;
-    }
+    fire(steps, "deleted_user", args).await;
     update_user_count(steps).await;
     Ok(true)
 }

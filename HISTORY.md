@@ -4,9 +4,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-22: Extensions insert comments of their own types and hear the user actions
 
-- An extension inserts a comment of a type its manifest lists under `[comments] types` (`comments.insert`, as `wp_insert_comment()` stores it) or a new one (`comments.new`, as `wp_new_comment()` takes it: the same duplicate and flood checks, the same sanitizing, held for moderation as PHP holds it). `wp_insert_comment` and `comment_post` reach other extensions' callbacks with PHP's arguments, checked against a golden recorded from PHP, as is a plugin's activation that inserts reviews. It is served where an extension's own writes run (activation, upgrade, uninstall and cron), not on a front end comment form
-- `user_register`, `profile_update`, `delete_user` and `deleted_user` and the login actions `wp_login`, `wp_logout`, `set_auth_cookie` and `set_logged_in_cookie` reach extensions in PHP's order. The password hash, the activation key and the email address are never passed, and the two cookie actions are sensitive hooks that need their own approval
-- Tests: the save action golden of PHP gained the comment and user cases; the login test checks the cookie arguments, their order and the logout of a visitor
+- An extension inserts a comment of a type its manifest lists under `[comments] types` (`comments.insert`, as `wp_insert_comment()` stores it) or a new one (`comments.new`, as `wp_new_comment()` takes it: the same duplicate and flood checks, the same sanitizing, held for moderation as PHP holds it), where its own post writes are served
+- A comment posted with the front end's form reaches extensions as in PHP: `preprocess_comment` (a sensitive hook) before its checks, then `wp_insert_comment` and `comment_post`, with the form's other fields read from `$_POST`, so a shop makes a product's comment a review and keeps its rating. The filter changes the author's name and URL, the text, the parent and the type, the last only to one of the plugin's `[comments] types`
+- `user_register`, `delete_user` and `deleted_user` and the login actions `wp_login`, `wp_logout`, `set_auth_cookie` and `set_logged_in_cookie` fire at PHP's places, beside `profile_update`, from hs-admin, the REST API and the registration form
+- Decided: no plugin receives a login cookie or a session token, whatever it is granted: the two cookie actions hand an empty string in their place, where PHP hands both. The password hash, the reset key, the address and the roles are never passed, and the sign in name, the profile and user meta only as the plugin's grants read them
+- Tests: the save action golden of PHP gained the comment and user cases, a posted review's rows are compared with those of PHP's plugin, and each request that writes a user is checked for its actions
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
@@ -22,6 +24,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+
+## 2026-12-18: Plugins write users' profile fields and sign in names
+
+- Built: SDK 0.9's `users` interface. Under `[users] write`, a plugin updates the profile fields it names (display name, nicename, URL, first and last name, nickname, biography) of any user through `wp_update_user()`, sanitized and unique as PHP makes them. Under `[users] login_write`, it changes a sign in name as the Change Username plugin does, with its checks; the nicename and display name follow where they were the old login, and the user's sessions end. Each field and the login change are approved apart on the Permissions screen, unchecked until then
+- The address, the password, the login through `wp_update_user()` and the roles are never written this way: a manifest naming one is refused
+- A nicename that follows a changed login is made as WordPress makes one for a new user, sanitized and no other user's, where the plugin stores the login itself: a deliberate difference, as an author's URL depends on it
+- `profile_update` now fires for every user update, with the user as it was. A hook tells an extension no more of a user than its grants read: the sign in name, the profile and each user meta key are left out of `profile_update`, the user meta actions, `retrieve_password` and `register_post` for an extension without the grant. The address, password hash, reset key and roles are left out for all
+- Tests: the rows, refusals and answers of the PHP stand-in's activation, the save actions of both writes as PHP fires them, and each check of a login change
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

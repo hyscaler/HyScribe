@@ -311,6 +311,10 @@ pub struct State {
     pub terms: Vec<String>,
     /// Each comment insert, as text (SDK 0.9): the comment's ID is its place.
     pub comments: Vec<String>,
+    /// Each user write, as text (SDK 0.9).
+    pub user_writes: Vec<String>,
+    /// The `WP_Error` code the user writes answer instead of the ID.
+    pub user_refused: Option<String>,
     /// Each statement `$wpdb` ran: its pieces, each a query and its
     /// `prepare()` arguments, or text given as it is.
     pub statements: Vec<Vec<crate::sys::db::Piece>>,

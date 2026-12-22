@@ -36,7 +36,7 @@ actions = [
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after",
+  "comment_form_logged_in_after", "comment_post",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -47,7 +47,7 @@ filters = [
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
-  "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
+  "ext_posts", "ext_users", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
@@ -61,16 +61,13 @@ filters = [
   "ext_headers", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
 ]
 shortcodes = ["ext", "ext_gone"]
-sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
+sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment"]
 
 [options]
 read = ["users_can_register"]
 
 [constants]
 read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
-
-[comments]
-types = ["review", "ext_review"]
 
 [uploads]
 files = ["ext-placeholder.png"]
@@ -122,10 +119,15 @@ send = [
   "X-Robots-Tag",
 ]
 
+[comments]
+types = ["review", "ext_review"]
+
 [users]
 profiles = true
 logins = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
+write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
+login_write = true
 
 [database]
 own = ["ext_log"]

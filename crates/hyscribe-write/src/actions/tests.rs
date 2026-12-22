@@ -37,7 +37,7 @@ use crate::users::{UserData, wp_delete_user, wp_insert_user};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
-    const FIXED: [&str; 30] = [
+    const FIXED: [&str; 31] = [
         "save_post",
         "wp_insert_post",
         "wp_after_insert_post",
@@ -64,6 +64,7 @@ fn save_action(hook: &str) -> bool {
         "edit_comment",
         "transition_comment_status",
         "comment_post",
+        "preprocess_comment",
         "deleted_comment",
         "updated_option",
         "added_option",
@@ -127,17 +128,38 @@ fn save_action(hook: &str) -> bool {
     FIXED.contains(&hook) || meta || typed || moved || termed
 }
 
-/// Records the save actions fired, each with its arguments as JSON.
+/// Records the save actions and `preprocess_comment` fired, each with its
+/// arguments as JSON, and answers the filter with the golden's changes when
+/// told to.
 #[derive(Default)]
-struct Recorder(Mutex<Vec<String>>);
+struct Recorder(Mutex<Vec<String>>, bool);
 
 impl Dispatch for Recorder {
     fn attached(&self, hook: &str) -> bool {
         save_action(hook)
     }
 
-    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
-        value
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        self.action(hook, std::slice::from_ref(&value));
+        let Value::Array(mut data) = value else {
+            return value;
+        };
+        let text = |name: &str, text: &str| (Key::String(name.into()), text_value(text));
+        let changes = [
+            text("comment_author", "Bob O\\'Neil"),
+            text("comment_author_url", "example.org"),
+            text(
+                "comment_content",
+                "It\\'s <i>new</i> <script>x</script>",
+            ),
+            text("comment_type", "ext_review"),
+            (Key::String(b"comment_parent".to_vec()), Value::Int(1)),
+        ];
+        for change in changes.into_iter().filter(|_| self.1) {
+            data.retain(|(key, _)| *key != change.0);
+            data.push(change);
+        }
+        Value::Array(data)
     }
 
     fn action(&self, hook: &str, args: &[Value]) {
@@ -152,6 +174,10 @@ impl Dispatch for Recorder {
             .unwrap_or_else(PoisonError::into_inner)
             .push(line);
     }
+}
+
+fn text_value(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
 }
 
 /// A golden line as an extension sees it: PHP's arguments without what
@@ -173,37 +199,7 @@ fn withheld(line: &str) -> String {
     if json.contains("dismissed_wp_pointers") {
         return String::new();
     }
-    let args = args.into_iter().map(served_user).collect();
     format!("{case}\t{hook}\t{}", json_list(args))
-}
-
-/// A `WP_User` as an extension is given one: its `ID` and `user_login`,
-/// the rest of its fields being the extension's to read under a grant. The
-/// golden's JSON holds the object as an array with a `cap_key`.
-fn served_user(arg: Value) -> Value {
-    let Value::Array(entries) = &arg else {
-        return arg;
-    };
-    let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    let field = |entries: &[(Key, Value)], name: &str| {
-        entries
-            .iter()
-            .find(|(found, _)| *found == key(name))
-            .map(|(_, value)| value.clone())
-    };
-    if field(entries, "cap_key").is_none() {
-        return arg;
-    }
-    let data = match field(entries, "data") {
-        Some(Value::Array(data)) => data,
-        _ => Vec::new(),
-    };
-    let picked =
-        ["ID", "user_login"].map(|name| (key(name), field(&data, name).unwrap_or(Value::Null)));
-    Value::Array(vec![
-        (key("data"), Value::Array(picked.into())),
-        (key("ID"), field(entries, "ID").unwrap_or(Value::Null)),
-    ])
 }
 
 /// Arguments as the JSON list the golden keeps.
@@ -289,7 +285,7 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             };
             wp_insert_post(write, ctx, future).await.unwrap()
         }
-        "user-update" | "user-delete" | "user-delete-reassign" => {
+        "user-insert-update" | "user-delete" | "user-delete-reassign" => {
             wp_insert_user(write, &oracle_user()).await.unwrap()
         }
         "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
@@ -428,7 +424,7 @@ async fn act(
                 wp_insert_post(write, ctx, args).await.map(drop)
             }
             "user-insert" => wp_insert_user(write, &oracle_user()).await.map(drop),
-            "user-update" => {
+            "user-insert-update" => {
                 let change = UserData {
                     id: state,
                     user_login: oracle_user().user_login,
@@ -494,6 +490,24 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
+        "user-update" => {
+            let data = crate::users::UserData {
+                id: 1,
+                display_name: Some(b"Ann <b>Admin</b>".to_vec()),
+                first_name: Some(b"Ann".to_vec()),
+                user_url: Some(b"example.test/ann".to_vec()),
+                description: Some(b"Bio".to_vec()),
+                ..crate::users::UserData::default()
+            };
+            crate::users::wp_update_user(write, &data)
+                .await
+                .map_err(boxed)?;
+        }
+        "user-login" => {
+            crate::users::update_login(write, 1, b"oracle-admin")
+                .await
+                .map_err(boxed)?;
+        }
         "option-add" => {
             let value = Value::Array(vec![(Key::String(b"a".to_vec()), Value::Int(1))]);
             add_option(write, "ext_new", &value, None)
@@ -545,14 +559,14 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
-        "comment-new" => {
+        "comment-new" | "comment-preprocess" => {
             let comment = NewComment {
                 post_id: 1,
-                author: b"Ann".to_vec(),
+                author: b"Ann O'Neil".to_vec(),
                 author_email: b"ann@example.com".to_vec(),
-                content: b"Great <b>stuff</b>".to_vec(),
+                content: b"Great <b>stuff</b>, it's \"new\"".to_vec(),
                 author_ip: b"127.0.0.1".to_vec(),
-                agent: b"HyScribe Test".to_vec(),
+                agent: b"HyScribe's Test".to_vec(),
                 comment_type: "review".into(),
                 ..NewComment::default()
             };
@@ -692,7 +706,7 @@ async fn writes_fire_php_s_save_actions() {
         number_from(&db, 1000).await;
         let ctx = admin();
         let start = ctx.now;
-        let recorder = Arc::new(Recorder::default());
+        let recorder = Arc::new(Recorder(Mutex::default(), name == "comment-preprocess"));
         let mut write = writer.begin().await.unwrap();
         let state = setup(name, &mut write, &ctx).await;
         act(name, &mut write, (&ctx, state), &recorder)
@@ -854,16 +868,35 @@ fn secrets_never_reach_an_extension() {
     assert!(redacted("updated_option", vec![text("blogname")]).is_some());
     let field = |name: &str| (Key::String(name.as_bytes().to_vec()), text("secret"));
     let names = ["user_pass", "user_activation_key", "post_password"];
-    let more = ["comment_author_email", "comment_author_IP", "ID"];
-    let fields: Vec<_> = names.iter().chain(&more).map(|name| field(name)).collect();
+    let more = [
+        "comment_author_email",
+        "comment_author_IP",
+        "user_email",
+        "ID",
+    ];
+    let mut fields: Vec<_> = names.iter().chain(&more).map(|name| field(name)).collect();
+    // A `WP_User` holds its row one level down.
+    let data = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: fields.clone(),
+    };
+    fields.push((Key::String(b"data".to_vec()), data));
     let user = Value::Object {
         class: b"WP_User".to_vec(),
         properties: fields.clone(),
     };
     let args = vec![user, Value::Array(fields), text("user_pass")];
     let given = redacted("profile_update", args).unwrap();
-    let expected = r#"[{"ID":"secret"},{"ID":"secret"},"user_pass"]"#;
+    let expected = r#"[{"ID":"secret","data":{"ID":"secret"}},{"ID":"secret","data":{"ID":"secret"}},"user_pass"]"#;
     assert_eq!(json_list(given), expected);
+    // A user's roles are never read: `profile_update` leaves them out.
+    let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
+    let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
+    for hook in ["profile_update", "user_register", "delete_user", "deleted_user"] {
+        let given = redacted(hook, fields()).unwrap();
+        assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#, "{hook}");
+    }
+    assert_eq!(redacted("save_post", fields()), Some(fields()));
 }
 
 /// A secret option's change and a missing post's trashing fire nothing.

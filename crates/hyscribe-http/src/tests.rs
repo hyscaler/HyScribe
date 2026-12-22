@@ -5516,6 +5516,7 @@ pub(crate) mod comment_form;
 pub(crate) mod old_slug;
 pub(crate) mod private_views;
 pub(crate) mod toolbar;
+mod user_actions;
 pub(crate) mod users_sitemap;
 
 /// `AUTHOR_ARCHIVES` off, the default: every author-shaped request answers

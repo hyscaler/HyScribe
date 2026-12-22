@@ -612,6 +612,12 @@ types = [\"review\", \"ext_review\"]
         .replace(constants, "")
         .replace(uploads, "")
         .replace(comments, "");
+    let earlier: String = earlier
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line.starts_with("write = [\"user_nicename\"") && *line != "login_write = true\n"
+        })
+        .collect();
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",

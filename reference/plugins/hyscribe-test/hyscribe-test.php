@@ -25,7 +25,9 @@
  *   trashes, untrashes and deletes them, as the extension's post writes do;
  *   while it is `user-options`, activation writes the acting user's options
  *   and keeps what they read back in `ext_locale`; while it is `dates`, it
- *   keeps what the date functions answer there;
+ *   keeps what the date functions answer there; while it is `user-writes`,
+ *   it writes the profile fields of `[users] write` and changes a sign in
+ *   name as `[users] login_write` does, keeping the answers there;
  *   while it is `locale`, activation adds `ext_locale`, what the locale
  *   calls answer in an action; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`; while
@@ -239,6 +241,9 @@ register_activation_hook(
 		if ( 'dates' === get_option( 'ext_hooks' ) ) {
 			add_option( 'ext_locale', hyscribe_test_shown( hyscribe_test_dates() ) );
 		}
+		if ( 'user-writes' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', hyscribe_test_shown( hyscribe_test_user_writes() ) );
+		}
 		if ( 'locale' === get_option( 'ext_hooks' ) ) {
 			add_option( 'ext_locale', hyscribe_test_locales() );
 		}
@@ -443,6 +448,32 @@ function hyscribe_test_open_reviews() {
 	);
 }
 
+// While `ext_hooks` is `reviews`, as a shop makes a comment posted on a
+// product a review: its type, and the rating posted with the form as meta.
+add_filter(
+	'preprocess_comment',
+	function ( $data ) {
+		if ( 'reviews' === get_option( 'ext_hooks' ) && 'comment' === $data['comment_type'] ) {
+			$data['comment_type'] = 'review';
+		}
+		return $data;
+	},
+	1
+);
+add_action(
+	'comment_post',
+	function ( $id ) {
+		if ( 'reviews' !== get_option( 'ext_hooks' ) || ! isset( $_POST['rating'] ) ) {
+			return;
+		}
+		$rating = (int) $_POST['rating'];
+		if ( $rating >= 1 && $rating <= 5 ) {
+			add_comment_meta( $id, '_ext_rating', $rating, true );
+		}
+	},
+	1
+);
+
 // The posts activation writes and edits in the `edits` state, as the
 // extension writes them: revisions, slugs, the trash and deletes.
 function hyscribe_test_edit_posts() {
@@ -505,6 +536,79 @@ function hyscribe_test_edit_posts() {
 // Values joined by `|`, `false` printed as such.
 function hyscribe_test_shown( $values ) {
 	return implode( '|', array_map( fn( $value ) => false === $value ? 'false' : strval( $value ), $values ) );
+}
+
+// The user `$id`'s login changed to `$login` as the extension's `[users]
+// login_write` changes it: the Change Username plugin's checks and its three
+// updates, which move the nicename and display name only where they were the
+// old login (the login itself, which HyScribe sanitizes as wp_insert_user()
+// does), then the user cache cleared, `profile_update` and the user's
+// sessions ended. The ID, or a WP_Error of the check it failed.
+function hyscribe_test_update_login( $id, $login ) {
+	global $wpdb;
+	$before = get_userdata( $id );
+	if ( ! $before ) {
+		return new WP_Error( 'invalid_user_id' );
+	}
+	$old = $before->user_login;
+	if ( $old === $login ) {
+		return $id;
+	}
+	if ( mb_strlen( $login ) < 3 ) {
+		return new WP_Error( 'user_login_too_short' );
+	}
+	if ( mb_strlen( $login ) > 60 ) {
+		return new WP_Error( 'user_login_too_long' );
+	}
+	$illegal = array_map( 'strtolower', (array) apply_filters( 'illegal_user_logins', array() ) );
+	if ( ! validate_username( $login ) || in_array( strtolower( $login ), $illegal, true ) ) {
+		return new WP_Error( 'invalid_username' );
+	}
+	if ( username_exists( $login ) ) {
+		return new WP_Error( 'existing_user_login' );
+	}
+	foreach ( array( 'user_login', 'user_nicename', 'display_name' ) as $column ) {
+		$wpdb->query( $wpdb->prepare( "UPDATE $wpdb->users SET $column = %s WHERE ID = %d AND $column = %s", $login, $id, $old ) );
+	}
+	clean_user_cache( $before );
+	do_action(
+		'profile_update',
+		$id,
+		$before,
+		array(
+			'ID'         => $id,
+			'user_login' => $login,
+		)
+	);
+	WP_Session_Tokens::get_instance( $id )->destroy_all();
+	return $id;
+}
+
+// The profile fields and logins the extension writes while `ext_hooks` is
+// `user-writes`: its refusals, then the fields of user 1, then its login,
+// which the display name follows and the changed nicename does not.
+function hyscribe_test_user_writes() {
+	$answer = fn( $done ) => is_wp_error( $done ) ? $done->get_error_code() : $done;
+	$fields = array(
+		'ID'            => 1,
+		'user_nicename' => 'Ann Admin',
+		'user_url'      => 'example.test/ann',
+		'first_name'    => 'Ann\\\'s',
+		'last_name'     => '<b>Admin</b>',
+		'nickname'      => 'annie',
+		'description'   => 'Bio <script>x()</script> <em>kept</em>',
+	);
+	return array(
+		$answer( wp_update_user( array( 'ID' => 999, 'nickname' => 'none' ) ) ),
+		$answer( hyscribe_test_update_login( 999, 'nobody' ) ),
+		$answer( hyscribe_test_update_login( 1, 'ab' ) ),
+		$answer( hyscribe_test_update_login( 1, str_repeat( 'a', 61 ) ) ),
+		$answer( hyscribe_test_update_login( 1, 'Ann Admin!' ) ),
+		$answer( hyscribe_test_update_login( 1, 'ADMIN' ) ),
+		$answer( hyscribe_test_update_login( 1, 'admin' ) ),
+		$answer( wp_update_user( $fields ) ),
+		$answer( hyscribe_test_update_login( 1, 'oracle-admin' ) ),
+	);
 }
 
 // What the date functions answer in the site's zone, as the extension asks them.
@@ -2716,6 +2820,7 @@ function hyscribe_test_save_actions() {
 			'edit_comment',
 			'transition_comment_status',
 			'comment_post',
+			'preprocess_comment',
 			'deleted_comment',
 			'updated_option',
 			'added_option',
@@ -2758,7 +2863,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 			global $wpdb;
 			static $busy = false;
 			// An action has been counted by now; a filter of the same name has not.
-			if ( $busy || ! did_action( $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+			if ( $busy || ( ! did_action( $hook ) && 'preprocess_comment' !== $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
 				return;
 			}
 			$busy = true;

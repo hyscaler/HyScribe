@@ -30,7 +30,7 @@ use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, comments, constants, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
-    urls, user_options, widgets,
+    urls, user_options, users, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -167,6 +167,9 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        Users => users_round,
+        ReviewType => review_type,
+        ReviewRating => review_rating,
     }
 }
 
@@ -620,6 +623,35 @@ fn open_reviews() -> Result<(), SdkError> {
         again.err().unwrap_or_else(|| "false".into())
     );
     options::add("ext_locale", &Value::Text(kept), None).map(drop)
+}
+
+/// `preprocess_comment` while `ext_hooks` is `reviews`: a comment is a
+/// review, as a shop makes one posted on a product.
+fn review_type(args: Vec<Value>) -> Answer {
+    let data = args.into_iter().next().unwrap_or(Value::Null);
+    if switched().as_deref() != Some("reviews") {
+        return Ok(data);
+    }
+    let kind = |kind: &str| format!("\"comment_type\":\"{kind}\"");
+    Ok(match data {
+        Value::Json(data) => Value::Json(data.replace(&kind("comment"), &kind("review"))),
+        data => data,
+    })
+}
+
+/// `comment_post` while `ext_hooks` is `reviews`: the rating posted with the
+/// form, 1 to 5, kept in the comment's meta.
+fn review_rating(args: Vec<Value>) -> Answer {
+    let (Some(Value::Int(id)), Some("reviews")) = (args.first(), switched().as_deref()) else {
+        return Ok(Value::Null);
+    };
+    let post = superglobals::post().map_err(why)?;
+    let posted = post.split_once("\"rating\":\"").and_then(|(_, rest)| rest.split_once('"'));
+    let rating = posted.and_then(|(rating, _)| rating.parse().ok());
+    if let Some(rating @ 1..=5) = rating {
+        meta::add(ObjectKind::Comment, *id as u64, "_ext_rating", &Value::Int(rating), true).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 /// The comment inserts outside an action and the lifecycle, and what their
@@ -3568,6 +3600,17 @@ fn posts_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// The user writes, granted or not, and a failing one.
+fn users_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &users::wp_update_user(4, &[("nickname", "n"), ("description", "d")]),
+        &users::wp_update_user(4, &[("nickname", "n"), ("user_email", "e@a.test")]),
+        &users::wp_update_user(4, &[("display_name", "D")]),
+        &users::update_login(4, "bob"),
+        &users::update_login(4, "fail"),
+    ])
+}
+
 /// The posts activation writes and edits while `ext_hooks` is `edits`, as
 /// the PHP plugin does: revisions, slugs, the trash and deletes.
 fn edit_posts() -> Result<(), SdkError> {
@@ -3606,6 +3649,37 @@ fn shown(value: Option<&Value>) -> String {
         Some(Value::Int(n)) => n.to_string(),
         _ => "false".into(),
     }
+}
+
+/// The profile fields and logins activation writes while `ext_hooks` is
+/// `user-writes`, their answers kept in `ext_locale` as the PHP plugin keeps
+/// them: its refusals, then user 1's fields, then its login.
+fn write_users() -> Result<(), SdkError> {
+    let fields = [
+        ("user_nicename", "Ann Admin"),
+        ("user_url", "example.test/ann"),
+        ("first_name", "Ann\\'s"),
+        ("last_name", "<b>Admin</b>"),
+        ("nickname", "annie"),
+        ("description", "Bio <script>x()</script> <em>kept</em>"),
+    ];
+    let long = "a".repeat(61);
+    let answers = [
+        users::wp_update_user(999, &[("nickname", "none")])?,
+        users::update_login(999, "nobody")?,
+        users::update_login(1, "ab")?,
+        users::update_login(1, &long)?,
+        users::update_login(1, "Ann Admin!")?,
+        users::update_login(1, "ADMIN")?,
+        users::update_login(1, "admin")?,
+        users::wp_update_user(1, &fields)?,
+        users::update_login(1, "oracle-admin")?,
+    ];
+    let shown: Vec<String> = answers
+        .into_iter()
+        .map(|answer| answer.map_or_else(|code| code, |id| id.to_string()))
+        .collect();
+    options::add("ext_locale", &Value::Text(shown.join("|")), None).map(drop)
 }
 
 /// What the date functions answer in the site's zone while `ext_hooks` is
@@ -4110,7 +4184,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 82] = [
+const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4158,6 +4232,7 @@ const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("ext_context", Cb::Context, 10, 1),
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
+    ("preprocess_comment", Cb::ReviewType, 1, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
     ("ext_sql", Cb::Sql, 10, 4),
@@ -4292,6 +4367,7 @@ impl Plugin for Guest {
             hooks::on_action(hook, Cb::CformAction, 10, accepted).map_err(why)?;
         }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
+        hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
@@ -4306,6 +4382,7 @@ impl Plugin for Guest {
         hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
+        hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
@@ -4419,6 +4496,7 @@ impl Plugin for Guest {
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),
                     Some("dates") => record_dates().map_err(why),
+                    Some("user-writes") => write_users().map_err(why),
                     // Signing with its own scheme stores the site's key.
                     Some("hash") => {
                         let signed = format::wp_hash_scheme("admin1", "ext_scheme");

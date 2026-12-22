@@ -95,25 +95,37 @@ const WITHHELD: [&[u8]; 6] = [
     b"user_email",
 ];
 
-/// `WP_User` as an action hands it to an extension: its `ID`, and its `data`
-/// of the `ID` as text and the `user_login`. The password hash, the
-/// activation key and the address never cross; the other fields are the
-/// extension's to read with a grant.
-pub fn wp_user(id: u64, login: &[u8]) -> Value {
-    let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    let data = Value::Object {
-        class: b"stdClass".to_vec(),
-        properties: vec![
-            (key("ID"), Value::String(id.to_string().into_bytes())),
-            (key("user_login"), Value::String(login.to_vec())),
-        ],
+/// The actions a write hands a user or a user's fields.
+const USER_ACTIONS: [&str; 4] = [
+    "delete_user",
+    "deleted_user",
+    "profile_update",
+    "user_register",
+];
+
+/// A user's roles and capabilities, which the [`USER_ACTIONS`] hand no
+/// extension, as none reads another user's.
+const ROLES: [&[u8]; 5] = [b"caps", b"cap_key", b"roles", b"allcaps", b"role"];
+
+/// `value` without the [`WITHHELD`] fields, nor with `user` a user's
+/// [`ROLES`], at any depth: a `WP_User` holds its row in `data`.
+pub(crate) fn withheld(value: Value, user: bool) -> Value {
+    let keep = |(key, _): &(Key, Value)| {
+        !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..])
+            || user && ROLES.contains(&&name[..]))
     };
-    Value::Object {
-        class: b"WP_User".to_vec(),
-        properties: vec![
-            (key("data"), data),
-            (key("ID"), Value::Int(id.cast_signed())),
-        ],
+    let strip = |entries: Vec<(Key, Value)>| {
+        let kept = entries.into_iter().filter(keep);
+        kept.map(|(key, value)| (key, withheld(value, user)))
+            .collect()
+    };
+    match value {
+        Value::Object { class, properties } => Value::Object {
+            class,
+            properties: strip(properties),
+        },
+        Value::Array(entries) => Value::Array(strip(entries)),
+        other => other,
     }
 }
 
@@ -134,15 +146,8 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));
-    let args = args.into_iter().map(|arg| match arg {
-        Value::Object { class, properties } => Value::Object {
-            class,
-            properties: properties.into_iter().filter(keep).collect(),
-        },
-        Value::Array(entries) => Value::Array(entries.into_iter().filter(keep).collect()),
-        other => other,
-    });
+    let user = USER_ACTIONS.contains(&hook);
+    let args = args.into_iter().map(|arg| withheld(arg, user));
     Some(args.collect())
 }
 

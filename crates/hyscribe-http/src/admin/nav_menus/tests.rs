@@ -57,6 +57,11 @@ fn registering(site: Arc<Site>, dir: &std::path::Path, variant: &str) -> Arc<Sit
             let footer = ("footer".into(), "Footer".into());
             Some(ThemeCall::NavMenus(vec![primary, footer]))
         }
+        "m48five" => {
+            let places = ["primary", "two", "three", "four", "five"];
+            let places = places.map(|name| (name.into(), "A place".into()));
+            Some(ThemeCall::NavMenus(places.to_vec()))
+        }
         "m48sidebar" => Some(ThemeCall::Sidebar(Value::Array(vec![
             (Key::String(b"name".to_vec()), text("Side")),
             (Key::String(b"id".to_vec()), text("side")),
@@ -203,6 +208,10 @@ async fn asked_with(
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, cookies);
         headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8081"));
+        // A phone, for the requests that say so.
+        if uri.ends_with("?phone") {
+            headers.insert("sec-ch-ua-mobile", HeaderValue::from_static("?1"));
+        }
         let form = parse_str(body.as_bytes());
         let parsed: Uri = uri.parse().unwrap();
         let asking = Asking {
@@ -386,8 +395,8 @@ async fn a_view_keeps_what_php_keeps() {
         .collect();
     let kept = kept_meta().await;
     let values: Vec<&str> = kept.iter().map(|(_, value)| value.as_str()).collect();
-    // Main is the first menu by name there, the menu 903 here.
-    assert_eq!(values, ["903", php[1], php[2]]);
+    // Main is the first menu by name there, the menu 908 here.
+    assert_eq!(values, ["908", php[1], php[2]]);
     assert_eq!(
         get(&site, &cookies, "/hs-admin/nav-menus?menu=902").await,
         200
@@ -473,4 +482,82 @@ async fn an_extension_s_fields_reach_its_callbacks() {
         let sent = post.get_path(&["ext-field", "921"]);
         assert_eq!(sent.and_then(Value::as_bytes), field);
     }
+}
+
+/// Text that is not UTF-8 is not saved, and a table gone before the view's
+/// writes, or before its reads, says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_database_refuses() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path(), ["m48two", "content", "administrator"]).await;
+    let nonce = session_nonce(&site, &cookies, "update-nav_menu").await;
+    let body = format!(
+        "action=update&menu=902&menu-name=Side&update-nav-menu-nonce={nonce}&menu-item-db-id[921]=921&menu-item-title[921]=%FF"
+    );
+    let request = ("POST", "/hs-admin/nav-menus".to_string(), body);
+    assert_eq!(asked(&site, &cookies, request).await.0, 501);
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let read_only = Arc::new(Site {
+        writer: None,
+        running: site.running.clone(),
+        ..site.reloaded().await.unwrap()
+    });
+    for (site, table) in [(&site, "postmeta"), (&read_only, "postmeta")] {
+        let away = format!("RENAME TABLE wp_{table} TO wp_{table}_away");
+        run_sql(&db, away).await.unwrap();
+        let view = ("GET", "/hs-admin/nav-menus".to_string(), String::new());
+        let (_, _, page) = asked(site, &cookies, view).await;
+        let back = format!("RENAME TABLE wp_{table}_away TO wp_{table}");
+        run_sql(&db, back).await.unwrap();
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+    }
+}
+
+/// A database that fails before the view's writes begin ends the view.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_begin_ends_the_view() {
+    let site = crate::tests::oracle_site().await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let failed = write.option_value("home").await.unwrap_err();
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = Admin::reading(&reads, &site, hyscribe_model::User::default());
+    let kept = keep(Err(failed), &admin, &[]).await;
+    assert!(matches!(kept, Err(Error::Db(_))));
+}
+
+/// A phone gets touch events, and a theme without post formats no box for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screen_follows_the_browser_and_the_theme() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path(), ["m48two", "content", "administrator"]).await;
+    let get = |uri: &str| ("GET", uri.to_string(), String::new());
+    let touch = "id=\"jquery-touch-punch-js\"";
+    let formats = "id=\"add-post_format\"";
+    let (_, _, page) = asked(&site, &cookies, get("/hs-admin/nav-menus")).await;
+    assert!(!page.contains(touch) && page.contains(formats));
+    let (_, _, page) = asked(&site, &cookies, get("/hs-admin/nav-menus?phone")).await;
+    assert!(page.contains(touch));
+    let running = site.running.clone();
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let gone = "UPDATE wp_options SET option_value = 'gone' WHERE option_name = 'stylesheet'";
+    run_sql(&db, gone.into()).await.unwrap();
+    let other = site.reloaded().await.unwrap();
+    let other = Arc::new(Site { running, ..other });
+    let (status, _, page) = asked(&other, &cookies, get("/hs-admin/nav-menus")).await;
+    assert_eq!(status, 200);
+    assert!(!page.contains(formats));
 }

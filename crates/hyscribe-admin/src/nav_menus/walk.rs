@@ -74,3 +74,40 @@ pub(super) fn walk(items: &[Item]) -> Vec<Step<'_>> {
     }
     steps
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The steps of items given by ID and parent.
+    fn steps(items: &[(&str, &str)]) -> String {
+        let items = items.iter().map(|(id, parent)| Item {
+            title: id.as_bytes().to_vec(),
+            node: (id.as_bytes().to_vec(), parent.as_bytes().to_vec()),
+            ..Item::default()
+        });
+        let items: Vec<Item> = items.collect();
+        let steps = walk(&items).into_iter().map(|step| match step {
+            Step::Start(item, depth) => format!("<{}:{depth}", crate::text(&item.title)),
+            Step::Open(depth) => format!("({depth}"),
+            Step::Close(depth) => format!("){depth}"),
+            Step::End => ">".into(),
+        });
+        steps.collect::<Vec<_>>().join("")
+    }
+
+    /// `Walker::walk()`: children under their parent in order, orphans last
+    /// and flat, and without an item at the top the root's siblings there.
+    #[test]
+    fn items_are_walked_as_php_walks_them() {
+        assert_eq!(steps(&[]), "");
+        let nested = [("1", "0"), ("2", "1"), ("3", "2"), ("4", "1"), ("5", "")];
+        assert_eq!(steps(&nested), "<1:0(0<2:1(1<3:2>)1><4:1>)0><5:0>");
+        let orphans = [("1", "0"), ("2", "9"), ("3", "2"), ("4", "9")];
+        assert_eq!(steps(&orphans), "<1:0><2:0><4:0><3:0>");
+        // The root is the first whose parent is not listed, else the first.
+        let rootless = [("3", "2"), ("2", "9"), ("4", "9")];
+        assert_eq!(steps(&rootless), "<2:0(0<3:1>)0><4:0>");
+        assert_eq!(steps(&[("1", "2"), ("2", "1")]), "<1:0(0<2:1>)0>");
+    }
+}

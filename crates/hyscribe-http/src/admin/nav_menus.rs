@@ -63,9 +63,8 @@ pub(super) fn answer(admin: &Admin, request: &Request) -> Response {
         return refused(admin.reads.public(), refusal);
     }
     // An extension's callbacks read its own fields of the items from `$_POST`.
-    if let Some(running) = &admin.site.running {
-        running.superglobals.set_post(Value::Array(form.clone()));
-    }
+    let running = admin.site.running.iter();
+    running.for_each(|running| running.superglobals.set_post(Value::Array(form.clone())));
     let Some(handler) = handler(&action, &posted) else {
         let selected = asked.request("menu").map_or(0, Value::to_int);
         let done = Done {
@@ -84,14 +83,11 @@ pub(super) fn answer(admin: &Admin, request: &Request) -> Response {
         Err(err) => failed(admin, err),
         Ok(Outcome::Redirect(to)) => super::redirect(screen_headers(), to.as_bytes()),
         Ok(Outcome::Screen(done)) => {
-            let site = match runtime.block_on(admin.site.reloaded()) {
-                Ok(site) => Site {
-                    running: admin.site.running.clone(),
-                    ..site
-                },
-                Err(err) => return failed(admin, err.into()),
-            };
-            shown(admin, &site, request, done)
+            let site = runtime.block_on(admin.site.reloaded()).map(|site| Site {
+                running: admin.site.running.clone(),
+                ..site
+            });
+            shown(admin, site.as_ref().unwrap_or(admin.site), request, done)
         }
     }
 }

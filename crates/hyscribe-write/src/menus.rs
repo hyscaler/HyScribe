@@ -7,7 +7,7 @@
 
 use hyscribe_db::{DbError, Meta, PostFields, TermRow, Write};
 use hyscribe_kses::{esc_html, esc_url_raw, sanitize_html_class, sanitize_key};
-use hyscribe_phpser::{Key, Value, absint, addslashes, php_trim, stripslashes, wp_slash};
+use hyscribe_phpser::{Key, Value, absint, addslashes, lookup, php_trim, stripslashes, wp_slash};
 
 use crate::Error;
 use crate::actions::do_action;
@@ -18,10 +18,10 @@ use crate::posts::{
     Context, PostArgs, current_time, wp_delete_post, wp_insert_post, wp_update_post,
 };
 use crate::terms::{
-    Deletion, Taxonomy, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
-    wp_set_object_terms, wp_update_term,
+    Taxonomy, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term, wp_set_object_terms,
+    wp_update_term,
 };
-use crate::themes::{nav_menu_locations, set_nav_menu_locations};
+use crate::themes::{nav_menu_locations, set, set_nav_menu_locations};
 
 /// Why a menu or an item was not saved.
 #[derive(Debug)]
@@ -264,7 +264,7 @@ pub async fn wp_delete_nav_menu(
     for item in write.term_object_ids(menu.term_taxonomy_id).await? {
         wp_delete_post(write, ctx, item, false).await?;
     }
-    let deleted = wp_delete_term(write, Taxonomy::NavMenu, menu.term_id).await?;
+    wp_delete_term(write, Taxonomy::NavMenu, menu.term_id).await?;
     let mut locations = nav_menu_locations(write, theme).await?;
     for (_, at) in &mut locations {
         if *at == id_value(menu.term_id) {
@@ -272,9 +272,7 @@ pub async fn wp_delete_nav_menu(
         }
     }
     set_nav_menu_locations(write, theme, locations).await?;
-    if deleted == Deletion::Deleted {
-        do_action(write, "wp_delete_nav_menu", vec![id_value(menu.term_id)]);
-    }
+    do_action(write, "wp_delete_nav_menu", vec![id_value(menu.term_id)]);
     Ok(true)
 }
 
@@ -515,7 +513,7 @@ pub async fn wp_save_nav_menu_items(
         }
         let given = data.get_str("menu-item-db-id").map_or(0, Value::to_int);
         let id = match at {
-            Key::Int(at) if *at == given && given > 0 => given,
+            Key::Int(at) if *at == given => given.max(0),
             _ => 0,
         };
         let item = MenuItem::read(&|name| {
@@ -540,7 +538,7 @@ pub async fn update_menu_items(
     id: i64,
     post: &[(Key, Value)],
 ) -> Result<Vec<MenuError>, Error> {
-    let field = |name: &str| hyscribe_phpser::lookup(post, name);
+    let field = |name: &str| lookup(post, name);
     let menu = menu_object(write, id).await?;
     let mut left = match &menu {
         Some(menu) => menu_items(write, menu, &SAVED).await?,
@@ -585,40 +583,31 @@ async fn save_auto_add(write: &mut Write<'_>, id: i64, on: bool) -> Result<(), E
         // PHP casts an option not set, `false`, to a list of it.
         other => vec![(Key::Int(0), other)],
     };
-    let name = key("auto_add");
-    let place = match options.iter().position(|(known, _)| *known == name) {
-        Some(place) => place,
-        None => {
-            options.push((name, Value::Array(Vec::new())));
-            options.len() - 1
+    let list = lookup(&options, "auto_add").and_then(Value::as_array);
+    let mut list = list.unwrap_or_default().to_vec();
+    let at = list.iter().position(|(_, menu)| *menu == Value::Int(id));
+    match (at, on) {
+        (None, true) => {
+            let next = list.iter().filter_map(|(key, _)| match key {
+                Key::Int(key) => Some(key + 1),
+                Key::String(_) => None,
+            });
+            let next = next.max().unwrap_or_default();
+            list.push((Key::Int(next), Value::Int(id)));
         }
-    };
-    let menus = write.term_parents("nav_menu").await?;
-    if let Some((_, value)) = options.get_mut(place) {
-        let mut list = value.as_array().unwrap_or_default().to_vec();
-        let at = list.iter().position(|(_, menu)| *menu == Value::Int(id));
-        match (at, on) {
-            (None, true) => {
-                let next = list.iter().filter_map(|(key, _)| match key {
-                    Key::Int(key) => Some(key + 1),
-                    Key::String(_) => None,
-                });
-                let next = next.max().unwrap_or_default();
-                list.push((Key::Int(next), Value::Int(id)));
-            }
-            (Some(at), false) => {
-                list.remove(at);
-            }
-            _ => {}
+        (Some(at), false) => {
+            list.remove(at);
         }
-        list.retain(|(_, menu)| {
-            let menu = menu.to_php_string();
-            menus
-                .iter()
-                .any(|(id, _)| id.to_string().as_bytes() == menu)
-        });
-        *value = Value::Array(list);
+        _ => {}
     }
+    let menus = write.term_parents("nav_menu").await?;
+    list.retain(|(_, menu)| {
+        let menu = menu.to_php_string();
+        menus
+            .iter()
+            .any(|(id, _)| id.to_string().as_bytes() == menu)
+    });
+    set(&mut options, key("auto_add"), Value::Array(list));
     let options = Value::Array(options);
     update_option(write, "nav_menu_options", &options, Some(Autoload::Off)).await?;
     Ok(())

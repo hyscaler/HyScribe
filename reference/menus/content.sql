@@ -2,8 +2,8 @@
 -- The site of reference/menus/golden.sh's `content` state: three classic
 -- menus, one with an item of each kind, nested, pending and invalid, pages
 -- under pages and terms.
-INSERT INTO `wp_terms` VALUES (901,'Main &lt;b&gt;&amp;&lt;/b&gt; menu','main',0),(902,'Side','side',0),(903,'A menu whose name is longer than the forty characters listed &amp; more','long',0),(904,'News','news',0),(905,'Local <b>','local',0),(906,'A tag & more','a-tag',0),(907,'Used tag','used-tag',0);
-INSERT INTO `wp_term_taxonomy` VALUES (901,901,'nav_menu','',0,9),(902,902,'nav_menu','',0,1),(903,903,'nav_menu','',0,0),(904,904,'category','About \'news\'\nand "more"',0,1),(905,905,'category','',904,0),(906,906,'post_tag','',0,0),(907,907,'post_tag','',0,1);
+INSERT INTO `wp_terms` VALUES (901,'Main &lt;b&gt;&amp;&lt;/b&gt; menu','main',0),(902,'Side','side',0),(903,'A menu whose name is longer than the forty characters listed &amp; more','long',0),(904,'News','news',0),(905,'Local <b>','local',0),(906,'A tag & more','a-tag',0),(907,'Used tag','used-tag',0),(908,'77','88',0),(909,'post-format-aside','post-format-aside',0);
+INSERT INTO `wp_term_taxonomy` VALUES (901,901,'nav_menu','',0,9),(902,902,'nav_menu','',0,6),(903,903,'nav_menu','',0,0),(904,904,'category','About \'news\'\nand "more"',0,1),(905,905,'category','',904,0),(906,906,'post_tag','',0,0),(907,907,'post_tag','',0,1),(908,908,'nav_menu','',0,0),(909,909,'post_format','',0,1);
 INSERT INTO `wp_posts` VALUES (911,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','911','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=911',1,'nav_menu_item','',0),
 (912,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','A <em>description</em> & "more"','It\'s "a" <b>link</b> & more \\ here','A "tip"','publish','closed','closed','','912','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=912',2,'nav_menu_item','',0),
 (913,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','913','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=913',3,'nav_menu_item','',0),
@@ -109,5 +109,50 @@ INSERT INTO `wp_postmeta` VALUES (9500,911,'_menu_item_type','post_type'),
 (9585,921,'_menu_item_classes','a:1:{i:0;s:0:"";}'),
 (9586,921,'_menu_item_xfn',''),
 (9587,921,'_menu_item_url','/side');
-INSERT INTO `wp_term_relationships` VALUES (911,901,0),(912,901,0),(913,901,0),(914,901,0),(915,901,0),(916,901,0),(917,901,0),(918,901,0),(919,901,0),(920,901,0),(921,902,0),(934,904,0),(934,907,0);
+INSERT INTO `wp_term_relationships` VALUES (911,901,0),(912,901,0),(913,901,0),(914,901,0),(915,901,0),(916,901,0),(917,901,0),(918,901,0),(919,901,0),(920,901,0),(921,902,0),(934,904,0),(934,907,0),(934,909,0),(922,902,0),(923,902,0),(924,902,0),(925,902,0),(926,902,0);
 INSERT INTO `wp_options` (option_name, option_value, autoload) VALUES ('theme_mods_twentytwentyfive','a:1:{s:18:"nav_menu_locations";a:3:{s:7:"primary";i:901;s:4:"gone";i:901;s:6:"footer";i:902;}}','auto'),('nav_menu_options','a:1:{s:8:"auto_add";a:1:{i:0;i:901;}}','off');
+INSERT INTO `wp_posts` VALUES (922,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','922','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=922',2,'nav_menu_item','',0),
+(923,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','Books','','publish','closed','closed','','923','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=923',3,'nav_menu_item','',0),
+(924,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','924','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=924',4,'nav_menu_item','',0),
+(925,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','925','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=925',5,'nav_menu_item','',0),
+(926,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','','','','publish','closed','closed','','926','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=926',6,'nav_menu_item','',0);
+INSERT INTO `wp_postmeta` VALUES (9700,922,'_menu_item_type','post_type_archive'),
+(9701,922,'_menu_item_menu_item_parent','0'),
+(9702,922,'_menu_item_object_id','-10'),
+(9703,922,'_menu_item_object','page'),
+(9704,922,'_menu_item_target',''),
+(9705,922,'_menu_item_classes','s:3:"one";'),
+(9706,922,'_menu_item_xfn',''),
+(9707,922,'_menu_item_url',''),
+(9708,923,'_menu_item_type','post_type_archive'),
+(9709,923,'_menu_item_menu_item_parent','0'),
+(9710,923,'_menu_item_object_id','-11'),
+(9711,923,'_menu_item_object','book'),
+(9712,923,'_menu_item_target',''),
+(9713,923,'_menu_item_classes','two'),
+(9714,923,'_menu_item_xfn',''),
+(9715,923,'_menu_item_url',''),
+(9716,924,'_menu_item_type','taxonomy'),
+(9717,924,'_menu_item_menu_item_parent','0'),
+(9718,924,'_menu_item_object_id','1'),
+(9719,924,'_menu_item_object','nope'),
+(9720,924,'_menu_item_target',''),
+(9721,924,'_menu_item_classes','a:1:{i:0;s:0:"";}'),
+(9722,924,'_menu_item_xfn',''),
+(9723,924,'_menu_item_url',''),
+(9724,925,'_menu_item_type','post_type'),
+(9725,925,'_menu_item_menu_item_parent','0'),
+(9726,925,'_menu_item_object_id','932'),
+(9727,925,'_menu_item_object','page'),
+(9728,925,'_menu_item_target',''),
+(9729,925,'_menu_item_classes','a:1:{i:0;s:0:"";}'),
+(9730,925,'_menu_item_xfn',''),
+(9731,925,'_menu_item_url',''),
+(9732,926,'_menu_item_type','taxonomy'),
+(9733,926,'_menu_item_menu_item_parent','0'),
+(9734,926,'_menu_item_object_id','909'),
+(9735,926,'_menu_item_object','post_format'),
+(9736,926,'_menu_item_target',''),
+(9737,926,'_menu_item_classes','a:1:{i:0;s:0:"";}'),
+(9738,926,'_menu_item_xfn',''),
+(9739,926,'_menu_item_url','');

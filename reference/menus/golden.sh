@@ -34,10 +34,10 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$ROOT/reference/menus/variants.php"
 actions="log-out heartbeat-nonce wp_rest screen-options-nonce closedpostboxes meta-box-order update-nav_menu add-menu_item save-menu-locations move-menu_item nav_menus_bulk_actions internal-linking"
-for id in 0 901 902 903 904 9999 $(seq 937 945); do
+for id in 0 901 902 903 904 9999 $(seq 937 945) 77 88 908; do
   actions="$actions delete-nav_menu-$id"
 done
-for id in 2 $(seq 911 921) $(seq 937 945); do
+for id in 2 $(seq 911 926) $(seq 937 945); do
   actions="$actions delete-menu_item_$id"
 done
 # shellcheck disable=SC2086

@@ -3,7 +3,8 @@
 //
 // Must-use plugin for reference/menus/golden.sh: the menu locations the
 // active theme has, by the hyscribe_variant cookie, through hooks only.
-// `m48one` has one, `m48two` and `m48hook` two, `m48sidebar` none but a sidebar; any other
+// `m48one` has one, `m48two` and `m48hook` two,
+// `m48five` five, `m48sidebar` none but a sidebar; any other
 // variant neither, so the theme supports no menus.
 add_action(
 	'after_setup_theme',
@@ -18,6 +19,8 @@ add_action(
 					'footer'  => 'Footer',
 				)
 			);
+		} elseif ( 'm48five' === $variant ) {
+			register_nav_menus( array_fill_keys( array( 'primary', 'two', 'three', 'four', 'five' ), 'A place' ) );
 		} elseif ( 'm48sidebar' === $variant ) {
 			add_filter( 'use_widgets_block_editor', '__return_false' );
 			register_sidebar(

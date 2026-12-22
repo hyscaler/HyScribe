@@ -14,7 +14,7 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use hyscribe_render::kses::wp_kses_data;
-use hyscribe_render::post::admin_title;
+use hyscribe_render::post::{POST_FORMATS, admin_title};
 use hyscribe_render::site::NavMenuItem;
 use hyscribe_render::{
     nav_menu_item_fields, post_type_label, search_count, search_terms, taxonomy_label,
@@ -26,9 +26,7 @@ use crate::admin_bar::{BarSite, html_excerpt};
 use crate::dashboard::{Widget, box_options, listed, postbox_labels};
 use crate::list_table::{checked, column_label, fill, selected, wp_nonce_field};
 use crate::menu::Screen;
-use crate::page::{
-    Extras, HelpTab, Page, Request, admin_notice, admin_page_with, json, text as value,
-};
+use crate::page::{Extras, HelpTab, Page, Request, admin_notice, admin_page_with, text as value};
 use crate::posts::{Answer, PostsSite, hidden_columns, post_states, post_states_html};
 use crate::terms::TermsSite;
 use crate::text;
@@ -50,12 +48,9 @@ const CHOICE: &str = include_str!("nav_menus/menu-choice.html");
 const PLACE: &str = include_str!("nav_menus/theme-location.html");
 const ITEM: &str = include_str!("nav_menus/item.html");
 const DATA: &str = include_str!("nav_menus/data.json");
-const HELP: [(&str, &str, &str); 3] = [
-    (
-        "overview",
-        "Overview",
-        include_str!("nav_menus/help-overview.html"),
-    ),
+const OVERVIEW: &str = include_str!("nav_menus/help-overview.html");
+/// The help tabs after the overview.
+const HELP: [(&str, &str, &str); 2] = [
     (
         "menu-management",
         "Menu Management",
@@ -388,20 +383,16 @@ impl View {
         depth: usize,
     ) -> Option<String> {
         let widgets = BarSite::admin_url(site, "widgets.php");
-        let overview = HELP[0].2.replace("%widgets%", &widgets);
-        let mut help: Vec<HelpTab> = HELP
-            .iter()
-            .map(|(id, title, content)| HelpTab { id, title, content })
-            .collect();
-        if self.managing {
-            help = vec![HelpTab {
-                id: "locations-overview",
-                title: "Overview",
-                content: HELP_LOCATIONS,
-            }];
-        } else if let Some(first) = help.first_mut() {
-            first.content = &overview;
-        }
+        let overview = OVERVIEW.replace("%widgets%", &widgets);
+        let tab = |id, title, content| HelpTab { id, title, content };
+        let help = match self.managing {
+            true => vec![tab("locations-overview", "Overview", HELP_LOCATIONS)],
+            false => {
+                let more = HELP.map(|(id, title, content)| tab(id, title, content));
+                let first = tab("overview", "Overview", &overview);
+                std::iter::once(first).chain(more).collect()
+            }
+        };
         let options = match self.managing {
             true => String::new(),
             false => screen_options(site),
@@ -932,6 +923,8 @@ fn menu_item(site: &dyn MenusSite, post: &Post) -> Item {
         }
     };
     item.title = match &post.title[..] {
+        // PHP titles no archive of a type that is not registered.
+        _ if &kind[..] == b"post_type_archive" && item.invalid => Vec::new(),
         [] if original.is_empty() && matches!(&kind[..], b"post_type" | b"taxonomy") => {
             untitled(id)
         }
@@ -959,6 +952,19 @@ fn archive_url(site: &dyn MenusSite, name: &str) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// `get_terms()`, a post format's term named as the format is.
+fn terms(site: &dyn MenusSite, query: &TermQuery) -> Vec<Term> {
+    let mut terms = site.list_terms(query);
+    if query.taxonomy == "post_format" {
+        for term in &mut terms {
+            let slug = text(&term.slug).replace("post-format-", "");
+            let format = POST_FORMATS.iter().find(|(known, _)| *known == slug);
+            term.name = format.map_or("", |(_, name)| name).into();
+        }
+    }
+    terms
+}
+
 /// `get_term( $id, $taxonomy )`.
 fn term(site: &dyn MenusSite, id: u64, taxonomy: &str) -> Option<Term> {
     let query = TermQuery {
@@ -966,9 +972,7 @@ fn term(site: &dyn MenusSite, id: u64, taxonomy: &str) -> Option<Term> {
         include: vec![id],
         ..TermQuery::default()
     };
-    site.list_terms(&query)
-        .into_iter()
-        .find(|term| term.id == id)
+    terms(site, &query).into_iter().find(|term| term.id == id)
 }
 
 /// `wp_get_nav_menu_to_edit()` of a menu's items, and their depth.

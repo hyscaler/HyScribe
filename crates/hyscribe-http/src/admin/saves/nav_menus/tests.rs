@@ -379,6 +379,24 @@ async fn deletions_and_locations_are_written_as_php() {
         assert_eq!(done.selected, state.main.cast_signed());
     })
     .await;
+    checked("add-archive", as_is, async |writer, conn, state| {
+        let archive = "[menu-item-object-id]=-9&%[menu-item-db-id]=0&%[menu-item-object]=post&%[menu-item-type]=post_type_archive&%[menu-item-title]=Post Archives&%[menu-item-url]=http://example.test/";
+        let other = "[menu-item-object-id]=99999&%[menu-item-object]=thing&%[menu-item-type]=other&%[menu-item-title]=Other&%[menu-item-url]=http://example.test/";
+        let items = [archive, other].into_iter().zip(1..).map(|(fields, at)| {
+            let name = format!("menu-item[-{at}]");
+            format!("&{name}{}", fields.replace("&%", &format!("&{name}")))
+        });
+        let post = format!("menu={}{}", state.side, items.collect::<String>());
+        done(screen_action(writer, conn, ("add-menu-item", "", &post)).await);
+    })
+    .await;
+    checked("update-copied", as_is, async |writer, conn, state| {
+        let copy = format!("db-id={}&title=Copy&url=/copy", state.last);
+        let items = posted(&[(77, &copy)]);
+        let post = format!("menu={}&menu-name=Side{items}", state.side);
+        done(screen_action(writer, conn, ("update", "", &post)).await);
+    })
+    .await;
     checked("add-locations", as_is, async |writer, conn, state| {
         let side = state.side;
         let post = format!("nav-menu-locations=Save&menu-locations[footer]=-{side}");
@@ -403,17 +421,28 @@ async fn items_move_as_php_moves_them() {
             }
         })
     };
-    let under_the_term: Prepare = |write, state| {
-        Box::pin(async move {
-            let term = Value::String(state.term.to_string().into_bytes());
+    /// The items of `under` put under another, by ID.
+    async fn put(write: &mut Write<'_>, under: &[(u64, u64)]) {
+        for (item, parent) in under {
+            let parent = Value::String(parent.to_string().into_bytes());
             let key = "_menu_item_menu_item_parent";
-            let last = state.last;
-            let set = update_metadata(write, Meta::Post, last, key, &term, &Value::Null);
-            set.await.unwrap();
-        })
+            update_metadata(write, Meta::Post, *item, key, &parent, &Value::Null)
+                .await
+                .unwrap();
+        }
+    }
+    let under_the_term: Prepare =
+        |write, state| Box::pin(async move { put(write, &[(state.last, state.term)]).await });
+    let under_none: Prepare =
+        |write, state| Box::pin(async move { put(write, &[(state.child, 99999)]).await });
+    let in_a_loop: Prepare =
+        |write, state| Box::pin(async move { put(write, &[(state.page, state.child)]).await });
+    let beside_none: Prepare = |write, state| {
+        let under = [(state.last, state.term), (state.deep, 99999)];
+        Box::pin(async move { put(write, &under).await })
     };
     type Moved = (&'static str, Prepare, &'static str, fn(&State) -> u64, bool);
-    let cases: [Moved; 7] = [
+    let cases: [Moved; 10] = [
         ("move-down-first", as_is, "down", |state| state.page, false),
         ("move-down-out", as_is, "down", |state| state.deep, true),
         (
@@ -429,6 +458,27 @@ async fn items_move_as_php_moves_them() {
         (
             "move-up-beside",
             under_the_term,
+            "up",
+            |state| state.last,
+            false,
+        ),
+        (
+            "move-down-orphan",
+            under_none,
+            "down",
+            |state| state.child,
+            false,
+        ),
+        (
+            "move-down-loop",
+            in_a_loop,
+            "down",
+            |state| state.child,
+            false,
+        ),
+        (
+            "move-up-orphan",
+            beside_none,
             "up",
             |state| state.last,
             false,
@@ -615,6 +665,42 @@ async fn what_an_action_refuses() {
     assert_eq!(said, ["The given object ID is not that of a menu item."]);
     let empty = wp_update_nav_menu_object(write, 0, b"").await.unwrap_err();
     assert_eq!(message(empty).unwrap(), "A name is required for this term.");
+    let errors = menus::update_menu_items(write, &ctx, 999, &post)
+        .await
+        .unwrap();
+    assert!(matches!(errors[..], [MenuError::NotAnItem]));
+    // New pages go to the menu after the ones kept under other keys.
+    let kept = format!(
+        "a:1:{{s:8:\"auto_add\";a:2:{{s:1:\"x\";i:{};i:4;i:999;}}}}",
+        state.side
+    );
+    let kept = serialized(&kept);
+    update_option(write, "nav_menu_options", &kept, None)
+        .await
+        .unwrap();
+    let post = fields("auto-add-pages=1");
+    menus::update_menu_items(write, &ctx, main, &post)
+        .await
+        .unwrap();
+    let kept = hyscribe_write::options::get_option(write, "nav_menu_options")
+        .await
+        .unwrap();
+    let side = state.side.cast_signed();
+    let menus_kept = vec![
+        (Key::String(b"x".to_vec()), Value::Int(side)),
+        (Key::Int(5), Value::Int(main)),
+    ];
+    assert_eq!(kept.get_str("auto_add"), Some(&Value::Array(menus_kept)));
+    // An item moved in a menu that is gone has no place there.
+    let orphan = orphans(write, &[2]).await[0].cast_signed();
+    for way in [Move::Up, Move::Down] {
+        menus::move_menu_item(write, &ctx, (orphan, Some(999)), way)
+            .await
+            .unwrap();
+        menus::move_menu_item(write, &ctx, (orphan, None), way)
+            .await
+            .unwrap();
+    }
     // A menu is found by the ID, else by the slug, else by the name it is.
     let numbered = wp_update_nav_menu_object(write, 0, b"4321").await.unwrap();
     wp_update_term(
@@ -653,9 +739,16 @@ async fn what_an_action_refuses() {
             .unwrap()
             .is_empty()
     );
+    let page = [(
+        Key::Int(2),
+        fields("menu-item-db-id=2&menu-item-object-id=2&menu-item-type=post_type"),
+    )];
+    let page = page.map(|(at, fields)| (at, Value::Array(fields)));
+    let saved = wp_save_nav_menu_items(write, &ctx, 0, &page).await;
+    assert!(saved.unwrap().is_empty());
     assert!(!menus::delete_menu_item(write, &ctx, 2).await.unwrap());
     assert!(!menus::delete_menu_item(write, &ctx, -1).await.unwrap());
-    for item in [2, state.more.len() as i64] {
+    for item in [2, 0] {
         menus::move_menu_item(write, &ctx, (item, None), Move::Up)
             .await
             .unwrap();

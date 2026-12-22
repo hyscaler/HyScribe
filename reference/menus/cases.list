@@ -28,6 +28,7 @@ create-no-nonce	m48two	content	administrator	POST	nav-menus.php	action=update&me
 create-blank	m48two	content	administrator	POST	nav-menus.php?action=edit&menu=0	action=update&menu=0&menu-name=+&update-nav-menu-nonce=%nonce:update-nav_menu%
 create-taken	m48two	content	administrator	POST	nav-menus.php?action=edit&menu=0	action=update&menu=0&menu-name=side&update-nav-menu-nonce=%nonce:update-nav_menu%
 create	m48two	content	administrator	POST	nav-menus.php?action=edit&menu=0	action=update&menu=0&menu-name=It%27s+new&update-nav-menu-nonce=%nonce:update-nav_menu%
+create-use-unknown	m48two	content	administrator	POST	nav-menus.php?action=edit&menu=0	action=update&menu=0&menu-name=Placed&use-location=nope&update-nav-menu-nonce=%nonce:update-nav_menu%
 create-first	m48one	-	administrator	POST	nav-menus.php	action=update&menu=0&menu-name=Menu+1&zero-menu-state=true&update-nav-menu-nonce=%nonce:update-nav_menu%
 update	m48two	content	administrator	POST	nav-menus.php?action=edit&menu=902	action=update&menu=902&menu-name=It%27s+%3Cb%3Ea%3C%2Fb%3E+side&update-nav-menu-nonce=%nonce:update-nav_menu%&menu-locations%5Bprimary%5D=902&auto-add-pages=1&menu-item-db-id%5B921%5D=921&menu-item-title%5B921%5D=Renamed&menu-item-type%5B921%5D=custom&menu-item-url%5B921%5D=%2Fside%3Fa%3D1&menu-item-position%5B921%5D=1&menu-item-parent-id%5B921%5D=0
 update-blank	m48two	content	administrator	POST	nav-menus.php?menu=902	action=update&menu=902&menu-name=&update-nav-menu-nonce=%nonce:update-nav_menu%&menu-item-db-id%5B2%5D=2&menu-item-title%5B2%5D=Page
@@ -45,6 +46,10 @@ move-no-nonce	m48two	content	administrator	GET	nav-menus.php?action=move-up-menu
 add	m48two	content	administrator	POST	nav-menus.php?menu=902	menu=902&action=add-menu-item&menu-settings-column-nonce=%nonce:add-menu_item%&menu-item%5B-1%5D%5Bmenu-item-type%5D=custom&menu-item%5B-1%5D%5Bmenu-item-url%5D=https%3A%2F%2Fexample.test%2F&menu-item%5B-1%5D%5Bmenu-item-title%5D=Added
 locations-save	m48two	content	administrator	POST	nav-menus.php?action=locations	menu-locations%5Bprimary%5D=0&menu-locations%5Bfooter%5D=903&nav-menu-locations=Save+Changes&_wpnonce=%nonce:save-menu-locations%&menu=901
 locations-no-nonce	m48two	content	administrator	POST	nav-menus.php?action=locations	menu-locations%5Bprimary%5D=0
+front-main	m48two	content+front	administrator	GET	nav-menus.php?menu=901	
+five	m48five	content+five	administrator	GET	nav-menus.php?menu=902	
+by-name	m48two	content	administrator	GET	nav-menus.php?menu=77	
+by-slug	m48two	content	administrator	GET	nav-menus.php?menu=88	
 ajax-add	m48two	content	administrator	POST	admin-ajax.php	action=add-menu-item&menu=902&menu-settings-column-nonce=%nonce:add-menu_item%&menu-item%5B-1%5D%5Bmenu-item-type%5D=custom&menu-item%5B-1%5D%5Bmenu-item-url%5D=https%3A%2F%2Fexample.test%2F&menu-item%5B-1%5D%5Bmenu-item-title%5D=&menu-item%5B-2%5D%5Bmenu-item-object-id%5D=904&menu-item%5B-2%5D%5Bmenu-item-object%5D=category&menu-item%5B-2%5D%5Bmenu-item-type%5D=taxonomy&menu-item%5B-2%5D%5Bmenu-item-title%5D=News&menu-item%5B-3%5D%5Bmenu-item-object-id%5D=9999&menu-item%5B-3%5D%5Bmenu-item-object%5D=page&menu-item%5B-3%5D%5Bmenu-item-type%5D=post_type&menu-item%5B-3%5D%5Bmenu-item-title%5D=Gone
 ajax-add-no-nonce	m48two	content	administrator	POST	admin-ajax.php	action=add-menu-item&menu=902
 ajax-add-editor	m48two	content	editor	POST	admin-ajax.php	action=add-menu-item&menu=902&menu-settings-column-nonce=%nonce:add-menu_item%
@@ -72,3 +77,21 @@ ajax-locations-no-nonce	m48two	content	administrator	POST	admin-ajax.php	action=
 ajax-locations-editor	m48two	content	editor	POST	admin-ajax.php	action=menu-locations-save&menu-locations%5Bfooter%5D=901
 hook-fields	m48hook	content	administrator	GET	nav-menus.php?menu=901	
 hook-ajax-add	m48hook	content	administrator	POST	admin-ajax.php	action=add-menu-item&menu=902&menu-settings-column-nonce=%nonce:add-menu_item%&menu-item%5B-1%5D%5Bmenu-item-type%5D=custom&menu-item%5B-1%5D%5Bmenu-item-url%5D=https%3A%2F%2Fexample.test%2F&menu-item%5B-1%5D%5Bmenu-item-title%5D=&menu-item%5B-2%5D%5Bmenu-item-object-id%5D=904&menu-item%5B-2%5D%5Bmenu-item-object%5D=category&menu-item%5B-2%5D%5Bmenu-item-type%5D=taxonomy&menu-item%5B-2%5D%5Bmenu-item-title%5D=News&menu-item%5B-3%5D%5Bmenu-item-object-id%5D=9999&menu-item%5B-3%5D%5Bmenu-item-object%5D=page&menu-item%5B-3%5D%5Bmenu-item-type%5D=post_type&menu-item%5B-3%5D%5Bmenu-item-title%5D=Gone
+ajax-box-tags-first	m48two	content+many	administrator	POST	admin-ajax.php	action=menu-get-metabox&item-type=taxonomy&item-object=post_tag&post_tag-tab=all&paged=1
+ajax-box-tags-none	m48two	content+many	administrator	POST	admin-ajax.php	action=menu-get-metabox&item-type=taxonomy&item-object=post_tag&post_tag-tab=all&paged=x
+ajax-box-tags-last	m48two	content+many	administrator	POST	admin-ajax.php	action=menu-get-metabox&item-type=taxonomy&item-object=post_tag&post_tag-tab=all&paged=7
+ajax-box-front	m48two	bare	administrator	POST	admin-ajax.php	action=menu-get-metabox&item-type=post_type&item-object=page
+ajax-box-no-posts	m48two	bare	administrator	POST	admin-ajax.php	action=menu-get-metabox&item-type=post_type&item-object=post
+ajax-item-no-id	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=get-post-item&object_type=page
+ajax-item-unknown	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=get-post-item&object_type=nope&ID=2
+ajax-item-menu	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&response-format=markup&type=get-post-item&object_type=nav_menu_item&ID=912
+ajax-item-gone	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&response-format=markup&type=get-post-item&object_type=page&ID=9999
+ajax-item-gone-json	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=get-post-item&object_type=page&ID=9999
+ajax-item-term-gone-json	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=get-post-item&object_type=category&ID=9999
+ajax-search-empty	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-posttype-post&q=
+ajax-search-pages	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-posttype-page-&q=e
+ajax-search-no-type	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=search&q=a
+ajax-search-half	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-posttype&q=a
+ajax-search-kind	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-menu-page&q=a
+ajax-search-taxonomy	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-taxonomy-nope&q=a
+ajax-search-odd	m48two	content	administrator	POST	admin-ajax.php	action=menu-quick-search&type=quick-search-taxonomy-post_tag!x&q=used

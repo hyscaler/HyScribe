@@ -413,6 +413,52 @@ return array(
 			)
 		),
 	),
+	// The archive a post type's box offers, and a kind of item unknown.
+	'admin-menus-add-archive'          => array(
+		'setup'  => $menus_site(),
+		'action' => fn( $state ) => $menus_run(
+			array(
+				'action'    => 'add-menu-item',
+				'menu'      => (string) $state['side'],
+				'menu-item' => array(
+					'-1' => array(
+						'menu-item-object-id' => '-9',
+						'menu-item-db-id'     => '0',
+						'menu-item-object'    => 'post',
+						'menu-item-type'      => 'post_type_archive',
+						'menu-item-title'     => 'Post Archives',
+						'menu-item-url'       => 'http://example.test/',
+					),
+					'-2' => array(
+						'menu-item-object-id' => '99999',
+						'menu-item-object'    => 'thing',
+						'menu-item-type'      => 'other',
+						'menu-item-title'     => 'Other',
+						'menu-item-url'       => 'http://example.test/',
+					),
+				),
+			)
+		),
+	),
+	// An item posted under a number not its ID is a new one.
+	'admin-menus-update-copied'        => array(
+		'setup'  => $menus_site(),
+		'action' => fn( $state ) => $menus_run(
+			array(
+				'action'    => 'update',
+				'menu'      => (string) $state['side'],
+				'menu-name' => 'Side',
+			) + $menus_post(
+				array(
+					77 => array(
+						'db-id' => $state['last'],
+						'title' => 'Copy',
+						'url'   => '/copy',
+					),
+				)
+			)
+		),
+	),
 	'admin-menus-add-locations'        => array(
 		'setup'  => $menus_site(),
 		'action' => fn( $state ) => $menus_run(
@@ -453,6 +499,35 @@ return array(
 		'setup'  => $menus_site(
 			function ( $state ) {
 				update_post_meta( $state['last'], '_menu_item_menu_item_parent', (string) $state['term'] );
+				return $state;
+			}
+		),
+		'action' => $menus_move( 'up', 'last' )['action'],
+	),
+	// Under an item that is gone, or under one under it.
+	'admin-menus-move-down-orphan' => array(
+		'setup'  => $menus_site(
+			function ( $state ) {
+				update_post_meta( $state['child'], '_menu_item_menu_item_parent', '99999' );
+				return $state;
+			}
+		),
+		'action' => $menus_move( 'down', 'child' )['action'],
+	),
+	'admin-menus-move-down-loop' => array(
+		'setup'  => $menus_site(
+			function ( $state ) {
+				update_post_meta( $state['page'], '_menu_item_menu_item_parent', (string) $state['child'] );
+				return $state;
+			}
+		),
+		'action' => $menus_move( 'down', 'child' )['action'],
+	),
+	'admin-menus-move-up-orphan' => array(
+		'setup'  => $menus_site(
+			function ( $state ) {
+				update_post_meta( $state['last'], '_menu_item_menu_item_parent', (string) $state['term'] );
+				update_post_meta( $state['deep'], '_menu_item_menu_item_parent', '99999' );
 				return $state;
 			}
 		),

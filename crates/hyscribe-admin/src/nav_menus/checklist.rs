@@ -284,7 +284,7 @@ impl Boxes<'_> {
                 taxonomy: name.into(),
                 ..query
             };
-            let terms = site.list_terms(&query);
+            let terms = terms(site, &query);
             terms
                 .iter()
                 .map(|term| term_item(site, term, name))
@@ -324,7 +324,7 @@ impl Boxes<'_> {
             all,
             links: self.page_links(("taxonomy", name), count, page),
             search_items: label("search_items").unwrap_or_else(|| b"Search Tags".to_vec()),
-            all_items: label("all_items").unwrap_or_else(|| b"All Tags".to_vec()),
+            all_items: label("all_items").unwrap_or_else(|| b"Formats".to_vec()),
         };
         self.filled(Of::Taxonomy, name, lists)
     }
@@ -558,11 +558,11 @@ pub fn quick_search(site: &dyn MenusSite, asked: &Asked) -> String {
                 boxes.check(item, placeholder) + "</li>"
             }
             (true, None) => return,
-            (false, _) => json(&crate::page::object(vec![
-                ("ID", id),
-                ("post_title", title),
-                ("post_type", kind),
-            ])),
+            (false, _) => {
+                let found = [("ID", id), ("post_title", title), ("post_type", kind)];
+                let found = json_encode(&crate::page::object(found.to_vec()));
+                text(&found.unwrap_or_default())
+            }
         };
         found.push_str(&line);
         found.push('\n');
@@ -621,7 +621,7 @@ pub fn quick_search(site: &dyn MenusSite, asked: &Asked) -> String {
                 limit: Some(10),
                 ..TermQuery::default()
             };
-            for term in site.list_terms(&query) {
+            for term in terms(site, &query) {
                 let title = Value::String(term.name.clone());
                 let item = term_item(site, &term, name);
                 answer(Some(&item), id_value(term.id), title, value(name));

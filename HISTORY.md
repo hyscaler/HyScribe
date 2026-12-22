@@ -12,7 +12,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Extensions print fields of their own in each menu item's settings with `wp_nav_menu_item_custom_fields`, and hear of saves with `wp_create_nav_menu`, `wp_update_nav_menu`, `wp_delete_nav_menu`, `wp_add_nav_menu_item` and `wp_update_nav_menu_item`, all with PHP's arguments
 - Fixed: the term actions are given the name and description slashed, as PHP gives them
 - Not covered: the Customizer, whose link the screen leaves out, and boxes for the post types and taxonomies extensions register
-- Tests: 69 requests recorded from PHP as each role (`reference/menus/golden.sh`) and 27 actions of the write oracle (`reference/writes/actions-menus.php`)
+- Tests: 92 requests recorded from PHP as each role (`reference/menus/golden.sh`) and 32 actions of the write oracle (`reference/writes/actions-menus.php`)
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

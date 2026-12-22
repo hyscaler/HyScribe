@@ -347,7 +347,7 @@ fn place<T>(map: &[(Key, T)], wanted: &Key) -> Option<usize> {
 }
 
 /// `$map[ $key ] = $value`: in place, or last.
-fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
+pub(crate) fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
     match map.iter_mut().find(|(known, _)| *known == wanted) {
         Some(entry) => entry.1 = value,
         None => map.push((wanted, value)),

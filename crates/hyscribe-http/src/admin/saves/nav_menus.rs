@@ -100,10 +100,7 @@ pub(in crate::admin) fn expanded(post: &[(Key, Value)]) -> Vec<(Key, Value)> {
         }
         wp_array_set(&mut form, &path, value.clone());
     }
-    match form {
-        Value::Array(form) => form,
-        _ => Vec::new(),
-    }
+    form.as_array().unwrap_or_default().to_vec()
 }
 
 /// The handler of the screen's `action`, none for one that writes nothing.
@@ -145,8 +142,9 @@ fn message(err: MenuError) -> Result<String, Error> {
             text(&name)
         ),
         MenuError::Term(err) => {
-            let refused = terms::kept(Err::<(), TermError>(err), Taxonomy::NavMenu)?;
-            refused.err().map(|(_, said)| said).unwrap_or_default()
+            let refused = terms::kept(Err::<(), TermError>(err), Taxonomy::NavMenu);
+            let refused = refused.ok().and_then(Result::err);
+            refused.map(|(_, said)| said).unwrap_or_default()
         }
         MenuError::Write(err) => return Err(err),
     };
@@ -399,9 +397,9 @@ async fn updated(
     };
     done.title = menus.name(saved).await?;
     let errors = menus::update_menu_items(menus.write, &menus.ctx, saved, asked.post).await?;
-    for err in errors {
-        done.messages.push(Message::ItemError(message(err)?));
-    }
+    // Every one is a `WP_Error`: what stops the write was returned.
+    let errors = errors.into_iter().filter_map(|err| message(err).ok());
+    done.messages.extend(errors.map(Message::ItemError));
     if saved != id {
         return Ok(Ok(saved.unsigned_abs()));
     }

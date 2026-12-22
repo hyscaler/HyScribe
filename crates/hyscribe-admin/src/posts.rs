@@ -697,7 +697,14 @@ fn post_row_actions(site: &dyn PostsSite, kind: &PostType, post: &Post, excerpt:
     } else {
         "post_row_actions"
     };
-    let actions = filtered_entries(hook, actions, || vec![wp_post(post)]);
+    // The password of a post is a secret no extension is handed.
+    let actions = filtered_entries(hook, actions, || {
+        let open = Post {
+            password: Vec::new(),
+            ..post.clone()
+        };
+        vec![wp_post(&open)]
+    });
     let actions: Vec<(&str, String)> = actions
         .iter()
         .map(|(action, link)| (action.as_str(), link.clone()))

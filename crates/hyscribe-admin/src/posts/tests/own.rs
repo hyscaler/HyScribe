@@ -483,3 +483,36 @@ fn a_filter_turns_the_months_off() {
     assert!(nav(&[("disable_months_dropdown", "false")]).contains("filter-by-date"));
     assert!(!nav(&[("disable_months_dropdown", "true")]).contains("filter-by-date"));
 }
+
+/// A filter that keeps the arguments it was handed.
+struct Seen(std::sync::Mutex<Vec<Value>>);
+
+impl Dispatch for Seen {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_row_actions"
+    }
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        self.0.lock().unwrap().extend_from_slice(args);
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+#[test]
+fn row_actions_hand_no_post_password_to_an_extension() {
+    let seen = Arc::new(Seen(std::sync::Mutex::new(Vec::new())));
+    let dispatch: Arc<dyn Dispatch> = seen.clone();
+    let post = Post {
+        password: b"hunter2".to_vec(),
+        ..item()
+    };
+    let kind = kind(r#"{"public":true}"#, Vec::new());
+    scoped(&dispatch, || {
+        post_row_actions(&Role("administrator"), &kind, &post, false)
+    });
+    let args = seen.0.lock().unwrap();
+    assert_eq!(args.len(), 1);
+    let shown = format!("{:?}", args[0]);
+    assert!(shown.contains("post_password"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+}

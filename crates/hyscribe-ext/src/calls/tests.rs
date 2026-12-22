@@ -1531,3 +1531,39 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
+
+/// A name is as `sanitize_key()` leaves it and is no core name in any case,
+/// for a post type and for a taxonomy alike.
+#[test]
+fn registered_names_are_lower_case_and_no_core_name() {
+    let names: Vec<String> = [
+        "Post", "PAGE", "ext_Item", "a b", "ext.item", "Category", "POST_TAG",
+    ]
+    .map(String::from)
+    .into();
+    let cores = ["post", "wp_block", "category", "nav_menu", "wp_theme"];
+    let mut granted = names.clone();
+    granted.extend(
+        cores
+            .iter()
+            .flat_map(|core| [core.to_string(), core.to_uppercase()]),
+    );
+    let mut store = granting(&granted);
+    let state = store.data_mut();
+    for name in &names {
+        let kind = register_post_type(state, (name.clone(), "{}".into()));
+        assert!(matches!(kind, Err(SdkError::Invalid(_))), "{name}");
+        let tax = register_taxonomy(state, (name.clone(), Vec::new(), "{}".into()));
+        assert!(matches!(tax, Err(SdkError::Invalid(_))), "{name}");
+    }
+    for core in cores {
+        for (kind, tax) in [(core, core), (&core.to_uppercase(), &core.to_uppercase())] {
+            let kind = register_post_type(state, (kind.into(), "{}".into()));
+            let tax = register_taxonomy(state, (tax.into(), Vec::new(), "{}".into()));
+            assert!(matches!(kind, Err(SdkError::Invalid(_))), "{core}");
+            assert!(matches!(tax, Err(SdkError::Invalid(_))), "{core}");
+        }
+    }
+    assert!(state.registered.post_types.is_empty());
+    assert!(state.registered.taxonomies.is_empty());
+}

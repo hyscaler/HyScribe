@@ -113,6 +113,10 @@ pub(crate) trait Acting: ActionSite {
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
     }
+    /// The names of the post types the extensions registered.
+    fn own_post_types(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -135,6 +139,10 @@ impl Acting for Admin<'_> {
         running
             .map(|running| running.theme.registered().1)
             .unwrap_or_default()
+    }
+    fn own_post_types(&self) -> Vec<String> {
+        let own = hyscribe_admin::menu::MenuUser::own_types(self);
+        own.into_iter().map(|kind| kind.name).collect()
     }
     fn constants(&self) -> Constants {
         self.site.constants

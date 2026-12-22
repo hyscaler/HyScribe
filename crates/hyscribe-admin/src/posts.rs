@@ -2047,10 +2047,8 @@ fn tablenav(
         if kind.taxonomies().iter().any(|t| t.name == "category") {
             extra.push_str(&categories_dropdown(site, &listing.cat));
         }
-        if *kind == POST {
-            if !listing.trash() {
-                extra.push_str(&formats_dropdown(site, &listing.post_format));
-            }
+        if *kind == POST && !listing.trash() {
+            extra.push_str(&formats_dropdown(site, &listing.post_format));
         }
         extra.push_str(&printed(
             "restrict_manage_posts",

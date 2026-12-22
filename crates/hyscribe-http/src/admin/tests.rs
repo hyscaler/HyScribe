@@ -3148,6 +3148,34 @@ async fn a_saved_notice_shows_once() {
     assert!(!again.contains(notice));
 }
 
+/// A list sent back by its own form is redirected before it reads the
+/// mode, so its `mode` is not saved; the list asked for it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_sent_back_saves_no_mode() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_writer(writer.unwrap()));
+    let sent = "/hs-admin/edit?mode=excerpt&_wp_http_referer=%2Fhs-admin%2Fedit";
+    let back = send(&site, "GET", sent, &cookies, None).await;
+    assert_eq!(back.status(), StatusCode::FOUND);
+    let list = page_of(send(&site, "GET", "/hs-admin/edit", &cookies, None).await).await;
+    assert!(list.contains("table-view-list"), "{list}");
+    let asked = send(&site, "GET", "/hs-admin/edit?mode=excerpt", &cookies, None).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    let list = page_of(send(&site, "GET", "/hs-admin/edit", &cookies, None).await).await;
+    assert!(list.contains("table-view-excerpt"), "{list}");
+}
+
 /// In primary mode a view of the Permalinks screen refreshes the rewrite
 /// rules a structure change left stale; other screens' writes and
 /// shadow mode leave them.

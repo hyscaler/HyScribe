@@ -736,7 +736,13 @@ fn a_type_with_categories_gets_their_column_and_dropdown() {
             .collect::<Vec<_>>();
         (
             columns,
-            tablenav(&site, &listing, "top", &[], String::new()),
+            tablenav(
+                &site,
+                &listing,
+                "top",
+                &Nav::new(&site, &listing),
+                String::new(),
+            ),
         )
     };
     let (columns, with) = nav(r#"{"show_ui":true,"taxonomies":["category"]}"#);

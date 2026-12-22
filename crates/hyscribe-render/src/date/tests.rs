@@ -241,3 +241,27 @@ fn date_create_reads_iso_times_in_a_zone() {
     assert_eq!(date_create("0000-00-00", kolkata), None);
     assert_eq!(date_create("tomorrow", kolkata), None);
 }
+
+/// `civil_from_days` undoes `days_from_civil` over a wide range of days,
+/// and knows the dates around the epoch.
+#[test]
+fn civil_dates_round_trip() {
+    assert_eq!(civil_from_days(0), (1970, 1, 1));
+    assert_eq!(civil_from_days(-1), (1969, 12, 31));
+    assert_eq!(civil_from_days(59), (1970, 3, 1));
+    assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    assert_eq!(civil_from_days(11_017), (2000, 3, 1));
+    assert_eq!(civil_from_days(-719_468), (0, 3, 1));
+    for days in -800_000..=3_000_000 {
+        let (year, month, day) = civil_from_days(days);
+        assert!(
+            (1..=12).contains(&month) && (1..=31).contains(&day),
+            "{days}"
+        );
+        assert_eq!(
+            days_from_civil(year, i64::from(month), i64::from(day)),
+            days,
+            "{days}"
+        );
+    }
+}

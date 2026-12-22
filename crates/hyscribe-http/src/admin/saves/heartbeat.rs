@@ -6,6 +6,8 @@
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::{Meta, UserFields, Write};
+use hyscribe_kses::sanitize_key;
+use hyscribe_model::hooks::apply_filters_among_with;
 use hyscribe_phpser::{Key, Value, absint, json_encode, lookup};
 use hyscribe_render::avatar_url;
 use hyscribe_write::Error;
@@ -178,6 +180,28 @@ async fn refresh_post_lock(
     Ok(())
 }
 
+/// `$screen_id`: the screen the page sent, as a key, or `front`.
+fn screen_id(post: &[(Key, Value)]) -> Vec<u8> {
+    lookup(post, "screen_id")
+        .filter(|screen| !screen.is_empty())
+        .map_or_else(
+            || b"front".to_vec(),
+            |screen| sanitize_key(&screen.to_php_string()).into_bytes(),
+        )
+}
+
+/// `apply_filters( 'heartbeat_received', $response, $data, $screen_id )`: the
+/// extensions' callbacks see the response with core's own answers in it, as
+/// those of priority 10 and after do. An answer that is not an array is not
+/// taken.
+fn received(response: Response, data: &[(Key, Value)], screen: &[u8]) -> Response {
+    let given = || vec![Value::Array(data.to_vec()), Value::String(screen.to_vec())];
+    let sent = Value::Array(response.clone());
+    let answer = apply_filters_among_with("heartbeat_received", sent, given, Vec::new());
+    let answer = answer.as_array().map(<[(Key, Value)]>::to_vec);
+    answer.unwrap_or(response)
+}
+
 /// `wp_ajax_heartbeat()`, past the check of its nonce's presence.
 pub(super) fn heartbeat<'a>(
     write: &'a mut Write<'_>,
@@ -204,6 +228,7 @@ pub(super) fn heartbeat<'a>(
         if !data.is_empty() {
             check_locked_posts(write, (asked, site), &data, &mut response).await?;
             refresh_post_lock(write, (asked, site), &data, &mut response).await?;
+            response = received(response, &data, &screen_id(asked.post));
             // `heartbeat_autosave()`: the classic editor's autosave.
             if lookup(&data, "wp_autosave").is_some_and(|saved| !saved.is_empty()) {
                 return Err(Error::Unported("the classic editor's autosave").into());

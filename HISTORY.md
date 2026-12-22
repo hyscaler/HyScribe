@@ -2,12 +2,35 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-22: A search reads and counts its matches at once
+## 2026-12-22: A repeated search is answered from the object cache
 
-- A search page reads its posts and counts its matches concurrently again. The short page optimization that read the page first and sometimes left out the count is removed, so a common search no longer serializes the two scans and a repeated short search answers both statements from the object cache. Answers are unchanged
-- Search statements have stable keys: their `LIKE` patterns escape the search without a changing placeholder, and an ordinary posts search is neither volatile nor secret. Searches stay out of the page cache (ADR 0027), so a warm home page has a whole page cache advantage that a search does not
-- The tests of the debug-only statement checks of the writer are skipped in a release build, so the cost measurements run with `--release` again
-- The two ignored measurements over 5,000 posts remain, covering the separate and concurrent statements and whole search pages with the object cache on and off
+- Checked with a test: the same search asked again reads both its posts and its count from the object cache. What a repeated search page still costs is its rendering, as searches stay out of the page cache (ADR 0027)
+- Two measurements over 5,000 posts, run by hand: the statements of a search apart and at once, and whole search pages with the object cache on and off
+- The tests of the writer's debug-only statement checks are skipped in a release build, so the measurements run with `--release`
+
+## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
+
+- hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen
+- `heartbeat_received` is a sensitive hook with a grant of its own; a site without extensions prints the same pages and answers the same heartbeats as before
+
+## 2026-12-22: Request lifecycle hooks reach extensions
+
+- An extension's callbacks on `wp_loaded`, `wp` and `shutdown` now run where PHP fires them: `wp_loaded` before the request is routed, `wp` after the main query and `send_headers`, `shutdown` once the response is built. A form handler such as an add to cart link can redirect on the first two with `rewrite::redirect`, ending the request there, and a session save runs on the last without holding the visitor
+- `rewrite::respond` stays refused on all three, and `shutdown` answers nothing. Needs only the manifest's hook list, no new call
+- Tests: the order of the hooks and how many times each had fired, over pages of each kind, a 404, a feed, an error, answers on other hooks and both redirects, against PHP's (`reference/lifecycle/golden.sh`)
+- Already served and left as it was: the headers an extension sends on an ordinary page view (`nocache_headers()`, `send_headers`, `wp_headers` and named headers under the `[headers]` grant)
+
+## 2026-12-18: A child page's edit link shows its parents' names decoded
+
+- A page's `permalink_template` in the edit context has the path of its ancestors as the `editable_slug` filter's `urldecode()` leaves it, so a parent whose stored name is percent-encoded shows its characters, as PHP's `get_sample_permalink()` does; the token stays in the link
+- `hyscribe_render::permalinks::sample_page_link` does it over the page link; tests: a sample page under a nested parent with an encoded name
+
+## 2026-12-22: Extensions write their posts in REST routes, page views and screens
+
+- An extension writes posts and terms of its own types (`posts::insert`, `update`, `trash`, `untrash`, `delete` and the `terms` calls) in the requests its manifest names under `[capabilities] post_writes`: `rest`, `page` and `admin`, each its own item on the Permissions screen, as well as in the Plugins screen's actions and the cron. A request of a kind the administrator did not approve answers `denied` and writes nothing
+- The post is written as the request's user, a visitor as user 0, by the same write as an activation's, its hooks firing as PHP fires them
+- A request writes at most 500 posts and terms, and a page view that wrote any is not kept in the page cache
+- Tests: the REST route of the test extension writes, changes, trashes, untrashes and deletes posts as a visitor and each role, with the answers of PHP's own functions recorded; a request's kinds, authors, slug rule and write count; each grant refusal
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
@@ -15,11 +38,22 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe theme install` refuses a theme package without a component by name, saying that block themes are served only when built in, where it failed with a load error
 - The Rust theme guide shows a parent theme rendering its parts through the child, builds a fixture block theme with `--features hyscribe-render/fixture-themes`, and lists `remove_theme_support()` and image sizes as served
 
+## 2026-12-18: A failed package install keeps no package of its own, and a delete says what it removed
+
+- An install of a plugin or theme package whose unpacking fails now puts the kept package and its signature back as they were (removed when they were new, rewritten when the same version was replaced), so `packages/` matches what is installed
+- `hyscribe plugin delete` and `hyscribe theme delete` print "Deleted plugins/<id>/" or "Deleted themes/<id>/" only when that folder was there; with only kept packages or the leftovers of an interrupted install they say there was no folder and how many kept packages they removed
+- Tests: a failed install of a new version and of a replaced one, with and without a kept signature; a delete with only a kept package or a staging folder
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing
 - A source that is not listed still passes when every capability copied, or changed by a sync, is one the manifest names under `[roles] capabilities`, so a role made only of the plugin's own capabilities needs no declaration. The checks of user meta grants and of core user meta in user options are unchanged
 - Tests: an approved copy of a core role, a refused and a pending one, an unlisted core role refused, an unlisted role of the plugin's own capabilities allowed, for both the copy and the sync
+
+## 2026-12-18: The caches wait for a commit that may still land
+
+- A write whose request was cut off during its commit, by the time limit or a client that left, could land after the caches stopped waiting for it, which then served pages and rows from before it until they expired. The commit now runs to its end in a task of its own: while it may still land, neither the object cache nor the page cache keeps anything, and once it ends the site is told of the change again. A commit that lost its connection holds the caches back for a minute more, past the time a server waits on a connection that stopped sending. One the server keeps waiting longer than a minute, as under a backup's lock, stops holding them back, and what they kept meanwhile is dropped when it lands. The page cache writes no file for a page it would refuse meanwhile
+- A page larger than the page cache keeps is no longer read whole into memory first: past the limit, it is sent on as it comes, the part already read included
 
 ## 2026-12-17: Each permission of a plugin approved or refused apart (ADR 0032)
 
@@ -29,6 +63,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Page-specific admin hooks and classic menu objects reach extensions
+
+- Every hs-admin screen now fires the hooks of its own `$hook_suffix` where PHP's header and footer fire them: `admin_print_styles-`, `admin_print_scripts-` and `admin_head-` before the plain `admin_head`, and `admin_print_footer_scripts-` and `admin_footer-` around the footer scripts. A core screen's suffix is its file (`plugins.php`), an extension page's is the `$page_hook` PHP computes (`toplevel_page_{$slug}`, `settings_page_{$slug}`), and an extension lists the name under its manifest's actions as any other
+- `wp_nav_menu_objects` is fired by `wp_nav_menu()` with the sorted items as objects keyed by their menu order and the arguments, and what the callbacks answer (items removed, reordered, changed, added, properties of their own) is what the walker prints and what its later filters are handed. The PHP golden of the classic menus gained nine cases of such callbacks
+- Not built: `wp_nav_menu_item_custom_fields` and `wp_update_nav_menu_item`, as hs-admin has no Menus editor and a menu item's write is not ported, so there is no point of PHP's to fire them from
+- Tests: the order and arguments of the page hooks on a core screen and an extension page, the test extension's marks in PHP's page and in the Plugins screen, the nine menu cases against PHP and the menus of the test theme with an extension's callback
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

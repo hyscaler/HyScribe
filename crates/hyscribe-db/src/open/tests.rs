@@ -126,7 +126,7 @@ async fn a_transaction_ends_at_its_time() {
         ran(write, "UPDATE wp_hss_log SET n = 7 WHERE id = 2").await;
         // A core statement, which has no limit of its own.
         let waits = sqlx::raw_sql("UPDATE wp_hss_log SET n = 7 WHERE id = 1");
-        let _ = waits.execute(&mut *write.tx).await;
+        let _ = waits.execute(write.tx.conn()).await;
     });
     assert!(open.await.is_none());
     let took = started.elapsed();
@@ -265,7 +265,7 @@ async fn a_transaction_that_could_not_be_stopped_does_not_open() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = Arc::new(writer().await);
     let mut write = writer.clone().begin_shared().await.unwrap();
-    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *write.tx);
+    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(write.tx.conn());
     let id: u64 = crate::integer(&crate::Record::of(&id.await.unwrap()), 0).unwrap();
     let gone = sqlx::AssertSqlSafe(format!("KILL {id}"));
     sqlx::raw_sql(gone).execute(&writer.pool).await.unwrap();

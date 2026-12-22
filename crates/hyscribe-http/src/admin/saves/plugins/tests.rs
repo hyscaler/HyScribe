@@ -2281,7 +2281,7 @@ async fn user_meta_follows_the_visitor_rule() {
         basics_are_php_s(&site, case, (*user, cookies, nonce), dir.path()).await;
         count += 1;
     }
-    assert_eq!(count, 6 * 8 + 1 + 28);
+    assert_eq!(count, 6 * 9 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))
@@ -2742,6 +2742,82 @@ async fn the_extension_s_front_end_urls_are_php_s() {
             // A maintenance page is a visitor's: the user gets the page.
             let response = live(&site, "/?ext_ctx=maint", &cookies).await;
             assert_eq!(response.status(), 200);
+        }
+    }
+    assert_eq!(seen, golden.lines().count());
+}
+
+/// The test extension hears `wp_loaded`, `wp` and `shutdown` where PHP
+/// fires them, and a redirect on the first two ends the request there
+/// (`reference/lifecycle/golden.sh`), in both states.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_lifecycle_hooks_are_php_s() {
+    use crate::admin::tests::{SAVES, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-lifecycle.tsv");
+    let logged = async || {
+        let mut write = writer.begin().await.unwrap();
+        let log = write.option_value("ext_life").await.unwrap();
+        String::from_utf8(log.unwrap_or_default()).unwrap()
+    };
+    let mut seen = 0;
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
+            let mut write = writer.begin().await.unwrap();
+            let structure = Value::String(b"/%postname%/".to_vec());
+            update_option(&mut write, "permalink_structure", &structure, None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+        }
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let mut write = writer.begin().await.unwrap();
+            delete_option(&mut write, "ext_life").await.unwrap();
+            write.commit().await.unwrap();
+            let response = live(&site, row[1], "").await;
+            let what = format!("{state} {}", row[1]);
+            assert_eq!(response.status().as_str(), row[2], "{what}");
+            let header = |name: &str| {
+                let value = response.headers().get(name);
+                value.map_or("", |value| value.to_str().unwrap())
+            };
+            assert_eq!(header("location"), row[3], "{what}");
+            assert_eq!(header("x-redirect-by"), row[4], "{what}");
+            // `shutdown` runs once the response is on its way.
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[5])).unwrap();
+            let mut ours = logged().await;
+            for _ in 0..200 {
+                if ours == php {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                ours = logged().await;
+            }
+            assert_eq!(ours, php, "{what}");
+            seen += 1;
         }
     }
     assert_eq!(seen, golden.lines().count());

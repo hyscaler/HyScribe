@@ -291,6 +291,7 @@ async fn no_visitor_is_sent_another_s_answer() {
     assert_eq!(cache.held().0, 0);
     // The same for everyone: kept, and the hit carries the miss's headers.
     hooks(&config, "headers").await;
+    cache.settle();
     for (held, uri) in [(1, "/"), (2, "/?p=1"), (3, "/?feed=rss2")] {
         let (_, miss, page) = asked_with(&site, "GET", uri, &ann).await;
         assert_eq!(cache.held().0, held, "{uri}");

@@ -644,6 +644,32 @@ fn page_and_term_calls_check_before_the_site() {
     assert_eq!(set_object_terms(state, set).unwrap_err(), none());
 }
 
+/// A post is written in an action as the grants allow, and in a request of
+/// a kind only where `[capabilities] post_writes` names it.
+#[test]
+fn a_request_writes_posts_where_its_grant_names() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let grants = crate::Grants {
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    let state = store.data();
+    // An action takes no grant.
+    assert_eq!(served(state, site.as_ref()), Ok(()));
+    let kind = |name: &str| {
+        site.update_option("ext_serving", text(name), None).unwrap();
+        served(state, site.as_ref())
+    };
+    assert_eq!(kind("rest"), Ok(()));
+    for name in ["page", "admin"] {
+        let why = format!(
+            "posts are not written in a {name} request: not in the manifest's [capabilities] post_writes"
+        );
+        assert_eq!(kind(name), Err(SdkError::Denied(why)));
+    }
+}
+
 /// `init` reads granted options from the site it loads on, each read kept;
 /// on no site it reads none, and an option it is not granted is refused.
 #[test]

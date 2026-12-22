@@ -237,7 +237,8 @@ fn the_footer_text_goes_through_its_filter() {
 fn the_body_class_goes_through_its_filter() {
     let body = |html: &str| {
         let at = html.find("<body class=\"").unwrap() + 13;
-        html[at..at + html[at..].find('"').unwrap()].to_string()
+        let rest = html.get(at..).unwrap();
+        rest.get(..rest.find('"').unwrap()).unwrap().to_string()
     };
     let plain = body(&render(&site(), &page(&[], "", "")));
     let answers = [(

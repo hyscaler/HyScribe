@@ -893,6 +893,8 @@ async fn a_body_dropped_after_a_chunk_reads_no_more() {
     let mut cx = Context::from_waker(std::task::Waker::noop());
     assert!(hyper::body::Body::poll_frame(Pin::new(&mut body), &mut cx).is_pending());
     drop(body);
+    // Its task may be on its way to the turn, so it ends before one is free.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     drop(held);
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(gets(), 1);

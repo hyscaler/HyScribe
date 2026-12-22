@@ -100,6 +100,32 @@ fn the_random_base_row_follows_the_option_and_the_filter() {
     assert!(hidden.contains("</table>"));
 }
 
+/// An extension's fields close the Optional table and its sections follow
+/// it, before the save button; without any the screen is PHP's.
+#[test]
+fn extensions_add_to_the_permalinks_screen() {
+    let path = "/hs-admin/options-permalink";
+    let canonical = format!("{SITE}{path}");
+    let page = |variant: &'static str| {
+        let asked = request(&canonical, path, &BROWSER);
+        let Answer::Page(page) = permalink(&Role(variant), &asked) else {
+            panic!("{variant}: no page");
+        };
+        page
+    };
+    let plain = page("administrator");
+    let added = page("x48perm:administrator");
+    let fields = "\t<tr><th>Ext base</th></tr>\n\t\t</table>\n\n<h2>Ext section</h2>\n\n<p class=\"submit\">";
+    assert!(added.contains(fields), "{added}");
+    assert!(!plain.contains("Ext"));
+    assert_eq!(
+        added
+            .replace("\t<tr><th>Ext base</th></tr>\n", "")
+            .replace("<h2>Ext section</h2>\n", ""),
+        plain
+    );
+}
+
 /// A bucket's status is read only text added to Media Settings, and the page
 /// is PHP's without it.
 #[test]

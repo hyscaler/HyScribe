@@ -511,3 +511,51 @@ fn comment_states_map_both_ways() {
     }
     assert_eq!(comment_status("post-trashed"), "");
 }
+
+/// An extension's widgets follow core's in their context by priority: `high`
+/// first, then `core`, `default` and `low`, each as added, and show in Screen
+/// Options and the page like any other.
+#[test]
+fn extension_widgets_are_listed_by_priority() {
+    let uri = "/hs-admin/index";
+    let page = |role: &'static str| {
+        let request = crate::tests::request(
+            &format!("{}{uri}", crate::tests::SITE),
+            uri,
+            &crate::tests::BROWSER,
+        );
+        dashboard(&Role(role), &request).unwrap()
+    };
+    let plain = page("administrator");
+    assert!(!plain.contains("w_core"));
+    let ours = page("x48ext:administrator");
+    let at = |id: &str| ours.find(&format!("id=\"{id}\" class=\"postbox")).unwrap();
+    // Normal: core's four, then high before them all, low last.
+    let normal = [
+        "w_high",
+        "dashboard_site_health",
+        "dashboard_activity",
+        "w_core",
+        "w_low",
+    ];
+    let places: Vec<usize> = normal.iter().map(|id| at(id)).collect();
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "{places:?}"
+    );
+    // Side: core's, then core priority, then default.
+    let side = [
+        "dashboard_quick_press",
+        "dashboard_primary",
+        "w_side",
+        "w_default",
+    ];
+    let places: Vec<usize> = side.iter().map(|id| at(id)).collect();
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "{places:?}"
+    );
+    assert!(ours.contains("<p>In w_core</p>"));
+    assert!(ours.contains("name=\"w_low-hide\""));
+    assert!(ours.contains("<label for=\"w_high-hide\">"));
+}

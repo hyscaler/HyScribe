@@ -281,6 +281,10 @@ pub struct State {
     pub sections: Vec<Section>,
     /// `add_settings_field()`s.
     pub fields: Vec<Field>,
+    /// `wp_add_dashboard_widget()`s (SDK 0.9).
+    pub widgets: Vec<Widget>,
+    /// `add_node()`s of the admin bar (SDK 0.9).
+    pub bar_nodes: Vec<BarNode>,
     /// What `do_settings_sections( $page )` prints, by page, in the host's
     /// pieces; `settings_fields( $group )` answers `printed`'s
     /// `settings_fields[<group>]`.
@@ -405,6 +409,42 @@ pub struct Section {
     pub callback: Option<u32>,
     /// `$page`.
     pub page: String,
+}
+
+/// `wp_add_dashboard_widget()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    /// `$widget_id`.
+    pub id: String,
+    /// `$widget_name`.
+    pub name: String,
+    /// `$callback`.
+    pub callback: u32,
+    /// The capability a user needs to see it.
+    pub capability: String,
+    /// `$context`.
+    pub context: String,
+    /// `$priority`.
+    pub priority: String,
+}
+
+/// `WP_Admin_Bar::add_node()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarNode {
+    /// `id`.
+    pub id: String,
+    /// `parent`.
+    pub parent: String,
+    /// `title`.
+    pub title: String,
+    /// `href`.
+    pub href: String,
+    /// The capability a user needs to see it.
+    pub capability: String,
+    /// `front`, `admin` or `both`.
+    pub screens: String,
+    /// The priority of the `admin_bar_menu` callback.
+    pub priority: i32,
 }
 
 /// `add_settings_field()`.

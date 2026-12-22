@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 36] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -61,6 +61,9 @@ const LISTS: [(&str, List); 33] = [
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
     ("database.indexes", |g| &mut g.database.indexes),
+    ("admin.dashboard_widgets", |g| &mut g.dashboard_widgets),
+    ("admin.bar_nodes", |g| &mut g.bar_nodes),
+    ("admin.core_settings", |g| &mut g.core_settings),
 ];
 
 /// Each flag an item can be.
@@ -112,7 +115,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 43] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -158,6 +161,9 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("database.write", "Database tables it writes"),
     ("database.personal", "Personal data in the database"),
     ("database.indexes", "Indexes it adds to WordPress's tables"),
+    ("admin.dashboard_widgets", "Dashboard widgets it adds"),
+    ("admin.bar_nodes", "Admin bar items it adds"),
+    ("admin.core_settings", "Core settings screens it adds to"),
     (LIMITS, "Limits"),
 ];
 
@@ -385,6 +391,9 @@ fn every_field(grants: Grants, tables: Tables) {
         script_cookies: _,
         read_headers: _,
         send_headers: _,
+        dashboard_widgets: _,
+        bar_nodes: _,
+        core_settings: _,
         plugin_file: _,
     } = grants;
     let Tables {

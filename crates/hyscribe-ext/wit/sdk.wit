@@ -398,7 +398,10 @@ interface admin {
     /// `sanitize` its `sanitize_callback`.
     register-setting: func(group: string, name: string, args: string, sanitize: option<u32>) -> result<_, sdk-error>;
 
-    /// `add_settings_section( $id, $title, $callback, $page )`.
+    /// `add_settings_section( $id, $title, $callback, $page )`; since 0.9 `page`
+    /// may also be `permalink`, the Permalinks screen, where the manifest's
+    /// `[admin] core_settings` names it: its sections print after its table,
+    /// and the fields of a section `optional` in its Optional table.
     add-section: func(id: string, title: string, callback: option<u32>, page: string) -> result<_, sdk-error>;
 
     /// `add_settings_field( $id, $title, $callback, $page, $section, $args )`:
@@ -419,6 +422,25 @@ interface admin {
     /// `settings_fields( $group )`: the group's hidden fields, its nonce
     /// for the current user among them.
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
+
+    /// `wp_add_dashboard_widget( $id, $name, $callback, null, null, $context,
+    /// $priority )` (0.9): a widget on the Dashboard of the users who hold
+    /// `capability`, which the host checks. `id` is one the manifest's
+    /// `[admin] dashboard_widgets` names and no widget of core's; `context`
+    /// `normal`, `side`, `column3` or `column4`, `priority` `high`, `core`,
+    /// `default` or `low`, each empty for core's default. The callback
+    /// prints what it answers, as an admin page's does, at most 256 KiB. At
+    /// most 16 widgets an extension; the widget's control callback is not served.
+    add-dashboard-widget: func(id: string, name: string, callback: u32, capability: string, context: string, priority: string) -> result<_, sdk-error>;
+
+    /// `$wp_admin_bar->add_node( array( 'id', 'parent', 'title', 'href' ) )` in
+    /// an `admin_bar_menu` callback of `priority` (0.9), for the users who
+    /// hold `capability` (empty for any), on `screens`: `front`, `admin` or
+    /// `both`. `id` is one the manifest's `[admin] bar_nodes` names and none
+    /// of core's; `parent` the id of a node of core's or of its own, empty
+    /// for the top, an item whose parent does not exist is not shown. At most
+    /// 32 items an extension.
+    add-bar-node: func(id: string, parent: string, title: string, href: string, capability: string, screens: string, priority: s32) -> result<_, sdk-error>;
 
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
     /// `load-{$page_hook}` action of one of its pages (0.8): the request ends

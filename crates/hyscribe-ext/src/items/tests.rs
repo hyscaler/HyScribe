@@ -216,6 +216,9 @@ fn marked() -> Grants {
         script_cookies: one(),
         read_headers: one(),
         send_headers: one(),
+        dashboard_widgets: one(),
+        bar_nodes: one(),
+        core_settings: one(),
         plugin_file: None,
     }
 }

@@ -30,6 +30,18 @@ pub trait SettingsSite: UsersSite {
     /// Where the uploads are kept when that is a bucket (ADR 0029), for the
     /// read only status of Media Settings.
     fn storage(&self) -> Option<StorageNote>;
+
+    /// `do_settings_fields( $page, $section )` over the fields the active
+    /// extensions add (SDK 0.9) to a core screen.
+    fn extension_fields(&self, _page: &str, _section: &str) -> String {
+        String::new()
+    }
+
+    /// `do_settings_sections( $page )` over the sections the active
+    /// extensions add (SDK 0.9) to a core screen.
+    fn extension_sections(&self, _page: &str) -> String {
+        String::new()
+    }
 }
 
 /// A bucket the uploads are kept in.

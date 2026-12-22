@@ -876,3 +876,133 @@ fn init_reads_the_configured_constants() {
     let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
     assert!(types(&request).contains(&"ext_limited".to_string()));
 }
+
+/// The widgets, items and Permalinks sections of the `ext_admin` state
+/// (SDK 0.9): what is registered, in the order added, what a widget and
+/// the sections print, and nothing without the state.
+#[test]
+fn the_admin_surfaces_follow_ext_admin() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let active = files(&[FILE]);
+    let bare = runtime.request(&active, None, site()).0.unwrap();
+    assert!(bare.widgets().is_empty() && bare.bar_nodes().is_empty());
+    assert!(bare.settings_sections("permalink").is_empty());
+    assert!(bare.settings_fields("permalink", "optional").is_empty());
+    let on = TestSite::new();
+    on.set_option("ext_admin", "1");
+    let site: Arc<dyn Site> = on;
+    let request = runtime.request(&active, None, site).0.unwrap();
+    let widgets: Vec<_> = request
+        .widgets()
+        .into_iter()
+        .map(|(ext, w)| (ext, w.id, w.title, w.capability, w.context, w.priority))
+        .collect();
+    let widget = |id: &str, title: &str, cap: &str, context: &str, priority: &str| {
+        let (id, title, cap) = (id.to_string(), title.to_string(), cap.to_string());
+        (0, id, title, cap, context.to_string(), priority.to_string())
+    };
+    assert_eq!(
+        widgets,
+        [
+            widget("ext_widget", "Ext Widget", "edit_posts", "normal", "core"),
+            widget(
+                "ext_widget_side",
+                "Ext <em>Side</em>",
+                "edit_posts",
+                "side",
+                "high"
+            ),
+            widget(
+                "ext_widget_late",
+                "Ext Late",
+                "manage_options",
+                "normal",
+                "low"
+            ),
+        ]
+    );
+    let body = "<p class=\"ext-widget\" id=\"ext_widget_side-body\">Widget ext_widget_side</p>";
+    assert_eq!(request.widget(0, "ext_widget_side"), body.as_bytes());
+    assert!(request.widget(0, "nope").is_empty() && request.widget(5, "ext_widget").is_empty());
+    let nodes: Vec<_> = request
+        .bar_nodes()
+        .into_iter()
+        .map(|(_, n)| (n.id, n.parent, n.capability, n.screens, n.priority))
+        .collect();
+    let node = |id: &str, parent: &str, cap: &str, screens: &str, priority: i32| {
+        let (id, parent, cap) = (id.to_string(), parent.to_string(), cap.to_string());
+        (id, parent, cap, screens.to_string(), priority)
+    };
+    assert_eq!(
+        nodes,
+        [
+            node("ext-bar", "", "edit_posts", "both", 90),
+            node("ext-bar-child", "ext-bar", "", "both", 90),
+            node("ext-bar-late", "site-name", "", "front", 31),
+            node("ext-bar-admin", "", "manage_options", "admin", 5),
+        ]
+    );
+    let field = |name: &str| {
+        format!(
+            "<input name=\"{name}\" id=\"{name}\" type=\"text\" value=\"\" class=\"regular-text\" />"
+        )
+    };
+    let sections = String::from_utf8(request.settings_sections("permalink")).unwrap();
+    assert!(sections.starts_with("<h2 id=\"wp-settings-section-ext_permalink-"));
+    let tail = format!(
+        ">Ext permalinks</h2>\n<p class=\"ext-permalink-section\">Ext permalink settings</p><table class=\"form-table\" role=\"presentation\"><tr><th scope=\"row\"><label for=\"ext_permalink_tag\">Ext tag</label></th><td>{}</td></tr></table>",
+        field("ext_permalink_tag")
+    );
+    assert!(sections.ends_with(&tail), "{sections}");
+    let rows = String::from_utf8(request.settings_fields("permalink", "optional")).unwrap();
+    let row = format!(
+        "<tr><th scope=\"row\">Ext base</th><td>{}</td></tr>",
+        field("ext_permalink_base")
+    );
+    assert_eq!(rows, row);
+    assert!(request.settings_fields("permalink", "other").is_empty());
+    assert!(request.settings_sections("general").is_empty());
+}
+
+/// Each item of the admin surfaces refused alone leaves the others and the
+/// extension running with no fault.
+#[test]
+fn a_withheld_admin_surface_is_left_out() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let all = items::of(&found.manifest);
+    let withheld = [
+        ("admin.dashboard_widgets:ext_widget_side", "widget"),
+        ("admin.bar_nodes:ext-bar-late", "node"),
+        ("admin.core_settings:permalink", "screen"),
+    ];
+    for (item, what) in withheld {
+        let refuse = std::collections::BTreeSet::from([item.to_string()]);
+        let approve = &all - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+        let on = TestSite::new();
+        on.set_option("ext_admin", "1");
+        let site: Arc<dyn Site> = on;
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site);
+        assert!(reports.is_empty(), "{item}: {reports:?}");
+        let request = request.unwrap();
+        let widgets = request.widgets().len();
+        let nodes = request.bar_nodes().len();
+        let printed = request.settings_sections("permalink").len()
+            + request.settings_fields("permalink", "optional").len();
+        let expected = match what {
+            "widget" => (2, 4, true),
+            "node" => (3, 3, true),
+            _ => (3, 4, false),
+        };
+        assert_eq!((widgets, nodes, printed > 0), expected, "{item}");
+    }
+}

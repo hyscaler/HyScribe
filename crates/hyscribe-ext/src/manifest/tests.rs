@@ -489,6 +489,21 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[admin]\ndashboard_widgets = ['shop_status']\n",
+            "[admin] dashboard_widgets",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[admin]\nbar_nodes = ['view-store']\n",
+            "[admin] bar_nodes",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[admin]\ncore_settings = ['permalink']\n",
+            "[admin] core_settings",
+            ("0.8", "0.9"),
+        ),
+        (
             "[request]\nset_cookies = ['cart']\n",
             "[request] set_cookies",
             ("0.8", "0.9"),

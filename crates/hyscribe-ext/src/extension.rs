@@ -273,6 +273,44 @@ pub struct AdminPage {
     pub position: Option<i32>,
 }
 
+/// `wp_add_dashboard_widget()` (SDK 0.9), shown on the Dashboard to the users
+/// who hold its capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DashboardWidget {
+    /// `$widget_id`, which the manifest grants.
+    pub id: String,
+    /// `$widget_name`, markup.
+    pub title: String,
+    /// `$callback`, whose answer the widget prints.
+    pub callback: u32,
+    /// The capability a user needs to see it, checked by the host.
+    pub capability: String,
+    /// `$context`: `normal`, `side`, `column3` or `column4`.
+    pub context: String,
+    /// `$priority`: `high`, `core`, `default` or `low`.
+    pub priority: String,
+}
+
+/// `WP_Admin_Bar::add_node()` of an extension's item (SDK 0.9), added where
+/// `admin_bar_menu` runs at `priority`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarNode {
+    /// `id`, which the manifest grants.
+    pub id: String,
+    /// `parent`: the node it goes under, empty for the top.
+    pub parent: String,
+    /// `title`, markup.
+    pub title: String,
+    /// `href`.
+    pub href: String,
+    /// The capability a user needs to see it, checked by the host.
+    pub capability: String,
+    /// Where it shows: `front`, `admin` or `both`.
+    pub screens: String,
+    /// The priority of the `admin_bar_menu` callback that adds it.
+    pub priority: i32,
+}
+
 /// `register_setting()`: its sanitize callback is a filter on
 /// `sanitize_option_{$option}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +348,8 @@ pub(crate) struct Field {
 #[derive(Debug, Default)]
 pub(crate) struct Registrations {
     pub(crate) pages: Vec<AdminPage>,
+    pub(crate) widgets: Vec<DashboardWidget>,
+    pub(crate) bar_nodes: Vec<BarNode>,
     pub(crate) settings: Vec<Setting>,
     pub(crate) sections: Vec<Section>,
     pub(crate) fields: Vec<Field>,
@@ -661,6 +701,16 @@ impl Extension {
     /// Its admin pages, in the order added.
     pub fn pages(&self) -> &[AdminPage] {
         &self.registered.pages
+    }
+
+    /// Its dashboard widgets, in the order added.
+    pub fn widgets(&self) -> &[DashboardWidget] {
+        &self.registered.widgets
+    }
+
+    /// Its admin bar items, in the order added.
+    pub fn bar_nodes(&self) -> &[BarNode] {
+        &self.registered.bar_nodes
     }
 
     /// Its settings, in the order registered.

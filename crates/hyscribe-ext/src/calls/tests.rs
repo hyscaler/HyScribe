@@ -1505,3 +1505,283 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
+
+/// The grants and the declared manifest of the admin screens' registrations:
+/// two widgets, two items and the Permalinks screen, of which `declared`
+/// names one more of each the site withheld.
+fn admin_stores() -> wasmtime::Store<State> {
+    let grants = crate::Grants {
+        dashboard_widgets: strings(["w", "x"]),
+        bar_nodes: strings(["n", "m"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let declared = crate::Grants {
+        dashboard_widgets: strings(["w", "x", "gone"]),
+        bar_nodes: strings(["n", "m", "gone"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    withheld_in_init(grants, declared)
+}
+
+/// A widget is registered as given, an empty context and priority as core's
+/// defaults; a bad one, a second of one id and one past 16 are refused; one
+/// the site withheld is dropped and one undeclared is denied.
+#[test]
+fn dashboard_widgets_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let widget = |id: &str, context: &str, priority: &str| {
+        (
+            id.to_string(),
+            "Title".to_string(),
+            7,
+            "edit_posts".to_string(),
+            context.to_string(),
+            priority.to_string(),
+        )
+    };
+    assert_eq!(add_dashboard_widget(state, widget("w", "", "")), Ok(()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("x", "side", "high")),
+        Ok(())
+    );
+    let added: Vec<_> = state
+        .registered
+        .widgets
+        .iter()
+        .map(|w| (w.id.as_str(), w.context.as_str(), w.priority.as_str()))
+        .collect();
+    assert_eq!(added, [("w", "normal", "core"), ("x", "side", "high")]);
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "")),
+        invalid("widget w is added")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "bottom", "")),
+        invalid("a widget's context is normal, side, column3 or column4")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "first")),
+        invalid("a widget's priority is high, core, default or low")
+    );
+    let mut untitled = widget("w", "", "");
+    untitled.1 = String::new();
+    let why = "a widget has an id, a title of at most 1024 bytes and a capability";
+    assert_eq!(add_dashboard_widget(state, untitled), invalid(why));
+    let mut long = widget("w", "", "");
+    long.1 = "t".repeat(1025);
+    assert_eq!(add_dashboard_widget(state, long), invalid(why));
+    let mut kept = widget("w", "", "");
+    kept.1 = "t".repeat(1024);
+    assert_eq!(
+        add_dashboard_widget(state, kept),
+        invalid("widget w is added")
+    );
+    let mut open = widget("w", "", "");
+    open.3 = String::new();
+    assert_eq!(add_dashboard_widget(state, open), invalid(why));
+    // Withheld: answered as made, nothing registered.
+    assert_eq!(add_dashboard_widget(state, widget("gone", "", "")), Ok(()));
+    assert_eq!(state.registered.widgets.len(), 2);
+    assert_eq!(
+        add_dashboard_widget(state, widget("other", "", "")),
+        Err(SdkError::Denied(
+            "dashboard widget other is not in the manifest's [admin] dashboard_widgets".into()
+        ))
+    );
+}
+
+/// An extension adds at most 16 widgets and 32 admin bar items.
+#[test]
+fn widgets_and_items_are_counted() {
+    let many = |prefix: &str, n: usize| -> std::collections::BTreeSet<String> {
+        (0..=n).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        dashboard_widgets: many("w", 16),
+        bar_nodes: many("n", 32),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    for n in 0..16 {
+        let widget = (
+            format!("w{n}"),
+            "T".into(),
+            1,
+            "read".into(),
+            "".into(),
+            "".into(),
+        );
+        assert_eq!(add_dashboard_widget(state, widget), Ok(()));
+    }
+    let widget = (
+        "w16".to_string(),
+        "T".into(),
+        1,
+        "read".into(),
+        "".into(),
+        "".into(),
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget),
+        Err(SdkError::Invalid(
+            "an extension adds at most 16 dashboard widgets".into()
+        ))
+    );
+    let node = |n: usize| {
+        (
+            format!("n{n}"),
+            "".into(),
+            "T".into(),
+            "/".into(),
+            "".into(),
+            "both".into(),
+            10,
+        )
+    };
+    for n in 0..32 {
+        assert_eq!(add_bar_node(state, node(n)), Ok(()));
+    }
+    assert_eq!(
+        add_bar_node(state, node(32)),
+        Err(SdkError::Invalid(
+            "an extension adds at most 32 admin bar items".into()
+        ))
+    );
+}
+
+/// An item is registered as given and bounded: a plain id and parent, a
+/// short title and link, a screen and a priority of the range; the site's
+/// withholding drops it, an undeclared id is denied.
+#[test]
+fn admin_bar_items_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let node = |id: &str, parent: &str, screens: &str, priority: i32| {
+        (
+            id.to_string(),
+            parent.to_string(),
+            "Title".to_string(),
+            "https://x.test/".to_string(),
+            String::new(),
+            screens.to_string(),
+            priority,
+        )
+    };
+    assert_eq!(
+        add_bar_node(state, node("n", "site-name", "front", 31)),
+        Ok(())
+    );
+    assert_eq!(add_bar_node(state, node("m", "", "admin", 0)), Ok(()));
+    let added: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.as_str(),
+                n.parent.as_str(),
+                n.screens.as_str(),
+                n.priority,
+            )
+        })
+        .collect();
+    assert_eq!(
+        added,
+        [("n", "site-name", "front", 31), ("m", "", "admin", 0)]
+    );
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 1)),
+        invalid("item n is added")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "Site Name", "both", 1)),
+        invalid("an item's id and parent are letters, digits, _ and -")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "side", 1)),
+        invalid("an item shows on front, admin or both")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", -1)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 10_001)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    let mut long = node("n", "", "both", 10_000);
+    long.2 = "t".repeat(1025);
+    let why = "an item's title is at most 1024 bytes and its link 2048";
+    assert_eq!(add_bar_node(state, long), invalid(why));
+    let mut far = node("n", "", "both", 10_000);
+    far.3 = "h".repeat(2049);
+    assert_eq!(add_bar_node(state, far), invalid(why));
+    let mut edge = node("n", "", "both", 10_000);
+    edge.2 = "t".repeat(1024);
+    edge.3 = "h".repeat(2048);
+    assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
+    assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
+    assert_eq!(state.registered.bar_nodes.len(), 2);
+    assert_eq!(
+        add_bar_node(state, node("other", "", "both", 1)),
+        Err(SdkError::Denied(
+            "admin bar item other is not in the manifest's [admin] bar_nodes".into()
+        ))
+    );
+}
+
+/// A section or field on the Permalinks screen is registered when the
+/// manifest's `[admin] core_settings` names it, dropped when the site
+/// withheld it and denied when it does not name it; no other core screen
+/// takes one.
+#[test]
+fn sections_on_the_permalinks_screen_are_granted() {
+    let section = |page: &str| ("s".to_string(), "Title".to_string(), None, page.to_string());
+    let field = |page: &str| {
+        (
+            "f".to_string(),
+            "Field".to_string(),
+            1,
+            page.to_string(),
+            "optional".to_string(),
+            "{}".to_string(),
+        )
+    };
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert_eq!(
+        (
+            state.registered.sections.len(),
+            state.registered.fields.len()
+        ),
+        (1, 1)
+    );
+    let own = |page: &str| SdkError::Invalid(format!("{page} is not a settings page of its own"));
+    assert_eq!(add_section(state, section("general")), Err(own("general")));
+    assert_eq!(add_field(state, field("general")), Err(own("general")));
+    // The site withheld the screen: both answer as made and register nothing.
+    let declared = crate::Grants {
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert!(state.registered.sections.is_empty() && state.registered.fields.is_empty());
+    // The manifest does not name it.
+    let mut store = withheld_in_init(crate::Grants::default(), crate::Grants::default());
+    let state = store.data_mut();
+    let denied = SdkError::Denied(
+        "settings screen permalink is not in the manifest's [admin] core_settings".into(),
+    );
+    assert_eq!(add_section(state, section("permalink")), Err(denied));
+}

@@ -64,6 +64,27 @@ pub trait BarSite: MenuUser {
     fn site_icon(&self, _size: i64) -> Option<Vec<u8>> {
         None
     }
+    /// The admin bar items the active extensions add (SDK 0.9) that the
+    /// user may see on a front end page (`front`) or an admin screen, in the
+    /// order `admin_bar_menu` runs their callbacks: by priority, then as added.
+    fn extension_nodes(&self, _front: bool) -> Vec<ExtNode> {
+        Vec::new()
+    }
+}
+
+/// An extension's admin bar item, as `add_node()` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtNode {
+    /// `id`.
+    pub id: String,
+    /// `parent`, empty for the top.
+    pub parent: String,
+    /// `title`, markup.
+    pub title: String,
+    /// `href`.
+    pub href: String,
+    /// The priority of the `admin_bar_menu` callback that adds it.
+    pub priority: i32,
 }
 
 /// A node's `meta`.
@@ -128,6 +149,17 @@ impl Bar {
             meta,
             children: Vec::new(),
         });
+    }
+
+    /// The extensions' items whose `admin_bar_menu` callbacks run before
+    /// core's step of priority `before` (those of the same priority run
+    /// after it), taken off `pending`, which is sorted by priority.
+    fn extensions(&mut self, pending: &mut Vec<ExtNode>, before: i32) {
+        let due = pending.partition_point(|node| node.priority < before);
+        for node in pending.drain(..due) {
+            let meta = Meta::default();
+            self.add(&node.id, &node.parent, node.title, node.href, meta);
+        }
     }
 
     fn find(&self, id: &str) -> Option<usize> {
@@ -681,6 +713,7 @@ impl<'a> BarView<'a> {
 /// what the screen is about.
 pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -> String {
     let mut bar = Bar::default();
+    let mut pending = site.extension_nodes(false);
     bar.my_account_menu(site);
     // wp_admin_bar_sidebar_toggle().
     let toggle = "<span class=\"screen-reader-text\">Menu</span>".to_string();
@@ -689,11 +722,17 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -
         ..Meta::default()
     };
     bar.add("menu-toggle", "", toggle, "#".into(), meta);
+    bar.extensions(&mut pending, 10);
     bar.hyscribe_item(site);
+    bar.extensions(&mut pending, 30);
     bar.site_menu(site, Screen::Admin);
+    bar.extensions(&mut pending, 55);
     bar.command_palette_menu(browser);
+    bar.extensions(&mut pending, 60);
     bar.comments_menu(site);
+    bar.extensions(&mut pending, 70);
     bar.new_content_menu(site);
+    bar.extensions(&mut pending, 80);
     // wp_admin_bar_edit_menu().
     if let Some(view) = view {
         let (id, target) = match view.preview {
@@ -707,8 +746,11 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -
         bar.add(id, "", view.title.into(), view.href.into(), meta);
     }
     // wp_admin_bar_add_secondary_groups().
+    bar.extensions(&mut pending, 200);
     bar.add_group("top-secondary", "", "ab-top-secondary");
+    bar.extensions(&mut pending, 9991);
     bar.my_account_item(site);
+    bar.extensions(&mut pending, i32::MAX);
     bar.render(browser, Skip::None)
 }
 
@@ -762,9 +804,13 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         PageTheme::Block(_) => Screen::Block,
         PageTheme::Classic(theme) => Screen::Classic(theme),
     };
+    let mut pending = site.extension_nodes(true);
     bar.my_account_menu(site);
+    bar.extensions(&mut pending, 10);
     bar.hyscribe_item(site);
+    bar.extensions(&mut pending, 30);
     bar.site_menu(site, screen);
+    bar.extensions(&mut pending, 40);
     // wp_admin_bar_edit_site_menu().
     if let PageTheme::Block(template) = &page.theme
         && site.can("edit_theme_options")
@@ -783,8 +829,11 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         PageTheme::Classic(..) if site.can("customize") => CUSTOMIZE_SCRIPT,
         _ => "",
     };
+    bar.extensions(&mut pending, 60);
     bar.comments_menu(site);
+    bar.extensions(&mut pending, 70);
     bar.new_content_menu(site);
+    bar.extensions(&mut pending, 80);
     if let Some((title, href)) = &page.edit {
         let meta = Meta {
             icon: "core-admin/pencil",
@@ -792,9 +841,13 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         };
         bar.add("edit", "", (*title).into(), href.clone(), meta);
     }
+    bar.extensions(&mut pending, 200);
     bar.add_group("top-secondary", "", "ab-top-secondary");
+    bar.extensions(&mut pending, 9991);
     bar.my_account_item(site);
+    bar.extensions(&mut pending, 9999);
     bar.search_menu(site);
+    bar.extensions(&mut pending, i32::MAX);
     // `wp_body_open` ran before the toolbar unless a classic theme leaves it out.
     let skip = if matches!(screen, Screen::Classic(theme) if !theme.body_opened) {
         Skip::To

@@ -708,3 +708,27 @@ async fn a_settings_save_shows_to_the_next_read() {
     assert_ne!(was, now);
     assert_eq!(now.as_deref(), Some(&b"Renamed"[..]));
 }
+
+/// `load-options-permalink.php` fires at the start of the Permalinks save,
+/// before anything is read from it, for a save that goes on to its redirect
+/// and one that does not.
+#[tokio::test]
+async fn the_permalinks_save_fires_its_load_hook() {
+    let _one = ONE.lock().await;
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let screen = "/hs-admin/options-permalink";
+    for post in [
+        form(&[("permalink_structure", "/%postname%/")]),
+        form(&[("category_base", "topics")]),
+    ] {
+        let before = recorder.fired().len();
+        let run = answer(&[], screen, &[], &post);
+        hyscribe_model::hooks::within(Some(dispatch.clone()), run).await;
+        let fired = recorder.fired();
+        let hooks = fired[before..]
+            .iter()
+            .filter(|(name, ..)| name == "load-options-permalink.php");
+        assert_eq!(hooks.count(), 1);
+    }
+}

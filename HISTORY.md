@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions add dashboard widgets, admin bar items and a Permalinks section
+
+- An extension of SDK 0.9 registers dashboard widgets (`wp_add_dashboard_widget()`: context, priority, capability, a callback that prints the box), shown on hs-admin's dashboard after core's by priority and listed in Screen Options, and admin bar items (`add_node()`: parent, capability, front end, admin or both, the priority of the `admin_bar_menu` callback they stand for), added among core's by that priority on both sides
+- Its settings sections and fields may go on the core Permalinks screen: fields of section `optional` close the Optional table and its sections follow it, and its `load-options-permalink.php` action fires when the screen is shown and before its save, where it keeps its own fields
+- The manifest declares each in a new `[admin]` table (`dashboard_widgets`, `bar_nodes`, `core_settings`), approved item by item on the Permissions screen; the test extension and its PHP stand-in register all three while the option `ext_admin` is set
+
 ## 2026-12-22: Heartbeat nonces withheld from extensions and the data bounded
 
 - A heartbeat that is refreshing nonces keeps them out of what `heartbeat_received` callbacks are given and puts them back in the answer, whatever a callback sends: it cannot replace, add or drop them

@@ -50,6 +50,9 @@ fn grants() -> Grants {
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
         send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
+        dashboard_widgets: set(&["wpcf7_dashboard"]),
+        bar_nodes: set(&["wpcf7-bar"]),
+        core_settings: set(&["permalink"]),
         read_options: set(&["blog_public"]),
         plugin_file: None,
     }
@@ -769,6 +772,9 @@ fn lists_what_it_asks_for() {
             "User meta it reads",
             "Signs with its schemes",
             "Image sizes it adds",
+            "Dashboard widgets it adds",
+            "Admin bar items it adds",
+            "Core settings screens it adds to",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -1193,4 +1199,61 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// `[admin]` names plain ids, never WordPress's own widget or item, and only
+/// the screens core's list allows; each is used only where named.
+#[test]
+fn admin_grants_are_ids_and_screens() {
+    let named = |widget: &str, node: &str, screen: &str| Grants {
+        dashboard_widgets: set(&[widget]),
+        bar_nodes: set(&[node]),
+        core_settings: set(&[screen]),
+        ..Grants::default()
+    };
+    assert_eq!(named("a_b-1", "view-store", "permalink").check(), Ok(()));
+    assert_eq!(Grants::default().check(), Ok(()));
+    let long = "x".repeat(65);
+    for bad in ["", "A", "a b", "a.b", long.as_str()] {
+        assert_eq!(
+            named(bad, "n", "permalink").check(),
+            Err(format!("[admin] dashboard_widgets {bad} is not an id"))
+        );
+        assert_eq!(
+            named("w", bad, "permalink").check(),
+            Err(format!("[admin] bar_nodes {bad} is not an id"))
+        );
+    }
+    assert_eq!(named(&"x".repeat(64), "n", "permalink").check(), Ok(()));
+    assert_eq!(
+        named("dashboard_activity", "n", "permalink").check(),
+        Err(
+            "dashboard_activity is of WordPress's own: [admin] dashboard_widgets names its own"
+                .into()
+        )
+    );
+    assert_eq!(
+        named("w", "site-name", "permalink").check(),
+        Err("site-name is of WordPress's own: [admin] bar_nodes names its own".into())
+    );
+    assert_eq!(
+        named("w", "n", "general").check(),
+        Err("[admin] core_settings general is not a screen extensions add to".into())
+    );
+    let grants = named("w", "n", "permalink");
+    assert_eq!(grants.dashboard_widget("w"), Ok(()));
+    assert_eq!(grants.bar_node("n"), Ok(()));
+    assert_eq!(grants.core_setting("permalink"), Ok(()));
+    assert_eq!(
+        grants.dashboard_widget("x"),
+        Err("dashboard widget x is not in the manifest's [admin] dashboard_widgets".into())
+    );
+    assert_eq!(
+        grants.bar_node("x"),
+        Err("admin bar item x is not in the manifest's [admin] bar_nodes".into())
+    );
+    assert_eq!(
+        grants.core_setting("general"),
+        Err("settings screen general is not in the manifest's [admin] core_settings".into())
+    );
 }

@@ -90,9 +90,7 @@ pub trait WidgetsSite: PostsSite {
     /// `current_theme_supports( $feature )` of the active theme.
     fn supports(&self, feature: &str) -> bool;
     /// `$sidebars_widgets` as `retrieve_widgets()` stored it for this view.
-    fn retrieved(&self) -> Option<Vec<(Key, Value)>> {
-        None
-    }
+    fn retrieved(&self) -> Option<Vec<(Key, Value)>>;
 }
 
 /// `wp_use_widgets_block_editor()`: the theme's `widgets-block-editor`

@@ -255,8 +255,8 @@ impl Tx<'_> {
 
 /// How long a commit whose answer never came may still land: a server drops
 /// a connection that stops sending within `net_read_timeout`, 30 s by default.
-/// A commit with no answer by then is given up as one that lost its
-/// connection, so the caches are never held back for good.
+/// Also how long a commit still waiting for its answer holds the caches back,
+/// so one that never comes does not hold them for good.
 const UNANSWERED: Duration = Duration::from_secs(60);
 
 /// Where an action's caller and the task carrying its commit meet.
@@ -264,7 +264,8 @@ const UNANSWERED: Duration = Duration::from_secs(60);
 enum Commit {
     Waited,
     Left,
-    Ended,
+    /// Ended, or past [`UNANSWERED`]: a caller leaving holds nothing back.
+    Over,
 }
 
 /// The caller of a carried commit: dropped before the commit ended, it
@@ -303,21 +304,24 @@ async fn carried(
         state: Arc::clone(&state),
     };
     let task = tokio::spawn(async move {
-        // Ends the commit as unanswered unless told otherwise, so a task
-        // lost on the way, as by a panic, settles too.
+        // Unanswered until the answer is seen, so a task lost on the way, as
+        // by a panic, settles too.
         let mut end = End {
             site,
             changes,
             state,
             unanswered: true,
         };
-        let given_up = || Err(sqlx::Error::Io(std::io::ErrorKind::TimedOut.into()));
-        let committed = tokio::time::timeout(UNANSWERED, commit)
-            .await
-            .unwrap_or_else(|_| given_up());
-        end.unanswered = committed
-            .as_ref()
-            .is_err_and(|err| err.as_database_error().is_none());
+        let mut commit = std::pin::pin!(commit);
+        let committed = match tokio::time::timeout(UNANSWERED, &mut commit).await {
+            Ok(committed) => committed,
+            Err(_) => {
+                end.late();
+                commit.await
+            }
+        };
+        let err = committed.as_ref().err();
+        end.unanswered = err.is_some_and(|err| err.as_database_error().is_none());
         drop(end);
         committed.map_err(db_error)
     });
@@ -331,6 +335,19 @@ struct End {
     state: Arc<Mutex<Commit>>,
     /// Whether the server did not answer the commit, which may still land.
     unanswered: bool,
+}
+
+impl End {
+    /// Stops holding the caches back for a commit still unanswered. It is
+    /// awaited on, as a server can keep it waiting for minutes (a backup's
+    /// lock), and its end drops what was kept meanwhile.
+    fn late(&self) {
+        let before = std::mem::replace(&mut *lock(&self.state), Commit::Over);
+        self.site.changed(&self.changes);
+        if before == Commit::Left {
+            self.site.settle();
+        }
+    }
 }
 
 impl Drop for End {
@@ -353,7 +370,7 @@ fn ended(site: &Arc<Site>, changes: &Changes, state: &Mutex<Commit>, unanswered:
     let left = {
         let mut state = lock(state);
         let left = *state == Commit::Left;
-        *state = Commit::Ended;
+        *state = Commit::Over;
         if unanswered && !left {
             site.hold();
         }

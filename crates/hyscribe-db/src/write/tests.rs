@@ -2267,27 +2267,49 @@ async fn an_unanswered_commit_holds_answers_back_for_a_while() {
     );
 }
 
-/// A commit the server never answers is given up after [`UNANSWERED`] as
-/// one that lost its connection, whether its caller waited or left, so the
-/// caches are not held back for good.
+/// A commit with no answer holds answers back for [`UNANSWERED`] at most,
+/// and is still awaited: what was kept meanwhile goes when it lands.
 #[tokio::test(start_paused = true)]
-async fn a_commit_never_answered_is_given_up() {
+async fn a_commit_answered_after_minutes_leaves_no_stale_answer() {
     let (site, told) = told_site();
-    let commit = carried(std::future::pending(), Arc::clone(&site), posts_changed());
-    let err = tokio::time::timeout(UNANSWERED * 2, commit).await;
-    assert!(err.expect("given up").unwrap_err().0.contains("timed out"));
+    let posts = crate::cache::Tables::NONE.with(Table::Posts);
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(commit, Arc::clone(&site), posts_changed())).await;
+    tokio::time::sleep(UNANSWERED - std::time::Duration::from_secs(1)).await;
     assert!(site.unsettled());
-    assert_eq!(*told.lock().unwrap(), 1);
-    left(carried(
-        std::future::pending(),
-        Arc::clone(&site),
-        posts_changed(),
-    ))
-    .await;
+    let early = site.before(posts);
+    tokio::time::sleep(UNANSWERED * 5).await;
+    assert!(!site.unsettled(), "not held back for good");
     assert_eq!(*told.lock().unwrap(), 2);
-    tokio::time::sleep(UNANSWERED * 3).await;
+    assert!(!kept(&site, 1, early), "read while it was held back");
+    let late = site.before(posts);
+    assert!(kept(&site, 2, site.before(posts)));
+    land.send(Ok(())).unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(*told.lock().unwrap(), 3);
+    assert!(!kept(&site, 3, late), "read before it landed");
     assert!(!site.unsettled());
-    assert_eq!(*told.lock().unwrap(), 5);
+}
+
+/// A caller still waiting past [`UNANSWERED`] gets the commit's own answer,
+/// and one that leaves then holds nothing back, as the end is still told.
+#[tokio::test(start_paused = true)]
+async fn a_caller_waiting_past_the_hold_is_answered() {
+    let (site, told) = told_site();
+    let slow = || async {
+        tokio::time::sleep(UNANSWERED * 2).await;
+        Ok(())
+    };
+    let answer = carried(slow(), Arc::clone(&site), posts_changed()).await;
+    assert!(answer.is_ok());
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (2, false));
+    let waiting = carried(slow(), Arc::clone(&site), posts_changed());
+    let waited = tokio::time::timeout(UNANSWERED + UNANSWERED / 2, waiting).await;
+    assert!(waited.is_err());
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (3, false));
+    tokio::time::sleep(UNANSWERED).await;
+    assert_eq!((*told.lock().unwrap(), site.unsettled()), (4, false));
 }
 
 /// A commit whose task is lost, as by a panic, settles as one that lost its

@@ -2626,18 +2626,23 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
     )
     .await;
     assert_eq!(seen, 1);
-    // `nav_menu` is no taxonomy the manifest names: PHP says it exists, and
-    // the host refuses each read of it.
+    // `nav_menu` is no taxonomy the manifest names, and `nope` is none: PHP
+    // says the one exists and the other does not, and the host refuses each
+    // read of either alike, so no answer shows which taxonomies a site has.
     let denied = |what: &str| format!("Err(SdkError::Denied(\"{what}\"))");
-    let not_named = "taxonomy nav_menu is not in the manifest's [taxonomies] read";
+    let not_named =
+        |name: &str| format!("taxonomy {name} is not in the manifest's [taxonomies] read");
     let want: String = [
-        ("exists", denied(not_named)),
-        ("object", denied(not_named)),
-        ("by_slug", denied(not_named)),
-        ("terms", denied(not_named)),
+        ("exists", "nav_menu"),
+        ("object", "nav_menu"),
+        ("by_slug", "nav_menu"),
+        ("terms", "nav_menu"),
+        ("none_exists", "nope"),
+        ("none_object", "nope"),
+        ("none_by_slug", "nope"),
     ]
     .iter()
-    .map(|(name, said)| format!("{name}={said}\n"))
+    .map(|(name, taxonomy)| format!("{name}={}\n", denied(&not_named(taxonomy))))
     .collect();
     assert_eq!(refused[0], want);
     // Posts a visitor does not see: PHP lets the administrator edit a draft

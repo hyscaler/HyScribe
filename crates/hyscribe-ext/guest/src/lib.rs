@@ -2766,9 +2766,7 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             let text = |text: &str| Value::Text(text.into());
             let mut lines = vec![
                 ("exists", reads::taxonomy_exists("category").map(boolean)),
-                ("no_taxonomy", reads::taxonomy_exists("nope").map(boolean)),
                 ("tag", reads::get_taxonomy("post_tag")),
-                ("no_object", reads::get_taxonomy("nope")),
                 ("all", reads::get_taxonomies("{}", "names")),
                 ("hierarchical", reads::get_taxonomies(r#"{"hierarchical":true}"#, "names")),
                 ("builtin", reads::get_taxonomies(r#"{"_builtin":true,"object_type":["post"]}"#, "objects")),
@@ -2796,7 +2794,6 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("unknown", by("nope", Value::Int(812), "category")),
                 ("field_case", by("Slug", text("child"), "category")),
                 ("field_case_id", by("Id", Value::Int(812), "category")),
-                ("nowhere", by("slug", text("child"), "nope")),
                 ("other_kind", by("id", Value::Int(821), "category")),
                 ("no_term", by("slug", text("nope"), "category")),
             ];
@@ -2815,6 +2812,9 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ("object", reads::get_taxonomy("nav_menu")),
             ("by_slug", reads::get_term_by("slug", &Value::Text("a".into()), "nav_menu")),
             ("terms", reads::get_terms(r#"{"taxonomy":"nav_menu"}"#)),
+            ("none_exists", reads::taxonomy_exists("nope").map(boolean)),
+            ("none_object", reads::get_taxonomy("nope")),
+            ("none_by_slug", reads::get_term_by("slug", &Value::Text("child".into()), "nope")),
         ],
         "capabilities" => {
             let can = |user, capability: &str, args: &[Value]| {

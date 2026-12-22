@@ -1987,9 +1987,7 @@ function hyscribe_test_reads( $group ) {
 		case 'taxonomies':
 			return array(
 				'exists'       => taxonomy_exists( 'category' ),
-				'no_taxonomy'  => taxonomy_exists( 'nope' ),
 				'tag'          => $taxonomy( get_taxonomy( 'post_tag' ) ),
-				'no_object'    => $taxonomy( get_taxonomy( 'nope' ) ),
 				'all'          => $readable( get_taxonomies() ),
 				'hierarchical' => $readable( get_taxonomies( array( 'hierarchical' => true ) ) ),
 				'builtin'      => array_map(
@@ -2026,7 +2024,6 @@ function hyscribe_test_reads( $group ) {
 				'unknown'      => $by( 'nope', 812, 'category' ),
 				'field_case'   => $by( 'Slug', 'child', 'category' ),
 				'field_case_id' => $by( 'Id', 812, 'category' ),
-				'nowhere'      => $by( 'slug', 'child', 'nope' ),
 				'other_kind'   => $by( 'id', 821, 'category' ),
 				'no_term'      => $by( 'slug', 'nope', 'category' ),
 				'included'     => $listed(
@@ -2038,6 +2035,19 @@ function hyscribe_test_reads( $group ) {
 						'orderby'    => 'include',
 					)
 				),
+			);
+		// What the manifest does not let it read: the host refuses each of
+		// these, a taxonomy that is none as one that is not named, so that
+		// no answer shows which taxonomies a site has.
+		case 'taxonomies-private':
+			return array(
+				'exists'        => taxonomy_exists( 'nav_menu' ),
+				'object'        => $taxonomy( get_taxonomy( 'nav_menu' ) ),
+				'by_slug'       => $by( 'slug', 'a', 'nav_menu' ),
+				'terms'         => $listed( array( 'taxonomy' => 'nav_menu' ) ),
+				'none_exists'   => taxonomy_exists( 'nope' ),
+				'none_object'   => $taxonomy( get_taxonomy( 'nope' ) ),
+				'none_by_slug'  => $by( 'slug', 'child', 'nope' ),
 			);
 		case 'capabilities':
 			return array(

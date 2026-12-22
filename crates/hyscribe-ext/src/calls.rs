@@ -2210,7 +2210,11 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
         return state.dropped();
     }
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
-    within(MAX_NAME, "a route's namespace and path", &[&route.namespace, &route.path])?;
+    within(
+        MAX_NAME,
+        "a route's namespace and path",
+        &[&route.namespace, &route.path],
+    )?;
     within(MAX_ARGS, "a route's arguments", &[&route.args])?;
     listed(route.methods.len(), "a route's methods")?;
     let namespace = &route.namespace;
@@ -2598,7 +2602,11 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     }
     let given = [&asset.handle, &asset.src, &asset.placement];
     let given = given.into_iter().chain(&asset.deps).chain(&asset.version);
-    within(MAX_NAME, "an asset's handle, source and dependencies", &given.map(String::as_str).collect::<Vec<_>>())?;
+    within(
+        MAX_NAME,
+        "an asset's handle, source and dependencies",
+        &given.map(String::as_str).collect::<Vec<_>>(),
+    )?;
     listed(asset.deps.len(), "an asset's dependencies")?;
     sited(state)?;
     if !asset.src.is_empty() && !relative(&asset.src) {
@@ -2715,9 +2723,16 @@ fn templates(state: &mut State, files: Vec<TemplateFile>) -> Result<(), SdkError
     listed(files.len(), "a call's template files")?;
     let names = files.iter().flat_map(|file| {
         let types = file.post_types.iter();
-        [&file.file].into_iter().chain(file.name.iter()).chain(types)
+        [&file.file]
+            .into_iter()
+            .chain(file.name.iter())
+            .chain(types)
     });
-    within(MAX_NAME, "a template's file, name and post types", &names.map(String::as_str).collect::<Vec<_>>())?;
+    within(
+        MAX_NAME,
+        "a template's file, name and post types",
+        &names.map(String::as_str).collect::<Vec<_>>(),
+    )?;
     let added = files.len();
     room(
         state,
@@ -2782,8 +2797,14 @@ fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), Sd
 
 fn nav_menus(state: &State, locations: Vec<(String, String)>) -> Result<(), SdkError> {
     listed(locations.len(), "a call's menu locations")?;
-    let texts = locations.iter().flat_map(|(slug, name)| [slug.as_str(), name.as_str()]);
-    within(MAX_TEXT, "a menu location's slug and name", &texts.collect::<Vec<_>>())?;
+    let texts = locations
+        .iter()
+        .flat_map(|(slug, name)| [slug.as_str(), name.as_str()]);
+    within(
+        MAX_TEXT,
+        "a menu location's slug and name",
+        &texts.collect::<Vec<_>>(),
+    )?;
     sited(state)?;
     theme_call(state, ThemeCall::NavMenus(locations)).map(drop)
 }
@@ -2825,8 +2846,15 @@ fn customize(
     state: &State,
     (kind, id, args, callbacks): (CustomizeKind, String, String, Vec<(String, u32)>),
 ) -> Result<(), SdkError> {
-    let given = callbacks.iter().map(|(name, _)| name.as_str()).chain([id.as_str()]);
-    within(MAX_NAME, "a customizer entry's id and callbacks", &given.collect::<Vec<_>>())?;
+    let given = callbacks
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain([id.as_str()]);
+    within(
+        MAX_NAME,
+        "a customizer entry's id and callbacks",
+        &given.collect::<Vec<_>>(),
+    )?;
     within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
     listed(callbacks.len(), "a customizer entry's callbacks")?;
     sited(state)?;
@@ -3212,7 +3240,11 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     }
     let parent = page.parent.as_deref().unwrap_or_default();
     let texts = [&page.page_title, &page.menu_title, &page.slug, &page.icon];
-    let texts: Vec<&str> = texts.into_iter().map(String::as_str).chain([parent]).collect();
+    let texts: Vec<&str> = texts
+        .into_iter()
+        .map(String::as_str)
+        .chain([parent])
+        .collect();
     within(MAX_TEXT, "a page's titles, slug, icon and parent", &texts)?;
     let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
     let own = |parent: &str| {
@@ -3325,7 +3357,11 @@ fn add_field(
     state: &mut State,
     (id, title, callback, page, section, args): (String, String, u32, String, String, String),
 ) -> Result<(), SdkError> {
-    within(MAX_NAME, "a field's id, page and section", &[&id, &page, &section])?;
+    within(
+        MAX_NAME,
+        "a field's id, page and section",
+        &[&id, &page, &section],
+    )?;
     within(MAX_TEXT, "a field's title", &[&title])?;
     within(MAX_ARGS, "a field's arguments", &[&args])?;
     own_settings(&page, "settings page")?;

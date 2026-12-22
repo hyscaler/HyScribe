@@ -1506,7 +1506,6 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
 
-
 /// A store in `init` whose manifest grants every name the cap tests use.
 fn capped_in_init() -> wasmtime::Store<State> {
     let engine = wasmtime::Engine::default();
@@ -1689,7 +1688,10 @@ fn registration_lengths_are_capped() {
 
     let hook = |hook: &str| (hook.to_string(), HookKind::Action, 1, 10, 1);
     assert_eq!(add(state, hook(&over)), too_long("a hook name", MAX_NAME));
-    assert_eq!(add_shortcode(state, (over.clone(), 1)), too_long("a shortcode tag", MAX_NAME));
+    assert_eq!(
+        add_shortcode(state, (over.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
 
     let meta = |key: &str, subtype: &str, args: &str| {
         (ObjectKind::Post, subtype.into(), key.into(), args.into())
@@ -1700,9 +1702,8 @@ fn registration_lengths_are_capped() {
     let past = too_long("a meta key's arguments", MAX_ARGS);
     assert_eq!(register_meta(state, meta("m1", "p", &args)), past);
 
-    let setting = |group: &str, option: &str, args: &str| {
-        (group.into(), option.into(), args.into(), None)
-    };
+    let setting =
+        |group: &str, option: &str, args: &str| (group.into(), option.into(), args.into(), None);
     let past = too_long("a setting's group and option", MAX_NAME);
     assert_eq!(register_setting(state, setting(&over, "o1", "{}")), past);
     assert_eq!(register_setting(state, setting("g", &over, "{}")), past);
@@ -1718,7 +1719,14 @@ fn registration_lengths_are_capped() {
     assert_eq!(add_section(state, section("s", &title, "p")), past);
 
     let field = |id: &str, title: &str, page: &str, section: &str, args: &str| {
-        (id.into(), title.into(), 1, page.into(), section.into(), args.into())
+        (
+            id.into(),
+            title.into(),
+            1,
+            page.into(),
+            section.into(),
+            args.into(),
+        )
     };
     let past = too_long("a field's id, page and section", MAX_NAME);
     assert_eq!(add_field(state, field(&over, "F", "p", "s", "{}")), past);
@@ -1730,11 +1738,20 @@ fn registration_lengths_are_capped() {
     assert_eq!(add_field(state, field("f", "F", "p", "s", &args)), past);
 
     let past = too_long("a capability", MAX_NAME);
-    assert_eq!(map_meta_cap(state, (format!("own_{over}"), vec!["read".into()])), past);
-    assert_eq!(map_meta_cap(state, ("own_a".into(), vec![over.clone()])), past);
+    assert_eq!(
+        map_meta_cap(state, (format!("own_{over}"), vec!["read".into()])),
+        past
+    );
+    assert_eq!(
+        map_meta_cap(state, ("own_a".into(), vec![over.clone()])),
+        past
+    );
 
     let past = too_long("a post type's arguments", MAX_ARGS);
-    assert_eq!(register_post_type(state, ("book".into(), args.clone())), past);
+    assert_eq!(
+        register_post_type(state, ("book".into(), args.clone())),
+        past
+    );
     let taxonomy = |types: Vec<String>, args: &str| ("genre".to_string(), types, args.to_string());
     let past = too_long("a taxonomy's arguments", MAX_ARGS);
     assert_eq!(register_taxonomy(state, taxonomy(vec![], &args)), past);
@@ -1744,14 +1761,33 @@ fn registration_lengths_are_capped() {
         too_many_entries("a taxonomy's post types")
     );
 
-    let image = |name: &str| (name.to_string(), 1, 1, (crate::value::Kind::Boolean, 0, 0.0, String::new()));
-    assert_eq!(add_image_size(state, image(&over)), too_long("an image size's name", MAX_NAME));
+    let image = |name: &str| {
+        (
+            name.to_string(),
+            1,
+            1,
+            (crate::value::Kind::Boolean, 0, 0.0, String::new()),
+        )
+    };
+    assert_eq!(
+        add_image_size(state, image(&over)),
+        too_long("an image size's name", MAX_NAME)
+    );
     let block = |path: &str| (path.to_string(), None);
-    assert_eq!(register_block(state, block(&over)), too_long("a block's folder", MAX_NAME));
+    assert_eq!(
+        register_block(state, block(&over)),
+        too_long("a block's folder", MAX_NAME)
+    );
 
     // At the length a name goes through to the checks after it.
-    assert_ne!(add_shortcode(state, (name.clone(), 1)), too_long("a shortcode tag", MAX_NAME));
-    assert_ne!(register_block(state, block(&name)), too_long("a block's folder", MAX_NAME));
+    assert_ne!(
+        add_shortcode(state, (name.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
+    assert_ne!(
+        register_block(state, block(&name)),
+        too_long("a block's folder", MAX_NAME)
+    );
 }
 
 fn too_many_entries(what: &str) -> Result<(), SdkError> {
@@ -1776,7 +1812,10 @@ fn route_lengths_are_capped() {
     };
     let past = too_long("a route's namespace and path", MAX_NAME);
     assert_eq!(register_route(state, route(&over, "/p", 1, "{}")), past);
-    assert_eq!(register_route(state, route("a/v1", &format!("/{over}"), 1, "{}")), past);
+    assert_eq!(
+        register_route(state, route("a/v1", &format!("/{over}"), 1, "{}")),
+        past
+    );
     let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
     let past = too_long("a route's arguments", MAX_ARGS);
     assert_eq!(register_route(state, route("a/v1", "/p", 1, &args)), past);
@@ -1873,18 +1912,28 @@ fn site_registrations_are_capped() {
     assert_eq!(sited(state), past);
     assert_eq!(sited(state), past);
     assert_eq!(register_asset(state, asset("h")), past);
-    assert_eq!(register_sidebar(state, "{}"), Err(too_such_error(MAX_SITED)));
+    assert_eq!(
+        register_sidebar(state, "{}"),
+        Err(too_such_error(MAX_SITED))
+    );
     assert_eq!(supported(state, "menus".into(), Vec::new()), past);
     let menus = vec![("main".to_string(), "Main".to_string())];
     assert_eq!(nav_menus(state, menus), past);
     assert_eq!(editor_style(state, vec!["a.css".into()]), past);
-    let entry = (CustomizeKind::Section, "s".to_string(), "{}".to_string(), Vec::new());
+    let entry = (
+        CustomizeKind::Section,
+        "s".to_string(),
+        "{}".to_string(),
+        Vec::new(),
+    );
     assert_eq!(customize(state, entry), past);
     assert_eq!(sited_args(state, "n", "{}"), past);
 }
 
 fn too_such_error(max: usize) -> SdkError {
-    SdkError::Invalid(format!("an extension makes at most {max} such registrations"))
+    SdkError::Invalid(format!(
+        "an extension makes at most {max} such registrations"
+    ))
 }
 
 fn too_such(max: usize) -> Result<(), SdkError> {
@@ -1900,16 +1949,28 @@ fn theme_setup_lengths_are_capped() {
     let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
     assert_eq!(
         register_sidebar(state, &args),
-        Err(SdkError::Invalid(format!("a sidebar's arguments is at most {MAX_ARGS} bytes")))
+        Err(SdkError::Invalid(format!(
+            "a sidebar's arguments is at most {MAX_ARGS} bytes"
+        )))
     );
     assert_eq!(sited_args(state, &over, "{}"), too_long("a name", MAX_NAME));
-    assert_eq!(sited_args(state, "n", &args), too_long("arguments", MAX_ARGS));
     assert_eq!(
-        supported(state, "x".into(), vec![(crate::value::Kind::Boolean, 1, 0.0, String::new()); MAX_LIST + 1]),
+        sited_args(state, "n", &args),
+        too_long("arguments", MAX_ARGS)
+    );
+    assert_eq!(
+        supported(
+            state,
+            "x".into(),
+            vec![(crate::value::Kind::Boolean, 1, 0.0, String::new()); MAX_LIST + 1]
+        ),
         too_many_entries("a theme support's arguments")
     );
     let many = vec![("a".to_string(), "A".to_string()); MAX_LIST + 1];
-    assert_eq!(nav_menus(state, many), too_many_entries("a call's menu locations"));
+    assert_eq!(
+        nav_menus(state, many),
+        too_many_entries("a call's menu locations")
+    );
     let long = vec![("a".to_string(), "A".repeat(MAX_TEXT + 1))];
     assert_eq!(
         nav_menus(state, long),
@@ -1924,7 +1985,12 @@ fn theme_setup_lengths_are_capped() {
         too_many_entries("an editor style's files")
     );
     let entry = |id: &str, args: &str, callbacks: usize| {
-        (CustomizeKind::Section, id.to_string(), args.to_string(), vec![("c".to_string(), 1); callbacks])
+        (
+            CustomizeKind::Section,
+            id.to_string(),
+            args.to_string(),
+            vec![("c".to_string(), 1); callbacks],
+        )
     };
     let past = too_long("a customizer entry's id and callbacks", MAX_NAME);
     assert_eq!(customize(state, entry(&over, "{}", 0)), past);

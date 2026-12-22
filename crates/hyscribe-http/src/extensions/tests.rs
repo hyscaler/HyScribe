@@ -77,7 +77,7 @@ async fn reader() -> hyscribe_db::Db {
 
 fn saves() -> Database {
     Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     }
 }
@@ -92,8 +92,8 @@ async fn autoloaded(writer: &Writer, name: &str) -> Option<String> {
 /// written as `get_option()` and its kin do, autoload as asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_view_s_calls_commit_each_on_its_own() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -293,8 +293,8 @@ fn postarr_fields_are_read_unslashed() {
 /// stop the insert, and `current_time()` reads the site's time zone.
 #[tokio::test(flavor = "multi_thread")]
 async fn posts_and_the_clock_go_through_wordpress_s_functions() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -519,8 +519,8 @@ fn term_writes_answer_php_s_errors() {
 /// functions do, site transients apart, meta of each kind of object.
 #[tokio::test(flavor = "multi_thread")]
 async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -1690,7 +1690,7 @@ async fn the_current_user_shows_its_login_when_asked() {
 async fn the_current_user_s_roles_are_the_defined_ones() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)

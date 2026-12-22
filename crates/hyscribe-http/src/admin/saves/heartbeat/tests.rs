@@ -20,7 +20,7 @@ const GOLDEN: &str = include_str!("../../../../tests/golden/heartbeat.tsv");
 /// `wordpress_saves` with the fixture, the revisions' content and `sql`.
 async fn loaded(sql: &str) -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -43,7 +43,7 @@ async fn loaded(sql: &str) -> hyscribe_config::Database {
 
 /// The site on `db` with a writer, and its login cookies.
 async fn writing(db: &hyscribe_config::Database, dir: &std::path::Path) -> (Arc<Site>, String) {
-    let (site, cookies) = logged_in("wordpress_saves", dir).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let writer = Writer::open(db, Mode::Primary).await.unwrap();
     (
         Arc::new(Arc::try_unwrap(site).ok().unwrap().with_writer(writer)),

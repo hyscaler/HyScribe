@@ -22,7 +22,7 @@ const GOLDEN: &str = include_str!("../../../tests/golden/upgrade.tsv");
 /// `wordpress_saves`, holding the install `version` afresh.
 async fn saves(version: &str) -> Database {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     load_install(&db, version).await.unwrap();
@@ -32,7 +32,7 @@ async fn saves(version: &str) -> Database {
 /// The default install again, as the tests that follow expect to find it.
 async fn restore() {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

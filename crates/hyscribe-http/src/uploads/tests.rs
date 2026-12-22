@@ -1627,6 +1627,7 @@ async fn the_size_of_an_image_in_a_bucket_is_read_from_its_first_bytes() {
 /// Uploads, their sizes, a range, a condition and a delete against a real store: the MinIO container.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_bucket_keeps_serves_and_forgets_uploads() {
+    let _turn = super::serve::tests::TURNS.lock().await;
     hyscribe_storage::minio::with_minio(|| {
         tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(real_bucket()));
     });

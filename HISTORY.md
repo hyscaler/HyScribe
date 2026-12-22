@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The writing tests of the HTTP crate run side by side
+
+- The tests of `hyscribe-http` whose requests write each hold one of eight scratch databases (`wordpress_saves` and `wordpress_saves_2` to `_8`, made by `db.sh up`) instead of taking turns over one, so the test program no longer runs on about one processor; a server with only the first database runs them one at a time, and a test that needs the whole process asks for it and runs alone
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

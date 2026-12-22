@@ -41,10 +41,11 @@ fn page_views_at_once_wait_for_the_extensions_off_the_worker() {
 }
 
 async fn views_at_once() {
-    let _saves = crate::admin::tests::SAVES.lock().await;
+    // Alone: the test is given 90 seconds in all, which a loaded run overtakes.
+    let _saves = crate::admin::tests::SAVES.alone().await;
     let dir = tempfile::tempdir().unwrap();
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -54,7 +55,8 @@ async fn views_at_once() {
     let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
         .await
         .unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     let action = format!("activate-plugin_{FILE}");
     let nonce = crate::admin::tests::session_nonce(&site, &cookies, &action).await;
     let uri = format!(

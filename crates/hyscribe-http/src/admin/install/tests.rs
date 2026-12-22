@@ -406,7 +406,7 @@ const KNOWN: &str = r#"INSERT INTO wp_options (option_name, option_value, autolo
 async fn the_screens_answer_as_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

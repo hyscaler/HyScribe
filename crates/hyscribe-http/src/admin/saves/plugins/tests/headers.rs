@@ -24,7 +24,7 @@ pub(super) const NOCACHE: [&str; 2] = [
 /// `CDN_CACHE_TTL` when `cached`, and user 1's cookies.
 async fn active(dir: &Path, cached: bool) -> (Arc<Site>, String, tempfile::TempDir, Database) {
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -37,7 +37,7 @@ async fn active(dir: &Path, cached: bool) -> (Arc<Site>, String, tempfile::TempD
     .await;
     hyscribe_db::cache::flush(&config);
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", writer, dir).await;
+    let (site, cookies, plugins) = served(hyscribe_testkit::saves::name(), writer, dir).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -209,7 +209,8 @@ fn public(headers: &HeaderMap) -> bool {
 /// for everyone is kept, with the headers the extension sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_visitor_is_sent_another_s_answer() {
-    let _saves = SAVES.lock().await;
+    // Alone: the page cache purges again two seconds after a change, which a loaded run overtakes.
+    let _saves = SAVES.alone().await;
     let dir = tempfile::tempdir().unwrap();
     let (site, admin, _plugins, config) = active(dir.path(), true).await;
     let cache = site.page_cache().unwrap();

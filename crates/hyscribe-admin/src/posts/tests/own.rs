@@ -21,6 +21,19 @@ impl Dispatch for Answers {
         json_decode(answer.unwrap().1.as_bytes()).unwrap()
     }
     fn action(&self, _: &str, _: &[Value]) {}
+    fn printing(
+        &self,
+        hook: &str,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let args: Vec<String> = args.iter().map(|arg| text(&arg.to_php_string())).collect();
+        [
+            core(None),
+            format!("[{hook} {}]", args.join(" ")).into_bytes(),
+        ]
+        .concat()
+    }
 }
 
 fn with<R>(answers: &[(&'static str, &'static str)], run: impl FnOnce() -> R) -> R {
@@ -215,4 +228,83 @@ fn a_list_without_links_prints_none() {
     assert!(!page.contains("subsubsub"));
     assert!(!page.contains("filter-by-date") && !page.contains("post-query-submit"));
     assert!(page.contains(">Nothing</td>"), "{page}");
+}
+
+/// A column of a hierarchical type's own, its taxonomy's column, and a row
+/// without a title.
+#[test]
+fn cells_of_a_tree_are_printed_by_its_actions() {
+    let site = Role("administrator");
+    let shelf = taxonomy(
+        "ext_shelf",
+        r#"{"show_admin_column":true,"show_in_quick_edit":false,"labels":{"name":"Shelves"}}"#,
+    );
+    let carton = taxonomy("ext_box", "{}");
+    let kind = kind(
+        r#"{"public":true,"hierarchical":true}"#,
+        vec![shelf, carton],
+    );
+    let listed = columns(&kind, "", false);
+    assert_eq!(keys(&listed), ["cb", "title", "taxonomy-ext_shelf", "date"]);
+    let data = inline_data(&site, &kind, &item());
+    assert!(
+        data.contains("id=\"ext_box_1\"") && !data.contains("ext_shelf"),
+        "{data}"
+    );
+
+    let untitled = Post {
+        title: b"0".to_vec(),
+        ..item()
+    };
+    let printed = with(
+        &[
+            (
+                "manage_ext_item_posts_columns",
+                r#"{"sku":"SKU","size":"Size"}"#,
+            ),
+            ("manage_pages_custom_column", ""),
+            ("manage_ext_item_posts_custom_column", ""),
+        ],
+        || {
+            let listed = columns(&kind, "", false);
+            let level = Level::Flat(0);
+            row(&site, (&kind, &untitled), (&listed, &[]), "", false, level)
+        },
+    );
+    let cell = |key: &str| {
+        format!("[manage_pages_custom_column {key} 1][manage_ext_item_posts_custom_column {key} 1]")
+    };
+    assert!(
+        printed.contains(&format!(
+            "aria-label=\"no title\">{}<div class=\"row-actions\">",
+            cell("sku")
+        )),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!("data-colname=\"Size\">{}</td>", cell("size"))),
+        "{printed}"
+    );
+}
+
+/// The toolbar links to the archive of a public type shown in it.
+#[test]
+fn a_list_links_to_its_type_s_archive() {
+    let site = Role("own:administrator");
+    let url = format!("{}/hs-admin/edit", crate::tests::SITE);
+    let browser = Browser {
+        user_agent: b"",
+        mobile_hint: None,
+        isolated: false,
+    };
+    let page = |name: &str| {
+        let kind = PostType::named(name.as_bytes(), site.own_types()).unwrap();
+        edit_page(&site, &kind, (&url, crate::tests::SITE), &browser, "", "").unwrap()
+    };
+    let shown = page("ext_item");
+    assert!(shown.contains("id='wp-admin-bar-archive'"), "{shown}");
+    assert!(shown.contains("?post_type=ext_item'>See &lt;all&gt;</a>"));
+    for name in ["ext_private", "ext_off", "ext_none"] {
+        assert!(!page(name).contains("wp-admin-bar-archive"), "{name}");
+    }
 }

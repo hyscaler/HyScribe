@@ -7,6 +7,10 @@ use crate::menu::link;
 use crate::tests::{Role, first_difference};
 
 impl BarSite for Role {
+    /// Every type of the `own` variants but `ext_none` has an archive.
+    fn archive_link(&self, post_type: &str) -> Option<String> {
+        (post_type != "ext_none").then(|| format!("{}/?post_type={post_type}", self.home()))
+    }
     fn site_icon(&self, size: i64) -> Option<Vec<u8>> {
         crate::media::site_icon_url(self, size)
     }
@@ -130,6 +134,9 @@ impl MenuUser for Fake {
 }
 
 impl BarSite for Fake {
+    fn archive_link(&self, _: &str) -> Option<String> {
+        None
+    }
     fn home_url(&self) -> String {
         "https://www.example.test/".into()
     }

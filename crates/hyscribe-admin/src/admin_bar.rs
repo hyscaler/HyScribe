@@ -61,9 +61,7 @@ pub trait BarSite: MenuUser {
     /// `get_avatar( $user_id, $size )`.
     fn avatar(&self, size: i64) -> String;
     /// `get_post_type_archive_link( $post_type )` of an extension's type.
-    fn archive_link(&self, _post_type: &str) -> Option<String> {
-        None
-    }
+    fn archive_link(&self, post_type: &str) -> Option<String>;
     /// `get_site_icon_url( $size )`, `None` for no icon.
     fn site_icon(&self, _size: i64) -> Option<Vec<u8>> {
         None

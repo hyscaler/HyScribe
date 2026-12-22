@@ -40,6 +40,9 @@ impl MenuUser for Fake {
 }
 
 impl BarSite for Fake {
+    fn archive_link(&self, _: &str) -> Option<String> {
+        None
+    }
     fn home_url(&self) -> String {
         format!("{}/", self.home)
     }

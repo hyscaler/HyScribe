@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Reports' date functions and a table's shape for extensions
+
+- The SQL checker serves `STR_TO_DATE` and `CONVERT_TZ`, which a shop's reports use to read a date range and to bucket orders by day in the site's zone; the statements of a shop's reports (aggregates, `CASE`, subqueries, `UNION`, joins across its lookup tables and the posts, `INSERT ... SELECT`) pass the checker, and two of them over a zone given as an offset run over MariaDB and MySQL with PHP's rows (`reference/db/commerce.list`). A named zone reads the server's own zone tables, so it answers what the server answers
+- SDK 0.9: `db::table_exists`, `db::column_exists` and `db::indexes` answer `SHOW TABLES LIKE`, `SHOW COLUMNS ... LIKE` and `SHOW INDEX` for a table the manifest's `[database]` grants, so an upgrade asks what a site's tables hold before it changes them. A table that is not granted is denied, and no free-form `SHOW` is served
+- Tests: the same cases under PHP's `$wpdb` and under the test extension, in a page view and in an activation (`reference/db/shape-golden.sh`), on both engines; the checker's corpus of report statements and its refusals
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

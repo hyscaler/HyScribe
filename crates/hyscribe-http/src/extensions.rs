@@ -1811,6 +1811,32 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    /// On the read session in a page view, on the writer in an action, as
+    /// [`Self::columns`].
+    fn has_table(&self, table: &str) -> Result<bool, String> {
+        let table = table.to_string();
+        if let Some((reader, _, handle)) = self.read_session() {
+            let found = reader.has_table(&table);
+            return tokio::task::block_in_place(|| handle.block_on(found))
+                .map_err(|e| e.to_string());
+        }
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().has_table(&table).await })
+        }))
+    }
+
+    fn indexes(&self, table: &str) -> Result<Vec<hyscribe_ext::Index>, String> {
+        let table = table.to_string();
+        if let Some((reader, _, handle)) = self.read_session() {
+            let listed = reader.indexes(&table);
+            return tokio::task::block_in_place(|| handle.block_on(listed))
+                .map_err(|e| e.to_string());
+        }
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().indexes(&table).await })
+        }))
+    }
+
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
         self.2.the_content(id)
     }

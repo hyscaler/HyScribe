@@ -377,6 +377,7 @@ fn db_round(args: Vec<Value>) -> Answer {
             let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
             return rounds(&[&posts::insert(input)]);
         }
+        Some(Value::Text(name)) if name == "shape" => return shape_round(&args),
         Some(Value::Text(name)) => name.clone(),
         _ => LOG.into(),
     };
@@ -387,6 +388,30 @@ fn db_round(args: Vec<Value>) -> Answer {
         &db::drop(&name),
         &db::truncate(&name),
     ])
+}
+
+/// What `SHOW TABLES LIKE`, `SHOW COLUMNS ... LIKE` and `SHOW INDEX` answer
+/// for the own table named second and the column named third, tab
+/// separated, as `reference/db/shape-golden.php` prints PHP's: whether the
+/// table is there, whether it has the column, and each index with its
+/// columns and `U` or `N`, or the error.
+fn shape_round(args: &[Value]) -> Answer {
+    let table = db::table(&first_of(args, 1)).map_err(why)?;
+    let column = first_of(args, 2);
+    let flag = |asked: Result<bool, SdkError>| match asked {
+        Ok(yes) => u8::from(yes).to_string(),
+        Err(error) => format!("error:{}", why(error)),
+    };
+    let indexes = match db::indexes(&table) {
+        Ok(indexes) => {
+            let shown = |(name, columns, unique): (String, Vec<String>, bool)| {
+                format!("{name}({}){}", columns.join(","), if unique { "U" } else { "N" })
+            };
+            indexes.into_iter().map(shown).collect::<Vec<_>>().join(";")
+        }
+        Err(error) => format!("error:{}", why(error)),
+    };
+    text(format!("{}\t{}\t{indexes}", flag(db::table_exists(&table)), flag(db::column_exists(&table, &column))))
 }
 
 /// What `$wpdb` kept of a statement, its rows as text.
@@ -4396,6 +4421,11 @@ impl Plugin for Guest {
                     }
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
+                    // What the introspection calls answer where an action asks.
+                    Some("shape") => {
+                        let shape = shape_round(&[Value::Null, "ext_fields".into(), "v5".into()]);
+                        options::add("ext_locale", &shape?, None).map(drop).map_err(why)
+                    }
                     // A statement first holds what `dbDelta()` would wait on.
                     Some("late") => {
                         db::Db::default().query("SELECT 1");

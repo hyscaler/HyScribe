@@ -3450,6 +3450,46 @@ async fn the_extension_s_statements_run_end_to_end() {
             );
         }
     }
+    // The shape of a table, as PHP's `SHOW TABLES LIKE`, `SHOW COLUMNS ...
+    // LIKE` and `SHOW INDEX` answer it (`reference/db/shape-golden.sh`), asked
+    // on a page view and by an activation.
+    let shapes = include_str!("../../../../tests/golden/db-shape.tsv");
+    let create = include_str!("../../../../../../reference/db/shape.sql");
+    let cases = include_str!("../../../../../../reference/db/shape.list");
+    let mut php = shapes.lines();
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let cells: Vec<&str> = case.split('\t').collect();
+        let sql = match cells[0] {
+            "gone" => "DROP TABLE IF EXISTS wp_ext_fields".to_string(),
+            _ => format!("DROP TABLE IF EXISTS wp_ext_fields; {create}"),
+        };
+        raw_sql(&config, &sql).await;
+        let args = cells[1..3]
+            .iter()
+            .map(|cell| Value::String(cell.as_bytes().to_vec()))
+            .collect();
+        let answered = filter("ext_db", "shape", args).await;
+        let answered = answered.replace("wordpress_saves.", "wordpress.");
+        let golden = php.next().unwrap();
+        let (name, shown) = golden.split_once('\t').unwrap();
+        assert_eq!((cells[0], answered.as_str()), (name, shown));
+        if cells[0] == "there" {
+            raw_sql(
+                &config,
+                "UPDATE wp_options SET option_value = 'shape' WHERE option_name = 'ext_hooks'",
+            )
+            .await;
+            assert_eq!(act("deactivate").await, done("deactivate"));
+            assert_eq!(act("activate").await, done("activate"));
+            let kept = "SELECT option_value FROM wp_options WHERE option_name = 'ext_locale'";
+            assert_eq!(
+                rows_of(&config, kept).await,
+                [[Some(shown.to_string())]],
+                "{name}"
+            );
+        }
+    }
+    assert_eq!(php.next(), None);
     raw_sql(&config, "DROP TABLE wp_ext_log; DROP TABLE wp_ext_fields").await;
 }
 

@@ -32,9 +32,9 @@ use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed,
+    ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2102,7 +2102,13 @@ fn table_prefix(state: &mut State) -> Result<String, SdkError> {
 /// `SHOW FULL COLUMNS` of a table the `[database]` grant names, which the
 /// helpers check their values against.
 fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
-    let granted = table_prefix(state).and_then(|prefix| {
+    shaped(state, table).and_then(|site| site.columns(table).map_err(failed))
+}
+
+/// The site of a call that reads the shape of a table `[database]` grants,
+/// by its name with the prefix.
+fn shaped(state: &mut State, table: &str) -> Result<Arc<dyn Site>, SdkError> {
+    table_prefix(state).and_then(|prefix| {
         let tables = &state.grants.database;
         let name = table.strip_prefix(prefix.as_str()).unwrap_or_default();
         let lists = [&tables.own, &tables.read, &tables.write];
@@ -2110,8 +2116,30 @@ fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
             true => state.site().cloned(),
             false => Err(denied(format!("{table} is not a table [database] grants"))),
         }
-    });
-    granted.and_then(|site| site.columns(table).map_err(failed))
+    })
+}
+
+/// `SHOW TABLES LIKE $table`: whether a granted table is there.
+fn table_exists(state: &mut State, table: &str) -> Result<bool, SdkError> {
+    shaped(state, table).and_then(|site| site.has_table(table).map_err(failed))
+}
+
+/// `SHOW COLUMNS FROM $table LIKE $column`: whether a granted table has the
+/// column, as the server matches its names, false for no table.
+fn column_exists(state: &mut State, table: &str, column: &str) -> Result<bool, SdkError> {
+    let site = shaped(state, table)?;
+    if !site.has_table(table).map_err(failed)? {
+        return Ok(false);
+    }
+    let columns = site.columns(table).map_err(failed)?;
+    Ok(columns
+        .iter()
+        .any(|(name, ..)| name.eq_ignore_ascii_case(column)))
+}
+
+/// `SHOW INDEX FROM $table` of a granted table.
+fn table_indexes(state: &mut State, table: &str) -> Result<Vec<Index>, SdkError> {
+    shaped(state, table).and_then(|site| site.indexes(table).map_err(failed))
 }
 
 /// The users who asks may see, for the row scopes of `users` and
@@ -3702,6 +3730,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
             func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),
+        }),
+        interface!(linker, "db", 8, {
+            func_wrap "table-exists" => |mut cx: Cx<'_>, (table,): (String,)| answer(table_exists(cx.data_mut(), &table)),
+            func_wrap "column-exists" => |mut cx: Cx<'_>, (table, column): (String, String)| answer(column_exists(cx.data_mut(), &table, &column)),
+            func_wrap "indexes" => |mut cx: Cx<'_>, (table,): (String,)| answer(table_indexes(cx.data_mut(), &table)),
         }),
         interface!(linker, "superglobals", 7, {
             func_wrap "get" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Get)),

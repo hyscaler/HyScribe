@@ -181,6 +181,10 @@ fn expressions_print_parenthesized() {
             "ABS(`a`), ROUND(`a`, 2), TRUNCATE(`a`, 1), MOD(`a`, 2), RAND(), CURDATE(), UTC_TIMESTAMP(), DATE(`a`), DATE_FORMAT(`a`, `b`), DATEDIFF(`a`, `b`), UNIX_TIMESTAMP(`a`), FROM_UNIXTIME(`a`)",
         ),
         (
+            "STR_TO_DATE(a, '%Y-%m-%d %H:%i:%s'), CONVERT_TZ(a, '+00:00', '+05:30'), CONVERT_TZ(a, b, 'Europe/Paris')",
+            "STR_TO_DATE(`a`, ?), CONVERT_TZ(`a`, ?, ?), CONVERT_TZ(`a`, `b`, ?)",
+        ),
+        (
             "YEAR(a), MONTH(a), DAY(a), DAYOFMONTH(a), HOUR(a), MINUTE(a), SECOND(a), WEEK(a), YEARWEEK(a), AVG(a), MIN(a), MAX(a), MD5(a), SHA1(a), SHA2(a, 256), UUID(), JSON_EXTRACT(a, b), JSON_UNQUOTE(a), JSON_CONTAINS(a, b), ROW_COUNT(), LAST_INSERT_ID()",
             "YEAR(`a`), MONTH(`a`), DAY(`a`), DAYOFMONTH(`a`), HOUR(`a`), MINUTE(`a`), SECOND(`a`), WEEK(`a`), YEARWEEK(`a`), AVG(`a`), MIN(`a`), MAX(`a`), MD5(`a`), SHA1(`a`), SHA2(`a`, 256), UUID(), JSON_EXTRACT(`a`, `b`), JSON_UNQUOTE(`a`), JSON_CONTAINS(`a`, `b`), ROW_COUNT(), LAST_INSERT_ID()",
         ),
@@ -811,4 +815,40 @@ fn refusals_come_out_of_every_position() {
         "SELECT 1 FROM wp_log LIMIT 1 OFFSET 1 ROWS",
         not_allowed("OFFSET ... ROWS"),
     );
+}
+
+/// The statement shapes of WooCommerce 11.3.2's analytics (its report data
+/// stores, the HPOS report builder and the customer lookup import) over its
+/// own tables and the posts, each accepted with the nodes and functions
+/// they use: aggregates, date functions, `CASE`, subqueries, `UNION`,
+/// joins across lookup tables and `INSERT ... SELECT`.
+#[test]
+fn analytics_statements_pass() {
+    let statements = [
+        "SELECT DATE_FORMAT(date_created, '%Y-%m-%d') AS time_interval, SUM(num_items_sold) AS items_sold, COUNT(DISTINCT customer_id) AS customers, ROUND(SUM(net_total) / COUNT(order_id), 2) AS avg_order_value FROM wp_log WHERE date_created >= '2026-01-01 00:00:00' AND status NOT IN ('wc-trash', 'wc-pending') GROUP BY time_interval ORDER BY time_interval ASC LIMIT 0, 10",
+        "SELECT YEARWEEK(date_created, 1) AS wk, MONTH(date_created), QUARTER(date_created), DAYOFYEAR(date_created), MAKEDATE(YEAR(date_created), 1) FROM wp_log GROUP BY YEARWEEK(date_created, 1)",
+        "SELECT TIMESTAMPDIFF(DAY, MAX(date_created), NOW()) AS days_since_last_order, DATEDIFF(NOW(), MIN(date_created)) FROM wp_log GROUP BY customer_id",
+        "SELECT CASE WHEN SUM(net_total) > 100 THEN 'high' WHEN SUM(net_total) > 10 THEN 'mid' ELSE 'low' END AS tier, CAST(SUM(net_total) AS DECIMAL(7,4)), CAST(customer_id AS SIGNED) FROM wp_log GROUP BY customer_id HAVING COUNT(*) > 1",
+        "SELECT t.time_interval, SUM(t.total) FROM (SELECT DATE_FORMAT(date_created, '%Y-%m') AS time_interval, net_total AS total FROM wp_log UNION ALL SELECT DATE_FORMAT(post_date, '%Y-%m'), 0 FROM wp_posts WHERE post_type = 'shop_order') AS t GROUP BY t.time_interval",
+        "SELECT p.ID, l.net_total FROM wp_posts AS p INNER JOIN wp_log AS l ON l.order_id = p.ID LEFT JOIN wp_log_meta AS m ON m.order_id = p.ID AND m.meta_key = '_customer_user' WHERE p.post_type = 'shop_order' AND EXISTS (SELECT 1 FROM wp_log AS x WHERE x.order_id = p.ID) AND l.customer_id IN (SELECT customer_id FROM wp_log GROUP BY customer_id HAVING SUM(net_total) > 10)",
+        "SELECT SUBSTRING_INDEX(MAX(CONCAT(date_created, '|', status)), '|', -1), GROUP_CONCAT(DISTINCT status ORDER BY status), COALESCE(NULLIF(MAX(net_total), 0), 0), IFNULL(MIN(net_total), 0), AVG(net_total) FROM wp_log GROUP BY customer_id",
+        "INSERT INTO wp_log (order_id, customer_id, date_created) SELECT p.ID, 0, p.post_date FROM wp_posts AS p WHERE p.post_type = 'shop_order' AND NOT EXISTS (SELECT 1 FROM wp_log AS l WHERE l.order_id = p.ID) ON DUPLICATE KEY UPDATE date_created = VALUES(date_created)",
+        "SELECT DATE_FORMAT(CONVERT_TZ(date_created, '+00:00', 'Europe/Paris'), '%Y-%m-%d') AS d, SUM(net_total) FROM wp_log WHERE date_created BETWEEN STR_TO_DATE('2026-01-01 00:00:00', '%Y-%m-%d %H:%i:%s') AND STR_TO_DATE('2026-12-31 23:59:59', '%Y-%m-%d %H:%i:%s') GROUP BY d",
+    ];
+    for sql in statements {
+        let result = run(sql, false);
+        assert!(result.is_ok(), "{sql}: {result:?}");
+    }
+}
+
+#[test]
+fn analytics_statements_keep_the_grants() {
+    for sql in [
+        "SELECT SUM(net_total) FROM wp_log INNER JOIN wp_term_taxonomy ON 1",
+        "SELECT CONVERT_TZ(a, 'x', 'y') FROM information_schema.tables",
+        "SELECT DATABASE(), STR_TO_DATE(a, b) FROM wp_log",
+    ] {
+        let result = run(sql, false);
+        assert!(result.is_err(), "{sql}: {result:?}");
+    }
 }

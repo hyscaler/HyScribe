@@ -96,6 +96,7 @@ struct Asked(
     RefCell<Option<TermQuery>>,
     Vec<Term>,
     Vec<Term>,
+    Vec<crate::types::Taxonomy>,
 );
 
 fn asked(terms: Vec<Term>, all: Vec<Term>) -> Asked {
@@ -106,6 +107,7 @@ fn asked(terms: Vec<Term>, all: Vec<Term>) -> Asked {
         RefCell::new(None),
         terms,
         all,
+        Vec::new(),
     )
 }
 
@@ -134,6 +136,9 @@ impl Site for Asked {
     }
     fn taxonomy_terms(&self, _: &str) -> Vec<Term> {
         self.3.clone()
+    }
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &self.4
     }
 }
 
@@ -442,6 +447,33 @@ fn terms_keep_their_keys() {
         ..TermArgs::default()
     };
     assert_eq!(keys(&tags), [(0, 1), (1, 2), (2, 3), (3, 4)]);
+}
+
+/// A taxonomy an extension registered as hierarchical keeps keys as a
+/// hierarchical core one does, a flat one and an unregistered one as a tag.
+#[test]
+fn registered_taxonomies_keep_their_keys_by_hierarchy() {
+    let all = vec![term(1, 0, 0), term(2, 0, 3), term(3, 0, 0), term(4, 3, 1)];
+    let mut site = asked(all.clone(), all);
+    let registered = |name: &str, hierarchical| {
+        let args = hyscribe_phpser::Value::Null;
+        let mut taxonomy = crate::types::Taxonomy::registered(name, &[], &args);
+        taxonomy.hierarchical = hierarchical;
+        taxonomy
+    };
+    site.4 = vec![registered("kind", true), registered("flat", false)];
+    let keys = |taxonomy: &str| -> Vec<(usize, u64)> {
+        let args = TermArgs {
+            taxonomy: taxonomy.into(),
+            hide_empty: true,
+            ..TermArgs::default()
+        };
+        let keyed = keyed_terms(&site, &args).into_iter();
+        keyed.map(|(key, term)| (key, term.id)).collect()
+    };
+    assert_eq!(keys("kind"), [(1, 2), (2, 3), (3, 4)]);
+    assert_eq!(keys("flat"), [(0, 1), (1, 2), (2, 3), (3, 4)]);
+    assert_eq!(keys("other"), [(0, 1), (1, 2), (2, 3), (3, 4)]);
 }
 
 /// The query's own limit and arguments: the limit only where nothing is

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The posts feed prints the site icon, and the export is checked on an extension's published post
+
+- The RSS2 feed of the site's posts now prints the site icon's `<image>` after the generator, as `rss2_site_icon()` does: the 32 pixel icon's address, the feed's title (the site's name when it is empty), the home address and the size. The comment feeds and the other formats print none, as PHP's do
+- The export file of a published post of an extension's post type links it with the type's query var and the slug, as PHP does; a recorded export over such a post now checks it
+- Tests: the feeds of each site icon (an image, a PDF with and without a preview, none) against PHP's, and the export over a published post of the test extension's type
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

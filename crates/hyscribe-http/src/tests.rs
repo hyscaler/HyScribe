@@ -1583,6 +1583,67 @@ async fn list_filters_narrow_the_query() {
     );
 }
 
+/// A feed of the PHP oracle with HyScribe as the generator.
+fn with_hyscribe(feed: &str) -> String {
+    let (repository, version) = (env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"));
+    feed.replace(
+        "https://wordpress.org/?v=7.2",
+        &format!("{repository}?v={version}"),
+    )
+    .replace(
+        "<generator uri=\"https://wordpress.org/\" version=\"7.2\">WordPress</generator>",
+        &format!("<generator uri=\"{repository}\" version=\"{version}\">HyScribe</generator>"),
+    )
+    .replace(
+        "<!-- generator=\"WordPress/7.2\" -->",
+        &format!("<!-- generator=\"HyScribe/{version}\" -->"),
+    )
+}
+
+/// The feeds with each site icon of `reference/site-icon/content.sql` set
+/// against PHP's, from `reference/feed/icon-golden.sh`: only the posts
+/// feed of the site prints the icon's `<image>`.
+#[tokio::test]
+async fn feeds_with_a_site_icon_match_php() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let content = format!(
+        "{}/../../reference/site-icon/content.sql",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    hyscribe_testkit::writes::run_sql(&db, std::fs::read_to_string(content).unwrap())
+        .await
+        .unwrap();
+    let golden = include_str!("../../hyscribe-render/tests/golden/feed-icon.tsv");
+    let mut icon = "";
+    let mut site = None;
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] != icon {
+            icon = fields[0];
+            let value = if icon == "-" { "0" } else { icon };
+            let set = format!(
+                "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('site_icon', '{value}', 'yes') \
+                 ON DUPLICATE KEY UPDATE option_value = '{value}';"
+            );
+            hyscribe_testkit::writes::run_sql(&db, set).await.unwrap();
+            let oracle = Some("http://127.0.0.1:8081".to_string());
+            let loaded = Site::load(Db::connect(&db).await.unwrap(), oracle.clone(), oracle);
+            site = Some(Arc::new(loaded.await.unwrap()));
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
+        let ours = request(site.as_ref().unwrap(), "GET", fields[1]).await;
+        assert_eq!(ours.body, with_hyscribe(&php), "{icon} {}", fields[1]);
+    }
+    assert_eq!(golden.lines().count(), 55);
+}
+
 /// The posts feeds and their caching headers against PHP's, from
 /// `reference/feed/golden.sh`, with HyScribe as the generator.
 #[tokio::test]
@@ -1622,22 +1683,7 @@ async fn feeds_match_php() {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        let (repository, version) = (env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"));
-        let php = body
-            .replace(
-                "https://wordpress.org/?v=7.2",
-                &format!("{repository}?v={version}"),
-            )
-            .replace(
-                "<generator uri=\"https://wordpress.org/\" version=\"7.2\">WordPress</generator>",
-                &format!(
-                    "<generator uri=\"{repository}\" version=\"{version}\">HyScribe</generator>"
-                ),
-            )
-            .replace(
-                "<!-- generator=\"WordPress/7.2\" -->",
-                &format!("<!-- generator=\"HyScribe/{version}\" -->"),
-            );
+        let php = with_hyscribe(body);
         assert_eq!(&ours, kept, "{path} {sent:?}");
         assert_eq!(
             String::from_utf8(bytes.to_vec()).unwrap(),

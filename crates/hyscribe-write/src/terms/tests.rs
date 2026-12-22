@@ -667,3 +667,52 @@ async fn a_deleted_children_option_is_told() {
     })
     .await;
 }
+
+/// A registered taxonomy's configured default term is kept, and the objects
+/// left without a term get it, as `wp_delete_term()` does for categories.
+#[tokio::test]
+async fn deletes_a_registered_terms_for_its_default_term() {
+    rolled_back(async |write| {
+        for (configured, name) in [(true, "ext_brand"), (false, "ext_plain")] {
+            let own = Registered {
+                name: name.into(),
+                hierarchical: false,
+                object_types: vec!["post".into()],
+                default_term: configured,
+            };
+            let args = TermArgs::default();
+            let acme = wp_insert_term(write, &own, b"Acme", &args).await.unwrap();
+            let other = wp_insert_term(write, &own, b"Other", &args).await.unwrap();
+            let key = format!("default_term_{name}");
+            let value = Value::Int(acme.term_id.cast_signed());
+            let saved = crate::options::update_option(write, &key, &value, None);
+            saved.await.unwrap();
+            let only = [TermRef::Id(other.term_id)];
+            wp_set_object_terms(write, 1, &only, &own, false)
+                .await
+                .unwrap();
+            let both = [TermRef::Id(acme.term_id), TermRef::Id(other.term_id)];
+            wp_set_object_terms(write, 2, &both, &own, false)
+                .await
+                .unwrap();
+            let kept = wp_delete_term(write, &own, acme.term_id).await.unwrap();
+            let kept_term = write.term_in(name, acme.term_id).await.unwrap();
+            if configured {
+                assert_eq!(kept, Deletion::Default);
+                assert!(kept_term.is_some());
+            } else {
+                assert_eq!(kept, Deletion::Deleted);
+                assert!(kept_term.is_none());
+                continue;
+            }
+            let deleted = wp_delete_term(write, &own, other.term_id).await.unwrap();
+            assert_eq!(deleted, Deletion::Deleted);
+            for object in [1, 2] {
+                let terms = write.object_terms(object, name).await.unwrap();
+                let ids: Vec<u64> = terms.iter().map(|(id, _)| *id).collect();
+                assert_eq!(ids, vec![acme.term_id], "object {object}");
+            }
+        }
+    })
+    .await;
+}

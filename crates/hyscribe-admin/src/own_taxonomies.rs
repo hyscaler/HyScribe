@@ -139,6 +139,9 @@ pub struct TaxonomyScreen {
     pub delete_terms: String,
     /// `cap->assign_terms`.
     pub assign_terms: String,
+    /// `default_term` is set: `default_term_<name>` holds a term deleting
+    /// others hands to the objects left without one.
+    pub default_term: bool,
     /// Its labels.
     pub labels: TaxLabels,
 }
@@ -174,6 +177,7 @@ impl TaxonomyScreen {
             edit_terms: cap("edit_terms", "manage_categories"),
             delete_terms: cap("delete_terms", "manage_categories"),
             assign_terms: cap("assign_terms", "edit_posts"),
+            default_term: truthy(args, "default_term", false),
             labels: TaxLabels::registered(hierarchical, args),
         }
     }

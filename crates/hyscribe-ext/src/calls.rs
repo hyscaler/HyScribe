@@ -931,6 +931,31 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
+/// The taxonomies core registers: a name is one taxonomy everywhere, so an
+/// extension's is lower case and none of these in any case.
+const CORE_TAXONOMIES: [&str; 8] = [
+    "category",
+    "post_tag",
+    "nav_menu",
+    "link_category",
+    "post_format",
+    "wp_theme",
+    "wp_template_part_area",
+    "wp_pattern_category",
+];
+
+/// A taxonomy name that is lower case and no core taxonomy's.
+fn taxonomy_name_free(name: &str) -> Result<(), SdkError> {
+    let lower = name.to_lowercase();
+    if lower == name && !CORE_TAXONOMIES.contains(&lower.as_str()) {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid(
+            "a taxonomy name is lower case and not a core taxonomy's".into(),
+        ))
+    }
+}
+
 /// The most post types, and the most taxonomies, an extension registers.
 const MAX_TYPES: usize = 64;
 
@@ -1040,6 +1065,7 @@ fn register_taxonomy(
     }
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
+    taxonomy_name_free(&name)?;
     let args = json(&args)?;
     slugs_checked(&args)?;
     let registered = state.registering()?;

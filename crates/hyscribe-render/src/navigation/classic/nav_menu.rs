@@ -5,8 +5,8 @@
 //! up and the classes of the page asked for. Its filters are handed the
 //! arguments as an object and each item as its `WP_Post`, a menu term in
 //! the arguments as `WP_Term` without `term_group` and `term_taxonomy_id`;
-//! `wp_nav_menu_objects` and `nav_menu_item_args` cross to no extension
-//! yet. `fallback_cb` is `false` or `wp_page_menu`, which is not ported.
+//! `nav_menu_item_args` crosses to no extension yet. `fallback_cb` is
+//! `false` or `wp_page_menu`, which is not ported.
 
 use std::any::Any;
 
@@ -15,7 +15,7 @@ use hyscribe_model::Term;
 use hyscribe_model::hooks::{CoreFilter, apply_filters_among, apply_filters_among_with};
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
-use super::{NotPorted, context, located_menu, menu_items, menu_object};
+use super::{NotPorted, context, located_menu, menu_items, menu_object, menu_objects};
 use crate::formatting::sprintf;
 use crate::permalinks::permalink;
 use crate::post::{title_filters, wp_post_fields};
@@ -286,7 +286,8 @@ fn menu(
         privacy_policy: privacy_policy_url(site),
         used: std::mem::take(&mut printed.items),
     };
-    let walked = walker.walk(sorted(items), args.depth);
+    let items = menu_objects::filtered(sorted(items), &object);
+    let walked = walker.walk(items, args.depth);
     printed.items = walker.used;
     let wrap_id = wrap_id(args, &menu, &printed.menus).ok_or(NotPorted)?;
     printed.menus.push(wrap_id.clone());
@@ -531,7 +532,7 @@ impl Walker<'_> {
         out: &mut Vec<u8>,
     ) {
         self.start_el(item, depth, out);
-        let id = item.id.to_string().into_bytes();
+        let id = item.db_id.to_string().into_bytes();
         let deeper = (max_depth == 0 || max_depth > i64::try_from(depth).unwrap_or(i64::MAX) + 1)
             && depth < crate::pages::MAX_TREE_DEPTH;
         let at = children.iter().position(|(key, _)| *key == id);
@@ -703,12 +704,12 @@ fn implode(classes: &Value) -> Vec<u8> {
 
 /// The item as `Walker_Nav_Menu`'s filters are handed it: its post, then
 /// the fields `wp_setup_nav_menu_item()` and the context set, in order.
-fn item_object(item: &NavMenuItem) -> Value {
+pub(super) fn item_object(item: &NavMenuItem) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
     let url = item.url.as_deref().map_or(Value::Bool(false), text);
     let mut properties = wp_post_fields(&item.post);
     let mut add = |name: &str, value: Value| properties.push((Key::String(name.into()), value));
-    add("db_id", Value::Int(item.id.cast_signed()));
+    add("db_id", Value::Int(item.db_id.cast_signed()));
     add("menu_item_parent", text(&item.menu_item_parent));
     add("object_id", text(&item.object_id));
     add("object", text(&item.object));
@@ -734,6 +735,7 @@ fn item_object(item: &NavMenuItem) -> Value {
         Value::Bool(item.current_item_ancestor),
     );
     add("current_item_parent", Value::Bool(item.current_item_parent));
+    properties.extend(item.extra.iter().cloned());
     Value::Object {
         class: b"WP_Post".to_vec(),
         properties,

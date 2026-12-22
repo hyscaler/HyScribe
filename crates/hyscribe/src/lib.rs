@@ -755,11 +755,9 @@ fn delete_plugin(
         }
         drop_account(&config, id)?;
     }
+    let had = folders.0.join(id).symlink_metadata().is_ok();
     let deleted = hyscribe_ext::installed::delete((&folders.0, &folders.1), id, &active)?;
-    Ok(format!(
-        "Deleted plugins/{id}/ and {} kept package(s).\n",
-        deleted.len()
-    ))
+    Ok(deletion("plugins", id, had, deleted.len()))
 }
 
 /// `hyscribe theme delete <id>`: `themes/<id>/` and the theme's kept
@@ -769,11 +767,18 @@ fn delete_plugin(
 fn delete_theme(home: &Path, env: &HashMap<String, String>, id: &str) -> Result<String, String> {
     let folders = (home.join("themes"), home.join("packages"));
     let active = || configured(home, env).and_then(|config| active_theme(&config));
+    let had = folders.0.join(id).symlink_metadata().is_ok();
     let deleted = hyscribe_ext::installed::delete_theme((&folders.0, &folders.1), id, &active)?;
-    Ok(format!(
-        "Deleted themes/{id}/ and {} kept package(s).\n",
-        deleted.len()
-    ))
+    Ok(deletion("themes", id, had, deleted.len()))
+}
+
+/// What a delete answers: the folder `<kind>/<id>/` only where it was there,
+/// else the leftovers of an interrupted install and the kept packages.
+fn deletion(kind: &str, id: &str, had_folder: bool, packages: usize) -> String {
+    match had_folder {
+        true => format!("Deleted {kind}/{id}/ and {packages} kept package(s).\n"),
+        false => format!("There was no {kind}/{id}/; removed {packages} kept package(s).\n"),
+    }
 }
 
 /// The extension's `uninstall` export, in an action as the main user, with

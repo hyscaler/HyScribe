@@ -28,7 +28,7 @@ impl Open {
 
     async fn held(mut write: Write<'static>, time: Duration) -> Result<Open, DbError> {
         let until = Instant::now() + time;
-        let id = connection_id(&mut write.tx).await.map_err(db_error);
+        let id = connection_id(write.tx.conn()).await.map_err(db_error);
         id.map(|id| Open { write, id, until })
     }
 

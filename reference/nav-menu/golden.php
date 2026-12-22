@@ -7,7 +7,9 @@
 //   menu<TAB>term ID<TAB>json(name)<TAB>json(slug)
 //   item<TAB>menu ID<TAB>json(the post's fields and its _menu_item_* meta)
 //   option<TAB>name<TAB>json(value)
-//   case<TAB>json(arguments)<TAB>page asked for<TAB>hex(markup) or false
+//   case<TAB>json(arguments)<TAB>page asked for<TAB>hex(markup) or false<TAB>filter
+// The last column names what `wp_nav_menu_objects` did for the case, empty for
+// no callback (see `$objects` below).
 // The page asked for is front, post:<ID> or page:<ID>. wp_nav_menu()'s list
 // of printed IDs is kept from case to case, as in one request.
 
@@ -147,15 +149,108 @@ $cases = array(
 	array( $hello, 'front' ),
 );
 
-foreach ( $cases as list( $args, $page ) ) {
+// What a callback on `wp_nav_menu_objects` does to the items, by name.
+$objects = array(
+	// Takes an item with children and an orphan out of the array.
+	'drop'    => function ( $items ) {
+		foreach ( $items as $key => $item ) {
+			if ( in_array( $item->title, array( 'Home', 'B' ), true ) ) {
+				unset( $items[ $key ] );
+			}
+		}
+		return $items;
+	},
+	// The same items in the other order, as a list.
+	'reverse' => function ( $items ) {
+		return array_reverse( $items );
+	},
+	// Changes what the walker reads, adds a property of its own which
+	// `nav_menu_item_title` then reads, and notes the arguments.
+	'edit'    => function ( $items, $args ) {
+		foreach ( $items as $item ) {
+			$item->title    .= ' *';
+			$item->classes[] = 'ext-class';
+			$item->target    = '_blank';
+			$item->attr_title = 'x ' . $item->ID;
+			$item->xfn       = 'args:' . $args->theme_location . ':' . $args->depth . ':' . $args->menu_class;
+			$item->ext_own   = 'own-' . $item->ID;
+			if ( 'Grandchild' === trim( $item->title, ' *' ) ) {
+				$item->url = false;
+			}
+		}
+		return $items;
+	},
+	// Adds an item at the top and one under the first item, as a plugin
+	// that appends links does.
+	'add'     => function ( $items ) {
+		$first = reset( $items );
+		$top   = clone $first;
+		$top->ID = 90001;
+		$top->db_id = 90001;
+		$top->title = 'Added';
+		$top->url = 'https://example.test/added';
+		$top->menu_item_parent = 0;
+		$top->classes = array( 'added' );
+		$top->type = 'custom';
+		$top->object = 'custom';
+		$top->object_id = 90001;
+		$top->menu_order = 90;
+		$kid = clone $top;
+		$kid->ID = 90002;
+		$kid->db_id = 90002;
+		$kid->title = 'Added kid';
+		$kid->url = 'https://example.test/added-kid';
+		$kid->menu_item_parent = $first->db_id;
+		$kid->menu_order = 91;
+		$items[90] = $top;
+		$items[91] = $kid;
+		return $items;
+	},
+	// Nothing left to print.
+	'empty'   => function () {
+		return array();
+	},
+);
+add_filter(
+	'nav_menu_item_title',
+	function ( $title, $item ) {
+		return isset( $item->ext_own ) ? $title . ' [' . $item->ext_own . ']' : $title;
+	},
+	10,
+	2
+);
+
+$variants = array(
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'drop' ),
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'reverse' ),
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'edit' ),
+	array( array( 'theme_location' => 'menu-1', 'depth' => 2, 'menu_class' => 'm' ) + $hello, 'post:1', 'edit' ),
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'add' ),
+	array( array( 'theme_location' => 'menu-1', 'depth' => 1 ) + $hello, 'front', 'add' ),
+	array( array( 'theme_location' => 'menu-2' ) + $hello, 'front', 'empty' ),
+	array( array( 'menu' => 'Orphans' ) + $hello, 'front', 'drop' ),
+	array( array( 'menu' => 'Orphans' ) + $hello, 'front', 'add' ),
+);
+foreach ( $cases as $at => $case ) {
+	$cases[ $at ][] = '';
+}
+$cases = array_merge( $cases, $variants );
+
+foreach ( $cases as list( $args, $page, $variant ) ) {
 	$_SERVER['HTTP_HOST'] = '127.0.0.1:8081';
 	list( $kind, $id )    = array_pad( explode( ':', $page ), 2, '' );
 	$query                = array( 'front' => '', 'post' => "p=$id", 'page' => "page_id=$id" )[ $kind ];
 	$_SERVER['REQUEST_URI'] = '' === $query ? '/' : "/?$query";
 	query_posts( $query );
+	if ( '' !== $variant ) {
+		add_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10, 2 );
+	}
 	$markup = wp_nav_menu( $args );
-	$out    = false === $markup ? 'false' : bin2hex( $markup );
-	echo "case\t" . wp_json_encode( $args ) . "\t$page\t$out\n";
+	if ( '' !== $variant ) {
+		remove_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10 );
+	}
+	$out = false === $markup ? 'false' : bin2hex( $markup );
+	echo "case\t" . wp_json_encode( $args ) . "\t$page\t$out\t$variant\n";
 }
 
 $wpdb->query( 'ROLLBACK' );

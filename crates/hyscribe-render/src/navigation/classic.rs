@@ -16,6 +16,7 @@ use crate::site::{NavMenuItem, Request, Site};
 
 mod context;
 mod item;
+mod menu_objects;
 mod nav_menu;
 
 pub use nav_menu::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};

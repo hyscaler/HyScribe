@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The requests golden.sh records, `state<TAB>path`: plain permalinks, then
+# /%postname%/. Every one asks the plugin the test extension stands in for
+# to log wp_loaded, wp and shutdown (ext_life): a page of each kind of main
+# query, the 404 page, a feed, an error that ends the request before wp, an
+# answer on parse_request and one on template_redirect, which end it later,
+# and a redirect on wp_loaded and one on wp, which end it there.
+plain	/?ext_life=1
+plain	/?ext_life=1&p=1
+plain	/?ext_life=1&p=99999
+plain	/?ext_life=1&s=hello
+plain	/?ext_life=1&feed=rss2
+plain	/?ext_life=1&error=503
+plain	/?ext_life=1&ext_early=1
+plain	/?ext_life=1&ext_map=gone
+plain	/?ext_life=1&ext_style=1
+plain	/?ext_life=loaded
+plain	/?ext_life=loaded&p=1
+plain	/?ext_life=wp
+plain	/?ext_life=wp&p=99999
+plain	/?ext_life=wp&ext_map=gone
+plain	/?p=1
+pretty	/hello-world/?ext_life=1
+pretty	/ext-early?ext_life=1
+pretty	/hello-world/?ext_life=wp

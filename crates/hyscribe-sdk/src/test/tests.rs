@@ -943,14 +943,20 @@ fn a_theme_renders_over_the_loop_and_its_tags() {
 #[test]
 fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     let host = host();
-    let not_served = Err(SdkError::Failed(crate::test::NOT_SERVED.into()));
-    assert_eq!(theme::register_block_style("core/button", "{}"), not_served);
-    assert_eq!(theme::register_block_pattern("demo/hero", "{}"), not_served);
-    assert_eq!(theme::get_mod("color", Some(&text("blue"))), not_served);
-    assert_eq!(theme::set_mod("color", &text("red")), not_served);
-    assert_eq!(theme::remove_mod("color"), not_served);
+    let not_served = SdkError::Failed(crate::test::NOT_SERVED.into());
+    let style = theme::register_block_style("core/button", "{}");
+    assert_eq!(style, Err(not_served.clone()));
+    let pattern = theme::register_block_pattern("demo/hero", "{}");
+    assert_eq!(pattern, Err(not_served.clone()));
+    let read = theme::get_mod("color", Some(&text("blue")));
+    assert_eq!(read, Err(not_served.clone()));
+    assert_eq!(
+        theme::set_mod("color", &text("red")),
+        Err(not_served.clone())
+    );
+    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
     let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
-    assert_eq!(added, not_served);
+    assert_eq!(added, Err(not_served));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
     host.state(|state| {
         assert!(state.block_styles.is_empty() && state.block_patterns.is_empty());

@@ -1745,7 +1745,7 @@ fn a_withheld_block_template_is_dropped() {
 }
 
 /// A part's arguments: titled `title` or not, in an area or not.
-fn part_args(title: Option<&str>, area: Option<&str>, content: usize) -> PartArgs {
+fn sized_part_args(title: Option<&str>, area: Option<&str>, content: usize) -> PartArgs {
     PartArgs {
         title: title.map(Into::into),
         description: Some("About".into()),
@@ -1779,43 +1779,55 @@ fn block_template_parts_are_granted_and_bounded() {
     };
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     assert_eq!(
-        register(state, "Ext//p0", part_args(None, None, 1)),
+        register(state, "Ext//p0", sized_part_args(None, None, 1)),
         invalid("Template names must not contain uppercase characters.")
     );
     assert_eq!(
-        register(state, "other//p0", part_args(None, None, 1)),
+        register(state, "other//p0", sized_part_args(None, None, 1)),
         Err(SdkError::Denied(
             "other is not the extension's own namespace".into()
         ))
     );
     assert_eq!(
-        register(state, "ext//header", part_args(None, None, 1)),
+        register(state, "ext//header", sized_part_args(None, None, 1)),
         Err(SdkError::Denied(
             "block template part header is not in the manifest".into()
         ))
     );
     assert_eq!(
-        register(state, "ext//p0", part_args(None, Some("sidebar"), 1)),
+        register(state, "ext//p0", sized_part_args(None, Some("sidebar"), 1)),
         invalid("a template part's area is uncategorized, header, footer or navigation-overlay")
     );
     assert_eq!(
         register(
             state,
             "ext//checkout-header",
-            part_args(Some("Header"), Some("header"), 2)
+            sized_part_args(Some("Header"), Some("header"), 2)
         ),
         Ok(())
     );
     assert_eq!(
-        register(state, "shop//checkout-header", part_args(None, None, 2)),
+        register(
+            state,
+            "shop//checkout-header",
+            sized_part_args(None, None, 2)
+        ),
         Ok(())
     );
     assert_eq!(
-        register(state, "ext//checkout-header", part_args(None, None, 2)),
+        register(
+            state,
+            "ext//checkout-header",
+            sized_part_args(None, None, 2)
+        ),
         invalid("The template is already registered.")
     );
     assert_eq!(
-        register(state, "ext//p0", part_args(None, None, 256 * 1024 + 1)),
+        register(
+            state,
+            "ext//p0",
+            sized_part_args(None, None, 256 * 1024 + 1)
+        ),
         invalid("a block template or template part is at most 256 KiB")
     );
     let parts = &state.registered.block_template_parts;
@@ -1829,13 +1841,13 @@ fn block_template_parts_are_granted_and_bounded() {
     for n in 0..62 {
         let name = format!("ext//p{n}");
         assert_eq!(
-            register(state, &name, part_args(None, None, 1)),
+            register(state, &name, sized_part_args(None, None, 1)),
             Ok(()),
             "{n}"
         );
     }
     assert_eq!(
-        register(state, "ext//p62", part_args(None, None, 1)),
+        register(state, "ext//p62", sized_part_args(None, None, 1)),
         invalid("an extension registers at most 64 block templates and 64 template parts")
     );
     // Past init, not.
@@ -1845,7 +1857,7 @@ fn block_template_parts_are_granted_and_bounded() {
         me: 0,
     };
     assert_eq!(
-        register(state, "ext//p63", part_args(None, None, 1)),
+        register(state, "ext//p63", sized_part_args(None, None, 1)),
         Err(SdkError::Denied("registered in init only".into()))
     );
 }
@@ -1860,7 +1872,7 @@ fn a_withheld_block_template_part_is_dropped() {
     };
     let mut store = withheld_in_init(crate::Grants::default(), declared);
     let state = store.data_mut();
-    let args = part_args(None, None, 1);
+    let args = sized_part_args(None, None, 1);
     assert_eq!(
         register_block_template_part(state, ("ext//part".into(), args)),
         Ok(())

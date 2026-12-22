@@ -2566,3 +2566,14 @@ fn term_arguments_are_read_as_given() {
         (None, None, None, None)
     );
 }
+
+/// The media modal is enqueued on an hs-admin screen only.
+#[test]
+fn a_page_of_the_site_enqueues_no_media_modal() {
+    let refused = Theme::new(false).enqueue_media(None).unwrap_err();
+    assert_eq!(
+        refused,
+        "the media modal is enqueued on an hs-admin screen only"
+    );
+    assert_eq!(Theme::new(true).enqueue_media(None), Ok(()));
+}

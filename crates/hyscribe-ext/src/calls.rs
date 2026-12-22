@@ -2776,21 +2776,30 @@ struct TemplateArgs {
     post_types: Vec<String>,
 }
 
-/// The record's fields, each as it is when the host's call is given it.
-fn template_args(value: Option<&Val>) -> TemplateArgs {
-    let fields = fields(value);
-    let optional = |n| match field(fields, n) {
+/// The text of an `option<string>` field, when it has one.
+fn optional_text(value: Option<&Val>) -> Option<String> {
+    match value {
         Some(Val::Option(Some(inner))) => Some(text(Some(&**inner))),
         _ => None,
-    };
+    }
+}
+
+/// The bytes of a `list<u8>` field.
+fn bytes(value: Option<&Val>) -> Vec<u8> {
     let byte = |item: &Val| match item {
         Val::U8(byte) => *byte,
         _ => 0,
     };
+    items(value).iter().map(byte).collect()
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn template_args(value: Option<&Val>) -> TemplateArgs {
+    let fields = fields(value);
     TemplateArgs {
-        title: optional(0),
-        description: optional(1),
-        content: items(field(fields, 2)).iter().map(byte).collect(),
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        content: bytes(field(fields, 2)),
         post_types: texts(field(fields, 3)),
     }
 }
@@ -2839,13 +2848,22 @@ fn register_block_template(
 }
 
 /// `block-templates.part-args`.
-#[derive(ComponentType, Lift)]
-#[component(record)]
 struct PartArgs {
     title: Option<String>,
     description: Option<String>,
     area: Option<String>,
     content: Vec<u8>,
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn part_args(value: Option<&Val>) -> PartArgs {
+    let fields = fields(value);
+    PartArgs {
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        area: optional_text(field(fields, 2)),
+        content: bytes(field(fields, 3)),
+    }
 }
 
 /// A template part of `namespace//slug` in `init`: a name of its own
@@ -3004,7 +3022,8 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
 /// `admin_enqueue_scripts` or a page's `load-{$page_hook}`.
 fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
     answering(state, &[ENQUEUE, LOAD])?;
-    state.site()?.enqueue_media(post).map_err(failed)
+    let site = state.site();
+    site.and_then(|site| site.enqueue_media(post).map_err(failed))
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
@@ -4609,7 +4628,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 result_val(register_block_template(state, (name, template_args(params.get(1)))).map(|()| None))
             }),
             func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
-            func_wrap "register-part" => |mut cx: Cx<'_>, args| answer(register_block_template_part(cx.data_mut(), args)),
+            func_new "register-part" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template_part(state, (name, part_args(params.get(1)))).map(|()| None))
+            }),
         }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),

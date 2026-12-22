@@ -2532,6 +2532,10 @@ fn upload_filters_keep_to_the_extension_s_folders() -> Result<(), Fault> {
         text("a.pdf")
     );
     assert_eq!(named("off", "a.pdf", folder), text("a.pdf"));
+    // Asked without the folder, the name stays too.
+    site.set_option("ext_hooks", "downloads");
+    let unplaced = request.filter("wp_unique_filename", text("a.pdf"), &[text(".pdf")]);
+    assert_eq!(unplaced, text("a.pdf"));
     assert_eq!(request.reports(), []);
     Ok(())
 }

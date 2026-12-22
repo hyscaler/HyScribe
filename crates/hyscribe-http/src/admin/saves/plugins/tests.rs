@@ -1892,6 +1892,27 @@ async fn the_extension_s_admin_pages_are_php_s() {
         same(&compared(&php), &compared(&ours), variant);
         seen += 1;
     }
+    // On a screen the browser isolates, its modal uploads through a frame.
+    for (hooks, framed) in [("media", true), ("off", false)] {
+        let mut write = writer.begin().await.unwrap();
+        let asked = Value::String(hooks.into());
+        update_option(&mut write, "ext_hooks", &asked, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let request = axum::http::Request::builder()
+            .uri("/hs-admin/media-new")
+            .header(axum::http::header::HOST, "localhost:8081")
+            .header(axum::http::header::USER_AGENT, "Chrome/137.0.0.0")
+            .header(axum::http::header::COOKIE, &cookies)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let served = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+        let response = served.await.unwrap();
+        assert!(response.headers().contains_key("document-isolation-policy"));
+        let page = page_of(response).await;
+        assert_eq!(page.contains("media-frame-upload"), framed, "{hooks}");
+    }
     // Its page's load action (SDK 0.8): wp_die() and wp_safe_redirect().
     for line in golden.lines().filter(|line| line.starts_with("x29")) {
         let [variant, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {

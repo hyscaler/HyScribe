@@ -59,8 +59,6 @@ pub(super) fn unique_filename(unique: String, dir: &[u8]) -> String {
     };
     let value = Value::String(unique.clone().into_bytes());
     let answered = apply_filters_among_with("wp_unique_filename", value, args, Vec::new());
-    match answered.as_bytes() {
-        Some(name) => String::from_utf8_lossy(name).into_owned(),
-        None => unique,
-    }
+    let named = answered.as_bytes();
+    named.map_or(unique, |name| String::from_utf8_lossy(name).into_owned())
 }

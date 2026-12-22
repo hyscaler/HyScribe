@@ -988,13 +988,15 @@ impl Shared {
         args: &[Value],
         answer: Option<&Value>,
     ) -> bool {
-        let (Some(extension), Some(answer)) = (self.extensions.list.get(ext), answer) else {
-            return false;
-        };
-        let grants = &extension.grants;
-        match (hook, args) {
-            (UPLOAD_DIR, [given, ..]) => grants.upload_dir(given, answer),
-            (_, [_, ext, dir, ..]) => grants.unique_filename(ext, dir, answer),
+        let extension = self.extensions.list.get(ext);
+        let grants = extension.map(|extension| &extension.grants);
+        match (grants, answer, hook, args) {
+            (Some(grants), Some(answer), UPLOAD_DIR, [given, ..]) => {
+                grants.upload_dir(given, answer)
+            }
+            (Some(grants), Some(answer), _, [_, ext, dir, ..]) => {
+                grants.unique_filename(ext, dir, answer)
+            }
             _ => false,
         }
     }

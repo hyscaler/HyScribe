@@ -2409,6 +2409,11 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
 /// The longest name or type a served file is given.
 const MAX_NAME: usize = 255;
 
+/// The longest path and the most steps one may hold, bounded before the host
+/// walks or collects any of them.
+const MAX_PATH: usize = 4096;
+const MAX_PATH_STEPS: usize = 64;
+
 /// Whether `text` is of at most [`MAX_NAME`] bytes with no control byte.
 fn plain(text: &str) -> bool {
     text.len() <= MAX_NAME && !text.chars().any(char::is_control)
@@ -2433,6 +2438,9 @@ fn serve(
 ) -> Result<(), SdkError> {
     state.grants.serve(&path).map_err(denied)?;
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if path.len() > MAX_PATH || path.split('/').count() > MAX_PATH_STEPS {
+        return invalid("a path of at most 4096 bytes and 64 steps");
+    }
     if filename.is_empty() || !plain(&filename) {
         return invalid("a file name of 1 to 255 bytes with no control character");
     }
@@ -2443,7 +2451,10 @@ fn serve(
         return invalid("a type of the form type/subtype of at most 255 bytes");
     }
     let shared = answering(state, &ANSWERED_ON)?;
-    answer_request(&shared, Reply::File(path, filename, kind, inline))
+    let opened = state.site()?.open_upload(&path).ok_or_else(|| {
+        SdkError::Invalid(format!("{path} is not a plain file in its granted folder"))
+    })?;
+    answer_request(&shared, Reply::File(path, filename, kind, inline, opened))
 }
 
 fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Result<(), SdkError> {

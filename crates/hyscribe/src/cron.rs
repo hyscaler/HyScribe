@@ -52,6 +52,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         secret: hyscribe_http::secret_key(&config.salts),
         mailer: None,
         mail: config.mail.clone(),
+        home_url: config.home_url.clone(),
         health: hyscribe_http::HealthCron {
             home: home.to_path_buf(),
             home_url: config.home_url.clone(),
@@ -99,6 +100,8 @@ pub(crate) struct Settings {
     mailer: Option<Arc<hyscribe_mail::Mailer>>,
     /// The mail settings, for a run with no `mailer` of the service's.
     mail: hyscribe_config::Mail,
+    /// `WP_HOME`, whose host is a command-line run's default mail sender.
+    home_url: Option<String>,
     /// The host of the weekly Site Health check, which reads this machine.
     health: hyscribe_http::HealthCron,
 }
@@ -119,7 +122,7 @@ async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::C
     // A run of the command line has no site's transport: its own is made.
     Some(match settings.mailer {
         Some(_) => cron,
-        None => cron.mailed_by(&settings.mail),
+        None => cron.mailed_by(&settings.mail, settings.home_url.as_deref()),
     })
 }
 

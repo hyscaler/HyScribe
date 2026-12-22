@@ -33,6 +33,8 @@ pub(crate) struct TestSite {
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
     pub(crate) unanswered: AtomicBool,
+    /// The one open handle its download answers retain.
+    served: Mutex<Option<Opened>>,
 }
 
 fn text(s: &str) -> Value {
@@ -851,6 +853,23 @@ impl Site for TestSite {
             AttachmentCall::Image(id, size, attr) => text(&format!("{id} {size:?} {attr:?}")),
             _ => Value::Bool(false),
         })
+    }
+
+    fn open_upload(&self, path: &str) -> Option<Opened> {
+        if path.ends_with("gone.pdf") {
+            return None;
+        }
+        let mut served = held(&self.served);
+        let opened = served.get_or_insert_with(|| {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+            let file = std::fs::File::open(path).unwrap();
+            let size = file.metadata().unwrap().len();
+            Opened {
+                file: Arc::new(file),
+                size,
+            }
+        });
+        Some(opened.clone())
     }
 
     /// Each uploads call kept in the log.
@@ -1965,9 +1984,30 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     // A file the host sends: the call's arguments are the answer, a call it
     // refuses is printed, and a second call after the first is refused.
     let file = |path: &str, name: &str, kind: Option<&str>, inline| {
-        Answer::File(path.into(), name.into(), kind.map(String::from), inline)
+        let opened = site.open_upload(path).unwrap();
+        Answer::File(
+            path.into(),
+            name.into(),
+            kind.map(String::from),
+            inline,
+            opened,
+        )
     };
     let pdf = |name: &str, kind, inline| file("ext_downloads/a.pdf", name, kind, inline);
+    let opened = site.open_upload("ext_downloads/a.pdf").unwrap();
+    assert_eq!(opened, opened.clone());
+    let another = Opened {
+        file: Arc::new(
+            std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap(),
+        ),
+        size: opened.size,
+    };
+    assert_ne!(opened, another);
+    let resized = Opened {
+        size: opened.size + 1,
+        ..opened.clone()
+    };
+    assert_ne!(opened, resized);
     for (which, sent) in [
         ("plain", pdf("a.pdf", None, false)),
         ("inline", pdf("a.pdf", None, true)),
@@ -2005,6 +2045,11 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         (
             "type",
             r#"SdkError::Invalid("a type of the form type/subtype of at most 255 bytes")"#.into(),
+        ),
+        (
+            "gone",
+            r#"SdkError::Invalid("ext_downloads/gone.pdf is not a plain file in its granted folder")"#
+                .into(),
         ),
     ] {
         asked(&[("ext_file", which)]);

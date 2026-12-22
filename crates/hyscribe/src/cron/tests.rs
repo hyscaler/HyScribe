@@ -59,6 +59,13 @@ fn the_configuration_decides_whether_cron_runs() {
     let plain = plain.unwrap();
     assert_eq!(plain.uploads, home.join("uploads"));
     assert_eq!(plain.constants, hyscribe_config::Constants::default());
+    assert_eq!(plain.home_url, None);
+    let overridden = primary(&[("WP_HOME", "https://staging.example")]);
+    let configured = settings(&overridden, home).1.unwrap();
+    assert_eq!(
+        configured.home_url.as_deref(),
+        Some("https://staging.example")
+    );
     // An object cache beside an existing site's uploads.
     let site = tempfile::tempdir().unwrap();
     let uploads = site.path().join("uploads");

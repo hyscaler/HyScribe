@@ -7,16 +7,12 @@
 //! opened inside the uploads folder as an upload is, never through a link,
 //! and never from a bucket: protected folders are kept on this machine.
 
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use hyscribe_image::upload::wp_check_filetype;
 
-use super::Place;
 use super::serve::{Source, Streamed, ascii};
-use crate::Site;
 
 /// What an extension asked `files::serve` to send.
 pub(crate) struct Served<'a> {
@@ -44,18 +40,20 @@ pub(crate) enum Asked {
 /// A number as PHP's `is_numeric()` accepts it and `(int)` reads it, within
 /// spaces: digits with a sign, a fraction or an exponent, cut to its whole
 /// part; past what a file holds the number saturates. `None` for anything
-/// else, a sign of minus too, as the ranges here are split at it.
+/// else; a minus sign is meaningful only in an exponent here.
 fn number(text: &str) -> Option<u64> {
     let text = text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let text = text.strip_prefix('+').unwrap_or(text);
     let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     if plain {
-        return Some(text.parse().unwrap_or(u64::MAX));
+        if let Ok(value) = text.parse() {
+            return Some(value);
+        }
     }
-    let shaped = text.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+    let shaped = text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'))
         && text
             .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+'));
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'));
     let value: f64 = text.parse().ok().filter(|_| shaped)?;
     // PHP casts an infinity to 0, and a number past the integers to the largest.
     Some(if value.is_finite() { value as u64 } else { 0 })
@@ -89,7 +87,7 @@ pub(crate) fn parse(header: Option<&str>, size: u64) -> Asked {
     };
     let last = last.min(end);
     // `-0` starts past the end, as no last bytes do.
-    if start > last || start > end {
+    if start > last {
         return Asked::Invalid;
     }
     Asked::Part(start, last - start + 1)
@@ -119,11 +117,12 @@ const SHOWN_AS_PAGES: [&str; 5] = [
 ];
 
 /// The `Content-Type` of the file `path`: the extension's, else the one the
-/// allowed types give its extension, else `application/force-download`.
-fn content_type(served: &Served<'_>) -> String {
+/// viewer's allowed types give its extension, else
+/// `application/force-download`.
+fn content_type(served: &Served<'_>, unfiltered_html: bool) -> String {
     let name = served.path.rsplit('/').next().unwrap_or_default();
     let kind = served.kind.map(str::to_owned);
-    let named = || wp_check_filetype(name, false).map(|(_, kind)| kind.to_owned());
+    let named = || wp_check_filetype(name, unfiltered_html).map(|(_, kind)| kind.to_owned());
     let kind = kind
         .or_else(named)
         .unwrap_or_else(|| "application/force-download".into());
@@ -176,30 +175,33 @@ fn headers(served: &Served<'_>, kind: &str, disposition: &str) -> HeaderMap {
 }
 
 /// The answer for a file the uploads do not give, as `download_error( 'File
-/// not found', '', 404 )` ends a download with `wp_die()`.
+/// not found', '', 404 )` ends a download with `wp_die()` and its no-cache
+/// headers.
 fn missing() -> Response {
     let body = hyscribe_admin::die::page(true, "HyScribe &rsaquo; Error", "File not found");
-    let kind = [(header::CONTENT_TYPE, "text/html; charset=UTF-8")];
-    (StatusCode::NOT_FOUND, kind, body).into_response()
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=UTF-8"),
+    );
+    crate::sending::close(&mut headers);
+    (StatusCode::NOT_FOUND, headers, body).into_response()
 }
 
-/// The file `served` names, as WooCommerce sends a download: its headers,
-/// then `range`'s part or all of it, streamed. A file that is not a plain
-/// file in the uploads folder, and any file of a bucket, is not found.
-pub(crate) fn download(site: &Site, served: &Served<'_>, range: Option<&str>) -> Response {
-    let Some(uploads) = &site.uploads else {
+/// The open file `served` names, as WooCommerce sends a download: its
+/// headers, then `range`'s part or all of it, streamed. Its automatic type
+/// follows the viewer's `unfiltered_html` capability, as
+/// `wp_check_filetype()` does.
+pub(crate) fn download(
+    served: &Served<'_>,
+    opened: Option<hyscribe_ext::Opened>,
+    range: Option<&str>,
+    unfiltered_html: bool,
+) -> Response {
+    let Some(opened) = opened else {
         return missing();
     };
-    let Place::Folder(local) = uploads.place() else {
-        return missing();
-    };
-    if super::private(served.path) {
-        return missing();
-    }
-    let Some(opened) = local.open(served.path) else {
-        return missing();
-    };
-    let kind = content_type(served);
+    let kind = content_type(served, unfiltered_html);
     let base = kind.split(';').next().unwrap_or_default().trim();
     let page = SHOWN_AS_PAGES
         .iter()
@@ -234,8 +236,7 @@ pub(crate) fn download(site: &Site, served: &Served<'_>, range: Option<&str>) ->
     let (status, part) = sent;
     let mut response = (status, headers).into_response();
     if let Some((first, length)) = part.filter(|(_, length)| *length > 0) {
-        let source = Source::File(Arc::new(opened.file));
-        *response.body_mut() = Body::new(Streamed::new(source, first, length));
+        *response.body_mut() = Body::new(Streamed::new(Source::File(opened.file), first, length));
     }
     response
 }

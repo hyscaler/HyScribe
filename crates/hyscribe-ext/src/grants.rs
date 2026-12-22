@@ -1286,12 +1286,20 @@ pub(crate) fn relative(path: &str) -> bool {
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
 }
 
+/// Whether `folder` is one the host keeps private, under any letter case a
+/// case-insensitive file system treats as the same name.
+pub fn reserved(folder: &str) -> bool {
+    ["sites", EXPORTS]
+        .iter()
+        .any(|reserved| folder.eq_ignore_ascii_case(reserved))
+}
+
 /// Whether `folder` is one folder of its own in the uploads folder: one
 /// plain step, never a year's of the dated uploads, the sites' or the
 /// personal data exports'.
 fn servable(folder: &str) -> bool {
     let year = folder.bytes().all(|b| b.is_ascii_digit());
-    uploaded(folder) && !folder.contains('/') && !year && !matches!(folder, "sites" | EXPORTS)
+    uploaded(folder) && !folder.contains('/') && !year && !reserved(folder)
 }
 
 /// A path within the uploads folder an extension may name: relative, no

@@ -1689,6 +1689,14 @@ async fn page(
         ));
     }
     front::set_query_vars(&site, &query);
+    let viewer = viewer::current(&site, &headers, post).await;
+    // `wp-settings.php` sets the current user before `WP::parse_request()`
+    // fires its hook. The front end lists no users to anyone, but a user
+    // reads their own meta.
+    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
+        running.viewer.log_in(viewer.seen.user, false);
+        running.viewer.session(&viewer.token);
+    }
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
@@ -1705,12 +1713,6 @@ async fn page(
         .running
         .as_ref()
         .is_some_and(|r| r.request.attached("parse_request"));
-    let viewer = viewer::current(&site, &headers, post).await;
-    // The front end lists no users to anyone, but a user reads their own meta.
-    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
-        running.viewer.log_in(viewer.seen.user, false);
-        running.viewer.session(&viewer.token);
-    }
     let file = trackback::is_file(uri.path());
     let routed = if file {
         let asked = Asked {

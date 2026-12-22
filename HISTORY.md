@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-23: Extension downloads and cron mail hardened
+
+- `files::serve` bounds a path to 4096 bytes and 64 steps, opens and checks the regular file before reporting success, and retains that handle for the response. Every path step must be a non-link on every platform, the resolved file must stay inside its granted folder, and the reserved `sites` and personal data export folder names are compared without regard to case
+- A missing download sends PHP's no-cache headers; repeated `Range` fields are joined before parsing, negative exponents and overflowing integers cast as PHP casts them, and automatic MIME resolution uses the viewer's `unfiltered_html` capability while keeping the forced attachment disposition. The redundant second range rejection is gone
+- The logged in user and session token are set before `parse_request`. A cron event's messages are submitted one after another in their original order, and command-line cron uses `WP_HOME` instead of the stored home for its default sender when the override is configured
+- Tests cover exact path bounds, missing and nonregular files, linked paths inside and outside uploads, case variants of reserved folders, opened-handle identity, authentication and session nonces on an early answer, MIME by capability, repeated and numeric ranges, no-cache 404 headers, sequential mail, and the configured cron sender
+
 ## 2026-12-18: Extensions send files and mail from cron events
 
 - An extension may answer a front end request with a file of the uploads folder (`files::serve`, SDK 0.9) as a shop's download handler does: the handler's headers, one `Range` read as it reads it, 206 and 416 answers, the body streamed. It needs a folder under the new `[capabilities] serve_folders`, one more permission the owner approves; the file is opened without following links and never comes from a bucket or the personal data exports. Decided: a file that a browser would show as a page is always sent as an attachment

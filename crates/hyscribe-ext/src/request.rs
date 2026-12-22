@@ -53,8 +53,9 @@ pub enum Answer {
     /// `wp-die` (SDK 0.8): the message markup, the title and the status.
     Died(String, String, u16),
     /// `files.serve` (SDK 0.9): the file's path within the uploads folder,
-    /// the name it is saved under, its type and whether it is shown inline.
-    File(String, String, Option<String>, bool),
+    /// the name it is saved under, its type, whether it is shown inline and
+    /// the open file the host checked before answering success.
+    File(String, String, Option<String>, bool, crate::Opened),
 }
 
 impl Answer {

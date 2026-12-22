@@ -290,6 +290,9 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+    fn open_upload(&self, _: &str) -> Option<hyscribe_ext::Opened> {
+        None
+    }
     fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
         Ok(false)
     }

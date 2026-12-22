@@ -727,6 +727,7 @@ async fn auth_answers_for_the_logged_in_user() {
         asked(&live, move |live| live.user_can(capability, &[])).await
     };
     assert!(!can("read").await);
+    assert_eq!(live.open_upload("a.png"), None);
     viewer.log_in(1, true);
     assert_eq!(live.current_user(), 1);
     assert!(can("manage_options").await);
@@ -866,6 +867,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
     );
     let unserved = Err(UNSERVED.to_string());
+    assert_eq!(live.open_upload("a.png"), None);
     let missing = Err("settings group g is not on this page".to_string());
     assert_eq!(live.settings_fields("g"), missing);
     fields.set([("g".to_string(), b"<input>".to_vec())].into());
@@ -2106,6 +2108,62 @@ fn an_outbox_holds_fifty_messages_and_two_mebibytes() {
         Err("the event's mail is more than an event may send".into())
     );
     assert_eq!(outbox.keep(mail(room)), Ok(()));
+}
+
+/// A cron event's messages are submitted one after another, in their queued
+/// order, so a slow relay cannot make their waits overlap or reorder them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_s_mail_is_sent_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Serial {
+        active: AtomicUsize,
+        most: AtomicUsize,
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl hyscribe_mail::Hooks for Serial {
+        fn pre_wp_mail(&self, atts: &Mail) -> Option<bool> {
+            let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(active, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let subject = String::from_utf8_lossy(&atts.subject).into_owned();
+            self.seen.lock().unwrap().push(subject);
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Some(true)
+        }
+    }
+
+    let relay = Arc::new(Serial::default());
+    let mail = hyscribe_config::Mail {
+        smtp: None,
+        from: None,
+    };
+    let (mailer, _) = Mailer::new(&mail, b"https://example.test", relay.clone());
+    let mailer = Arc::new(mailer);
+    let mails = (0..8)
+        .map(|n| Mail {
+            to: b"a@example.test".to_vec(),
+            subject: n.to_string().into_bytes(),
+            ..Mail::default()
+        })
+        .collect();
+    send_all(&mailer, mails).await;
+    let seen = relay.seen.lock().unwrap().clone();
+    let ordered: Vec<String> = (0..8).map(|n| n.to_string()).collect();
+    assert_eq!(seen, ordered);
+    assert_eq!(relay.most.load(Ordering::SeqCst), 1);
+}
+
+/// The command line's default sender follows `WP_HOME`, falling back to the
+/// stored home URL when there is no override.
+#[test]
+fn command_line_mail_uses_the_effective_home() {
+    let stored = "https://production.example";
+    let staging = "https://staging.example";
+    assert_eq!(command_home(stored, Some(staging)), staging);
+    assert_eq!(command_home(stored, None), stored);
 }
 
 /// A request header sent twice is listed once, its values joined as PHP's

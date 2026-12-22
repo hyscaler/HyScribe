@@ -64,17 +64,26 @@ pub(crate) fn response(
 ) -> Option<Response> {
     let (status, own, body): (u16, Vec<(String, String)>, Vec<u8>) = match answer {
         // Sent as WooCommerce sends a download, on `init`, before core's headers.
-        Answer::File(path, filename, kind, inline) => {
+        Answer::File(path, filename, kind, inline, opened) => {
             let served = Served {
                 path: &path,
                 filename: &filename,
                 kind: kind.as_deref(),
                 inline,
             };
-            let range = headers
-                .get(header::RANGE)
-                .and_then(|range| range.to_str().ok());
-            return Some(download(site, &served, range));
+            let unfiltered = site.running.as_ref().is_some_and(|running| {
+                tokio::task::block_in_place(|| running.viewer.allows(site, "unfiltered_html"))
+            });
+            let range = crate::extensions::sent_headers(headers)
+                .into_iter()
+                .find(|(name, _)| name == "range")
+                .and_then(|(_, value)| String::from_utf8(value).ok());
+            return Some(download(
+                &served,
+                Some(opened),
+                range.as_deref(),
+                unfiltered,
+            ));
         }
         Answer::Sent(status, own, body) => {
             let own = own.into_iter().filter(|(name, _)| sendable(name));

@@ -2440,6 +2440,7 @@ fn parse_request(_: Vec<Value>) -> Answer {
     };
     let body = match early.as_str() {
         "round" => format!("{:?}", rewrite::set_404()),
+        "user" => format!("{} {}", auth::current_user(), auth::create_nonce("ext-parse")),
         _ => format!("early {early}"),
     };
     let plain = [("Content-Type", "text/plain; charset=UTF-8")];
@@ -2509,6 +2510,7 @@ fn download(which: &str) -> Answer {
         "inline" => files::serve("ext_downloads/a.pdf", "a.pdf", None, true),
         "typed" => files::serve("ext_downloads/a.pdf", "a.pdf", kind, false),
         "page" => files::serve("ext_downloads/a.pdf", "a.html", Some("text/html"), true),
+        "html" => files::serve("ext_downloads/manual.html", "manual.html", None, false),
         "unknown" => files::serve("ext_downloads/a.unknown", "a.unknown", None, false),
         "quote" => files::serve("ext_downloads/a.pdf", "a\"b\\c.pdf", None, false),
         "empty" => files::serve("ext_downloads/empty.txt", "empty.txt", None, false),

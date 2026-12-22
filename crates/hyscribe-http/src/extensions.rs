@@ -257,6 +257,17 @@ impl Viewer {
         lock(&self.logged_in).unwrap_or_default()
     }
 
+    /// Whether the page's logged in user has `capability`, on a blocking
+    /// thread where a download's response is settled.
+    pub(crate) fn allows(&self, site: &Site, capability: &str) -> bool {
+        let user = self.logged_in().0;
+        user_can(
+            (site, Handle::current(), crate::now()),
+            user,
+            (capability, &[]),
+        )
+    }
+
     /// The current user's session token, once their login is read.
     pub(crate) fn session(&self, token: &[u8]) {
         *lock(&self.token) = token.to_vec();
@@ -1874,6 +1885,10 @@ impl hyscribe_ext::Site for Live {
         self.2.attachment(call)
     }
 
+    fn open_upload(&self, path: &str) -> Option<hyscribe_ext::Opened> {
+        self.2.site()?.uploads.as_ref()?.open_served(path)
+    }
+
     /// Served where `insert_post` is, with an uploads folder.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
         self.uploads()?.copy_new(target, bytes).map_err(failed)
@@ -2312,13 +2327,19 @@ pub async fn cron_extensions(
     })
 }
 
+/// The effective home URL for a command-line cron run's mail.
+fn command_home<'a>(stored: &'a str, configured: Option<&'a str>) -> &'a str {
+    configured.unwrap_or(stored)
+}
+
 impl Cron {
-    /// `self` with mail leaving by a transport made of `mail` and the site's
-    /// address, for a run that has no site's own: the command line's.
+    /// `self` with mail leaving by a transport made of `mail` and `WP_HOME`
+    /// when configured, else the stored home, for the command line's run.
     #[must_use]
-    pub fn mailed_by(mut self, mail: &hyscribe_config::Mail) -> Self {
+    pub fn mailed_by(mut self, mail: &hyscribe_config::Mail, home_override: Option<&str>) -> Self {
         let hooks = Arc::new(hyscribe_mail::NoHooks);
-        let (mailer, _) = Mailer::new(mail, self.posting.home.as_bytes(), hooks);
+        let home = command_home(&self.posting.home, home_override);
+        let (mailer, _) = Mailer::new(mail, home.as_bytes(), hooks);
         self.mailer = Some(Arc::new(mailer));
         self
     }
@@ -2383,19 +2404,12 @@ impl cron::Extensions for Cron {
     }
 }
 
-/// `wp_mail()` of each of `mails` the event's extensions left, together, so
-/// the relay's wait is one wait, not one for each.
+/// `wp_mail()` of each of `mails` the event's extensions left, one after
+/// another in their calls' order, as PHP's successive synchronous calls do.
 async fn send_all(mailer: &Arc<Mailer>, mails: Vec<Mail>) {
-    let sending: Vec<_> = mails
-        .into_iter()
-        .map(|mail| {
-            let mailer = Arc::clone(mailer);
-            tokio::spawn(async move { mailer.wp_mail(mail, "extension", true).await })
-        })
-        .collect();
-    for sent in sending {
+    for mail in mails {
         // A message the relay refuses is logged by the mailer, as in a request.
-        let _ = sent.await;
+        let _ = mailer.wp_mail(mail, "extension", true).await;
     }
 }
 

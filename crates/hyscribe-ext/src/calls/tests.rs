@@ -1047,6 +1047,17 @@ fn uploads_are_checked_before_the_site() {
     assert_eq!(protect_folder(state, "logs", "Allow from all"), htaccess);
     assert_eq!(protect_folder(state, "logs", "deny from all"), none());
     assert_eq!(protect_folder(state, "logs", "Options -Indexes"), none());
+    let bounded = |path: String| serve(state, (path, "a.pdf".into(), None, false));
+    let longest = format!("downloads/{}", "a".repeat(MAX_PATH - "downloads/".len()));
+    let deepest = format!("downloads{}", "/a".repeat(MAX_PATH_STEPS - 1));
+    let too_long = format!("downloads/{}", "a".repeat(MAX_PATH));
+    let too_deep = format!("downloads/{}a", "a/".repeat(MAX_PATH_STEPS));
+    let bounds = invalid("a path of at most 4096 bytes and 64 steps");
+    assert_eq!(bounded(longest), none());
+    assert_eq!(bounded(deepest), none());
+    assert_eq!(bounded(too_long), bounds);
+    assert_eq!(bounded(too_deep), bounds);
+    assert_eq!(bounded("downloads/a.pdf".into()), none());
 }
 
 /// A package's file is a plain file of its `public/` folder, no larger

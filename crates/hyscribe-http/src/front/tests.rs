@@ -99,7 +99,15 @@ async fn a_file_answer_is_a_download() {
     let site = Arc::into_inner(oracle_site().await).unwrap();
     let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, Default::default());
     let site = site.with_uploads(uploads);
-    let file = |name: &str| Answer::File("dl/a.txt".into(), name.into(), None, false);
+    let file = |name: &str| {
+        let opened = site
+            .uploads
+            .as_ref()
+            .unwrap()
+            .open_served("dl/a.txt")
+            .unwrap();
+        Answer::File("dl/a.txt".into(), name.into(), None, false, opened)
+    };
     let sent = vec![("x-own".parse().unwrap(), "no".to_string())];
     let whole = response(&site, file("a.txt"), sent, &HeaderMap::new()).unwrap();
     assert_eq!(whole.status(), 200);
@@ -123,4 +131,10 @@ async fn a_file_answer_is_a_download() {
     );
     let whole = response(&site, file("a.txt"), Vec::new(), &bad).unwrap();
     assert_eq!(whole.status(), 200);
+    // PHP's server interface joins two fields, whose two ranges are refused.
+    let mut twice = HeaderMap::new();
+    twice.append(header::RANGE, HeaderValue::from_static("bytes=0-1"));
+    twice.append(header::RANGE, HeaderValue::from_static("bytes=4-5"));
+    let refused = response(&site, file("a.txt"), Vec::new(), &twice).unwrap();
+    assert_eq!(refused.status(), 416);
 }

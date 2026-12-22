@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::Arc;
+
 #[cfg(unix)]
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink as link_dir, symlink as link_file};
+#[cfg(windows)]
+use std::os::windows::fs::{symlink_dir as link_dir, symlink_file as link_file};
 
 use hyscribe_config::ImageLimits;
 
@@ -21,6 +25,23 @@ fn served<'a>(path: &'a str, filename: &'a str) -> Served<'a> {
         kind: None,
         inline: false,
     }
+}
+
+fn answer(site: &Site, served: &Served<'_>, range: Option<&str>) -> Response {
+    answer_as(site, served, range, false)
+}
+
+fn answer_as(
+    site: &Site,
+    served: &Served<'_>,
+    range: Option<&str>,
+    unfiltered_html: bool,
+) -> Response {
+    let opened = site
+        .uploads
+        .as_ref()
+        .and_then(|uploads| uploads.open_served(served.path));
+    download(served, opened, range, unfiltered_html)
 }
 
 async fn body(response: Response) -> Vec<u8> {
@@ -83,6 +104,9 @@ fn a_range_is_read_as_the_download_handler_reads_it() {
     for range in [None, Some("bytes=0-"), Some("bytes=5-9"), Some("x,y")] {
         assert_eq!(parse(range, 0), Asked::Whole, "{range:?}");
     }
+    assert_eq!(parse(Some("bytes=-50e-1"), 20), Asked::Part(15, 5));
+    let overflow = format!("bytes={}-", "9".repeat(400));
+    assert_eq!(parse(Some(&overflow), 20), Asked::Part(0, 20));
     assert_eq!(parse(Some("bytes=0-"), 1), Asked::Part(0, 1));
 }
 
@@ -103,10 +127,11 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
     std::fs::create_dir_all(dir.path().join("dl")).unwrap();
     std::fs::write(dir.path().join("dl/a.pdf"), b"0123456789abcdefghij").unwrap();
     std::fs::write(dir.path().join("dl/a.unknown"), b"x").unwrap();
+    std::fs::write(dir.path().join("dl/manual.html"), b"<p>Manual</p>").unwrap();
     std::fs::write(dir.path().join("dl/empty.txt"), b"").unwrap();
     let site = serving(dir.path()).await;
     let pdf = served("dl/a.pdf", "a.pdf");
-    let whole = download(&site, &pdf, None);
+    let whole = answer(&site, &pdf, None);
     assert_eq!(whole.status(), StatusCode::OK);
     let disposition = "attachment; filename=\"a.pdf\";";
     for (name, value) in [
@@ -134,7 +159,7 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
         ("bytes=18-", 18, 19, b"ij"),
         ("bytes=0-1000", 0, 19, b"0123456789abcdefghij"),
     ] {
-        let part = download(&site, &pdf, Some(range));
+        let part = answer(&site, &pdf, Some(range));
         assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT, "{range}");
         assert_eq!(header(&part, "accept-ranges"), Some("0-20"), "{range}");
         let at = format!("bytes {first}-{last}/20");
@@ -151,7 +176,7 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
         "bytes=0-1,4-5",
         "bytes=-",
     ] {
-        let refused = download(&site, &pdf, Some(range));
+        let refused = answer(&site, &pdf, Some(range));
         assert_eq!(
             refused.status(),
             StatusCode::RANGE_NOT_SATISFIABLE,
@@ -163,7 +188,7 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
         assert_eq!(header(&refused, "content-disposition"), Some(disposition));
         assert!(body(refused).await.is_empty(), "{range}");
     }
-    let empty = download(
+    let empty = answer(
         &site,
         &served("dl/empty.txt", "empty.txt"),
         Some("bytes=0-"),
@@ -173,9 +198,24 @@ async fn a_file_is_sent_as_the_download_handler_sends_it() {
     let plain = Some("text/plain;charset=UTF-8");
     assert_eq!(header(&empty, "content-type"), plain);
     assert!(body(empty).await.is_empty());
-    let unknown = download(&site, &served("dl/a.unknown", "a.unknown"), None);
+    let unknown = answer(&site, &served("dl/a.unknown", "a.unknown"), None);
     let forced = header(&unknown, "content-type");
     assert_eq!(forced, Some("application/force-download"));
+    let html = served("dl/manual.html", "manual.html");
+    let forced = answer(&site, &html, None);
+    assert_eq!(
+        header(&forced, "content-type"),
+        Some("application/force-download")
+    );
+    let allowed = answer_as(&site, &html, None, true);
+    assert_eq!(
+        header(&allowed, "content-type"),
+        Some("text/html;charset=UTF-8")
+    );
+    assert_eq!(
+        header(&allowed, "content-disposition"),
+        Some("attachment; filename=\"manual.html\";")
+    );
 }
 
 /// The disposition and the type follow the extension's request, except that
@@ -193,7 +233,7 @@ async fn the_disposition_and_the_type_follow_the_request() {
             inline,
             ..served("dl/a.pdf", name)
         };
-        download(&site, &served, None)
+        answer(&site, &served, None)
     };
     let shown = |response: &Response| header(response, "content-disposition").map(str::to_owned);
     let inline = ask(None, true, "a.pdf");
@@ -240,44 +280,60 @@ async fn the_disposition_and_the_type_follow_the_request() {
     assert_eq!(value, "attachment; filename=\"caf\u{e9}.pdf\";".as_bytes());
 }
 
-/// A file that is not a plain one in the uploads folder is not found, the
-/// way `download_error()` ends a download, and nothing outside is read.
-#[cfg(unix)]
+/// A file that is not a plain one in its granted uploads folder is not
+/// found, the way `download_error()` ends a download with no-cache headers,
+/// and nothing outside the grant is read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_is_not_there_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("dl/sub")).unwrap();
+    std::fs::create_dir_all(dir.path().join("other")).unwrap();
     std::fs::create_dir_all(dir.path().join("wp-personal-data-exports")).unwrap();
+    std::fs::write(dir.path().join("other/secret.txt"), b"secret").unwrap();
     std::fs::write(dir.path().join("wp-personal-data-exports/a.pdf"), b"mine").unwrap();
     std::fs::write(outside.path().join("secret.txt"), b"secret").unwrap();
-    symlink(
+    link_file(
         outside.path().join("secret.txt"),
         dir.path().join("dl/link.txt"),
     )
     .unwrap();
-    symlink(outside.path(), dir.path().join("dl/out")).unwrap();
+    link_dir(outside.path(), dir.path().join("dl/out")).unwrap();
+    link_dir(dir.path().join("other"), dir.path().join("dl/inside")).unwrap();
     let site = serving(dir.path()).await;
     for path in [
         "dl/gone.pdf",
         "dl/sub",
         "dl/link.txt",
         "dl/out/secret.txt",
+        "dl/inside/secret.txt",
         "dl/../dl/sub",
         "dl/.hidden",
         "wp-personal-data-exports/a.pdf",
+        "WP-PERSONAL-DATA-EXPORTS/a.pdf",
+        "SITES/a.pdf",
         "",
     ] {
-        let response = download(&site, &served(path, "a.pdf"), None);
+        let response = answer(&site, &served(path, "a.pdf"), None);
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         let kind = header(&response, "content-type");
         assert_eq!(kind, Some("text/html; charset=UTF-8"), "{path}");
+        assert_eq!(
+            header(&response, "cache-control"),
+            Some("no-cache, must-revalidate, max-age=0, no-store, private"),
+            "{path}"
+        );
+        assert_eq!(
+            header(&response, "expires"),
+            Some("Wed, 11 Jan 1984 05:00:00 GMT"),
+            "{path}"
+        );
         let page = String::from_utf8(body(response).await).unwrap();
         assert!(page.contains("File not found"), "{path}");
         assert!(!page.contains("secret") && !page.contains("mine"), "{path}");
     }
     let bare = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
-    let response = download(&bare, &served("dl/a.pdf", "a.pdf"), None);
+    let response = answer(&bare, &served("dl/a.pdf", "a.pdf"), None);
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
@@ -305,7 +361,7 @@ async fn a_bucket_sends_nothing() {
     let objects = store as Arc<dyn hyscribe_storage::Objects>;
     let uploads = Uploads::bucket(objects, &config, 1 << 20, ImageLimits::default());
     let site = site.with_uploads(uploads);
-    let response = download(&site, &served("dl/a.pdf", "a.pdf"), None);
+    let response = answer(&site, &served("dl/a.pdf", "a.pdf"), None);
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
@@ -320,7 +376,7 @@ async fn a_large_file_is_streamed_whole_and_in_parts() {
     std::fs::write(dir.path().join("dl/big.bin"), &bytes).unwrap();
     let site = serving(dir.path()).await;
     let big = served("dl/big.bin", "big.bin");
-    let whole = download(&site, &big, None);
+    let whole = answer(&site, &big, None);
     let forced = header(&whole, "content-type");
     assert_eq!(forced, Some("application/force-download"));
     assert_eq!(
@@ -330,12 +386,12 @@ async fn a_large_file_is_streamed_whole_and_in_parts() {
     assert!(body(whole).await == bytes);
     let edge = (4usize << 20) - 5;
     let range = format!("bytes={edge}-{}", edge + 9);
-    let part = download(&site, &big, Some(&range));
+    let part = answer(&site, &big, Some(&range));
     assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(body(part).await, bytes[edge..edge + 10]);
-    let last = download(&site, &big, Some("bytes=-3"));
+    let last = answer(&site, &big, Some("bytes=-3"));
     assert_eq!(body(last).await, bytes[size - 3..]);
-    let all = download(&site, &big, Some("bytes=0-"));
+    let all = answer(&site, &big, Some("bytes=0-"));
     assert_eq!(all.status(), StatusCode::PARTIAL_CONTENT);
     let at = format!("bytes 0-{}/{size}", size - 1);
     assert_eq!(header(&all, "content-range"), Some(at.as_str()));

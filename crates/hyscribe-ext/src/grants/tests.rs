@@ -1003,7 +1003,9 @@ fn files_are_sent_from_the_folders_granted() {
         "..",
         ".hidden",
         "sites",
+        "SITES",
         "wp-personal-data-exports",
+        "WP-PERSONAL-DATA-EXPORTS",
     ] {
         let why = format!(
             "[capabilities] serve_folders {name} is not one folder of the uploads folder of its own"

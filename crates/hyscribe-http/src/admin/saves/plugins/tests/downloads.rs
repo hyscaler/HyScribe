@@ -42,6 +42,7 @@ async fn the_extension_s_downloads_are_php_s() {
     for (name, bytes) in [
         ("a.pdf", b"0123456789abcdefghij".to_vec()),
         ("a.unknown", b"x".to_vec()),
+        ("manual.html", b"<p>Manual</p>".to_vec()),
         ("empty.txt", Vec::new()),
         ("2026/12/deep.txt", b"deep file\n".to_vec()),
         ("big.bin", big()),
@@ -77,6 +78,20 @@ async fn the_extension_s_downloads_are_php_s() {
             .oneshot(request.body(axum::body::Body::empty()).unwrap())
             .await
             .unwrap();
+        if row[0] == "gone" {
+            // The SDK refuses a nonregular file before the call reports
+            // success, rather than committing an answer that becomes a 404.
+            assert_eq!(response.status(), 200);
+            let kind = response.headers().get(header::CONTENT_TYPE).unwrap();
+            assert_eq!(kind, "text/plain; charset=UTF-8");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let refused = br#"SdkError::Invalid("ext_downloads/gone.pdf is not a plain file in its granted folder")"#;
+            assert_eq!(body.as_ref(), refused);
+            seen += 1;
+            continue;
+        }
         assert_eq!(response.status().as_str(), row[2], "{what}");
         let ours: Vec<String> = names
             .iter()
@@ -103,4 +118,29 @@ async fn the_extension_s_downloads_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 35);
+
+    // With unfiltered HTML allowed, the administrator's allowed types name
+    // an HTML file, but its disposition still forces a download.
+    let constants = hyscribe_config::Constants {
+        disallow_unfiltered_html: false,
+        ..hyscribe_config::Constants::default()
+    };
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let site = std::sync::Arc::new(site.with_constants(constants));
+    let response = live(&site, "/?ext_file=html", &cookies).await;
+    assert_eq!(response.status(), 200);
+    let kind = response.headers().get(header::CONTENT_TYPE).unwrap();
+    assert_eq!(kind, "text/html;charset=UTF-8");
+    let disposition = response.headers().get(header::CONTENT_DISPOSITION).unwrap();
+    assert_eq!(disposition, "attachment; filename=\"manual.html\";");
+
+    // PHP has initialized the current user and their session before it
+    // fires `parse_request`, including when the callback ends the request.
+    let nonce = session_nonce(&site, &cookies, "ext-parse").await;
+    let response = live(&site, "/?ext_early=user", &cookies).await;
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(body.as_ref(), format!("1 {nonce}").as_bytes());
 }

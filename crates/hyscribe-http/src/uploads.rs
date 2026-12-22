@@ -256,6 +256,22 @@ impl Uploads {
         self.store.delete(files);
     }
 
+    /// The regular file at `path` in its granted uploads folder, opened
+    /// without following a link and retained for its download answer.
+    pub(crate) fn open_served(&self, path: &str) -> Option<hyscribe_ext::Opened> {
+        if private(path) {
+            return None;
+        }
+        let Place::Folder(local) = &self.place else {
+            return None;
+        };
+        let opened = local.open(path)?;
+        Some(hyscribe_ext::Opened {
+            file: Arc::new(opened.file),
+            size: opened.size,
+        })
+    }
+
     /// Where the files are, for what serves them.
     pub(crate) fn place(&self) -> &Place {
         &self.place
@@ -420,9 +436,12 @@ const HEADER_BYTES: u64 = 64 << 10;
 /// asked for and never leave the machine.
 pub(crate) const EXPORTS: &str = "wp-personal-data-exports";
 
-/// Whether `relative` is in the folder of the personal data exports.
+/// Whether `relative` is in a folder the host keeps private.
 pub(crate) fn private(relative: &str) -> bool {
-    relative.split('/').next() == Some(EXPORTS)
+    relative
+        .split('/')
+        .next()
+        .is_some_and(hyscribe_ext::reserved)
 }
 
 /// A file name that stays in its folder: not empty, no separator or NUL,

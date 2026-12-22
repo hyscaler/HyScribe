@@ -578,7 +578,10 @@ fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
 
 /// Writes the package's files and `origin` into `staging`, the records of
 /// the old folder with what an update keeps of its decisions, then swaps
-/// it in for the plugin's folder.
+/// it in for the plugin's folder. A folder whose manifest is gone is no
+/// installed plugin, whatever a hand deletion left in it: its records, the
+/// decisions in particular, are not carried to a package that may come from
+/// another source.
 fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io::Result<()> {
     let folder = plugins.join(&hyx.manifest.id);
     let old = plugins.join(format!(".{}.old", hyx.manifest.id));
@@ -594,7 +597,13 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
         .and_then(|()| private_dir(staging))
         .and_then(|()| hyx.files.iter().try_for_each(write))
         .and_then(|()| origin::write(staging, origin))
-        .and_then(|()| RECORDS.iter().try_for_each(keep))
+        .and_then(|()| {
+            if before.is_some() {
+                RECORDS.iter().try_for_each(keep)
+            } else {
+                Ok(())
+            }
+        })
         .and_then(|()| decisions::carry(staging, before.as_ref(), &hyx.manifest))
         .and_then(|()| gone(fs::rename(&folder, &old)))
         .and_then(|()| fs::rename(staging, &folder))

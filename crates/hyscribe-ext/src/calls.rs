@@ -2513,6 +2513,44 @@ fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
     state.site()?.mail(message).map_err(failed)
 }
 
+/// The session a visitor's nonce of `action` is made for: the one the
+/// extension named in this request, for an action its `[capabilities]
+/// guest_nonces` begins; none for any other.
+fn guest<'a>(state: &'a State, action: &str) -> Option<&'a str> {
+    state
+        .guest
+        .as_deref()
+        .filter(|_| state.grants.guest_nonce(action))
+}
+
+/// The longest session a visitor's nonces are made for.
+const GUEST_SUBJECT: usize = 64;
+
+/// `add_filter( 'nonce_user_logged_out' )` answering a session for the
+/// actions of its `[capabilities] guest_nonces` (SDK 0.9), as WooCommerce
+/// answers its customer's ID: in a request, letters, digits, `_` and `-`,
+/// never digits alone, which a user's ID is. A logged in user's nonces stay
+/// their own.
+fn set_guest_nonce_subject(state: &mut State, subject: String) -> Result<(), SdkError> {
+    if state.grants.guest_nonces.is_empty() {
+        return Err(denied(
+            "[capabilities] guest_nonces is not in the manifest".into(),
+        ));
+    }
+    state.live()?;
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let named = (1..=GUEST_SUBJECT).contains(&subject.len())
+        && subject.bytes().all(known)
+        && !subject.bytes().all(|b| b.is_ascii_digit());
+    if !named {
+        return Err(SdkError::Invalid(format!(
+            "a visitor's nonce session is 1 to {GUEST_SUBJECT} letters, digits, _ and -, not digits alone"
+        )));
+    }
+    state.guest = Some(subject);
+    Ok(())
+}
+
 /// `map_meta_cap` for one of the extension's own capabilities (SDK 0.8):
 /// wherever core checks it, the core capabilities it maps to are asked instead.
 fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result<(), SdkError> {
@@ -2690,6 +2728,23 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
             let call = ContextCall::Hash(text(data)?, scheme);
             site.context(&call, &no_posts).map_err(failed)
         }
+        // A token signed with the `auth` salt behind an `@` (SDK 0.9), as
+        // WooCommerce signs its cart tokens; the salt never crosses.
+        ("hmac_sha256_salt", [data]) => {
+            if !state.grants.salt_hmac {
+                return Err(denied(
+                    "[capabilities] salt_hmac is not in the manifest".into(),
+                ));
+            }
+            let data = text(data)?;
+            if data.len() > SIGNED {
+                return Err(SdkError::Invalid(format!(
+                    "hmac_sha256_salt signs at most {SIGNED} bytes"
+                )));
+            }
+            let call = ContextCall::Get(name, vec![Value::String(data)]);
+            state.site()?.context(&call, &no_posts).map_err(failed)
+        }
         // The current user's own profile with `[users] profiles`, their sign
         // in name with `logins` too.
         ("wp_get_current_user", []) => {
@@ -2735,7 +2790,8 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .map(Value::to_php_string)
                 .unwrap_or_default();
             let action = String::from_utf8_lossy(&text(action)?).into_owned();
-            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action) {
+            let guest = guest(state, &action);
+            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action, guest) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -2754,7 +2810,8 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .or_else(|| named(b"_wpnonce"));
             let nonce = nonce.map(|nonce| nonce.to_php_string()).unwrap_or_default();
             let (nonce, action) = (String::from_utf8_lossy(&nonce), text(action)?);
-            match site.verify_nonce(&nonce, &String::from_utf8_lossy(&action)) {
+            let action = String::from_utf8_lossy(&action);
+            match site.verify_nonce(&nonce, &action, guest(state, &action)) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -2891,6 +2948,10 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         ))),
     }
 }
+
+/// The most bytes `hmac_sha256_salt` signs: a token's header and payload
+/// are a few hundred.
+const SIGNED: usize = 8 << 10;
 
 /// The context reads that need no grant of their own: the site's addresses,
 /// its escaping and text helpers, the page being rendered and the posts of
@@ -3516,14 +3577,21 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "current-user" => |cx: Cx<'_>, (): ()| Ok((cx.data().site().map_or(0, |site| site.current_user()),)),
             func_wrap "user-can" => |cx: Cx<'_>, args| Ok((user_can(cx.data(), args),)),
             func_wrap "create-nonce" => |cx: Cx<'_>, (action,): (String,)| {
-                Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action)),))
+                let guest = guest(cx.data(), &action);
+                Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action, guest)),))
             },
             func_wrap "verify-nonce" => |cx: Cx<'_>, (nonce, action): (String, String)| {
-                Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action)),))
+                let guest = guest(cx.data(), &action);
+                Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action, guest)),))
             },
         }),
         interface!(linker, "auth", 7, {
             func_wrap "map-meta-cap" => |mut cx: Cx<'_>, args| answer(map_meta_cap(cx.data_mut(), args)),
+        }),
+        interface!(linker, "auth", 8, {
+            func_wrap "set-guest-nonce-subject" => |mut cx: Cx<'_>, (subject,): (String,)| {
+                answer(set_guest_nonce_subject(cx.data_mut(), subject))
+            },
         }),
         interface!(linker, "i18n", 0, {
             func_wrap "translate" => |cx: Cx<'_>, args| Ok((translate(cx.data(), args),)),

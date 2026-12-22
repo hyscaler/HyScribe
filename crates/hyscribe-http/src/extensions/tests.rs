@@ -909,8 +909,10 @@ fn what_is_not_served_yet() {
     assert_eq!(live.mail(&message), unserved.clone().map(|()| true));
     assert_eq!(live.current_user(), 0);
     assert!(!live.user_can("read", &[]));
-    assert_eq!(live.create_nonce("a"), "");
-    assert_eq!(live.verify_nonce("n", "a"), 0);
+    assert_eq!(live.create_nonce("a", Some("t")), "");
+    assert_eq!(live.verify_nonce("n", "a", Some("t")), 0);
+    let signed = context_get(&live, "hmac_sha256_salt", &[text("d")]);
+    assert_eq!(signed, Err(UNSERVED.into()));
     let asset = Asset {
         kind: AssetKind::Script,
         handle: "h".into(),

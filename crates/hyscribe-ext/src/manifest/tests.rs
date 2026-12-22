@@ -26,6 +26,14 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
     assert_eq!(manifest.sdk, "0.9");
+    let store = ["ext/store".to_string()];
+    assert_eq!(manifest.grants.own_nonce, store.into());
+    assert_eq!(manifest.grants.nonce_action.as_deref(), Some("ext_store"));
+    assert_eq!(
+        manifest.grants.guest_nonces,
+        ["ext_guest".to_string()].into()
+    );
+    assert!(manifest.grants.salt_hmac);
     assert_eq!(
         manifest.replaces.as_deref(),
         Some("hyscribe-test/hyscribe-test.php")
@@ -496,6 +504,21 @@ fn the_basics_and_headers_need_their_sdk() {
         (
             "[request]\nset_cookies = ['cart']\nscript_cookies = ['cart']\n",
             "[request] set_cookies",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[rest]\nnamespaces = ['x/v1']\nown_nonce = ['x/v1']\nnonce_action = 'x'\n",
+            "[rest] own_nonce",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nguest_nonces = ['ext_guest']\n",
+            "[capabilities] guest_nonces",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nsalt_hmac = true\n",
+            "[capabilities] salt_hmac",
             ("0.8", "0.9"),
         ),
     ] {

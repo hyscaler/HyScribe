@@ -613,6 +613,12 @@ folders = [\"ext_uploads\", \"ext-logs\"]
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
         "\n",
     );
+    let earlier = earlier
+        .replace(
+            "own_nonce = [\"ext/store\"]\nnonce_action = \"ext_store\"\n",
+            "",
+        )
+        .replace("guest_nonces = [\"ext_guest\"]\nsalt_hmac = true\n", "");
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
     approve(&runtime);
     assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());

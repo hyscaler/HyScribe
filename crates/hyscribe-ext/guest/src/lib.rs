@@ -167,6 +167,9 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        Whoami => whoami_route,
+        Tokens => tokens_route,
+        StoreNonce => store_nonce,
     }
 }
 
@@ -4177,7 +4180,57 @@ fn routes() -> Result<(), SdkError> {
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
     }
+    // Its store's routes, where its own nonce keeps the logged in user
+    // (SDK 0.9).
+    let store: [(&str, &[&str], Cb); 3] = [
+        ("/whoami", &["GET", "POST"], Cb::Whoami),
+        ("/tokens", &["GET"], Cb::Tokens),
+        ("/nonce", &["GET"], Cb::StoreNonce),
+    ];
+    for (path, methods, callback) in store {
+        rest::route("ext/store", path, methods, callback, open, "{}")?;
+    }
     Ok(())
+}
+
+/// `/ext/store/whoami`: who the request is, and how its own nonce, sent as
+/// `Nonce`, verifies.
+fn whoami_route(_: Vec<Value>) -> Answer {
+    let nonce = headers::get_header("Nonce").map_err(why)?.unwrap_or_default();
+    let verified = match auth::verify_nonce(&String::from_utf8_lossy(&nonce), "ext_store") {
+        0 => "false".to_string(),
+        tick => tick.to_string(),
+    };
+    let user = auth::current_user().to_string();
+    Ok(Value::Json(json::object(&[("user", &user), ("nonce", &verified)])))
+}
+
+/// `/ext/store/tokens?subject=`: a visitor's nonce of its own made for the
+/// session `subject` names, as its store names a cart's: whether that
+/// changed it, whether it verifies, whether a nonce of an action outside
+/// its prefix stayed, and how long a token's signature is.
+fn tokens_route(args: Vec<Value>) -> Answer {
+    let subject = param(request(&args), "subject");
+    let before = auth::create_nonce("ext_guest_cart");
+    let plain = auth::create_nonce("ext_store");
+    auth::set_guest_nonce_subject(&subject).map_err(why)?;
+    let after = auth::create_nonce("ext_guest_cart");
+    let signed = format::hmac_sha256_salt("header.payload").map_err(why)?;
+    let fields = [
+        ("user", auth::current_user().to_string()),
+        ("changed", (before != after).to_string()),
+        ("verified", auth::verify_nonce(&after, "ext_guest_cart").to_string()),
+        ("kept", (plain == auth::create_nonce("ext_store")).to_string()),
+        ("signed", signed.len().to_string()),
+    ];
+    let fields = fields.map(|(name, value)| (name, json::string(&value)));
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(Value::Json(json::object(&fields)))
+}
+
+/// `/ext/store/nonce`: its own nonce, as its store's pages print it.
+fn store_nonce(_: Vec<Value>) -> Answer {
+    text(auth::create_nonce("ext_store"))
 }
 
 fn admin_pages() -> Result<(), SdkError> {

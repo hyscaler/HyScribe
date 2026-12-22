@@ -51,6 +51,10 @@ fn grants() -> Grants {
         read_headers: set(&["Nonce"]),
         send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
         read_options: set(&["blog_public"]),
+        own_nonce: set(&[]),
+        nonce_action: None,
+        guest_nonces: set(&[]),
+        salt_hmac: false,
         plugin_file: None,
     }
 }
@@ -1191,4 +1195,83 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// `[rest] own_nonce` names its own namespaces with a nonce action of its
+/// own, never core's; `[capabilities] guest_nonces` prefixes of its own, a
+/// visitor's session used for the actions they begin only.
+#[test]
+fn own_and_guest_nonces_are_its_own() {
+    let with = |own: &[&str], action: Option<&str>, guests: &[&str]| Grants {
+        rest: set(&["x/v1"]),
+        own_nonce: set(own),
+        nonce_action: action.map(String::from),
+        guest_nonces: set(guests),
+        ..Grants::default()
+    };
+    assert_eq!(
+        with(&["x/v1"], Some("x_store"), &["x_guest"]).check(),
+        Ok(())
+    );
+    assert_eq!(with(&[], None, &[]).check(), Ok(()));
+    let refused = |grants: Grants| grants.check().unwrap_err();
+    assert_eq!(
+        refused(with(&["y/v1"], Some("x"), &[])),
+        "[rest] own_nonce y/v1 is not under [rest] namespaces"
+    );
+    assert_eq!(
+        refused(with(&["x/v1"], None, &[])),
+        "[rest] own_nonce needs [rest] nonce_action"
+    );
+    assert_eq!(
+        refused(with(&[], Some("x"), &[])),
+        "[rest] nonce_action needs [rest] own_nonce"
+    );
+    for core in ["wp_rest", "-1"] {
+        assert_eq!(
+            refused(with(&["x/v1"], Some(core), &[])),
+            format!("[rest] nonce_action {core} is WordPress's own nonce")
+        );
+    }
+    for prefix in [
+        "abc",
+        "a b c",
+        "wp_guest",
+        "WPguest",
+        "hyscribe_x",
+        "HyScribeX",
+    ] {
+        assert_eq!(
+            refused(with(&[], None, &[prefix])),
+            format!(
+                "[capabilities] guest_nonces {prefix} is under 4 bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ),
+            "{prefix}"
+        );
+    }
+    assert_eq!(with(&[], None, &["abcd"]).check(), Ok(()));
+    let grants = with(&[], None, &["x_guest", "y_cart"]);
+    assert!(grants.guest_nonce("x_guest"));
+    assert!(grants.guest_nonce("y_cart_1"));
+    assert!(!grants.guest_nonce("x_gues"));
+    assert!(!grants.guest_nonce("a_x_guest"));
+    let grants = Grants {
+        salt_hmac: true,
+        ..with(&["x/v1"], Some("x_store"), &["x_guest"])
+    };
+    let listed = grants.listed();
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed[1..],
+        [
+            (OWN_NONCE, names(&["x/v1"])),
+            (GUEST_NONCES, names(&["x_guest"])),
+            ("Signs tokens", names(&[SALT_HMAC])),
+        ]
+    );
 }

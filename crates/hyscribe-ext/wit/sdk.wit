@@ -15,9 +15,12 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`, its
 /// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// (ADR 0032), and its own nonces and tokens: the logged in user kept on its
+/// own nonce (`[rest] own_nonce`), a visitor's session its nonces are made
+/// for (`auth.set-guest-nonce-subject`) and tokens signed with the site's
+/// salt it never reads (`context.get("hmac_sha256_salt")`).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -292,6 +295,14 @@ interface auth {
     /// In `init` only. A callback on `map_meta_cap` runs for its own
     /// capabilities only, and its answer counts only as core capabilities.
     map-meta-cap: func(capability: string, caps: list<string>) -> result<_, sdk-error>;
+    /// A `nonce_user_logged_out` filter (0.9): for the rest of the request,
+    /// a visitor's nonces of the actions `[capabilities] guest_nonces`
+    /// begins are made and checked for `subject`, the visitor's session, in
+    /// place of user 0, as WooCommerce answers its customer's ID. One to 64
+    /// letters, digits, `_` and `-`, not digits alone; a logged in user's
+    /// nonces stay their own, and core's and other extensions' are not
+    /// touched.
+    set-guest-nonce-subject: func(subject: string) -> result<_, sdk-error>;
 }
 
 /// `__()`, `_x()`, `_n()` in the extension's own text domain, from its

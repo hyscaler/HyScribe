@@ -110,6 +110,20 @@ pub struct Grants {
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
+    /// `[rest] own_nonce`: its REST namespaces whose routes keep the logged
+    /// in user on its own nonce, sent as the `Nonce` header, as they would on
+    /// `X-WP-Nonce` (SDK 0.9).
+    pub own_nonce: BTreeSet<String>,
+    /// `[rest] nonce_action`: that nonce's action, never `wp_rest`; part of
+    /// the `own_nonce` items, not one of its own.
+    pub nonce_action: Option<String>,
+    /// `[capabilities] guest_nonces`: the beginnings of its nonce actions a
+    /// visitor's nonces of are made for the session it names in place of
+    /// user 0, as a `nonce_user_logged_out` filter answers (SDK 0.9).
+    pub guest_nonces: BTreeSet<String>,
+    /// `[capabilities] salt_hmac`: its tokens signed with the `auth` salt
+    /// behind an `@`, the salt never read (SDK 0.9).
+    pub salt_hmac: bool,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -460,6 +474,16 @@ const PREFIXED: [(&str, bool); 4] = [
     ("rest_pre_insert_", false),
 ];
 
+/// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
+/// and `-1`, every action-less nonce's.
+const CORE_NONCES: [&str; 2] = ["wp_rest", "-1"];
+
+/// How the Plugins screen heads `[rest] own_nonce`, `[capabilities]
+/// guest_nonces` and says what `salt_hmac` does.
+pub(crate) const OWN_NONCE: &str = "REST namespaces whose logged in user its own nonce keeps";
+pub(crate) const GUEST_NONCES: &str = "Its nonces a visitor's session signs";
+pub(crate) const SALT_HMAC: &str = "tokens signed with the site's auth salt, which it never reads";
+
 /// `wp_salt()`'s own schemes: their hashes mint login cookies and nonces.
 const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
 
@@ -601,6 +625,7 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let salt_hmac = self.salt_hmac.then(|| SALT_HMAC.to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -702,6 +727,9 @@ impl Grants {
                 "Image sizes it adds",
                 self.image_sizes.iter().cloned().collect(),
             ),
+            (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
+            (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
+            ("Signs tokens", salt_hmac.into_iter().collect()),
         ];
         lists
             .into_iter()
@@ -846,7 +874,51 @@ impl Grants {
         if self.reads_users_unseen() {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
+        self.check_nonces()?;
         self.database.check()
+    }
+
+    /// Its own nonces: `own_nonce` of its namespaces with an action that is
+    /// not core's REST nonce, and `guest_nonces` long enough to be its own
+    /// and never WordPress's or HyScribe's.
+    fn check_nonces(&self) -> Result<(), String> {
+        if let Some(namespace) = self.own_nonce.difference(&self.rest).next() {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is not under [rest] namespaces"
+            ));
+        }
+        match (self.own_nonce.is_empty(), self.nonce_action.as_deref()) {
+            (false, None) => return Err("[rest] own_nonce needs [rest] nonce_action".into()),
+            (true, Some(_)) => return Err("[rest] nonce_action needs [rest] own_nonce".into()),
+            (_, Some(action)) if CORE_NONCES.contains(&action) => {
+                return Err(format!(
+                    "[rest] nonce_action {action} is WordPress's own nonce"
+                ));
+            }
+            _ => {}
+        }
+        let refused = |prefix: &&String| {
+            let lower = prefix.to_ascii_lowercase();
+            prefix.len() < SHORTEST_PREFIX
+                || !cookie_name(prefix)
+                || ["wp", "hyscribe"]
+                    .iter()
+                    .any(|core| lower.starts_with(core))
+        };
+        if let Some(prefix) = self.guest_nonces.iter().find(refused) {
+            return Err(format!(
+                "[capabilities] guest_nonces {prefix} is under {SHORTEST_PREFIX} bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether its visitor nonces of `action` are made for the session it
+    /// names: an action that begins with one of its `guest_nonces`.
+    pub(crate) fn guest_nonce(&self, action: &str) -> bool {
+        self.guest_nonces
+            .iter()
+            .any(|prefix| action.starts_with(prefix.as_str()))
     }
 
     /// The cookies it sets and the headers it names: none of WordPress's or

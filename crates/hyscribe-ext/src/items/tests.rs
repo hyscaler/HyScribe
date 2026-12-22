@@ -216,6 +216,10 @@ fn marked() -> Grants {
         script_cookies: one(),
         read_headers: one(),
         send_headers: one(),
+        own_nonce: one(),
+        nonce_action: Some("x".into()),
+        guest_nonces: one(),
+        salt_hmac: true,
         plugin_file: None,
     }
 }
@@ -241,6 +245,8 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
     for (_, flag) in FLAGS {
         touch(&|g| *flag(g) = true);
     }
+    // The nonce's action is no item: it follows `rest.own_nonce`.
+    all.nonce_action = Some("x".into());
     assert_eq!(all, marked());
     every_field(all.clone(), all.database);
     assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());

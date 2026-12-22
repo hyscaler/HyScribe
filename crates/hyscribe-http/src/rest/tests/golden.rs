@@ -121,7 +121,7 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn rest_url(&self, path: &str) -> String {
         self.rest.rest_url(path)
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
+    fn verify_nonce(&self, nonce: &[u8], _: &str) -> bool {
         nonce == b"%nonce%"
     }
     fn create_nonce(&self) -> String {
@@ -195,6 +195,7 @@ fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::S
         cookie_user: user,
         origin: case.flag("origin").then_some(b"http://example.test"),
         nonce: (user != 0).then_some(b"%nonce%"),
+        own_nonce: None,
         remote_addr: b"",
         postpass: false,
         user_agent: None,

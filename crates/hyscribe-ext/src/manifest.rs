@@ -44,6 +44,11 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with an extension's own nonces and tokens: `[rest]
+/// own_nonce` and `nonce_action`, `[capabilities] guest_nonces` and
+/// `salt_hmac`.
+pub const NONCES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -174,6 +179,10 @@ impl Manifest {
                 read_taxonomies: taxonomies.names("read"),
                 taxonomies: taxonomies.names("write"),
                 rest: rest.names("namespaces"),
+                own_nonce: rest.names("own_nonce"),
+                nonce_action: rest.optional("nonce_action", visible),
+                guest_nonces: capabilities.names("guest_nonces"),
+                salt_hmac: capabilities.flag("salt_hmac"),
                 transients: transients.names("names"),
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
@@ -310,12 +319,23 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            ("[rest] own_nonce", &self.grants.own_nonce, NONCES),
+            (
+                "[capabilities] guest_nonces",
+                &self.grants.guest_nonces,
+                NONCES,
+            ),
         ];
         let early = keys
             .iter()
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        if self.grants.salt_hmac && !since(&self.sdk, NONCES) {
+            return Err(format!(
+                "[capabilities] salt_hmac needs SDK {NONCES} or later"
+            ));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

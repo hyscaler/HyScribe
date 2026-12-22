@@ -87,7 +87,7 @@ impl Site for Oracle {
             format!("{SITE}/index.php?rest_route={path}")
         }
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
+    fn verify_nonce(&self, nonce: &[u8], _: &str) -> bool {
         nonce == b"%nonce%"
     }
     fn create_nonce(&self) -> String {
@@ -407,6 +407,7 @@ fn revisions_are_linked() {
         cookie_user: 0,
         origin: None,
         nonce: None,
+        own_nonce: None,
         remote_addr: b"",
         postpass: false,
         user_agent: None,
@@ -463,6 +464,7 @@ fn served(who: &'static str, target: &str, ttd: bool, deny: &'static [&'static s
         cookie_user: user,
         origin: None,
         nonce: (user != 0).then_some(b"%nonce%"),
+        own_nonce: None,
         remote_addr: b"",
         postpass: false,
         user_agent: None,

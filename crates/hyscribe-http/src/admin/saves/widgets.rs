@@ -189,12 +189,12 @@ pub(super) fn save_form<'a>(
     Box::pin(async move {
         let base = class(asked);
         let widget = addslashes(&field(asked, "widget-id"));
-        let sent = base.and_then(|base| sent(asked, numbered(asked, base).as_ref()));
         let removes = filled(asked, "removewidget");
+        // A deletion sends no instance, so it fetches no feed.
+        let saved = base.filter(|_| !removes);
+        let sent = saved.and_then(|base| sent(asked, numbered(asked, base).as_ref()));
         let feed = match (&sent, base) {
-            (Some((number, fields)), Some("rss")) if !removes => {
-                read(|| feed(site, number, fields))
-            }
+            (Some((number, fields)), Some("rss")) => read(|| feed(site, number, fields)),
             _ => None,
         };
         do_action(write, "sidebar_admin_setup", Vec::new());
@@ -280,7 +280,7 @@ pub(super) fn save<'a>(
         let id_base = field(asked, "id_base");
         let deletes = filled(asked, "delete_widget");
         let fields = asked.post(&format!("widget-{}", text(&id_base)));
-        let mut sent = sent(asked, fields);
+        let mut sent = (!deletes).then(|| sent(asked, fields)).flatten();
         if let Some(Value::Array(fields)) = fields
             && is_template(fields)
             && !deletes
@@ -293,9 +293,7 @@ pub(super) fn save<'a>(
             sent = sent.map(|(_, fields)| (Key::Int(number), fields));
         }
         let feed = match (&sent, base) {
-            (Some((number, fields)), Some("rss")) if !deletes => {
-                read(|| feed(site, number, fields))
-            }
+            (Some((number, fields)), Some("rss")) => read(|| feed(site, number, fields)),
             _ => None,
         };
         loaded(write);

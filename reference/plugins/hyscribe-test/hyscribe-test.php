@@ -641,6 +641,32 @@ function hyscribe_test_form() {
 	);
 }
 
+// The request's lifecycle hooks, for a request with `ext_life` set: the
+// option `ext_life` gains a line for each of wp_loaded, wp and shutdown it
+// hears, with how many times each hook of the request had fired by then; the
+// value `loaded` or `wp` ends the request there with a redirect, as a form
+// handler's does.
+foreach ( array( 'wp_loaded', 'wp', 'shutdown' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_hook ) {
+			$mode = isset( $_GET['ext_life'] ) && is_string( $_GET['ext_life'] ) ? wp_unslash( $_GET['ext_life'] ) : '';
+			if ( '' === $mode ) {
+				return;
+			}
+			$seen = array();
+			foreach ( array( 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
+				$seen[] = did_action( $name );
+			}
+			update_option( 'ext_life', get_option( 'ext_life', '' ) . $hyscribe_test_hook . ' ' . implode( ',', $seen ) . "\n", false );
+			if ( ( 'loaded' === $mode && 'wp_loaded' === $hyscribe_test_hook ) || ( 'wp' === $mode && 'wp' === $hyscribe_test_hook ) ) {
+				wp_safe_redirect( '/ext-life-moved', 302, 'HyScribe Test' );
+				exit;
+			}
+		}
+	);
+}
+
 // Where a plugin handles a form posted to the front end: the length of
 // $_POST's JSON and one is what it read.
 $hyscribe_test_parsed = 0;
@@ -1142,7 +1168,7 @@ add_filter(
 	'nav_menu_link_attributes',
 	function ( $atts, $menu_item ) use ( $hyscribe_test_values ) {
 		if ( $hyscribe_test_values() ) {
-			$atts['data-ext'] = wp_json_encode( $menu_item->object_id ) . wp_json_encode( $menu_item->url ) . wp_json_encode( $menu_item->current );
+			$atts['data-ext'] = wp_json_encode( $menu_item->object_id ) . wp_json_encode( $menu_item->url ) . wp_json_encode( $menu_item->current ) . wp_json_encode( $menu_item->ext_obj );
 		}
 		return $atts;
 	},
@@ -1172,6 +1198,25 @@ add_filter(
 	},
 	10,
 	3
+);
+
+// Each item opens in a new window and carries a property of its own, which
+// nav_menu_link_attributes reads.
+add_filter(
+	'wp_nav_menu_objects',
+	function ( $items, $args ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			foreach ( $items as $item ) {
+				if ( '' === $item->target ) {
+					$item->target = '_blank';
+				}
+				$item->ext_obj = 'o' . $args->depth;
+			}
+		}
+		return $items;
+	},
+	10,
+	2
 );
 
 add_filter(
@@ -2409,6 +2454,29 @@ add_action(
 		}
 	}
 );
+// The page's own hooks of the header and the footer, and the Plugins
+// screen's: each marks itself with how many of the hooks it follows have run.
+$hyscribe_test_page = 'toplevel_page_hyscribe-test-top';
+foreach (
+	array(
+		"admin_print_styles-$hyscribe_test_page"         => array( 'page-styles', 'admin_enqueue_scripts' ),
+		"admin_print_scripts-$hyscribe_test_page"        => array( 'page-scripts', "admin_print_styles-$hyscribe_test_page" ),
+		"admin_head-$hyscribe_test_page"                 => array( 'page-head', "admin_print_scripts-$hyscribe_test_page" ),
+		"admin_print_footer_scripts-$hyscribe_test_page" => array( 'page-footer-scripts', 'admin_footer' ),
+		"admin_footer-$hyscribe_test_page"               => array( 'page-footer', "admin_print_footer_scripts-$hyscribe_test_page" ),
+		'admin_head-plugins.php'                         => array( 'core-head', 'admin_enqueue_scripts' ),
+		'admin_footer-plugins.php'                       => array( 'core-footer', 'admin_footer' ),
+	) as $hyscribe_test_hook => $hyscribe_test_mark
+) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_admin, $hyscribe_test_mark ) {
+			if ( $hyscribe_test_admin() ) {
+				echo '<!--ext-' . $hyscribe_test_mark[0] . ':' . did_action( $hyscribe_test_mark[1] ) . "-->\n";
+			}
+		}
+	);
+}
 add_action(
 	'admin_footer',
 	function () use ( $hyscribe_test_admin ) {
@@ -2635,8 +2703,72 @@ function hyscribe_test_basics( $part ) {
 			return array( 'month' => wp_upload_dir( '2026/05' ) );
 		case 'headers':
 			return hyscribe_test_headers_route();
+		case 'write':
+			return hyscribe_test_write();
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
+}
+
+// The basics route's part `write`: posts of the extension's own type written
+// in the REST request as the user it runs for, each step read back.
+function hyscribe_test_write() {
+	if ( ! post_type_exists( 'ext_item' ) ) {
+		register_post_type( 'ext_item', array( 'public' => true ) );
+	}
+	$row  = static function ( $id ) {
+		$post = get_post( $id );
+		if ( ! $post ) {
+			return null;
+		}
+		return array(
+			'status'  => $post->post_status,
+			'title'   => $post->post_title,
+			'name'    => $post->post_name,
+			'author'  => (int) $post->post_author,
+			'content' => $post->post_content,
+		);
+	};
+	$then = static function ( $id, $done ) use ( $row ) {
+		return array(
+			'done' => (bool) $done,
+			'row'  => $row( $id ),
+		);
+	};
+	$a = wp_insert_post(
+		array(
+			'post_type'    => 'ext_item',
+			'post_title'   => 'A <b>bold</b>',
+			'post_content' => '<p onclick="x()">Hi</p><script>y()</script>',
+			'post_status'  => 'draft',
+			'post_name'    => 'given',
+		)
+	);
+	$b = wp_insert_post(
+		array(
+			'post_type'  => 'ext_item',
+			'post_title' => 'B',
+			'post_status' => 'publish',
+			'meta_input' => array( '_ext' => 'v' ),
+		)
+	);
+	$out = array(
+		'draft'     => $row( $a ),
+		'published' => $row( $b ),
+		'meta'      => get_post_meta( $b, '_ext', true ),
+	);
+	$id  = wp_update_post(
+		array(
+			'ID'          => $b,
+			'post_title'  => 'C',
+			'post_status' => 'draft',
+		)
+	);
+	$out['updated']         = $then( $b, $id === $b );
+	$out['trashed']         = $then( $b, wp_trash_post( $b ) );
+	$out['untrashed']       = $then( $b, wp_untrash_post( $b ) );
+	$out['deleted']         = $then( $b, wp_delete_post( $b, true ) );
+	$out['deleted_draft']   = $then( $a, wp_delete_post( $a, false ) );
+	return $out;
 }
 
 // Cookies and headers (the SDK's headers). A cookie as the host sends an

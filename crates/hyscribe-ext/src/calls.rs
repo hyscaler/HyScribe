@@ -1544,6 +1544,14 @@ fn wrote(state: &State) {
     state.wrote.store(true, Ordering::Relaxed);
 }
 
+/// Whether the post write is served in the request `site` answers: an
+/// action is the Plugins screen's or the cron's and takes no grant, any
+/// other request the kind `[capabilities] post_writes` names.
+fn served(state: &State, site: &dyn Site) -> Result<(), SdkError> {
+    site.serving()
+        .map_or(Ok(()), |kind| state.grants.post_write(kind).map_err(denied))
+}
+
 fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let postarr = json(postarr)?;
     let post_type = match lookup(postarr.as_array().unwrap_or_default(), "post_type") {
@@ -1556,6 +1564,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         let postarr = self::postarr(postarr, &["tax_input"])?;
         let entries = postarr.as_array().unwrap_or_default();
         let own = own_type(state, (&shared, me), &post_type)?;
+        served(state, site.as_ref())?;
         meta_input(state, entries)?;
         let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
         let new = NewPost::Own(own.args, terms);
@@ -1622,6 +1631,7 @@ fn write_terms(
 ) -> Result<Termed, SdkError> {
     let (site, shared, me) = state.live()?;
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    served(state, site.as_ref())?;
     wrote(state);
     site.write_terms(&call(own)).map_err(failed)
 }
@@ -1737,6 +1747,7 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     if given.is_some_and(|given| given != post.post_type.as_bytes()) {
         return Err(SdkError::Invalid("post_type is the post's own".into()));
     }
+    served(state, site.as_ref())?;
     meta_input(state, entries)?;
     wrote(state);
     site.update_post(&postarr, &own).map_err(failed)
@@ -1750,6 +1761,7 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
         return Ok(false);
     };
     let own = own_type(state, (&shared, me), &post.post_type)?;
+    served(state, site.as_ref())?;
     wrote(state);
     site.remove_post(id, &own, removal).map_err(failed)
 }
@@ -2292,6 +2304,11 @@ const MAX_BODY: usize = 8 << 20;
 /// The hooks a front end request is answered on.
 const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 
+/// The hooks before and after them on which a request may only be
+/// redirected, as a form handler does (`wp_loaded` and `wp`): none answers
+/// with a body, and `shutdown` answers nothing, as the response is sent.
+const REDIRECTED_ON: [&str; 2] = ["wp_loaded", "wp"];
+
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
 const AJAX: &str = "wp_ajax_";
@@ -2414,7 +2431,14 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "a redirection status, and a location and name of at most 1024 bytes";
         return Err(SdkError::Invalid(why.into()));
     }
-    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
+    let hooks = [
+        REDIRECTED_ON[0],
+        ANSWERED_ON[0],
+        REDIRECTED_ON[1],
+        ANSWERED_ON[1],
+        LOAD,
+    ];
+    let shared = answering(state, &hooks)?;
     answer_request(&shared, Reply::Redirect(location, status, by))
 }
 

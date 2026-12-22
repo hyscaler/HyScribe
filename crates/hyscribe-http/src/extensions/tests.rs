@@ -465,6 +465,103 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     assert_eq!(times[4], Err(READ_ONLY.into()));
 }
 
+/// A request's extensions write posts as the request's user: the REST
+/// route's, the page's or the screen's, within a write count, and what a
+/// request wrote is not a page to keep.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_writes_its_posts_as_its_user() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let writer = Arc::new(writer.unwrap());
+    let made = |admin: bool| {
+        let theme = Arc::new(Theme::new(admin));
+        theme.read_from(&site);
+        let viewer = Arc::new(Viewer::default());
+        let held = Arc::new(Held::default());
+        let through = Through::Own(
+            Some(writer.clone()),
+            site.db.clone(),
+            None,
+            Handle::current(),
+        );
+        let live = Live(
+            through,
+            None,
+            theme,
+            Arc::default(),
+            viewer.clone(),
+            None,
+            None,
+            held.clone(),
+            None,
+            Arc::default(),
+        );
+        (Arc::new(live), viewer, held)
+    };
+    let (page, viewer, held) = made(false);
+    let (screen, ..) = made(true);
+    let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let own = OwnType {
+        name: "ext_item".into(),
+        args: json(r#"{"public":true}"#),
+        taxonomies: Vec::new(),
+    };
+    let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
+    let new = NewPost::Own(own.args.clone(), Vec::new());
+    assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
+    assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
+    let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(!kept());
+    // A visitor writes as user 0.
+    let insert = |draft: &Value, new: &NewPost| {
+        let (draft, new) = (draft.clone(), new.clone());
+        asked(&page, move |live| live.insert_post(&draft, &new))
+    };
+    let read = async |id| asked(&page, move |live| live.post(id)).await;
+    let id = insert(&draft, &new).await.unwrap();
+    assert!(kept());
+    let post = read(id).await.unwrap().unwrap();
+    assert_eq!((post.author, post.name.as_str()), (0, "given"));
+    // The user logged in to the page is the author.
+    viewer.log_in(1, true);
+    let id = insert(&draft, &new).await.unwrap();
+    assert_eq!(read(id).await.unwrap().unwrap().author, 1);
+    // So is a REST route's, and the other writes follow.
+    viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
+    assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
+    let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
+    let edits = asked(&page, {
+        let own = own.clone();
+        move |live| {
+            (
+                live.update_post(&change, &own),
+                live.remove_post(id, &own, Removal::Trash),
+                live.remove_post(id, &own, Removal::Delete(true)),
+            )
+        }
+    })
+    .await;
+    assert_eq!(edits, (Ok(id), Ok(true), Ok(true)));
+    // A request writes a bounded number of times.
+    held.2
+        .store(MAX_POST_WRITES, std::sync::atomic::Ordering::Relaxed);
+    let full = insert(&draft, &new).await.unwrap_err();
+    assert!(full.contains("at most 500"), "{full}");
+    let kind = OwnTaxonomy {
+        name: "ext_kind".into(),
+        hierarchical: true,
+        object_types: Vec::new(),
+    };
+    let terms = asked(&page, move |live| {
+        live.write_terms(&TermCall::Delete(kind, 1))
+    });
+    assert!(terms.await.unwrap_err().contains("at most 500"));
+}
+
 /// The term writes of an extension's own hierarchical taxonomy over its
 /// post `post`, each of PHP's errors among them.
 fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {

@@ -312,7 +312,7 @@ impl Site for Nested {
         [
             page(4, "a", 7),
             page(5, "", 4),
-            page(6, "b", 5),
+            page(6, "b%C3%A9", 5),
             page(7, "c", 6),
         ]
         .into_iter()
@@ -400,7 +400,7 @@ fn links_walk_up_their_parents() {
     // Pages: names from the top, an empty one skipped, a loop ended.
     let nested = site(vec![], "");
     let page = nested.post(7).unwrap();
-    assert_eq!(link(&nested, &page), format!("{HOME}/a/b/c/"));
+    assert_eq!(link(&nested, &page), format!("{HOME}/a/b%C3%A9/c/"));
     let leaf = term(3, "leaf", 2);
     assert_eq!(
         String::from_utf8(term_link(&nested, "category", &leaf)).unwrap(),
@@ -482,7 +482,7 @@ fn comment_pages_under_pretty_permalinks() {
     let link = crate::comment_pages::comments_pagenum_link(&context, 2, 2);
     assert_eq!(
         String::from_utf8(link).unwrap(),
-        format!("{HOME}/a/b/c/comment-page-2/#comments")
+        format!("{HOME}/a/b%C3%A9/c/comment-page-2/#comments")
     );
 }
 
@@ -852,4 +852,40 @@ fn an_extension_s_hierarchical_and_rootless_links() {
         format!("{HOME}/docs/")
     );
     assert_eq!(post_type_archive_link(&site(""), "ext_doc"), None);
+}
+
+/// A page's sample link under a parent: the ancestors' path is the
+/// `editable_slug` filter's `urldecode()` of it, where the link `%pagename%`
+/// stays a token.
+#[test]
+fn a_sample_link_decodes_the_ancestors_path() {
+    let site = Nested {
+        structure: "/%postname%/",
+        default_category: "",
+        categories: vec![],
+        reads: Default::default(),
+    };
+    let sample = Post {
+        parent: 4,
+        ..post(20, "page", "publish", "%pagename%", "")
+    };
+    let link = permalink(&site, &sample);
+    let decoded = sample_page_link(&site, &sample, link);
+    assert_eq!(
+        String::from_utf8(decoded).unwrap(),
+        format!("{HOME}/b\u{e9}/c/a/%pagename%/")
+    );
+    // Without a parent, or with a plain link, nothing changes.
+    let root = Post {
+        parent: 0,
+        ..sample.clone()
+    };
+    assert_eq!(
+        sample_page_link(&site, &root, b"x/%pagename%/".to_vec()),
+        b"x/%pagename%/"
+    );
+    assert_eq!(
+        sample_page_link(&site, &sample, b"?page_id=20".to_vec()),
+        b"?page_id=20"
+    );
 }

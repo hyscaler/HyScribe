@@ -5,7 +5,10 @@
 //! extensions' admin pages (SDK 0.4). Links drop `.php`, as hs-admin's
 //! screens do (ADR 0008).
 
+use std::cmp::Ordering;
+
 use hyscribe_kses::{esc_attr, esc_url, sanitize_html_class};
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped};
 
 use crate::icons::{admin_icon_name_for_dashicon, is_valid_icon_name, wp_get_icon};
 use crate::text;
@@ -783,6 +786,7 @@ fn prune(menu: &mut Menu, user: &dyn MenuUser) {
         kept.push((key, entry));
     }
     kept.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    custom_order(&mut kept);
     // No separator after another, and none last.
     let mut tidy: Vec<(f64, Item)> = Vec::new();
     for (key, entry) in kept {
@@ -796,6 +800,34 @@ fn prune(menu: &mut Menu, user: &dyn MenuUser) {
     }
     tidy.pop_if(|(_, last)| last.classes == "wp-menu-separator");
     menu.items = tidy;
+}
+
+/// The `custom_menu_order` and `menu_order` filters: the slugs as the menu
+/// has them, passed on, and the items sorted by what comes back, those it
+/// names first in its order, the others after in theirs. `usort()` numbers
+/// the items from 0 again, so the first is the key 0 `add_menu_classes()`
+/// looks for.
+fn custom_order(items: &mut [(f64, Item)]) {
+    let on = apply_filters_among_untyped("custom_menu_order", Value::Bool(false), Vec::new());
+    if on.is_empty() {
+        return;
+    }
+    let default: Vec<String> = items.iter().map(|(_, item)| item.slug.clone()).collect();
+    let order = apply_filters("menu_order", default.clone(), &[]);
+    // `array_flip()`: a slug named twice has its last place.
+    let place = |list: &[String], slug: &str| list.iter().rposition(|name| name == slug);
+    items.sort_by(|(_, a), (_, b)| {
+        let (custom_a, custom_b) = (place(&order, &a.slug), place(&order, &b.slug));
+        match (custom_a, custom_b) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => place(&default, &a.slug).cmp(&place(&default, &b.slug)),
+        }
+    });
+    for (key, (at, _)) in items.iter_mut().enumerate() {
+        *at = key as f64;
+    }
 }
 
 /// `get_admin_page_parent()`: the parent file of the screen, which it also
@@ -874,7 +906,13 @@ fn menu_classes(items: &mut [(f64, Item)]) {
     let count = items.len();
     let mut added = Vec::new();
     let (mut first_item, mut last) = (false, None);
-    for (i, (_, item)) in items.iter().enumerate() {
+    for (i, (key, item)) in items.iter().enumerate() {
+        // The item at key 0 is the dashboard: first, and nothing more.
+        if *key == 0.0 {
+            added.push((i, "menu-top-first"));
+            last = Some(i);
+            continue;
+        }
         if let (true, Some(last)) = (item.slug.starts_with("separator"), last) {
             first_item = true;
             added.push((last, "menu-top-last"));

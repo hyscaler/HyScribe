@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 34] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -46,6 +46,7 @@ const LISTS: [(&str, List); 33] = [
     ("roles.core_capabilities", |g| &mut g.core_capabilities),
     ("roles.copy_from", |g| &mut g.copy_from),
     ("capabilities.core_posts", |g| &mut g.core_posts),
+    ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
     ("request.set_cookies", |g| &mut g.set_cookies),
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -137,6 +138,10 @@ pub const HEADINGS: [(&str, &str); 40] = [
     (
         "capabilities.core_posts",
         "WordPress posts it creates on activation and upgrade",
+    ),
+    (
+        "capabilities.post_writes",
+        "Requests it writes its posts in",
     ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
@@ -368,6 +373,7 @@ fn every_field(grants: Grants, tables: Tables) {
         core_capabilities: _,
         copy_from: _,
         core_posts: _,
+        post_writes: _,
         hosts: _,
         client: _,
         profiles: _,

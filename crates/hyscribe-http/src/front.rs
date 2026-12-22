@@ -45,6 +45,13 @@ pub(crate) fn fire(site: &Site, hook: &str, priorities: (i32, i32)) -> Option<An
     running.request.answer()
 }
 
+/// The response that ends the request on `hook`, fired in every priority,
+/// when an extension's callback ended it there.
+pub(crate) fn ended(site: &Site, hook: &str) -> Option<Response> {
+    let answer = fire(site, hook, (i32::MIN, i32::MAX))?;
+    response(site, answer, Vec::new()).map(crate::sending::answered)
+}
+
 /// Whether an extension may send header `name`: those of a REST answer
 /// but the location, which a redirect sends, and the type and `Pragma`.
 fn sendable(name: &str) -> bool {

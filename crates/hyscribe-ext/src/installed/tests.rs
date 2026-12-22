@@ -1154,6 +1154,18 @@ fn a_theme_install_refuses_what_it_may_not_take() {
     let error =
         install_theme((&themes, &packages), &broken, Vouch::Unsigned, &["ipsum"]).unwrap_err();
     assert!(error.contains("the component does not load"), "{error}");
+    // A block theme's files without a component are not read at run time.
+    let files = zip(&[
+        (manifest::FILE, THEME.as_bytes(), false),
+        ("public/", b"", false),
+        ("public/theme.json", b"{}", false),
+    ]);
+    let error =
+        install_theme((&themes, &packages), &files, Vouch::Unsigned, &["ipsum"]).unwrap_err();
+    assert_eq!(
+        error,
+        "hyscribe-theme has no extension.wasm: a theme package runs its component, and block themes are served only when built into HyScribe"
+    );
     // The id of a theme built into the binary is refused by name.
     let taken = THEME.replace("id = \"hyscribe-theme\"", "id = \"ipsum\"");
     let error = install_theme(
@@ -1422,6 +1434,44 @@ fn a_failed_swap_changes_nothing() {
     assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
     assert_eq!(super::themes(&themes)[0].manifest.version, "0.1.0");
     assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+}
+
+/// An install whose unpacking fails leaves no kept package or signature
+/// that is not what is installed: a new version's files are gone, and the
+/// files of the same version it was about to replace are back as they were.
+#[cfg(unix)]
+#[test]
+fn a_failed_install_keeps_no_package_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let first = package(MANIFEST);
+    install((&plugins, &packages), &first, Vouch::Unsigned).unwrap();
+    let kept = packages.join("hyscribe-test-0.1.0.hyx");
+    let signature = packages.join("hyscribe-test-0.1.0.hyx.minisig");
+    fs::write(&signature, "sig").unwrap();
+    // The old folder of an interrupted swap that cannot be removed fails the unpacking.
+    let stuck = plugins.join(".hyscribe-test.old/stuck");
+    fs::create_dir_all(&stuck).unwrap();
+    fs::write(stuck.join("file"), "left").unwrap();
+    let mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let newer = MANIFEST.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    let error = install((&plugins, &packages), &package(&newer), Vouch::Unsigned);
+    // The same version with other bytes is a replacement, undone as well.
+    let again = zip(&[
+        (manifest::FILE, MANIFEST.as_bytes(), true),
+        (COMPONENT, component(), true),
+        ("public/css/b.css", b"b {}", false),
+    ]);
+    let same = install((&plugins, &packages), &again, Vouch::Unsigned);
+    mode(0o700);
+    assert!(error.is_err() && same.is_err());
+    assert_eq!(
+        entries(&packages),
+        ["hyscribe-test-0.1.0.hyx", "hyscribe-test-0.1.0.hyx.minisig"]
+    );
+    assert_eq!(fs::read(&kept).unwrap(), first);
+    assert_eq!(fs::read(&signature).unwrap(), b"sig");
 }
 
 /// A theme's packages are in `packages/themes/`, never behind a link, and

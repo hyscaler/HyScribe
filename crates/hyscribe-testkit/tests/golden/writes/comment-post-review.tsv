@@ -1,0 +1,24 @@
+# The rows PHP WordPress writes for the action comment-post-review (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 08:53:00 to 2026-12-22 08:53:00 UTC.
+# %wp_comments:1% is 4.
+# %wp_commentmeta:1% is 1.
+# %wp_options:1% is 135.
+wp_commentmeta	%wp_commentmeta:1%	+	comment_id	%wp_comments:1%
+wp_commentmeta	%wp_commentmeta:1%	+	meta_id	%wp_commentmeta:1%
+wp_commentmeta	%wp_commentmeta:1%	+	meta_key	_ext_rating
+wp_commentmeta	%wp_commentmeta:1%	+	meta_value	4
+wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
+wp_comments	%wp_comments:1%	+	comment_agent	HyScribe oracle
+wp_comments	%wp_comments:1%	+	comment_approved	0
+wp_comments	%wp_comments:1%	+	comment_author	Ann O'Neil
+wp_comments	%wp_comments:1%	+	comment_author_IP	192.0.2.1
+wp_comments	%wp_comments:1%	+	comment_author_email	ann@example.test
+wp_comments	%wp_comments:1%	+	comment_author_url	
+wp_comments	%wp_comments:1%	+	comment_content	It's a good one.
+wp_comments	%wp_comments:1%	+	comment_date	%now%
+wp_comments	%wp_comments:1%	+	comment_date_gmt	%now%
+wp_comments	%wp_comments:1%	+	comment_karma	0
+wp_comments	%wp_comments:1%	+	comment_parent	0
+wp_comments	%wp_comments:1%	+	comment_post_ID	1
+wp_comments	%wp_comments:1%	+	comment_type	review
+wp_comments	%wp_comments:1%	+	user_id	0

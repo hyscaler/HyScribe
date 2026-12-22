@@ -4184,7 +4184,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 83] = [
+const FILTERS: [(&str, Cb, i32, u32); 82] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4232,7 +4232,6 @@ const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("ext_context", Cb::Context, 10, 1),
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
-    ("preprocess_comment", Cb::ReviewType, 1, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
     ("ext_sql", Cb::Sql, 10, 4),
@@ -4383,6 +4382,7 @@ impl Plugin for Guest {
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
         hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
+        hooks::on_filter("preprocess_comment", Cb::ReviewType, 1, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),

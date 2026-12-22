@@ -69,11 +69,14 @@ pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: V
     if hook != PREPROCESS_COMMENT {
         return answer;
     }
-    let kind = Key::String(KIND.into());
-    entries.retain(|(key, value)| {
-        let named = String::from_utf8_lossy(value.as_bytes().unwrap_or_default());
-        *key != kind || Some(value) == given.get_str(KIND) || grants.comment_type(&named).is_ok()
-    });
+    let before = given.get_str(KIND);
+    let kinds = entries.iter_mut();
+    for (_, kind) in kinds.filter(|(key, _)| *key == Key::String(KIND.into())) {
+        let named = String::from_utf8_lossy(kind.as_bytes().unwrap_or_default());
+        if Some(&*kind) != before && grants.comment_type(&named).is_err() {
+            *kind = before.cloned().unwrap_or(Value::Null);
+        }
+    }
     answer
 }
 

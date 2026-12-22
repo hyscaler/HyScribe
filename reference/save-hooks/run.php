@@ -4,7 +4,8 @@
 // Runs each case of cases.php with the plugin the test extension stands in
 // for in its `saves` state, inside a transaction it rolls back, and prints
 // the save actions it recorded: the case, the action and its arguments as
-// JSON, a date or Unix time of the case's own time as `%now%`. New rows take IDs from
+// JSON, a date or Unix time of the case's own time as `%now%`, a password's
+// hash as `%hash%`. New rows take IDs from
 // 1000 on in every table, as hyscribe-write's tests give them.
 
 define( 'DISABLE_WP_CRON', true );
@@ -39,6 +40,8 @@ require '/var/www/html/wp-load.php';
 		foreach ( $rows as $row ) {
 			$row = preg_replace_callback( '/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/', fn( $date ) => $now( strtotime( $date[0] . ' UTC' ), $date[0] ), $row );
 			$row = preg_replace_callback( '/(?<![0-9A-Za-z])\d{10}(?![0-9A-Za-z])/', fn( $unix ) => $now( (int) $unix[0], $unix[0] ), $row );
+			// A new user's hash has a salt of its own.
+			$row = preg_replace( '/\$wp\$2y\$[^"]+/', '%hash%', $row );
 			echo "$name\t$row\n";
 		}
 	}

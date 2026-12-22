@@ -902,7 +902,14 @@ fn auth_cookies(
         let withheld = "";
         hooks::do_action(
             hook,
-            &[&withheld, &expires, &expiration, &user.id, &scheme, &withheld],
+            &[
+                &withheld,
+                &expires,
+                &expiration,
+                &user.id,
+                &scheme,
+                &withheld,
+            ],
         );
     }
     let home = reads.site.home.to_ascii_lowercase();

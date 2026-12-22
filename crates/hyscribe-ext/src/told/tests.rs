@@ -178,9 +178,21 @@ fn a_comment_s_type_changes_as_granted() {
         )
     };
     let hook = "preprocess_comment";
-    assert_eq!(kept(hook, "review"), (Some(text("review")), Some(text("c"))));
-    assert_eq!(kept(hook, "comment"), (Some(text("comment")), Some(text("c"))));
-    assert_eq!(kept(hook, "pingback"), (None, Some(text("c"))));
+    assert_eq!(
+        kept(hook, "review"),
+        (Some(text("review")), Some(text("c")))
+    );
+    assert_eq!(
+        kept(hook, "comment"),
+        (Some(text("comment")), Some(text("c")))
+    );
+    // Left as it was, so the next callback is handed a type.
+    assert_eq!(
+        kept(hook, "pingback"),
+        (Some(text("comment")), Some(text("c")))
+    );
+    let untyped = answered(&grants, hook, &Value::Array(Vec::new()), data("pingback"));
+    assert_eq!(untyped.get_str("comment_type"), Some(&Value::Null));
     assert_eq!(kept("ext_echo", "pingback").0, Some(text("pingback")));
     let gone = answered(&grants, hook, &data("comment"), Value::Bool(false));
     assert_eq!(gone, Value::Bool(false));

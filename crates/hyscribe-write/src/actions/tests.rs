@@ -148,10 +148,7 @@ impl Dispatch for Recorder {
         let changes = [
             text("comment_author", "Bob O\\'Neil"),
             text("comment_author_url", "example.org"),
-            text(
-                "comment_content",
-                "It\\'s <i>new</i> <script>x</script>",
-            ),
+            text("comment_content", "It\\'s <i>new</i> <script>x</script>"),
             text("comment_type", "ext_review"),
             (Key::String(b"comment_parent".to_vec()), Value::Int(1)),
         ];
@@ -892,7 +889,12 @@ fn secrets_never_reach_an_extension() {
     // A user's roles are never read: `profile_update` leaves them out.
     let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
     let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
-    for hook in ["profile_update", "user_register", "delete_user", "deleted_user"] {
+    for hook in [
+        "profile_update",
+        "user_register",
+        "delete_user",
+        "deleted_user",
+    ] {
         let given = redacted(hook, fields()).unwrap();
         assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#, "{hook}");
     }

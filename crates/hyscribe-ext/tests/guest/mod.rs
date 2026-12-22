@@ -351,7 +351,9 @@ pub fn grants() -> Grants {
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",
         ),
-        sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment"),
+        sensitive: names(
+            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment",
+        ),
         shortcodes: names("ext ext_gone"),
         options: names(
             "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",

@@ -826,10 +826,8 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     crate::extensions::hold_superglobals(&site, read, (PATH, true));
     let action = async |conn: &mut Connection, ()| {
         let posting = post((&site, &writer), conn, (form, ""), None);
-        let reply = hyscribe_model::hooks::within(
-            Some(crate::extensions::dispatch(&running)),
-            posting,
-        );
+        let reply =
+            hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), posting);
         assert_eq!(reply.await.status(), StatusCode::FOUND);
         assert_eq!(running.request.reports(), []);
         Ok(())
@@ -851,7 +849,10 @@ async fn a_review_s_rating_is_read_from_the_posted_form() {
     let dir = tempfile::tempdir().unwrap();
     let (site, writer) = reviewing(dir.path()).await;
     let form = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Good.&rating=5";
-    let reply = crate::live(site).oneshot(request(form, FORM)).await.unwrap();
+    let reply = crate::live(site)
+        .oneshot(request(form, FORM))
+        .await
+        .unwrap();
     assert_eq!(reply.status(), StatusCode::FOUND);
     let mut write = writer.begin().await.unwrap();
     let id = reply.headers()[header::LOCATION].to_str().unwrap();

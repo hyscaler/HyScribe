@@ -1234,7 +1234,7 @@ async fn logging_in_and_out_fire_the_user_actions() {
         let args = args.map(|json| String::from_utf8(json.unwrap()).unwrap());
         args.collect::<Vec<_>>().join(" ")
     };
-    let said = given.iter().map(|(hook, args)| (&hook[..], json(args)));
+    let said = given.iter().map(|(hook, args)| (hook.as_str(), json(args)));
     let said: Vec<(&str, String)> = said.collect();
     let Value::Int(expiration) = given[0].1[2] else {
         panic!("{given:?}");

@@ -2093,6 +2093,7 @@ fn plugin_delete() {
     let folder = home.join("plugins/hyscribe-test");
     let kept = home.join("packages/hyscribe-test-0.1.0.hyx");
     install();
+    let package_bytes = std::fs::read(&kept).unwrap();
     let untouched = |why: &str| {
         assert!(folder.is_dir() && kept.is_file(), "{why}");
     };
@@ -2140,7 +2141,7 @@ fn plugin_delete() {
     assert_eq!(delete("hyscribe-test", &[]).code, 0);
     assert!(!folder.exists() && !kept.exists());
     // Only a kept package left: no folder is claimed deleted.
-    std::fs::write(&kept, "left").unwrap();
+    std::fs::write(&kept, &package_bytes).unwrap();
     let done = delete("hyscribe-test", &[]);
     assert_eq!(
         (done.code, done.out.as_str()),

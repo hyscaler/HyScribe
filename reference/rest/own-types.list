@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Plugin-registered post types and taxonomies on /wp/v2/types,
+# /wp/v2/types/<name>, /wp/v2/taxonomies and /wp/v2/taxonomies/<name> for
+# reference/rest/golden.sh (method, target, flags): own-types.php registers
+# flat, hierarchical, custom-capability, custom-namespace and unexposed
+# objects on init without writing to the database.
+GET	/?rest_route=/wp/v2/types
+GET	/?rest_route=/wp/v2/types&context=edit
+GET	/?rest_route=/wp/v2/types&context=embed
+GET	/?rest_route=/wp/v2/types/post
+GET	/?rest_route=/wp/v2/types/ext_book
+GET	/?rest_route=/wp/v2/types/ext_book&context=edit
+GET	/?rest_route=/wp/v2/types/ext_book&context=embed
+GET	/?rest_route=/wp/v2/types/ext_page&context=edit
+GET	/?rest_route=/wp/v2/types/ext_admin&context=edit
+GET	/?rest_route=/wp/v2/types/ext_open&context=edit
+GET	/?rest_route=/wp/v2/types/ext_hidden
+GET	/?rest_route=/wp/v2/types/ext_hidden&context=edit
+GET	/?rest_route=/wp/v2/types/ext_nope
+GET	/?rest_route=/wp/v2/types/ext_book&_fields=labels.name,slug,_links.collection&context=edit
+GET	/?rest_route=/wp/v2/types/ext_book&_embed
+GET	/?rest_route=/wp/v2/types/ext_book&_envelope
+HEAD	/?rest_route=/wp/v2/types/ext_book
+GET	/wp-json/wp/v2/types/ext_book	pretty
+GET	/?rest_route=/wp/v2/taxonomies
+GET	/?rest_route=/wp/v2/taxonomies&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&context=embed
+GET	/?rest_route=/wp/v2/taxonomies&type=post
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_book
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_admin&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_open&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_page
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_page&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/category
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&context=embed
+GET	/?rest_route=/wp/v2/taxonomies/ext_tag&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_admin_tax&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_secret
+GET	/?rest_route=/wp/v2/taxonomies/ext_secret&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_nope
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_fields=slug,name,_links
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_embed
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_envelope
+HEAD	/?rest_route=/wp/v2/taxonomies/ext_genre
+GET	/wp-json/wp/v2/taxonomies/ext_genre	pretty

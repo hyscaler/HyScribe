@@ -5,7 +5,7 @@
 
 use hyscribe_phpser::{Key, Value, lookup};
 
-use crate::response::{object, text};
+use crate::response::{list, object, text};
 use crate::{Registered, Site};
 
 /// Every registered object, core's first, then the active extensions' in
@@ -23,30 +23,19 @@ struct Associated {
 
 impl Catalog {
     pub(crate) fn over(site: &dyn Site) -> Catalog {
-        let mut catalog = Catalog {
-            types: crate::types::post_types().to_vec(),
-            taxonomies: crate::taxonomies::taxonomies().to_vec(),
-        };
-        let registered = site.registered();
-        if registered.is_empty() {
-            return catalog;
-        }
-        let mut taxonomies: Vec<Associated> = catalog
-            .taxonomies
-            .into_iter()
-            .map(|(name, fields)| {
-                let object_types = strings(fields.get_str("types"));
-                Associated {
-                    name,
-                    fields,
-                    object_types,
-                }
+        let mut types = crate::types::post_types().to_vec();
+        let mut taxonomies: Vec<Associated> = crate::taxonomies::taxonomies()
+            .iter()
+            .map(|(name, fields)| Associated {
+                name: name.clone(),
+                object_types: strings(fields.get_str("types")),
+                fields: fields.clone(),
             })
             .collect();
-        for next in registered {
+        for next in site.registered() {
             match next {
                 Registered::PostType { name, args } => {
-                    replace(&mut catalog.types, &name, post_type(&name, &args));
+                    put(&mut types, &name, post_type(&name, &args));
                     for taxonomy in strings(args.get_str("taxonomies")) {
                         associate(&mut taxonomies, &taxonomy, &name);
                     }
@@ -56,7 +45,7 @@ impl Catalog {
                     object_types,
                     args,
                 } => {
-                    let fields = taxonomy(&name, &object_types, &args);
+                    let fields = taxonomy(&name, &args);
                     let found = taxonomies
                         .iter_mut()
                         .find(|old| old.name.to_php_string() == name.as_bytes());
@@ -72,39 +61,34 @@ impl Catalog {
                 }
             }
         }
-        for (name, fields) in &mut catalog.types {
-            if !shown(fields) {
+        for (name, fields) in &mut types {
+            let Value::Array(entries) = fields else {
                 continue;
-            }
-            let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
-            let associated = taxonomies.iter().filter(|taxonomy| {
-                shown(&taxonomy.fields) && taxonomy.object_types.iter().any(|ty| *ty == name)
-            });
-            let names = associated.map(|taxonomy| text(taxonomy.name.to_php_string()));
-            put_fields(fields, "taxonomies", list(names));
+            };
+            let name = name.to_php_string();
+            let names = taxonomies
+                .iter()
+                .filter(|t| matches!(t.fields, Value::Array(_)))
+                .filter(|t| t.object_types.iter().any(|ty| ty.as_bytes() == name))
+                .map(|t| text(t.name.to_php_string()))
+                .collect();
+            put(entries, "taxonomies", list(names));
         }
-        catalog.taxonomies = taxonomies
+        let taxonomies = taxonomies
             .into_iter()
             .map(|mut taxonomy| {
-                let types = taxonomy
-                    .object_types
-                    .iter()
-                    .map(|name| text(name.as_bytes()));
-                put_fields(&mut taxonomy.fields, "types", list(types));
+                if let Value::Array(entries) = &mut taxonomy.fields {
+                    let types = taxonomy
+                        .object_types
+                        .iter()
+                        .map(|name| text(name.as_bytes()))
+                        .collect();
+                    put(entries, "types", list(types));
+                }
                 (taxonomy.name, taxonomy.fields)
             })
             .collect();
-        catalog
-    }
-}
-
-fn replace(entries: &mut Vec<(Key, Value)>, name: &str, fields: Value) {
-    let found = entries
-        .iter_mut()
-        .find(|(old, _)| old.to_php_string() == name.as_bytes());
-    match found {
-        Some((_, old)) => *old = fields,
-        None => entries.push((Key::String(name.as_bytes().to_vec()), fields)),
+        Catalog { types, taxonomies }
     }
 }
 
@@ -134,16 +118,6 @@ fn key(name: &str) -> Key {
     Key::String(name.as_bytes().to_vec())
 }
 
-fn list(values: impl IntoIterator<Item = Value>) -> Value {
-    Value::Array(
-        values
-            .into_iter()
-            .enumerate()
-            .map(|(n, value)| (Key::Int(i64::try_from(n).unwrap_or(i64::MAX)), value))
-            .collect(),
-    )
-}
-
 fn put(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
     let found = entries
         .iter_mut()
@@ -154,36 +128,35 @@ fn put(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
     }
 }
 
-fn put_fields(fields: &mut Value, name: &str, value: Value) {
-    if let Value::Array(entries) = fields {
-        put(entries, name, value);
-    }
-}
-
-fn merge(mut defaults: Vec<(Key, Value)>, custom: Option<&Value>) -> Value {
-    for (name, value) in custom.and_then(Value::as_array).unwrap_or_default() {
+fn merge(mut defaults: Vec<(Key, Value)>, custom: Option<&[(Key, Value)]>) -> Vec<(Key, Value)> {
+    for (name, value) in custom.unwrap_or_default() {
         put(
             &mut defaults,
             &String::from_utf8_lossy(&name.to_php_string()),
             value.clone(),
         );
     }
-    Value::Array(defaults)
+    defaults
 }
 
 fn raw(args: &Value, name: &str, default: Value) -> Value {
     args.get_str(name).cloned().unwrap_or(default)
 }
 
-fn inherited(args: &Value, name: &str, default: Value) -> Value {
-    args.get_str(name)
+fn present(entries: &[(Key, Value)], name: &str) -> Option<Value> {
+    lookup(entries, name)
         .filter(|value| !matches!(value, Value::Null))
         .cloned()
+}
+
+fn inherited(args: &Value, name: &str, default: Value) -> Value {
+    args.as_array()
+        .and_then(|entries| present(entries, name))
         .unwrap_or(default)
 }
 
 fn isset(entries: &[(Key, Value)], name: &str) -> bool {
-    lookup(entries, name).is_some_and(|value| !matches!(value, Value::Null))
+    present(entries, name).is_some()
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -195,23 +168,23 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn shown(fields: &Value) -> bool {
-    matches!(fields, Value::Array(_))
-}
-
 /// `rest_get_route_for_post_type_items()` and
 /// `rest_get_route_for_taxonomy_items()`, without their filters.
 pub(crate) fn items_route(fields: &Value) -> String {
-    let part = |name: &str, fallback: &str| {
-        fields
-            .get_str(name)
-            .filter(|value| !value.is_empty())
-            .map(Value::to_php_string)
-            .unwrap_or_else(|| fallback.as_bytes().to_vec())
-    };
-    let namespace = String::from_utf8_lossy(&part("rest_namespace", "wp/v2"));
-    let base = String::from_utf8_lossy(&part("rest_base", ""));
-    format!("/{namespace}/{base}")
+    let namespace = fields
+        .get_str("rest_namespace")
+        .filter(|value| !value.is_empty())
+        .map(Value::to_php_string)
+        .unwrap_or_else(|| b"wp/v2".to_vec());
+    let base = fields
+        .get_str("rest_base")
+        .map(Value::to_php_string)
+        .unwrap_or_default();
+    format!(
+        "/{}/{}",
+        String::from_utf8_lossy(&namespace),
+        String::from_utf8_lossy(&base)
+    )
 }
 
 fn post_type(name: &str, args: &Value) -> Value {
@@ -221,19 +194,11 @@ fn post_type(name: &str, args: &Value) -> Value {
     let public = raw(args, "public", Value::Bool(false));
     let hierarchical = raw(args, "hierarchical", Value::Bool(false));
     let labels = post_labels(name, args, !hierarchical.is_empty());
-    let label = labels
-        .get_str("name")
-        .cloned()
-        .unwrap_or_else(|| text(name));
+    let label = lookup(&labels, "name").cloned().unwrap_or_default();
     let base = raw(args, "rest_base", Value::Bool(false));
     let namespace = raw(args, "rest_namespace", Value::Bool(false));
-    let template = raw(args, "template", Value::Array(Vec::new()));
-    let template = if matches!(template, Value::Null) {
-        Value::Array(Vec::new())
-    } else {
-        template
-    };
     let lock = raw(args, "template_lock", Value::Bool(false));
+    let flag = |name, fallback| Value::Bool(!inherited(args, name, fallback).is_empty());
     Value::Array(vec![
         (key("capabilities"), post_capabilities(args)),
         (key("description"), raw(args, "description", text(""))),
@@ -247,24 +212,18 @@ fn post_type(name: &str, args: &Value) -> Value {
             object([
                 (
                     "show_in_nav_menus",
-                    Value::Bool(!inherited(args, "show_in_nav_menus", public.clone()).is_empty()),
+                    flag("show_in_nav_menus", public.clone()),
                 ),
-                (
-                    "show_ui",
-                    Value::Bool(!inherited(args, "show_ui", public.clone()).is_empty()),
-                ),
+                ("show_ui", flag("show_ui", public.clone())),
             ]),
         ),
-        (
-            key("viewable"),
-            Value::Bool(!inherited(args, "publicly_queryable", public).is_empty()),
-        ),
-        (key("labels"), labels),
+        (key("viewable"), flag("publicly_queryable", public)),
+        (key("labels"), Value::Array(labels)),
         (key("name"), label),
         (key("slug"), text(name)),
         (key("icon"), raw(args, "menu_icon", Value::Null)),
         (key("supports"), post_supports(args.get_str("supports"))),
-        (key("taxonomies"), list(Vec::new())),
+        (key("taxonomies"), Value::Array(Vec::new())),
         (
             key("rest_base"),
             if base.is_empty() { text(name) } else { base },
@@ -277,7 +236,10 @@ fn post_type(name: &str, args: &Value) -> Value {
                 namespace
             },
         ),
-        (key("template"), template),
+        (
+            key("template"),
+            inherited(args, "template", Value::Array(Vec::new())),
+        ),
         (
             key("template_lock"),
             if lock.is_empty() {
@@ -294,24 +256,19 @@ fn post_capabilities(args: &Value) -> Value {
     let capability_type = raw(args, "capability_type", text("post"));
     let special =
         matches!(&capability_type, Value::String(name) if name == b"post" || name == b"page");
-    let mapping = args.get_str("map_meta_cap");
-    let map_meta_cap = match mapping {
+    let map_meta_cap = match args.get_str("map_meta_cap") {
         None | Some(Value::Null) => custom.is_none_or(Value::is_empty) && special,
         Some(value) => !value.is_empty(),
     };
     let (singular, plural) = match &capability_type {
-        Value::Array(entries) => {
-            let singular = entries
-                .iter()
-                .find(|(key, _)| *key == Key::Int(0))
-                .map(|(_, value)| value.to_php_string())
-                .unwrap_or_default();
-            let plural = entries
-                .iter()
-                .find(|(key, _)| *key == Key::Int(1))
-                .map(|(_, value)| value.to_php_string())
-                .unwrap_or_default();
-            (singular, plural)
+        Value::Array(_) => {
+            let part = |i| {
+                capability_type
+                    .get(&Key::Int(i))
+                    .map(Value::to_php_string)
+                    .unwrap_or_default()
+            };
+            (part(0), part(1))
         }
         value => {
             let singular = value.to_php_string();
@@ -363,13 +320,7 @@ fn post_capabilities(args: &Value) -> Value {
             ),
         ]);
     }
-    for (name, value) in custom.and_then(Value::as_array).unwrap_or_default() {
-        put(
-            &mut capabilities,
-            &String::from_utf8_lossy(&name.to_php_string()),
-            value.clone(),
-        );
-    }
+    let mut capabilities = merge(capabilities, custom.and_then(Value::as_array));
     if !isset(&capabilities, "create_posts") {
         let edit = lookup(&capabilities, "edit_posts")
             .cloned()
@@ -380,22 +331,16 @@ fn post_capabilities(args: &Value) -> Value {
 }
 
 fn post_supports(supports: Option<&Value>) -> Value {
-    if matches!(supports, Some(Value::Bool(false))) {
-        return object([]);
-    }
-    let entries = supports.and_then(Value::as_array);
-    if supports.is_some_and(|value| !value.is_empty()) && entries.is_none() {
-        return object([]);
-    }
     let mut features = Vec::new();
-    match entries {
-        Some(entries) if !entries.is_empty() => {
+    match supports {
+        Some(Value::Bool(false)) => return Value::Array(features),
+        Some(Value::Array(entries)) if !entries.is_empty() => {
             for (feature, args) in entries {
                 if matches!(args, Value::Array(_)) {
                     put(
                         &mut features,
                         &String::from_utf8_lossy(&feature.to_php_string()),
-                        list([args.clone()]),
+                        list(vec![args.clone()]),
                     );
                 } else {
                     put(
@@ -406,6 +351,7 @@ fn post_supports(supports: Option<&Value>) -> Value {
                 }
             }
         }
+        Some(value) if !value.is_empty() => return Value::Array(features),
         _ => {
             for feature in ["title", "editor", "autosave"] {
                 put(&mut features, feature, Value::Bool(true));
@@ -522,7 +468,7 @@ const POST_LABELS: &[(&str, Option<&str>, Option<&str>)] = &[
     ),
 ];
 
-fn post_labels(name: &str, args: &Value, hierarchical: bool) -> Value {
+fn post_labels(name: &str, args: &Value, hierarchical: bool) -> Vec<(Key, Value)> {
     let mut defaults = label_defaults(POST_LABELS, hierarchical);
     let general = if hierarchical { "Pages" } else { "Posts" };
     defaults.push((key("menu_name"), text(general)));
@@ -532,13 +478,14 @@ fn post_labels(name: &str, args: &Value, hierarchical: bool) -> Value {
         .unwrap_or_default()
         .to_vec();
     derive_labels(name, args, &mut custom);
-    let template = !isset(&custom, "template_name") && isset(&custom, "singular_name");
-    let singular = lookup(&custom, "singular_name").cloned();
-    let mut labels = merge(defaults, Some(&Value::Array(custom)));
-    if template {
-        let singular = singular.map(Value::to_php_string).unwrap_or_default();
+    let singular = (!isset(&custom, "template_name"))
+        .then(|| present(&custom, "singular_name"))
+        .flatten();
+    let mut labels = merge(defaults, Some(&custom));
+    if let Some(singular) = singular {
+        let singular = singular.to_php_string();
         let singular = String::from_utf8_lossy(&singular);
-        put_fields(
+        put(
             &mut labels,
             "template_name",
             text(format!("Single item: {singular}")),
@@ -548,36 +495,33 @@ fn post_labels(name: &str, args: &Value, hierarchical: bool) -> Value {
 }
 
 fn derive_labels(name: &str, args: &Value, labels: &mut Vec<(Key, Value)>) {
-    let empty_name = lookup(labels, "name").is_none_or(Value::is_empty);
-    if args
-        .get_str("label")
-        .is_some_and(|label| !matches!(label, Value::Null))
-        && empty_name
+    if lookup(labels, "name").is_none_or(Value::is_empty)
+        && let Some(label) = args.as_array().and_then(|a| present(a, "label"))
     {
-        let label = args.get_str("label").cloned().unwrap_or_default();
         put(labels, "name", label);
     }
-    if !isset(labels, "singular_name") && isset(labels, "name") {
-        let name = lookup(labels, "name").cloned().unwrap_or_default();
-        put(labels, "singular_name", name);
+    if !isset(labels, "singular_name")
+        && let Some(label) = present(labels, "name")
+    {
+        put(labels, "singular_name", label);
     }
     if !isset(labels, "name_admin_bar") {
-        let admin = lookup(labels, "singular_name")
-            .filter(|value| !matches!(value, Value::Null))
-            .cloned()
-            .unwrap_or_else(|| text(name));
+        let admin = present(labels, "singular_name").unwrap_or_else(|| text(name));
         put(labels, "name_admin_bar", admin);
     }
-    if !isset(labels, "menu_name") && isset(labels, "name") {
-        let name = lookup(labels, "name").cloned().unwrap_or_default();
-        put(labels, "menu_name", name);
+    if !isset(labels, "menu_name")
+        && let Some(label) = present(labels, "name")
+    {
+        put(labels, "menu_name", label);
     }
-    if !isset(labels, "all_items") && isset(labels, "menu_name") {
-        let menu = lookup(labels, "menu_name").cloned().unwrap_or_default();
+    if !isset(labels, "all_items")
+        && let Some(menu) = present(labels, "menu_name")
+    {
         put(labels, "all_items", menu);
     }
-    if !isset(labels, "archives") && isset(labels, "all_items") {
-        let all = lookup(labels, "all_items").cloned().unwrap_or_default();
+    if !isset(labels, "archives")
+        && let Some(all) = present(labels, "all_items")
+    {
         put(labels, "archives", all);
     }
 }
@@ -596,40 +540,34 @@ fn label_defaults(
         .collect()
 }
 
-fn taxonomy(name: &str, object_types: &[String], args: &Value) -> Value {
+fn taxonomy(name: &str, args: &Value) -> Value {
     if raw(args, "show_in_rest", Value::Bool(false)).is_empty() {
         return Value::Bool(false);
     }
     let public = raw(args, "public", Value::Bool(true));
     let show_ui = inherited(args, "show_ui", public.clone());
-    let labels = taxonomy_labels(name, args, raw(args, "hierarchical", Value::Bool(false)));
-    let label = labels
-        .get_str("name")
-        .cloned()
-        .unwrap_or_else(|| text(name));
+    let hierarchical = raw(args, "hierarchical", Value::Bool(false));
+    let labels = taxonomy_labels(name, args, !hierarchical.is_empty());
+    let label = lookup(&labels, "name").cloned().unwrap_or_default();
     let base = raw(args, "rest_base", Value::Bool(false));
     let mut namespace = raw(args, "rest_namespace", Value::Bool(false));
     if matches!(namespace, Value::Bool(false)) {
         namespace = text("wp/v2");
     }
+    let flag = |name, fallback| Value::Bool(!inherited(args, name, fallback).is_empty());
+    let admin_column = raw(args, "show_admin_column", Value::Bool(false));
     Value::Array(vec![
         (key("name"), label),
         (key("slug"), text(name)),
         (key("capabilities"), taxonomy_capabilities(args)),
         (key("description"), raw(args, "description", text(""))),
-        (key("labels"), labels),
-        (
-            key("types"),
-            list(deduplicated(object_types.to_vec()).into_iter().map(text)),
-        ),
+        (key("labels"), Value::Array(labels)),
+        (key("types"), Value::Array(Vec::new())),
         (
             key("show_cloud"),
             inherited(args, "show_tagcloud", show_ui.clone()),
         ),
-        (
-            key("hierarchical"),
-            raw(args, "hierarchical", Value::Bool(false)),
-        ),
+        (key("hierarchical"), hierarchical),
         (
             key("rest_base"),
             if base.is_empty() { text(name) } else { base },
@@ -638,22 +576,16 @@ fn taxonomy(name: &str, object_types: &[String], args: &Value) -> Value {
         (
             key("visibility"),
             object([
-                ("public", Value::Bool(!public.clone().is_empty())),
+                ("public", Value::Bool(!public.is_empty())),
                 (
                     "publicly_queryable",
-                    Value::Bool(!inherited(args, "publicly_queryable", public.clone()).is_empty()),
+                    flag("publicly_queryable", public.clone()),
                 ),
-                (
-                    "show_admin_column",
-                    Value::Bool(!raw(args, "show_admin_column", Value::Bool(false)).is_empty()),
-                ),
-                (
-                    "show_in_nav_menus",
-                    Value::Bool(!inherited(args, "show_in_nav_menus", public).is_empty()),
-                ),
+                ("show_admin_column", Value::Bool(!admin_column.is_empty())),
+                ("show_in_nav_menus", flag("show_in_nav_menus", public)),
                 (
                     "show_in_quick_edit",
-                    Value::Bool(!inherited(args, "show_in_quick_edit", show_ui.clone()).is_empty()),
+                    flag("show_in_quick_edit", show_ui.clone()),
                 ),
                 ("show_ui", Value::Bool(!show_ui.is_empty())),
             ]),
@@ -668,8 +600,17 @@ fn taxonomy_capabilities(args: &Value) -> Value {
         (key("delete_terms"), text("manage_categories")),
         (key("assign_terms"), text("edit_posts")),
     ];
-    merge(defaults, args.get_str("capabilities"))
+    Value::Array(merge(
+        defaults,
+        args.get_str("capabilities").and_then(Value::as_array),
+    ))
 }
+
+const NAME_DESC: &str = "The name is how it appears on your site.";
+const SLUG_DESC: &str = "The &#8220;slug&#8221; is the URL-friendly version of the name. It is usually all lowercase and contains only letters, numbers, and hyphens.";
+const PARENT_DESC: &str = "Assign a parent term to create a hierarchy. The term Jazz, for example, would be the parent of Bebop and Big Band.";
+const FIELD_DESC: &str =
+    "The description is not prominent by default; however, some themes may show it.";
 
 const TAXONOMY_LABELS: &[(&str, Option<&str>, Option<&str>)] = &[
     ("name", Some("Tags"), Some("Categories")),
@@ -683,32 +624,10 @@ const TAXONOMY_LABELS: &[(&str, Option<&str>, Option<&str>)] = &[
     ("all_items", Some("All Tags"), Some("All Categories")),
     ("parent_item", None, Some("Parent Category")),
     ("parent_item_colon", None, Some("Parent Category:")),
-    (
-        "name_field_description",
-        Some("The name is how it appears on your site."),
-        Some("The name is how it appears on your site."),
-    ),
-    (
-        "slug_field_description",
-        Some(
-            "The &#8220;slug&#8221; is the URL-friendly version of the name. It is usually all lowercase and contains only letters, numbers, and hyphens.",
-        ),
-        Some(
-            "The &#8220;slug&#8221; is the URL-friendly version of the name. It is usually all lowercase and contains only letters, numbers, and hyphens.",
-        ),
-    ),
-    (
-        "parent_field_description",
-        None,
-        Some(
-            "Assign a parent term to create a hierarchy. The term Jazz, for example, would be the parent of Bebop and Big Band.",
-        ),
-    ),
-    (
-        "desc_field_description",
-        Some("The description is not prominent by default; however, some themes may show it."),
-        Some("The description is not prominent by default; however, some themes may show it."),
-    ),
+    ("name_field_description", Some(NAME_DESC), Some(NAME_DESC)),
+    ("slug_field_description", Some(SLUG_DESC), Some(SLUG_DESC)),
+    ("parent_field_description", None, Some(PARENT_DESC)),
+    ("desc_field_description", Some(FIELD_DESC), Some(FIELD_DESC)),
     ("edit_item", Some("Edit Tag"), Some("Edit Category")),
     ("view_item", Some("View Tag"), Some("View Category")),
     ("update_item", Some("Update Tag"), Some("Update Category")),
@@ -756,8 +675,7 @@ const TAXONOMY_LABELS: &[(&str, Option<&str>, Option<&str>)] = &[
     ),
 ];
 
-fn taxonomy_labels(name: &str, args: &Value, hierarchical: Value) -> Value {
-    let hierarchical = !hierarchical.is_empty();
+fn taxonomy_labels(name: &str, args: &Value, hierarchical: bool) -> Vec<(Key, Value)> {
     let mut defaults = label_defaults(TAXONOMY_LABELS, hierarchical);
     let general = if hierarchical { "Categories" } else { "Tags" };
     defaults.push((key("menu_name"), text(general)));
@@ -766,32 +684,24 @@ fn taxonomy_labels(name: &str, args: &Value, hierarchical: Value) -> Value {
         .and_then(Value::as_array)
         .unwrap_or_default()
         .to_vec();
-    if args
-        .get_str("helps")
-        .is_some_and(|value| !matches!(value, Value::Null))
-        && lookup(&custom, "separate_items_with_commas").is_none_or(Value::is_empty)
+    if lookup(&custom, "separate_items_with_commas").is_none_or(Value::is_empty)
+        && let Some(helps) = args.as_array().and_then(|a| present(a, "helps"))
     {
-        let helps = args.get_str("helps").cloned().unwrap_or_default();
         put(&mut custom, "separate_items_with_commas", helps);
     }
-    if args
-        .get_str("no_tagcloud")
-        .is_some_and(|value| !matches!(value, Value::Null))
-        && lookup(&custom, "not_found").is_none_or(Value::is_empty)
+    if lookup(&custom, "not_found").is_none_or(Value::is_empty)
+        && let Some(none) = args.as_array().and_then(|a| present(a, "no_tagcloud"))
     {
-        let none = args.get_str("no_tagcloud").cloned().unwrap_or_default();
         put(&mut custom, "not_found", none);
     }
     derive_labels(name, args, &mut custom);
-    let template = !isset(&custom, "template_name");
-    let mut labels = merge(defaults, Some(&Value::Array(custom)));
-    if template {
-        let singular = labels
-            .get_str("singular_name")
-            .map(Value::to_php_string)
-            .unwrap_or_default();
+    let mut labels = merge(defaults, Some(&custom));
+    if !isset(&custom, "template_name")
+        && let Some(singular) = present(&labels, "singular_name")
+    {
+        let singular = singular.to_php_string();
         let singular = String::from_utf8_lossy(&singular);
-        put_fields(
+        put(
             &mut labels,
             "template_name",
             text(format!("{singular} Archives")),

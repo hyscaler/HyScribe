@@ -21,6 +21,7 @@ mod icons;
 mod index;
 mod media;
 mod oembed;
+mod own_types;
 mod pagination;
 mod people;
 mod plugins;
@@ -47,6 +48,8 @@ pub(crate) struct Oracle {
     salts: bool,
     /// The active extensions' routes, if any.
     plugins: Option<&'static dyn Plugins>,
+    /// The active extensions' post types and taxonomies, if any.
+    registered: Vec<Registered>,
 }
 
 impl Oracle {
@@ -66,6 +69,7 @@ impl Oracle {
             trash: true,
             salts: true,
             plugins: None,
+            registered: Vec::new(),
         }
     }
 }
@@ -125,6 +129,9 @@ impl CapabilityData for Oracle {
 impl Site for Oracle {
     fn plugins(&self) -> Option<&dyn Plugins> {
         self.plugins
+    }
+    fn registered(&self) -> Vec<Registered> {
+        self.registered.clone()
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         if self.fixture.pretty && name == "permalink_structure" {

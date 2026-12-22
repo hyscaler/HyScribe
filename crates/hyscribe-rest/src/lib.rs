@@ -190,7 +190,7 @@ pub trait Site {
     /// The post types and taxonomies the active extensions registered in
     /// `init`, in the order registered, none without any.
     fn registered(&self) -> Vec<Registered> {
-        Vec::new()
+        vec![]
     }
 }
 

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The REST types and taxonomies routes list extensions' own
+
+- `/wp/v2/types`, `/wp/v2/types/<name>`, `/wp/v2/taxonomies` and `/wp/v2/taxonomies/<name>` now include the post types and taxonomies active extensions register in `init` with `show_in_rest`, read only, in registration order after core's, with PHP's `WP_Post_Type` and `WP_Taxonomy` defaults (labels, capabilities, supports, visibility, `rest_base`, `rest_namespace`) and the same `context`, `_fields`, `_links` and `_embed` handling as core's entries
+- Access checks match PHP's controllers (`edit_posts` for post types and `assign_terms` for taxonomies, using each object's own capabilities, and PHP's 401/403 refusals for unexposed names and `context=edit`); core post types' `taxonomies` and core taxonomies' `types` include extensions' objects registered over them, while a site with no extensions answers the same bytes as before
+- `init_taxonomies_follow_what_the_extension_stored_as_php_s` now compares the whole `/wp/v2/taxonomies` answer recorded from PHP in `extension-init.tsv` without filtering `ext_` names out, unit tests in `hyscribe-rest` cover custom types, taxonomies, capabilities and defaults, and `reference/rest/own-types.list` lists the requests to record from PHP; items and terms of extensions' types (`wp/v2/<rest_base>`) remain unserved
+
 ## 2026-12-22: An extension reads its own transients and tables while it loads
 
 - A plugin that registers what its stored rows describe (WooCommerce's product attribute taxonomies, which come from a cached copy of a table of its own) can now read them in `init`: a new item `init.reads`, `[init] reads = true` in the manifest, lets `transients::get` of a transient it names and a `SELECT` of one of its own tables run while it loads. The statement is checked as in a request, but only its own tables are readable and nothing is written or locked

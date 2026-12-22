@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, links_wanted};
+use crate::own_types::{Catalog, items_route};
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, object, text};
 use crate::types::context_arg;
@@ -66,9 +67,15 @@ pub(crate) fn field(fields: &Value, path: &[&str]) -> String {
     String::from_utf8_lossy(&value.unwrap_or_default()).into_owned()
 }
 
-/// `current_user_can( $taxonomy->cap->assign_terms )`.
+/// `current_user_can( $taxonomy->cap->assign_terms )`, of a taxonomy shown in REST.
 fn can_assign(context: &Context, fields: &Value) -> bool {
-    context.can(&field(fields, &["capabilities", "assign_terms"]))
+    let Some(cap) = fields
+        .get_path(&["capabilities", "assign_terms"])
+        .map(Value::to_php_string)
+    else {
+        return false;
+    };
+    context.can(&String::from_utf8_lossy(&cap))
 }
 
 fn wants_edit(params: &Params) -> bool {
@@ -81,20 +88,24 @@ fn cannot_manage(code: &'static str, context: &Context) -> RestError {
 }
 
 /// The taxonomies `type` names, `get_object_taxonomies()`, or all.
-fn of_type(params: &Params) -> impl Iterator<Item = &'static (Key, Value)> {
+fn of_type(context: &Context, params: &Params) -> Vec<(Key, Value)> {
     let ty = params
         .get("type")
         .map(Value::to_php_string)
         .filter(|ty| !Value::String(ty.clone()).is_empty());
-    taxonomies().iter().filter(move |(_, fields)| {
-        let types = fields.get_str("types").and_then(Value::as_array);
-        ty.as_ref().is_none_or(|ty| {
-            types
-                .unwrap_or_default()
-                .iter()
-                .any(|(_, name)| name.to_php_string() == *ty)
+    Catalog::over(context.site)
+        .taxonomies
+        .into_iter()
+        .filter(|(_, fields)| {
+            let types = fields.get_str("types").and_then(Value::as_array);
+            ty.as_ref().is_none_or(|ty| {
+                types
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(_, name)| name.to_php_string() == *ty)
+            })
         })
-    })
+        .collect()
 }
 
 /// The endpoint `index` of the route `regex`, if ported.
@@ -133,8 +144,11 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 
 /// `get_items_permissions_check()`.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
-    let assigns = |(_, fields): &&(Key, Value)| is_shown(fields) && can_assign(context, fields);
-    if !wants_edit(params) || of_type(params).any(|item| assigns(&item)) {
+    if !wants_edit(params)
+        || of_type(context, params)
+            .iter()
+            .any(|(_, fields)| can_assign(context, fields))
+    {
         return Ok(());
     }
     Err(cannot_manage("rest_cannot_view", context))
@@ -145,10 +159,11 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let data: Vec<(Key, Value)> = of_type(params)
+    let data: Vec<(Key, Value)> = of_type(context, params)
+        .into_iter()
         .filter(|(_, fields)| is_shown(fields))
         .filter(|(_, fields)| !wants_edit(params) || can_assign(context, fields))
-        .map(|(name, fields)| (name.clone(), prepare(context, params, fields).into_data()))
+        .map(|(name, fields)| (name, prepare(context, params, &fields).into_data()))
         .collect();
     if data.is_empty() {
         let empty = Value::Object {
@@ -160,18 +175,19 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     Ok(Response::new(Value::Array(data), 200))
 }
 
-fn requested(params: &Params) -> Option<&'static (Key, Value)> {
+fn requested(context: &Context, params: &Params) -> Option<(Key, Value)> {
     let name = params.text("taxonomy");
-    taxonomies()
-        .iter()
+    Catalog::over(context.site)
+        .taxonomies
+        .into_iter()
         .find(|(key, _)| key.to_php_string() == name)
 }
 
 /// `get_item_permissions_check()`.
 fn item_permission(context: &Context, params: &Params) -> Result<(), RestError> {
-    match requested(params) {
-        Some((_, fields)) if !is_shown(fields) => Err(forbidden(context)),
-        Some((_, fields)) if wants_edit(params) && !can_assign(context, fields) => {
+    match requested(context, params) {
+        Some((_, fields)) if !is_shown(&fields) => Err(forbidden(context)),
+        Some((_, fields)) if wants_edit(params) && !can_assign(context, &fields) => {
             Err(cannot_manage("rest_forbidden_context", context))
         }
         _ => Ok(()),
@@ -186,14 +202,14 @@ pub(crate) fn forbidden(context: &Context) -> RestError {
 
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let Some((_, fields)) = requested(params) else {
+    let Some((_, fields)) = requested(context, params) else {
         return Err(RestError::status(
             "rest_taxonomy_invalid",
             "Invalid taxonomy.",
             404,
         ));
     };
-    Ok(prepare(context, params, fields))
+    Ok(prepare(context, params, &fields))
 }
 
 /// `prepare_item_for_response()`.
@@ -218,11 +234,7 @@ fn prepare(context: &Context, params: &Params, fields: &Value) -> Response {
     );
     if links_wanted(&wanted) {
         response.add_link("collection", context.rest_url("/wp/v2/taxonomies"));
-        let items = format!(
-            "/{}/{}",
-            field(fields, &["rest_namespace"]),
-            field(fields, &["rest_base"])
-        );
+        let items = items_route(fields);
         response.add_link("https://api.w.org/items", context.rest_url(&items));
     }
     response

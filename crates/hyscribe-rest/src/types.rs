@@ -88,12 +88,15 @@ pub(crate) fn items_route(name: &str) -> Option<String> {
     })
 }
 
-/// `current_user_can( $type->cap->edit_posts )`.
+/// `current_user_can( $type->cap->edit_posts )`, of a post type shown in REST.
 fn can_edit(context: &Context, fields: &Value) -> bool {
-    let cap = fields
+    let Some(cap) = fields
         .get_path(&["capabilities", "edit_posts"])
-        .and_then(Value::as_bytes);
-    context.can(&String::from_utf8_lossy(cap.unwrap_or_default()))
+        .map(Value::to_php_string)
+    else {
+        return false;
+    };
+    context.can(&String::from_utf8_lossy(&cap))
 }
 
 fn wants_edit(params: &Params) -> bool {
@@ -174,13 +177,12 @@ pub(crate) fn can_edit_any(context: &Context) -> bool {
 
 /// `get_items_permissions_check()`.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
-    let catalog = Catalog::over(context.site());
-    let allowed = catalog
-        .types
-        .iter()
-        .filter(|(_, fields)| matches!(fields, Value::Array(_)))
-        .any(|(_, fields)| can_edit(context, fields));
-    if !wants_edit(params) || allowed {
+    if !wants_edit(params)
+        || Catalog::over(context.site)
+            .types
+            .iter()
+            .any(|(_, fields)| can_edit(context, fields))
+    {
         return Ok(());
     }
     Err(cannot_edit("rest_cannot_view", context))
@@ -191,12 +193,12 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let data = Catalog::over(context.site())
+    let data = Catalog::over(context.site)
         .types
-        .iter()
+        .into_iter()
         .filter(|(_, fields)| matches!(fields, Value::Array(_)))
         .filter(|(_, fields)| !wants_edit(params) || can_edit(context, fields))
-        .map(|(name, fields)| (name.clone(), prepare(context, params, fields).into_data()))
+        .map(|(name, fields)| (name, prepare(context, params, &fields).into_data()))
         .collect();
     Ok(Response::new(Value::Array(data), 200))
 }
@@ -204,7 +206,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
     let name = params.text("type");
-    let catalog = Catalog::over(context.site());
+    let catalog = Catalog::over(context.site);
     let Some((_, fields)) = catalog
         .types
         .iter()

@@ -3159,6 +3159,36 @@ fn block_template_list() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The template parts the plugin it stands in for registers while
+/// `ext_parts` is set: a header, a mini cart, a footer note, one part that
+/// holds another, one that holds itself and one the site also saves.
+fn block_template_part_list() -> Result<(), SdkError> {
+    use hyscribe_sdk::block_templates::{self, PartArgs};
+    macro_rules! file {
+        ($slug:literal) => {
+            include_bytes!(concat!("../../../../reference/plugins/hyscribe-test/parts/", $slug, ".html"))
+        };
+    }
+    let parts: [(&str, &str, &str, &str, &[u8]); 6] = [
+        ("checkout-header", "Checkout Header", "The checkout page's header.", "header", file!("checkout-header")),
+        ("mini-cart", "Mini Cart", "The cart in the header.", "uncategorized", file!("mini-cart")),
+        ("footer-note", "Footer Note", "A note in the footer.", "footer", file!("footer-note")),
+        ("nested-part", "Nested Part", "A part that holds another.", "uncategorized", file!("nested-part")),
+        ("loop-part", "Loop Part", "A part that holds itself.", "uncategorized", file!("loop-part")),
+        ("site-part", "Site Part", "A part the site saves its own of.", "uncategorized", file!("site-part")),
+    ];
+    for (slug, title, description, area, content) in parts {
+        let args = PartArgs {
+            title: Some(title.into()),
+            description: Some(description.into()),
+            area: Some(area.into()),
+            content: content.to_vec(),
+        };
+        block_templates::register_part(&format!("hyscribe-test//{slug}"), &args)?;
+    }
+    Ok(())
+}
+
 /// The image sizes the plugin it stands in for adds: a width with any
 /// height, a square crop and one cropped from a corner.
 fn image_size_list() -> Result<(), SdkError> {
@@ -4338,6 +4368,9 @@ impl Plugin for Guest {
         image_size_list().map_err(why)?;
         if matches!(options::get("ext_templates"), Ok(Some(_))) {
             block_template_list().map_err(why)?;
+        }
+        if matches!(options::get("ext_parts"), Ok(Some(_))) {
+            block_template_part_list().map_err(why)?;
         }
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}

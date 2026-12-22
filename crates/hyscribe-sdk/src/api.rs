@@ -1215,7 +1215,7 @@ pub mod image_sizes {
 pub mod block_templates {
     use super::SdkError;
     use crate::sys::block_templates as wit;
-    pub use crate::sys::block_templates::TemplateArgs;
+    pub use crate::sys::block_templates::{PartArgs, TemplateArgs};
 
     /// `register_block_template( $template_name, $args )`: the name is
     /// `namespace//slug`, the namespace the extension's id or the folder of
@@ -1228,6 +1228,16 @@ pub mod block_templates {
     /// `unregister_block_template( $template_name )`.
     pub fn unregister(name: &str) -> Result<(), SdkError> {
         wit::unregister(name)
+    }
+
+    /// A template part of `namespace//slug`, which a `core/template-part`
+    /// block of the theme `namespace/namespace` and that slug shows, after
+    /// the site's saved part of it. WordPress has no call for it: a store
+    /// plugin adds its parts through the `get_block_templates` and
+    /// `pre_get_block_file_template` filters. The manifest lists the slug
+    /// under `[capabilities] block_template_parts`.
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        wit::register_part(name, args)
     }
 }
 

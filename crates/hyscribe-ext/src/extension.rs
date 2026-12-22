@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hyscribe_model::block_templates::RegisteredTemplate;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
@@ -330,6 +330,8 @@ pub(crate) struct Registrations {
     pub(crate) image_sizes: Vec<AddedSize>,
     /// The block templates it registered (SDK 0.9).
     pub(crate) block_templates: Vec<RegisteredTemplate>,
+    /// The block template parts it registered (SDK 0.9).
+    pub(crate) block_template_parts: Vec<RegisteredPart>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
 }
@@ -552,6 +554,10 @@ impl Prepared {
         for template in &mut block_templates {
             template.author = self.name.clone().into_bytes();
         }
+        let mut block_template_parts = state.registered.block_template_parts;
+        for part in &mut block_template_parts {
+            part.author = self.name.clone().into_bytes();
+        }
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -564,6 +570,7 @@ impl Prepared {
             exports,
             registered: Registrations {
                 block_templates,
+                block_template_parts,
                 ..state.registered
             },
             block_types,
@@ -660,6 +667,11 @@ impl Extension {
     /// The block templates it registered, in the order registered.
     pub fn block_templates(&self) -> &[RegisteredTemplate] {
         &self.registered.block_templates
+    }
+
+    /// The block template parts it registered, in the order registered.
+    pub fn block_template_parts(&self) -> &[RegisteredPart] {
+        &self.registered.block_template_parts
     }
 
     /// The query vars it added.

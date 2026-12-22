@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use hyscribe_model::block_templates::RegisteredTemplate;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::hooks::ExtBlock;
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
@@ -448,6 +448,20 @@ impl Request {
         for template in running.flat_map(|e| e.block_templates()) {
             if !all.iter().any(|known| known.name() == template.name()) {
                 all.push(template.clone());
+            }
+        }
+        all
+    }
+
+    /// The block template parts the request's extensions registered, but a
+    /// disabled one's, in load order: one of a name registered again is
+    /// left out.
+    pub fn block_template_parts(&self) -> Vec<RegisteredPart> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let mut all: Vec<RegisteredPart> = Vec::new();
+        for part in running.flat_map(|e| e.block_template_parts()) {
+            if !all.iter().any(|known| known.name() == part.name()) {
+                all.push(part.clone());
             }
         }
         all

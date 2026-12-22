@@ -1105,4 +1105,26 @@ interface block-templates {
     /// `unregister_block_template( $template_name )` of one it registered,
     /// in `init` only.
     unregister: func(name: string) -> result<_, sdk-error>;
+
+    /// A template part a plugin adds: what a store plugin gives
+    /// `get_block_templates` and `pre_get_block_file_template`.
+    record part-args {
+        /// The part's name; its slug when none.
+        title: option<string>,
+        description: option<string>,
+        /// `uncategorized` (when none), `header`, `footer` or
+        /// `navigation-overlay`.
+        area: option<string>,
+        /// Block markup.
+        content: list<u8>,
+    }
+
+    /// A template part of `namespace//slug`, in `init` only, for a slug the
+    /// manifest lists under `[capabilities] block_template_parts`, in the
+    /// extension's own namespace as templates are; at most 64 parts, each at
+    /// most 256 KiB. A `core/template-part` block whose `theme` is
+    /// `namespace/namespace` and whose `slug` is the part's shows it, after
+    /// the site's saved part of that theme, and the template parts routes
+    /// list and answer it as `plugin` sourced.
+    register-part: func(name: string, args: part-args) -> result<_, sdk-error>;
 }

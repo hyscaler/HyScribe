@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Template parts of a plugin
+
+- WordPress has no call for a plugin's template parts: a store plugin adds its own through the `get_block_templates` and `get_block_file_template` filters and renders them itself. HyScribe gives a limited call of its own instead, `block_templates::register_part` (SDK 0.9), with its own permission, `[capabilities] block_template_parts`; the filters are not exposed
+- Decided: an extension registers only under its own name or that of the plugin it replaces, at most 64 parts of 256 KiB each, in `init`; the part's theme is `namespace/namespace` as a plugin's `folder/file`, which a `core/template-part` block names; the site's saved part of that theme comes first, then the extension's
+- The template parts routes list and answer the registered parts with `source` and `origin` `plugin`, their area and the plugin's name as author; a part that holds itself shows nothing at the second level
+- Tests: the pages and routes of the test extension's parts against PHP's, through a stand-in that adds them with the filters a store plugin uses, recorded twice (`reference/block-templates/golden.sh`)
+
 ## 2026-12-22: Block templates registered by a plugin
 
 - A plugin registers block templates with `register_block_template()` (SDK 0.9, the `block-templates` interface): a template named `namespace//slug` in its own namespace, its slug listed under the manifest's `[capabilities] block_templates`, at most 64 an extension of at most 256 KiB each

@@ -86,6 +86,9 @@ pub struct Grants {
     /// `[capabilities] block_templates`: the slugs of the block templates
     /// it registers with `register_block_template()` (SDK 0.9).
     pub block_templates: BTreeSet<String>,
+    /// `[capabilities] block_template_parts`: the slugs of the template
+    /// parts it registers with `block_templates::register_part` (SDK 0.9).
+    pub block_template_parts: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -709,6 +712,10 @@ impl Grants {
                 "Block templates it adds",
                 self.block_templates.iter().cloned().collect(),
             ),
+            (
+                "Block template parts it adds",
+                self.block_template_parts.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -1205,6 +1212,13 @@ impl Grants {
     pub(crate) fn block_template(&self, slug: &str) -> Result<(), String> {
         allow(self.block_templates.contains(slug), || {
             format!("block template {slug} is not in the manifest")
+        })
+    }
+
+    /// `block_templates::register_part()` of `slug`: one the manifest names.
+    pub(crate) fn block_template_part(&self, slug: &str) -> Result<(), String> {
+        allow(self.block_template_parts.contains(slug), || {
+            format!("block template part {slug} is not in the manifest")
         })
     }
 

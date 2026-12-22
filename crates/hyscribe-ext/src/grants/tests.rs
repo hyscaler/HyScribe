@@ -36,6 +36,7 @@ fn grants() -> Grants {
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         block_templates: set(&["single-wpcf7_form"]),
+        block_template_parts: set(&["wpcf7-header"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
@@ -769,6 +770,7 @@ fn lists_what_it_asks_for() {
             "Signs with its schemes",
             "Image sizes it adds",
             "Block templates it adds",
+            "Block template parts it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -802,17 +804,18 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[30].1, ["wpcf7_submission"]);
     assert_eq!(listed[31].1, ["wpcf7_thumb"]);
     assert_eq!(listed[32].1, ["single-wpcf7_form"]);
-    assert_eq!(listed[33].1, ["cf7_log"]);
+    assert_eq!(listed[33].1, ["wpcf7-header"]);
+    assert_eq!(listed[34].1, ["cf7_log"]);
     assert_eq!(
-        listed[34].1,
+        listed[35].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[35].1, ["shared_log"]);
+    assert_eq!(listed[36].1, ["shared_log"]);
     assert_eq!(
-        listed[36].1,
+        listed[37].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -821,7 +824,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[37].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[38].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -1176,6 +1179,17 @@ fn block_templates_are_named() {
     assert_eq!(
         grants.block_template("single"),
         Err("block template single is not in the manifest".into())
+    );
+}
+
+/// A plugin registers the template parts its manifest names, by slug.
+#[test]
+fn block_template_parts_are_named() {
+    let grants = grants();
+    assert_eq!(grants.block_template_part("wpcf7-header"), Ok(()));
+    assert_eq!(
+        grants.block_template_part("header"),
+        Err("block template part header is not in the manifest".into())
     );
 }
 

@@ -1349,6 +1349,22 @@ pub mod block_templates {
             state.block_templates.retain(|(known, _)| known != name);
         })
     }
+
+    /// `part-args`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    #[allow(missing_docs)]
+    pub struct PartArgs {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        pub area: Option<String>,
+        pub content: Vec<u8>,
+    }
+
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        registering("block-templates.register-part", |state| {
+            state.block_template_parts.push((name.into(), args.clone()));
+        })
+    }
 }
 
 pub mod rewrite {

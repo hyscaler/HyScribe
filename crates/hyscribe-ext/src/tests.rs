@@ -3428,3 +3428,66 @@ fn block_templates_are_registered_in_init() -> Result<(), Fault> {
     );
     Ok(())
 }
+
+/// The test extension's template parts, registered in `init` while the
+/// option it reads is set, shown by its plugin's name; the request's list
+/// holds a name registered by two loaded extensions once, and none of a
+/// disabled one's.
+#[test]
+fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let package = || Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    };
+    let site = TestSite::new();
+    let without = host
+        .prepare(package())?
+        .start(Some(&(site.clone() as Arc<dyn Site>)))?;
+    assert!(without.block_template_parts().is_empty());
+    site.set_option("ext_parts", "1");
+    let site: Arc<dyn Site> = site;
+    let mut prepared = host.prepare(package())?;
+    prepared.name = "HyScribe Test".into();
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let parts = one.block_template_parts();
+    let slugs: Vec<&str> = parts.iter().map(|p| p.slug.as_str()).collect();
+    assert_eq!(
+        slugs,
+        [
+            "checkout-header",
+            "mini-cart",
+            "footer-note",
+            "nested-part",
+            "loop-part",
+            "site-part"
+        ]
+    );
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.plugin == "hyscribe-test" && p.author == b"HyScribe Test")
+    );
+    assert_eq!(parts[0].theme(), "hyscribe-test/hyscribe-test");
+    assert_eq!(parts[0].area, "header");
+    assert_eq!(parts[2].area, "footer");
+    assert_eq!(parts[1].title, b"Mini Cart");
+    let two = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert_eq!(request.block_template_parts(), parts);
+    one.disabled.store(true, Ordering::Relaxed);
+    let only = Arc::new(Extensions::new(vec![one]));
+    assert!(
+        Request::new(&host, &only, site)
+            .block_template_parts()
+            .is_empty()
+    );
+    Ok(())
+}

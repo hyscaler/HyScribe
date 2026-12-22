@@ -42,7 +42,8 @@ pub const REQUIRES: &str = "0.9";
 
 /// The first SDK with the `headers` interface: cookies it sets and the
 /// request and response headers of `[headers]`; and with
-/// `block-templates` and `[capabilities] block_templates`.
+/// `block-templates` and `[capabilities] block_templates` and
+/// `block_template_parts`.
 pub const HEADERS: &str = "0.9";
 
 /// The SDK versions without the `theme` world (ADR 0023).
@@ -199,6 +200,7 @@ impl Manifest {
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
                 block_templates: capabilities.names("block_templates"),
+                block_template_parts: capabilities.names("block_template_parts"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -315,6 +317,11 @@ impl Manifest {
             (
                 "[capabilities] block_templates",
                 &self.grants.block_templates,
+                HEADERS,
+            ),
+            (
+                "[capabilities] block_template_parts",
+                &self.grants.block_template_parts,
                 HEADERS,
             ),
         ];

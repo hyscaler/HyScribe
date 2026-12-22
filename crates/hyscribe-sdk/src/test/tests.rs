@@ -2143,3 +2143,32 @@ fn block_templates_are_registered_in_init() {
         );
     });
 }
+
+/// A plugin's template parts: registered in `init` only.
+#[test]
+fn block_template_parts_are_registered_in_init() {
+    use crate::block_templates::{self, PartArgs};
+    let host = host();
+    let args = PartArgs {
+        title: Some("Checkout Header".into()),
+        area: Some("header".into()),
+        content: b"<!-- wp:site-title /-->".to_vec(),
+        ..PartArgs::default()
+    };
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        Ok(())
+    );
+    host.state(|state| {
+        assert_eq!(
+            state.block_template_parts,
+            [("shop//checkout-header".into(), args.clone())]
+        );
+    });
+}

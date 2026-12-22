@@ -644,14 +644,65 @@ function hyscribe_test_form() {
 // hears, with how many times each hook of the request had fired by then; the
 // value `loaded` or `wp` ends the request there with a redirect, as a form
 // handler's does.
-foreach ( array( 'wp_loaded', 'wp', 'shutdown' ) as $hyscribe_test_hook ) {
+//
+// The value `send-<hook>[-<part>...]` sends from the hook (`loaded`, `wp`,
+// `shutdown`, or `shutdown0` for shutdown at priority 0) the parts `cookie`,
+// `nocache` (nocache_headers()) and `header`, all three when none is named,
+// then `public` (a Cache-Control that opens the answer to every cache) and
+// `core` (cookies of WordPress's own names) where asked; `redirect` ends the
+// request there. Nothing is logged then.
+function hyscribe_test_send( $where, $flags ) {
+	$all   = ! array_intersect( array( 'cookie', 'nocache', 'header' ), $flags );
+	$sends = function ( $part ) use ( $all, $flags ) {
+		return $all || in_array( $part, $flags, true );
+	};
+	if ( $sends( 'cookie' ) ) {
+		hyscribe_test_cookie( 'ext_pref', $where, 0, true );
+	}
+	if ( $sends( 'nocache' ) ) {
+		nocache_headers();
+	}
+	if ( $sends( 'header' ) ) {
+		header( 'X-Ext-Sent: ' . $where );
+	}
+	if ( in_array( 'public', $flags, true ) ) {
+		header( 'Cache-Control: public, max-age=600' );
+	}
+	if ( in_array( 'core', $flags, true ) ) {
+		foreach ( array( 'wordpress_x', 'wp-settings-1', 'comment_author_x' ) as $name ) {
+			hyscribe_test_cookie( $name, '1', 0, true );
+		}
+	}
+	if ( in_array( 'redirect', $flags, true ) ) {
+		wp_safe_redirect( '/ext-life-moved', 302, 'HyScribe Test' );
+		exit;
+	}
+}
+
+foreach ( array(
+	array( 'wp_loaded', 10, 'loaded' ),
+	array( 'wp', 10, 'wp' ),
+	array( 'shutdown', 10, 'shutdown' ),
+	array( 'shutdown', 0, 'shutdown0' ),
+) as $hyscribe_test_hook ) {
 	add_action(
-		$hyscribe_test_hook,
+		$hyscribe_test_hook[0],
 		function () use ( $hyscribe_test_hook ) {
 			$mode = isset( $_GET['ext_life'] ) && is_string( $_GET['ext_life'] ) ? wp_unslash( $_GET['ext_life'] ) : '';
 			if ( '' === $mode ) {
 				return;
 			}
+			if ( str_starts_with( $mode, 'send-' ) ) {
+				$flags = explode( '-', substr( $mode, 5 ) );
+				if ( array_shift( $flags ) === $hyscribe_test_hook[2] ) {
+					hyscribe_test_send( $hyscribe_test_hook[2], $flags );
+				}
+				return;
+			}
+			if ( 0 === $hyscribe_test_hook[1] ) {
+				return;
+			}
+			$hyscribe_test_hook = $hyscribe_test_hook[0];
 			$seen = array();
 			foreach ( array( 'wp_loaded', 'parse_request', 'send_headers', 'wp', 'template_redirect', 'shutdown' ) as $name ) {
 				$seen[] = did_action( $name );
@@ -661,7 +712,8 @@ foreach ( array( 'wp_loaded', 'wp', 'shutdown' ) as $hyscribe_test_hook ) {
 				wp_safe_redirect( '/ext-life-moved', 302, 'HyScribe Test' );
 				exit;
 			}
-		}
+		},
+		$hyscribe_test_hook[1]
 	);
 }
 

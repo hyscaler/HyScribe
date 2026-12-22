@@ -7,6 +7,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen
 - `heartbeat_received` is a sensitive hook with a grant of its own; a site without extensions prints the same pages and answers the same heartbeats as before
 
+## 2026-12-22: Cookies and no-cache headers from wp_loaded and wp
+
+- An extension's cookies, headers and `nocache_headers()` from its `wp_loaded` and `wp` callbacks go with the answer as they do in PHP, on a page, the 404 page, a feed, a redirect made on the same hook and the canonical redirect after `wp`. No new grant: the cookie and header grants it already has apply, WordPress's own cookie names stay refused, and an answer so made is private, out of the page cache and never given to another visitor, whatever `Cache-Control` the extension adds
+- `shutdown` stays as it was: a cookie or header from it goes nowhere. Recorded from PHP: it sends them there on a response with no body, such as a redirect, and, at priority 0, on a page small enough to sit in `output_buffering` of 4096, never past the buffer or with PHP's default of 0
+- Tests: the sent cookies and headers over pages of each kind and redirects against PHP's (`reference/lifecycle/send-golden.sh`), the page cache and a second visitor, the refused names and a public `Cache-Control`
+
 ## 2026-12-22: Request lifecycle hooks reach extensions
 
 - An extension's callbacks on `wp_loaded`, `wp` and `shutdown` now run where PHP fires them: `wp_loaded` before the request is routed, `wp` after the main query and `send_headers`, `shutdown` once the response is built. A form handler such as an add to cart link can redirect on the first two with `rewrite::redirect`, ending the request there, and a session save runs on the last without holding the visitor

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The requests send-golden.sh records, `state<TAB>path`: plain permalinks
+# (output_buffering 0, PHP's default without a php.ini), /%postname%/, and
+# plain permalinks again with output_buffering 4096 (`buffered`, php.ini's
+# production value). Each asks the plugin the test extension stands in for
+# to send a cookie, nocache_headers() and a header from one hook
+# (`ext_life=send-<hook>`, `-cookie` or `-nocache` for one of them alone,
+# `-redirect` to end the request there), over pages of each kind. The shutdown rows
+# include a page small enough to sit in a 4096 byte buffer (robots.txt) and
+# a canonical redirect, which has no body.
+plain	/?ext_life=send-loaded
+plain	/?ext_life=send-loaded-cookie
+plain	/?ext_life=send-loaded-nocache
+plain	/?ext_life=send-loaded-redirect
+plain	/?ext_life=send-loaded-cookie-redirect
+plain	/?ext_life=send-loaded&p=1
+plain	/?ext_life=send-loaded&p=99999
+plain	/?ext_life=send-wp
+plain	/?ext_life=send-wp-cookie
+plain	/?ext_life=send-wp-nocache
+plain	/?ext_life=send-wp-redirect
+plain	/?ext_life=send-wp-cookie-redirect
+plain	/?ext_life=send-wp&p=1
+plain	/?ext_life=send-wp&p=99999
+plain	/?ext_life=send-wp&feed=rss2
+plain	/?ext_life=send-wp&s=hello
+plain	/?ext_life=send-shutdown
+plain	/?ext_life=send-shutdown0
+plain	/?ext_life=send-shutdown&p=99999
+plain	/?ext_life=send-shutdown0&p=99999
+plain	/?ext_life=send-shutdown&robots=1
+plain	/?ext_life=send-shutdown0&robots=1
+plain	/?ext_life=send-shutdown0-cookie
+plain	/?ext_life=send-shutdown-redirect
+plain	/?ext_life=send-shutdown0-redirect
+pretty	/hello-world/?ext_life=send-loaded
+pretty	/hello-world/?ext_life=send-wp
+pretty	/?p=1&ext_life=send-loaded
+pretty	/?p=1&ext_life=send-wp
+pretty	/?p=1&ext_life=send-shutdown
+pretty	/?p=1&ext_life=send-shutdown0
+pretty	/hello-world/?ext_life=send-shutdown0
+buffered	/?ext_life=send-shutdown
+buffered	/?ext_life=send-shutdown0
+buffered	/?ext_life=send-shutdown&robots=1
+buffered	/?ext_life=send-shutdown0&robots=1
+buffered	/?ext_life=send-shutdown0&p=99999
+buffered	/?ext_life=send-shutdown0-redirect

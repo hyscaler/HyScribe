@@ -75,6 +75,11 @@ fn basic_authentication_over_https() {
     assert_eq!(run(&ask, b"").0, Verdict::Key(1, None));
     ask.authorization = Some(b"Basic Y2tfMQ==");
     assert_eq!(run(&ask, b""), (Verdict::Absent, Vec::new()));
+    // Neither an empty password nor a `0` is one.
+    for half in ["Basic Y2tfMTo=", "Basic Y2tfMTow", "Basic OmNzXzE="] {
+        ask.authorization = Some(half.as_bytes());
+        assert_eq!(run(&ask, b""), (Verdict::Absent, Vec::new()), "{half}");
+    }
     ask.authorization = Some(b"Bearer x");
     assert_eq!(run(&ask, b""), (Verdict::Absent, Vec::new()));
     let get = pairs(&[("consumer_key", "o'k"), ("consumer_secret", "cs_1")]);
@@ -236,6 +241,9 @@ fn timestamps_and_nonces() {
     assert_eq!(check(&row, &Value::Array(Vec::new())), late);
     assert!(check(&row, &at("999999100")).is_ok());
     assert!(check(&row, &at(" 1000000900")).is_ok());
+    // As text where it is not a number: past the first bound, before the last.
+    let odd = at("1797902z");
+    assert!(check_timestamp_and_nonce(&row, Some(&odd), Some(&nonce), 1_797_902_604).is_ok());
     let held = Row {
         nonces: b"a:4:{i:1000000000;s:1:\"m\";i:999999000;s:1:\"x\";s:1:\"k\";s:1:\"y\";i:1000000001;a:2:{i:3;s:1:\"p\";s:1:\"q\";s:1:\"r\";}}".to_vec(),
         ..Row::default()
@@ -299,6 +307,7 @@ fn routes_in_scope() {
         b"wc/v3/x"
     );
     assert_eq!(uri_route(b"/blog/other/wc/v3", &[], home), b"");
+    assert_eq!(request_path(b"/shop/wc/v3", home), b"shop/wc/v3");
     let get = pairs(&[("rest_route", "/wc-test/v1/")]);
     assert_eq!(uri_route(b"/", &get, home), b"wc-test/v1");
     let get = vec![(

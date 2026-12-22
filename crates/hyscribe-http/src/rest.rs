@@ -441,13 +441,6 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     };
     let client = clients::client(site, &given, &handle);
     request.client = client.as_ref();
-    // A client's key acts as its user, with no session.
-    let (user, token) = match request.client {
-        Some(hyscribe_rest::Client::Key(key_user, _)) => (*key_user, Vec::new()),
-        _ => (user, token),
-    };
-    rest.user = user;
-    rest.reads.act_as(user, token.clone());
     rest.reads.render_as(request.user());
     let answered = hyscribe_rest::answer(&rest, &request);
     let unfiltered_upload = hyscribe_rest::Site::can(&rest, user, "unfiltered_upload", &[]);

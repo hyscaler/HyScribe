@@ -406,6 +406,18 @@ fn route_schemas_and_overrides() {
         schema: schema.into(),
         replace,
     };
+    let crossed = route_options_in(&[
+        Val::Record(vec![
+            ("namespace".into(), Val::String("ext/v1".into())),
+            ("path".into(), Val::String("/a".into())),
+        ]),
+        Val::String("{}".into()),
+        Val::Bool(true),
+    ]);
+    assert_eq!(
+        (&*crossed.path, &*crossed.schema, crossed.replace),
+        ("/a", "{}", true)
+    );
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     let object = invalid("a route's schema is a JSON object");
     for given in ["[1]", "\"x\"", "5"] {
@@ -448,6 +460,9 @@ fn route_schemas_and_overrides() {
         register_route(state, route("/t", 1, &each(3), false)),
         Ok(())
     );
+    // What is left, to the byte.
+    let last = format!("{{\"t\":\"{}\"}}", "x".repeat((256 << 10) - 21));
+    assert_eq!(register_route(state, route("/u", 1, &last, false)), Ok(()));
     // `/b` again, then overridden: in the first one's place, alone.
     assert_eq!(register_route(state, route("/b", 4, "", false)), Ok(()));
     assert_eq!(register_route(state, route("/b", 5, "", true)), Ok(()));

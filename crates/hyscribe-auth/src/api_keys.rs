@@ -73,7 +73,7 @@ pub enum Verdict<T> {
 const REST_PREFIX: &[u8] = b"wp-json/";
 
 /// `trim( $text, '/' )`.
-fn trim_slashes(text: &[u8]) -> &[u8] {
+pub fn trim_slashes(text: &[u8]) -> &[u8] {
     let start = text.iter().position(|b| *b != b'/').unwrap_or(text.len());
     let end = text
         .iter()
@@ -94,7 +94,7 @@ pub fn request_path<'a>(path: &'a [u8], home: &str) -> &'a [u8] {
     let starts = path
         .get(..home_path.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(home_path));
-    if !home_path.is_empty() && starts {
+    if starts {
         path = trim_slashes(path.get(home_path.len()..).unwrap_or_default());
     }
     path.strip_prefix(b"index.php/").unwrap_or(path)
@@ -299,48 +299,50 @@ fn parse_header(header: &[u8]) -> Vec<(Key, Value)> {
     if !header.starts_with(b"OAuth ") {
         return params;
     }
-    let mut at = 0;
-    while let Some(rest) = header.get(at..).filter(|rest| !rest.is_empty()) {
-        let Some((name, value, used)) = oauth_pair(rest) else {
-            at += 1;
+    let mut rest = header;
+    while let Some((_, next)) = rest.split_first() {
+        let Some((name, value, after)) = oauth_pair(rest) else {
+            rest = next;
             continue;
         };
+        rest = after;
         let name = Key::from_php_string(name.to_vec());
         let value = Value::String(urldecode(value));
         match params.iter_mut().find(|(known, _)| *known == name) {
             Some((_, held)) => *held = value,
             None => params.push((name, value)),
         }
-        at += used;
     }
     params
 }
 
 /// The match of `parse_header()`'s pattern at the start of `text`: the
 /// name, the value it takes (the quoted one, unless empty or `0`, else the
-/// one up to a comma) and the length matched.
-fn oauth_pair(text: &[u8]) -> Option<(&[u8], &[u8], usize)> {
+/// one up to a comma) and the text past the match.
+fn oauth_pair(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
     let after = text.strip_prefix(b"oauth_")?;
     let named = after
         .iter()
         .take_while(|b| matches!(b, b'a'..=b'z' | b'_' | b'-'));
     let (name, rest) = text.split_at((6 + named.count()).min(text.len()));
     let value = rest.strip_prefix(b"=")?;
-    let colon = usize::from(value.first() == Some(&b':'));
-    let opened = value.get(colon..).unwrap_or_default().strip_prefix(b"\"");
+    let opened = value
+        .strip_prefix(b":")
+        .unwrap_or(value)
+        .strip_prefix(b"\"");
     let quoted = opened.and_then(|inner| {
-        let end = inner.iter().position(|b| *b == b'"');
-        end.map(|end| (inner.get(..end).unwrap_or_default(), colon + end + 2))
+        let mut parts = inner.splitn(2, |b| *b == b'"');
+        Some((parts.next()?, parts.next()?))
     });
-    let (taken, used) = match quoted {
-        Some((inner, used)) if inner.is_empty() || inner == b"0" => (b"".as_slice(), used),
+    let (taken, rest) = match quoted {
+        Some((inner, rest)) if inner == b"0" => (b"".as_slice(), rest),
         Some(found) => found,
         None => {
-            let end = value.iter().position(|b| *b == b',').unwrap_or(value.len());
-            (value.get(..end).unwrap_or_default(), end)
+            let end = value.iter().position(|b| *b == b',');
+            value.split_at(end.unwrap_or(value.len()))
         }
     };
-    Some((name, taken, name.len() + 1 + used))
+    Some((name, taken, rest))
 }
 
 /// `check_oauth_signature()`: the signature of the request's method, URL

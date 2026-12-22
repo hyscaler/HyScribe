@@ -824,6 +824,8 @@ fn linking(links: &str) -> Oracle {
             route(("l/v1", "/l/v1/links"), &["GET"], (OPEN, FAIL), "{}"),
             at("/checked", OPEN, &checked),
             at("/closed", CLOSED, "{}"),
+            at("/item/(?P<n>[a-z0-9]+)", OPEN, r#"{"n":{"type":"integer"}}"#),
+            at("/default", OPEN, r#"{"n":{"type":"integer","default":"x"}}"#),
             at("/silent", OPEN, &silent),
             at("/mute", SILENT, "{}"),
             at("/list", OPEN, r#"{"per_page":{"type":"integer","maximum":7}}"#),
@@ -858,6 +860,11 @@ fn links_are_checked_and_hinted() {
         ("?rest_route=/l/v1/checked&c=no", false),
         ("?rest_route=/l/v1/closed", false),
         ("?rest_route=/l/v1/none", false),
+        ("?rest_route=/l/v1/item/5", true),
+        ("?rest_route=/l/v1/item/abc", false),
+        ("?rest_route=/l/v1/default", false),
+        ("?rest_route=/l/v1/default&n=1", true),
+        ("?rest_route=/wp/v2/types&context=bad", false),
         ("?rest_route=/l/v1", true),
         ("?rest_route=/wp/v2/types", true),
         ("page?x=1", false),
@@ -944,4 +951,50 @@ fn a_route_s_schema_is_shown_for_help() {
         let help = get(&site, &format!("{target}&context=help"));
         assert!(body(&help).contains(schema), "{target}");
     }
+}
+
+/// A client's key acts as its user without a nonce, as far as its
+/// permissions go; one refused is answered with its error before any route.
+#[test]
+fn a_client_s_key_answers_as_its_user() {
+    let site = with(guest(), false);
+    let request = |method: &str, client: &Client| {
+        let request = Request {
+            method,
+            route: b"/ext/v1/items/5",
+            uri: b"/",
+            get: &[],
+            post: &[],
+            cookie_user: 0,
+            origin: None,
+            nonce: Some(b"none of the user's"),
+            remote_addr: b"",
+            postpass: false,
+            user_agent: None,
+            method_override: None,
+            content_type: None,
+            body: b"",
+            host: None,
+            now: 0,
+            client: Some(client),
+        };
+        let served = serve(&site, &request);
+        (served.status, body(&served))
+    };
+    let said = |code: &str, message: &str| {
+        format!(r#"{{"code":"{code}","message":"{message}","data":{{"status":401}}}}"#)
+    };
+    let key = Client::Key(1, b"read".to_vec());
+    assert_eq!(request("GET", &key).0, 200);
+    let code = "woocommerce_rest_authentication_error";
+    let denied = said(
+        code,
+        "The API key provided does not have write permissions.",
+    );
+    assert_eq!(request("DELETE", &key), (401, denied));
+    // The route's `DELETE` is for editors.
+    let writer = Client::Key(1, b"write".to_vec());
+    assert_eq!(request("DELETE", &writer).0, 200);
+    let refused = Client::Refused("code", "message".into());
+    assert_eq!(request("GET", &refused), (401, said("code", "message")));
 }

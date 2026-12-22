@@ -28,7 +28,7 @@ pub(super) struct Given<'a, 'b> {
 /// the keys or no key is given (`authentication_fallback()`).
 pub(super) fn client(site: &Site, given: &Given<'_, '_>, handle: &Handle) -> Option<Client> {
     let request = given.request;
-    let resolved = trimmed(request.route);
+    let resolved = api_keys::trim_slashes(request.route);
     let uri_route = api_keys::uri_route(given.path, request.get, &site.home);
     let granted = site
         .running
@@ -115,16 +115,6 @@ async fn last_access(write: &mut Write<'_>, key_id: u64, now: i64) {
         let date = format_unix("Y-m-d H:i:s", now, zone);
         let _ = write.api_key_access(key_id, &date).await;
     }
-}
-
-/// `trim( $route, '/' )`.
-fn trimmed(route: &[u8]) -> &[u8] {
-    let start = route.iter().position(|b| *b != b'/').unwrap_or(route.len());
-    let end = route
-        .iter()
-        .rposition(|b| *b != b'/')
-        .map_or(start, |at| at + 1);
-    route.get(start..end).unwrap_or_default()
 }
 
 #[cfg(test)]

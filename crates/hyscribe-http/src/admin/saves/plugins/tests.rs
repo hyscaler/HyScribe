@@ -1688,9 +1688,15 @@ async fn the_extension_s_admin_pages_are_php_s() {
     let assets = |page: &str| {
         let lines = page.lines();
         let found = lines.filter(|line| {
-            ["ext-editor-", "ext-admin-"]
-                .iter()
-                .any(|id| line.contains(id))
+            // As `golden.sh` picks them.
+            [
+                "ext-editor-css",
+                "ext-editor-js",
+                "ext-admin-css",
+                "ext-admin-js",
+            ]
+            .iter()
+            .any(|id| line.contains(id))
         });
         found.collect::<Vec<_>>().join("\n")
     };

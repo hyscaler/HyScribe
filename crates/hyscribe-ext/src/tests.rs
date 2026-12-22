@@ -664,6 +664,14 @@ impl Site for TestSite {
         Ok(text(&format!("{kind} {gmt}")))
     }
 
+    /// The request kind the option `ext_serving` names.
+    fn serving(&self) -> Option<&'static str> {
+        let kind = self.option("ext_serving").map(|kind| kind.to_php_string());
+        ["rest", "page", "admin"]
+            .into_iter()
+            .find(|name| kind.as_deref() == Some(name.as_bytes()))
+    }
+
     fn answers(&self) -> bool {
         !self.unanswered.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -1067,9 +1075,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 142);
+    assert_eq!(extension.hooks().len(), 153);
     assert_eq!(
-        extension.hooks().get(82),
+        extension.hooks().get(83),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -1850,6 +1858,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         "ext_early",
         "ext_reads",
         "ext_ctx",
+        "ext_life",
     ];
     assert_eq!(extension.query_vars(), added);
     let size = |name: &str, width, height, crop| AddedSize {
@@ -1891,7 +1900,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         init,
         &denied("parse_request or template_redirect or wp_ajax_*"),
-        &denied("parse_request or template_redirect or load-*"),
+        &denied("wp_loaded or parse_request or wp or template_redirect or load-*"),
         &denied("template_redirect"),
         &denied("load-*"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
@@ -1972,6 +1981,63 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         Some(Answer::Sent(200, early_plain, refused))
     );
     assert_eq!(request.answer(), None);
+    Ok(())
+}
+
+/// `wp_loaded`, `wp` and `shutdown` reach the extension with the request's
+/// query vars: it may redirect on the first two, answer no body on any, and
+/// answer nothing on the last.
+#[test]
+fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let asked = |mode: &str| {
+        let vars = [("ext_life".to_string(), mode.to_string())];
+        request.set_query_vars(vars.into_iter().collect());
+        site.set_option("ext_life", "");
+    };
+    let all = (i32::MIN, i32::MAX);
+    let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+    // Not asked for: nothing is logged and nothing answered.
+    request.set_query_vars(BTreeMap::new());
+    for hook in ["wp_loaded", "wp", "shutdown"] {
+        request.action_between(hook, &[], all);
+        assert_eq!(request.answer(), None, "{hook}");
+    }
+    assert_eq!(site.option("ext_life"), None);
+    // Logged with how many times each hook had fired, and answering on the
+    // first two only where asked.
+    asked("loaded");
+    request.action("wp_loaded", &[]);
+    assert_eq!(request.answer(), Some(away.clone()));
+    asked("loaded");
+    request.action("wp", &[]);
+    assert_eq!(request.answer(), None);
+    asked("wp");
+    request.action("wp", &[]);
+    assert_eq!(request.answer(), Some(away));
+    asked("1");
+    request.action("shutdown", &[]);
+    assert_eq!(request.answer(), None);
+    let log = site.option("ext_life");
+    assert_eq!(log, Some(text("shutdown 2,0,0,3,0,2\n")));
+    // A body answers on neither, and a redirect on the first two only.
+    let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
+    let body = denied("parse_request or template_redirect or wp_ajax_*");
+    let moved = denied("wp_loaded or parse_request or wp or template_redirect or load-*");
+    let expected = [
+        ("wp_loaded", body.as_str(), "Ok(())"),
+        ("wp", body.as_str(), "Ok(())"),
+        ("shutdown", body.as_str(), moved.as_str()),
+    ];
+    for (hook, body, moved) in expected {
+        asked("answers");
+        request.action(hook, &[]);
+        let line = format!("{hook} {body} {moved}\n");
+        assert_eq!(site.option("ext_life"), Some(text(&line)), "{hook}");
+        request.answer();
+    }
     Ok(())
 }
 
@@ -2455,6 +2521,34 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
             "{removed}"
         );
     }
+    Ok(())
+}
+
+/// The post and term writes of a request are served where the manifest's
+/// `post_writes` names the kind, as in an action, and refused where it does
+/// not.
+#[test]
+fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let rounds = |kind: Option<&str>| {
+        let site = TestSite::new();
+        if let Some(kind) = kind {
+            site.set_option("ext_serving", kind);
+        }
+        let request = loaded.request(&site);
+        let shop = request.filter("ext_db", text("shop"), &[]);
+        let shop = String::from_utf8_lossy(&shop.to_php_string()).into_owned();
+        (round(&request, "ext_posts"), shop)
+    };
+    let action = rounds(None);
+    for kind in ["rest", "page"] {
+        assert_eq!(rounds(Some(kind)), action, "{kind}");
+    }
+    let refused = rounds(Some("admin"));
+    let denied = "posts are not written in a admin request: not in the manifest's [capabilities] post_writes";
+    // Each write that reaches the grant is refused: posts, then terms.
+    assert_eq!(refused.0.matches(denied).count(), 11, "{}", refused.0);
+    assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }
 

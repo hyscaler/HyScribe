@@ -1245,7 +1245,9 @@ pub mod rewrite {
         wit::respond(status, &headers, body)
     }
 
-    /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`.
+    /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`,
+    /// on `parse_request` and `template_redirect`, and (SDK 0.9) on
+    /// `wp_loaded` and `wp`, where a form handler redirects.
     pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
         wit::redirect(location, status, x_redirect_by)
     }

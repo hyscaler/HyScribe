@@ -235,6 +235,9 @@ impl Site for Quiet {
     fn answers(&self) -> bool {
         true
     }
+    fn serving(&self) -> Option<&'static str> {
+        None
+    }
     fn superglobals(&self) -> std::sync::Arc<Superglobals> {
         std::sync::Arc::default()
     }
@@ -326,7 +329,7 @@ pub fn grants() -> Grants {
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects wp_nav_menu \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
@@ -337,10 +340,13 @@ pub fn grants() -> Grants {
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
+             admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
+             admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
+             admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers \
@@ -350,7 +356,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -358,6 +364,7 @@ pub fn grants() -> Grants {
             "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon",
         ),
         core_posts: names("page"),
+        post_writes: names("rest page"),
         taxonomies: names(
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
         ),

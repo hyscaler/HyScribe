@@ -74,6 +74,7 @@ pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
     let description = wp_trim_words(&post.content, 200, b"&hellip;");
     Ok(NavMenuItem {
         id: post.id,
+        db_id: post.id,
         menu_item_parent: meta("_menu_item_menu_item_parent"),
         kind,
         object,

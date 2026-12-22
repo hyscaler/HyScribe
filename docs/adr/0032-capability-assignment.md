@@ -55,6 +55,7 @@ Each item, refused:
 | `hooks.sensitive:<hook>` | dropped, as a plain hook; firing it from the extension answers `denied` |
 | `capabilities.options`, `options.read` | `get_option()` answers the default, `update_option()`, `add_option()` and `delete_option()` answer `false`; `register_setting()` of it is dropped, so a save through `options.php` ignores the field as PHP ignores an unregistered one |
 | `capabilities.post_types`, `taxonomies.write` | the registration is dropped: the posts and terms stay in the database, hidden as PHP hides them when the plugin is inactive; a query naming the type reads nothing |
+| `capabilities.post_writes` | a post or term write of the extension's own types in a request of the kind (a REST route, a page view, an hs-admin screen) answers `denied` and writes nothing; the Plugins screen's actions and the cron keep theirs |
 | `taxonomies.read`, `meta.read`, `users.meta` | reads answer as for a key or taxonomy with no value |
 | `meta.keys` | reads answer empty, writes `false`; `register_meta()` of it is dropped |
 | `rest.namespaces` | every route of the namespace is dropped; a request answers `rest_no_route` (404), as PHP without the plugin |

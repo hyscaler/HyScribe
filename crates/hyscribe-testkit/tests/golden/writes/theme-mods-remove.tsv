@@ -1,0 +1,4 @@
+# The rows PHP WordPress writes for the action theme-mods-remove (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 09:45:44 to 2026-12-22 09:45:44 UTC.
+# %wp_options:1% is 132.
+wp_options	theme_mods_twentytwentyfive	~	option_value	a:3:{s:8:"oracle_a";s:1:"a";s:8:"oracle_b";s:1:"b";s:11:"oracle_null";N;}	a:2:{s:8:"oracle_b";s:1:"b";s:11:"oracle_null";N;}

@@ -40,7 +40,7 @@ INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, 
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES (962, 961, 0), (963, 961, 0);
 INSERT INTO wp_options (option_id, option_name, option_value, autoload) VALUES
   (961, 'theme_mods_hello-elementor', 'a:2:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:6:"menu-1";i:961;s:6:"menu-2";i:962;}}', 'auto'),
-  (962, 'theme_mods_twentytwentyone', 'a:2:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:961;s:6:"footer";i:961;}}', 'auto');
+  (962, 'theme_mods_twentytwentyone', 'a:5:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:961;s:6:"footer";i:961;}s:16:"background_color";s:6:"ffffff";s:25:"display_title_and_tagline";b:0;s:11:"oracle_null";N;}', 'auto');
 -- The first post gets the logo as its featured image and a tag, which the
 -- loop's tags show.
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (979, 1, '_thumbnail_id', '961');

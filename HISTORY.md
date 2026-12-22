@@ -29,6 +29,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Two measurements over 5,000 posts, run by hand: the statements of a search apart and at once, and whole search pages with the object cache on and off
 - The tests of the writer's debug-only statement checks are skipped in a release build, so the measurements run with `--release`
 
+## 2026-12-22: A classic theme reads and writes its own theme mods
+
+- `get_theme_mod()`, `get_theme_mods()`, `set_theme_mod()` and `remove_theme_mod()` are served to a classic theme as PHP runs them: `theme_mod_{$name}` on a stored value or on the default (with the `%s` and `%2$s` directory URIs filled in), `pre_set_theme_mod_{$name}` on a write, the serialized `theme_mods_<stylesheet>` array written as PHP writes it, and removing the last mod deleting the option as `remove_theme_mods()` does. A theme reaches only its own mods
+- A page with a changed background (a `background_color` other than the theme's `custom-background` default, or a background image) gets the `custom-background` body class, and `get_custom_logo()` answers as `the_custom_logo()` does
+- The mods a request writes are read back by the same request, and the SDK's test host serves the four calls instead of refusing them
+- Tests: the template tags over 11 mod reads and `get_custom_logo()` for Twenty Twenty-One and Hello Elementor (146 pages each, recorded again from WordPress 7.2), and the write oracle's `theme-mods-set`, `theme-mods-remove` and `theme-mods-remove-last`
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

@@ -278,17 +278,18 @@ pub(crate) fn page_template_slug(site: &dyn Site, post: u64) -> Option<Vec<u8>> 
 /// `get_template()` and `stylesheet` as `get_stylesheet()`, which differs
 /// for a child theme.
 pub fn body_class(site: &dyn Site, request: &Request, theme: (&str, &str)) -> Vec<u8> {
-    body_classes(site, request, theme, true)
+    body_classes(site, request, theme, (true, false))
 }
 
-/// `body_class()`'s classes, escaped and joined, for a theme without
-/// `custom-background`; `responsive_embeds` is whether the theme supports
-/// them, as block themes do.
+/// `body_class()`'s classes, escaped and joined; `responsive_embeds` is
+/// whether the theme supports them, as block themes do, and
+/// `custom_background` whether it supports a custom background that was
+/// changed from its default.
 pub fn body_classes(
     site: &dyn Site,
     request: &Request,
     (template, stylesheet): (&str, &str),
-    responsive_embeds: bool,
+    (responsive_embeds, custom_background): (bool, bool),
 ) -> Vec<u8> {
     let mut classes: Vec<Vec<u8>> = Vec::new();
     let mut push = |class: &[u8]| classes.push(class.to_vec());
@@ -439,6 +440,9 @@ pub fn body_classes(
     if viewer.toolbar {
         push(b"admin-bar");
         push(b"no-customize-support");
+    }
+    if custom_background {
+        push(b"custom-background");
     }
     if crate::core_blocks::logo(site, stylesheet).is_some() {
         push(b"wp-custom-logo");

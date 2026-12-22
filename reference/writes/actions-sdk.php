@@ -105,4 +105,41 @@ return array(
 			remove_role( 'contributor' );
 		},
 	),
+	// A classic theme's own mods (SDK 0.3), here the active theme's.
+	'theme-mods-set'        => array(
+		'action' => function () {
+			set_theme_mod( 'oracle_color', 'red' );
+			set_theme_mod( 'oracle_list', array( 'a' => 1 ) );
+			set_theme_mod( 'oracle_color', 'blue' );
+			set_theme_mod( '7', 'seven' );
+			set_theme_mod( 'oracle_list', array( 'a' => 1 ) );
+		},
+	),
+	'theme-mods-remove'     => array(
+		'setup'  => function () {
+			set_theme_mod( 'oracle_a', 'a' );
+			set_theme_mod( 'oracle_b', 'b' );
+			set_theme_mod( 'oracle_null', null );
+		},
+		'action' => function () {
+			remove_theme_mod( 'oracle_a' );
+			remove_theme_mod( 'oracle_none' );
+			remove_theme_mod( 'oracle_null' );
+		},
+	),
+	'theme-mods-remove-last' => array(
+		// The mods made afresh, so their row is new as in a test's setup.
+		'setup'  => function () {
+			delete_option( 'theme_mods_twentytwentyfive' );
+			update_option( 'current_theme', 'Twenty Twenty-Five' );
+			add_option( 'mods_Twenty Twenty-Five', 'old' );
+			set_theme_mod( 'custom_css_post_id', -1 );
+			set_theme_mod( 'oracle_a', 'a' );
+		},
+		// The mod the first page view wrote goes too, leaving none.
+		'action' => function () {
+			remove_theme_mod( 'oracle_a' );
+			remove_theme_mod( 'custom_css_post_id' );
+		},
+	),
 );

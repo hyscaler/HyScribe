@@ -1045,13 +1045,11 @@ fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     assert_eq!(style, Err(not_served.clone()));
     let pattern = theme::register_block_pattern("demo/hero", "{}");
     assert_eq!(pattern, Err(not_served.clone()));
+    // The theme's own mods are served.
+    assert_eq!(theme::set_mod("color", &text("red")), Ok(true));
     let read = theme::get_mod("color", Some(&text("blue")));
-    assert_eq!(read, Err(not_served.clone()));
-    assert_eq!(
-        theme::set_mod("color", &text("red")),
-        Err(not_served.clone())
-    );
-    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
+    assert_eq!(read, Ok(Some(text("red"))));
+    assert_eq!(theme::remove_mod("color"), Ok(true));
     let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
     assert_eq!(added, Err(not_served));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));

@@ -646,10 +646,13 @@ impl Site {
         } else {
             quoted.join(", ")
         };
-        let hidden = quoted.iter().fold("'note', 'reaction'".to_owned(), |all, kind| {
-            format!("{all}, {kind}")
-        });
-        text.replace("{hidden}", &hidden).replace("{private}", &private)
+        let hidden = quoted
+            .iter()
+            .fold("'note', 'reaction'".to_owned(), |all, kind| {
+                format!("{all}, {kind}")
+            });
+        text.replace("{hidden}", &hidden)
+            .replace("{private}", &private)
     }
 
     /// The state of `config`'s site, made on first use with the settings

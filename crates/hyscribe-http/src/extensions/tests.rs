@@ -2159,7 +2159,8 @@ async fn the_active_plugins_private_comment_types_are_left_out_of_comment_answer
     // A reload with the same types sets nothing new.
     let extended = extended.reloaded().await.unwrap();
     assert_eq!(extended.db.private_comment_types(), ["ext_private"]);
-    let inactive = "UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'";
+    let inactive =
+        "UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'";
     execute(&config, inactive).await;
     hyscribe_db::cache::flush(&config);
     let extended = extended.reloaded().await.unwrap();

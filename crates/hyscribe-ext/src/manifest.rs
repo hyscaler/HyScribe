@@ -316,7 +316,11 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
-            ("[comments] private_types", &self.grants.private_types, HEADERS),
+            (
+                "[comments] private_types",
+                &self.grants.private_types,
+                HEADERS,
+            ),
         ];
         let early = keys
             .iter()

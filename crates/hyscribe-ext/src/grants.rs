@@ -1244,9 +1244,7 @@ const CORE_COMMENT_TYPES: [&str; 6] = [
 /// without quotes to escape, so it holds lower case letters, digits and `_`.
 pub(crate) fn private_type(kind: &str) -> bool {
     let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-    (1..=20).contains(&kind.len())
-        && kind.bytes().all(named)
-        && !CORE_COMMENT_TYPES.contains(&kind)
+    (1..=20).contains(&kind.len()) && kind.bytes().all(named) && !CORE_COMMENT_TYPES.contains(&kind)
 }
 
 /// Whether `name` is letters, digits, `_` and `-`: no byte of it is read

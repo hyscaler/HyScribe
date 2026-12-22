@@ -450,8 +450,16 @@ fn private_comment_types_are_names_of_their_own() {
     assert_eq!(kept, ["order_note", "webhook_delivery"]);
     let refusal = |names: &str| refused(&own(names));
     for bad in [
-        "'Order'", "'order-note'", "'a_name_over_twenty_by'", "'x%'", "'comment'",
-        "'review'", "'pingback'", "'trackback'", "'note'", "'reaction'",
+        "'Order'",
+        "'order-note'",
+        "'a_name_over_twenty_by'",
+        "'x%'",
+        "'comment'",
+        "'review'",
+        "'pingback'",
+        "'trackback'",
+        "'note'",
+        "'reaction'",
     ] {
         assert!(
             refusal(bad).contains("is not a comment type of its own"),

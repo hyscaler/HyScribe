@@ -692,7 +692,9 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
             search: None,
             post: 0,
         };
-        let listed = db.list_comments(&filter, &[("comment_ID", false)], 50, 0).await;
+        let listed = db
+            .list_comments(&filter, &[("comment_ID", false)], 50, 0)
+            .await;
         let queried = db.comment_query(&CommentQuery::default()).await.unwrap();
         let ids_of = |rows: &[CommentRow]| {
             let mut ids: Vec<u64> = rows.iter().map(|r| r.comment.id).collect();
@@ -705,12 +707,22 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
         };
         (
             ids(db.comments(1).await.unwrap()),
-            ids(db.held_comments(1, b"held@example.test", None).await.unwrap()),
+            ids(db
+                .held_comments(1, b"held@example.test", None)
+                .await
+                .unwrap()),
             ids(db.feed_comments(None, 50).await.unwrap()),
             ids(db.feed_comments(Some(1), 50).await.unwrap()),
             ids(db.recent_comments(50).await.unwrap()),
-            ids(db.archive_feed_comments(&PostQuery::default(), 50).await.unwrap()),
-            listed.unwrap().iter().map(|(c, _)| c.id).collect::<Vec<_>>(),
+            ids(db
+                .archive_feed_comments(&PostQuery::default(), 50)
+                .await
+                .unwrap()),
+            listed
+                .unwrap()
+                .iter()
+                .map(|(c, _)| c.id)
+                .collect::<Vec<_>>(),
             db.count_comments(&crate::CommentFilter {
                 approved: &["0", "1"],
                 user: None,
@@ -722,7 +734,9 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
             .unwrap(),
             db.comment_counts(0, 0).await.unwrap(),
             ids_of(&queried),
-            db.count_comment_query(&CommentQuery::default()).await.unwrap(),
+            db.count_comment_query(&CommentQuery::default())
+                .await
+                .unwrap(),
             ids_of(&db.comment_query(&query).await.unwrap()),
         )
     };

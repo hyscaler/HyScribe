@@ -4,7 +4,7 @@
 
 use hyscribe_phpser::{Value, unserialize};
 
-use super::{attachment_files, dirname};
+use super::{AttachmentDeleted, attachment_files, dirname};
 
 fn files(file: &str, meta: &str, backups: &str) -> Vec<(String, String)> {
     let value = |text: &str| unserialize(text.as_bytes()).unwrap_or_default();
@@ -67,4 +67,11 @@ fn dirnames_as_php_s() {
     assert_eq!(dirname(b"2026/05/a.gif"), b"2026/05");
     assert_eq!(dirname(b"a.gif"), b".");
     assert_eq!(dirname(b""), b"");
+}
+
+#[test]
+fn only_a_deleted_attachment_has_files_to_delete() {
+    let files = vec![(b"2026/05/a.png".to_vec(), Vec::new())];
+    assert_eq!(AttachmentDeleted::Deleted(files.clone()).files(), files);
+    assert!(AttachmentDeleted::Trashed.files().is_empty());
 }

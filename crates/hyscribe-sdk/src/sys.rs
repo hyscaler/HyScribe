@@ -102,9 +102,12 @@ fn value(wire: &Wire) -> Value {
     Value::__from_wit(wire.clone())
 }
 
-/// What the test host answers a call it was told to fail.
+/// What the test host answers a call it was told to fail, and a call the
+/// running host does not serve, as that host answers it.
 fn failing(state: &State, call: &str) -> Result<(), SdkError> {
-    if state.fails.contains(call) {
+    if state.unserved.contains(call) {
+        Err(SdkError::Failed(crate::test::NOT_SERVED.into()))
+    } else if state.fails.contains(call) {
         Err(SdkError::Failed(format!("{call} failed in the test host")))
     } else {
         Ok(())
@@ -1301,6 +1304,21 @@ pub mod admin {
     }
 }
 
+pub mod image_sizes {
+    //! `image-sizes`.
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{registering, value};
+
+    pub fn add(name: &str, width: u32, height: u32, crop: &Wire) -> Result<(), SdkError> {
+        registering("image-sizes.add", |state| {
+            state
+                .image_sizes
+                .push((name.into(), width, height, value(crop)));
+        })
+    }
+}
+
 pub mod rewrite {
     //! `rewrite`.
 
@@ -1734,5 +1752,261 @@ pub mod widgets {
         live("widgets.dynamic-sidebar", |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
         })
+    }
+}
+
+pub mod random {
+    //! `random`: served while registering too. Bytes count up from
+    //! `State::drawn`, a draw is its lower bound, a password `x`s.
+
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::types::SdkError;
+    use super::{failing, with};
+
+    fn served<T>(
+        call: &str,
+        run: impl FnOnce(&mut crate::test::State) -> T,
+    ) -> Result<T, SdkError> {
+        with(|state| failing(state, call).map(|()| run(state)))
+    }
+
+    fn bounded(length: u32) -> Result<usize, SdkError> {
+        match length <= 65_536 {
+            true => Ok(length as usize),
+            false => Err(SdkError::Invalid("at most 65536 at once".into())),
+        }
+    }
+
+    pub fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
+        let length = bounded(length)?;
+        served("random.random-bytes", |state| {
+            let bytes = (0..length).map(|at| state.drawn.wrapping_add(at as u8));
+            let bytes: Vec<u8> = bytes.collect();
+            state.drawn = state.drawn.wrapping_add(length as u8);
+            bytes
+        })
+    }
+
+    pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
+        served("random.wp-rand", |_| min.min(max).saturating_abs())
+    }
+
+    pub fn wp_generate_password(length: u32, _: bool, _: bool) -> Result<String, SdkError> {
+        let length = bounded(length)?;
+        served("random.wp-generate-password", |_| "x".repeat(length))
+    }
+
+    pub fn wp_generate_uuid4() -> Result<String, SdkError> {
+        served("random.wp-generate-uuid4", |_| {
+            "00000000-0000-4000-8000-000000000000".into()
+        })
+    }
+
+    pub fn microtime() -> (i64, u32) {
+        with(|state| (state.now, 0))
+    }
+
+    pub fn hrtime() -> u64 {
+        with(|state| u64::try_from(state.now).unwrap_or_default() * 1_000_000_000)
+    }
+}
+
+pub mod constants {
+    //! `constants`: from `State::values`' `constant[<name>]`, served while
+    //! registering too.
+
+    use alloc::format;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{failing, with};
+
+    pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
+        let key = format!("constant[{name}]");
+        with(|state| {
+            failing(state, "constants.get")?;
+            Ok(state.values.get(&key).map(crate::Value::__to_wit))
+        })
+    }
+}
+
+pub mod uploads {
+    //! `uploads`: each call kept in `State::placed`.
+
+    use alloc::format;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
+        let call = format!("copy {source} {target}");
+        live("uploads.copy-file", |state| state.placed.push(call)).map(|()| true)
+    }
+
+    /// The attachment's ID is its call's place in `State::placed`.
+    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
+        let call = format!("insert {file} {attachment}");
+        live("uploads.insert-attachment", |state| {
+            state.placed.push(call);
+            state.placed.len() as u64
+        })
+    }
+
+    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Wire, SdkError> {
+        let call = format!("generate {id} {file}");
+        live("uploads.generate-attachment-metadata", |state| {
+            state.placed.push(call);
+            crate::Value::Int(id as i64).__to_wit()
+        })
+    }
+
+    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
+        let call = format!("protect {folder} {htaccess}");
+        live("uploads.protect-folder", |state| state.placed.push(call))
+    }
+}
+
+pub mod headers {
+    //! `headers`: what is sent is kept in `set_cookies` and `sent_headers`.
+
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn set_cookie(name: &str, value: &[u8], expires: i64) -> Result<(), SdkError> {
+        live("headers.set-cookie", |state| {
+            let cookie = (name.into(), value.to_vec(), expires);
+            state.set_cookies.push(cookie);
+        })
+    }
+
+    /// The header `request_headers` holds, its case ignored.
+    pub fn request(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        live("headers.request", |state| {
+            let mut sent = state.request_headers.iter();
+            let sent = sent.find(|(key, _)| key.eq_ignore_ascii_case(name));
+            sent.map(|(_, value)| value.clone())
+        })
+    }
+
+    pub fn send(name: &str, value: &str) -> Result<(), SdkError> {
+        live("headers.send", |state| {
+            state.sent_headers.push((name.into(), value.into()));
+        })
+    }
+
+    pub fn nocache() -> Result<(), SdkError> {
+        live("headers.nocache", |state| state.nocache = true)
+    }
+}
+
+pub mod terms {
+    //! `terms`: each call kept in `terms`, answering its place there.
+
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// A term's IDs, or PHP's `WP_Error`.
+    type Written = Result<(u64, u64), (String, u64)>;
+
+    fn kept(done: String) -> Result<u64, SdkError> {
+        live("terms", |state| {
+            state.terms.push(done);
+            state.terms.len() as u64
+        })
+    }
+
+    pub fn insert(taxonomy: &str, term: &str, args: &str) -> Result<Written, SdkError> {
+        kept(format!("insert {taxonomy} {term} {args}")).map(|id| Ok((id, id)))
+    }
+
+    pub fn update(taxonomy: &str, id: u64, args: &str) -> Result<Written, SdkError> {
+        kept(format!("update {taxonomy} {id} {args}")).map(|_| Ok((id, id)))
+    }
+
+    pub fn delete(taxonomy: &str, id: u64) -> Result<bool, SdkError> {
+        kept(format!("delete {taxonomy} {id}")).map(|_| true)
+    }
+
+    pub fn set_object_terms(
+        object: u64,
+        terms: &str,
+        taxonomy: &str,
+        append: bool,
+    ) -> Result<Result<Vec<u64>, (String, u64)>, SdkError> {
+        let done = format!("set {object} {terms} {taxonomy} {append}");
+        kept(done).map(|place| Ok(alloc::vec![place]))
+    }
+}
+
+pub mod transactions {
+    //! `transactions`: what each call did is kept in `transactions`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// `begun`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Begun {
+        /// A transaction of its own.
+        Transaction,
+        /// A savepoint in one open already.
+        Savepoint,
+    }
+
+    wire_debug!(Begun {
+        Transaction,
+        Savepoint
+    });
+
+    /// A savepoint where `nested` says one is open, refused while the
+    /// plugin's own is.
+    pub fn begin() -> Result<Begun, SdkError> {
+        live("transactions.begin", |state| {
+            if state.transactions.last() == Some(&"begin") {
+                return Err(SdkError::Invalid("a transaction is open".into()));
+            }
+            state.transactions.push("begin");
+            Ok(match state.nested {
+                true => Begun::Savepoint,
+                false => Begun::Transaction,
+            })
+        })
+        .and_then(|begun| begun)
+    }
+
+    pub fn commit() -> Result<(), SdkError> {
+        live("transactions.commit", |state| {
+            state.transactions.push("commit")
+        })
+    }
+
+    pub fn rollback() -> Result<(), SdkError> {
+        live("transactions.rollback", |state| {
+            state.transactions.push("rollback")
+        })
+    }
+}
+
+pub mod core_indexes {
+    //! `core-indexes`, kept in `indexes`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn add(index: &str) -> Result<bool, SdkError> {
+        live("core-indexes.add", |state| {
+            state.indexes.insert(index.into())
+        })
+    }
+
+    pub fn drop(index: &str) -> Result<bool, SdkError> {
+        live("core-indexes.drop", |state| state.indexes.remove(index))
     }
 }

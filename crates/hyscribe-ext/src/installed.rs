@@ -16,10 +16,12 @@ use crate::hyx::{COMPONENT, Hyx};
 use crate::manifest::{self, Kind, Manifest};
 use crate::origin::{self, Origin, Signer};
 use crate::signature::{self, PublicKey};
-use crate::{Host, Package, faults};
+use crate::{Host, Package, decisions, faults};
 
-/// The manifest as the administrator approved it at activation, beside
-/// the installed one; a package cannot hold a file of this name.
+/// A theme's manifest as the administrator approved it at activation,
+/// beside the installed one, and a plugin's as an earlier version approved
+/// it whole, read once as its decisions (ADR 0032); a package cannot hold
+/// a file of this name.
 pub const APPROVED: &str = "approved.ext.toml";
 
 /// The file of `plugins/` an install holds locked while it checks the other
@@ -37,8 +39,8 @@ pub const PLUGIN_PACKAGE: &str = "a plugin package: install it with hyscribe plu
 pub const THEME_PACKAGES: &str = "themes";
 
 /// The records a swap carries from the old folder to the new one: the fault
-/// record, the approval and the version `upgrade` last ran for.
-const RECORDS: [&str; 3] = [faults::FILE, APPROVED, UPGRADED];
+/// record, the approval, the decisions and the version `upgrade` last ran for.
+const RECORDS: [&str; 4] = [faults::FILE, APPROVED, decisions::FILE, UPGRADED];
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -51,7 +53,9 @@ pub struct Installed {
     pub manifest: Manifest,
     /// Its folder, `hyscribe/plugins/<id>/` or `hyscribe/themes/<id>/`.
     pub folder: PathBuf,
-    /// Whether its grants and limits are those approved at its activation.
+    /// Whether it may run: a theme's grants and limits are those approved
+    /// at its activation, a plugin has decisions that leave none of its
+    /// mandatory items withheld (ADR 0032).
     pub approved: bool,
     /// Whether its fault record disables it, or does not read (ADR 0022).
     pub disabled: bool,
@@ -147,7 +151,7 @@ pub fn theme(themes: &Path, stylesheet: &str, template: &str) -> Option<Installe
 }
 
 /// The extension of `kind` in `folder/<id>/`, if one is installed there.
-fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
+pub(crate) fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     if !manifest::slug(id) {
         return None;
     }
@@ -156,31 +160,39 @@ fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     if manifest.id != id || manifest.kind != kind {
         return None;
     }
-    let approved = manifest_in(&folder, APPROVED).is_some_and(|approved| {
-        (approved.grants, approved.limits, approved.requires)
-            == (
-                manifest.grants.clone(),
-                manifest.limits,
-                manifest.requires.clone(),
-            )
-    });
+    let approved = kind == Kind::Theme
+        && manifest_in(&folder, APPROVED).is_some_and(|approved| {
+            (approved.grants, approved.limits, approved.requires)
+                == (
+                    manifest.grants.clone(),
+                    manifest.limits,
+                    manifest.requires.clone(),
+                )
+        });
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
-    Some(Installed {
+    let mut installed = Installed {
         manifest,
         folder,
         approved,
         disabled,
-    })
+    };
+    if kind == Kind::Plugin {
+        installed.approved = matches!(decisions::effective(&installed), Ok(Some(_)));
+    }
+    Some(installed)
 }
 
-/// The manifest as approved at the plugin's activation, whose grants and
-/// limits it runs with; none while it needs approving.
+/// The manifest as approved at the theme's activation, whose grants and
+/// limits it runs with; none while it needs approving. A plugin runs with
+/// [`decisions::effective`].
 pub fn approval(installed: &Installed) -> Option<Manifest> {
-    let approved = installed.approved.then_some(&installed.folder);
-    approved.and_then(|folder| manifest_in(folder, APPROVED))
+    let theme = installed.approved && installed.manifest.kind == Kind::Theme;
+    theme
+        .then_some(&installed.folder)
+        .and_then(|folder| manifest_in(folder, APPROVED))
 }
 
-fn manifest_in(folder: &Path, name: &str) -> Option<Manifest> {
+pub(crate) fn manifest_in(folder: &Path, name: &str) -> Option<Manifest> {
     let bytes = read_at_most(&folder.join(name), manifest::MAX_BYTES).ok()?;
     Manifest::parse(&bytes).ok()
 }
@@ -193,8 +205,9 @@ pub fn read_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     read.map(|_| bytes)
 }
 
-/// Approves the plugin's grants and limits as its manifest now has them:
-/// a copy of it, written whole and renamed into place.
+/// Approves a theme's grants and limits as its manifest now has them, in a
+/// copy of it written whole and renamed into place. A plugin's permissions
+/// are decided item by item instead ([`decisions::decide`]).
 pub fn approve(installed: &Installed) -> std::io::Result<()> {
     let bytes = fs::read(installed.folder.join(manifest::FILE))?;
     replace(&installed.folder.join(APPROVED), &bytes)
@@ -243,13 +256,8 @@ pub fn parent_revoked(themes: &Path, stylesheet: &str, template: &str) -> Option
     revocation(&parent??)
 }
 
-/// Takes the approval back, once the plugin is deactivated.
-pub fn revoke(installed: &Installed) -> std::io::Result<()> {
-    gone(fs::remove_file(installed.folder.join(APPROVED)))
-}
-
 /// A file or folder that was not there counts as removed or moved.
-fn gone(done: std::io::Result<()>) -> std::io::Result<()> {
+pub(crate) fn gone(done: std::io::Result<()>) -> std::io::Result<()> {
     match done {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         done => done,
@@ -317,12 +325,33 @@ pub fn install(
         Kind::Plugin,
         THEME_PACKAGE,
         &|manifest, plugins| overlaps(manifest, plugins),
+        false,
+    )
+}
+
+/// [`install`] for a plugin that must be new: an id whose folder is there
+/// once the install holds the folder's lock is refused, so two installs of
+/// one id never replace each other.
+pub fn install_new(
+    (plugins, packages): (&Path, &Path),
+    bytes: &[u8],
+    vouch: Vouch<'_>,
+) -> Result<Manifest, String> {
+    install_at(
+        (plugins, packages),
+        bytes,
+        vouch,
+        Kind::Plugin,
+        THEME_PACKAGE,
+        &|manifest, plugins| overlaps(manifest, plugins),
+        true,
     )
 }
 
 /// Why `manifest`, going into `folder` (`plugins/` or `themes/`), cannot be
 /// installed beside what is installed in either: a plugin's file claimed
-/// twice, a table or an option name two packages could both write.
+/// twice, a table or an option name two packages could both write, or a
+/// core table's index name given two meanings.
 fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
     let root = folder.parent().unwrap_or(folder);
     let beside = [
@@ -343,6 +372,12 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
             if let Some(name) = mine.database.clashes(&theirs.database).next() {
                 return Err(format!(
                     "{name} is already {}'s own table",
+                    other.manifest.id
+                ));
+            }
+            if let Some(index) = mine.database.index_clash(&theirs.database) {
+                return Err(format!(
+                    "{index} is already {}'s index, on other columns",
                     other.manifest.id
                 ));
             }
@@ -395,6 +430,7 @@ pub fn install_theme(
             }
             overlaps(manifest, themes)
         },
+        false,
     )
 }
 
@@ -422,6 +458,7 @@ fn install_at(
     want: Kind,
     wrong_kind: &'static str,
     beside: &dyn Fn(&Manifest, &Path) -> Result<(), String>,
+    must_be_new: bool,
 ) -> Result<Manifest, String> {
     let claim = match vouch {
         Vouch::Signed(_, key, file) => Some(signature::vouch(bytes, key, file)?),
@@ -432,6 +469,13 @@ fn install_at(
     if manifest.kind != want {
         return Err(wrong_kind.into());
     }
+    // A plugin package always has one (`Hyx::read`).
+    let Some(wasm) = hyx.file(COMPONENT) else {
+        return Err(format!(
+            "{} has no {COMPONENT}: a theme package runs its component, and block themes are served only when built into HyScribe",
+            manifest.id
+        ));
+    };
     if let Some(claim) = claim {
         let signed = (&claim.id, &claim.version, &claim.sdk);
         if signed != (&manifest.id, &manifest.version, &manifest.sdk) {
@@ -452,12 +496,15 @@ fn install_at(
     recover(&folder.join(id), &staging, &old)
         .and_then(|()| remove_tree(&staging))
         .map_err(cannot)?;
+    if must_be_new && folder.join(id).exists() {
+        return Err(format!("{id} is already installed"));
+    }
     beside(manifest, folder)?;
     let package = Package {
         kind: manifest.kind,
         sdk: &manifest.sdk,
         slug: id,
-        wasm: hyx.file(COMPONENT).unwrap_or_default(),
+        wasm,
         grants: manifest.grants.clone(),
         limits: manifest.limits,
         folder: &staging,
@@ -492,7 +539,7 @@ fn install_at(
 
 /// Takes the lock of `folder`, which stays held while the file lives: no
 /// link is followed to make it.
-fn lock(folder: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn lock(folder: &Path) -> std::io::Result<fs::File> {
     let mut lock = OpenOptions::new();
     #[cfg(unix)]
     {
@@ -536,8 +583,9 @@ fn recover(folder: &Path, staging: &Path, old: &Path) -> std::io::Result<()> {
     })
 }
 
-/// Writes the package's files and `origin` into `staging`, then swaps it in
-/// for the plugin's folder.
+/// Writes the package's files and `origin` into `staging`, the records of
+/// the old folder with what an update keeps of its decisions, then swaps
+/// it in for the plugin's folder.
 fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io::Result<()> {
     let folder = plugins.join(&hyx.manifest.id);
     let old = plugins.join(format!(".{}.old", hyx.manifest.id));
@@ -548,11 +596,13 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
             .and_then(|()| write_with(OpenOptions::new().create_new(true), &path, data).map(drop))
     };
     let keep = |kept: &&str| gone(fs::rename(folder.join(kept), staging.join(kept)));
+    let before = manifest_in(&folder, manifest::FILE);
     remove_tree(&old)
         .and_then(|()| private_dir(staging))
         .and_then(|()| hyx.files.iter().try_for_each(write))
         .and_then(|()| origin::write(staging, origin))
         .and_then(|()| RECORDS.iter().try_for_each(keep))
+        .and_then(|()| decisions::carry(staging, before.as_ref(), &hyx.manifest))
         .and_then(|()| gone(fs::rename(&folder, &old)))
         .and_then(|()| fs::rename(staging, &folder))
         .and_then(|()| gone(fs::remove_dir_all(&old)))
@@ -560,16 +610,20 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
 
 /// Whether `active`, the files `active_plugins` names, holds a file of the
 /// plugin `id`'s folders: its own, and the folder of each `replaces` it has
-/// had, in its manifest and in the copy its activation approved, in its
-/// folder or in one a crash left aside. An update to another `replaces`
-/// leaves the approved file active, where the Plugins screen finds no
-/// plugin for it.
+/// had, in its manifest, in its decided permissions and in the copy an
+/// earlier activation approved, in its folder or in one a crash left aside.
+/// An update to another `replaces` leaves the decided file active, where
+/// the Plugins screen finds no plugin for it.
 pub fn names_plugin(plugins: &Path, id: &str, active: &[String]) -> bool {
     let places = [plugins.join(id), plugins.join(format!(".{id}.deleting"))];
     let manifests = places
         .iter()
         .flat_map(|folder| [manifest::FILE, APPROVED].map(|name| manifest_in(folder, name)));
-    let replaced: Vec<String> = manifests.flatten().filter_map(|m| m.replaces).collect();
+    let mut replaced: Vec<String> = manifests.flatten().filter_map(|m| m.replaces).collect();
+    let decided = places
+        .iter()
+        .filter_map(|folder| decisions::read(folder).ok().flatten());
+    replaced.extend(decided.map(|decisions| decisions.package.3));
     let mut folders: Vec<&str> = replaced
         .iter()
         .filter_map(|file| manifest::replaced_folder(file))

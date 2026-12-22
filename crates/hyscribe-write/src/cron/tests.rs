@@ -415,7 +415,13 @@ async fn the_loop_runs_hyscribe_s_hooks_and_leaves_the_rest_as_php_does() {
     let action = async |conn: &mut Connection, ()| {
         act(writer, conn, &Context { now, ..cron() }, async |w, ctx| {
             for event in wp_get_ready_cron_jobs(w, ctx.now, (None, None)).await? {
-                run(w, (ctx, &no_uploads()), &event, (None, None)).await?;
+                run(
+                    w,
+                    (ctx, no_uploads().as_path().into()),
+                    &event,
+                    (None, None),
+                )
+                .await?;
             }
             Ok(())
         })
@@ -446,7 +452,13 @@ async fn running_an_event_stops_at_a_database_error() {
         },
         async |w, due| {
             for event in &due {
-                run(w, (&ctx, &no_uploads()), event, (None, None)).await?;
+                run(
+                    w,
+                    (&ctx, no_uploads().as_path().into()),
+                    event,
+                    (None, None),
+                )
+                .await?;
             }
             Ok(())
         },
@@ -704,9 +716,14 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
             recurrence: None,
         };
         assert_eq!(due.unwrap(), std::slice::from_ref(&expected));
-        run(w, (&ctx, &no_uploads()), &expected, (None, None))
-            .await
-            .unwrap();
+        run(
+            w,
+            (&ctx, no_uploads().as_path().into()),
+            &expected,
+            (None, None),
+        )
+        .await
+        .unwrap();
         assert_eq!(wp_next_scheduled(w, "ext_event", &x).await.unwrap(), None);
         assert!(answering.0.lock().unwrap().is_empty());
         wp_schedule_single_event(w, (NOW, NOW - 5), "ext_event", &x)
@@ -714,7 +731,7 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
             .unwrap();
         run(
             w,
-            (&ctx, &no_uploads()),
+            (&ctx, no_uploads().as_path().into()),
             &expected,
             (Some(&answering), None),
         )
@@ -764,13 +781,24 @@ async fn the_weekly_site_health_check_needs_its_host() {
         assert_eq!(due.len(), 1);
         // With no host the run is refused, the event kept for PHP.
         assert!(matches!(
-            run(w, (&ctx, &no_uploads()), &due[0], (None, None)).await,
+            run(
+                w,
+                (&ctx, no_uploads().as_path().into()),
+                &due[0],
+                (None, None)
+            )
+            .await,
             Err(Error::Unported(_))
         ));
         let expected = due.remove(0);
-        run(w, (&ctx, &no_uploads()), &expected, (None, Some(&checked)))
-            .await
-            .unwrap();
+        run(
+            w,
+            (&ctx, no_uploads().as_path().into()),
+            &expected,
+            (None, Some(&checked)),
+        )
+        .await
+        .unwrap();
         assert_eq!(*checked.0.lock().unwrap(), 1);
         // `wp_reschedule_event()`: again at the first weekly step from the
         // event's own time that falls after the run.

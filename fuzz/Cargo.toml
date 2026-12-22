@@ -424,6 +424,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "config_constants"
+path = "fuzz_targets/config_constants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upload_htaccess"
+path = "fuzz_targets/upload_htaccess.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "config_host_lists"
 path = "fuzz_targets/config_host_lists.rs"
 test = false
@@ -459,6 +473,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_grants"
+path = "fuzz_targets/ext_grants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_sql_delta"
 path = "fuzz_targets/ext_sql_delta.rs"
 test = false
@@ -468,6 +489,13 @@ bench = false
 [[bin]]
 name = "ext_manifest"
 path = "fuzz_targets/ext_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ext_type_args"
+path = "fuzz_targets/ext_type_args.rs"
 test = false
 doc = false
 bench = false

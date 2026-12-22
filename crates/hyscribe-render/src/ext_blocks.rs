@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Blocks an extension registered from a `block.json`: `WP_Block`'s context
+//! (`usesContext` and `providesContext`), the `render_block_context` filter
+//! and the render callback, which is handed the block as `$block`.
+
+use std::rc::Rc;
+
+use hyscribe_model::hooks::{self, ExtBlock};
+use hyscribe_phpser::{Key, Value};
+
+use crate::blocks::Block;
+use crate::registry::BlockType;
+use crate::template::Renderer;
+
+/// The most the parsed block an extension's callback is handed may weigh,
+/// its inner HTML counted; past it the callback gets no inner blocks.
+const MAX_BLOCK_ARG: usize = 256 << 10;
+
+/// An extension's block type, as the renderer holds it.
+pub(crate) struct ExtType {
+    pub(crate) name: String,
+    pub(crate) block: BlockType,
+    pub(crate) dynamic: bool,
+}
+
+fn context_value<'a>(context: &'a [(Key, Value)], name: &str) -> Option<&'a Value> {
+    let name = key(name);
+    context.iter().find(|(k, _)| *k == name).map(|(_, v)| v)
+}
+
+fn key(name: &str) -> Key {
+    Key::String(name.as_bytes().to_vec())
+}
+
+fn text(bytes: &str) -> Value {
+    Value::String(bytes.as_bytes().to_vec())
+}
+
+/// What a block weighs when it crosses: its HTML and its inner blocks'.
+fn weight(block: &Block) -> usize {
+    let own = block.inner_html.len() + block.inner_content.len() * 8 + 64;
+    own + block.inner_blocks.iter().map(weight).sum::<usize>()
+}
+
+/// Whether a block weighs more than a block may when it crosses.
+fn heavy(block: &Block) -> bool {
+    weight(block) > MAX_BLOCK_ARG
+}
+
+/// A block as it crosses to an extension: without its inner blocks where
+/// it weighs too much.
+fn crossing(block: &Block) -> Block {
+    Block {
+        inner_blocks: if heavy(block) {
+            Vec::new()
+        } else {
+            block.inner_blocks.clone()
+        },
+        ..block.clone()
+    }
+}
+
+/// `block.json`'s metadata as `register_block_type_from_metadata()` leaves
+/// it: after `block_type_metadata`, and the settings it makes of it after
+/// `block_type_metadata_settings` (the attributes, supports and context of
+/// the type), which a plugin such as WooCommerce changes for its blocks.
+pub(crate) fn filtered_metadata(metadata: Value) -> Value {
+    let metadata = if hooks::has_filter("block_type_metadata") {
+        hooks::apply_filters_taking_any("block_type_metadata", metadata.clone(), Vec::new)
+    } else {
+        metadata
+    };
+    if !hooks::has_filter("block_type_metadata_settings") {
+        return metadata;
+    }
+    let field = |name: &str, setting: &str| {
+        metadata
+            .get_str(name)
+            .map(|value| (key(setting), value.clone()))
+    };
+    let settings: Vec<(Key, Value)> = [
+        field("attributes", "attributes"),
+        field("supports", "supports"),
+        field("usesContext", "uses_context"),
+        field("providesContext", "provides_context"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let answer = hooks::apply_filters_taking_any(
+        "block_type_metadata_settings",
+        Value::Array(settings),
+        || vec![metadata.clone()],
+    );
+    let Value::Array(settings) = answer else {
+        return metadata;
+    };
+    let get = |name: &str| {
+        settings
+            .iter()
+            .find(|(k, _)| *k == key(name))
+            .map(|(_, v)| v.clone())
+    };
+    let mut fields = Vec::new();
+    for (setting, name) in [
+        ("attributes", "attributes"),
+        ("supports", "supports"),
+        ("uses_context", "usesContext"),
+        ("provides_context", "providesContext"),
+    ] {
+        if let Some(value) = get(setting) {
+            fields.push((key(name), value));
+        }
+    }
+    Value::Array(fields)
+}
+
+impl Renderer<'_> {
+    /// The block type an extension registered as `name`, found once for the
+    /// render.
+    fn ext_type(&mut self, name: &str) -> Option<Rc<ExtType>> {
+        if !hooks::has_dispatch() {
+            return None;
+        }
+        if let Some(found) = self.ext_types.get(name) {
+            return found.clone();
+        }
+        let made = hooks::block_type(name).map(
+            |ExtBlock {
+                 name,
+                 metadata,
+                 dynamic,
+             }| {
+                let block = BlockType::from_metadata(&filtered_metadata(metadata));
+                Rc::new(ExtType {
+                    name,
+                    block,
+                    dynamic,
+                })
+            },
+        );
+        self.ext_types.insert(name.to_string(), made.clone());
+        made
+    }
+
+    /// Whether an extension has a `render_block_context` callback, asked
+    /// once for the render.
+    pub(crate) fn context_filtered(&mut self) -> bool {
+        *self
+            .context_filter
+            .get_or_insert_with(|| hooks::has_filter("render_block_context"))
+    }
+
+    /// The context blocks below this point can read, by name: the post, the
+    /// query a `core/query` block provides, then what blocks of extensions
+    /// provide.
+    fn available_context(&self) -> Vec<(Key, Value)> {
+        let mut available: Vec<(Key, Value)> = Vec::new();
+        let mut put = |name: &str, value: Value| {
+            let name = key(name);
+            match available.iter_mut().find(|(k, _)| *k == name) {
+                Some((_, old)) => *old = value,
+                None => available.push((name, value)),
+            }
+        };
+        if let Some(id) = self.context.post_id {
+            if !self.hidden.contains(&"postId") {
+                put("postId", Value::Int(i64::try_from(id).unwrap_or_default()));
+            }
+            let post = self.context.site.post(id);
+            if let (Some(post), false) = (post, self.hidden.contains(&"postType")) {
+                put("postType", text(&post.post_type));
+            }
+        }
+        let (own, from) = match self.item_from.max(self.root_from) {
+            Some(from) => (None, from),
+            None => (self.context.query.as_ref(), 0),
+        };
+        if let Some(query) = own {
+            put("queryId", query.id.clone().unwrap_or(Value::Null));
+            put("query", query.query.clone());
+            if let Some(layout) = &query.display_layout {
+                put("displayLayout", layout.clone());
+            }
+            put("enhancedPagination", Value::Bool(query.enhanced_pagination));
+        }
+        for (name, value) in self.provided.get(from..).unwrap_or_default() {
+            put(name, value.clone());
+        }
+        available
+    }
+
+    /// `$block->context` of a block type: what it uses of the available
+    /// context, in the order it names it.
+    fn block_context(&self, uses: &[String]) -> Vec<(Key, Value)> {
+        let available = self.available_context();
+        let found = |name: &String| {
+            let name = key(name);
+            available.iter().find(|(k, _)| *k == name).cloned()
+        };
+        uses.iter().filter_map(found).collect()
+    }
+
+    /// `apply_filters( 'render_block_context', $context, $parsed_block,
+    /// $parent_block )` of a block, its parent given by its name and
+    /// attributes.
+    fn filter_context(&mut self, context: Vec<(Key, Value)>, block: &Block) -> Vec<(Key, Value)> {
+        let parent = match self.block_parents.last() {
+            Some((name, attributes)) => Value::Array(vec![
+                (key("name"), text(name)),
+                (key("attributes"), Value::Array(attributes.clone())),
+            ]),
+            None => Value::Null,
+        };
+        let parsed = crossing(block).to_php();
+        let answer = hooks::apply_filters_taking_any(
+            "render_block_context",
+            Value::Array(context.clone()),
+            || vec![parsed, parent],
+        );
+        match answer {
+            Value::Array(changed) => changed,
+            _ => context,
+        }
+    }
+
+    /// The `uses_context` of a block type, an extension's or core's.
+    fn uses_of(&mut self, name: &str) -> Vec<String> {
+        match self.ext_type(name) {
+            Some(ty) => ty.block.uses_context.clone(),
+            None => crate::registry::block_type(name)
+                .map(|ty| ty.uses_context.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Whether a block is rendered in an item of a post template, whose
+    /// filter of `render_block_context` sets `postType` and `postId` of each
+    /// block's context while the item renders.
+    fn in_item(&self) -> bool {
+        self.item_from.is_some()
+    }
+
+    /// What `render_block_context` is handed for `block`, as `WP_Block` has
+    /// it: a root block's default context, `postId` and `postType`; an inner
+    /// block's own `$context`, the keys it uses of what its ancestors
+    /// provide, but for a child of a post template's item, which core gives
+    /// the post's type and ID besides.
+    fn filter_input(&self, uses: &[String]) -> Vec<(Key, Value)> {
+        if self.block_parents.is_empty() {
+            return self.available_context();
+        }
+        let mut input = self.block_context(uses);
+        if self.in_item() {
+            self.with_post(&mut input);
+        }
+        input
+    }
+
+    /// `postType` and `postId` of the item's post, as the post template's
+    /// filter sets them, `postType` first.
+    fn with_post(&self, context: &mut Vec<(Key, Value)>) {
+        let id = self.context.post_id.unwrap_or_default();
+        let post_type = self.context.site.post(id).map(|post| text(&post.post_type));
+        let id = Value::Int(i64::try_from(id).unwrap_or_default());
+        for (name, value) in [("postType", post_type), ("postId", Some(id))] {
+            let Some(value) = value else {
+                continue;
+            };
+            match context.iter_mut().find(|(k, _)| *k == key(name)) {
+                Some((_, old)) => *old = value,
+                None => context.push((key(name), value)),
+            }
+        }
+    }
+
+    /// `render_block()` of a block with an extension filtering
+    /// `render_block_context`. A root block is handed `postId` and
+    /// `postType`, an inner block its own context; the answer is the
+    /// block's context, and what the blocks below it have available, with
+    /// the keys the block uses restored where the filter took them out.
+    pub(crate) fn render_filtered(&mut self, block: &Block) -> Vec<u8> {
+        let name = block.name.clone().unwrap_or_default();
+        let uses = self.uses_of(&name);
+        let root = self.block_parents.is_empty();
+        let input = self.filter_input(&uses);
+        let answered = self.filter_context(input, block);
+        // What the ancestors provide, which a root block has none of; the
+        // blocks of a post template's item start from nothing.
+        let parent = if root {
+            Vec::new()
+        } else {
+            self.available_context()
+        };
+        let provided = self.provided.len();
+        let outer = self.context.post_id;
+        let hidden = self.hidden.len();
+        if root {
+            // A root block's answer is all the blocks below it have.
+            for name in ["postId", "postType"] {
+                if context_value(&answered, name).is_none() {
+                    self.hidden.push(name);
+                }
+            }
+        }
+        for (name, value) in &answered {
+            if let Key::String(name) = name {
+                self.provided
+                    .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
+            }
+        }
+        if let Some(Value::Int(id)) = context_value(&answered, "postId") {
+            let id = u64::try_from(*id).ok().and_then(std::num::NonZeroU64::new);
+            self.context.post_id = id.map(std::num::NonZeroU64::get).or(outer);
+        }
+        let mut context: Vec<(Key, Value)> = if root { Vec::new() } else { answered.clone() };
+        // `refresh_context_dependents()`: what the block uses, of what its
+        // ancestors provide as the answer overrides it.
+        for used in &uses {
+            let found = context_value(&answered, used).or_else(|| context_value(&parent, used));
+            if let Some(value) = found.cloned() {
+                match context.iter_mut().find(|(k, _)| *k == key(used)) {
+                    Some((_, old)) => *old = value,
+                    None => context.push((key(used), value)),
+                }
+            }
+        }
+        self.filtered = Some(context);
+        // The attributes go to the filters of the block's children unless the
+        // block weighs more than a block may when it crosses.
+        let attributes = block
+            .attrs
+            .clone()
+            .filter(|_| !heavy(block))
+            .unwrap_or_default();
+        self.block_parents.push((name, attributes));
+        let html = self.render_block(block);
+        self.block_parents.pop();
+        self.filtered = None;
+        self.context.post_id = outer;
+        self.provided.truncate(provided);
+        self.hidden.truncate(hidden);
+        html
+    }
+
+    /// An extension's block rendered: its inner blocks rendered with the
+    /// context it provides, then its render callback. `None` for a block no
+    /// extension registered.
+    pub(crate) fn extension_block(&mut self, block: &Block, name: &str) -> Option<Vec<u8>> {
+        let ty = self.ext_type(name)?;
+        let parsed = block.attrs.as_deref().unwrap_or_default();
+        let attributes = Value::Array(ty.block.prepare(parsed));
+        let context = match self.filtered.take() {
+            Some(context) => context,
+            None => {
+                let mut context = self.block_context(&ty.block.uses_context);
+                if self.in_item() {
+                    self.with_post(&mut context);
+                }
+                context
+            }
+        };
+        let before = self.provided.len();
+        for (name, attribute) in &ty.block.provides_context {
+            if let Some(value) = attributes.get_str(attribute) {
+                self.provided.push((name.clone(), value.clone()));
+            }
+        }
+        let content = self.saved_markup(block);
+        self.provided.truncate(before);
+        if !ty.dynamic {
+            return Some(content);
+        }
+        let given = crossing(block);
+        let arg = Value::Array(vec![
+            (key("name"), text(&ty.name)),
+            (key("attributes"), attributes.clone()),
+            (key("context"), Value::Array(context)),
+            (key("parsed_block"), given.to_php()),
+            (key("inner_html"), Value::String(block.inner_html.clone())),
+        ]);
+        let answer = hooks::render_block(&ty.name, [attributes, Value::String(content), arg]);
+        Some(answer.map(|html| html.to_php_string()).unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests;

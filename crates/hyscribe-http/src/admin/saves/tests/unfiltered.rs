@@ -88,6 +88,9 @@ impl Acting for Unfiltered {
     fn create_nonce(&self, _: &str) -> String {
         NONCE.into()
     }
+    fn added_image_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn constants(&self) -> hyscribe_config::Constants {
         hyscribe_config::Constants {
             disallow_unfiltered_html: false,
@@ -100,8 +103,8 @@ impl Acting for Unfiltered {
     fn shown(&self) -> crate::extensions::Shown {
         crate::extensions::Shown::default()
     }
-    fn nonce_state(&self, _: &[u8], _: &str) -> u8 {
-        unreachable!()
+    fn nonce_state(&self, nonce: &[u8], _: &str) -> u8 {
+        u8::from(nonce == NONCE.as_bytes())
     }
     fn logged_in(&self) -> bool {
         unreachable!()
@@ -112,14 +115,18 @@ impl Acting for Unfiltered {
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         unreachable!()
     }
-    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         unreachable!()
+    }
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+        None
     }
     fn account_made(&self, _: &str) {
         unreachable!()
     }
+    /// The site makes no extension's database account.
     fn made_accounts(&self) -> Vec<String> {
-        unreachable!()
+        Vec::new()
     }
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()

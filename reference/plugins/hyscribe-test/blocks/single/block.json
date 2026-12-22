@@ -1,0 +1,12 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/single",
+	"title": "Test single instance block",
+	"category": "widgets",
+	"attributes": {
+		"label": { "type": "string", "default": "single" }
+	},
+	"supports": { "multiple": false },
+	"usesContext": [ "postId", "postType", "queryId", "query" ],
+	"blockHooks": { "core/post-content": "lastChild" }
+}

@@ -149,6 +149,69 @@ pub fn core_widgets() -> impl Iterator<Item = &'static str> {
     WIDGETS.iter().map(|widget| widget.id_base)
 }
 
+/// A registered core widget: its ID, `id_base` and instance number.
+pub struct RegisteredWidget {
+    /// `{id_base}-{number}`.
+    pub id: Vec<u8>,
+    /// Its class's `id_base`.
+    pub base: &'static str,
+    /// The instance number.
+    pub number: Vec<u8>,
+    /// The stored instance, none for a widget registered without one.
+    pub instance: Option<Value>,
+}
+
+/// `$wp_registered_widgets` as `WP_Widget::_register()` registers the core
+/// widgets, from the options `option` reads: each stored instance, else
+/// instance 1; `None` where `get_settings()` would store the settings,
+/// missing or in the old form.
+pub fn registered_widgets(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Option<Vec<RegisteredWidget>> {
+    let mut widgets = Vec::new();
+    for base in core_widgets() {
+        let settings = widget_settings(option, base)?;
+        let numbered = settings
+            .into_iter()
+            .map(|(key, instance)| (key.to_php_string(), Some(instance)))
+            .filter(|(number, _)| Value::String(number.clone()).is_numeric());
+        let mut numbered: Vec<(Vec<u8>, Option<Value>)> = numbered.collect();
+        if numbered.is_empty() {
+            numbered.push((b"1".to_vec(), None));
+        }
+        widgets.extend(
+            numbered
+                .into_iter()
+                .map(|(number, instance)| RegisteredWidget {
+                    id: [base.as_bytes(), b"-", &number].concat(),
+                    base,
+                    number,
+                    instance,
+                }),
+        );
+    }
+    Some(widgets)
+}
+
+/// `get_settings()` of the widget `base`, whose numbered entries are its
+/// instances; `None` where it would store them, missing or in the old form.
+fn widget_settings(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+    base: &str,
+) -> Option<Vec<(Key, Value)>> {
+    let stored = option(&format!("widget_{base}"))?;
+    let settings = match maybe_unserialize(&stored) {
+        Maybe::Value(Value::Array(settings)) => settings,
+        Maybe::Value(Value::Bool(false)) | Maybe::Invalid(_) => return None,
+        _ => Vec::new(),
+    };
+    let multi = Key::String(b"_multiwidget".to_vec());
+    if !settings.is_empty() && !settings.iter().any(|(key, _)| *key == multi) {
+        return None;
+    }
+    Some(settings)
+}
+
 /// The markup a widget is wrapped in: a sidebar's, or `the_widget()`'s.
 #[derive(Default)]
 pub(crate) struct Args {

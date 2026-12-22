@@ -256,6 +256,16 @@ pub trait Site {
         None
     }
 
+    /// The post types the active extensions registered, in order.
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &[]
+    }
+
+    /// The taxonomies the active extensions registered, in order.
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &[]
+    }
+
     /// Where embeds may fetch from: nowhere, as sites without a
     /// client fetch nothing.
     fn embed_hosts(&self) -> &EmbedHosts {
@@ -287,6 +297,12 @@ pub trait Site {
     /// which keeps `custom_css_post_id` -1 in its mods for none, written in
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
+
+    /// The sizes the active theme and the extensions add with
+    /// `add_image_size()`, in the order added; none by default.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        Vec::new()
+    }
 
     /// `wp_print_head_scripts()`, or `wp_print_footer_scripts()` in the
     /// `footer`, of the scripts the extensions enqueued, after the core
@@ -432,6 +448,20 @@ impl Taxonomy {
     }
 }
 
+/// What the post type object of an extension's type answers on its
+/// archive: `labels->name`, `has_archive`, `hierarchical` and `public`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostTypeObject {
+    /// `labels->name`.
+    pub label: Vec<u8>,
+    /// `has_archive`: the archive's slug.
+    pub has_archive: Vec<u8>,
+    /// `hierarchical`.
+    pub hierarchical: bool,
+    /// `public`.
+    pub public: bool,
+}
+
 /// The archives the default install has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Archive {
@@ -449,6 +479,12 @@ pub enum Archive {
     /// An author's (`is_author()`): `get_queried_object_id()`, which
     /// `(int) get_query_var( 'author' )` gives, and that user, if any.
     Author(i64, Option<User>),
+    /// An extension's post type's (`is_post_type_archive()`): its name and
+    /// its object.
+    PostType(String, PostTypeObject),
+    /// A term of an extension's taxonomy (`is_tax()`): the taxonomy, its
+    /// `labels->singular_name`, and the term.
+    Custom(String, Vec<u8>, Option<Term>),
 }
 
 impl Archive {
@@ -459,4 +495,17 @@ impl Archive {
             _ => None,
         }
     }
+
+    /// The queried term of a term archive, core's or an extension's, with
+    /// its taxonomy's name.
+    pub fn queried_term(&self) -> Option<(&str, &Term)> {
+        match self {
+            Archive::Term(taxonomy, Some(term)) => Some((taxonomy.name(), term)),
+            Archive::Custom(taxonomy, _, Some(term)) => Some((taxonomy, term)),
+            _ => None,
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;

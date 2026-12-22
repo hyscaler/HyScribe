@@ -31,7 +31,7 @@ pub struct Saved {
 
 /// An image being edited.
 pub struct Editor<'a> {
-    image: Pixels,
+    pub(crate) image: Pixels,
     kept: Kept,
     /// The file's path within the uploads folder.
     file: String,
@@ -121,6 +121,13 @@ impl<'a> Editor<'a> {
         true
     }
 
+    /// `crop( $src_x, $src_y, $src_w, $src_h )` as the edit route calls
+    /// it, with no destination size: `cropImage()` alone, none of
+    /// `crop()`'s resize, the rectangle kept within the image.
+    pub fn trim(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        self.image = self.image.crop(x, y, width, height);
+    }
+
     /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`.
     pub fn crop(&mut self, (x, y, width, height): (u32, u32, u32, u32), target: (u32, u32)) {
         let size = self.size();
@@ -136,6 +143,27 @@ impl<'a> Editor<'a> {
     pub fn rotate(&mut self, angle: u32) {
         let quarters = (angle / 90 % 4) as u8;
         self.image = self.image.rotate(4 - quarters);
+    }
+
+    /// `rotate( $angle )` by an angle that is no quarter turn, onto the
+    /// canvas of `size` that [`crate::modifiers::resolve`] made for it:
+    /// `degrees` is what Imagick is given, clockwise. The image has an
+    /// alpha channel afterwards, and is no palette image.
+    pub fn turn(&mut self, degrees: f64, size: (u32, u32)) {
+        self.image = self.image.turn(degrees, size);
+        self.kept.indexed = false;
+    }
+
+    /// A crop of a rectangle wholly before the first pixel: one transparent
+    /// white pixel, with an alpha channel and no palette.
+    pub fn blank(&mut self) {
+        self.image = Pixels {
+            width: 1,
+            height: 1,
+            channels: 4,
+            data: vec![255, 255, 255, 0],
+        };
+        self.kept.indexed = false;
     }
 
     /// `flip( $horz, $vert )`: `$horz` upside down, `$vert` left to right.
@@ -187,10 +215,20 @@ impl<'a> Editor<'a> {
         format!("{dir}{stem}{suffix}.{}", ext.to_lowercase())
     }
 
+    /// The image as its type's file, at the editor's quality.
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        codec::encode(&self.image, self.mime, self.quality, &self.kept)
+    }
+
+    /// The image's MIME type.
+    pub fn mime(&self) -> &'static str {
+        self.mime
+    }
+
     /// `save( $filename )`, or `_save()` at the generated name.
     pub fn save(&self, path: Option<String>) -> Result<Saved, Error> {
         let path = path.unwrap_or_else(|| self.generate_filename(None));
-        let bytes = codec::encode(&self.image, self.mime, self.quality, &self.kept)?;
+        let bytes = self.encode()?;
         let file = self.hooks.image_make_intermediate_size(path.clone());
         let file = file.rsplit('/').next().unwrap_or_default().to_string();
         let (width, height) = self.size();

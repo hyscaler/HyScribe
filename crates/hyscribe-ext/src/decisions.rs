@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The site owner's decisions on a plugin's grant items (ADR 0032), kept in
+//! `plugins/<id>/grants.txt`: each item approved or refused, when, and by
+//! whom. An item of the manifest with no decision is pending, and pending
+//! is withheld as refused is. Read strictly: a file that does not read
+//! counts as every item refused. Written whole, under the install lock.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Read};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+use crate::installed::{self, APPROVED, Installed};
+use crate::manifest::{self, Kind, Manifest};
+use crate::{Grants, Limits, faults, items, signature};
+
+/// The file's name in the plugin's folder; a package cannot hold one.
+pub const FILE: &str = "grants.txt";
+
+/// The first line, which names the format.
+const HEADER: &str = "hyscribe-grants 1";
+
+/// The most of the file read, in bytes.
+pub const MAX_BYTES: u64 = 64 << 10;
+
+/// Why a save is refused when the manifest changed since the form showed it.
+pub const STALE: &str =
+    "the plugin was updated since its permissions were shown: look at them again";
+
+/// An owner's decision on one item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Approved: the item is granted.
+    Approve,
+    /// Refused: the item is withheld.
+    Refuse,
+}
+
+impl Decision {
+    fn word(self) -> &'static str {
+        match self {
+            Decision::Approve => "approve",
+            Decision::Refuse => "refuse",
+        }
+    }
+}
+
+/// One decision, with when it was made (Unix seconds) and the deciding
+/// user's ID, `0` for the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Decided {
+    /// Approved or refused.
+    pub decision: Decision,
+    /// When.
+    pub at: u64,
+    /// By whom.
+    pub user: u64,
+}
+
+/// What `grants.txt` holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decisions {
+    /// The manifest the decisions were last made against: the plugin's id,
+    /// its version, the SHA-256 of its manifest file and the plugin file it
+    /// stands in for, which a delete checks `active_plugins` for.
+    pub package: (String, String, String, String),
+    /// Each item decided.
+    pub items: BTreeMap<String, Decided>,
+}
+
+/// Where an item of the installed manifest stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Approved: granted.
+    Approved,
+    /// Refused: withheld.
+    Refused,
+    /// Not decided yet: withheld until it is.
+    Pending,
+}
+
+/// Lowercase hexadecimal of 64 digits.
+fn sha256_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl Decisions {
+    /// Reads the file as [`Decisions::text`] writes it; `None` for anything
+    /// else: an unknown record, an item that does not parse, two lines for
+    /// one item, a missing header or package line, or more than
+    /// [`MAX_BYTES`].
+    pub fn parse(bytes: &[u8]) -> Option<Decisions> {
+        (bytes.len() as u64 <= MAX_BYTES).then_some(())?;
+        let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+        let mut lines = text.split('\n');
+        (lines.next() == Some(HEADER)).then_some(())?;
+        let package = lines.next()?.strip_prefix("package ")?;
+        let [id, version, sha256, file] = package.split(' ').collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let named = manifest::slug(id) && manifest::version(version) && sha256_hex(sha256);
+        (named && manifest::replaced_folder(file).is_some()).then_some(())?;
+        let mut items = BTreeMap::new();
+        for line in lines {
+            let [decision, item, at, user] = line.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let decision = match decision {
+                "approve" => Decision::Approve,
+                "refuse" => Decision::Refuse,
+                _ => return None,
+            };
+            items::named(item).then_some(())?;
+            let (at, user) = (faults::seconds(at)?, faults::seconds(user)?);
+            let decided = Decided { decision, at, user };
+            items
+                .insert(item.to_owned(), decided)
+                .is_none()
+                .then_some(())?;
+        }
+        let package = (id.to_owned(), version.to_owned(), sha256.to_owned());
+        let package = (package.0, package.1, package.2, file.to_owned());
+        Some(Decisions { package, items })
+    }
+
+    /// The file as it is written.
+    pub fn text(&self) -> String {
+        let (id, version, sha256, file) = &self.package;
+        let mut text = format!("{HEADER}\npackage {id} {version} {sha256} {file}\n");
+        for (item, decided) in &self.items {
+            let word = decided.decision.word();
+            let _ = writeln!(text, "{word} {item} {} {}", decided.at, decided.user);
+        }
+        text
+    }
+
+    /// The items approved.
+    pub fn approved(&self) -> BTreeSet<String> {
+        let approved = self.items.iter();
+        let approved = approved.filter(|(_, decided)| decided.decision == Decision::Approve);
+        approved.map(|(item, _)| item.clone()).collect()
+    }
+}
+
+/// Whether `path` is a link, or not there at all.
+fn link(path: &Path) -> bool {
+    fs::symlink_metadata(path).map_or(true, |meta| meta.file_type().is_symlink())
+}
+
+/// The bytes of the plain file `path`, at most one past [`MAX_BYTES`]: a
+/// link is not followed, and anything but a plain file is refused.
+fn read_plain(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        // A pipe in its place would block the read; a link fails to open.
+        options.custom_flags(
+            OFlags::NOFOLLOW
+                .union(OFlags::NONBLOCK)
+                .bits()
+                .cast_signed(),
+        );
+    }
+    #[cfg(not(unix))]
+    if link(path) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let file = options.open(path)?;
+    let plain = file.metadata().is_ok_and(|meta| meta.is_file());
+    plain.then_some(()).ok_or(ErrorKind::InvalidInput)?;
+    let mut bytes = Vec::new();
+    let read = file.take(MAX_BYTES + 1).read_to_end(&mut bytes);
+    read.map(|_| bytes)
+}
+
+/// The decisions in `folder`: none when there is no file; an error saying
+/// why for one that does not read, which counts as every item refused.
+/// Neither the folder nor the file is followed if it is a link.
+pub fn read(folder: &Path) -> Result<Option<Decisions>, String> {
+    let path = folder.join(FILE);
+    let unread = || format!("{} does not read", path.display());
+    if link(folder) {
+        return Err(unread());
+    }
+    match read_plain(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(unread()),
+        Ok(bytes) => Decisions::parse(&bytes).map(Some).ok_or_else(unread),
+    }
+}
+
+/// The items approved of `installed`'s manifest: none at all when it was
+/// never approved. A folder an earlier version approved whole, with its
+/// `approved.ext.toml` and no `grants.txt`, has every item of that copy
+/// approved but the [`renewed`] ones, as if the copy were the old version.
+pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, String> {
+    let all = items::of(&installed.manifest);
+    let kept = |approved: BTreeSet<String>| Some(&approved & &all);
+    match read(&installed.folder)? {
+        Some(decisions) => Ok(kept(decisions.approved())),
+        None => Ok(migrated(installed).and_then(kept)),
+    }
+}
+
+/// The items `approved.ext.toml` approves, read as [`approved`] reads it.
+fn migrated(installed: &Installed) -> Option<BTreeSet<String>> {
+    let copy = installed::manifest_in(&installed.folder, APPROVED)?;
+    Some(&items::of(&copy) - &renewed(Some(&copy), &installed.manifest))
+}
+
+/// What the plugin `installed` runs with: the grants and limits of its
+/// approved items, none when it was never approved, and an error naming a
+/// mandatory item that is not approved. Decisions that do not read count
+/// as every item refused.
+pub fn effective(installed: &Installed) -> Result<Option<(Grants, Limits)>, String> {
+    let approved = approved(installed).unwrap_or_else(|_| Some(BTreeSet::new()));
+    approved
+        .map(|approved| items::granted(&installed.manifest, &approved))
+        .transpose()
+}
+
+/// Each item of `installed`'s manifest with where it stands, and why its
+/// decisions do not read if they do not, when every item counts as refused.
+pub fn states(installed: &Installed) -> (BTreeMap<String, State>, Option<String>) {
+    let all = items::of(&installed.manifest);
+    let each = |state: &dyn Fn(&str) -> State| {
+        let all = all.iter();
+        all.map(|item| (item.clone(), state(item))).collect()
+    };
+    match read(&installed.folder) {
+        Err(why) => (each(&|_| State::Refused), Some(why)),
+        Ok(Some(decisions)) => {
+            let state = |item: &str| match decisions.items.get(item) {
+                Some(decided) if decided.decision == Decision::Approve => State::Approved,
+                Some(_) => State::Refused,
+                None => State::Pending,
+            };
+            (each(&state), None)
+        }
+        Ok(None) => {
+            let migrated = migrated(installed).unwrap_or_default();
+            let state = |item: &str| match migrated.contains(item) {
+                true => State::Approved,
+                false => State::Pending,
+            };
+            (each(&state), None)
+        }
+    }
+}
+
+/// What a decision asks to record.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked<'a> {
+    /// The items to approve.
+    pub approve: &'a BTreeSet<String>,
+    /// The items to refuse.
+    pub refuse: &'a BTreeSet<String>,
+    /// The SHA-256 of the manifest the decider was shown, if a form showed one.
+    pub seen: Option<&'a str>,
+    /// The deciding user's ID, `0` for the command line.
+    pub user: u64,
+    /// When, in Unix seconds.
+    pub at: u64,
+}
+
+/// The time now, in Unix seconds, as decisions are dated.
+pub fn now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
+/// The SHA-256 of `installed`'s manifest file as it stands.
+pub fn manifest_sha256(installed: &Installed) -> Result<String, String> {
+    let path = installed.folder.join(manifest::FILE);
+    let bytes = installed::read_at_most(&path, manifest::MAX_BYTES);
+    let bytes = bytes.map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(signature::sha256(&bytes))
+}
+
+/// Records decisions on the plugin `id` in `plugins`: each item asked must
+/// be one its manifest asks for, none both approved and refused, and no
+/// mandatory one refused. Items not named keep their decisions, those the
+/// manifest no longer has are dropped, and `approved.ext.toml` goes once
+/// the file is written. Held under the install lock, so no install swaps
+/// the plugin in between. It answers the decisions written.
+pub fn decide(plugins: &Path, id: &str, asked: Asked<'_>) -> Result<Decisions, String> {
+    let _lock =
+        installed::lock(plugins).map_err(|e| format!("cannot lock {}: {e}", plugins.display()))?;
+    let installed = installed::read(plugins, id, Kind::Plugin)
+        .filter(|_| !link(&plugins.join(id)))
+        .ok_or_else(|| format!("{id} is not an installed plugin"))?;
+    manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, sha256))
+}
+
+/// [`decide`] of `installed`, whose manifest's SHA-256 is `sha256`.
+fn record(installed: &Installed, asked: Asked<'_>, sha256: String) -> Result<Decisions, String> {
+    let id = &installed.manifest.id;
+    if asked.seen.is_some_and(|seen| seen != sha256) {
+        return Err(STALE.into());
+    }
+    let all = items::of(&installed.manifest);
+    let named = asked.approve.iter().chain(asked.refuse);
+    if let Some(item) = named.clone().find(|item| !all.contains(*item)) {
+        return Err(format!("{item} is not a permission {id} asks for"));
+    }
+    if let Some(item) = asked.approve.intersection(asked.refuse).next() {
+        return Err(format!("{item} cannot be both approved and refused"));
+    }
+    let mandatory = items::mandatory(&installed.manifest);
+    if let Some(item) = asked.refuse.intersection(&mandatory).next() {
+        return Err(format!(
+            "{item} is required by {id}: it does not run without it, so it cannot be refused"
+        ));
+    }
+    let mut decided = match read(&installed.folder) {
+        Ok(Some(decisions)) => decisions.items,
+        // An earlier whole approval is kept as the decisions of today.
+        Ok(None) => migrated(installed)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| {
+                let decision = Decision::Approve;
+                let decided = Decided {
+                    decision,
+                    at: asked.at,
+                    user: 0,
+                };
+                (item, decided)
+            })
+            .collect(),
+        // Decided anew over a file that does not read.
+        Err(_) => BTreeMap::new(),
+    };
+    decided.retain(|item, _| all.contains(item));
+    let (user, at) = (asked.user, asked.at);
+    for (items, decision) in [
+        (asked.approve, Decision::Approve),
+        (asked.refuse, Decision::Refuse),
+    ] {
+        for item in items {
+            decided.insert(item.clone(), Decided { decision, at, user });
+        }
+    }
+    let manifest = &installed.manifest;
+    let decisions = Decisions {
+        package: (
+            manifest.id.clone(),
+            manifest.version.clone(),
+            sha256,
+            manifest.replaces.clone().unwrap_or_default(),
+        ),
+        items: decided,
+    };
+    let folder = &installed.folder;
+    let written = installed::replace(&folder.join(FILE), decisions.text().as_bytes());
+    let removed = written.and_then(|()| installed::gone(fs::remove_file(folder.join(APPROVED))));
+    removed.map_err(|e| format!("cannot write {}: {e}", folder.join(FILE).display()))?;
+    Ok(decisions)
+}
+
+/// The items whose decisions an update from `old` to `new` drops, so
+/// they wait for approval again: `limits` when the limits change, and each
+/// item `new` makes mandatory that `old` did not, which the owner approved
+/// as one they could later refuse. With no `old` manifest, all of those.
+pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
+    let mut renewed = match old {
+        Some(old) => &new.requires - &old.requires,
+        None => new.requires.clone(),
+    };
+    if old.is_none_or(|old| old.limits != new.limits) {
+        renewed.insert(items::LIMITS.to_owned());
+    }
+    renewed
+}
+
+/// What an update keeps of the decisions carried into `staging`, its new
+/// folder before the swap: those of [`renewed`] items are dropped.
+pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> std::io::Result<()> {
+    let Ok(Some(mut decisions)) = read(staging) else {
+        return Ok(());
+    };
+    let before = decisions.items.len();
+    let renewed = renewed(old, new);
+    decisions.items.retain(|item, _| !renewed.contains(item));
+    if decisions.items.len() == before {
+        return Ok(());
+    }
+    installed::replace(&staging.join(FILE), decisions.text().as_bytes())
+}
+
+/// The items `installed` would run with once `new` replaced its manifest:
+/// its approved items less the [`renewed`] ones. What an update checks a
+/// new version's mandatory items against.
+pub fn kept_through(installed: &Installed, new: &Manifest) -> BTreeSet<String> {
+    let approved = approved(installed).ok().flatten().unwrap_or_default();
+    &approved - &renewed(Some(&installed.manifest), new)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -7,7 +7,9 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hyscribe_ext::{Extensions, Fault, Host, Limits, Package, Request, Runtime, Site, installed};
+use hyscribe_ext::{
+    Extensions, Fault, Host, Limits, Package, Request, Runtime, Site, decisions, installed, items,
+};
 use hyscribe_phpser::Value;
 
 mod guest;
@@ -57,7 +59,15 @@ fn the_content_10000_times() -> Result<(), Fault> {
     written.map_err(|e| Fault::Refused(e.to_string()))?;
     let file = "hyscribe-test/hyscribe-test.php";
     let found = installed::find(plugins.path(), file).ok_or(Fault::Disabled)?;
-    installed::approve(&found).map_err(|e| Fault::Refused(e.to_string()))?;
+    let every = items::of(&found.manifest);
+    let asked = decisions::Asked {
+        approve: &every,
+        refuse: &Default::default(),
+        seen: None,
+        user: 0,
+        at: decisions::now(),
+    };
+    decisions::decide(plugins.path(), &found.manifest.id, asked).map_err(Fault::Refused)?;
     let runtime = Runtime::new(plugins.path(), plugins.path());
     let files = [file.to_string()];
     let started = Instant::now();

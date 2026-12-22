@@ -333,8 +333,8 @@ fn request_columns(args: &RequestsArgs) -> [Column; 5] {
             initial: None,
         })
     };
-    let column = |key, label: &str, sort| Column {
-        key,
+    let column = |key: &'static str, label: &str, sort| Column {
+        key: key.into(),
         label: label.into(),
         sort,
         primary: false,
@@ -371,7 +371,7 @@ impl RequestsForm<'_> {
         let shown = self
             .columns
             .iter()
-            .filter(|c| !self.hidden.contains(&c.key))
+            .filter(|c| !self.hidden.contains(&c.key.as_str()))
             .count();
         let rows = if has_items {
             rows
@@ -478,6 +478,16 @@ pub fn privacy_requests(
     args: &RequestsArgs,
     request: &Request,
 ) -> Option<Answer> {
+    // `erase-personal-data.php` asks for `delete_users` as well as its menu's
+    // capability, and answers with `wp_die()`'s default status.
+    if matches!(requests, Requests::Erase)
+        && site.can("erase_others_personal_data")
+        && !site.can("delete_users")
+    {
+        return Some(Answer::Died(
+            "Sorry, you are not allowed to erase personal data on this site.",
+        ));
+    }
     if requests::stale(site) {
         return None;
     }

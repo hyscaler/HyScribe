@@ -1,0 +1,11 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/hooked",
+	"title": "Test hooked block",
+	"category": "widgets",
+	"attributes": {
+		"label": { "type": "string", "default": "unset" }
+	},
+	"usesContext": [ "postId", "postType", "queryId", "query" ],
+	"blockHooks": { "core/post-title": "after", "core/post-content": "lastChild" }
+}

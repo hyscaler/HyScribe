@@ -25,7 +25,6 @@ fn tables_are_named_as_wordpress_names_them() {
 #[test]
 fn a_set_holds_the_tables_added() {
     let set = Tables::NONE.with(Table::Posts).with(Table::Links);
-    assert_eq!(set.union(set), set);
     assert!(set.contains(Table::Posts) && set.contains(Table::Links));
     assert!(!set.contains(Table::Postmeta));
     assert!(!set.is_empty() && Tables::NONE.is_empty());
@@ -33,8 +32,7 @@ fn a_set_holds_the_tables_added() {
         set.tables().collect::<Vec<_>>(),
         [Table::Posts, Table::Links]
     );
-    let other = Tables::NONE.with(Table::Options);
-    assert_eq!(set.union(other).tables().count(), 3);
+    assert_eq!(set.with(Table::Options).tables().count(), 3);
     assert_eq!(Tables::ALL.tables().collect::<Vec<_>>(), Table::ALL);
 }
 
@@ -89,7 +87,7 @@ fn a_change_moves_the_generations_of_its_tables_and_is_heard() {
     }));
     let posts = Tables::NONE.with(Table::Posts);
     let options = Tables::NONE.with(Table::Options);
-    let both = posts.union(options);
+    let both = posts.with(Table::Options);
     assert_eq!(site.generation(both), 0);
     let mut changes = Changes::default();
     changes.unnamed(Table::Posts);
@@ -256,21 +254,15 @@ fn configured_settings_go_to_every_site() {
     std::fs::remove_file(&path).unwrap();
     let heard = Arc::new(AtomicU64::new(0));
     let count = Arc::clone(&heard);
-    on_change(
-        &config,
-        Box::new(move |_| {
-            count.fetch_add(1, Ordering::SeqCst);
-        }),
-    );
+    Site::of(&config).listen(Box::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
     let again = config.clone();
-    on_change(
-        &config,
-        Box::new(move |changes| {
-            if changes.loud && !changes.options.is_empty() {
-                flush(&again);
-            }
-        }),
-    );
+    Site::of(&config).listen(Box::new(move |changes| {
+        if changes.loud && !changes.options.is_empty() {
+            flush(&again);
+        }
+    }));
     flush(&config);
     assert_eq!(heard.load(Ordering::SeqCst), 1);
     let mut nested = Changes::everything();

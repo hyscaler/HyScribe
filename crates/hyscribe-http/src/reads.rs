@@ -226,6 +226,14 @@ impl RenderSite for Reads<'_> {
         &self.site.embed_hosts
     }
 
+    fn post_types(&self) -> &[hyscribe_render::types::PostType] {
+        &self.site.rewriter.post_types
+    }
+
+    fn taxonomies(&self) -> &[hyscribe_render::types::Taxonomy] {
+        &self.site.rewriter.taxonomies
+    }
+
     fn update_post_meta(&self, post_id: u64, key: &str, value: &[u8]) {
         write(self.site, self, Write::Meta(post_id, key, value));
         if self.site.writer.is_some() {
@@ -255,6 +263,10 @@ impl RenderSite for Reads<'_> {
         running.map_or_else(Vec::new, |running| {
             running.theme.print_scripts(footer, printed)
         })
+    }
+
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
     }
 
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {

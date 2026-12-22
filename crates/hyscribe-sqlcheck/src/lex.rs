@@ -71,6 +71,7 @@ pub(crate) fn parse(query: &Prepared, printed: bool) -> Result<Statement, Refuse
             "parentheses nested more than {limit} deep"
         )));
     }
+    share_mode(&mut out);
     let mut statements = Parser::new(&dialect)
         .with_recursion_limit(limit)
         .with_tokens_with_locations(out)
@@ -79,6 +80,34 @@ pub(crate) fn parse(query: &Prepared, printed: bool) -> Result<Statement, Refuse
     match (statements.pop(), statements.is_empty()) {
         (Some(statement), true) => Ok(statement),
         _ => Err(invalid("not exactly one statement".into())),
+    }
+}
+
+/// Reads MySQL's and MariaDB's `LOCK IN SHARE MODE`, which the parser does
+/// not know, as its `FOR SHARE`. No other statement has the four words in
+/// turn unquoted: `IN` takes a parenthesis.
+fn share_mode(tokens: &mut [TokenWithSpan]) {
+    let is = |token: &Token, name: &str| match token {
+        Token::Word(word) => word.quote_style.is_none() && word.value.eq_ignore_ascii_case(name),
+        _ => false,
+    };
+    let mut tokens: Vec<&mut Token> = tokens
+        .iter_mut()
+        .map(|token| &mut token.token)
+        .filter(|token| !matches!(token, Token::Whitespace(_)))
+        .collect();
+    for at in 0..tokens.len() {
+        if let Some([first, second, third, fourth]) = tokens.get_mut(at..at + 4)
+            && is(first, "LOCK")
+            && is(second, "IN")
+            && is(third, "SHARE")
+            && is(fourth, "MODE")
+        {
+            **first = Token::make_keyword("FOR");
+            **second = Token::make_keyword("SHARE");
+            **third = Token::Whitespace(Whitespace::Space);
+            **fourth = Token::Whitespace(Whitespace::Space);
+        }
     }
 }
 

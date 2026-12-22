@@ -11,9 +11,9 @@ use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 use crate::Tables;
 
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
-/// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]` and SDK
-/// 0.6's `[request]` and `[users]` and SDK 0.7's `[database]`, once the
-/// administrator approved them.
+/// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]`, 0.6's
+/// `[request]` and `[users]`, 0.7's `[database]` and 0.9's `[headers]`, once
+/// the administrator approved them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     /// `[hooks] actions`: actions it adds callbacks to, cron hooks among them.
@@ -55,6 +55,15 @@ pub struct Grants {
     /// `[roles] capabilities`: the capabilities it gives or takes from any
     /// role, its own included.
     pub capabilities: BTreeSet<String>,
+    /// `[roles] core_capabilities`: WordPress's own capabilities its roles
+    /// may hold, each one of [`ROLE_CEILING`].
+    pub core_capabilities: BTreeSet<String>,
+    /// `[roles] copy_from`: the roles whose capabilities its roles copy or
+    /// are brought in line with (SDK 0.9).
+    pub copy_from: BTreeSet<String>,
+    /// `[capabilities] core_posts`: the WordPress post types it inserts in
+    /// `activate` and `upgrade`, `page` alone.
+    pub core_posts: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
@@ -71,6 +80,9 @@ pub struct Grants {
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
+    /// `[capabilities] image_sizes`: the image sizes it adds with
+    /// `add_image_size()` (SDK 0.8).
+    pub image_sizes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -78,6 +90,26 @@ pub struct Grants {
     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
+    /// `[constants] read`: the constants it reads, never a secret.
+    pub constants: BTreeSet<String>,
+    /// `[uploads] files`: files it places in the uploads folder, as paths
+    /// within it.
+    pub upload_files: BTreeSet<String>,
+    /// `[uploads] folders`: folders of its own in the uploads folder, which
+    /// it makes, keeps from the web and places files in.
+    pub upload_folders: BTreeSet<String>,
+    /// `[request] set_cookies`: the cookies it sets and clears, named the
+    /// same way (SDK 0.9).
+    pub set_cookies: BTreeSet<String>,
+    /// `[request] script_cookies`: those of them a page's scripts may read;
+    /// every other is sent `HttpOnly`.
+    pub script_cookies: BTreeSet<String>,
+    /// `[headers] read`: the request headers it reads in REST requests,
+    /// never a credential, a cookie or the client's address (SDK 0.9).
+    pub read_headers: BTreeSet<String>,
+    /// `[headers] send`: the response headers it sends, never a cookie, a
+    /// security policy or one that frames the answer (SDK 0.9).
+    pub send_headers: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -117,14 +149,99 @@ const OPEN_OPTIONS: [&str; 24] = [
     "stylesheet",
 ];
 
-/// The beginnings of WordPress's own cookies: the login cookies, the
-/// settings, a post's password and a commenter's details.
-const CORE_COOKIES: [&str; 5] = [
+/// The beginnings of WordPress's own cookies and HyScribe's: the login
+/// cookies, the settings, the passwords' and a commenter's details.
+const CORE_COOKIES: [&str; 8] = [
     "wordpress",
     "wp-settings",
     "wp-postpass",
+    "wp-resetpass",
+    "wp-saving-post",
     "wp_lang",
     "comment_author",
+    "hyscribe",
+];
+
+/// Request headers no extension reads: credentials, cookies and who the
+/// client is, by a part of the name, then by the whole name.
+const HIDDEN_PARTS: [&str; 8] = [
+    "authorization",
+    "cookie",
+    "forward",
+    "client-ip",
+    "connecting-ip",
+    "real-ip",
+    "proxy-",
+    "remote-",
+];
+const HIDDEN: [&str; 5] = ["host", "referer", "user-agent", "via", "x-wp-nonce"];
+
+/// Response headers no extension sends by name: those that frame, encode or
+/// type the answer, move it, set a cookie or a security policy, or that only
+/// a server or CDN in front reads; by the name's beginning, then whole.
+const KEPT_PREFIXES: [&str; 15] = [
+    "access-control-",
+    "cf-",
+    "content-security-policy",
+    "cross-origin-",
+    "proxy-",
+    "public-key-pins",
+    "sec-",
+    "set-cookie",
+    "surrogate-",
+    "x-accel-",
+    "x-content-security-policy",
+    "x-forwarded-",
+    "x-litespeed-",
+    "x-sendfile",
+    "x-webkit-csp",
+];
+const KEPT: [&str; 45] = [
+    "age",
+    "alt-svc",
+    "authentication-info",
+    "clear-site-data",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-location",
+    "content-range",
+    "content-type",
+    "date",
+    "document-policy",
+    "expect-ct",
+    "feature-policy",
+    "host",
+    "integrity-policy",
+    "keep-alive",
+    "link",
+    "location",
+    "nel",
+    "no-vary-search",
+    "origin-agent-cluster",
+    "permissions-policy",
+    "referrer-policy",
+    "refresh",
+    "report-to",
+    "reporting-endpoints",
+    "server",
+    "service-worker-allowed",
+    "sourcemap",
+    "speculation-rules",
+    "status",
+    "strict-transport-security",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "use-as-dictionary",
+    "www-authenticate",
+    "x-content-type-options",
+    "x-frame-options",
+    "x-permitted-cross-domain-policies",
+    "x-sourcemap",
+    "x-wp-nonce",
+    "x-xss-protection",
 ];
 
 /// WordPress's own roles, which no extension removes or adds anew.
@@ -201,6 +318,88 @@ const CORE_CAPABILITIES: [&str; 57] = [
 /// The core capabilities an extension may give the roles it adds: they
 /// only read, and write or manage nothing.
 pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
+
+/// The most of WordPress's capabilities `[roles] core_capabilities` may
+/// give the roles an extension adds: the editor's without `unfiltered_html`,
+/// with `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import`
+/// and `export`. Three reach past content. `edit_theme_options` changes
+/// menus and widgets, and in a block theme opens the Site Editor, which
+/// writes the templates every page shows. `level_8` and `level_9` rank a role
+/// above an editor for plugins that test user levels. `list_users` only
+/// reads the users list. None creates, edits or promotes a user, installs or
+/// edits plugins or themes, reaches options or code, or lets markup past
+/// kses.
+pub const ROLE_CEILING: [&str; 39] = [
+    "read",
+    "moderate_comments",
+    "manage_categories",
+    "manage_links",
+    "upload_files",
+    "edit_posts",
+    "edit_others_posts",
+    "edit_published_posts",
+    "publish_posts",
+    "delete_posts",
+    "delete_others_posts",
+    "delete_published_posts",
+    "delete_private_posts",
+    "edit_private_posts",
+    "read_private_posts",
+    "edit_pages",
+    "edit_others_pages",
+    "edit_published_pages",
+    "publish_pages",
+    "delete_pages",
+    "delete_others_pages",
+    "delete_published_pages",
+    "delete_private_pages",
+    "edit_private_pages",
+    "read_private_pages",
+    "list_users",
+    "edit_theme_options",
+    "import",
+    "export",
+    "level_0",
+    "level_1",
+    "level_2",
+    "level_3",
+    "level_4",
+    "level_5",
+    "level_6",
+    "level_7",
+    "level_8",
+    "level_9",
+];
+
+/// What a few of [`ROLE_CEILING`]'s capabilities reach beyond content, as
+/// the Plugins screen says it.
+const REACHING: [(&str, &str); 4] = [
+    (
+        "edit_theme_options",
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor, which writes the templates every page shows",
+    ),
+    (
+        "level_8",
+        "level_8: ranks the role above an editor for plugins that test user levels",
+    ),
+    (
+        "level_9",
+        "level_9: ranks the role above an editor for plugins that test user levels",
+    ),
+    ("list_users", "list_users: reads the list of users"),
+];
+
+/// What `cap` of [`ROLE_CEILING`] reaches beyond content, in words that
+/// begin with its name; none for one that stays within content.
+pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
+    REACHING
+        .iter()
+        .find(|(name, _)| *name == cap)
+        .map(|(_, what)| *what)
+}
+
+/// The WordPress post types `[capabilities] core_posts` may name.
+const CORE_POSTS: [&str; 1] = ["page"];
 
 /// Whether `cap` is one of WordPress's own capabilities.
 pub(crate) fn core_capability(cap: &str) -> bool {
@@ -439,9 +638,54 @@ impl Grants {
                 "Capabilities it gives roles",
                 self.capabilities.iter().cloned().collect(),
             ),
+            (
+                "WordPress capabilities its roles hold",
+                self.core_capabilities.iter().cloned().collect(),
+            ),
+            (
+                "Capabilities of its roles that reach past content",
+                REACHING
+                    .iter()
+                    .filter(|(cap, _)| self.core_capabilities.contains(*cap))
+                    .map(|(_, what)| (*what).to_string())
+                    .collect(),
+            ),
+            ("Roles it copies", self.copy_from.iter().cloned().collect()),
+            (
+                "WordPress posts it creates on activation and upgrade",
+                self.core_posts.iter().cloned().collect(),
+            ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
+            (
+                "Constants it reads",
+                self.constants.iter().cloned().collect(),
+            ),
+            (
+                "Files it places in the uploads folder",
+                self.upload_files.iter().cloned().collect(),
+            ),
+            (
+                "Its folders in the uploads folder",
+                self.upload_folders.iter().cloned().collect(),
+            ),
+            (
+                "Cookies it sets",
+                self.set_cookies.iter().cloned().collect(),
+            ),
+            (
+                "Cookies it lets scripts read",
+                self.script_cookies.iter().cloned().collect(),
+            ),
+            (
+                "Request headers it reads",
+                self.read_headers.iter().cloned().collect(),
+            ),
+            (
+                "Response headers it sends",
+                self.send_headers.iter().cloned().collect(),
+            ),
             (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
@@ -453,6 +697,10 @@ impl Grants {
             (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
+            ),
+            (
+                "Image sizes it adds",
+                self.image_sizes.iter().cloned().collect(),
             ),
         ];
         lists
@@ -495,6 +743,26 @@ impl Grants {
                 "{cookie} is WordPress's own cookie: no extension reads it"
             ));
         }
+        let constants = self.constants.iter();
+        if let Some(name) = constants
+            .clone()
+            .find(|name| !hyscribe_config::constant_name(name))
+        {
+            return Err(format!("[constants] read {name} is not a constant's name"));
+        }
+        if let Some(name) = constants
+            .clone()
+            .find(|name| hyscribe_config::secret_constant(name))
+        {
+            return Err(format!("{name} is a secret: no extension reads it"));
+        }
+        let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
+        if let Some(path) = uploads.find(|path| !uploaded(path)) {
+            return Err(format!(
+                "[uploads] {path} is not a path within the uploads folder"
+            ));
+        }
+        self.check_headers()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -514,6 +782,27 @@ impl Grants {
         if let Some(cap) = self.capabilities.iter().find(core) {
             return Err(format!(
                 "{cap} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ));
+        }
+        if let Some(cap) = self
+            .core_capabilities
+            .iter()
+            .find(|cap| !ROLE_CEILING.contains(&cap.as_str()))
+        {
+            return Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ));
+        }
+        if !self.core_capabilities.is_empty() && self.roles.is_empty() {
+            return Err("[roles] core_capabilities needs [roles] names".into());
+        }
+        if let Some(post_type) = self
+            .core_posts
+            .iter()
+            .find(|post_type| !CORE_POSTS.contains(&post_type.as_str()))
+        {
+            return Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
             ));
         }
         // The option names' collation ignores case, accents, control
@@ -558,6 +847,45 @@ impl Grants {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
         self.database.check()
+    }
+
+    /// The cookies it sets and the headers it names: none of WordPress's or
+    /// HyScribe's own, and none [`hidden`] or [`kept`] keeps from extensions.
+    fn check_headers(&self) -> Result<(), String> {
+        let mut set = self.set_cookies.iter().chain(&self.script_cookies);
+        if let Some(cookie) = set.clone().find(|name| core_cookie(name)) {
+            return Err(format!(
+                "{cookie} is WordPress's or HyScribe's own cookie: no extension sets it"
+            ));
+        }
+        let spelled = |name: &str| cookie_name(name.strip_suffix('*').unwrap_or(name));
+        if let Some(cookie) = set.find(|name| !spelled(name)) {
+            return Err(format!(
+                "cookie {cookie:?} is not letters, digits, _ and -, or their beginning and *"
+            ));
+        }
+        let script = self.script_cookies.iter();
+        if let Some(cookie) = script.into_iter().find(|name| !self.sets(name)) {
+            return Err(format!(
+                "{cookie} is under [request] script_cookies: name it under set_cookies too"
+            ));
+        }
+        let named = self.read_headers.iter().chain(&self.send_headers);
+        if let Some(header) = named.into_iter().find(|name| !header_name(name)) {
+            return Err(format!("header {header:?} is not letters, digits and -"));
+        }
+        if let Some(header) = self.read_headers.iter().find(|name| hidden(name)) {
+            return Err(format!("{header} is a request header no extension reads"));
+        }
+        if let Some(header) = self.send_headers.iter().find(|name| kept(name)) {
+            return Err(format!("{header} is a response header no extension sends"));
+        }
+        Ok(())
+    }
+
+    /// Whether `[request] set_cookies` covers the cookie or prefix `name`.
+    pub(crate) fn sets(&self, name: &str) -> bool {
+        self.set_cookies.contains(name) || named(&self.set_cookies, name)
     }
 
     /// Whether `[database]` reads `users` without `[users] profiles`, the
@@ -664,6 +992,14 @@ impl Grants {
         })
     }
 
+    /// The role `from`, whose capabilities a role it adds copies or is
+    /// brought in line with.
+    pub(crate) fn copy_from(&self, from: &str) -> Result<(), String> {
+        allow(self.copy_from.contains(from), || {
+            format!("role {from} is not one it copies from in the manifest")
+        })
+    }
+
     /// Whether `cap` is the extension's own: under `[roles] capabilities`
     /// by name or by its prefix (`wpcf7_*`), and not one of WordPress's.
     pub(crate) fn own_capability(&self, cap: &str) -> bool {
@@ -671,17 +1007,26 @@ impl Grants {
     }
 
     /// `cap` given to or taken from `role`: its own capabilities on any
-    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names.
+    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names
+    /// and those `[roles] core_capabilities` names.
     pub(crate) fn role_capability(&self, role: &str, cap: &str) -> Result<(), String> {
-        let allowed = ROLE_ALLOWLIST.contains(&cap) && self.roles.contains(role);
+        let named = ROLE_ALLOWLIST.contains(&cap) && self.capabilities.contains(cap)
+            || ROLE_CEILING.contains(&cap) && self.core_capabilities.contains(cap);
         allow(
-            self.own_capability(cap) || allowed && self.capabilities.contains(cap),
+            self.own_capability(cap) || named && self.roles.contains(role),
             || {
                 format!(
                     "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
                 )
             },
         )
+    }
+
+    /// A post of the WordPress type `name` inserted, `page` alone.
+    pub(crate) fn core_post(&self, name: &str) -> Result<(), String> {
+        allow(self.core_posts.contains(name), || {
+            format!("post type {name} is not in the manifest's [capabilities] core_posts")
+        })
     }
 
     /// The capability `name`, to give or take from a role.
@@ -772,6 +1117,32 @@ impl Grants {
         })
     }
 
+    /// Setting the cookie `name`, and whether scripts may read it.
+    pub(crate) fn set_cookie(&self, name: &str) -> Result<bool, String> {
+        allow(
+            cookie_name(name) && !core_cookie(name) && named(&self.set_cookies, name),
+            || format!("cookie {name:?} is not in the manifest's [request] set_cookies"),
+        )?;
+        Ok(named(&self.script_cookies, name))
+    }
+
+    /// The request header `name`, its case ignored.
+    pub(crate) fn read_header(&self, name: &str) -> Result<(), String> {
+        allow(self.reads(name), || {
+            format!("header {name:?} is not in the manifest's [headers] read")
+        })
+    }
+
+    /// Whether it may read the request header `name`, its case ignored.
+    pub fn reads(&self, name: &str) -> bool {
+        listed(&self.read_headers, name) && !hidden(name)
+    }
+
+    /// Whether it may send the response header `name`, its case ignored.
+    pub fn sends(&self, name: &str) -> bool {
+        listed(&self.send_headers, name) && !kept(name)
+    }
+
     /// `wp_hash()` with the scheme `name`: one the manifest names, and never
     /// WordPress's own, whatever the manifest says.
     pub(crate) fn hash_scheme(&self, name: &str) -> Result<(), String> {
@@ -780,6 +1151,46 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// `constant( $name )`: a constant the manifest names.
+    pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
+        allow(self.constants.contains(name), || {
+            format!("constant {name} is not in the manifest's [constants] read")
+        })?;
+        // The refusal of the manifest holds again at the read.
+        allow(!hyscribe_config::secret_constant(name), || {
+            format!("{name} is a secret: no extension reads it")
+        })
+    }
+
+    /// A file `path` within the uploads folder it places: one `[uploads]
+    /// files` names, or a file right inside one of its `folders`.
+    pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
+        let inside = |folder: &String| {
+            let name = path
+                .strip_prefix(folder.as_str())
+                .and_then(|rest| rest.strip_prefix('/'));
+            name.is_some_and(|name| !name.contains('/'))
+        };
+        let granted = self.upload_files.contains(path) || self.upload_folders.iter().any(inside);
+        allow(granted && uploaded(path), || {
+            format!("{path} is not a file the manifest's [uploads] grants")
+        })
+    }
+
+    /// A folder of its own, `[uploads] folders`.
+    pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
+        allow(self.upload_folders.contains(folder), || {
+            format!("{folder} is not a folder the manifest's [uploads] grants")
+        })
+    }
+
+    /// `add_image_size( $name )`: a size the manifest names.
+    pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
+        allow(self.image_sizes.contains(name), || {
+            format!("image size {name} is not in the manifest")
         })
     }
 
@@ -808,11 +1219,48 @@ fn core_cookie(name: &str) -> bool {
         .any(|core| name.starts_with(core) || core.starts_with(name.as_str()))
 }
 
+/// Whether `name` is letters, digits, `_` and `-`: no byte of it is read
+/// back as another, as `%` is and as PHP reads a dot.
+fn cookie_name(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    (1..=128).contains(&name.len()) && name.bytes().all(known)
+}
+
+fn header_name(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    (1..=64).contains(&name.len()) && name.bytes().all(known)
+}
+
+/// Whether `names` holds the header `name`, its case ignored.
+fn listed(names: &BTreeSet<String>, name: &str) -> bool {
+    names.iter().any(|held| held.eq_ignore_ascii_case(name))
+}
+
+/// Whether the request header `name` is one no extension reads.
+fn hidden(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    HIDDEN.contains(&name.as_str()) || HIDDEN_PARTS.iter().any(|part| name.contains(part))
+}
+
+/// Whether the response header `name` is one no extension sends.
+fn kept(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    KEPT.contains(&name.as_str())
+        || name.ends_with("cdn-cache-control")
+        || KEPT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,
 /// no backslash, colon or NUL.
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+}
+
+/// A path within the uploads folder an extension may name: relative, no
+/// hidden step, so `.htaccess` stays the host's.
+fn uploaded(path: &str) -> bool {
+    relative(path) && path.split('/').all(|step| !step.starts_with('.'))
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

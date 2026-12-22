@@ -3,8 +3,9 @@
 //! The engine, the SDK's host functions, the epoch ticker and the state
 //! each store carries.
 
-use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use crate::clock::{self, Clock, Meter, Times};
 use crate::extension::Registrations;
 use crate::faults::Kind;
 use crate::request::Shared;
-use crate::{DEFAULT, Fault, Grants, Site};
+use crate::{Begun, DEFAULT, Fault, Grants, Site};
 
 /// How often the epoch advances: a call is looked at again after as many
 /// of these as it has milliseconds left.
@@ -40,6 +41,9 @@ pub struct Host {
     pub(crate) engine: Engine,
     pub(crate) linker: Linker<State>,
     pub(crate) clock: Arc<dyn Clock>,
+    /// The constants configured for extensions, each read where its
+    /// manifest names it.
+    pub(crate) constants: Arc<BTreeMap<String, String>>,
     pub(crate) stop: Arc<AtomicBool>,
     ticker: Option<JoinHandle<()>>,
 }
@@ -68,6 +72,7 @@ impl Host {
                 engine,
                 linker,
                 clock: clock::machine(),
+                constants: Arc::default(),
                 stop,
                 ticker: Some(ticker),
             }
@@ -124,10 +129,43 @@ pub(crate) struct Chain {
     pub(crate) steps: Vec<Vec<(usize, usize)>>,
 }
 
+/// The transaction a call holds open, rolled back when dropped: by an error,
+/// a fault, a timeout or a return without its commit.
+pub(crate) struct Transaction {
+    site: Arc<dyn Site>,
+    begun: Option<Begun>,
+}
+
+impl Transaction {
+    pub(crate) fn new(site: Arc<dyn Site>, begun: Begun) -> Transaction {
+        Transaction {
+            site,
+            begun: Some(begun),
+        }
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(), String> {
+        let begun = self.begun.take();
+        begun.map_or(Ok(()), |begun| self.site.commit(begun))
+    }
+}
+
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        if let Some(begun) = self.begun.take() {
+            self.site.rollback(begun);
+        }
+    }
+}
+
 /// What each store carries: the extension's grants, its phase, its memory
 /// limit and what its calls left for the rest of the request.
 pub(crate) struct State {
     pub(crate) grants: Arc<Grants>,
+    /// What its manifest asks for, of which `grants` holds what the site
+    /// approved (ADR 0032): a registration declared here but not granted
+    /// is dropped, and `uninstall` drops and removes what is declared.
+    pub(crate) declared: Arc<Grants>,
     pub(crate) slug: Arc<str>,
     pub(crate) phase: Phase,
     /// The lifecycle export it runs, where `db.delta` is served.
@@ -143,6 +181,8 @@ pub(crate) struct State {
     pub(crate) removed: BTreeSet<(String, u32, i32)>,
     /// Its own shortcodes it removed for this request.
     pub(crate) removed_shortcodes: BTreeSet<String>,
+    /// The registrations the site holds (assets, a theme's setup) it made.
+    pub(crate) sited: AtomicUsize,
     /// What the current call used outside its host calls, which its budget
     /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds them instead.
     pub(crate) meter: Meter,
@@ -157,10 +197,20 @@ pub(crate) struct State {
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
+    /// Whether the extension wrote to WordPress's tables (a post, a term, a
+    /// user option) in this action, whose open transaction holds locks an
+    /// index build would wait on.
+    pub(crate) wrote: AtomicBool,
+    /// The transaction the current call holds open.
+    pub(crate) transaction: Option<Transaction>,
     /// Stopped at a wall time ceiling with time of its own left.
     stalled: bool,
     /// The site `init` reads options from, if any.
     pub(crate) init_site: Option<Arc<dyn Site>>,
+    /// The constants configured for extensions.
+    pub(crate) constants: Arc<BTreeMap<String, String>>,
+    /// The extension's installed folder, its package's files.
+    pub(crate) folder: PathBuf,
     /// The options `init` read and what each was.
     pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
 }
@@ -177,6 +227,7 @@ impl State {
     ) -> Store<State> {
         let state = State {
             grants: grants.clone(),
+            declared: grants.clone(),
             slug: slug.clone(),
             phase,
             lifecycle: None,
@@ -187,14 +238,19 @@ impl State {
             next_token: 0,
             removed: BTreeSet::new(),
             removed_shortcodes: BTreeSet::new(),
+            sited: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
             prefix: None,
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             queried: false,
+            wrote: AtomicBool::new(false),
+            transaction: None,
             stalled: false,
             init_site: None,
+            constants: Arc::default(),
+            folder: PathBuf::new(),
             init_reads: Vec::new(),
         };
         let mut store = Store::new(engine, state);

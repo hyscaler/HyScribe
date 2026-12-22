@@ -25,19 +25,31 @@ fn grants() -> Grants {
         site_transients: set(&["wpcf7_site"]),
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
+        core_capabilities: set(&["edit_pages", "level_9"]),
+        copy_from: set(&["editor"]),
+        core_posts: set(&["page"]),
         hosts: set(&["www.google.com"]),
         client: true,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
+        image_sizes: set(&["wpcf7_thumb"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
             write: set(&["shared_log"]),
             personal: true,
+            indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
+        constants: set(&["WC_REMOVE_ALL_DATA"]),
+        upload_files: set(&[]),
+        upload_folders: set(&[]),
+        set_cookies: set(&["wpcf7_*"]),
+        script_cookies: set(&["wpcf7_seen"]),
+        read_headers: set(&["Nonce"]),
+        send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
         read_options: set(&["blog_public"]),
         plugin_file: None,
     }
@@ -515,10 +527,16 @@ fn names_by_grant() {
         grants.role("editor"),
         Err("role editor is not in the manifest".into())
     );
-    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
+    assert_eq!(grants.copy_from("editor"), Ok(()));
     assert_eq!(
-        grants.capability("manage_options"),
-        Err("capability manage_options is not in the manifest".into())
+        grants.copy_from("administrator"),
+        Err("role administrator is not one it copies from in the manifest".into())
+    );
+    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
+    assert_eq!(grants.core_post("page"), Ok(()));
+    assert_eq!(
+        grants.core_post("post"),
+        Err("post type post is not in the manifest's [capabilities] core_posts".into())
     );
     assert!(grants.host("WWW.google.com"));
     assert!(!grants.host("google.com"));
@@ -567,7 +585,7 @@ fn own_capabilities_and_the_role_allowlist() {
     grants.capabilities = set(&["wpcf7_*"]);
     assert!(grants.own_capability("wpcf7_edit_contact_form"));
     assert!(!grants.own_capability("wpcf"));
-    assert_eq!(grants.capability("wpcf7_read"), Ok(()));
+    assert!(grants.own_capability("wpcf7_read"));
     assert_eq!(grants.check(), Ok(()));
     grants.capabilities = set(&["*"]);
     assert!(!grants.own_capability("manage_options"));
@@ -582,6 +600,85 @@ fn own_capabilities_and_the_role_allowlist() {
             grants.check(),
             Err(format!(
                 "{core} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ))
+        );
+    }
+}
+
+/// `[roles] core_capabilities` gives its own roles WordPress's capabilities
+/// up to the editor's without `unfiltered_html`, and a few more; never one
+/// beyond that list, nor to a role not its own.
+#[test]
+fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
+    let mut grants = grants();
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "edit_pages"),
+        Ok(())
+    );
+    assert_eq!(grants.role_capability("wpseo_manager", "level_9"), Ok(()));
+    let refused = |role: &str, cap: &str| {
+        Err(format!(
+            "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+        ))
+    };
+    for (role, cap) in [
+        ("editor", "edit_pages"),
+        ("administrator", "level_9"),
+        ("wpseo_manager", "edit_posts"),
+        ("wpseo_manager", "read"),
+    ] {
+        assert_eq!(grants.role_capability(role, cap), refused(role, cap));
+    }
+    // Named but beyond the ceiling, as a manifest that skipped the check.
+    grants.core_capabilities = set(&["manage_options"]);
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "manage_options"),
+        refused("wpseo_manager", "manage_options")
+    );
+    for cap in [
+        "unfiltered_html",
+        "manage_options",
+        "install_plugins",
+        "edit_plugins",
+        "activate_plugins",
+        "edit_users",
+        "promote_users",
+        "create_users",
+        "unfiltered_upload",
+        "level_10",
+        "customize",
+        "wpseo_manage_options",
+    ] {
+        grants.core_capabilities = set(&[cap]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{cap} is not a capability [roles] core_capabilities gives: the editor's but unfiltered_html, level_8, level_9, list_users, edit_theme_options, import and export"
+            ))
+        );
+    }
+    grants.core_capabilities = ROLE_CEILING.iter().map(|cap| (*cap).into()).collect();
+    assert_eq!(grants.check(), Ok(()));
+    grants.roles = set(&[]);
+    assert_eq!(
+        grants.check(),
+        Err("[roles] core_capabilities needs [roles] names".into())
+    );
+    grants.core_capabilities = set(&[]);
+    assert_eq!(grants.check(), Ok(()));
+}
+
+/// `[capabilities] core_posts` names `page` alone.
+#[test]
+fn core_posts_name_pages_alone() {
+    let mut grants = grants();
+    for post_type in ["post", "attachment", "wp_template", "nav_menu_item"] {
+        grants.core_posts = set(&["page", post_type]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{post_type} is not a post type [capabilities] core_posts names: page"
             ))
         );
     }
@@ -655,15 +752,26 @@ fn lists_what_it_asks_for() {
             "Site transients",
             "Roles it adds",
             "Capabilities it gives roles",
+            "WordPress capabilities its roles hold",
+            "Capabilities of its roles that reach past content",
+            "Roles it copies",
+            "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
+            "Constants it reads",
+            "Cookies it sets",
+            "Cookies it lets scripts read",
+            "Request headers it reads",
+            "Response headers it sends",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
+            "Image sizes it adds",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
             "Personal data in the database",
+            "Indexes it adds to WordPress's tables",
         ]
     );
     assert_eq!(listed[1].1, ["blog_public"]);
@@ -671,32 +779,46 @@ fn lists_what_it_asks_for() {
     // A key it also writes is listed once, under the keys it writes.
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
+    assert_eq!(listed[19].1, ["editor"]);
     assert_eq!(
-        listed[18].1,
+        listed[22].1,
         ["the client's address, user agent and referer"]
     );
+    assert_eq!(listed[23].1, ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(listed[24].1, ["wpcf7_*"]);
+    assert_eq!(listed[25].1, ["wpcf7_seen"]);
+    assert_eq!(listed[26].1, ["Nonce"]);
+    assert_eq!(listed[27].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[19].1,
+        listed[28].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[21].1, ["wpcf7_submission"]);
-    assert_eq!(listed[22].1, ["cf7_log"]);
+    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[30].1, ["wpcf7_submission"]);
+    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
+    assert_eq!(listed[32].1, ["cf7_log"]);
     assert_eq!(
-        listed[23].1,
+        listed[33].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[24].1, ["shared_log"]);
+    assert_eq!(listed[34].1, ["shared_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[35].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
+    assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
+    assert_eq!(
+        listed[18].1,
+        ["level_9: ranks the role above an editor for plugins that test user levels"]
+    );
+    assert_eq!(listed[20].1, ["page"]);
+    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -809,6 +931,237 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
     assert_eq!(
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
+    );
+}
+
+/// A constant is read only where the manifest names it.
+#[test]
+fn constants_are_read_as_granted() {
+    let grants = grants();
+    assert_eq!(grants.constant("WC_REMOVE_ALL_DATA"), Ok(()));
+    assert_eq!(
+        grants.constant("WP_DEBUG"),
+        Err("constant WP_DEBUG is not in the manifest's [constants] read".into())
+    );
+    // A secret is refused at the read even where a manifest got past its load.
+    let grants = Grants {
+        constants: set(&["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"]),
+        ..Grants::default()
+    };
+    for name in ["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"] {
+        assert_eq!(
+            grants.constant(name),
+            Err(format!("{name} is a secret: no extension reads it"))
+        );
+    }
+}
+
+/// A file it places is one `[uploads] files` names or one right inside one
+/// of its folders, never a hidden name or a path leading out.
+#[test]
+fn uploads_are_placed_as_granted() {
+    let grants = Grants {
+        upload_files: set(&["a.png", "x/b.png"]),
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    for path in ["a.png", "x/b.png", "logs/c.log"] {
+        assert_eq!(grants.upload(path), Ok(()), "{path}");
+    }
+    for path in [
+        "b.png",
+        "logs",
+        "logs/",
+        "logs/d/c.log",
+        "logs/.htaccess",
+        "logsx/c.log",
+        "x/c.png",
+    ] {
+        let why = format!("{path} is not a file the manifest's [uploads] grants");
+        assert_eq!(grants.upload(path), Err(why), "{path}");
+    }
+    assert_eq!(grants.upload_folder("logs"), Ok(()));
+    let why = "x is not a folder the manifest's [uploads] grants".to_string();
+    assert_eq!(grants.upload_folder("x"), Err(why));
+    let listed = grants.listed();
+    let files = vec!["a.png".to_string(), "x/b.png".into()];
+    assert_eq!(listed[0], ("Files it places in the uploads folder", files));
+    assert_eq!(
+        listed[1],
+        (
+            "Its folders in the uploads folder",
+            vec!["logs".to_string()]
+        )
+    );
+}
+
+/// The cookies it sets are its own, spelled in letters, digits, `_` and
+/// `-`, and those scripts read are among them.
+#[test]
+fn own_cookies_only() {
+    let check = |set_cookies: &[&str], script_cookies: &[&str]| {
+        let grants = Grants {
+            set_cookies: set(set_cookies),
+            script_cookies: set(script_cookies),
+            ..Grants::default()
+        };
+        grants.check()
+    };
+    assert_eq!(
+        check(&["wp_shop_*", "cart"], &["cart", "wp_shop_*"]),
+        Ok(())
+    );
+    assert_eq!(check(&["wp_shop_*"], &["wp_shop_hash"]), Ok(()));
+    for own in [
+        "wordpress_logged_in_x",
+        "Hyscribe_x",
+        "hyscribe-resetpass-1",
+        "wp-resetpass-1",
+        "wp-settings-1",
+        "wp-saving-post",
+        "comment_author_x",
+        "wp_lang",
+        "wp*",
+        "*",
+    ] {
+        let why = format!("{own} is WordPress's or HyScribe's own cookie: no extension sets it");
+        assert_eq!(check(&[own], &[]), Err(why.clone()));
+        assert_eq!(check(&["cart"], &[own]), Err(why));
+    }
+    let long = "c".repeat(129);
+    for name in [
+        "a b",
+        "a;b",
+        "a=b",
+        "%77ordpress",
+        "a.b",
+        "a*b",
+        long.as_str(),
+    ] {
+        let why =
+            format!("cookie {name:?} is not letters, digits, _ and -, or their beginning and *");
+        assert_eq!(check(&[name], &[]), Err(why));
+    }
+    for (sets, scripts) in [(&["cart"][..], "other"), (&["ca_x_*"], "ca_*")] {
+        let why =
+            format!("{scripts} is under [request] script_cookies: name it under set_cookies too");
+        assert_eq!(check(sets, &[scripts]), Err(why));
+    }
+    let grants = Grants {
+        set_cookies: set(&["cart", "shop_*", "wordpress_x"]),
+        script_cookies: set(&["shop_hash"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.set_cookie("cart"), Ok(false));
+    assert_eq!(grants.set_cookie("shop_1"), Ok(false));
+    assert_eq!(grants.set_cookie("shop_hash"), Ok(true));
+    for name in ["other", "wordpress_x", "shop_1; path=/", ""] {
+        assert!(grants.set_cookie(name).is_err(), "{name}");
+    }
+}
+
+/// No grant names a credential, a cookie or the client among the request's
+/// headers, nor a cookie, a policy or framing among the answer's.
+#[test]
+fn headers_kept_from_extensions() {
+    let read = |name: &str| {
+        let read_headers = set(&[name]);
+        Grants {
+            read_headers,
+            ..Grants::default()
+        }
+    };
+    let send = |name: &str| {
+        let send_headers = set(&[name]);
+        Grants {
+            send_headers,
+            ..Grants::default()
+        }
+    };
+    for name in ["Nonce", "Cart-Token", "X-WC-Store-API-Nonce", "Accept"] {
+        assert_eq!(read(name).check(), Ok(()));
+        assert_eq!(read(name).read_header(&name.to_lowercase()), Ok(()));
+        assert!(read(name).read_header("other").is_err());
+    }
+    for name in HIDDEN.into_iter().chain([
+        "Authorization",
+        "Proxy-Authorization",
+        "X-Authorization",
+        "Cookie",
+        "Cookie2",
+        "Forwarded",
+        "X-Forwarded-For",
+        "X-Real-IP",
+        "True-Client-IP",
+        "CF-Connecting-IP",
+        "Remote-Addr",
+    ]) {
+        let why = format!("{name} is a request header no extension reads");
+        assert_eq!(read(name).check(), Err(why));
+        assert!(!read(name).reads(name), "{name}");
+    }
+    for name in ["Nonce", "User-ID", "Cache-Control", "Vary", "X-Robots-Tag"] {
+        assert_eq!(send(name).check(), Ok(()));
+        assert!(send(name).sends(&name.to_lowercase()));
+        assert!(!send(name).sends("X-Other"));
+    }
+    for name in KEPT.into_iter().chain([
+        "Set-Cookie",
+        "Set-Cookie2",
+        "Access-Control-Allow-Origin",
+        "Content-Security-Policy-Report-Only",
+        "Cross-Origin-Opener-Policy",
+        "CDN-Cache-Control",
+        "Cloudflare-CDN-Cache-Control",
+        "Surrogate-Control",
+        "X-Accel-Redirect",
+        "X-Sendfile",
+        "X-LiteSpeed-Cache-Control",
+    ]) {
+        let why = format!("{name} is a response header no extension sends");
+        assert_eq!(send(name).check(), Err(why));
+        assert!(!send(name).sends(name), "{name}");
+    }
+    let long = "x".repeat(65);
+    for name in ["", "X Y", "X_Y", "X:Y", "X\r\nY", "X-*", long.as_str()] {
+        let why = format!("header {name:?} is not letters, digits and -");
+        assert_eq!(read(name).check(), Err(why.clone()));
+        assert_eq!(send(name).check(), Err(why));
+    }
+}
+
+/// A capability that reaches past content is named on the Plugins screen
+/// with what it reaches, and a plain one is not.
+#[test]
+fn capabilities_that_reach_past_content_are_said_so() {
+    let reaching = |caps: &[&str]| {
+        let grants = Grants {
+            core_capabilities: set(caps),
+            ..Grants::default()
+        };
+        let listed = grants.listed();
+        listed
+            .into_iter()
+            .find(|(label, _)| *label == "Capabilities of its roles that reach past content")
+            .map(|(_, what)| what)
+    };
+    assert_eq!(reaching(&["edit_pages", "read"]), None);
+    let all = reaching(&["edit_theme_options", "level_8", "level_9", "list_users"]).unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all[0].starts_with(
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor"
+    ));
+    assert!(all[1].starts_with("level_8: ranks the role above an editor"));
+}
+
+/// A plugin adds the image sizes its manifest names.
+#[test]
+fn image_sizes_are_named() {
+    let grants = grants();
+    assert_eq!(grants.image_size("wpcf7_thumb"), Ok(()));
+    assert_eq!(
+        grants.image_size("thumb"),
+        Err("image size thumb is not in the manifest".into())
     );
 }
 

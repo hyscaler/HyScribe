@@ -13,13 +13,14 @@ use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
 use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
+use crate::headers;
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
-    meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals,
-    template, transients, urls, user_options, users, widgets,
+    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
+    http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
+    superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -524,6 +525,29 @@ fn own_tables_and_the_lifecycle() {
     assert_eq!(plain.uninstall(), Ok(()));
 }
 
+#[test]
+fn term_writes_are_kept() {
+    let host = host();
+    assert_eq!(terms::insert("ext_cat", "Shoes", "{}"), Ok(Ok((1, 1))));
+    assert_eq!(terms::update("ext_cat", 4, "{}"), Ok(Ok((4, 4))));
+    assert_eq!(terms::delete("ext_cat", 4), Ok(true));
+    assert_eq!(
+        terms::set_object_terms(7, "[1]", "ext_cat", true),
+        Ok(Ok(vec![4]))
+    );
+    host.state(|state| {
+        let terms = [
+            "insert ext_cat Shoes {}",
+            "update ext_cat 4 {}",
+            "delete ext_cat 4",
+            "set 7 [1] ext_cat true",
+        ];
+        assert_eq!(state.terms, terms);
+        state.fails.insert("terms");
+    });
+    assert_eq!(terms::delete("ext_cat", 4), Err(failed("terms")));
+}
+
 /// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.
 struct Plain;
 
@@ -917,8 +941,41 @@ fn a_theme_renders_over_the_loop_and_its_tags() {
 }
 
 #[test]
+fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
+    let host = host();
+    let not_served = SdkError::Failed(crate::test::NOT_SERVED.into());
+    let style = theme::register_block_style("core/button", "{}");
+    assert_eq!(style, Err(not_served.clone()));
+    let pattern = theme::register_block_pattern("demo/hero", "{}");
+    assert_eq!(pattern, Err(not_served.clone()));
+    let read = theme::get_mod("color", Some(&text("blue")));
+    assert_eq!(read, Err(not_served.clone()));
+    assert_eq!(
+        theme::set_mod("color", &text("red")),
+        Err(not_served.clone())
+    );
+    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
+    let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
+    assert_eq!(added, Err(not_served));
+    assert!(!customize::remove(CustomizeKind::Setting, "links"));
+    host.state(|state| {
+        assert!(state.block_styles.is_empty() && state.block_patterns.is_empty());
+        assert!(state.mods.is_empty() && state.customized.is_empty());
+        // What the host serves is answered, and a test can fail it.
+        state.fails.insert("theme-setup.add-editor-style");
+    });
+    assert_eq!(theme::set_content_width(800), Ok(()));
+    assert_eq!(
+        theme::add_editor_style(&["editor.css"]),
+        Err(failed("theme-setup.add-editor-style"))
+    );
+}
+
+#[test]
 fn a_theme_sets_itself_up() {
     let host = host();
+    // As a later host serves them.
+    host.state(|state| state.unserved.clear());
     assert_eq!(theme::add_support("title-tag", &[]), Ok(()));
     assert_eq!(theme::add_support("html5", &[text("search-form")]), Ok(()));
     assert!(theme::remove_support("title-tag"));
@@ -1628,6 +1685,24 @@ fn basics_are_the_host_s() {
     assert_eq!(superglobals::request(), Ok("{\"a\":\"2\"}".into()));
     assert_eq!(superglobals::cookie("ext_pref"), Ok(Some(b"dark".to_vec())));
     assert_eq!(superglobals::cookie("other"), Ok(None));
+    let nonce = ("Nonce".to_string(), b"n1".to_vec());
+    host.state(|state| state.request_headers.push(nonce));
+    assert_eq!(headers::get_header("nonce"), Ok(Some(b"n1".to_vec())));
+    assert_eq!(headers::get_header("other"), Ok(None));
+    assert_eq!(headers::set_cookie("ext_pref", b"dark", 9), Ok(()));
+    assert_eq!(headers::clear_cookie("ext_c_1"), Ok(()));
+    assert_eq!(headers::header("Vary", "Cookie"), Ok(()));
+    assert!(!host.state(|state| state.nocache));
+    assert_eq!(headers::nocache_headers(), Ok(()));
+    host.state(|state| {
+        let set = [
+            ("ext_pref".into(), b"dark".to_vec(), 9),
+            ("ext_c_1".into(), Vec::new(), 0),
+        ];
+        assert_eq!(state.set_cookies, set);
+        assert_eq!(state.sent_headers, [("Vary".into(), "Cookie".into())]);
+        assert!(state.nocache);
+    });
     let values = [
         ("get_bloginfo[Text(\"name\")]", text("Site")),
         (
@@ -1893,4 +1968,146 @@ fn an_unheld_answer_is_an_error() {
     assert!(crate::wp::wp_referer_field().is_err());
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
+}
+
+/// The random values and the clock, while registering too, and a failing call.
+#[test]
+fn random_values_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        state.registering = true;
+        state.now = 7;
+    });
+    assert_eq!(random::random_bytes(3), Ok(vec![0, 1, 2]));
+    assert_eq!(random::random_bytes(2), Ok(vec![3, 4]));
+    fn over<T>() -> Result<T, SdkError> {
+        Err(SdkError::Invalid("at most 65536 at once".into()))
+    }
+    assert_eq!(random::random_bytes(65_537), over());
+    assert_eq!(
+        random::random_bytes(65_536).map(|bytes| bytes.len()),
+        Ok(65_536)
+    );
+    assert_eq!(random::wp_rand(-5, -3), Ok(5));
+    assert_eq!(
+        random::wp_generate_password(3, true, true),
+        Ok("xxx".into())
+    );
+    assert_eq!(random::wp_generate_password(65_537, false, false), over());
+    let uuid = random::wp_generate_uuid4();
+    assert_eq!(uuid, Ok("00000000-0000-4000-8000-000000000000".into()));
+    assert_eq!(random::microtime(), (7, 0));
+    assert_eq!(random::hrtime(), 7_000_000_000);
+    host.state(|state| state.fails.insert("random.wp-rand"));
+    assert_eq!(random::wp_rand(1, 2), Err(failed("random.wp-rand")));
+}
+
+/// A constant the host holds, one it does not, and a failing call.
+#[test]
+fn constants_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        let key = "constant[WC_REMOVE_ALL_DATA]".into();
+        state.values.insert(key, Value::Bool(true))
+    });
+    assert_eq!(
+        constants::get("WC_REMOVE_ALL_DATA"),
+        Ok(Some(Value::Bool(true)))
+    );
+    assert_eq!(constants::get("EXT_UNSET"), Ok(None));
+    host.state(|state| state.fails.insert("constants.get"));
+    assert_eq!(constants::get("EXT_UNSET"), Err(failed("constants.get")));
+}
+
+/// The uploads calls reach the host with their arguments, in a request.
+#[test]
+fn uploads_are_placed_by_the_host() {
+    let host = host();
+    assert_eq!(uploads::copy_file("a.png", "b.png"), Ok(true));
+    assert_eq!(uploads::insert_attachment("{}", "b.png"), Ok(2));
+    assert_eq!(
+        uploads::generate_attachment_metadata(2, "b.png"),
+        Ok(Value::Int(2))
+    );
+    assert_eq!(uploads::protect_folder("logs", "deny from all"), Ok(()));
+    let calls = host.state(|state| state.placed.clone());
+    let expected = [
+        "copy a.png b.png",
+        "insert b.png {}",
+        "generate 2 b.png",
+        "protect logs deny from all",
+    ];
+    assert_eq!(calls, expected);
+    host.state(|state| state.fails.insert("uploads.protect-folder"));
+    let refused = uploads::protect_folder("logs", "deny from all");
+    assert_eq!(refused, Err(failed("uploads.protect-folder")));
+}
+
+/// `db::transaction()` of `work`.
+fn unit(
+    work: impl FnOnce(db::Begun) -> Result<db::Begun, SdkError> + 'static,
+) -> Result<db::Begun, SdkError> {
+    type Work = Box<dyn FnOnce(db::Begun) -> Result<db::Begun, SdkError>>;
+    db::transaction::<_, _>(Box::new(work) as Work)
+}
+
+/// What `db::transaction()` did: its work kept or undone, refused in
+/// another of the plugin's, and told when it is a savepoint.
+#[test]
+fn transactions() {
+    let host = host();
+    assert_eq!(unit(Ok), Ok(db::Begun::Transaction));
+    host.state(|state| state.nested = true);
+    let undone = unit(|begun| {
+        assert_eq!(begun, db::Begun::Savepoint);
+        unit(Ok)
+    });
+    assert_eq!(
+        undone,
+        Err(SdkError::Invalid("a transaction is open".into()))
+    );
+    host.state(|state| {
+        assert_eq!(state.transactions, ["begin", "commit", "begin", "rollback"]);
+        state.fails.insert("transactions.commit");
+        state.fails.insert("transactions.rollback");
+    });
+    assert_eq!(unit(Ok), Err(failed("transactions.commit")));
+    host.state(|state| state.transactions.clear());
+    let lost = unit(|_| Err(SdkError::Denied("no".into())));
+    assert_eq!(lost, Err(failed("transactions.rollback")));
+    host.state(|state| state.fails.insert("transactions.begin"));
+    assert_eq!(unit(Ok), Err(failed("transactions.begin")));
+}
+
+/// A declared index is there once, until it is dropped.
+#[test]
+fn core_table_indexes() {
+    let host = host();
+    let index = "comments.shop_type";
+    assert_eq!(
+        [db::add_index(index), db::add_index(index)],
+        [Ok(true), Ok(false)]
+    );
+    host.state(|state| assert!(state.indexes.contains(index)));
+    assert_eq!(
+        [db::drop_index(index), db::drop_index(index)],
+        [Ok(true), Ok(false)]
+    );
+}
+
+/// A plugin's image sizes: added in `init` only.
+#[test]
+fn image_sizes_are_added_in_init() {
+    use crate::image_sizes;
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), Ok(()));
+    host.state(|state| {
+        assert_eq!(
+            state.image_sizes,
+            [("wide".into(), 1, 2, Value::Bool(true))]
+        );
+    });
 }

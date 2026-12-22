@@ -32,8 +32,8 @@ fn queried_term(context: &Context<'_>) -> Option<(String, Term)> {
     if let Some((taxonomy, id)) = &context.terms.term {
         Some((taxonomy.clone(), context.site.term(*id, taxonomy)?))
     } else {
-        let (taxonomy, term) = context.request.archive.as_ref()?.term()?;
-        Some((taxonomy.name().into(), term.clone()))
+        let (taxonomy, term) = context.request.archive.as_ref()?.queried_term()?;
+        Some((taxonomy.into(), term.clone()))
     }
 }
 

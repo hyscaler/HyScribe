@@ -43,6 +43,7 @@ use hyscribe_admin::tools::{self, Requests, RequestsArgs, ToolsSite, privacy_req
 use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
+use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
@@ -62,8 +63,10 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+pub(crate) mod export;
 mod install;
 mod media;
+mod permissions;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod upgrade;
@@ -211,7 +214,7 @@ fn admitted(https: bool, use_ssl: bool, here: &[u8], serve: impl FnOnce() -> Res
 }
 
 /// A logged in user in the admin, on a blocking thread.
-struct Admin<'a> {
+pub(crate) struct Admin<'a> {
     reads: &'a LoginReads<'a>,
     site: &'a Site,
     caps: Capabilities,
@@ -249,10 +252,17 @@ struct Admin<'a> {
     /// The extensions whose database accounts an action made, dropped
     /// unless it is committed (ADR 0025).
     made: RefCell<Vec<String>>,
+    /// The site, shared with what outlives the request's thread: the body
+    /// of an export download. Set for a request the router answers.
+    shared: Option<Arc<Site>>,
 }
 
 impl<'a> Admin<'a> {
-    fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn new(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let admin = Admin::reading(reads, site, user);
         if let Some(running) = &site.running {
             let list_users = admin.caps.has_cap(reads, "list_users", &[]);
@@ -288,6 +298,7 @@ impl<'a> Admin<'a> {
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
             files: RefCell::default(),
             made: RefCell::default(),
+            shared: None,
         }
     }
 
@@ -466,6 +477,9 @@ impl ActionSite for Admin<'_> {
 impl MenuUser for Admin<'_> {
     fn can(&self, cap: &str) -> bool {
         self.caps.has_cap(self, cap, &[])
+    }
+    fn classic_widgets(&self) -> bool {
+        classic_screen(self)
     }
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
@@ -789,7 +803,14 @@ impl PostsSite for Admin<'_> {
         CapabilityData::option(self.reads, name)
     }
     fn max_upload_size(&self) -> u64 {
-        self.site.install.upload_max_size
+        let configured = self.site.install.upload_max_size;
+        self.site
+            .uploads
+            .as_ref()
+            .map_or(configured, |uploads| uploads.max_size())
+    }
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
     }
     fn post_class(&self, class: &str, post: &Post) -> String {
         let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);
@@ -1193,6 +1214,25 @@ impl TermsSite for Admin<'_> {
     }
 }
 
+impl WidgetsSite for Admin<'_> {
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        saves::Acting::registered_sidebars(self)
+    }
+    /// An extension theme's features or those its setup added; an embedded
+    /// theme's as exported, core's own among them.
+    fn supports(&self, feature: &str) -> bool {
+        let running = self.site.running.as_ref();
+        if running.is_some_and(|running| running.theme.theme_support(feature) != Value::Bool(false))
+        {
+            return true;
+        }
+        let theme = &self.site.theme;
+        let mut features = theme.registered("theme_features").iter();
+        self.site.option("stylesheet") == theme.slug()
+            && features.any(|(_, known)| known.as_bytes() == Some(feature.as_bytes()))
+    }
+}
+
 /// The terms list's arguments; `None` for one not ported yet.
 fn term_args(query: &str) -> Option<TermArgs> {
     let (mut taxonomy, mut paged, mut search, mut orderby, mut order, mut message) =
@@ -1393,6 +1433,14 @@ fn listed(
         (None, Some((_, version))) => Some(Update::Offer(version.clone())),
         (None, None) => None,
     };
+    // A theme is approved whole, with no permissions of its own to count.
+    let states = match installed.manifest.kind {
+        hyscribe_ext::manifest::Kind::Plugin => hyscribe_ext::decisions::states(&installed).0,
+        hyscribe_ext::manifest::Kind::Theme => Default::default(),
+    };
+    let count = |wanted| states.values().filter(|state| **state == wanted).count();
+    let pending = count(hyscribe_ext::decisions::State::Pending);
+    let refused = count(hyscribe_ext::decisions::State::Refused);
     let manifest = installed.manifest;
     let limits = manifest.limits;
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
@@ -1412,6 +1460,8 @@ fn listed(
         author_uri: manifest.author_uri,
         plugin_uri: manifest.plugin_uri,
         approved: installed.approved,
+        pending,
+        refused,
         disabled: installed.disabled,
         origin: shown,
         update,
@@ -1745,6 +1795,126 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
     Some(Answer::from_page(page))
 }
 
+/// `export.php`'s download: the WXR file `export_wp()` writes for the
+/// screen's `content` and filters, with the headers it sends. `None` when
+/// the query has no `download`, of any value, or holds a list where PHP
+/// reads a text,
+/// which the screen's other arguments answer as before, and for a view the
+/// router did not start, which has no site to share. Only a user who may
+/// `export` gets it; it writes nothing. A read that fails before the file's
+/// first byte is the error page; one after cuts the download short.
+fn export_download(admin: &Admin, query: &str) -> Option<Response> {
+    let parsed = parse_str(query.as_bytes());
+    let entries = entries(Some(&parsed));
+    let download = Key::String(b"download".to_vec());
+    // `isset( $_GET['download'] )`: a list is set too.
+    entries.iter().find(|(key, _)| *key == download)?;
+    let mut pairs = Vec::new();
+    for (key, value) in entries.iter().filter(|(key, _)| *key != download) {
+        let Value::String(value) = value else {
+            return None;
+        };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        pairs.push((text(&key.to_php_string()), text(value)));
+    }
+    let get = |name: &str| {
+        pairs
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    if !admin.can("export") {
+        return Some(denied(
+            admin,
+            "Sorry, you are not allowed to export the content of this site.",
+        ));
+    }
+    // `(int) $_GET[...]`: a negative author is one no post has.
+    let id = |name: &str| match Value::String(get(name).unwrap_or_default().into()).to_int() {
+        0 => None,
+        n => Some(u64::try_from(n).ok()),
+    };
+    let author = |name: &str| id(name).map(|id| id.unwrap_or(u64::MAX));
+    let args = match get("content") {
+        None | Some("all") => export::Args::of("all"),
+        Some("posts") => export::Args {
+            // `include` of `get_terms()` reads ids with `absint()`.
+            category: match Value::String(get("cat").unwrap_or_default().into()).to_int() {
+                0 => None,
+                n => Some(n.unsigned_abs()),
+            },
+            author: author("post_author"),
+            start_date: get("post_start_date"),
+            end_date: get("post_end_date"),
+            status: get("post_status"),
+            ..export::Args::of("post")
+        },
+        Some("pages") => export::Args {
+            author: author("page_author"),
+            start_date: get("page_start_date"),
+            end_date: get("page_end_date"),
+            status: get("page_status"),
+            ..export::Args::of("page")
+        },
+        Some("attachment") => export::Args {
+            start_date: get("attachment_start_date"),
+            end_date: get("attachment_end_date"),
+            ..export::Args::of("attachment")
+        },
+        Some(other) => export::Args::of(other),
+    };
+    let site = admin.shared.clone()?;
+    let handle = Handle::current();
+    let locale = admin.reads.locale(admin.user.id);
+    let registered = site
+        .running
+        .as_ref()
+        .map_or_else(Default::default, |running| export::Registered {
+            post_types: running.request.post_types(),
+            taxonomies: running.request.taxonomies(),
+        });
+    // `rss2_site_icon()`'s title, `get_wp_title_rss()`: the document title
+    // of an admin request, which has no query, so the site's name.
+    let icon = hyscribe_admin::media::site_icon_url(admin, 32).map(|url| {
+        let title = hyscribe_render::head::DocumentTitle {
+            title: String::new(),
+            page: None,
+            context: hyscribe_render::head::Context::Site(site.name()),
+        };
+        hyscribe_render::export::Icon {
+            url,
+            title: title.get(),
+        }
+    });
+    let Ok(download) = export::start(&site, &handle, &args, (&locale, icon), registered) else {
+        // As the admin's other screens: no detail of the error is shown.
+        return Some(died(
+            admin,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database error.",
+        ));
+    };
+    let charset =
+        String::from_utf8_lossy(&admin.reads.reads.option("blog_charset").unwrap_or_default())
+            .into_owned();
+    let mut headers = nocache();
+    headers.push((
+        header::HeaderName::from_static("content-description"),
+        "File Transfer".to_string(),
+    ));
+    headers.push((
+        header::CONTENT_DISPOSITION,
+        format!(
+            "attachment; filename={}",
+            export::file_name(admin.site, &handle, admin.reads.now)
+        ),
+    ));
+    headers.push((header::CONTENT_TYPE, format!("text/xml; charset={charset}")));
+    let mut answer = response(StatusCode::OK, headers, Vec::new());
+    *answer.body_mut() = axum::body::Body::new(export::Streamed::new(site, handle, download));
+    Some(answer)
+}
+
 /// The pairs of a query string, as `parse_str()` reads them.
 fn query_pairs(query: &str) -> Vec<(hyscribe_phpser::Key, Value)> {
     parse_str(query.as_bytes())
@@ -1889,6 +2059,7 @@ fn screen(
             return boot_with(admin, boot, &request, &preloads).map(|answer| served(admin, answer));
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
+        "/hs-admin/widgets" => widgets(admin, query, &request)?,
         // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {
@@ -1902,6 +2073,12 @@ fn screen(
         // Their arguments and actions are not ported, but the Themes
         // screen's notices.
         "/hs-admin/themes" | "/hs-admin/import" | "/hs-admin/export" => {
+            if let Some(download) = (path == "/hs-admin/export")
+                .then(|| export_download(admin, query))
+                .flatten()
+            {
+                return Some(download);
+            }
             let notice = (path == "/hs-admin/themes")
                 .then(|| themes_notice(query))
                 .flatten();
@@ -2085,6 +2262,9 @@ fn isolation_screen(
             let grid = hyscribe_admin::media::library_mode(admin, &args) == "grid";
             Some(Screen::Library { grid })
         }
+        // The block widgets editor's screen is the block editor's; the menu
+        // lists only the classic screen, so `admin.php` lets every user in.
+        "widgets" if hyscribe_admin::widgets::block_editor(admin) => Some(Screen::Editor),
         // `admin.php` turns away a user the menu does not let in before the
         // screen's `load-` action runs.
         "site-editor" if admin.can("edit_theme_options") => Some(Screen::SiteEditor {
@@ -2417,7 +2597,8 @@ fn ajax_answer(
     refused(reads.public(), refusal)
 }
 
-fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
+fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
+    let site: &Site = shared;
     let (uri, headers, post) = (asking.uri, asking.headers, asking.post);
     let names = Names::new(site);
     let https = is_ssl(site);
@@ -2478,6 +2659,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 reads.act_as(id, token);
                 let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
                 let mut admin = Admin::new(&reads, site, user);
+                admin.shared = Some(Arc::clone(shared));
                 if let Some(writer) = &site.writer {
                     views::scheduled(site, writer, now);
                 }
@@ -2486,6 +2668,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 let installs = name == "update" && site.browser_install.is_some();
+                let decides = name == "plugin-permissions";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -2503,7 +2686,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post && !installs => return not_ported(),
+                    None if post && !installs && !decides => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2534,6 +2717,22 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if decides {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
+                    let answer = permissions::permissions(&admin, &asked, post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

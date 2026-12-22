@@ -745,6 +745,44 @@ pub mod superglobals {
     }
 }
 
+/// The cookies and headers sent with the request's answer, and the request
+/// headers of a REST request (SDK 0.9).
+pub mod headers {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::headers as wit;
+
+    /// `setcookie( $name, $value, $expires )` of a cookie the manifest's
+    /// `[request] set_cookies` names, `expires` 0 for the browser's
+    /// session. The host decides its path, `Secure`, `SameSite` and, by
+    /// `script_cookies`, `HttpOnly`.
+    pub fn set_cookie(name: &str, value: &[u8], expires: i64) -> Result<(), SdkError> {
+        wit::set_cookie(name, value, expires)
+    }
+
+    /// `setcookie( $name, '' )`, which clears the cookie.
+    pub fn clear_cookie(name: &str) -> Result<(), SdkError> {
+        wit::set_cookie(name, b"", 0)
+    }
+
+    /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
+    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::request(name)
+    }
+
+    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
+        wit::send(name, value)
+    }
+
+    /// `nocache_headers()`.
+    pub fn nocache_headers() -> Result<(), SdkError> {
+        wit::nocache()
+    }
+}
+
 /// The loop and the template tags a classic theme's templates call (SDK
 /// 0.3, ADR 0023), by WordPress's names.
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]
@@ -1157,6 +1195,20 @@ pub mod admin {
     }
 }
 
+/// The image sizes a plugin adds in `init`.
+pub mod image_sizes {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::image_sizes as wit;
+
+    /// `add_image_size( $name, $width, $height, $crop )`, a name the
+    /// manifest's `[capabilities] image_sizes` lists; `crop` is a boolean or
+    /// the list of two positions.
+    pub fn add(name: &str, width: u32, height: u32, crop: &Value) -> Result<(), SdkError> {
+        wit::add(name, width, height, &crop.__to_wit())
+    }
+}
+
 /// Front end URLs the WordPress way: rewrite rules and query
 /// vars added in `init`, the request answered from a callback on
 /// `parse_request` or `template_redirect`.
@@ -1556,6 +1608,150 @@ pub mod widgets {
     /// name, ID, class and wrappers; `[]` for none.
     pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
         wit::registered_sidebars()
+    }
+}
+
+/// Random values from the host's CSPRNG and the machine's clock, served in
+/// `init` too: a plugin never seeds randomness of its own.
+pub mod random {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::random as wit;
+
+    /// `random_bytes( $length )`: at most 65536 bytes.
+    pub fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
+        wit::random_bytes(length)
+    }
+
+    /// `wp_rand( $min, $max )`; `wp_rand()` is `wp_rand( 0, 4294967295 )`.
+    pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
+        wit::wp_rand(min, max)
+    }
+
+    /// `wp_generate_password( $length, $special_chars, $extra_special_chars )`,
+    /// through other plugins' `random_password` callbacks: at most 65536.
+    pub fn wp_generate_password(
+        length: u32,
+        special_chars: bool,
+        extra_special_chars: bool,
+    ) -> Result<String, SdkError> {
+        wit::wp_generate_password(length, special_chars, extra_special_chars)
+    }
+
+    /// `wp_generate_uuid4()`.
+    pub fn wp_generate_uuid4() -> Result<String, SdkError> {
+        wit::wp_generate_uuid4()
+    }
+
+    /// `microtime( true )`: whole seconds and microseconds since the epoch,
+    /// the machine's clock now, where `clock::time` is the request's.
+    pub fn microtime() -> (i64, u32) {
+        wit::microtime()
+    }
+
+    /// `hrtime( true )`: a monotonic clock's nanoseconds, in whole microseconds.
+    pub fn hrtime() -> u64 {
+        wit::hrtime()
+    }
+}
+
+/// Files placed in the uploads folder, as `[uploads]` grants them.
+pub mod uploads {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::uploads as wit;
+
+    /// `copy( <package>/public/<source>, <uploads>/<target> )` where no file
+    /// is at the target yet: whether it was written.
+    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
+        wit::copy_file(source, target)
+    }
+
+    /// `wp_insert_attachment( $attachment, <uploads>/<file> )`, `$attachment`
+    /// as JSON: its ID.
+    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
+        wit::insert_attachment(attachment, file)
+    }
+
+    /// `wp_update_attachment_metadata( $id, wp_generate_attachment_metadata(
+    /// $id, <uploads>/<file> ) )`: the metadata.
+    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Value, SdkError> {
+        wit::generate_attachment_metadata(id, file).map(Value::__from_wit)
+    }
+
+    /// `wp_mkdir_p( <uploads>/<folder> )` with its `index.html` and its
+    /// `.htaccess` of `htaccess`, `deny from all` or `Options -Indexes`.
+    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
+        wit::protect_folder(folder, htaccess)
+    }
+}
+
+/// The `wp-config.php` constants the manifest's `[constants] read` names.
+pub mod constants {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::constants as wit;
+
+    /// `defined( $name ) ? constant( $name ) : null`: `true` and `false` as
+    /// booleans, an integer as a number, else text; none when not defined.
+    pub fn get(name: &str) -> Result<Option<Value>, SdkError> {
+        wit::get(name).map(|value| value.map(Value::__from_wit))
+    }
+}
+
+/// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
+/// `wp_set_object_terms()` of the taxonomies the plugin registered and its
+/// manifest's `[taxonomies] write` grants, where a post insert is served.
+/// Each answers PHP's `WP_Error` as its code and the ID of the term it
+/// names (`term_exists`), else 0.
+pub mod terms {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::terms as wit;
+
+    /// PHP's `WP_Error`: its code, and the ID of the term it names, else 0.
+    pub type TermError = (String, u64);
+
+    /// `wp_insert_term( $term, $taxonomy, $args )`, the term slashed and
+    /// `args` JSON of `slug`, `description` and `parent`: its `term_id` and
+    /// `term_taxonomy_id`.
+    pub fn insert(
+        taxonomy: &str,
+        term: &str,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::insert(taxonomy, term, args)
+    }
+
+    /// `wp_update_term( $term_id, $taxonomy, $args )`, `args` JSON of
+    /// `name`, `slug`, `description` and `parent`, slashed.
+    pub fn update(
+        taxonomy: &str,
+        term_id: u64,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::update(taxonomy, term_id, args)
+    }
+
+    /// `wp_delete_term( $term_id, $taxonomy )`: false for no such term.
+    pub fn delete(taxonomy: &str, term_id: u64) -> Result<bool, SdkError> {
+        wit::delete(taxonomy, term_id)
+    }
+
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
+    /// post of a type the plugin registered, `terms` JSON of an ID, a text
+    /// or a list of them: the term taxonomy IDs.
+    pub fn set_object_terms(
+        object_id: u64,
+        terms: &str,
+        taxonomy: &str,
+        append: bool,
+    ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
+        wit::set_object_terms(object_id, terms, taxonomy, append)
     }
 }
 

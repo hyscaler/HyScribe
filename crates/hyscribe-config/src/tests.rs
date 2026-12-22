@@ -110,6 +110,7 @@ fn defaults_are_safe() {
                 size_mib: 64,
                 ttl_seconds: 60,
             },
+            extension_constants: std::collections::BTreeMap::new(),
             storage: crate::storage::Storage::Local,
         }
     );
@@ -1052,6 +1053,198 @@ fn the_registry_defaults_to_the_projects_and_can_be_turned_off() {
     assert_eq!(host.as_deref(), Some("https://v1/"));
     let kept = registry(&[("EXTENSION_REGISTRY", "https://a.test/v10/")]);
     assert_eq!(kept.as_deref(), Some("https://a.test/v10/"));
+}
+
+/// Only the keys of the site's `.env` are constants an extension reads, and
+/// of those no secret by name, and no value with a login in it.
+#[test]
+fn extension_constants_are_the_env_files_without_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    write_env(
+        dir.path(),
+        "DB_NAME=w\nDB_USER=u\nWC_REMOVE_ALL_DATA=true\nWP_DEBUG=1\n_X=y\nEXT_FLAG=\nlower_case=x\nAUTH_KEY=k\nSMTP_HOST=mail.test\nWC_API_TOKEN=t\nREDIS_URL=redis://u:p@cache:6379/0\nSENTRY_DSN=https://abc@o1.ingest.example/2\nAWS_ACCESS_KEY_ID=AKIA\nMY_CONNECTION=u:p@host/db\nPLAIN_URL=https://shop.test/path\n",
+        0o600,
+    );
+    let env = map(&[
+        ("FROM_THE_PLATFORM", "1"),
+        ("DATABASE_URL", "mysql://root:hunter2@db/wp"),
+    ]);
+    let config = load(dir.path(), &env).unwrap().unwrap();
+    let names: Vec<&str> = config
+        .extension_constants
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "EXT_FLAG",
+            "PLAIN_URL",
+            "WC_REMOVE_ALL_DATA",
+            "WP_DEBUG",
+            "_X"
+        ]
+    );
+    assert_eq!(config.extension_constants["EXT_FLAG"], "");
+    assert_eq!(config.extension_constants["WC_REMOVE_ALL_DATA"], "true");
+    // A map alone has no file.
+    assert!(
+        from_map(&with(&[("WP_DEBUG", "1")]))
+            .unwrap()
+            .extension_constants
+            .is_empty()
+    );
+}
+
+/// Each name HyScribe reads is decided: refused as a secret or a service,
+/// or plain; a plain one is no name that reads as a secret, a refused one is
+/// refused.
+#[test]
+fn every_setting_is_refused_or_plain() {
+    for name in REFUSED_SETTINGS {
+        assert!(secret_constant(name), "{name}");
+        assert!(!PLAIN_SETTINGS.contains(name), "{name}");
+    }
+    for name in PLAIN_SETTINGS {
+        assert!(!secret_constant(name), "{name}");
+        assert!(constant_name(name), "{name}");
+    }
+}
+
+/// A value with a login is never given, a value without one is.
+#[test]
+fn values_with_a_login_are_secret() {
+    for value in [
+        "mysql://root:pw@db/wp",
+        "redis://:pw@cache:6379",
+        "https://token@sentry.example/1",
+        "postgres://u@h",
+        "user:pw@host/db",
+        "x://a:b@c?d=e",
+        "https://ok.test/a@b",
+        "s3://key:secret@bucket",
+        // A password holding what ends an authority.
+        "redis://user:p/ass@cache:6379/0",
+        "redis://user:p?ass@cache:6379/0",
+        "redis://user:p#ass@cache:6379/0",
+        "user:p/ass@host/db",
+        // An `@` after a scheme is read as a login, the safe side.
+        "https://ok.test/a@b",
+        "https://shop.test/?u=a@b",
+    ] {
+        assert!(secret_value(value), "{value}");
+    }
+    for value in [
+        "",
+        "true",
+        "42",
+        "https://shop.test/path",
+        "me@example.test",
+        "a:b",
+        "https://shop.test/a/b",
+    ] {
+        assert!(!secret_value(value), "{value}");
+    }
+}
+
+/// Whatever the name and value, no constant is given that a refusal covers:
+/// the names that read as a secret, anywhere in them, and the values with a
+/// login, however they are spelled or surrounded.
+#[test]
+fn no_extension_constant_is_a_secret_whatever_its_spelling() {
+    for key in SALT_KEYS.into_iter().chain(SECRET_KEYS) {
+        assert!(secret_constant(key), "{key}");
+    }
+    let words = [
+        "PASSWORD",
+        "PASS",
+        "SECRET",
+        "TOKEN",
+        "PRIVATE",
+        "CREDENTIAL",
+        "AUTH",
+        "DATABASE",
+        "DSN",
+        "ACCESS_KEY",
+    ];
+    let around = ["", "A_", "_A", "X_Y_"];
+    let urls = ["", "scheme://", "a+b://", "http://"];
+    let mut file = HashMap::new();
+    for word in words {
+        for before in around {
+            for after in around {
+                file.insert(format!("{before}{word}{after}"), "plain".to_string());
+            }
+        }
+    }
+    for (n, scheme) in urls.iter().enumerate() {
+        for login in ["u:p@", "u@", ":p@", "u:@"] {
+            // Without a scheme, `u@host` reads as an address, not a login.
+            if scheme.is_empty() && login == "u@" {
+                continue;
+            }
+            file.insert(
+                format!("OK_NAME_{n}_{}", login.len()),
+                format!("{scheme}{login}host/x"),
+            );
+        }
+    }
+    file.insert("FINE".into(), "fine".into());
+    assert_eq!(
+        extension_constants(&file).keys().collect::<Vec<_>>(),
+        ["FINE"]
+    );
+}
+
+/// A constant's name, and the names no extension reads.
+#[test]
+fn constant_names_and_secrets() {
+    for name in ["A", "_", "WC_REMOVE_ALL_DATA", "X9_", &"A".repeat(255)] {
+        assert!(constant_name(name), "{name}");
+    }
+    for name in ["", "9A", "a", "A-B", "A B", "Ä", &"A".repeat(256)] {
+        assert!(!constant_name(name), "{name}");
+    }
+    let secrets = [
+        "AUTH_KEY",
+        "NONCE_SALT",
+        "SECRET_KEY",
+        "SECRET_SALT",
+        "DB_PASSWORD",
+        "DB_NAME",
+        "SMTP_USER",
+        "HYSCRIBE_HOME",
+        "MY_PASSWORD_X",
+        "WC_PASSWD",
+        "X_SECRET_Y",
+        "API_TOKEN",
+        "PRIVATE_X",
+        "AWS_CREDENTIALS",
+        "STRIPE_KEY",
+        "EXTENSION_TRUSTED_KEYS",
+        "MY_SALT",
+        "DATABASE_URL",
+        "REDIS_URL_AUTH",
+        "SENTRY_DSN",
+        "AWS_ACCESS_KEY_ID",
+        "MY_DATABASE",
+        "WC_PASS",
+        "STORAGE_BUCKET",
+        "TRUSTED_PROXIES",
+    ];
+    for name in secrets {
+        assert!(secret_constant(name), "{name}");
+    }
+    for name in [
+        "WC_REMOVE_ALL_DATA",
+        "WP_DEBUG",
+        "KEYS_X",
+        "SALTY",
+        "XDB_",
+        "EMPTY_TRASH_DAYS",
+    ] {
+        assert!(!secret_constant(name), "{name}");
+    }
 }
 
 #[test]

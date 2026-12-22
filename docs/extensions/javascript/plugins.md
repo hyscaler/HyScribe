@@ -505,7 +505,11 @@ Install and activate exactly as for Rust, see the [Rust guide, section 12](../ru
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-javascript-0.1.0.hyx
-Installed HyScribe Hello (JavaScript) 0.1.0 into plugins/hyscribe-hello-javascript/, standing in for hyscribe-hello-javascript/hyscribe-hello-javascript.php, unsigned (no signature out/hyscribe-hello-javascript-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello (JavaScript) 0.1.0 into plugins/hyscribe-hello-javascript/, standing in for hyscribe-hello-javascript/hyscribe-hello-javascript.php, unsigned (no signature out/hyscribe-hello-javascript-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-javascript` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 then Activate on `/hs-admin/plugins`. Signing is the same too.

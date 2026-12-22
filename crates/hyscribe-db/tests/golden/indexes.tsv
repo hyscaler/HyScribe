@@ -1,0 +1,10 @@
+comments.woo_idx_comment_type(comment_type)	add	added	1 comment_type -
+comments.woo_idx_comment_date_type(comment_date_gmt,comment_type,comment_approved,comment_post_ID)	add	added	1 comment_date_gmt -, 1 comment_type -, 1 comment_approved -, 1 comment_post_ID -
+comments.woo_idx_comment_approved_type(comment_approved,comment_type,comment_post_ID)	add	added	1 comment_approved -, 1 comment_type -, 1 comment_post_ID -
+users.hsi_registered(user_registered,ID)	add	added	1 user_registered -, 1 ID -
+comments.woo_idx_comment_type(user_id)	add	-	1 comment_type -
+comments.woo_idx_comment_type(comment_type)	drop	dropped	
+comments.woo_idx_comment_date_type(comment_date_gmt,comment_type,comment_approved,comment_post_ID)	drop	dropped	
+comments.woo_idx_comment_approved_type(comment_approved,comment_type,comment_post_ID)	drop	dropped	
+users.hsi_registered(user_registered,ID)	drop	dropped	
+comments.woo_idx_comment_type(user_id)	drop	-	

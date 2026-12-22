@@ -18,13 +18,16 @@ use axum::body::Bytes;
 use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
-use hyscribe_image::subsizes::{Generated, Upload, wp_generate_attachment_metadata};
+use hyscribe_image::subsizes::{Generated, SubSize, Upload, wp_generate_attachment_metadata};
 use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::Site;
 
 pub(crate) mod attach;
+mod edit;
+pub(crate) mod htaccess;
+mod prefilter;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;
@@ -53,19 +56,19 @@ const EMPTY: &str = "File is empty. Please upload something more substantial. Th
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
 
 /// WordPress's upload hook points under their names (docs/EXTENSIONS.md);
-/// each default changes nothing, and `add_attachment` reaches the
-/// extensions (`hyscribe_model::hooks`).
+/// each default changes nothing without an extension, and the prefilters and
+/// `add_attachment` reach the extensions (`hyscribe_model::hooks`).
 /// The image hooks are `hyscribe-image`'s.
 pub trait UploadHooks: Hooks + Send + Sync {
     /// `wp_handle_upload_prefilter`: the file as `$_FILES` gives it; an
     /// `error` refuses it.
     fn wp_handle_upload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_upload_prefilter", file)
     }
 
     /// `wp_handle_sideload_prefilter`, for a file sent as the body.
     fn wp_handle_sideload_prefilter(&self, file: Sent) -> Sent {
-        file
+        prefilter::prefiltered("wp_handle_sideload_prefilter", file)
     }
 
     /// `wp_handle_upload`: the file written, its URL and type, and the
@@ -114,6 +117,43 @@ pub struct Uploads {
     hooks: Arc<dyn UploadHooks>,
     /// With a bucket, the folder the personal data exports are kept in.
     exports: Option<Arc<Local>>,
+}
+
+/// The files of the attachments the scheduled delete of the trash removes,
+/// kept until its action commits and then deleted from the uploads store,
+/// the folder or the bucket.
+pub struct CronFiles {
+    uploads: Arc<Uploads>,
+    kept: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl CronFiles {
+    /// Files deleted from `uploads`.
+    pub fn new(uploads: Arc<Uploads>) -> CronFiles {
+        CronFiles {
+            uploads,
+            kept: std::sync::Mutex::default(),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<(Vec<u8>, Vec<u8>)>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl hyscribe_write::cron::Files for CronFiles {
+    fn keep(&self, files: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.kept().extend(files);
+    }
+
+    fn settle(&self, committed: bool) {
+        let files = std::mem::take(&mut *self.kept());
+        if committed {
+            self.uploads.delete(&files);
+        }
+    }
 }
 
 /// Where the files of the uploads are, for what serves them.
@@ -193,9 +233,10 @@ impl Uploads {
         self.store.basedir()
     }
 
-    /// `UPLOAD_MAX_SIZE`.
+    /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, lowered by what
+    /// `upload_size_limit` answers and never raised past it.
     pub(crate) fn max_size(&self) -> u64 {
-        self.max_size
+        prefilter::size_limit(self.max_size)
     }
 
     /// `wp_filesize()` of `file` when `is_readable()`, else none; `None`
@@ -205,8 +246,11 @@ impl Uploads {
     }
 
     /// `wp_delete_file_from_directory()` of each file within its folder:
-    /// deleted when both resolve inside the uploads folder, the file
-    /// below the folder.
+    /// deleted when the file lies below the folder, which lies below the
+    /// uploads folder. On Unix both are opened one folder at a time without
+    /// following a link and the file is unlinked from its open parent, so a
+    /// link put in a folder's place later is never followed; a link inside
+    /// the uploads on the way is refused, where PHP resolves it.
     pub(crate) fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
         self.store.delete(files);
     }
@@ -303,6 +347,8 @@ pub(crate) enum Refused {
     /// An insert `wpdb` refused for text that is not valid UTF-8, with its
     /// `$last_error`: PHP leaves the file it wrote.
     Invalid(String),
+    /// An error PHP gives: its code, message and status.
+    Error(&'static str, &'static str, u16),
 }
 
 impl From<hyscribe_write::Error> for Refused {
@@ -487,9 +533,40 @@ impl Folder {
         }
     }
 
+    /// The file `name` in the folder opened for reading, `None` unless it
+    /// opens there and is not a link; a FIFO is opened without waiting on it.
+    pub(crate) fn open_file(&self, name: &str) -> Option<std::fs::File> {
+        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
+        rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty())
+            .ok()
+            .map(std::fs::File::from)
+    }
+
+    /// The size of the file `name` in the folder, as `open_file()` opens it.
+    pub(crate) fn size(&self, name: &str) -> Option<u64> {
+        let meta = self.open_file(name)?.metadata();
+        meta.ok().map(|meta| meta.len())
+    }
+
+    /// Deletes the file `name` unless it is a link, which is left as it is.
+    pub(crate) fn delete_unless_link(&self, name: &str) {
+        use rustix::fs::{AtFlags, FileType, statat};
+        let stat = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW);
+        if stat.is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) != FileType::Symlink) {
+            self.delete(name);
+        }
+    }
+
     /// Deletes the file `name`.
-    fn delete(&self, name: &str) {
+    pub(crate) fn delete(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
+    }
+
+    /// The file `name` open to read, never through a link.
+    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
+        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
+        let file = rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty());
+        file.map(std::fs::File::from).map_err(std::io::Error::from)
     }
 
     /// `_wp_handle_upload()`'s mode for `file`: the folder's own without
@@ -533,6 +610,10 @@ impl ByPath {
         let _ = std::fs::remove_file(self.0.join(name));
     }
 
+    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
+        std::fs::File::open(self.0.join(name))
+    }
+
     /// Windows keeps the folder's permissions.
     fn give_mode(&self, _: &std::fs::File) -> std::io::Result<()> {
         Ok(())
@@ -545,6 +626,21 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
     if !stays(name) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
+    placed(folder, name, bytes, replace)
+}
+
+/// `folder/name` with `bytes` where no file is there: whether it was
+/// written. `name` may be the host's own hidden one, `.htaccess`.
+fn place_new(folder: &Folder, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
+    match placed(folder, name, bytes, false) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// [`place`] of any name.
+fn placed(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::Result<()> {
     // Random, so no other writer of the folder picks it, not even one with
     // the same process id in another container.
     let made = hyscribe_auth::generate_password(16, false).and_then(|random| {
@@ -562,6 +658,11 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
     // Renamed, the temporary name is gone, or another file's by now.
     folder.remove(&temporary, &file);
     placed
+}
+
+/// The error of a folder `folder()` refuses or cannot make.
+fn not_a_folder() -> std::io::Error {
+    std::io::Error::other("the folder is not one in the uploads folder")
 }
 
 /// `wp_upload_dir()`'s folder for `subdir`, made if missing and opened for
@@ -630,6 +731,23 @@ fn walk(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<(Folder, PathBuf)
     start.and_then(walk).map(|(dir, path)| (Folder(dir), path))
 }
 
+/// `anchor/parts...` open, each folder of `parts` opened from the one above
+/// it without following a link and never made. The anchor itself is followed,
+/// as `walk()` does.
+#[cfg(unix)]
+pub(crate) fn open_below(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<Folder> {
+    let start = rustix::fs::open(anchor, FOLDER, rustix::fs::Mode::empty())?;
+    let open = |dir: std::os::fd::OwnedFd, part: &&OsStr| open_part(&dir, part);
+    parts.iter().try_fold(start, open).map(Folder)
+}
+
+/// The folder `part` of the open folder `dir`, only if it is a folder and
+/// not a link.
+#[cfg(unix)]
+fn open_part(dir: &std::os::fd::OwnedFd, part: &OsStr) -> rustix::io::Result<std::os::fd::OwnedFd> {
+    rustix::fs::openat(dir, part, NOT_A_LINK, rustix::fs::Mode::empty())
+}
+
 /// Flags that open a folder, and nothing else.
 #[cfg(unix)]
 const FOLDER: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
@@ -657,7 +775,7 @@ fn step(
     (dir, path): (std::os::fd::OwnedFd, PathBuf),
     part: &&OsStr,
 ) -> rustix::io::Result<(std::os::fd::OwnedFd, PathBuf)> {
-    use rustix::fs::{Mode, fchmod, fstat, mkdirat, openat};
+    use rustix::fs::{Mode, fchmod, fstat, mkdirat};
     let path = path.join(part);
     #[cfg(test)]
     tests::before_making(&path);
@@ -665,7 +783,7 @@ fn step(
         let mode = Mode::from_raw_mode(stat.st_mode);
         mkdirat(&dir, *part, mode).map(|()| mode)
     });
-    let next = openat(&dir, *part, NOT_A_LINK, Mode::empty())?;
+    let next = open_part(&dir, part)?;
     match made {
         Ok(mode) => fchmod(&next, mode).map(|()| (next, path)),
         Err(_) => Ok((next, path)),
@@ -843,10 +961,21 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(&|name| {
-            site.raw_option(name).to_vec()
-        });
-        let host = hyscribe_render::link::host(site.raw_option("siteurl"));
+        let sized = sized(
+            &|name| site.raw_option(name).to_vec(),
+            &site.added_image_sizes(),
+        );
+        self.generate_with(sized, handled, id)
+    }
+
+    /// [`Uploads::generate`] with the registered `sizes` and the uploads
+    /// URL's `host`, as [`sized`] reads them.
+    pub(crate) fn generate_with(
+        &self,
+        (sizes, host): (Vec<SubSize>, Vec<u8>),
+        handled: &Handled,
+        id: u64,
+    ) -> Result<Generated, Refused> {
         let (bytes, file, mime) = (
             handled.bytes.clone(),
             handled.file.clone(),
@@ -921,10 +1050,83 @@ impl Uploads {
         }
     }
 
+    /// The folder of `file`, a path within the uploads folder of the
+    /// installation, walked and checked as when the file was written, and
+    /// the file's name. Uploads kept in a bucket have no such folder.
+    fn upload_folder<'a>(&self, file: &'a str) -> Option<(Folder, &'a str)> {
+        let Place::Folder(local) = &self.place else {
+            return None;
+        };
+        let (subdir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        folder(local.dir(), subdir).map(|folder| (folder, name))
+    }
+
+    /// `copy()` of `bytes` to `file`, a path within the uploads folder,
+    /// where no file is there yet: whether it was written. Its folder is
+    /// made as `wp_mkdir_p()` makes it, never through a link.
+    pub(crate) fn copy_new(&self, file: &str, bytes: &[u8]) -> std::io::Result<bool> {
+        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
+        if !stays(name) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        place_new(&folder, name, bytes)
+    }
+
+    /// The upload `file` as `wp_generate_attachment_metadata()` reads it:
+    /// all its bytes and its type by its name. A file over the size an
+    /// upload may have is refused, as an upload of it is, never read cut.
+    pub(crate) fn read_upload(&self, file: &str) -> std::io::Result<Handled> {
+        use std::io::Read as _;
+        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
+        let opened = folder.open(name)?;
+        // A folder, or what cannot be told one, is not read.
+        let meta = opened.metadata().ok().filter(std::fs::Metadata::is_file);
+        let Some(meta) = meta else {
+            return Err(std::io::Error::other(format!("{file} is not a file")));
+        };
+        if meta.len() > self.max_size {
+            return Err(std::io::Error::other(format!(
+                "{file} is larger than an upload may be"
+            )));
+        }
+        let mut bytes = Vec::new();
+        let read = opened.take(self.max_size).read_to_end(&mut bytes);
+        let mime = hyscribe_image::upload::wp_check_filetype(name, false);
+        read.map(|_| Handled {
+            file: file.to_string(),
+            url: Vec::new(),
+            mime: mime.map(|(_, kind)| kind.to_string()).unwrap_or_default(),
+            name: name.as_bytes().to_vec(),
+            bytes: bytes.into(),
+        })
+    }
+
+    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
+    /// `index.html`, empty, and `.htaccess` of `htaccess`, each where
+    /// missing, as WooCommerce keeps its uploads and logs from the web.
+    pub(crate) fn protect(&self, folder: &str, htaccess: &[u8]) -> std::io::Result<()> {
+        let Place::Folder(local) = &self.place else {
+            return Err(not_a_folder());
+        };
+        let made = self::folder(local.dir(), folder).ok_or_else(not_a_folder)?;
+        place_new(&made, "index.html", b"")?;
+        place_new(&made, ".htaccess", htaccess).map(drop)
+    }
+
     /// `add_attachment`, once the attachment's action is committed.
     pub(crate) fn added(&self, id: u64) {
         self.hooks.add_attachment(id);
     }
+}
+
+/// The registered image sizes, with the `added` ones, and the uploads URL's
+/// host, from the options `option` reads.
+pub(crate) fn sized(
+    option: &dyn Fn(&str) -> Vec<u8>,
+    added: &[hyscribe_model::image_sizes::AddedSize],
+) -> (Vec<SubSize>, Vec<u8>) {
+    let sizes = hyscribe_image::subsizes::registered_image_subsizes(option, added);
+    (sizes, hyscribe_render::link::host(&option("siteurl")))
 }
 
 /// `meta` without the size whose file is `name`.

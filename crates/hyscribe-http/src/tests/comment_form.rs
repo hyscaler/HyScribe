@@ -228,10 +228,7 @@ async fn the_extension_changes_the_comment_form_as_php_s_plugin_does() {
         super::private_views::execute(&db, &sql).await;
         let dir = tempfile::tempdir().unwrap();
         let plugins = dir.path().join("plugins");
-        let plugin = crate::extensions::tests::install(&plugins);
-        let found =
-            hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
-        hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+        crate::extensions::tests::install(&plugins);
         let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
             .await
             .unwrap();

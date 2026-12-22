@@ -1,0 +1,45 @@
+# kind state GET arguments of the download (`download=true` is implied)
+# state is - for none. ids: the post IDs of the file; language: its <language> text.
+ids - all
+ids - content=all&post_author=1
+ids - content=posts
+ids - content=posts&cat=1
+ids - content=posts&post_author=1
+ids - content=posts&post_status=draft
+ids - content=posts&post_status=publish&post_start_date=2009-01&post_end_date=2009-12
+ids - content=posts&post_start_date=2026-12
+ids - content=posts&post_end_date=2000-06
+ids - content=posts&post_start_date=2009-03-15&post_end_date=2009-03-20
+ids - content=posts&cat=1&post_author=1&post_status=publish
+ids - content=posts&post_start_date=2009-00-10&post_end_date=2009-05-00
+ids - content=posts&post_start_date=2009-05-00&post_end_date=2009-00-00
+ids - content=posts&post_start_date=2009-02-30&post_end_date=2009-02-30
+ids - content=pages
+ids - content=pages&page_author=1&page_status=publish
+ids - content=pages&page_status=draft
+ids - content=pages&page_start_date=2009-01&page_end_date=2011-12
+ids - content=attachment
+ids - content=attachment&attachment_start_date=2009-01&attachment_end_date=2009-12
+ids - content=attachment&attachment_end_date=2000-01
+ids - content=attachment&post_author=1
+ids - content=revision
+ids - content=customize_changeset
+ids - content=nothing-of-the-kind
+ids - content=nav_menu_item
+ids - content=wp_template
+ids - content=posts&cat=987654
+ids - content=posts&cat=-2
+ids - content=posts&post_author=-3
+ids - content=pages&page_author=-1
+ids - content=posts&post_author=987654
+ids - content=posts&post_status=nonsense
+language - content=pages&page_status=draft
+language site=de_DE content=pages&page_status=draft
+language user=fr_FR content=pages&page_status=draft
+language site=de_DE,user=fr_FR content=pages&page_status=draft
+language user=pt_BR content=pages&page_status=draft
+# file: the whole file, for wordpress only. With the test extension's taxonomy
+# registered, <wp:term> lists its terms alone; without, every taxonomy's.
+file taxonomy,sql=reference/export/terms.sql all
+file sql=reference/export/terms.sql all
+file sql=reference/site-icon/content.sql,sql=reference/export/icon.sql all

@@ -50,16 +50,25 @@ fn made(name: &str) -> Option<Vec<u8>> {
     Some(match name {
         "evil.php" => b"<?php echo \"ran\";\n".to_vec(),
         "page.html" => b"<html><body><script>alert(1)</script></body></html>\n".to_vec(),
+        "doctype.html" => {
+            b"<!DOCTYPE html>\n<html lang=\"en\"><head><title>t</title></head><body><p>hi</p></body></html>\n"
+                .to_vec()
+        }
+        "lead.html" => b"\n  <HTML><BODY>Upper</BODY></HTML>\n".to_vec(),
+        "app.js" => b"console.log( 1 );\n".to_vec(),
+        "node.js" => b"#!/usr/bin/env node\nconsole.log( 1 );\n".to_vec(),
         "notes.txt" => b"Plain notes.\n".to_vec(),
         "fake.jpg" => b"Not a picture at all.\n".to_vec(),
         "empty.jpg" => Vec::new(),
         "over.jpg" => vec![0; 2_101_248],
+        "ftyp-size4.jpg" => b"\0\0\0\x04ftyp\0\0\0\0".to_vec(),
+        "avif-short-box.jpg" => b"\0\0\0\x0Cftypavif\0\0\0\x04free".to_vec(),
         _ => return None,
     })
 }
 
 /// A file of the corpus, or one `golden.sh` makes.
-fn source(name: &str) -> Vec<u8> {
+pub(super) fn source(name: &str) -> Vec<u8> {
     let corpus = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../hyscribe-image/tests/corpus/"
@@ -68,7 +77,7 @@ fn source(name: &str) -> Vec<u8> {
 }
 
 /// The type curl gives a form's file by its name.
-fn curl_type(name: &str) -> &'static str {
+pub(super) fn curl_type(name: &str) -> &'static str {
     let ext = name
         .rsplit_once('.')
         .map_or("", |(_, ext)| ext)
@@ -84,7 +93,7 @@ fn curl_type(name: &str) -> &'static str {
 }
 
 /// A multipart form of `fields` with the file `name` of `kind` as `part`.
-fn multipart(
+pub(super) fn multipart(
     (part, kind): (&str, &str),
     name: &[u8],
     bytes: &[u8],
@@ -109,7 +118,7 @@ fn multipart(
 /// and `media-form` nonces; and the nonces a response may carry: those two
 /// and the next tick's, which a response embeds once that tick begins
 /// while the ones sent still verify.
-async fn logged_in(site: &Arc<Site>, login: &str, user: u64) -> Login {
+pub(super) async fn logged_in(site: &Arc<Site>, login: &str, user: u64) -> Login {
     let request = axum::http::Request::builder()
         .method("POST")
         .uri("/hs-login")
@@ -252,7 +261,7 @@ fn files(dir: &Path) -> Vec<String> {
 
 /// `wordpress_saves` as the golden was recorded over: [`fresh`], and
 /// `reference/upload-routes/state.sql`.
-async fn reset() {
+pub(super) async fn reset() {
     fresh().await;
     run(include_str!(
         "../../../../../reference/upload-routes/state.sql"
@@ -261,7 +270,7 @@ async fn reset() {
 }
 
 /// A logged in user's cookies, nonces, and the nonces a response may carry.
-type Login = (String, (String, String), Vec<String>);
+pub(super) type Login = (String, (String, String), Vec<String>);
 
 /// The request a line of `cases.list` makes, by `login` or a visitor.
 fn request(line: &str, login: Option<&Login>) -> axum::http::Request<Body> {
@@ -363,14 +372,20 @@ fn request(line: &str, login: Option<&Login>) -> axum::http::Request<Body> {
     request.uri(uri).body(Body::from(body)).unwrap()
 }
 
-/// The cases of `cases.list`.
-fn cases() -> Vec<&'static str> {
-    let list = include_str!("../../../../../reference/upload-routes/cases.list");
+/// The lines of a cases list.
+fn cases_of(list: &'static str) -> Vec<&'static str> {
     list.lines().filter(|line| !line.starts_with('#')).collect()
 }
 
+/// The cases of `cases.list`.
+fn cases() -> Vec<&'static str> {
+    cases_of(include_str!(
+        "../../../../../reference/upload-routes/cases.list"
+    ))
+}
+
 /// The users of the golden logged in, by who they are.
-async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
+pub(super) async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
     let mut logins = Vec::new();
     for (who, login, id) in WHO.iter().skip(1) {
         logins.push((*who, logged_in(site, login, *id).await));
@@ -379,7 +394,7 @@ async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
 }
 
 /// Empties the uploads folder.
-fn emptied(uploads: &Path) {
+pub(super) fn emptied(uploads: &Path) {
     for entry in std::fs::read_dir(uploads).unwrap() {
         std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
     }
@@ -408,16 +423,42 @@ async fn added(month: &str) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_routes_match_php() {
+    let golden = include_str!("../../../tests/golden/uploads.tsv");
+    let counts = routes_match_php(golden, cases(), true).await;
+    assert_eq!(counts, (6 * 195 - 27, 27));
+}
+
+/// `uploads-unfiltered.tsv`: the same routes where PHP ran with
+/// `DISALLOW_UNFILTERED_HTML` false, so the administrator and the editor
+/// may upload HTML.
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_routes_match_php_with_unfiltered_html_allowed() {
+    let golden = include_str!("../../../tests/golden/uploads-unfiltered.tsv");
+    let list = include_str!("../../../../../reference/upload-routes/cases-unfiltered.list");
+    let cases = cases_of(list);
+    let total = 6 * cases.len();
+    assert_eq!(routes_match_php(golden, cases, false).await, (total, 0));
+}
+
+/// Sends each case of `golden` as its identity, `(matched, unported)`.
+async fn routes_match_php(
+    golden: &str,
+    cases: Vec<&'static str>,
+    disallow_unfiltered_html: bool,
+) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     reset().await;
+    let configured = |site: Arc<Site>| {
+        let mut site = Arc::into_inner(site).unwrap();
+        site.constants.disallow_unfiltered_html = disallow_unfiltered_html;
+        Arc::new(site)
+    };
     // The uploads folder two levels down, so a file written above it shows.
     let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let uploads = above.path().join("content/uploads");
     std::fs::create_dir_all(&uploads).unwrap();
-    let mut site = uploading(sessions.path(), &uploads).await;
+    let mut site = configured(uploading(sessions.path(), &uploads).await);
     let logins = logins(&site).await;
-    let cases = cases();
-    let golden = include_str!("../../../tests/golden/uploads.tsv");
     let (mut matched, mut unported) = (0, 0);
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -507,10 +548,10 @@ async fn upload_routes_match_php() {
         if writes && sent != "-" || !php_files.is_empty() {
             reset().await;
             emptied(&uploads);
-            site = uploading(sessions.path(), &uploads).await;
+            site = configured(uploading(sessions.path(), &uploads).await);
         }
     }
-    assert_eq!((matched, unported), (6 * 191 - 27, 27));
+    (matched, unported)
 }
 
 /// An upload's plan is written by `rest::uploads`, never by `act()`.
@@ -520,10 +561,28 @@ async fn upload_plans_are_never_acted() {
     fresh().await;
     let dir = tempfile::tempdir().unwrap();
     let site = saves_site(dir.path()).await;
-    let upload = planned(&site, "POST", "/?rest_route=/wp/v2/media", "{}").await;
+    let mut upload = planned(&site, "POST", "/?rest_route=/wp/v2/media", "{}").await;
     let ctx = crate::rest::writes::context(&site, &upload.plan, now());
     let writer = site.writer.as_ref().unwrap();
     let outbox = crate::mail::Outbox::new(std::sync::Arc::clone(&site.mailer));
+    let outcome = crate::rest::writes::act(writer.begin().await, &upload.plan, &ctx, &outbox).await;
+    assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
+    // Nor is an edit's, whose file is written first.
+    let edit = hyscribe_rest::Edit {
+        id: 1,
+        modifiers: Vec::new(),
+        title: None,
+        caption: None,
+        description: None,
+        alt_text: None,
+        post: None,
+        file: String::new(),
+        original: Default::default(),
+        alt: Vec::new(),
+        meta: hyscribe_phpser::Value::Null,
+        root: 0,
+    };
+    upload.plan.write = hyscribe_rest::Write::Edit(Box::new(edit));
     let outcome = crate::rest::writes::act(writer.begin().await, &upload.plan, &ctx, &outbox).await;
     assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
 }
@@ -560,7 +619,7 @@ async fn uploads_and_forms_are_read_from_posts_only() {
 /// Hooks that lock `0`, the folder of the month, once an attachment is
 /// inserted, so its sizes cannot be written.
 #[cfg(unix)]
-struct Locks(std::path::PathBuf);
+pub(super) struct Locks(pub(super) std::path::PathBuf);
 
 #[cfg(unix)]
 impl hyscribe_image::hooks::Hooks for Locks {}
@@ -573,7 +632,7 @@ impl crate::uploads::UploadHooks for Locks {
 }
 
 /// `sql` run on `wordpress_saves`.
-async fn run(sql: &str) {
+pub(super) async fn run(sql: &str) {
     let db = super::writes::saves();
     let ran = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
     ran.await.unwrap();
@@ -789,4 +848,29 @@ async fn the_old_uploaders_forms_answer_501() {
             .unwrap();
         assert_eq!(response.status(), status, "{fields}");
     }
+}
+
+/// Boxes smaller than their own headers, sent as a JPEG's bytes, answer as
+/// PHP does (the golden's cases): a box of 4 bytes first is not an image, a
+/// later one leaves an AVIF file the upload renames and keeps.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn boxes_smaller_than_their_headers_answer_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    reset().await;
+    let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = uploading(sessions.path(), uploads.path()).await;
+    let logins = logins(&site).await;
+    let admin = &logins[0].1;
+    let rest = "POST\t/?rest_route=/wp/v2/media";
+    let send = |name: &str| format!("{rest}\traw,type=image/jpeg\t{name}\t-");
+    let (status, body) = sent_case(&site, &send("ftyp-size4.jpg"), admin).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(body.contains("rest_upload_sideload_error"), "{body}");
+    assert!(files(uploads.path()).is_empty());
+    let (status, body) = sent_case(&site, &send("avif-short-box.jpg"), admin).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body.contains("avif-short-box.avif"), "{body}");
+    emptied(uploads.path());
+    reset().await;
 }

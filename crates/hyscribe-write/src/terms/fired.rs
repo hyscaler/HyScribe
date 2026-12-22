@@ -6,7 +6,7 @@
 use hyscribe_db::{DbError, TermRow, Write};
 use hyscribe_phpser::{Key, Value};
 
-use super::Taxonomy;
+use super::TaxonomyRef;
 use crate::actions::{do_action, fired};
 use crate::steps::Steps;
 
@@ -27,7 +27,7 @@ fn array(entries: Vec<(&str, Value)>) -> Value {
 }
 
 /// `get_term()` of a row, as `wp_delete_term()` hands the deleted term on.
-pub(super) fn wp_term(row: &TermRow, taxonomy: Taxonomy) -> Value {
+pub(super) fn wp_term(row: &TermRow, taxonomy: TaxonomyRef<'_>) -> Value {
     let properties = [
         ("term_id", int(row.term_id)),
         ("name", text(&row.name)),
@@ -50,7 +50,7 @@ pub(super) fn wp_term(row: &TermRow, taxonomy: Taxonomy) -> Value {
 /// `wp_insert_term()`'s `$args` as its actions see them: the defaults,
 /// the name and taxonomy, sanitized for the database.
 pub(super) fn inserted_args(
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     (name, description, slug): (&[u8], &[u8], &[u8]),
     (alias_of, parent): (&[u8], u64),
 ) -> Value {
@@ -69,7 +69,7 @@ pub(super) fn inserted_args(
 /// fields under the defaults, the given ones in their place.
 pub(super) fn updated_args(
     term: &TermRow,
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     (name, description, slug): (&[u8], &[u8], &[u8]),
     (alias_of, parent, term_group): (&[u8], u64, i64),
 ) -> Value {
@@ -108,7 +108,7 @@ pub(super) async fn pair<E: From<DbError>>(
     steps: &mut Steps<'_, '_, E>,
     (any, own): (Option<&str>, &str),
     (term_id, tt_id): (Value, Value),
-    taxonomy: Taxonomy,
+    taxonomy: TaxonomyRef<'_>,
     more: &[Value],
 ) {
     let own = format!("{own}_{}", taxonomy.name());

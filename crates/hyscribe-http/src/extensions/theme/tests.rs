@@ -1035,6 +1035,9 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
             Err(UNSERVED.into())
         );
         assert_eq!(admin.enqueue_module("a"), Err(UNSERVED.into()));
+        let data =
+            |handle: &str| admin.add_data(AssetKind::Script, handle, ("module_dependencies", "[]"));
+        assert_eq!(data("s"), Err(UNSERVED.into()));
         // A request registers and enqueues a bounded number.
         let many = Theme::default();
         for at in 0..MODULES {

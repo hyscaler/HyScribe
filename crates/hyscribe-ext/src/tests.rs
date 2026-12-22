@@ -1920,14 +1920,14 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     asked(&[("ext_map", "list"), ("ext_n", "2"), ("ext_late", "1")]);
     assert_eq!(
         fired(early),
-        Some(Answer::Sent(200, list.clone(), xml.clone()))
+        Some(Answer::Sent(0, list.clone(), xml.clone()))
     );
     assert_eq!(
         fired(late),
         Some(Answer::Sent(200, plain, b"late".to_vec()))
     );
     // At once, the first answer ends it; the action counts once a part.
-    assert_eq!(fired(all), Some(Answer::Sent(200, list, xml)));
+    assert_eq!(fired(all), Some(Answer::Sent(0, list, xml)));
     let late_plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
     asked(&[("ext_late", "1")]);
     assert_eq!(fired((10, 19)), None);

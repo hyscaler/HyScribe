@@ -124,6 +124,33 @@ async fn an_instance_is_deleted_by_its_id() {
     .await;
 }
 
+/// Clearing deletes each inactive widget's instance and no other, and skips
+/// a widget whose class has no settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn inactive_widgets_are_cleared_with_their_instances() {
+    rolled_back(async |write| {
+        let instances = Value::Array(vec![
+            (Key::Int(2), list(&["two"])),
+            (Key::Int(3), list(&["three"])),
+            (key("_multiwidget"), Value::Int(1)),
+        ]);
+        store(write, "widget_text", instances).await;
+        let lists = |inactive: &[&str]| {
+            sidebars(&[
+                ("wp_inactive_widgets", inactive),
+                ("sidebar-1", &["text-3"]),
+            ])
+        };
+        clear_inactive(write, lists(&["gone-4", "text-2"]))
+            .await
+            .unwrap();
+        let left = get_settings(write, "text").await.unwrap();
+        assert_eq!(left, [(Key::Int(3), list(&["three"]))]);
+        assert_eq!(stored_sidebars(write).await.unwrap(), lists(&[]));
+    })
+    .await;
+}
+
 /// PHP dies unsetting an instance in settings that are no array.
 #[tokio::test(flavor = "multi_thread")]
 async fn inactive_widgets_with_odd_settings_are_not_cleared() {
@@ -159,6 +186,10 @@ fn a_widget_is_placed_as_php_splices_it() {
         after.push((key("odd"), string("x")));
         assert_eq!(all, after, "{position}");
     }
+    let mut unlisted = sidebars(&[("one", &["x", "a"])]);
+    place(&mut unlisted, key("new"), 3, b"x").unwrap();
+    let left = Value::Array(vec![(Key::Int(1), string("a"))]);
+    assert_eq!(unlisted, [(key("one"), left), (key("new"), list(&["x"]))]);
     let mut odd = vec![(key("odd"), string("x"))];
     assert!(unported(place(&mut odd, key("odd"), 0, b"x")));
 }

@@ -560,13 +560,9 @@ pub trait Site: Send + Sync {
         data: (&str, &str),
     ) -> Result<bool, String>;
     /// `wp_register_script_module()` for the extension `slug` (SDK 0.9).
-    fn script_module(&self, _slug: &str, _module: &ScriptModule) -> Result<(), String> {
-        Err("script modules are not served here".into())
-    }
+    fn script_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String>;
     /// `wp_enqueue_script_module( $id )` (SDK 0.9).
-    fn enqueue_script_module(&self, _id: &str) -> Result<(), String> {
-        Err("script modules are not served here".into())
-    }
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).

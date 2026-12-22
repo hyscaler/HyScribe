@@ -1458,6 +1458,7 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         "Ok(()) Ok(()) Ok(true)",
         failed,
         "Ok(())",
+        "Ok(()) Ok(()) Ok(())",
         r#"Err(SdkError::Invalid(" is not an id an extension registers a script module under"))"#,
         r#"Err(SdkError::Invalid("@wordpress/a is not an id an extension registers a script module under"))"#,
         r#"Err(SdkError::Invalid("../a.js is not a file inside public/"))"#,
@@ -1483,6 +1484,16 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     let module = r#"module ext ScriptModule { id: "ext/a", src: "js/a.js", deps: [("ext/base", false)], version: Some("1.0"), in_footer: true, fetchpriority: "auto" }"#;
     assert!(logged.contains(&module.to_string()), "{logged:?}");
     assert!(logged.contains(&"enqueue module ext/a".to_string()));
+    for priority in ["low", "high"] {
+        let wanted = format!(r#"fetchpriority: "{priority}" }}"#);
+        let id = format!("id: \"ext/{priority}\"");
+        assert!(
+            logged
+                .iter()
+                .any(|l| l.contains(&id) && l.ends_with(&wanted)),
+            "{logged:?}"
+        );
+    }
     assert!(logged.contains(&"enqueue Script ext-app".to_string()));
     assert!(logged.contains(&"inline Script ext-app var x = 1; true".to_string()));
     assert!(logged.contains(&"data Script ext-app strategy defer".to_string()));

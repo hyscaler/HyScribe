@@ -3927,6 +3927,12 @@ fn assets_round(_: Vec<Value>) -> Answer {
         &assets::is(AssetKind::Script, "ext-a", "registered"),
         &assets::is(AssetKind::Script, "fail", "enqueued"),
         &assets::register_module(&module("ext/a", "js/a.js", "weird")),
+        &assets::register_module(&module("ext/low", "", "low")),
+        &assets::register_module(&module("ext/high", "", "high")),
+        &assets::register_module(&ScriptModule {
+            deps: vec![("ext/a".into(), true); 128],
+            ..module("ext/most", "", "auto")
+        }),
         &assets::register_module(&module("", "js/a.js", "low")),
         &assets::register_module(&module("@wordpress/a", "js/a.js", "low")),
         &assets::register_module(&module("ext/b", "../a.js", "high")),

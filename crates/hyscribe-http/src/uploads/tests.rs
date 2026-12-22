@@ -1657,6 +1657,7 @@ async fn real_bucket() {
         .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
         .unwrap();
     assert_eq!(again.file, "2026/11/photo-1.jpg");
+    let _turn = serve::tests::TURNS.lock().await;
     let get = |path: &'static str, headers: Vec<(&'static str, String)>| {
         let site = Arc::clone(&site);
         async move {

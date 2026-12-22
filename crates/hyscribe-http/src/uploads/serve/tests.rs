@@ -35,6 +35,7 @@ async fn get(site: &Arc<Site>, path: &str, etag: Option<&str>) -> axum::response
 
 #[tokio::test(flavor = "multi_thread")]
 async fn uploads_are_served_never_run() {
+    let _turn = TURNS.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("2026/11")).unwrap();
@@ -156,8 +157,8 @@ async fn uploads_are_served_never_run() {
 use crate::uploads::store::Store;
 use hyscribe_storage::memory::{Call, Memory};
 
-/// The bucket tests share the reading permits, so they take turns.
-static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The tests that serve uploads share the reading permits, so they take turns.
+pub(crate) static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A site serving a bucket of `store`, its files public at `public`.
 async fn bucketed(store: &Arc<Memory>, public: Option<&str>) -> Arc<Site> {
@@ -889,7 +890,7 @@ async fn a_body_dropped_after_a_chunk_reads_no_more() {
     };
     assert_eq!(gets(), 1);
     // The second chunk waits for a turn, and the client leaves meanwhile.
-    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let held = all_places().await;
     let mut cx = Context::from_waker(std::task::Waker::noop());
     assert!(hyper::body::Body::poll_frame(Pin::new(&mut body), &mut cx).is_pending());
     drop(body);

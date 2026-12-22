@@ -4,7 +4,7 @@
 //! `/wp/v2/types/<name>`, `/wp/v2/taxonomies` and
 //! `/wp/v2/taxonomies/<name>`.
 
-use hyscribe_phpser::{Value, json_decode};
+use hyscribe_phpser::{Key, Value, encode, json_decode};
 use hyscribe_testkit::{RestCase, rest_headers};
 
 use super::{Oracle, content, posts, serve_with, site};
@@ -34,6 +34,26 @@ fn with(registered: Vec<Registered>, pretty: bool) -> Oracle {
     Oracle {
         registered,
         ..Oracle::over(content::default_install(), pretty)
+    }
+}
+
+fn with_caps(registered: Vec<Registered>, extra: &[&str]) -> Oracle {
+    let default = content::default_install();
+    let caps = std::iter::once("administrator")
+        .chain(extra.iter().copied())
+        .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+        .collect();
+    let mut usermeta = default.usermeta.clone();
+    usermeta.push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+    let content = Box::leak(Box::new(content::Content {
+        options: default.options.clone(),
+        usermeta,
+        users: default.users.clone(),
+        ..content::Content::default()
+    }));
+    Oracle {
+        registered,
+        ..Oracle::over(content, false)
     }
 }
 
@@ -151,6 +171,7 @@ fn types_and_taxonomies_follow_registration_order_and_hide_unexposed() {
             "wp_block",
             "wp_template",
             "wp_template_part",
+            "wp_global_styles",
             "wp_navigation",
             "wp_font_family",
             "wp_font_face",
@@ -371,6 +392,10 @@ fn edit_context_checks_each_objects_own_capabilities() {
                 body.get_path(&["capabilities", "create_posts"]),
                 Some(&text("read"))
             );
+            assert_eq!(
+                body.get_path(&["capabilities", "edit_published_posts"]),
+                None
+            );
         } else {
             assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
         }
@@ -584,33 +609,38 @@ fn core_objects_cross_associate_with_extension_objects() {
 /// supports, visibility, viewable, labels and template fields.
 #[test]
 fn post_type_defaults_capabilities_supports_and_labels_match_php() {
-    let site = with(
-        vec![
-            post_type("ext_plain", r#"{"show_in_rest":true}"#),
-            post_type(
-                "ext_hier",
-                r#"{"show_in_rest":true,"hierarchical":true,"public":true,"publicly_queryable":null,"show_ui":null,"show_in_nav_menus":null,"capability_type":"page","capabilities":{},"map_meta_cap":null,"supports":[],"template":null,"template_lock":""}"#,
-            ),
-            post_type(
-                "ext_product",
-                r#"{"show_in_rest":true,"public":true,"publicly_queryable":false,"show_ui":false,"show_in_nav_menus":false,"description":"Shop items","has_archive":"shop","menu_icon":"dashicons-cart","capability_type":"product","supports":["title","excerpt"],"rest_base":"products","rest_namespace":"shop/v1","template":[["core/paragraph"]],"template_lock":"all","label":"Products","labels":{"name":""}}"#,
-            ),
-            post_type(
-                "ext_story",
-                r#"{"show_in_rest":true,"capability_type":["story","stories"],"map_meta_cap":true,"capabilities":{"create_posts":"do_not_allow"},"supports":{"editor":{"notes":true},"autosave":{"interval":60}},"label":"Ignored","labels":{"name":"Stories","singular_name":"Story","name_admin_bar":"Add Story","menu_name":"Story Menu","all_items":"Every Story","archives":"Story Log","template_name":"Story Layout"}}"#,
-            ),
-            post_type(
-                "ext_nomap",
-                r#"{"show_in_rest":true,"map_meta_cap":false,"supports":false,"rest_base":"","rest_namespace":""}"#,
-            ),
-            post_type(
-                "ext_editor",
-                r#"{"show_in_rest":true,"supports":["title","editor"]}"#,
-            ),
-            post_type("ext_bool_sup", r#"{"show_in_rest":true,"supports":true}"#),
-        ],
-        false,
-    );
+    let registered = vec![
+        post_type("ext_plain", r#"{"show_in_rest":true}"#),
+        post_type(
+            "ext_hier",
+            r#"{"show_in_rest":true,"hierarchical":true,"public":true,"publicly_queryable":null,"show_ui":null,"show_in_nav_menus":null,"capability_type":"page","capabilities":{},"map_meta_cap":null,"supports":[],"template":null,"template_lock":""}"#,
+        ),
+        post_type(
+            "ext_product",
+            r#"{"show_in_rest":true,"public":true,"publicly_queryable":false,"show_ui":false,"show_in_nav_menus":false,"description":"Shop items","has_archive":"shop","menu_icon":"dashicons-cart","capability_type":"product","supports":["title","excerpt"],"rest_base":"products","rest_namespace":"shop/v1","template":[["core/paragraph"]],"template_lock":"all","label":"Products","labels":{"name":""}}"#,
+        ),
+        post_type(
+            "ext_story",
+            r#"{"show_in_rest":true,"capability_type":["story","stories"],"map_meta_cap":true,"capabilities":{"create_posts":"do_not_allow"},"supports":{"editor":{"notes":true},"autosave":{"interval":60}},"label":"Ignored","labels":{"name":"Stories","singular_name":"Story","name_admin_bar":"Add Story","menu_name":"Story Menu","all_items":"Every Story","archives":"Story Log","template_name":"Story Layout"}}"#,
+        ),
+        post_type(
+            "ext_nomap",
+            r#"{"show_in_rest":true,"map_meta_cap":false,"supports":false,"rest_base":"","rest_namespace":""}"#,
+        ),
+        post_type(
+            "ext_editor",
+            r#"{"show_in_rest":true,"supports":["title","editor"]}"#,
+        ),
+        post_type("ext_bool_sup", r#"{"show_in_rest":true,"supports":true}"#),
+    ];
+    let default_site = with(registered.clone(), false);
+    for name in ["ext_product", "ext_story"] {
+        let target = format!("/?rest_route=/wp/v2/types/{name}&context=edit");
+        let (status, body) = get(&default_site, "administrator", &target);
+        assert_eq!(status, 403, "{name}");
+        assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+    }
+    let site = with_caps(registered, &["edit_products", "edit_stories"]);
     let read = |name: &str| {
         let target = format!("/?rest_route=/wp/v2/types/{name}&context=edit");
         let (status, body) = get(&site, "administrator", &target);
@@ -854,7 +884,7 @@ fn taxonomy_defaults_visibility_and_labels_match_php() {
             taxonomy(
                 "ext_empty_ns",
                 &["post"],
-                r#"{"show_in_rest":true,"rest_base":"","rest_namespace":"","helps":"Ignored","no_tagcloud":"Ignored","labels":{"name":"Custom","singular_name":null,"separate_items_with_commas":"Keep commas","not_found":"Keep none"}}"#,
+                r#"{"show_in_rest":true,"rest_base":"","rest_namespace":"","helps":"Ignored","no_tagcloud":"Ignored","labels":{"singular_name":null,"separate_items_with_commas":"Keep commas","not_found":"Keep none"}}"#,
             ),
             taxonomy(
                 "ext_tmpl",
@@ -993,7 +1023,7 @@ fn taxonomy_defaults_visibility_and_labels_match_php() {
         Some(&text("Tree Archives"))
     );
     assert_eq!(
-        tree.get_path(&["_links", "https://api.w.org/items", "0", "href"]),
+        tree.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text(
             "http://127.0.0.1:8081/index.php?rest_route=/shop/v1/trees"
         ))
@@ -1003,7 +1033,7 @@ fn taxonomy_defaults_visibility_and_labels_match_php() {
     assert_eq!(empty_ns.get_str("rest_base"), Some(&text("ext_empty_ns")));
     assert_eq!(empty_ns.get_str("rest_namespace"), Some(&text("")));
     assert_eq!(
-        empty_ns.get_path(&["_links", "https://api.w.org/items", "0", "href"]),
+        empty_ns.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text(
             "http://127.0.0.1:8081/index.php?rest_route=/wp/v2/ext_empty_ns"
         ))
@@ -1061,7 +1091,7 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
         ))
     );
     assert_eq!(
-        book.get_path(&["_links", "https://api.w.org/items", "0", "href"]),
+        book.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text(
             "http://127.0.0.1:8081/index.php?rest_route=/shop/v1/books"
         ))
@@ -1095,7 +1125,10 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
     assert_eq!(status, 200);
     assert_eq!(keys(&filtered), ["labels", "slug", "_links"]);
     assert_eq!(keys(filtered.get_str("labels").unwrap()), ["name"]);
-    assert_eq!(keys(filtered.get_str("_links").unwrap()), ["collection"]);
+    assert_eq!(
+        keys(filtered.get_str("_links").unwrap()),
+        ["collection", "wp:items", "curies"]
+    );
 
     let (status, embedded) = get(
         &plain,
@@ -1140,7 +1173,7 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
         Some(&text("http://127.0.0.1:8081/wp-json/wp/v2/types"))
     );
     assert_eq!(
-        pretty_type.get_path(&["_links", "https://api.w.org/items", "0", "href"]),
+        pretty_type.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text("http://127.0.0.1:8081/wp-json/shop/v1/books"))
     );
 
@@ -1151,7 +1184,7 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
         Some(&text("http://127.0.0.1:8081/wp-json/wp/v2/taxonomies"))
     );
     assert_eq!(
-        pretty_tax.get_path(&["_links", "https://api.w.org/items", "0", "href"]),
+        pretty_tax.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text("http://127.0.0.1:8081/wp-json/shop/v1/genres"))
     );
 }

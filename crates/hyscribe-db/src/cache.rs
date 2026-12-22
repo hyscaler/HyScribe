@@ -301,7 +301,7 @@ impl Key {
                 + match bind {
                     Bind::Text(text) => text.len(),
                     Bind::Bytes(bytes) => bytes.len(),
-                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => 0,
+                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => 0,
                 }
         });
         self.text.len() + bound.sum::<usize>()
@@ -357,7 +357,7 @@ fn secret(sql: &str, binds: &[Bind]) -> bool {
     let bound = binds.iter().any(|bind| match bind {
         Bind::Text(text) => named(text.as_bytes()),
         Bind::Bytes(bytes) => named(bytes),
-        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => false,
+        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => false,
     });
     let upper = sql.to_ascii_uppercase();
     named(sql.as_bytes()) || bound || (upper.contains("USERMETA") && upper.contains("LIKE"))
@@ -553,6 +553,9 @@ pub(crate) struct Site {
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
     stamp: Mutex<Stamp>,
+    /// How many times another process's stamp was seen, whether the cache is
+    /// on or not.
+    outside: AtomicU64,
     /// The commits whose end was not seen, any of which may still land:
     /// while one is, no answer is kept.
     unsettled: AtomicUsize,
@@ -599,6 +602,7 @@ impl Site {
             listeners: Mutex::default(),
             store: Mutex::default(),
             stamp: Mutex::new(stamp),
+            outside: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
@@ -653,6 +657,9 @@ impl Site {
             *seen = write_stamp(&path, &last);
             other
         });
+        if other {
+            self.outside.fetch_add(1, Ordering::SeqCst);
+        }
         match other {
             true => self.forget(&Changes::everything()),
             false => self.forget(changes),
@@ -728,8 +735,17 @@ impl Site {
         if *seen != now {
             *seen = now;
             drop(seen);
+            self.outside.fetch_add(1, Ordering::SeqCst);
             self.forget(&Changes::everything());
         }
+    }
+
+    /// How many times the stamp file showed a write of another process, its
+    /// look made first. The stamp is written and read whether the cache is
+    /// on or off, so this counts either way.
+    pub(crate) fn outside(&self) -> u64 {
+        self.refresh();
+        self.outside.load(Ordering::SeqCst)
     }
 
     /// The tables `sql` reads when its answer may be cached here.

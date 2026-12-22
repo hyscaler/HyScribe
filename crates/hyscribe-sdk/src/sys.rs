@@ -1230,7 +1230,7 @@ pub mod admin {
     use alloc::vec::Vec;
 
     use super::types::SdkError;
-    use super::{live, registering};
+    use super::{failing, live, registering};
     use crate::test::{Field, Section, Setting, with};
 
     /// `page`.
@@ -1362,6 +1362,20 @@ pub mod admin {
             }
         })
     }
+
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        with(|state| {
+            if state.registering {
+                return Err(SdkError::Failed("runs in a request, not in init".into()));
+            }
+            failing(state, "admin.enqueue-media")?;
+            if state.media.is_some() {
+                return Err(SdkError::Failed("the media modal is enqueued".into()));
+            }
+            state.media = Some(post);
+            Ok(())
+        })
+    }
 }
 
 pub mod image_sizes {
@@ -1407,6 +1421,22 @@ pub mod block_templates {
     pub fn unregister(name: &str) -> Result<(), SdkError> {
         registering("block-templates.unregister", |state| {
             state.block_templates.retain(|(known, _)| known != name);
+        })
+    }
+
+    /// `part-args`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    #[allow(missing_docs)]
+    pub struct PartArgs {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        pub area: Option<String>,
+        pub content: Vec<u8>,
+    }
+
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        registering("block-templates.register-part", |state| {
+            state.block_template_parts.push((name.into(), args.clone()));
         })
     }
 }
@@ -1932,6 +1962,70 @@ pub mod plugin_templates {
         };
         live("plugin-templates.theme-part", |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
+        })
+    }
+}
+
+pub mod main_query {
+    //! `main-query`: `main_query` holds the query and what was added.
+
+    use alloc::string::String;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, value};
+    use crate::Value;
+
+    pub fn get(name: &str) -> Result<Wire, SdkError> {
+        live("main-query.get", |state| {
+            let value = state.main_query.vars.get(name);
+            value
+                .cloned()
+                .unwrap_or(Value::Text(String::new()))
+                .__to_wit()
+        })
+    }
+
+    pub fn set(name: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.set", |state| {
+            state.main_query.vars.insert(name.into(), value(wire));
+        })
+    }
+
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        live("main-query.is", |state| {
+            state.main_query.flags.contains(name)
+        })
+    }
+
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[String],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        live("main-query.add-join", |state| {
+            let join = (
+                table.into(),
+                alias.into(),
+                on.into(),
+                columns.to_vec(),
+                left,
+            );
+            state.main_query.joins.push(join);
+        })
+    }
+
+    pub fn add_where(column: &str, compare: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.add-where", |state| {
+            let condition = (column.into(), compare.into(), value(wire));
+            state.main_query.wheres.push(condition);
+        })
+    }
+
+    pub fn set_orderby(columns: &[(String, bool)]) -> Result<(), SdkError> {
+        live("main-query.set-orderby", |state| {
+            state.main_query.orderby = Some(columns.to_vec());
         })
     }
 }

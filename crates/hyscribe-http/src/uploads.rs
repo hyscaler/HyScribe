@@ -29,6 +29,7 @@ mod edit;
 pub(crate) mod htaccess;
 mod prefilter;
 pub(crate) mod range;
+mod relocate;
 mod remote;
 pub(crate) mod serve;
 mod store;
@@ -895,7 +896,14 @@ impl Uploads {
                 format!("/{}/{}", part(0..4), part(5..7))
             }
         };
+        let basedir = self.store.basedir();
+        let baseurl =
+            hyscribe_render::attachment::upload_baseurl(&|name| site.raw_option(name).to_vec());
+        // `wp_upload_dir()`'s `upload_dir` filter, which an extension's
+        // folders bound.
+        let subdir = relocate::upload_subdir(&basedir, &baseurl, subdir);
         let shown = format!("wp-content/uploads{subdir}");
+        let folder = [&basedir[..], subdir.as_bytes()].concat();
         let mut files = self
             .store
             .names(&subdir)
@@ -904,6 +912,7 @@ impl Uploads {
         let mut tries = 0;
         let unique = loop {
             let unique = wp_unique_filename(name, &files, who.unfiltered_html);
+            let unique = relocate::unique_filename(unique, &folder);
             match self.store.put(&subdir, &unique, bytes, false) {
                 Ok(()) => break unique,
                 Err(Fault::Taken) if tries < TAKEN_TRIES => {
@@ -913,11 +922,9 @@ impl Uploads {
                 Err(fault) => return Err(fault.at(shown)),
             }
         };
-        let base =
-            hyscribe_render::attachment::upload_baseurl(&|name| site.raw_option(name).to_vec());
         let file = format!("{}/{unique}", subdir.trim_start_matches('/'));
         let file = file.trim_start_matches('/').to_string();
-        Ok((file.clone(), [&base[..], b"/", file.as_bytes()].concat()))
+        Ok((file.clone(), [&baseurl[..], b"/", file.as_bytes()].concat()))
     }
 
     /// `wp_upload_bits( $name, null, $bits )` of a picture of `mime`, at

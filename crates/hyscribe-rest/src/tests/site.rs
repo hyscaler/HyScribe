@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use hyscribe_model::block_templates::RegisteredTemplate;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::{Comment, OrderBy, Post, PostQuery, Term, User};
 use hyscribe_phpser::Value;
 use hyscribe_render::site::Site;
@@ -270,6 +270,8 @@ thread_local! {
     pub(crate) static DECLINE_FALLBACK: Cell<bool> = const { Cell::new(false) };
     /// The block templates the test's thread has extensions register.
     pub(crate) static REGISTERED: RefCell<Vec<RegisteredTemplate>> = const { RefCell::new(Vec::new()) };
+    /// The block template parts the test's thread has extensions register.
+    pub(crate) static REGISTERED_PARTS: RefCell<Vec<RegisteredPart>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A hook that declines to make the navigation fallback.
@@ -285,6 +287,10 @@ impl hyscribe_render::site::Hooks for Declined {
 impl Site for Fixture {
     fn registered_templates(&self) -> Vec<RegisteredTemplate> {
         REGISTERED.with_borrow(Clone::clone)
+    }
+
+    fn registered_parts(&self) -> Vec<RegisteredPart> {
+        REGISTERED_PARTS.with_borrow(Clone::clone)
     }
 
     fn hooks(&self) -> &dyn hyscribe_render::site::Hooks {

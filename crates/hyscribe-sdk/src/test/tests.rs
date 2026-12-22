@@ -494,6 +494,52 @@ fn widget_areas() {
     assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
+/// The main query (SDK 0.9): `get` and `is` read what the test host holds,
+/// and what the other calls give is kept.
+#[test]
+fn main_query_calls_are_kept() {
+    use crate::main_query;
+    let host = host();
+    host.state(|state| {
+        state.main_query.flags.insert("is_home".into());
+        state.main_query.vars.insert("paged".into(), Value::Int(2));
+    });
+    assert_eq!(main_query::get("paged"), Ok(Value::Int(2)));
+    assert_eq!(main_query::get("s"), Ok(text("")));
+    assert_eq!(main_query::is("is_home"), Ok(true));
+    assert_eq!(main_query::is("is_search"), Ok(false));
+    assert_eq!(main_query::set("posts_per_page", &Value::Int(4)), Ok(()));
+    let columns = ["min_price"];
+    assert_eq!(
+        main_query::add_join("lookup", "l", "product_id", &columns, true),
+        Ok(())
+    );
+    assert_eq!(
+        main_query::add_where("l.min_price", ">=", &Value::Float(1.5)),
+        Ok(())
+    );
+    assert_eq!(main_query::set_orderby(&[("l.min_price", false)]), Ok(()));
+    host.state(|state| {
+        let held = &state.main_query;
+        assert_eq!(held.vars.get("posts_per_page"), Some(&Value::Int(4)));
+        let join = (
+            "lookup".into(),
+            "l".into(),
+            "product_id".into(),
+            vec!["min_price".into()],
+            true,
+        );
+        assert_eq!(held.joins, [join]);
+        assert_eq!(
+            held.wheres,
+            [("l.min_price".into(), ">=".into(), Value::Float(1.5))]
+        );
+        assert_eq!(held.orderby, Some(vec![("l.min_price".into(), false)]));
+    });
+    host.state(|state| state.fails.insert("main-query.get"));
+    assert_eq!(main_query::get("paged"), Err(failed("main-query.get")));
+}
+
 /// The own tables (SDK 0.7): what each call was given is kept, and a
 /// plugin's `upgrade` and `uninstall` do nothing unless it says.
 #[test]
@@ -1318,6 +1364,22 @@ fn admin_pages_and_settings() {
     assert_eq!(admin::settings_errors("two"), b"<notice>".to_vec());
     assert_eq!(admin::settings_errors(""), b"<notice>".to_vec());
     assert_eq!(admin::settings_errors("three"), Vec::<u8>::new());
+}
+
+/// `admin::enqueue_media` (SDK 0.9): once a request, in a request only, and
+/// a failure the test sets.
+#[test]
+fn enqueue_media_is_once_in_a_request() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.registering = false);
+    host.state(|state| state.fails.insert("admin.enqueue-media"));
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.fails.clear());
+    assert_eq!(admin::enqueue_media(Some(7)), Ok(()));
+    host.state(|state| assert_eq!(state.media, Some(Some(7))));
+    assert!(admin::enqueue_media(None).is_err());
 }
 
 /// A route's answers (SDK 0.5): a response of a status, headers and data,
@@ -2264,6 +2326,35 @@ fn block_templates_are_registered_in_init() {
         assert_eq!(
             state.block_templates,
             [("shop//page-cart".into(), args.clone())]
+        );
+    });
+}
+
+/// A plugin's template parts: registered in `init` only.
+#[test]
+fn block_template_parts_are_registered_in_init() {
+    use crate::block_templates::{self, PartArgs};
+    let host = host();
+    let args = PartArgs {
+        title: Some("Checkout Header".into()),
+        area: Some("header".into()),
+        content: b"<!-- wp:site-title /-->".to_vec(),
+        ..PartArgs::default()
+    };
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        Ok(())
+    );
+    host.state(|state| {
+        assert_eq!(
+            state.block_template_parts,
+            [("shop//checkout-header".into(), args.clone())]
         );
     });
 }

@@ -114,10 +114,16 @@ impl Site for Quiet {
     fn add_role(&self, _: &str, _: &str, _: &[(String, bool)]) -> Result<bool, String> {
         Ok(false)
     }
-    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> Result<bool, String> {
         Ok(false)
     }
-    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+    fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Ok(false)
     }
     fn remove_role(&self, _: &str) -> Result<bool, String> {
@@ -233,6 +239,9 @@ impl Site for Quiet {
     fn asset_call(&self, _: &hyscribe_ext::AssetCall) -> Result<Value, String> {
         Ok(Value::Bool(true))
     }
+    fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -306,6 +315,9 @@ impl Site for Quiet {
     fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
         Err(String::new())
     }
+    fn writes(&self, _: &str) -> u64 {
+        0
+    }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())
     }
@@ -354,6 +366,15 @@ impl Site for Quiet {
     fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
+
+    fn main_query_var(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -379,11 +400,11 @@ pub fn grants() -> Grants {
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects wp_nav_menu \
-             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
+             cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
@@ -395,12 +416,12 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers",
+             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers restrict_manage_users pre_get_posts",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -429,6 +450,7 @@ pub fn grants() -> Grants {
         copy_from: names("author administrator"),
         hosts: names("api.test redirect.test"),
         client: true,
+        init_reads: true,
         cookies: names("ext_pref ext_c_*"),
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         upload_files: names("ext-placeholder.png"),
@@ -451,12 +473,17 @@ pub fn grants() -> Grants {
             "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
         ),
         templates: names("templates/ext-archive.php"),
+        template_pages: names("ext_shop_page"),
+        page_ids: std::collections::BTreeMap::new(),
         theme_part: true,
         block_templates: names(
             "single-ext_product archive-ext_product taxonomy-ext_product_cat page-ext-cart 404 ext-landing",
         ),
+        block_template_parts: names(
+            "checkout-header mini-cart footer-note nested-part loop-part site-part",
+        ),
         database: hyscribe_ext::Tables {
-            own: names("ext_log"),
+            own: names("ext_log ext_lookup"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
             indexes: names("comments.ext_idx_type(comment_type,comment_post_ID)"),

@@ -115,6 +115,8 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
 const NO_PAGE: &str = "no page is being rendered";
+/// What `wp_enqueue_media()` answers off an hs-admin screen.
+const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
 
 /// The most script modules a request registers, and the most it enqueues.
 const MODULES: usize = 512;
@@ -265,6 +267,9 @@ struct State {
     folder: Option<std::path::PathBuf>,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
+    /// The `posts_per_page` option as stored, which a main query's page
+    /// size is read against.
+    posts_per_page: Vec<u8>,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
     /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
@@ -301,6 +306,8 @@ struct State {
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
     admin_assets: Vec<AdminAsset>,
+    /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
+    media: Option<Option<u64>>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -388,6 +395,7 @@ impl Theme {
         let mut state = lock(&self.0);
         state.themes = [site.option("stylesheet"), site.option("template")];
         state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
+        state.posts_per_page = site.raw_option("posts_per_page").to_vec();
         let embedded = state.themes[0] == site.theme.slug();
         state.embedded = embedded.then(|| Embedded::of(&site.theme));
     }
@@ -395,6 +403,11 @@ impl Theme {
     /// The folder the themes' packages are installed in.
     pub(crate) fn in_folder(&self, folder: &std::path::Path) {
         lock(&self.0).folder = Some(folder.to_path_buf());
+    }
+
+    /// The `posts_per_page` option as the request's site stores it.
+    pub(crate) fn posts_per_page(&self) -> Vec<u8> {
+        lock(&self.0).posts_per_page.clone()
     }
 
     /// The active theme is an extension.
@@ -1107,6 +1120,35 @@ impl Theme {
                 AdminAsset::Helper(call) => drop(helper(assets, call)),
             }
         }
+    }
+
+    /// `wp_enqueue_media()` of an extension on an hs-admin screen (SDK 0.9):
+    /// the styles and scripts it enqueues, in its order among the extension's
+    /// own, and the post it was given for the screen to print the settings;
+    /// once a request, as PHP's `did_action()` guard.
+    pub(crate) fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        let mut state = lock(&self.0);
+        if !state.admin {
+            return Err(NO_SCREEN.into());
+        }
+        if state.media.is_some() {
+            return Err("the media modal is enqueued already".into());
+        }
+        state.media = Some(post);
+        let styles = hyscribe_admin::media::MEDIA_STYLES
+            .iter()
+            .map(|handle| AdminAsset::Enqueue(AssetKind::Style, (*handle).into()));
+        let scripts = hyscribe_admin::media::MEDIA_SCRIPTS
+            .iter()
+            .map(|handle| AdminAsset::Enqueue(AssetKind::Script, (*handle).into()));
+        state.admin_assets.extend(styles.chain(scripts));
+        Ok(())
+    }
+
+    /// The post the extensions' `wp_enqueue_media()` was given: none when
+    /// no extension called it.
+    pub(crate) fn media(&self) -> Option<Option<u64>> {
+        lock(&self.0).media
     }
 
     /// An extension's asset helper (SDK 0.8): on an hs-admin screen kept to

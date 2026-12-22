@@ -42,7 +42,8 @@ pub const REQUIRES: &str = "0.9";
 
 /// The first SDK with the `headers` interface: cookies it sets and the
 /// request and response headers of `[headers]`; and with
-/// `block-templates` and `[capabilities] block_templates`.
+/// `block-templates` and `[capabilities] block_templates` and
+/// `block_template_parts`.
 pub const HEADERS: &str = "0.9";
 
 /// The first SDK with `[capabilities] post_writes`: posts written in REST
@@ -141,6 +142,7 @@ impl Manifest {
         let mut headers = taken("headers");
         let mut widgets = taken("widgets");
         let mut templates = taken("templates");
+        let mut init = taken("init");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -195,6 +197,7 @@ impl Manifest {
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                init_reads: init.flag("reads"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
@@ -213,8 +216,11 @@ impl Manifest {
                 image_sizes: capabilities.names("image_sizes"),
                 widgets: widgets.names("registers"),
                 templates: templates.names("own"),
+                template_pages: templates.names("pages"),
+                page_ids: std::collections::BTreeMap::new(),
                 theme_part: templates.flag("theme_part"),
                 block_templates: capabilities.names("block_templates"),
+                block_template_parts: capabilities.names("block_template_parts"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -256,6 +262,7 @@ impl Manifest {
             headers,
             widgets,
             templates,
+            init,
         ] {
             keys.done()?;
         }
@@ -343,6 +350,12 @@ impl Manifest {
                 &self.grants.block_templates,
                 HEADERS,
             ),
+            (
+                "[capabilities] block_template_parts",
+                &self.grants.block_template_parts,
+                HEADERS,
+            ),
+            ("[templates] pages", &self.grants.template_pages, HEADERS),
         ];
         let early = keys
             .iter()
@@ -366,6 +379,9 @@ impl Manifest {
         let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
         if uploads > 0 && !since(&self.sdk, BASICS) {
             return Err(format!("[uploads] needs SDK {BASICS} or later"));
+        }
+        if self.grants.init_reads && !since(&self.sdk, REQUIRES) {
+            return Err(format!("[init] reads needs SDK {REQUIRES} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

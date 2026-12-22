@@ -90,33 +90,37 @@ async fn copies_and_syncs_roles() {
     };
     check("roles-copy", setup, async |write, ()| {
         assert!(
-            add_role_from(write, "oracle_copy", "Copy", "author")
+            add_role_from(write, "oracle_copy", "Copy", "author", None)
                 .await
                 .unwrap()
         );
         assert!(
-            !add_role_from(write, "editor", "Again", "author")
-                .await
-                .unwrap()
-        );
-        assert!(!add_role_from(write, "", "Empty", "author").await.unwrap());
-        assert!(
-            !add_role_from(write, "oracle_none", "None", "oracle_missing")
+            !add_role_from(write, "editor", "Again", "author", None)
                 .await
                 .unwrap()
         );
         assert!(
-            sync_role(write, "oracle_synced", "contributor")
+            !add_role_from(write, "", "Empty", "author", None)
                 .await
                 .unwrap()
         );
         assert!(
-            !sync_role(write, "oracle_missing", "contributor")
+            !add_role_from(write, "oracle_none", "None", "oracle_missing", None)
                 .await
                 .unwrap()
         );
         assert!(
-            !sync_role(write, "oracle_synced", "oracle_missing")
+            sync_role(write, "oracle_synced", "contributor", None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !sync_role(write, "oracle_missing", "contributor", None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !sync_role(write, "oracle_synced", "oracle_missing", None)
                 .await
                 .unwrap()
         );
@@ -198,8 +202,8 @@ async fn roles_return_each_database_error() {
         get_role(write, "editor").await?;
         add_role(write, "oracle_new", "New", &[]).await?;
         set_cap(write, "oracle_new", "read", Some(true)).await?;
-        add_role_from(write, "oracle_copy", "Copy", "author").await?;
-        sync_role(write, "oracle_copy", "editor").await?;
+        add_role_from(write, "oracle_copy", "Copy", "author", None).await?;
+        sync_role(write, "oracle_copy", "editor", None).await?;
         remove_role(write, "contributor").await?;
         Ok(())
     })
@@ -215,9 +219,68 @@ async fn syncs_each_capability_to_its_own_value() {
         add_role(write, "target", "Target", &target).await.unwrap();
         let source = caps(&[("a", false), ("b", true), ("d", true)]);
         add_role(write, "source", "Source", &source).await.unwrap();
-        assert!(sync_role(write, "target", "source").await.unwrap());
+        assert!(sync_role(write, "target", "source", None).await.unwrap());
         let synced = caps(&[("a", false), ("b", true), ("c", false)]);
         assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+    })
+    .await;
+}
+
+/// A copy or a sync limited to some capabilities writes nothing when the
+/// source holds another, or the sync would change another.
+#[tokio::test]
+async fn copies_only_the_capabilities_allowed() {
+    rolled_back(async |write| {
+        let source = caps(&[("a", true), ("b", false)]);
+        add_role(write, "source", "Source", &source).await.unwrap();
+        let only = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        let some = only(&["a"]);
+        assert!(
+            !add_role_from(write, "copy", "Copy", "source", Some(&some))
+                .await
+                .unwrap()
+        );
+        assert_eq!(get_role(write, "copy").await.unwrap(), None);
+        let both = only(&["b", "a"]);
+        assert!(
+            add_role_from(write, "copy", "Copy", "source", Some(&both))
+                .await
+                .unwrap()
+        );
+        assert_eq!(get_role(write, "copy").await.unwrap(), Some(source.clone()));
+        let target = caps(&[("a", false), ("c", true)]);
+        add_role(write, "target", "Target", &target).await.unwrap();
+        let none = only(&["c"]);
+        assert!(
+            !sync_role(write, "target", "source", Some(&none))
+                .await
+                .unwrap()
+        );
+        assert_eq!(get_role(write, "target").await.unwrap(), Some(target));
+        // `c` is not shared, so it needs no place among them.
+        assert!(
+            sync_role(write, "target", "source", Some(&some))
+                .await
+                .unwrap()
+        );
+        let synced = caps(&[("a", true), ("c", true)]);
+        assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+        // Now the values agree, the sync changes nothing that needs a place.
+        assert!(
+            sync_role(write, "target", "source", Some(&[]))
+                .await
+                .unwrap()
+        );
+        assert!(
+            add_role_from(write, "empty", "Empty", "copy", Some(&both))
+                .await
+                .unwrap()
+        );
     })
     .await;
 }

@@ -2594,8 +2594,16 @@ fn render_page(
             .theme
             .begin((site, request), files, (title, Some(global)));
         // `template_include`: an extension's own template for a request of
-        // its own post type or taxonomy.
-        let printed = match running.request.template_include(file, &queried(request)) {
+        // its own post type or taxonomy, or of the page the administrator
+        // approved for one of its options, read as the request stands.
+        let mut queried = queried(request);
+        if queried.page.is_some() {
+            for name in running.request.page_options() {
+                let held = hyscribe_render::site::Site::option(&reads, &name);
+                queried.options.extend(held.map(|held| (name, held)));
+            }
+        }
+        let printed = match running.request.template_include(file, &queried) {
             Some(included) => running.request.render_template(&included),
             None => running.request.render(file),
         };
@@ -2648,23 +2656,27 @@ fn render_page(
 }
 
 /// What the template loader's request is of, for an extension's page
-/// template: the post type of a post or of a post type's archive, and the
-/// taxonomy of a term archive of an extension's.
+/// template: the post type of a post or of a post type's archive, the
+/// taxonomy of a term archive of an extension's, and the ID of a published
+/// page, whose options the caller reads.
 fn queried(request: &Request) -> hyscribe_ext::Queried {
     let single = request.singular.then(|| request.posts.first());
-    let single = single.flatten().map(|post| post.post_type.clone());
+    let single = single.flatten();
     match &request.archive {
         Some(Archive::PostType(name, _)) => hyscribe_ext::Queried {
             post_type: Some(name.clone()),
-            taxonomy: None,
+            ..Default::default()
         },
         Some(Archive::Custom(taxonomy, _, _)) => hyscribe_ext::Queried {
-            post_type: None,
             taxonomy: Some(taxonomy.clone()),
+            ..Default::default()
         },
         _ => hyscribe_ext::Queried {
-            post_type: single,
-            taxonomy: None,
+            post_type: single.map(|post| post.post_type.clone()),
+            page: single
+                .filter(|post| post.post_type == "page" && post.status == "publish")
+                .map(|post| post.id),
+            ..Default::default()
         },
     }
 }
@@ -3653,7 +3665,7 @@ async fn list(
     site: &Site,
     query: &HashMap<String, String>,
     feed: bool,
-    (post_query, terms): (PostQuery, Resolved),
+    (mut post_query, terms): (PostQuery, Resolved),
     posts_page: Option<u64>,
 ) -> Result<(Page, Option<Post>), DbError> {
     let term_archive = terms.archive;
@@ -3663,11 +3675,26 @@ async fn list(
     let search = shown_search(query).filter(|_| !blog);
     let search = search.as_ref();
     let date = date_query(query);
-    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it.
+    let dated = date.archive && !blog;
+    let paging = Paging::of(query);
+    let flags = extensions::main_query::Flags {
+        feed,
+        search: search.is_some(),
+        paged: paging.is_paged(),
+        front: site.posts_on_front(),
+        date: dated,
+        archive: term_archive.is_some(),
+        kinds: archive_kinds(
+            term_archive.as_ref(),
+            dated.then_some(date.kind.as_ref()).flatten(),
+        ),
+    };
+    let clauses = extensions::main_query::change(site, query, &flags, &mut post_query).await?;
+    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it; the
+    // query's hooks have run first, as PHP's `get_posts()` runs them.
     if date.invalid {
         return Ok((error_404(site, feed), None));
     }
-    let dated = date.archive && !blog;
     let posts_page = async {
         match posts_page {
             Some(id) => site.db.post(id).await,
@@ -3675,13 +3702,12 @@ async fn list(
         }
     };
     let (posts, found, posts_page) = tokio::join!(
-        site.db.posts(&post_query),
-        site.db.count_posts(&post_query),
+        site.db.main_posts(&post_query, clauses.as_ref()),
+        site.db.count_main_posts(&post_query, clauses.as_ref()),
         posts_page
     );
     let (posts, found, posts_page) = posts
         .and_then(|posts| found.and_then(|found| posts_page.map(|page| (posts, found, page))))?;
-    let paging = Paging::of(query);
     let term = match &term_archive {
         Some(Archive::Term(_, term)) => term.as_ref(),
         _ => None,
@@ -3792,6 +3818,29 @@ async fn list(
         hidden: false,
     };
     Ok((page, posts_page))
+}
+
+/// The conditional tags of an archive's own kind: `is_category`, `is_tag`,
+/// `is_tax` or `is_author`, and of a date archive's `is_year`, `is_month`
+/// or `is_day`.
+fn archive_kinds(term_archive: Option<&Archive>, date: Option<&Archive>) -> Vec<&'static str> {
+    let kind = |archive: &Archive| match archive {
+        Archive::Term(Taxonomy::Category, _) => Some("is_category"),
+        Archive::Term(Taxonomy::Tag, _) => Some("is_tag"),
+        Archive::Term(Taxonomy::Format, _) => Some("is_tax"),
+        Archive::Author(..) => Some("is_author"),
+        Archive::Year => Some("is_year"),
+        Archive::Month => Some("is_month"),
+        Archive::Day => Some("is_day"),
+        Archive::PostType(..) => Some("is_post_type_archive"),
+        Archive::Custom(..) => Some("is_tax"),
+        Archive::Date => None,
+    };
+    term_archive
+        .into_iter()
+        .chain(date)
+        .filter_map(kind)
+        .collect()
 }
 
 /// The templates the template loader tries for a list page, in its order:

@@ -585,7 +585,10 @@ fn refuses_a_plugin_owning_anothers_table() {
         refused,
         Err("ext_log is already hyscribe-test's own table".into())
     );
-    let unowned = other.replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    let unowned = other.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"other_log\"]",
+    );
     install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
     // Its own update clashes with nothing.
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
@@ -629,7 +632,10 @@ fn refuses_an_option_prefix_over_anothers_options() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        );
     let with = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
         (&plugins, &packages),
@@ -663,7 +669,10 @@ fn refuses_an_option_prefix_over_anothers_reads() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        )
         .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
     let writes = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
@@ -699,7 +708,7 @@ fn renamed(id: &str, file: &str) -> String {
             &format!("\"{file}\""),
         )
         .replace(
-            "own = [\"ext_log\"]",
+            "own = [\"ext_log\", \"ext_lookup\"]",
             &format!(
                 "own = [\"{}_log\"]",
                 id.replace("hyscribe-", "").replace('-', "_")

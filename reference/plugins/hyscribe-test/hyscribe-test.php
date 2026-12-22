@@ -82,12 +82,26 @@
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
  *   into the uploads folder with its attachment, marks `ext_locale`, and
  *   keeps two folders from the web, as WooCommerce's installer does
+ * - while `ext_hooks` is `media` or `media-post`, `admin_enqueue_scripts`
+ *   calls `wp_enqueue_media()` (for post 1 in `media-post`), as WooCommerce
+ *   does on its product and category screens (SDK 0.9)
+ * - while `ext_hooks` is `downloads`, `upload_dir` and `wp_unique_filename`
+ *   move a file posted with `type=downloadable_product` into `ext_uploads`
+ *   and name it with `-ext123`, as WooCommerce's filters do with
+ *   `woocommerce_uploads` (`downloads-bad` aims outside the folder)
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores; while the option `ext_catalog` is set,
  *   it registers a shop's post types and taxonomies, as WooCommerce does, and
  *   `ext_ctx=types` prints their conditional tags and links; while the
  *   option `ext_templates` is set, it registers the block templates of
- *   `templates/`, as a shop registers its own
+ *   `templates/`, as a shop registers its own, and while `ext_parts` is set
+ *   its template parts of `parts/` through the filters a store plugin uses
+ *   (`get_block_templates`, `pre_get_block_file_template`, and a render
+ *   callback of `core/template-part` for its own theme)
+ * - while the option `ext_init` is `taxonomies`, `init` registers a taxonomy
+ *   for the transient `ext_cache`'s value and one for the `level` of each row
+ *   of its own table, as WooCommerce registers its attribute taxonomies from
+ *   a transient and the table behind it
  * - while `ext_hooks` is `shop`, activation adds its role holding core
  *   capabilities, gives its own capability to the administrator, creates
  *   two pages as a store plugin creates its own, and writes terms, term meta
@@ -112,8 +126,28 @@ add_action(
 		if ( get_option( 'ext_catalog' ) ) {
 			hyscribe_test_catalog();
 		}
+		if ( 'taxonomies' === get_option( 'ext_init' ) ) {
+			hyscribe_test_init_taxonomies();
+		}
 	}
 );
+
+// Taxonomies named by what the plugin stored: a transient and its table's rows.
+function hyscribe_test_init_taxonomies() {
+	global $wpdb;
+	$names  = array();
+	$cached = get_transient( 'ext_cache' );
+	if ( is_string( $cached ) && '' !== $cached ) {
+		$names[] = $cached;
+	}
+	$table = $wpdb->prefix . 'ext_log';
+	foreach ( (array) $wpdb->get_col( "SELECT level FROM $table ORDER BY id" ) as $level ) {
+		$names[] = $level;
+	}
+	foreach ( $names as $name ) {
+		register_taxonomy( $name, array(), array( 'show_in_rest' => true ) );
+	}
+}
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
 function hyscribe_test_catalog() {
@@ -1874,6 +1908,114 @@ add_action(
 	}
 );
 
+// The template parts the extension registers while `ext_parts` is set (the
+// SDK's block_templates::register_part), put in as a store plugin puts in
+// its own: WordPress has no call for them, so the plugin answers
+// `pre_get_block_file_template` for its own theme `hyscribe-test/hyscribe-test`
+// (a plugin's `folder/file`), adds its parts to `get_block_templates` where
+// the theme has none of the slug, and renders `core/template-part` of its
+// theme itself, in a `div` unless the block names a tag.
+function hyscribe_test_parts() {
+	return array(
+		'checkout-header' => array( 'Checkout Header', 'The checkout page\'s header.', 'header' ),
+		'mini-cart'       => array( 'Mini Cart', 'The cart in the header.', 'uncategorized' ),
+		'footer-note'     => array( 'Footer Note', 'A note in the footer.', 'footer' ),
+		'nested-part'     => array( 'Nested Part', 'A part that holds another.', 'uncategorized' ),
+		'loop-part'       => array( 'Loop Part', 'A part that holds itself.', 'uncategorized' ),
+		'site-part'       => array( 'Site Part', 'A part the site saves its own of.', 'uncategorized' ),
+	);
+}
+
+function hyscribe_test_part( $slug ) {
+	$parts    = hyscribe_test_parts();
+	$content  = file_get_contents( __DIR__ . '/parts/' . $slug . '.html' );
+	$template = new WP_Block_Template();
+
+	$template->id             = 'hyscribe-test/hyscribe-test//' . $slug;
+	$template->theme          = 'hyscribe-test/hyscribe-test';
+	$template->content        = traverse_and_serialize_blocks( parse_blocks( $content ), '_inject_theme_attribute_in_template_part_block' );
+	$template->source         = 'plugin';
+	$template->slug           = $slug;
+	$template->type           = 'wp_template_part';
+	$template->title          = $parts[ $slug ][0];
+	$template->description    = $parts[ $slug ][1];
+	$template->status         = 'publish';
+	$template->has_theme_file = true;
+	$template->origin         = 'plugin';
+	$template->is_custom      = false;
+	$template->post_types     = array();
+	$template->area           = $parts[ $slug ][2];
+	return $template;
+}
+
+function hyscribe_test_render_part( $attributes ) {
+	static $seen = array();
+	if ( isset( $attributes['theme'], $attributes['slug'] ) && 'hyscribe-test/hyscribe-test' === $attributes['theme'] ) {
+		$id = $attributes['theme'] . '//' . $attributes['slug'];
+		if ( isset( $seen[ $id ] ) ) {
+			return '';
+		}
+		$part = get_block_template( $id, 'wp_template_part' );
+		if ( $part && ! empty( $part->content ) ) {
+			$seen[ $id ] = true;
+			$content     = do_blocks( $part->content );
+			unset( $seen[ $id ] );
+			if ( empty( $attributes['tagName'] ) || tag_escape( $attributes['tagName'] ) !== $attributes['tagName'] ) {
+				$html_tag = 'div';
+			} else {
+				$html_tag = esc_attr( $attributes['tagName'] );
+			}
+			$wrapper_attributes = get_block_wrapper_attributes();
+			return "<$html_tag $wrapper_attributes>" . str_replace( ']]>', ']]&gt;', $content ) . "</$html_tag>";
+		}
+	}
+	return render_block_core_template_part( $attributes );
+}
+
+if ( get_option( 'ext_parts' ) ) {
+	add_filter(
+		'pre_get_block_file_template',
+		function ( $template, $id, $type ) {
+			$names = explode( '//', $id );
+			if ( 'wp_template_part' !== $type || count( $names ) < 2 || 'hyscribe-test/hyscribe-test' !== $names[0] || ! isset( hyscribe_test_parts()[ $names[1] ] ) ) {
+				return $template;
+			}
+			return hyscribe_test_part( $names[1] );
+		},
+		10,
+		3
+	);
+	add_filter(
+		'get_block_templates',
+		function ( $result, $query, $type ) {
+			if ( 'wp_template_part' !== $type ) {
+				return $result;
+			}
+			foreach ( array_keys( hyscribe_test_parts() ) as $slug ) {
+				$fits_slug = ! isset( $query['slug__in'] ) || in_array( $slug, $query['slug__in'], true );
+				$fits_area = ! isset( $query['area'] ) || hyscribe_test_parts()[ $slug ][2] === $query['area'];
+				if ( $fits_slug && $fits_area && ! in_array( $slug, wp_list_pluck( $result, 'slug' ), true ) ) {
+					$result[] = hyscribe_test_part( $slug );
+				}
+			}
+			return $result;
+		},
+		10,
+		3
+	);
+	add_filter(
+		'block_type_metadata_settings',
+		function ( $settings, $metadata ) {
+			if ( isset( $metadata['name'], $settings['render_callback'] ) && 'core/template-part' === $metadata['name'] && 'render_block_core_template_part' === $settings['render_callback'] ) {
+				$settings['render_callback'] = 'hyscribe_test_render_part';
+			}
+			return $settings;
+		},
+		10,
+		2
+	);
+}
+
 // The image sizes the extension adds (the SDK's image_sizes).
 add_action(
 	'init',
@@ -1912,8 +2054,10 @@ add_action(
 );
 
 // The page template the extension adds (the SDK's plugin_templates): the
-// template of the requests of its own post types and taxonomies, when the
-// option ext_template names it. The file is the package's own.
+// template of the requests of its own post types and taxonomies, and of the
+// page its option ext_shop_page holds (the page of a shop, as WooCommerce's
+// woocommerce_shop_page_id holds it), when the option ext_template names it.
+// The option must hold exactly the page's ID. The file is the package's own.
 add_filter(
 	'template_include',
 	function ( $template ) {
@@ -1922,6 +2066,8 @@ add_filter(
 			return $template;
 		}
 		$own = is_singular( 'ext_product' ) || is_post_type_archive( 'ext_product' ) || is_tax( 'ext_product_cat' ) || is_tax( 'ext_product_tag' );
+		$held = get_option( 'ext_shop_page' );
+		$own  = $own || ( is_page() && is_string( $held ) && get_queried_object_id() > 0 && (string) get_queried_object_id() === $held );
 		return $own ? __DIR__ . '/templates/ext-archive.php' : $template;
 	}
 );
@@ -2694,6 +2840,56 @@ add_action(
 	}
 );
 add_action(
+	'admin_enqueue_scripts',
+	function () {
+		$on = get_option( 'ext_hooks' );
+		if ( 'media' === $on ) {
+			wp_enqueue_media();
+		} elseif ( 'media-post' === $on ) {
+			wp_enqueue_media( array( 'post' => 1 ) );
+		}
+	}
+);
+$hyscribe_test_downloading = function () {
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing
+	return in_array( get_option( 'ext_hooks' ), array( 'downloads', 'downloads-bad' ), true ) && isset( $_POST['type'] ) && 'downloadable_product' === $_POST['type'];
+};
+add_filter(
+	'upload_dir',
+	function ( $pathdata ) use ( $hyscribe_test_downloading ) {
+		if ( ! $hyscribe_test_downloading() ) {
+			return $pathdata;
+		}
+		$folder = 'downloads-bad' === get_option( 'ext_hooks' ) ? '/ext_other' : '/ext_uploads';
+		if ( empty( $pathdata['subdir'] ) ) {
+			$pathdata['path']   = $pathdata['path'] . $folder;
+			$pathdata['url']    = $pathdata['url'] . $folder;
+			$pathdata['subdir'] = $folder;
+		} else {
+			$new_subdir         = $folder . $pathdata['subdir'];
+			$pathdata['path']   = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['path'] );
+			$pathdata['url']    = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['url'] );
+			$pathdata['subdir'] = str_replace( $pathdata['subdir'], $new_subdir, $pathdata['subdir'] );
+		}
+		return $pathdata;
+	}
+);
+add_filter(
+	'wp_unique_filename',
+	function ( $full_filename, $ext, $dir ) use ( $hyscribe_test_downloading ) {
+		if ( ! $hyscribe_test_downloading() || ! strpos( $dir, 'ext_uploads' ) ) {
+			return $full_filename;
+		}
+		$filename = $full_filename;
+		if ( strlen( $ext ) > 0 ) {
+			$filename = substr( $filename, 0, strlen( $filename ) - strlen( $ext ) );
+		}
+		return str_replace( $filename, "$filename-ext123", $full_filename );
+	},
+	10,
+	3
+);
+add_action(
 	'admin_head',
 	function () use ( $hyscribe_test_admin ) {
 		if ( $hyscribe_test_admin() ) {
@@ -2768,6 +2964,52 @@ add_filter(
 	},
 	10,
 	2
+);
+
+// The Users screen's hooks while `ext_hooks` is `admin`: a mark among the
+// controls above and below the table, a view of its own, a row without its
+// View posts action, with its Edit link reworded and one of its own added.
+add_action(
+	'restrict_manage_users',
+	function ( $which ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<span class="ext-users">ext ' . $which . '</span>';
+		}
+	}
+);
+add_filter(
+	'views_users',
+	function ( $views ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			$views['ext'] = '<a href="' . esc_url( admin_url( 'users.php?ext=1' ) ) . '">Ext</a>';
+		}
+		return $views;
+	}
+);
+add_filter(
+	'user_row_actions',
+	function ( $actions, $user ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			unset( $actions['view'] );
+			if ( isset( $actions['edit'] ) ) {
+				$actions['edit'] = str_replace( '>Edit<', '>Edit (ext)<', $actions['edit'] );
+			}
+			$actions['ext'] = '<a href="' . esc_url( admin_url( 'users.php?ext=' . $user->ID ) ) . '">Ext</a>';
+		}
+		return $actions;
+	},
+	10,
+	2
+);
+// A login of its own made illegal while `ext_hooks` is `illegal`.
+add_filter(
+	'illegal_user_logins',
+	function ( $logins ) {
+		if ( 'illegal' === get_option( 'ext_hooks' ) ) {
+			$logins[] = 'Blocked';
+		}
+		return $logins;
+	}
 );
 
 // Its admin-ajax.php actions (SDK 0.8): an answer of its own as JSON, a
@@ -3235,6 +3477,151 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 		99
 	);
 }
+
+// The catalogue's changes to the main query, as WooCommerce's WC_Query makes
+// them, over reference/main-query/content.sql: `ext_catalog` names the state.
+// The extension makes the same changes through typed calls (ADR 0033).
+function hyscribe_test_catalog( $query ) {
+	// A state `sticky-<name>` is `<name>` with a sticky post; see main-query/golden.sh.
+	$state = (string) get_option( 'ext_catalog' );
+	return $query->is_main_query() ? preg_replace( '/^sticky-/', '', $state ) : '';
+}
+
+add_action(
+	'pre_get_posts',
+	function ( $query ) {
+		$state = hyscribe_test_catalog( $query );
+		switch ( $state ) {
+			case 'vars':
+				// What `get()` answers and which conditional tags hold, in a header.
+				$names = array( 'paged', 'posts_per_page', 'orderby', 'order', 's', 'cat', 'p', 'page_id', 'year', 'monthnum', 'm', 'post_type', 'post_status', 'nopaging', 'offset', 'meta_key', 'author', 'name', 'tag', 'category_name', 'feed', 'ignore_sticky_posts', 'no_found_rows', 'unset_var', 'day', 'w', 'hour', 'minute', 'second', 'menu_order', 'attachment_id', 'post_parent', 'fields', 'error', 'preview', 'embed', 'tag_id', 'author_name', 'category__in', 'post__in', 'tag__in', 'author__in', 'post__not_in' );
+				$got   = array();
+				foreach ( $names as $name ) {
+					$got[ $name ] = $query->get( $name );
+				}
+				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular' );
+				$held  = array();
+				foreach ( $tags as $tag ) {
+					if ( $query->$tag() ) {
+						$held[] = $tag;
+					}
+				}
+				header( 'X-Mq-Vars: ' . wp_json_encode( array( 'vars' => $got, 'flags' => $held ) ) );
+				break;
+			case 'price':
+			case 'price-desc':
+			case 'popularity':
+			case 'rating':
+			case 'filter':
+				$query->set( 'orderby', explode( '-', $state )[0] );
+				$query->set( 'order', 'price-desc' === $state ? 'DESC' : 'ASC' );
+				$query->set( 'meta_key', '' );
+				$query->set( 'wc_query', 'product_query' );
+				$query->set( 'post__in', array() );
+				break;
+			case 'hide':
+				$hidden = array(
+					array(
+						'taxonomy' => 'post_tag',
+						'field'    => 'term_taxonomy_id',
+						'terms'    => array( 861 ),
+						'operator' => 'NOT IN',
+					),
+				);
+				$query->set( 'tax_query', $hidden );
+				$query->set( 'posts_per_page', 2 );
+				$query->set( 'orderby', 'title' );
+				$query->set( 'order', 'ASC' );
+				break;
+			case 'terms':
+				$terms = array(
+					array(
+						'taxonomy' => 'category',
+						'field'    => 'slug',
+						'terms'    => array( 'uncategorized' ),
+					),
+					array(
+						'taxonomy' => 'post_tag',
+						'terms'    => array( 860 ),
+						'operator' => 'NOT IN',
+					),
+				);
+				$query->set( 'tax_query', $terms );
+				$query->set(
+					'meta_query',
+					array(
+						array(
+							'key'   => '_ext',
+							'value' => 'x',
+						),
+					)
+				);
+				$query->set( 'post__in', array( 851, 853, 858 ) );
+				$query->set( 'order', 'ASC' );
+				break;
+			case 'per-page':
+				$query->set( 'posts_per_page', 3 );
+				$query->set( 'orderby', 'menu_order title' );
+				$query->set( 'order', 'ASC' );
+				break;
+		}
+	}
+);
+
+function hyscribe_test_lookup_join() {
+	global $wpdb;
+	return " LEFT JOIN {$wpdb->prefix}ext_lookup lookup ON {$wpdb->posts}.ID = lookup.product_id ";
+}
+
+add_filter(
+	'posts_where',
+	function ( $where, $query ) {
+		global $wpdb;
+		$state = hyscribe_test_catalog( $query );
+		// A join that never comes: the query fails and finds nothing.
+		if ( 'dangling' === $state ) {
+			$where .= ' AND gone.x = 1';
+		}
+		if ( 'filter' === $state ) {
+			$where .= $wpdb->prepare( ' AND lookup.min_price <= %f AND lookup.max_price >= %d', 20.0, 10 );
+		}
+		return $where;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'posts_join',
+	function ( $join, $query ) {
+		if ( 'filter' === hyscribe_test_catalog( $query ) ) {
+			$join .= hyscribe_test_lookup_join();
+		}
+		return $join;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'posts_clauses',
+	function ( $clauses, $query ) {
+		$orders = array(
+			'price'      => 'lookup.min_price ASC, lookup.product_id ASC',
+			'price-desc' => 'lookup.max_price DESC, lookup.product_id DESC',
+			'popularity' => 'lookup.total_sales DESC, lookup.product_id DESC',
+			'rating'     => 'lookup.average_rating DESC, lookup.rating_count DESC, lookup.product_id DESC',
+		);
+		$state = hyscribe_test_catalog( $query );
+		if ( isset( $orders[ $state ] ) ) {
+			$clauses['join']   .= hyscribe_test_lookup_join();
+			$clauses['orderby'] = $orders[ $state ];
+		}
+		return $clauses;
+	},
+	10,
+	2
+);
 
 // While `ext_hooks` is `blocks`: three block types registered from block.json
 // (a card that provides context, one hooked into `core/post-title` and

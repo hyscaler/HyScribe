@@ -500,6 +500,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[capabilities]\noptions = ['shop_page']\n[templates]\npages = ['shop_page']\n",
+            "[templates] pages",
+            ("0.8", "0.9"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),
@@ -507,6 +512,16 @@ fn the_basics_and_headers_need_their_sdk() {
         (
             "[headers]\nsend = ['Nonce']\n",
             "[headers] send",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nblock_templates = ['single-product']\n",
+            "[capabilities] block_templates",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nblock_template_parts = ['mini-cart']\n",
+            "[capabilities] block_template_parts",
             ("0.8", "0.9"),
         ),
         (
@@ -544,6 +559,11 @@ fn the_basics_and_headers_need_their_sdk() {
     assert_eq!(
         refused(&sdk(&template, "sdk = \"0.9\"")),
         "[templates] own ../shop.php is not a PHP file inside the package"
+    );
+    let pages = plugin("[templates]\npages = ['shop_page']\n");
+    assert_eq!(
+        refused(&sdk(&pages, "sdk = \"0.9\"")),
+        "[templates] pages shop_page is not an option of its own: name it in [capabilities] options"
     );
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
     let own = sdk(&own, "sdk = \"0.8\"");
@@ -634,4 +654,21 @@ fn requires_names_what_it_asks_for_from_sdk_0_9() {
         assert_eq!(refused(&with(requires)), why, "{requires}");
     }
     assert!(since("0.9", REQUIRES) && !since("0.8", REQUIRES));
+}
+
+/// `[init] reads` is a flag of SDK 0.9, and a key that is not it is refused.
+#[test]
+fn init_reads_are_a_flag_of_sdk_0_9() {
+    let asks = "[init]\nreads = true\n";
+    let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
+    let new = sdk(&plugin(asks), "sdk = \"0.9\"");
+    assert!(Manifest::parse(new.as_bytes()).unwrap().grants.init_reads);
+    let none = sdk(&plugin("[init]\nreads = false\n"), "sdk = \"0.9\"");
+    assert!(!Manifest::parse(none.as_bytes()).unwrap().grants.init_reads);
+    assert_eq!(
+        refused(&plugin(asks)),
+        "[init] reads needs SDK 0.9 or later"
+    );
+    let other = sdk(&plugin("[init]\nwrites = true\n"), "sdk = \"0.9\"");
+    assert!(refused(&other).contains("writes"));
 }

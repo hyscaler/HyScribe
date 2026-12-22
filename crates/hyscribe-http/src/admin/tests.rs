@@ -3725,6 +3725,18 @@ fn only_a_screen_asked_with_a_page_takes_a_form() {
     }
 }
 
+/// The media settings' `featuredImageId`: the thumbnail, `-1` for none.
+#[test]
+fn the_featured_image_of_the_media_settings_is_the_thumbnail_or_minus_one() {
+    assert_eq!(featured_image(None), Value::Int(-1));
+    assert_eq!(featured_image(Some(Vec::new())), Value::Int(-1));
+    assert_eq!(featured_image(Some(b"0".to_vec())), Value::Int(-1));
+    assert_eq!(
+        featured_image(Some(b"5".to_vec())),
+        Value::String(b"5".to_vec())
+    );
+}
+
 /// The export screen's download as the administrator: the headers
 /// `export_wp()` sends, and the content and filters of `export.php` as it
 /// reads them.

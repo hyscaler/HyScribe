@@ -30,6 +30,8 @@ pub(crate) struct TestSite {
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
+    /// What `writes` counts, the tests' own to move.
+    pub(crate) writes: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
@@ -51,6 +53,16 @@ fn post(id: u64, post_type: &str) -> Post {
 
 const FAIL: &str = "the database went away";
 
+/// The columns of the test extension's lookup table.
+const LOOKUP_COLUMNS: [&str; 6] = [
+    "product_id",
+    "min_price",
+    "max_price",
+    "total_sales",
+    "average_rating",
+    "rating_count",
+];
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -61,6 +73,12 @@ fn fails(name: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// Whether each of `names` is among `only`, when given, as the site checks a
+/// role copy limited to some capabilities.
+fn within<'a>(mut names: impl Iterator<Item = &'a String>, only: Option<&[String]>) -> bool {
+    only.is_none_or(|only| names.all(|name| only.contains(name)))
 }
 
 impl TestSite {
@@ -197,18 +215,31 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
-        let copied = self.role(from)?;
-        match copied {
-            Some(caps) => self.add_role(role, display_name, &caps),
-            None => Ok(false),
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
+        match self.role(from)? {
+            Some(caps) if within(caps.iter().map(|(cap, _)| cap), only) => {
+                self.add_role(role, display_name, &caps)
+            }
+            _ => Ok(false),
         }
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (Some(caps), Some(source)) = (self.role(role)?, self.role(from)?) else {
             return Ok(false);
         };
+        let changed = caps
+            .iter()
+            .filter(|(cap, grant)| source.iter().any(|held| held.0 == *cap && held.1 != *grant));
+        if !within(changed.map(|(cap, _)| cap), only) {
+            return Ok(false);
+        }
         for (cap, _) in caps {
             if let Some((_, grant)) = source.iter().find(|(held, _)| *held == cap) {
                 self.role_cap(role, &cap, Some(*grant))?;
@@ -497,6 +528,18 @@ impl Site for TestSite {
             }
             _ => Ok(Value::Bool(true)),
         }
+    }
+
+    /// Once a request, as the host's: a second call is refused.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        if held(&self.log)
+            .iter()
+            .any(|line| line.starts_with("media "))
+        {
+            return Err("the media modal is enqueued already".into());
+        }
+        self.note(format!("media {post:?}"));
+        Ok(())
     }
 
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
@@ -799,6 +842,10 @@ impl Site for TestSite {
         }
     }
 
+    fn writes(&self, _: &str) -> u64 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
     /// Keeps each call in the log; `ext_sql` names what fails (`begin`,
     /// `commit`) or takes long (`slow-begin`), or a transaction open already.
     fn begin(&self, slug: &str) -> Result<Begun, String> {
@@ -953,6 +1000,14 @@ impl Site for TestSite {
                 text("level", "varchar(20)"),
                 text("message", "longtext"),
             ]),
+            "wp_ext_lookup" => Ok(LOOKUP_COLUMNS
+                .iter()
+                .map(|name| ((*name).into(), "bigint(20)".into(), None))
+                .collect()),
+            "wp_comments" => Ok(vec![
+                ("comment_post_ID".into(), "bigint(20) unsigned".into(), None),
+                text("comment_author_email", "varchar(100)"),
+            ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
         }
     }
@@ -977,6 +1032,20 @@ impl Site for TestSite {
                 ),
             ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
+
+    /// Any var but `refused`, noted.
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        self.note(format!("main_query_var {name} {value:?}"));
+        match name {
+            "refused" => Err("not served".into()),
+            _ => Ok(()),
         }
     }
 }
@@ -1081,7 +1150,11 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
             sdk: "0.9",
             slug,
             wasm: guest::component(),
-            grants: grants(),
+            // The page the administrator approved for `ext_shop_page`.
+            grants: Grants {
+                page_ids: [("ext_shop_page".to_string(), 7502)].into(),
+                ..grants()
+            },
             limits,
             folder: folder.path(),
         })?));
@@ -1151,6 +1224,43 @@ fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
     for value in values {
         assert_eq!(request.filter("ext_echo", value.clone(), &[]), value);
     }
+    Ok(())
+}
+
+/// An extension holding as many hooks as the cap allows still runs them:
+/// its registrations filled to the cap with copies of one filter, which
+/// every request then walks.
+#[test]
+fn an_extension_at_its_hook_cap_runs_its_hooks() -> Result<(), Fault> {
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let mut list = Arc::try_unwrap(loaded.extensions)
+        .map_err(|_| Fault::Disabled)?
+        .list;
+    let extension = list
+        .first_mut()
+        .and_then(Arc::get_mut)
+        .ok_or(Fault::Disabled)?;
+    let count = extension
+        .registered
+        .hooks
+        .iter()
+        .find(|hook| hook.hook == "ext_count")
+        .cloned()
+        .ok_or(Fault::Disabled)?;
+    let hooks = &mut extension.registered.hooks;
+    hooks.resize(crate::calls::MAX_HOOKS, count);
+    loaded.extensions = Arc::new(Extensions::new(list));
+    let request = loaded.request(&TestSite::new());
+    let given = [text("a"), text("b"), text("c")];
+    assert_eq!(
+        request.filter("ext_count", Value::Null, &given),
+        Value::Int(2)
+    );
+    assert_eq!(
+        request.filter("the_content", text("<p>Hi</p>"), &[]),
+        text("<p>Hi</p><!-- ext -->")
+    );
+    assert_eq!(request.reports(), Vec::new());
     Ok(())
 }
 
@@ -2064,6 +2174,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         &denied("template_redirect"),
         &denied("load-*"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
+        &denied("admin_enqueue_scripts or load-*"),
         init,
         r#"Err(SdkError::Denied("edit_posts is not its own capability in [roles] capabilities"))"#,
         r#"Err(SdkError::Denied("ext_cap is not one of WordPress's capabilities"))"#,
@@ -2357,6 +2468,97 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     ]
     .join(" ");
     assert_eq!(site.option("ext_ran"), Some(text(&ran)));
+    Ok(())
+}
+
+/// `upload_dir` and `wp_unique_filename` (the manifest's `[uploads] folders`):
+/// a downloadable file is moved into the extension's folder and renamed as
+/// WooCommerce's filters do, and what leaves its folders, the base or a name
+/// the extension may not give is left as it was.
+#[test]
+fn upload_filters_keep_to_the_extension_s_folders() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let entry = |name: &str, value: Value| (Key::String(name.into()), value);
+    let dir = |subdir: &str| {
+        let path = |base: &str| text(&format!("{base}{subdir}"));
+        Value::Array(vec![
+            entry("path", path("/up")),
+            entry("url", path("http://x.test/up")),
+            entry("subdir", text(subdir)),
+            entry("basedir", text("/up")),
+            entry("baseurl", text("http://x.test/up")),
+            entry("error", Value::Bool(false)),
+        ])
+    };
+    let moved = |folder: &str, subdir: &str| dir(&format!("/{folder}{subdir}"));
+    let post = |kind: &str| {
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(vec![entry("type", text(kind))]),
+            ..Superglobals::default()
+        });
+    };
+    let filter = |hooks: &str, value: Value| {
+        site.set_option("ext_hooks", hooks);
+        request.filter("upload_dir", value, &[])
+    };
+    post("downloadable_product");
+    for subdir in ["", "/2026/12"] {
+        let moved_in = filter("downloads", dir(subdir));
+        assert_eq!(moved_in, moved("ext_uploads", subdir), "{subdir}");
+    }
+    // Another folder than the manifest's, and a form that is not a download.
+    assert_eq!(filter("downloads-bad", dir("")), dir(""));
+    assert_eq!(filter("off", dir("")), dir(""));
+    post("other");
+    assert_eq!(filter("downloads", dir("")), dir(""));
+    post("downloadable_product");
+    let named = |hooks: &str, name: &str, folder: &str| {
+        site.set_option("ext_hooks", hooks);
+        let args = [text(".pdf"), text(folder)];
+        request.filter("wp_unique_filename", text(name), &args)
+    };
+    let folder = "/up/ext_uploads/2026/12";
+    assert_eq!(named("downloads", "a.pdf", folder), text("a-ext123.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads"),
+        text("a-ext123.pdf")
+    );
+    // A file outside its folders keeps its name.
+    assert_eq!(named("downloads", "a.pdf", "/up/2026/12"), text("a.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads2"),
+        text("a.pdf")
+    );
+    assert_eq!(named("off", "a.pdf", folder), text("a.pdf"));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// An admin screen's `admin_enqueue_scripts` enqueues the media modal
+/// (SDK 0.9), once a request, with the post the extension names or none.
+#[test]
+fn an_admin_screen_enqueues_the_media_modal_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    for (hooks, enqueued) in [
+        ("media", Some("media None")),
+        ("media-post", Some("media Some(1)")),
+        ("off", None),
+    ] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", hooks);
+        let request = loaded.request(&site);
+        request.action("admin_enqueue_scripts", &[text("toplevel_page_x")]);
+        let log = held(&site.log).clone();
+        let media: Vec<_> = log
+            .iter()
+            .filter(|line| line.starts_with("media "))
+            .collect();
+        assert_eq!(media, enqueued.iter().collect::<Vec<_>>(), "{hooks}");
+        // The callback's own second call was refused, which it checks.
+        assert!(request.reports().is_empty(), "{hooks}");
+    }
     Ok(())
 }
 
@@ -3619,6 +3821,7 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod main_query;
 mod pages;
 mod theme;
 
@@ -3930,6 +4133,69 @@ fn block_templates_are_registered_in_init() -> Result<(), Fault> {
     assert!(
         Request::new(&host, &only, site)
             .block_templates()
+            .is_empty()
+    );
+    Ok(())
+}
+
+/// The test extension's template parts, registered in `init` while the
+/// option it reads is set, shown by its plugin's name; the request's list
+/// holds a name registered by two loaded extensions once, and none of a
+/// disabled one's.
+#[test]
+fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let package = || Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    };
+    let site = TestSite::new();
+    let without = host
+        .prepare(package())?
+        .start(Some(&(site.clone() as Arc<dyn Site>)))?;
+    assert!(without.block_template_parts().is_empty());
+    site.set_option("ext_parts", "1");
+    let site: Arc<dyn Site> = site;
+    let mut prepared = host.prepare(package())?;
+    prepared.name = "HyScribe Test".into();
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let parts = one.block_template_parts();
+    let slugs: Vec<&str> = parts.iter().map(|p| p.slug.as_str()).collect();
+    assert_eq!(
+        slugs,
+        [
+            "checkout-header",
+            "mini-cart",
+            "footer-note",
+            "nested-part",
+            "loop-part",
+            "site-part"
+        ]
+    );
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.plugin == "hyscribe-test" && p.author == b"HyScribe Test")
+    );
+    assert_eq!(parts[0].theme(), "hyscribe-test/hyscribe-test");
+    assert_eq!(parts[0].area, "header");
+    assert_eq!(parts[2].area, "footer");
+    assert_eq!(parts[1].title, b"Mini Cart");
+    let two = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert_eq!(request.block_template_parts(), parts);
+    one.disabled.store(true, Ordering::Relaxed);
+    let only = Arc::new(Extensions::new(vec![one]));
+    assert!(
+        Request::new(&host, &only, site)
+            .block_template_parts()
             .is_empty()
     );
     Ok(())

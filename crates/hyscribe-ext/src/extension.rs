@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hyscribe_model::block_templates::RegisteredTemplate;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
@@ -365,8 +365,12 @@ pub(crate) struct Registrations {
     pub(crate) image_sizes: Vec<AddedSize>,
     /// The block templates it registered (SDK 0.9).
     pub(crate) block_templates: Vec<RegisteredTemplate>,
+    /// The block template parts it registered (SDK 0.9).
+    pub(crate) block_template_parts: Vec<RegisteredPart>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
+    /// A registration list reached its cap, and the log says so.
+    pub(crate) capped: bool,
 }
 
 /// The guest's exports beside `init`, SDK 0.7's `upgrade` and
@@ -414,7 +418,7 @@ pub struct Extension {
     /// Its blocks with a `block.json`.
     pub(crate) block_types: Vec<BlockType>,
     /// The options its `init` read and what each was.
-    pub(crate) init_reads: Vec<(String, Option<Value>)>,
+    pub(crate) init_reads: Vec<crate::host::InitRead>,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
     pub(crate) disabled: AtomicBool,
@@ -587,6 +591,10 @@ impl Prepared {
         for template in &mut block_templates {
             template.author = self.name.clone().into_bytes();
         }
+        let mut block_template_parts = state.registered.block_template_parts;
+        for part in &mut block_template_parts {
+            part.author = self.name.clone().into_bytes();
+        }
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -599,6 +607,7 @@ impl Prepared {
             exports,
             registered: Registrations {
                 block_templates,
+                block_template_parts,
                 ..state.registered
             },
             block_types,
@@ -697,13 +706,19 @@ impl Extension {
         &self.registered.block_templates
     }
 
+    /// The block template parts it registered, in the order registered.
+    pub fn block_template_parts(&self) -> &[RegisteredPart] {
+        &self.registered.block_template_parts
+    }
+
     /// The query vars it added.
     pub fn query_vars(&self) -> &[String] {
         &self.registered.query_vars
     }
 
     /// Whether the request `queried` is of a post type or taxonomy this
-    /// extension registered.
+    /// extension registered, or of the page the administrator approved for
+    /// one of its `[templates] pages` options.
     pub(crate) fn owns(&self, queried: &crate::request::Queried) -> bool {
         let post_type = queried.post_type.as_ref();
         let taxonomy = queried.taxonomy.as_ref();
@@ -714,6 +729,7 @@ impl Extension {
                 .any(|(own, _)| own == name)
         }) || taxonomy
             .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+            || self.grants.takes_page(queried)
     }
 
     /// The widgets it registered, in the order registered.

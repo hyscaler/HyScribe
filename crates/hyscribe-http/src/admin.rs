@@ -522,6 +522,14 @@ impl MenuUser for Admin<'_> {
     }
 }
 
+/// The `featuredImageId` of the media settings: the post's thumbnail, `-1`
+/// for none (PHP's empty: no meta, `""` or `"0"`).
+fn featured_image(thumbnail: Option<Vec<u8>>) -> Value {
+    thumbnail
+        .filter(|id| !Value::String(id.clone()).is_empty())
+        .map_or(Value::Int(-1), Value::String)
+}
+
 /// The `page` an extension's admin page is asked with, beside any other
 /// argument its callbacks read from `$_GET`, but a `settings-updated`, which
 /// only a Settings page is sent back with.
@@ -698,6 +706,31 @@ impl PageSite for Admin<'_> {
         if let Some(running) = &self.site.running {
             running.theme.admin_assets(assets, styles);
         }
+    }
+    fn extension_media(
+        &self,
+        assets: &mut hyscribe_admin::assets::Assets,
+        browser: &Browser,
+    ) -> String {
+        let Some(asked) = self.site.running.as_ref().and_then(|r| r.theme.media()) else {
+            return String::new();
+        };
+        // The post's ID, nonce and featured image only for a post the user may edit.
+        let post = asked
+            .and_then(|id| PostsSite::post(self, id))
+            .filter(|post| PostsSite::can_post(self, "edit_post", post))
+            .map(|post| {
+                let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
+                (post.id, featured_image(thumbnail))
+            });
+        let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
+        for (handle, data) in &data {
+            assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
+        }
+        if browser.isolated {
+            assets.enqueue_script("media-frame-upload");
+        }
+        templates
     }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         self.reads.user_option(self.user.id, name)

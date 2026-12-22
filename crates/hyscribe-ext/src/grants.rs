@@ -3,8 +3,9 @@
 //! What a manifest grants (ADR 0022): nothing unless named. Every host call
 //! checks its grant here before it touches anything.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use hyscribe_phpser::Value;
 pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
@@ -74,6 +75,10 @@ pub struct Grants {
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
+    /// `[init] reads`: in `init`, reads of the transients it names and
+    /// `SELECT`s of its own tables, as a plugin registers what its own
+    /// stored rows describe (WooCommerce's attribute taxonomies).
+    pub init_reads: bool,
     /// `[users] profiles`: what an author archive shows of a user, personal
     /// data: the display name, nicename, URL and published posts (SDK 0.6).
     pub profiles: bool,
@@ -99,12 +104,23 @@ pub struct Grants {
     /// `[templates] own`: the template files of its package the template
     /// loader may include in place of the theme's (SDK 0.9).
     pub templates: BTreeSet<String>,
+    /// `[templates] pages`: the options of its own that hold the ID of a
+    /// page whose template it may take over, once the administrator has
+    /// approved the page the option holds (SDK 0.9).
+    pub template_pages: BTreeSet<String>,
+    /// The page the administrator approved for each of `template_pages`,
+    /// as `grants.txt` keeps it beside the approval; `0` for an approval
+    /// that named none. Never read from a manifest.
+    pub page_ids: BTreeMap<String, u64>,
     /// `[templates] theme_part`: its templates include the theme's header
     /// and footer, so its page carries the theme's chrome (SDK 0.9).
     pub theme_part: bool,
     /// `[capabilities] block_templates`: the slugs of the block templates
     /// it registers with `register_block_template()` (SDK 0.9).
     pub block_templates: BTreeSet<String>,
+    /// `[capabilities] block_template_parts`: the slugs of the template
+    /// parts it registers with `block_templates::register_part` (SDK 0.9).
+    pub block_template_parts: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -661,6 +677,9 @@ impl Grants {
         let client = self
             .client
             .then(|| "the client's address, user agent and referer".to_string());
+        let init = self
+            .init_reads
+            .then(|| "its own transients and tables, as it loads".to_string());
         let profiles = self.profiles.then(|| {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
@@ -731,6 +750,7 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            ("Reads at load", init.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Constants it reads",
@@ -793,12 +813,20 @@ impl Grants {
                 self.templates.iter().cloned().collect(),
             ),
             (
+                "Pages whose template it may take over",
+                self.template_pages.iter().cloned().collect(),
+            ),
+            (
                 "Page templates with the theme's header and footer",
                 theme_part.into_iter().collect(),
             ),
             (
                 "Block templates it adds",
                 self.block_templates.iter().cloned().collect(),
+            ),
+            (
+                "Block template parts it adds",
+                self.block_template_parts.iter().cloned().collect(),
             ),
         ];
         lists
@@ -886,6 +914,15 @@ impl Grants {
         if let Some(file) = self.templates.iter().find(|file| !template_file(file)) {
             return Err(format!(
                 "[templates] own {file} is not a PHP file inside the package"
+            ));
+        }
+        if let Some(option) = self
+            .template_pages
+            .iter()
+            .find(|option| !self.options.contains(*option))
+        {
+            return Err(format!(
+                "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
             ));
         }
         self.check_headers()?;
@@ -1173,13 +1210,6 @@ impl Grants {
         })
     }
 
-    /// The capability `name`, to give or take from a role.
-    pub(crate) fn capability(&self, name: &str) -> Result<(), String> {
-        allow(named(&self.capabilities, name), || {
-            format!("capability {name} is not in the manifest")
-        })
-    }
-
     /// A request to, or a redirect through, `host`, its case ignored.
     pub(crate) fn host(&self, host: &str) -> bool {
         self.hosts
@@ -1261,6 +1291,13 @@ impl Grants {
         })
     }
 
+    /// Reading its transients and own tables in `init`.
+    pub(crate) fn init_read(&self) -> Result<(), String> {
+        allow(self.init_reads, || {
+            "[init] reads is not in the manifest".into()
+        })
+    }
+
     /// `$_SERVER`'s client address, user agent and referer.
     pub(crate) fn client(&self) -> Result<(), String> {
         allow(self.client, || {
@@ -1338,6 +1375,82 @@ impl Grants {
         })
     }
 
+    /// Whether `subdir` (`/woocommerce_uploads/2026/12`) is a granted folder
+    /// or below one: steps of letters, digits, `.`, `_` and `-`, none
+    /// hidden, at most 512 bytes.
+    fn upload_subdir(&self, subdir: &[u8]) -> bool {
+        let Some(path) = std::str::from_utf8(subdir)
+            .ok()
+            .and_then(|subdir| subdir.strip_prefix('/'))
+        else {
+            return false;
+        };
+        let plain = |step: &str| {
+            let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+            !step.starts_with('.') && step.bytes().all(safe)
+        };
+        let named =
+            path.len() <= 512 && path.split('/').all(|step| !step.is_empty() && plain(step));
+        let folder = |folder: &String| {
+            let inside = path.strip_prefix(folder.as_str());
+            inside.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        named && self.upload_folders.iter().any(folder)
+    }
+
+    /// Whether `answer` to `apply_filters( 'upload_dir', $given )` is one
+    /// the extension may give (SDK 0.8's `[uploads] folders`): the same
+    /// array with `subdir` moved into a folder it is granted, `path` and
+    /// `url` the base ones with that `subdir`; anything else it left as it
+    /// was, so a filter cannot send an upload where the manifest does not
+    /// name, nor change the base the files are kept under.
+    pub(crate) fn upload_dir(&self, given: &Value, answer: &Value) -> bool {
+        let field = |array: &Value, name: &str| -> Option<Vec<u8>> {
+            array.get_str(name)?.as_bytes().map(<[u8]>::to_vec)
+        };
+        let (Some(basedir), Some(baseurl)) = (field(given, "basedir"), field(given, "baseurl"))
+        else {
+            return false;
+        };
+        let (Some(subdir), Some(path), Some(url)) = (
+            field(answer, "subdir"),
+            field(answer, "path"),
+            field(answer, "url"),
+        ) else {
+            return false;
+        };
+        let same = |name: &str, kept: &[u8]| field(answer, name).is_some_and(|value| value == kept);
+        same("basedir", &basedir)
+            && same("baseurl", &baseurl)
+            && answer.get_str("error") == given.get_str("error")
+            && path == [&basedir[..], &subdir].concat()
+            && url == [&baseurl[..], &subdir].concat()
+            && self.upload_subdir(&subdir)
+    }
+
+    /// Whether `answer` to `apply_filters( 'wp_unique_filename', $name, $ext,
+    /// $dir )` is one the extension may give: for a file in a folder it is
+    /// granted, a plain name that keeps the extension.
+    pub(crate) fn unique_filename(&self, ext: &Value, dir: &Value, answer: &Value) -> bool {
+        let (Some(ext), Some(dir), Some(name)) =
+            (ext.as_bytes(), dir.as_bytes(), answer.as_bytes())
+        else {
+            return false;
+        };
+        let (Ok(dir), Ok(name)) = (std::str::from_utf8(dir), std::str::from_utf8(name)) else {
+            return false;
+        };
+        let granted = self.upload_folders.iter().any(|folder| {
+            dir.ends_with(&format!("/{folder}")) || dir.contains(&format!("/{folder}/"))
+        });
+        let plain = !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\', '\0'])
+            && !name.chars().any(char::is_control);
+        granted && plain && name.as_bytes().ends_with(ext)
+    }
+
     /// A folder of its own, `[uploads] folders`.
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
@@ -1359,6 +1472,36 @@ impl Grants {
         })
     }
 
+    /// Whether the request `queried` is of a page whose template this
+    /// extension may take: an option of `[templates] pages` that the
+    /// extension owns and that holds, as the request reads it, exactly the
+    /// ID of the page the administrator approved, which is the page asked
+    /// for. An option that was changed to another page since, by the
+    /// extension or by anyone, takes nothing.
+    pub(crate) fn takes_page(&self, queried: &crate::request::Queried) -> bool {
+        let Some(page) = queried.page.filter(|page| *page > 0) else {
+            return false;
+        };
+        let held = page.to_string();
+        self.template_pages.iter().any(|option| {
+            self.options.contains(option)
+                && self.page_ids.get(option) == Some(&page)
+                && queried
+                    .options
+                    .get(option)
+                    .is_some_and(|value| value == held.as_bytes())
+        })
+    }
+
+    /// The options a request must read to decide [`Grants::takes_page`]:
+    /// those of `[templates] pages` that hold an approved page.
+    pub(crate) fn page_options(&self) -> impl Iterator<Item = &String> {
+        self.template_pages
+            .iter()
+            .filter(|option| self.options.contains(*option))
+            .filter(|option| self.page_ids.get(*option).is_some_and(|page| *page > 0))
+    }
+
     /// A page template's include of the theme's header or footer.
     pub(crate) fn theme_part(&self) -> Result<(), String> {
         allow(self.theme_part, || {
@@ -1377,6 +1520,13 @@ impl Grants {
     pub(crate) fn block_template(&self, slug: &str) -> Result<(), String> {
         allow(self.block_templates.contains(slug), || {
             format!("block template {slug} is not in the manifest")
+        })
+    }
+
+    /// `block_templates::register_part()` of `slug`: one the manifest names.
+    pub(crate) fn block_template_part(&self, slug: &str) -> Result<(), String> {
+        allow(self.block_template_parts.contains(slug), || {
+            format!("block template part {slug} is not in the manifest")
         })
     }
 

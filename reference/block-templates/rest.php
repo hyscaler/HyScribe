@@ -26,6 +26,23 @@ $targets = array(
 	'/wp/v2/template-parts?_fields=id',
 	'/wp/v2/template-parts/twentytwentyfive//single-ext_product',
 );
+$part_fields = '_fields=id,slug,theme,type,source,origin,title,description,status,wp_id,has_theme_file,author,author_text,original_source,area';
+$targets     = array_merge(
+	$targets,
+	array(
+		'/wp/v2/template-parts?' . $part_fields,
+		'/wp/v2/template-parts?area=header&' . $part_fields,
+		'/wp/v2/template-parts?area=footer&' . $part_fields,
+		'/wp/v2/template-parts/hyscribe-test/hyscribe-test//checkout-header?context=edit',
+		'/wp/v2/template-parts/hyscribe-test/hyscribe-test//footer-note',
+		'/wp/v2/template-parts/hyscribe-test/hyscribe-test//nested-part?context=edit',
+		'/wp/v2/template-parts/hyscribe-test/hyscribe-test//site-part?context=edit',
+		'/wp/v2/template-parts/hyscribe-test/hyscribe-test//nothing',
+		'/wp/v2/template-parts/hyscribe-test//checkout-header',
+		'/wp/v2/template-parts/twentytwentyfive//checkout-header',
+		'/wp/v2/templates/hyscribe-test/hyscribe-test//checkout-header',
+	)
+);
 $server = rest_get_server();
 foreach ( $targets as $target ) {
 	list( $route, $query ) = explode( '?', $target, 2 ) + array( '', '' );

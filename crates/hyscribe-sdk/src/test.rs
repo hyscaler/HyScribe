@@ -206,6 +206,8 @@ pub struct State {
     pub modules: Vec<RegisteredModule>,
     /// Enqueued script modules.
     pub module_queue: Vec<String>,
+    /// `admin.enqueue-media`'s post, once it was called.
+    pub media: Option<Option<u64>>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.
@@ -287,6 +289,8 @@ pub struct State {
     pub image_sizes: Vec<(String, u32, u32, Value)>,
     /// Block templates registered: name and arguments.
     pub block_templates: Vec<(String, crate::block_templates::TemplateArgs)>,
+    /// Block template parts registered: name and arguments.
+    pub block_template_parts: Vec<(String, crate::block_templates::PartArgs)>,
     /// `set_post_thumbnail_size()`.
     pub thumbnail: Option<(u32, u32, Value)>,
     /// Editor styles.
@@ -391,6 +395,23 @@ pub struct State {
     pub attachments: BTreeMap<u64, Attachment>,
     /// Each post's thumbnail.
     pub thumbnails: BTreeMap<u64, u64>,
+    /// The main query `main-query` reads and changes.
+    pub main_query: MainQuery,
+}
+
+/// The main query as the `main-query` calls leave it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MainQuery {
+    /// The vars, as `set` leaves them.
+    pub vars: BTreeMap<String, Value>,
+    /// The conditional tags that hold.
+    pub flags: BTreeSet<String>,
+    /// Each join: table, alias, key column, columns and whether `LEFT`.
+    pub joins: Vec<(String, String, String, Vec<String>, bool)>,
+    /// Each condition: column, comparison and value.
+    pub wheres: Vec<(String, String, Value)>,
+    /// The order set, if any.
+    pub orderby: Option<Vec<(String, bool)>>,
 }
 
 /// An attachment as the `attachments` calls read it.

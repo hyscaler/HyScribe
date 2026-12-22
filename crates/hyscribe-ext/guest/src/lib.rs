@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    hooks, http, i18n, image_sizes, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -143,6 +143,8 @@ hyscribe_sdk::callbacks! {
         Fields => fields_round,
         BasicsRoute => basics_route,
         AdminEnqueue => admin_enqueue,
+        UploadDir => upload_dir,
+        UniqueFilename => unique_filename,
         AdminHead => admin_head,
         Load => load_page,
         AdminNotices => admin_notices,
@@ -157,6 +159,10 @@ hyscribe_sdk::callbacks! {
         CoreFooter => core_footer,
         ActionLinks => action_links,
         RowMeta => row_meta,
+        UsersControls => users_controls,
+        UsersViews => users_views,
+        UsersRowActions => users_row_actions,
+        IllegalLogins => illegal_logins,
         AjaxPing => ajax_ping,
         AjaxRefuse => ajax_refuse,
         AjaxEcho => ajax_echo,
@@ -165,6 +171,11 @@ hyscribe_sdk::callbacks! {
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
+        Catalog => catalog_query,
+        CatalogWhere => catalog_where,
+        CatalogJoin => catalog_join,
+        CatalogOrder => catalog_order,
+        CatalogClauses => catalog_clauses,
         Random => random_round,
         Constants => constants_round,
         Headers => headers_round,
@@ -429,6 +440,68 @@ fn shape_round(args: &[Value]) -> Answer {
         Err(error) => format!("error:{}", why(error)),
     };
     text(format!("{}\t{}\t{indexes}", flag(db::table_exists(&table)), flag(db::column_exists(&table, &column))))
+}
+
+/// What `init` reads of its own data: `taxonomies` registers a taxonomy for
+/// the transient `ext_cache`'s value and the `level` of each row of its own
+/// table, `transient` registers the type its
+/// transient `ext_cache` names, `rows` one type when its own table has any
+/// rows; `write` and `posts` register a type when a `DELETE` of its own
+/// table and a `SELECT` of `posts` are refused at load.
+fn init_rows(from: &str) -> Result<(), SdkError> {
+    let mut wpdb = db::Db::default();
+    let refused = match from {
+        // A taxonomy for the transient's value and each row's `level`.
+        "taxonomies" => {
+            let mut names = Vec::new();
+            if let Some(Value::Text(name)) = transients::get("ext_cache")? {
+                names.push(name);
+            }
+            let query = format!("SELECT level FROM {} ORDER BY id", db::table("ext_log")?);
+            if let db::Results::Numbered(rows) = wpdb.get_results(query, db::Output::ArrayN) {
+                for row in rows {
+                    if let Some(Some(level)) = row.first() {
+                        names.push(String::from_utf8_lossy(level).into_owned());
+                    }
+                }
+            }
+            for name in names {
+                content::register_taxonomy(&name, &[], r#"{"show_in_rest":true}"#)?;
+            }
+            return Ok(());
+        }
+        "transient" => {
+            if let Some(Value::Text(name)) = transients::get("ext_cache")? {
+                content::register_post_type(&name, "{}")?;
+            }
+            return Ok(());
+        }
+        "rows" => {
+            // Twice, which `init` keeps one record of.
+            let first = format!("SELECT id FROM {}", db::table("ext_log")?);
+            wpdb.get_results(first, db::Output::ArrayN);
+            let rows = wpdb.get_results(format!("SELECT id FROM {}", db::table("ext_log")?), db::Output::ArrayN);
+            return match rows {
+                db::Results::Numbered(rows) if !rows.is_empty() => {
+                    content::register_post_type("ext_stored", "{}")
+                }
+                _ => Ok(()),
+            };
+        }
+        "lock" => matches!(
+            wpdb.get_results(format!("SELECT id FROM {} FOR UPDATE", db::table("ext_log")?), db::Output::ArrayN),
+            db::Results::Numbered(rows) if rows.is_empty()
+        ),
+        "write" => wpdb.query(format!("DELETE FROM {}", db::table("ext_log")?)).is_none(),
+        _ => matches!(
+            wpdb.get_results(format!("SELECT ID FROM {}", db::table("posts")?), db::Output::ArrayN),
+            db::Results::Numbered(rows) if rows.is_empty()
+        ),
+    };
+    match refused {
+        true => content::register_post_type(if from == "write" { "ext_doc" } else { "ext_gadget" }, "{}"),
+        false => Ok(()),
+    }
 }
 
 /// What `$wpdb` kept of a statement, its rows as text.
@@ -915,6 +988,16 @@ fn admin_on() -> bool {
 
 /// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
 fn admin_enqueue(_: Vec<Value>) -> Answer {
+    // SDK 0.9: the media modal, for post 1 in `media-post`; a second call in
+    // the request is refused.
+    if let Some(on) = switched().filter(|on| on.starts_with("media")) {
+        let post = (on == "media-post").then_some(1);
+        admin::enqueue_media(post).map_err(why)?;
+        if admin::enqueue_media(post).is_ok() {
+            return Err("a second enqueue-media was served".into());
+        }
+        return Ok(Value::Null);
+    }
     if !admin_on() {
         return Ok(Value::Null);
     }
@@ -934,6 +1017,85 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
     };
     run().map_err(why)?;
     Ok(Value::Null)
+}
+
+/// A string field of a JSON object the host passes a filter, `\/` and `\\`
+/// unescaped, or none.
+fn json_field(json: &str, name: &str) -> Option<String> {
+    let rest = json.split_once(&format!("\"{name}\":\""))?.1;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// `[ext_hooks]` is `downloads` or `downloads-bad` and the form says the
+/// upload is a downloadable file, as WooCommerce's `type` field does.
+fn downloading() -> bool {
+    let on = matches!(switched().as_deref(), Some("downloads" | "downloads-bad"));
+    on && superglobals::post()
+        .is_ok_and(|post| post.contains("\"type\":\"downloadable_product\""))
+}
+
+/// `upload_dir` (SDK 0.8's `uploads` grant): a downloadable file goes to
+/// `ext_uploads`, as `WC_Admin_Upload_Downloadable_Product::upload_dir()`
+/// moves it to `woocommerce_uploads`; `downloads-bad` aims outside.
+fn upload_dir(args: Vec<Value>) -> Answer {
+    let Some(Value::Json(given)) = args.first() else {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    };
+    if !downloading() {
+        return Ok(Value::Json(given.clone()));
+    }
+    let field = |name: &str| json_field(given, name).unwrap_or_default();
+    let folder = if switched().as_deref() == Some("downloads-bad") {
+        "/ext_other"
+    } else {
+        "/ext_uploads"
+    };
+    let subdir = field("subdir");
+    let moved = |value: String| -> String {
+        if subdir.is_empty() {
+            format!("{value}{folder}")
+        } else {
+            value.replace(&subdir, &format!("{folder}{subdir}"))
+        }
+    };
+    let (path, url) = (moved(field("path")), moved(field("url")));
+    let new = format!("{folder}{subdir}");
+    let basedir = field("basedir");
+    let baseurl = field("baseurl");
+    Ok(Value::Json(json::object(&[
+        ("path", &json::string(&path)),
+        ("url", &json::string(&url)),
+        ("subdir", &json::string(&new)),
+        ("basedir", &json::string(&basedir)),
+        ("baseurl", &json::string(&baseurl)),
+        ("error", "false"),
+    ])))
+}
+
+/// `wp_unique_filename`: a downloadable file's name in `ext_uploads` gains
+/// `-ext123`, as WooCommerce's `update_filename()` adds random characters.
+fn unique_filename(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let name = args.next().unwrap_or(Value::Null);
+    let (Value::Text(file), Some(Value::Text(ext)), Some(Value::Text(dir))) =
+        (&name, args.next(), args.next())
+    else {
+        return Ok(name);
+    };
+    if !downloading() || !dir.contains("ext_uploads") {
+        return Ok(name);
+    }
+    let stem = file.strip_suffix(ext.as_str()).unwrap_or(file);
+    Ok(Value::Text(format!("{stem}-ext123{ext}")))
 }
 
 /// Prints `markup` while the admin hooks are on.
@@ -958,23 +1120,6 @@ fn load_page(_: Vec<Value>) -> Answer {
     };
     answered.map_err(why)?;
     Ok(Value::Null)
-}
-
-/// The string `name` holds in `json`, an object of strings as PHP writes
-/// it: `\/` and `\"` read back, no other escape.
-fn json_field(json: &str, name: &str) -> Option<String> {
-    let key = format!("\"{name}\":\"");
-    let rest = json.get(json.find(&key)? + key.len()..)?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => out.push(chars.next()?),
-            c => out.push(c),
-        }
-    }
-    None
 }
 
 /// The top page's form posted while `ext_hooks` is `forms` (SDK 0.9), in
@@ -1113,6 +1258,59 @@ fn action_links(args: Vec<Value>) -> Answer {
     let rest = links.strip_prefix('{').unwrap_or("}");
     let comma = if rest == "}" { "" } else { "," };
     Ok(Value::Json(format!("{{\"settings\":{link}{comma}{rest}")))
+}
+
+/// `restrict_manage_users`: a mark naming where the controls are printed.
+fn users_controls(args: Vec<Value>) -> Answer {
+    let which = args.first().and_then(Value::text).unwrap_or_default();
+    admin_print(format!("<span class=\"ext-users\">ext {which}</span>"))
+}
+
+/// `listed` with the entry `name` added, a link under its own class.
+fn with_entry(listed: &str, name: &str, link: &str) -> String {
+    let body = listed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')).unwrap_or("");
+    let comma = if body.is_empty() { "" } else { "," };
+    format!("{{{body}{comma}{}:{}}}", json::string(name), json::string(link))
+}
+
+/// `views_users`: a view of its own after core's.
+fn users_views(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(views)) = (admin_on(), &first) else {
+        return Ok(first);
+    };
+    let url = urls::admin_url("users.php?ext=1", None).map_err(why)?;
+    let link = format!("<a href=\"{}\">Ext</a>", format::esc_url(&url, None).map_err(why)?);
+    Ok(Value::Json(with_entry(views, "ext", &link)))
+}
+
+/// `user_row_actions`: the View posts action taken away, the Edit
+/// link reworded, and a link of its own added.
+fn users_row_actions(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let (actions, user) = (args.next().unwrap_or(Value::Null), args.next().and_then(|user| user.int()));
+    let (true, Value::Json(listed), Some(user)) = (admin_on(), &actions, user) else {
+        return Ok(actions);
+    };
+    let mut listed = listed.replacen(">Edit<", ">Edit (ext)<", 1);
+    let view = member(&listed, "view");
+    if !view.is_empty() {
+        listed = listed.replacen(&format!(",{}:{view}", json::string("view")), "", 1);
+    }
+    let url = urls::admin_url(&format!("users.php?ext={user}"), None).map_err(why)?;
+    let link = format!("<a href=\"{}\">Ext</a>", format::esc_url(&url, None).map_err(why)?);
+    Ok(Value::Json(with_entry(&listed, "ext", &link)))
+}
+
+/// `illegal_user_logins`: `Blocked` listed while `ext_hooks` is `illegal`.
+fn illegal_logins(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (Some("illegal"), Value::Json(listed)) = (switched().as_deref(), &first) else {
+        return Ok(first);
+    };
+    let open = listed.strip_suffix(']').unwrap_or("[");
+    let comma = if open.ends_with('[') { "" } else { "," };
+    Ok(Value::Json(format!("{open}{comma}\"Blocked\"]")))
 }
 
 /// `plugin_row_meta`: a link to the docs on its own row.
@@ -3429,6 +3627,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
         &rewrite::set_404(),
         &admin::wp_die("x", "", 403),
         &admin::wp_die("x", "", 99),
+        &admin::enqueue_media(None),
         &auth::map_meta_cap("ext_edit", &["read"]),
         &auth::map_meta_cap("edit_posts", &["read"]),
         &auth::map_meta_cap("ext_edit", &["ext_cap"]),
@@ -3651,6 +3850,36 @@ fn block_template_list() -> Result<(), SdkError> {
             post_types: post_types.iter().map(|name| (*name).into()).collect(),
         };
         block_templates::register(&format!("hyscribe-test//{slug}"), &args)?;
+    }
+    Ok(())
+}
+
+/// The template parts the plugin it stands in for registers while
+/// `ext_parts` is set: a header, a mini cart, a footer note, one part that
+/// holds another, one that holds itself and one the site also saves.
+fn block_template_part_list() -> Result<(), SdkError> {
+    use hyscribe_sdk::block_templates::{self, PartArgs};
+    macro_rules! file {
+        ($slug:literal) => {
+            include_bytes!(concat!("../../../../reference/plugins/hyscribe-test/parts/", $slug, ".html"))
+        };
+    }
+    let parts: [(&str, &str, &str, &str, &[u8]); 6] = [
+        ("checkout-header", "Checkout Header", "The checkout page's header.", "header", file!("checkout-header")),
+        ("mini-cart", "Mini Cart", "The cart in the header.", "uncategorized", file!("mini-cart")),
+        ("footer-note", "Footer Note", "A note in the footer.", "footer", file!("footer-note")),
+        ("nested-part", "Nested Part", "A part that holds another.", "uncategorized", file!("nested-part")),
+        ("loop-part", "Loop Part", "A part that holds itself.", "uncategorized", file!("loop-part")),
+        ("site-part", "Site Part", "A part the site saves its own of.", "uncategorized", file!("site-part")),
+    ];
+    for (slug, title, description, area, content) in parts {
+        let args = PartArgs {
+            title: Some(title.into()),
+            description: Some(description.into()),
+            area: Some(area.into()),
+            content: content.to_vec(),
+        };
+        block_templates::register_part(&format!("hyscribe-test//{slug}"), &args)?;
     }
     Ok(())
 }
@@ -4579,7 +4808,6 @@ fn in_init() -> String {
         &clock::time(),
         &clock::current_time("U", true),
         &options::get("ext_secret"),
-        &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
         &transients::delete("ext_cache"),
         &roles::get("ext_manager"),
@@ -4689,7 +4917,6 @@ const IN_INIT: &str = r#"Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Denied("option ext_secret is not in the manifest"))
-Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
@@ -4875,6 +5102,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("template_include", Cb::TemplateInclude, 10, 1),
     ("ext_part", Cb::PartRound, 10, 1),
+    ("upload_dir", Cb::UploadDir, 10, 1),
+    ("wp_unique_filename", Cb::UniqueFilename, 10, 3),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -4937,6 +5166,251 @@ fn admin_pages() -> Result<(), SdkError> {
     admin::add_settings_section("hyscribe_test_empty", "Empty", None, page)
 }
 
+/// The catalogue state `ext_catalog` names: the main query changes
+/// WooCommerce's catalogue makes, over the posts and its lookup table.
+fn catalog() -> String {
+    match options::get("ext_catalog") {
+        Ok(Some(Value::Text(state))) => state.strip_prefix("sticky-").map_or(state.clone(), String::from),
+        _ => String::new(),
+    }
+}
+
+/// The posts' lookup table, as WooCommerce's product meta lookup: the
+/// prices, sales and ratings by post.
+const LOOKUP: [&str; 6] = ["product_id", "min_price", "max_price", "total_sales", "average_rating", "rating_count"];
+
+fn lookup_join(left: bool) -> Result<(), SdkError> {
+    main_query::add_join("ext_lookup", "lookup", "product_id", &LOOKUP, left)
+}
+
+/// What each call answered, kept in `ext_ran` for the host's tests.
+fn ran(steps: &[&dyn Debug]) -> Answer {
+    let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
+    let mut kept = match options::get("ext_ran") {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    kept.push_str(&all.join(" "));
+    kept.push('|');
+    options::set("ext_ran", &Value::Text(kept), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `pre_get_posts`: the catalogue's vars on the main query.
+fn catalog_query(_: Vec<Value>) -> Answer {
+    let state = catalog();
+    if state == "probe" {
+        let long = "v".repeat(65);
+        let secret = Value::Json(r#"[{"key":"_secret","value":"1"}]"#.into());
+        let hidden = Value::Json(r#"[{"taxonomy":"ext_none","terms":[1]}]"#.into());
+        let first = ran(&[
+            &main_query::get("paged"),
+            &main_query::get("posts_per_page"),
+            &main_query::is("is_home"),
+            &main_query::is("is_search"),
+            &main_query::is("is_nothing"),
+            &main_query::set("refused", &Value::Int(1)),
+            &main_query::set(&long, &Value::Int(1)),
+            &main_query::set("meta_query", &secret),
+            &main_query::set("tax_query", &hidden),
+            &main_query::set("posts_per_page", &Value::Int(3)),
+            &main_query::get("posts_per_page"),
+            &main_query::set(&"v".repeat(64), &Value::Int(1)),
+            &main_query::set("ext_big", &Value::Text("a".repeat(64 << 10))),
+            &main_query::set("ext_bigger", &Value::Text("a".repeat((64 << 10) + 1))),
+            &main_query::set("s", &Value::Text("x".into())),
+            &main_query::set("ext_json", &Value::Json("{".into())),
+            &lookup_join(true),
+        ]);
+        // At most 64 vars are set; one set already may be set again.
+        let set = |i: usize| main_query::set(&format!("ext_{i}"), &Value::Int(1)).is_ok();
+        let kept = (0..64).filter(|&i| set(i)).count();
+        ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
+        return first;
+    }
+    if state == "vars" {
+        return answer_vars();
+    }
+    if state == "caps" {
+        // 250 clauses fit a query's 256; ten more do not.
+        let clause = r#"{"taxonomy":"category","field":"term_id","terms":[1]}"#;
+        let many = |n: usize| Value::Json(format!("[{}]", vec![clause; n].join(",")));
+        return ran(&[
+            &main_query::set("tax_query", &many(250)),
+            &main_query::set("tax_query", &many(10)),
+        ]);
+    }
+    if !main_query::is("is_main_query").map_err(why)? {
+        return Ok(Value::Null);
+    }
+    let set = |name: &str, value: Value| main_query::set(name, &value).map_err(why);
+    match state.as_str() {
+        "price" | "price-desc" | "popularity" | "rating" | "filter" => {
+            let orderby = state.split('-').next().unwrap_or_default();
+            set("orderby", Value::Text(orderby.into()))?;
+            set("order", Value::Text(if state == "price-desc" { "DESC" } else { "ASC" }.into()))?;
+            set("meta_key", Value::Text(String::new()))?;
+            set("wc_query", Value::Text("product_query".into()))?;
+            set("post__in", Value::Json("[]".into()))?;
+        }
+        "hide" => {
+            let hidden = r#"[{"taxonomy":"post_tag","field":"term_taxonomy_id","terms":[861],"operator":"NOT IN"}]"#;
+            set("tax_query", Value::Json(hidden.into()))?;
+            set("posts_per_page", Value::Int(2))?;
+            set("orderby", Value::Text("title".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        "terms" => {
+            let terms = r#"[{"taxonomy":"category","field":"slug","terms":["uncategorized"]},
+                {"taxonomy":"post_tag","terms":[860],"operator":"NOT IN"}]"#;
+            set("tax_query", Value::Json(terms.into()))?;
+            set("meta_query", Value::Json(r#"[{"key":"_ext","value":"x"}]"#.into()))?;
+            set("post__in", Value::Json("[851,853,858]".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        "per-page" => {
+            set("posts_per_page", Value::Int(3))?;
+            set("orderby", Value::Text("menu_order title".into()))?;
+            set("order", Value::Text("ASC".into()))?;
+        }
+        _ => {}
+    }
+    Ok(Value::Null)
+}
+
+/// `get()`'s answers and the conditional tags that hold, as JSON in
+/// `ext_vars`, in the shape the PHP plugin sends in `X-Mq-Vars`.
+fn answer_vars() -> Answer {
+    const NAMES: [&str; 43] = [
+        "paged", "posts_per_page", "orderby", "order", "s", "cat", "p", "page_id", "year",
+        "monthnum", "m", "post_type", "post_status", "nopaging", "offset", "meta_key", "author",
+        "name", "tag", "category_name", "feed", "ignore_sticky_posts", "no_found_rows",
+        "unset_var", "day", "w", "hour", "minute", "second", "menu_order", "attachment_id",
+        "post_parent", "fields", "error", "preview", "embed", "tag_id", "author_name",
+        "category__in", "post__in", "tag__in", "author__in", "post__not_in",
+    ];
+    const TAGS: [&str; 16] = [
+        "is_home", "is_front_page", "is_archive", "is_search", "is_feed", "is_paged",
+        "is_category", "is_tag", "is_tax", "is_author", "is_date", "is_year", "is_month",
+        "is_day", "is_post_type_archive", "is_singular",
+    ];
+    let quoted = |text: &str| json::string(text);
+    let mut vars = Vec::new();
+    for name in NAMES {
+        let value = match main_query::get(name).map_err(why)? {
+            Value::Null => "null".to_string(),
+            Value::Bool(on) => on.to_string(),
+            Value::Int(n) => n.to_string(),
+            Value::Float(n) => n.to_string(),
+            Value::Text(text) => quoted(&text),
+            Value::Json(json) => json,
+        };
+        vars.push(format!("{}:{value}", quoted(name)));
+    }
+    let mut held = Vec::new();
+    for tag in TAGS {
+        if main_query::is(tag).map_err(why)? {
+            held.push(quoted(tag));
+        }
+    }
+    let json = format!("{{\"vars\":{{{}}},\"flags\":[{}]}}", vars.join(","), held.join(","));
+    options::set("ext_vars", &Value::Text(json), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `posts_where`: the price filter's range, in `filter`.
+fn catalog_where(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match catalog().as_str() {
+        "probe" => {
+            let list = Value::Json("[1,2]".into());
+            ran(&[
+                &main_query::add_where("lookup.min_price", ">=", &Value::Float(1.5)),
+                &main_query::add_where("ID", "IN", &list),
+                &main_query::add_where("post_password", "=", &Value::Int(1)),
+                &main_query::add_where("ID", "REGEXP", &Value::Int(1)),
+                &main_query::add_where("ID", "IN", &Value::Int(1)),
+                &main_query::add_where("ID", "=", &Value::Json("{".into())),
+                &main_query::set("paged", &Value::Int(1)),
+            ])?;
+        }
+        // Six more conditions fit the query's 256, the seventh does not.
+        "caps" => {
+            let one = || main_query::add_where("ID", ">", &Value::Int(0));
+            ran(&[&one(), &one(), &one(), &one(), &one(), &one(), &one()])?;
+        }
+        // A join that never comes: the query finds nothing.
+        "dangling" => main_query::add_where("gone.x", "=", &Value::Int(1)).map_err(why)?,
+        "filter" if main_query::is("is_main_query").map_err(why)? => {
+            main_query::add_where("lookup.min_price", "<=", &Value::Float(20.0)).map_err(why)?;
+            main_query::add_where("lookup.max_price", ">=", &Value::Int(10)).map_err(why)?;
+        }
+        _ => {}
+    }
+    Ok(value)
+}
+
+/// `posts_join`: the lookup table, in `filter`.
+fn catalog_join(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match catalog().as_str() {
+        "probe" => {
+            ran(&[
+                &lookup_join(true),
+                &lookup_join(false),
+                &main_query::add_join("ext_lookup", "other", "product_id", &["nothing"], false),
+                &main_query::add_join("ext_lookup", "bad name", "product_id", &["min_price"], false),
+                &main_query::add_join("ext_none", "none", "id", &["id"], false),
+                &main_query::add_join("comments", "c", "comment_post_ID", &["comment_author_email"], false),
+            ])?;
+        }
+        "filter" if main_query::is("is_main_query").map_err(why)? => lookup_join(true).map_err(why)?,
+        _ => {}
+    }
+    Ok(value)
+}
+
+/// `posts_orderby`: in `probe`, an order of its join's and the posts' columns.
+fn catalog_order(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    if catalog() == "probe" {
+        ran(&[
+            &main_query::set_orderby(&[("lookup.min_price", false), ("ID", true)]),
+            &main_query::set_orderby(&[]),
+            &main_query::set_orderby(&[("lookup.nothing", true)]),
+            &main_query::set_orderby(&[("ID", true), ("bad name", true)]),
+        ])?;
+    }
+    Ok(value)
+}
+
+/// `posts_clauses`: WooCommerce's orders by price, popularity and rating
+/// over its lookup table.
+fn catalog_clauses(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    let state = catalog();
+    if state == "probe" {
+        ran(&[&main_query::get("posts_per_page"), &main_query::get("orderby")])?;
+        return Ok(value);
+    }
+    let order: &[(&str, bool)] = match state.as_str() {
+        "price" => &[("lookup.min_price", true), ("lookup.product_id", true)],
+        "price-desc" => &[("lookup.max_price", false), ("lookup.product_id", false)],
+        "popularity" => &[("lookup.total_sales", false), ("lookup.product_id", false)],
+        "rating" => &[
+            ("lookup.average_rating", false),
+            ("lookup.rating_count", false),
+            ("lookup.product_id", false),
+        ],
+        _ => return Ok(value),
+    };
+    if main_query::is("is_main_query").map_err(why)? {
+        lookup_join(true).map_err(why)?;
+        main_query::set_orderby(order).map_err(why)?;
+    }
+    Ok(value)
+}
+
 fn why(e: SdkError) -> String {
     match e {
         SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why) => why,
@@ -4993,6 +5467,10 @@ impl Plugin for Guest {
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
         hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
+        hooks::on_action("restrict_manage_users", Cb::UsersControls, 10, 1).map_err(why)?;
+        hooks::on_filter("views_users", Cb::UsersViews, 10, 1).map_err(why)?;
+        hooks::on_filter("user_row_actions", Cb::UsersRowActions, 10, 2).map_err(why)?;
+        hooks::on_filter("illegal_user_logins", Cb::IllegalLogins, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
@@ -5024,6 +5502,10 @@ impl Plugin for Guest {
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
             content::register_post_type(&stored, "{}").map_err(why)?;
         }
+        // What its own stored data names, read as it loads (`[init] reads`).
+        if let Ok(Some(Value::Text(from))) = options::get("ext_init") {
+            init_rows(&from).map_err(why)?;
+        }
         // A post type a constant turns on, as configured.
         if constants::get("EXT_LIMIT").map_err(why)? == Some(Value::Int(42)) {
             content::register_post_type("ext_limited", "{}").map_err(why)?;
@@ -5050,11 +5532,29 @@ impl Plugin for Guest {
         if matches!(options::get("ext_templates"), Ok(Some(_))) {
             block_template_list().map_err(why)?;
         }
+        if matches!(options::get("ext_parts"), Ok(Some(_))) {
+            block_template_part_list().map_err(why)?;
+        }
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),
         }
         hooks::on_filter("ext_reads", Cb::Reads, 10, 1).map_err(why)?;
+        hooks::on_action("pre_get_posts", Cb::Catalog, 10, 1).map_err(why)?;
+        for (hook, callback) in [
+            ("posts_where", Cb::CatalogWhere),
+            ("posts_join", Cb::CatalogJoin),
+            ("posts_orderby", Cb::CatalogOrder),
+            ("posts_clauses", Cb::CatalogClauses),
+        ] {
+            hooks::on_filter(hook, callback, 10, 2).map_err(why)?;
+        }
+        // The main query is a page view's: in `init` every call fails.
+        let _ = main_query::get("paged");
+        let _ = main_query::set("paged", &Value::Int(1));
+        let _ = lookup_join(true);
+        let _ = main_query::add_where("ID", "=", &Value::Int(1));
+        let _ = main_query::set_orderby(&[("ID", true)]);
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

@@ -464,3 +464,56 @@ async fn the_profile_save_hooks_fire_with_the_user() {
     }
     tx.rollback().await.unwrap();
 }
+
+/// How many of the users the listed-login test makes exist.
+async fn made(conn: &mut Connection) -> i64 {
+    let count = "SELECT COUNT(*) FROM wp_users WHERE user_login IN ('Blocked', 'allowed')";
+    sqlx::query_scalar(count).fetch_one(conn).await.unwrap()
+}
+
+/// Add User refuses a login `illegal_user_logins` lists, in any case, as
+/// it does a login its form would show again with an error: nothing is
+/// written; a login not listed is added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listed_login_is_not_added() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    use sqlx::Connection as _;
+    let db = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = Connection::connect_with(&options).await.unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    {
+        let conn = &mut tx;
+        let list = Value::Array(vec![(Key::Int(0), Value::String(b"blocked".to_vec()))]);
+        let answers = [("illegal_user_logins", list)];
+        let recorder = hyscribe_testkit::hooks::Recorder::new(&answers, &[]);
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+        let post = |login: &str| {
+            format!(
+                "user_login={login}&email={login}%40example.test&pass1=a&pass2=a&createuser=Add+User"
+            )
+        };
+        let (blocked, allowed) = (post("Blocked"), post("allowed"));
+        let refuse = async {
+            let request = request("user-new", b"createuser", &blocked);
+            unported(&writer, conn, &request).await;
+        };
+        hyscribe_model::hooks::within(Some(dispatch.clone()), refuse).await;
+        assert_eq!(made(conn).await, 0);
+        let add = async {
+            let request = request("user-new", b"createuser", &allowed);
+            redirected(&writer, conn, &request).await;
+        };
+        hyscribe_model::hooks::within(Some(dispatch), add).await;
+        assert_eq!(made(conn).await, 1);
+        let fired = recorder.fired();
+        assert!(fired.iter().any(|(hook, ..)| hook == "illegal_user_logins"));
+    }
+    tx.rollback().await.unwrap();
+}

@@ -6,7 +6,8 @@
 # the options `ext_catalog` (a shop's types) and `ext_templates` (its
 # templates, `register_block_template()`) set, over
 # reference/catalog/content.sql and content.sql here, with plain
-# permalinks, in two states: `registered`, and `customised`, where the site
+# permalinks, with the template parts of the plugin (`ext_parts`, over
+# parts.sql here), in two states: `registered`, and `customised`, where the site
 # saved its own `archive-ext_product` (customised.sql):
 # - crates/hyscribe-http/tests/golden/block-templates.tsv:
 #   state<TAB>page<TAB>path<TAB>status<TAB>Content-Type<TAB>SHA-256 of the page,
@@ -54,6 +55,10 @@ trap cleanup EXIT
 for file in "$ROOT"/reference/plugins/hyscribe-test/templates/*.html; do
   "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGINS/hyscribe-test/templates/$(basename "$file")" < "$file"
 done
+"$DOCKER" exec "$NAME" mkdir -p "$PLUGINS/hyscribe-test/parts"
+for file in "$ROOT"/reference/plugins/hyscribe-test/parts/*.html; do
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGINS/hyscribe-test/parts/$(basename "$file")" < "$file"
+done
 printf '<?php\ndefine( "DISABLE_WP_CRON", true );\n' | "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-no-cron.php"
 # Apache's opcache looks for a changed file every two seconds.
 sleep 3
@@ -63,10 +68,11 @@ mkdir -p "$PAGES"
 for state in registered customised; do
   sql < "$ROOT/reference/catalog/content.sql"
   sql < "$HERE/content.sql"
+  sql < "$HERE/parts.sql"
   [ "$state" = customised ] && sql < "$HERE/customised.sql"
   sql <<'SQL'
 UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}' WHERE option_name = 'active_plugins';
-INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_templates', '1', 'auto');
+INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_templates', '1', 'auto'), ('ext_parts', '1', 'auto');
 SQL
   n=0
   grep -v '^#' "$HERE/pages.list" | while read -r path; do

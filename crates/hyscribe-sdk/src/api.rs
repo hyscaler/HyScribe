@@ -1249,6 +1249,14 @@ pub mod admin {
         wit::settings_errors(setting)
     }
 
+    /// `wp_enqueue_media( array( 'post' => $post ) )` (SDK 0.9) in an
+    /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
+    /// pages: the media modal for the page's own scripts, once a request.
+    /// A post the user may not edit is left out of its settings.
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        wit::enqueue_media(post)
+    }
+
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
     /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
     /// off the site's host goes to the admin.
@@ -1295,7 +1303,7 @@ pub mod image_sizes {
 pub mod block_templates {
     use super::SdkError;
     use crate::sys::block_templates as wit;
-    pub use crate::sys::block_templates::TemplateArgs;
+    pub use crate::sys::block_templates::{PartArgs, TemplateArgs};
 
     /// `register_block_template( $template_name, $args )`: the name is
     /// `namespace//slug`, the namespace the extension's id or the folder of
@@ -1308,6 +1316,16 @@ pub mod block_templates {
     /// `unregister_block_template( $template_name )`.
     pub fn unregister(name: &str) -> Result<(), SdkError> {
         wit::unregister(name)
+    }
+
+    /// A template part of `namespace//slug`, which a `core/template-part`
+    /// block of the theme `namespace/namespace` and that slug shows, after
+    /// the site's saved part of it. WordPress has no call for it: a store
+    /// plugin adds its parts through the `get_block_templates` and
+    /// `pre_get_block_file_template` filters. The manifest lists the slug
+    /// under `[capabilities] block_template_parts`.
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        wit::register_part(name, args)
     }
 }
 
@@ -1896,6 +1914,61 @@ pub mod terms {
         append: bool,
     ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
         wit::set_object_terms(object_id, terms, taxonomy, append)
+    }
+}
+
+/// The main query as `pre_get_posts` and the clause filters see it (SDK
+/// 0.9, ADR 0033): `WP_Query`'s methods on it, and typed clauses in place
+/// of `posts_join`'s, `posts_where`'s and `posts_orderby`'s SQL text.
+pub mod main_query {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::main_query as wit;
+
+    /// `$query->get( $name )`: '' for a var not set.
+    pub fn get(name: &str) -> Result<Value, SdkError> {
+        wit::get(name).map(Value::__from_wit)
+    }
+
+    /// `$query->set( $name, $value )`, on `pre_get_posts`.
+    pub fn set(name: &str, value: &Value) -> Result<(), SdkError> {
+        wit::set(name, &value.__to_wit())
+    }
+
+    /// `$query->is_home()` and the others, by name: `is("is_search")`.
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        wit::is(name)
+    }
+
+    /// `JOIN` (`LEFT JOIN` when `left`) of `table`, without the prefix,
+    /// whose column `on` holds post IDs, as `alias` reading `columns`, on
+    /// `posts_join` or `posts_clauses`.
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[&str],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<String> = columns.iter().map(|c| String::from(*c)).collect();
+        wit::add_join(table, alias, on, &columns, left)
+    }
+
+    /// `AND {column} {compare} {value}`, on `posts_where` or `posts_clauses`.
+    pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
+        wit::add_where(column, compare, &value.__to_wit())
+    }
+
+    /// `ORDER BY` in place of core's, on `posts_orderby` or
+    /// `posts_clauses`: each column ascending when its flag is set.
+    pub fn set_orderby(columns: &[(&str, bool)]) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<(String, bool)> = columns
+            .iter()
+            .map(|(column, ascending)| (String::from(*column), *ascending))
+            .collect();
+        wit::set_orderby(&columns)
     }
 }
 

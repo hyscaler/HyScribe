@@ -149,6 +149,10 @@ hyscribe_sdk::callbacks! {
         AdminFooter => admin_footer,
         ActionLinks => action_links,
         RowMeta => row_meta,
+        UsersControls => users_controls,
+        UsersViews => users_views,
+        UsersRowActions => users_row_actions,
+        IllegalLogins => illegal_logins,
         AjaxPing => ajax_ping,
         AjaxRefuse => ajax_refuse,
         AjaxEcho => ajax_echo,
@@ -888,6 +892,59 @@ fn action_links(args: Vec<Value>) -> Answer {
     let rest = links.strip_prefix('{').unwrap_or("}");
     let comma = if rest == "}" { "" } else { "," };
     Ok(Value::Json(format!("{{\"settings\":{link}{comma}{rest}")))
+}
+
+/// `restrict_manage_users`: a mark naming where the controls are printed.
+fn users_controls(args: Vec<Value>) -> Answer {
+    let which = args.first().and_then(Value::text).unwrap_or_default();
+    admin_print(format!("<span class=\"ext-users\">ext {which}</span>"))
+}
+
+/// `listed` with the entry `name` added, a link under its own class.
+fn with_entry(listed: &str, name: &str, link: &str) -> String {
+    let body = listed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')).unwrap_or("");
+    let comma = if body.is_empty() { "" } else { "," };
+    format!("{{{body}{comma}{}:{}}}", json::string(name), json::string(link))
+}
+
+/// `views_users`: a view of its own after core's.
+fn users_views(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(views)) = (admin_on(), &first) else {
+        return Ok(first);
+    };
+    let url = urls::admin_url("users.php?ext=1", None).map_err(why)?;
+    let link = format!("<a href=\"{}\">Ext</a>", format::esc_url(&url, None).map_err(why)?);
+    Ok(Value::Json(with_entry(views, "ext", &link)))
+}
+
+/// `user_row_actions`: the View posts action taken away, the Edit
+/// link reworded, and a link of its own added.
+fn users_row_actions(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let (actions, user) = (args.next().unwrap_or(Value::Null), args.next().and_then(|user| user.int()));
+    let (true, Value::Json(listed), Some(user)) = (admin_on(), &actions, user) else {
+        return Ok(actions);
+    };
+    let mut listed = listed.replacen(">Edit<", ">Edit (ext)<", 1);
+    let view = member(&listed, "view");
+    if !view.is_empty() {
+        listed = listed.replacen(&format!(",{}:{view}", json::string("view")), "", 1);
+    }
+    let url = urls::admin_url(&format!("users.php?ext={user}"), None).map_err(why)?;
+    let link = format!("<a href=\"{}\">Ext</a>", format::esc_url(&url, None).map_err(why)?);
+    Ok(Value::Json(with_entry(&listed, "ext", &link)))
+}
+
+/// `illegal_user_logins`: `Blocked` listed while `ext_hooks` is `illegal`.
+fn illegal_logins(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (Some("illegal"), Value::Json(listed)) = (switched().as_deref(), &first) else {
+        return Ok(first);
+    };
+    let open = listed.strip_suffix(']').unwrap_or("[");
+    let comma = if open.ends_with('[') { "" } else { "," };
+    Ok(Value::Json(format!("{open}{comma}\"Blocked\"]")))
 }
 
 /// `plugin_row_meta`: a link to the docs on its own row.
@@ -4250,6 +4307,10 @@ impl Plugin for Guest {
         hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
             .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
+        hooks::on_action("restrict_manage_users", Cb::UsersControls, 10, 1).map_err(why)?;
+        hooks::on_filter("views_users", Cb::UsersViews, 10, 1).map_err(why)?;
+        hooks::on_filter("user_row_actions", Cb::UsersRowActions, 10, 2).map_err(why)?;
+        hooks::on_filter("illegal_user_logins", Cb::IllegalLogins, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),

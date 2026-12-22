@@ -2770,3 +2770,30 @@ fn a_login_refused_at_the_write_reads_as_php_s() {
         "{text}"
     );
 }
+
+/// A username with characters `validate_username()` refuses, an empty one
+/// and `0` are refused with the message PHP gives, before any list of
+/// illegal logins is asked.
+#[test]
+fn an_invalid_username_is_refused() {
+    let message = "This username is invalid because it uses illegal characters. Please enter a valid username.";
+    for name in ["bad<name>", "0", ""] {
+        let body = format!(r#"{{"username":"{name}","email":"b@example.test","password":"pw"}}"#);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/users", &body);
+        let (answer, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            on(&oracle("administrator", &[]), &asked, Outcome::Written(9))
+        });
+        let (plan, served) = answer;
+        let text = String::from_utf8_lossy(&served.body).into_owned();
+        assert!(plan.is_none() && served.status == 400, "{name}: {text}");
+        assert!(text.contains(message), "{name}: {text}");
+        assert!(
+            text.contains("rest_user_invalid_username"),
+            "{name}: {text}"
+        );
+        assert!(
+            fired.iter().all(|(hook, ..)| hook != "illegal_user_logins"),
+            "{name}"
+        );
+    }
+}

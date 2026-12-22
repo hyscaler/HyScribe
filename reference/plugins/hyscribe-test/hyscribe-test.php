@@ -2345,6 +2345,52 @@ add_filter(
 	2
 );
 
+// The Users screen's hooks while `ext_hooks` is `admin`: a mark among the
+// controls above and below the table, a view of its own, a row without its
+// View posts action, with its Edit link reworded and one of its own added.
+add_action(
+	'restrict_manage_users',
+	function ( $which ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<span class="ext-users">ext ' . $which . '</span>';
+		}
+	}
+);
+add_filter(
+	'views_users',
+	function ( $views ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			$views['ext'] = '<a href="' . esc_url( admin_url( 'users.php?ext=1' ) ) . '">Ext</a>';
+		}
+		return $views;
+	}
+);
+add_filter(
+	'user_row_actions',
+	function ( $actions, $user ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			unset( $actions['view'] );
+			if ( isset( $actions['edit'] ) ) {
+				$actions['edit'] = str_replace( '>Edit<', '>Edit (ext)<', $actions['edit'] );
+			}
+			$actions['ext'] = '<a href="' . esc_url( admin_url( 'users.php?ext=' . $user->ID ) ) . '">Ext</a>';
+		}
+		return $actions;
+	},
+	10,
+	2
+);
+// A login of its own made illegal while `ext_hooks` is `illegal`.
+add_filter(
+	'illegal_user_logins',
+	function ( $logins ) {
+		if ( 'illegal' === get_option( 'ext_hooks' ) ) {
+			$logins[] = 'Blocked';
+		}
+		return $logins;
+	}
+);
+
 // Its admin-ajax.php actions (SDK 0.8): an answer of its own as JSON, a
 // refusal to visitors, what a handler prints, a nonce checked and wp_die().
 add_action(

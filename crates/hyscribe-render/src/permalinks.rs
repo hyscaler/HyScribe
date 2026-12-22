@@ -660,17 +660,14 @@ pub fn sample_page_link(site: &dyn Site, sample: &Post, link: Vec<u8>) -> Vec<u8
     };
     let encoded = format!("{ancestors}/%pagename%").into_bytes();
     let decoded = hyscribe_phpser::urldecode(ancestors.as_bytes());
-    let Some((head, tail)) = link
-        .windows(encoded.len())
-        .position(|w| w == encoded)
-        .and_then(|at| Some((link.get(..at)?, link.get(at + encoded.len()..)?)))
-    else {
+    let Some(at) = link.windows(encoded.len()).position(|w| w == encoded) else {
         return link;
     };
+    let (head, rest) = link.split_at(at);
     let mut out = head.to_vec();
     out.extend_from_slice(&decoded);
     out.extend_from_slice(b"/%pagename%");
-    out.extend_from_slice(tail);
+    out.extend_from_slice(rest.split_at(encoded.len()).1);
     out
 }
 

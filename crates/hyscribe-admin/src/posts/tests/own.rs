@@ -562,3 +562,39 @@ fn explicit_capabilities_guard_the_screen_and_a_password() {
     let menu = admin_menu(&Role("rawcaps:full"), &screen, Look::Block).unwrap();
     assert!(menu.contains("edit?post_type=ext_raw"), "{menu}");
 }
+
+/// A label an extension registers is text wherever it is printed.
+#[test]
+fn registered_labels_print_as_text() {
+    use crate::menu::{Look, admin_menu};
+
+    let site = Role("evil:administrator");
+    let uri = "/hs-admin/edit?post_type=ext_evil";
+    let args = ListArgs {
+        post_type: PostType::named(b"ext_evil", site.own_types()).unwrap(),
+        ..ListArgs::default()
+    };
+    let list = page(edit(
+        &site,
+        &args,
+        &format!("{SITE}{uri}"),
+        SITE,
+        uri,
+        &BROWSER,
+    ));
+    let screen = Screen {
+        pagenow: "edit.php",
+        typenow: "ext_evil",
+        taxonomy: "",
+        parent_file: None,
+        submenu_file: None,
+        plugin_page: None,
+    };
+    let menu = admin_menu(&site, &screen, Look::Block).unwrap();
+    for (what, html) in [("list", &list), ("menu", &menu)] {
+        assert!(!html.contains("<script>alert(1)"), "{what}");
+        assert!(html.contains("&lt;script&gt;alert(1)"), "{what}");
+        assert!(!html.contains("&amp;lt;"), "{what}");
+    }
+    assert!(list.contains("colspanchange"), "{list}");
+}

@@ -1026,6 +1026,42 @@ impl MenuUser for Role {
                 Vec::new(),
             )];
         }
+        if self.variant() == "evil" {
+            let label = "<script>alert(1)</script>";
+            let names = [
+                "name",
+                "singular_name",
+                "menu_name",
+                "all_items",
+                "name_admin_bar",
+                "view_items",
+                "add_new_item",
+                "search_items",
+                "not_found",
+                "not_found_in_trash",
+                "filter_items_list",
+                "items_list_navigation",
+                "items_list",
+                "filter_by_date",
+                "edit_item",
+            ];
+            let labels: Vec<String> = names
+                .iter()
+                .map(|n| format!("\"{n}\":\"{label}\""))
+                .collect();
+            let args = format!(r#"{{"public":true,"labels":{{{}}}}}"#, labels.join(","));
+            let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+            let tags = hyscribe_phpser::json_decode(
+                format!(r#"{{"show_admin_column":true,"labels":{{"name":"{label}"}}}}"#).as_bytes(),
+            )
+            .unwrap();
+            let tags = crate::own_types::OwnTaxonomy::registered("ext_tag", &tags);
+            return vec![crate::own_types::OwnType::registered(
+                "ext_evil",
+                &args,
+                vec![tags],
+            )];
+        }
         if self.variant() == "rawcaps" {
             // `capabilities` without `map_meta_cap`: the meta capabilities
             // are the registered names themselves.

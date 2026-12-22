@@ -64,7 +64,8 @@ pub fn view_items(heading: &str, links: &[(String, String)]) -> String {
         return String::new();
     }
     format!(
-        "<h2 class='screen-reader-text'>{heading}</h2>{}",
+        "<h2 class='screen-reader-text'>{}</h2>{}",
+        esc_html(heading.as_bytes()),
         view_ul(links)
     )
 }
@@ -152,7 +153,8 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
     }
     let id = esc_attr(format!("{input_id}-search-input").as_bytes());
     out.push_str(&format!(
-        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{label}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        esc_html(label.as_bytes()),
         esc_attr(query.as_bytes()),
         esc_attr(label.as_bytes())
     ));
@@ -284,7 +286,8 @@ pub fn months_dropdown(months: &[(u32, u32)], m: &str, filter_label: &str) -> St
         return String::new();
     }
     let mut out = format!(
-        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{filter_label}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        esc_html(filter_label.as_bytes()),
         selected("0" == m)
     );
     for (year, month) in months {
@@ -335,7 +338,10 @@ pub fn pagination(
     let more = pages > 1;
     let mut out = String::new();
     if which == "top" && more {
-        out.push_str(&format!("<h2 class='screen-reader-text'>{heading}</h2>"));
+        out.push_str(&format!(
+            "<h2 class='screen-reader-text'>{}</h2>",
+            esc_html(heading.as_bytes())
+        ));
     }
     let items = if total == 1 { "item" } else { "items" };
     let page_url = |page: Option<u64>| {

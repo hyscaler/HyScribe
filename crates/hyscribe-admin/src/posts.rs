@@ -777,7 +777,8 @@ fn list_link(args: &[(&[u8], Option<&[u8]>)], label: &str) -> String {
 /// The dash of an empty cell, with its screen reader text.
 fn none(label: &str) -> String {
     format!(
-        "<span aria-hidden=\"true\">&#8212;</span><span class=\"screen-reader-text\">{label}</span>"
+        "<span aria-hidden=\"true\">&#8212;</span><span class=\"screen-reader-text\">{}</span>",
+        esc_html(label.as_bytes())
     )
 }
 
@@ -1672,7 +1673,7 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
             "post_tag" => "tags".to_string(),
             name => format!("taxonomy-{name}"),
         };
-        pairs.push((key, taxonomy.label));
+        pairs.push((key, esc_html(taxonomy.label.as_bytes())));
     }
     if kind.supports("comments") && !["pending", "draft", "future"].contains(&filter) {
         pairs.push((
@@ -2034,7 +2035,8 @@ fn post_rows(
             labels.not_found
         };
         return format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{none}</td></tr>"
+            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{}</td></tr>",
+            esc_html(none.as_bytes())
         );
     }
     let extended = listing.mode == "excerpt";
@@ -2154,7 +2156,7 @@ fn list_content(
     let rows = post_rows(site, listing, (columns, hidden), visible);
     out.push_str(&format!(
         "<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped {} {}\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
-        labels.items_list,
+        esc_html(labels.items_list.as_bytes()),
         esc_attr(format!("table-view-{}", listing.mode).as_bytes()),
         if kind.hierarchical() { "pages" } else { "posts" },
         table_description(columns, &order),

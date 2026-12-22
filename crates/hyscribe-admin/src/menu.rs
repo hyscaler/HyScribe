@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use hyscribe_kses::{esc_attr, esc_url, sanitize_html_class};
+use hyscribe_kses::{esc_attr, esc_html, esc_url, sanitize_html_class};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped};
 
 use crate::icons::{admin_icon_name_for_dashicon, is_valid_icon_name, wp_get_icon};
@@ -568,12 +568,14 @@ impl Registry {
                     &icon,
                 ),
             ));
-            self.submenu
-                .add(&file, sub(&kind.labels.all_items, &edit, &file));
+            self.submenu.add(
+                &file,
+                sub(&esc_html(kind.labels.all_items.as_bytes()), &edit, &file),
+            );
             self.submenu.add(
                 &file,
                 sub(
-                    &kind.labels.add_new_item,
+                    &esc_html(kind.labels.add_new_item.as_bytes()),
                     &kind.cap("create_posts"),
                     &format!("post-new.php?post_type={}", kind.name),
                 ),

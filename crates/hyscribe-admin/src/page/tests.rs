@@ -17,6 +17,8 @@ struct Fake {
     settings: Option<&'static str>,
     /// The user's role, an administrator when empty.
     role: &'static str,
+    /// Whether an extension registered and enqueued a script module.
+    modules: bool,
 }
 
 impl MenuUser for Fake {
@@ -116,6 +118,27 @@ impl PageSite for Fake {
     }
     fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
         Vec::new()
+    }
+    fn extension_modules(&self) -> (Vec<PageModule>, Vec<String>) {
+        let module = |id: &str, src: &str, version: Option<&str>, fetchpriority: &str| PageModule {
+            id: id.into(),
+            src: src.into(),
+            version: version.map(Into::into),
+            fetchpriority: fetchpriority.into(),
+            dependencies: Vec::new(),
+            data: None,
+        };
+        match self.modules {
+            true => (
+                vec![
+                    module("ext/admin", "/wp-content/plugins/x/admin.js", Some("1.0"), "high"),
+                    module("ext/bare", "/wp-content/plugins/x/bare.js", Some(""), "auto"),
+                    module("ext/alias", "", None, "auto"),
+                ],
+                ["ext/admin", "ext/bare", "ext/alias"].map(String::from).to_vec(),
+            ),
+            false => (Vec::new(), Vec::new()),
+        }
     }
 }
 
@@ -478,4 +501,30 @@ fn a_class_is_listed_once() {
         admin_notice("m", "", "notice  updated updated", false),
         "<div class=\"notice updated\">m</div>"
     );
+}
+
+/// The script modules an extension registered and enqueued are printed in
+/// the footer beside the screen's own, with the version and priority they
+/// were registered with, and one with no file has no tag.
+#[test]
+fn an_extension_s_script_modules_print_in_the_footer() {
+    let with = Fake {
+        modules: true,
+        ..site()
+    };
+    let html = render(&with, &page(&[], "", ""));
+    assert!(
+        html.contains(
+            r#"id="ext/admin-js-module" src="https://example.test/wp/wp-content/plugins/x/admin.js?ver=1.0""#
+        ),
+        "{html}"
+    );
+    assert!(html.contains(r#"fetchpriority="high""#), "{html}");
+    assert!(
+        html.contains(r#"id="ext/bare-js-module" src="https://example.test/wp/wp-content/plugins/x/bare.js""#),
+        "{html}"
+    );
+    assert!(!html.contains("ext/alias-js-module"), "{html}");
+    let without = render(&site(), &page(&[], "", ""));
+    assert!(!without.contains("ext/admin"));
 }

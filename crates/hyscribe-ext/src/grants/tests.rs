@@ -754,6 +754,12 @@ fn relative_paths() {
     }
 }
 
+/// The names `listed` gives under `heading`.
+fn named<'a>(listed: &'a [(&str, Vec<String>)], heading: &str) -> &'a [String] {
+    let found = listed.iter().find(|(label, _)| *label == heading);
+    &found.unwrap_or_else(|| panic!("no heading {heading}")).1
+}
+
 #[test]
 fn lists_what_it_asks_for() {
     let listed = grants().listed();
@@ -801,52 +807,79 @@ fn lists_what_it_asks_for() {
             "Indexes it adds to WordPress's tables",
         ]
     );
-    assert_eq!(listed[1].1, ["blog_public"]);
-    assert_eq!(listed[2].1, ["wpcf7_contact_form"]);
+    assert_eq!(named(&listed, "Options it only reads"), ["blog_public"]);
+    assert_eq!(named(&listed, "Post types"), ["wpcf7_contact_form"]);
     // A key it also writes is listed once, under the keys it writes.
-    assert_eq!(listed[4].1, ["_thumbnail_id"]);
-    assert_eq!(listed[11].1, ["wp_mail()"]);
-    assert_eq!(listed[19].1, ["editor"]);
+    assert_eq!(named(&listed, "Meta keys it only reads"), ["_thumbnail_id"]);
+    assert_eq!(named(&listed, "Mail"), ["wp_mail()"]);
+    assert_eq!(named(&listed, "Roles it copies"), ["editor"]);
     assert_eq!(
-        listed[23].1,
+        named(&listed, "Reads of the request"),
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[24].1, ["WC_REMOVE_ALL_DATA"]);
-    assert_eq!(listed[25].1, ["wpcf7_*"]);
-    assert_eq!(listed[26].1, ["wpcf7_seen"]);
-    assert_eq!(listed[27].1, ["Nonce"]);
-    assert_eq!(listed[28].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(named(&listed, "Constants it reads"), ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(named(&listed, "Cookies it sets"), ["wpcf7_*"]);
     assert_eq!(
-        listed[29].1,
+        named(&listed, "Cookies it lets scripts read"),
+        ["wpcf7_seen"]
+    );
+    assert_eq!(named(&listed, "Request headers it reads"), ["Nonce"]);
+    assert_eq!(
+        named(&listed, "Response headers it sends"),
+        ["Cart-Token", "X-Robots-Tag"]
+    );
+    assert_eq!(
+        named(&listed, "Reads of users"),
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[30].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[31].1, ["wpcf7_submission"]);
-    assert_eq!(listed[32].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[33].1, ["cf7_log"]);
     assert_eq!(
-        listed[34].1,
+        named(&listed, "User meta it reads"),
+        ["_yoast_wpseo_*", "wpseo_title"]
+    );
+    assert_eq!(
+        named(&listed, "Signs with its schemes"),
+        ["wpcf7_submission"]
+    );
+    assert_eq!(named(&listed, "Image sizes it adds"), ["wpcf7_thumb"]);
+    assert_eq!(named(&listed, "Database tables it creates"), ["cf7_log"]);
+    assert_eq!(
+        named(&listed, "Database tables it reads"),
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[35].1, ["shared_log"]);
+    assert_eq!(named(&listed, "Database tables it writes"), ["shared_log"]);
     assert_eq!(
-        listed[36].1,
+        named(&listed, "Personal data in the database"),
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
-    assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
     assert_eq!(
-        listed[18].1,
+        named(&listed, "WordPress capabilities its roles hold"),
+        ["edit_pages", "level_9"]
+    );
+    assert_eq!(
+        named(&listed, "Capabilities of its roles that reach past content"),
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
-    assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[21].1, ["admin", "page", "rest"]);
-    assert_eq!(listed[37].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(
+        named(
+            &listed,
+            "WordPress posts it creates on activation and upgrade"
+        ),
+        ["page"]
+    );
+    assert_eq!(
+        named(&listed, "Requests it writes its posts in"),
+        ["admin", "page", "rest"]
+    );
+    assert_eq!(
+        named(&listed, "Indexes it adds to WordPress's tables"),
+        ["posts.cf7_type(post_type)"]
+    );
     assert_eq!(Grants::default().listed(), []);
 }
 

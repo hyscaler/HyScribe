@@ -240,7 +240,7 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
             list(g).insert("x".to_owned());
         });
     }
-    for (_, flag) in FLAGS {
+    for &(_, flag) in FLAGS {
         touch(&|g| *flag(g) = true);
     }
     assert_eq!(all, marked());

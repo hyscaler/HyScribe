@@ -85,7 +85,7 @@ pub(crate) fn secret_option(name: &[u8]) -> bool {
 
 /// Fields of a post, comment or user an action never hands an extension:
 /// secrets, and the commenter's address and IP, which are personal.
-const WITHHELD: [&[u8]; 5] = [
+const WITHHELD: &[&[u8]] = &[
     b"post_password",
     b"comment_author_email",
     b"comment_author_IP",

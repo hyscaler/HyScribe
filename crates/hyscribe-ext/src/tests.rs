@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use crate::host::State;
 
 #[path = "../tests/guest/mod.rs"]
 mod guest;
+use guest::callback;
 pub(crate) use guest::{component, grants, theme as theme_component};
 
 /// A site in memory, failing where a name asks it to, and logging what
@@ -1048,6 +1049,18 @@ fn round(request: &Request, hook: &str) -> String {
     }
 }
 
+/// What the callback `named` answers on the test extension's route `at`, a
+/// method and its path in `ext/v1`.
+fn route(request: &Request, at: &str, named: &str, args: &[Value]) -> Option<Value> {
+    let (method, path) = at.split_once(' ')?;
+    let routes = request.routes();
+    let found = routes.iter().find(|(_, route)| {
+        route.full() == format!("/ext/v1{path}") && route.methods.iter().any(|m| m == method)
+    });
+    let (at, _) = found.unwrap_or_else(|| panic!("no route {at}"));
+    request.route(*at, callback(named), args)
+}
+
 #[test]
 fn filters_by_priority_in_a_fresh_instance() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -1093,16 +1106,36 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 141);
+    // Every hook of the manifest but those a request's state attaches, and
+    // none it does not name.
+    let Grants {
+        actions,
+        filters,
+        sensitive,
+        ..
+    } = grants();
+    let named: BTreeSet<String> = actions
+        .into_iter()
+        .chain(filters)
+        .chain(sensitive)
+        .collect();
+    let attached: BTreeSet<String> = extension.hooks().iter().map(|h| h.hook.clone()).collect();
+    let left: Vec<&String> = named.symmetric_difference(&attached).collect();
+    assert_eq!(left, [""; 0]);
+    let seen: Vec<&Hook> = extension
+        .hooks()
+        .iter()
+        .filter(|hook| hook.hook == "ext_action")
+        .collect();
     assert_eq!(
-        extension.hooks().get(83),
-        Some(&Hook {
+        seen,
+        [&Hook {
             hook: "ext_action".into(),
             action: true,
-            callback: 24,
+            callback: callback("Seen"),
             priority: 10,
             accepted_args: 2,
-        })
+        }]
     );
     let public = Value::Array(vec![(Key::String("public".into()), Value::Bool(true))]);
     let supports = ["title", "editor", "revisions"]
@@ -1183,19 +1216,32 @@ fn registers_in_init_only() -> Result<(), Fault> {
             routes[0].callback,
             routes[0].permission
         ),
-        (vec!["GET".into(), "POST".into()], 20, 21)
+        (
+            vec!["GET".into(), "POST".into()],
+            callback("Route"),
+            callback("Permission")
+        )
     );
     // Its own callbacks, and its arguments': none other.
-    let need = &routes[3];
-    let owned: Vec<u32> = (0..60).filter(|n| need.owns(*n)).collect();
-    assert_eq!(owned, [20, 21, 49, 50]);
-    assert_eq!(extension.shortcodes(), [("ext".to_string(), 19)]);
+    let need = routes
+        .iter()
+        .find(|route| route.full() == "/ext/v1/need")
+        .ok_or(Fault::Disabled)?;
+    let owned: Vec<&str> = guest::callbacks()
+        .into_iter()
+        .filter(|name| need.owns(callback(name)))
+        .collect();
+    assert_eq!(owned, ["Route", "Permission", "Upper", "Valid"]);
+    assert_eq!(
+        extension.shortcodes(),
+        [("ext".to_string(), callback("Shortcode"))]
+    );
     assert_eq!(
         extension.blocks(),
         [
             Block {
                 path: "blocks/card".into(),
-                render: Some(22)
+                render: Some(callback("Render"))
             },
             Block {
                 path: "blocks/static".into(),
@@ -1203,15 +1249,15 @@ fn registers_in_init_only() -> Result<(), Fault> {
             },
             Block {
                 path: "blocks/ctx".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
             Block {
                 path: "blocks/hooked".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
             Block {
                 path: "blocks/single".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
         ]
     );
@@ -1671,25 +1717,34 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         request.block(1, 0, [Value::Null, Value::Null, Value::Null]),
         None
     );
-    // Its REST routes, each callback by number within its own route.
-    let routes = request.routes();
-    assert_eq!(routes.len(), 16);
-    assert_eq!(routes[3].0, (0, 3));
+    // Its REST routes, each callback within its own route.
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
     let ask = std::slice::from_ref(&asking);
-    assert_eq!(request.route((0, 0), 20, ask), Some(got));
-    assert_eq!(request.route((0, 0), 21, ask), Some(Value::Bool(true)));
-    assert_eq!(request.route((0, 2), 45, ask), Some(Value::Bool(true)));
-    assert_eq!(request.route((0, 4), 46, ask), Some(Value::Bool(false)));
-    let named = [text("hi"), asking.clone(), text("title")];
-    assert_eq!(request.route((0, 3), 49, &named), Some(text("HI")));
-    let code = |given: &str| [text(given), asking.clone(), text("code")];
+    assert_eq!(route(&request, "GET /items", "Route", ask), Some(got));
     assert_eq!(
-        request.route((0, 3), 50, &code("no")),
+        route(&request, "GET /items", "Permission", ask),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        route(&request, "DELETE /items/(?P<id>\\d+)", "Editor", ask),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        route(&request, "GET /closed", "Closed", ask),
         Some(Value::Bool(false))
     );
-    let error = request.route((0, 3), 50, &code("x"));
+    let named = [text("hi"), asking.clone(), text("title")];
+    assert_eq!(
+        route(&request, "POST /need", "Upper", &named),
+        Some(text("HI"))
+    );
+    let code = |given: &str| [text(given), asking.clone(), text("code")];
+    assert_eq!(
+        route(&request, "POST /need", "Valid", &code("no")),
+        Some(Value::Bool(false))
+    );
+    let error = route(&request, "POST /need", "Valid", &code("x"));
     assert_eq!(
         error.as_ref().and_then(|e| e.get_str("code")),
         Some(&text("ext_code"))
@@ -1697,24 +1752,29 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     let status =
         |error: Option<Value>| error.and_then(|e| e.get_path(&["data", "status"]).cloned());
     assert_eq!(
-        status(request.route((0, 5), 47, ask)),
+        status(route(&request, "GET /denied", "Denied", ask)),
         Some(Value::Int(403))
     );
     assert_eq!(
-        status(request.route((0, 6), 48, ask)),
+        status(route(&request, "GET /fail", "Fail", ask)),
         Some(Value::Int(409))
     );
     // Another route's callback, a route or an extension it does not have.
-    assert_eq!(request.route((0, 0), 49, &named), None);
-    assert_eq!(request.route((0, 10), 20, ask), None);
-    assert_eq!(request.route((1, 0), 20, ask), None);
+    assert_eq!(route(&request, "GET /items", "Upper", &named), None);
+    assert_eq!(
+        route(&request, "GET /post/(?P<id>\\d+)", "Route", ask),
+        None
+    );
+    let past = request.routes().len();
+    assert_eq!(request.route((0, past), callback("Route"), ask), None);
+    assert_eq!(request.route((1, 0), callback("Route"), ask), None);
     assert_eq!(request.reports(), []);
     // A trap stops the extension for the request.
-    assert_eq!(request.route((0, 8), 1, ask), None);
-    assert_eq!(request.route((0, 0), 21, ask), None);
+    assert_eq!(route(&request, "GET /trap", "Trap", ask), None);
+    assert_eq!(request.route((0, 0), callback("Permission"), ask), None);
     let reports = request.reports();
     assert!(
-        matches!(reports.as_slice(), [Report { hook, callback: Some(1), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap"),
+        matches!(reports.as_slice(), [Report { hook, callback: Some(trapped), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap" && *trapped == callback("Trap")),
         "{reports:?}"
     );
     Ok(())
@@ -1737,10 +1797,10 @@ fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
         request.filter("ext_echo", Value::String(vec![0xff]), &[]),
         Value::String(vec![0xff])
     );
-    let report = |hook: &str, callback, fault| Report {
+    let report = |hook: &str, named: &str, fault| Report {
         extension: "ext".into(),
         hook: hook.into(),
-        callback: Some(callback),
+        callback: Some(callback(named)),
         fault,
     };
     assert_eq!(
@@ -1748,18 +1808,18 @@ fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
         [
             report(
                 "the_content",
-                0,
+                "Content",
                 Fault::Guest("no such callback, or not its argument".into())
             ),
             report(
                 "ext_bad_json",
-                25,
+                "BadJson",
                 Fault::Value("its answer does not decode".into())
             ),
-            report("ext_error", 26, Fault::Guest("guest says no".into())),
+            report("ext_error", "Refuse", Fault::Guest("guest says no".into())),
             report(
                 "ext_echo",
-                9,
+                "Echo",
                 Fault::Value("an argument does not cross".into())
             ),
         ]
@@ -2782,7 +2842,12 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
     let asking = Value::Array(vec![(key("ask"), text("x"))]);
-    let answered = request.route((0, 12), 77, std::slice::from_ref(&asking));
+    let answered = route(
+        &request,
+        "POST /form",
+        "Form",
+        std::slice::from_ref(&asking),
+    );
     let got = Value::Array(vec![(key("got"), asking.clone())]);
     let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
     let mut both = got.as_array().unwrap().to_vec();

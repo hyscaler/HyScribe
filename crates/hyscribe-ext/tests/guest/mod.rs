@@ -50,6 +50,31 @@ pub fn theme() -> &'static [u8] {
     built("theme", &WASM)
 }
 
+/// The test extension's callbacks by name, each at its number: the variants
+/// of the one list `guest/src/lib.rs` numbers them by.
+#[allow(dead_code, reason = "not every crate's tests call one")]
+pub fn callbacks() -> Vec<&'static str> {
+    let source = include_str!("../../guest/src/lib.rs");
+    let listed = source
+        .split_once("enum Cb {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .expect("the guest lists its callbacks")
+        .0;
+    listed
+        .lines()
+        .filter_map(|line| line.split_once(" => "))
+        .map(|(name, _)| name.trim())
+        .collect()
+}
+
+/// The number of the test extension's callback `name`.
+#[allow(dead_code, reason = "not every crate's tests call one")]
+pub fn callback(name: &str) -> u32 {
+    let at = callbacks().iter().position(|listed| *listed == name);
+    at.and_then(|at| u32::try_from(at).ok())
+        .unwrap_or_else(|| panic!("the guest has no callback {name}"))
+}
+
 /// A site that does nothing and holds nothing, for a test that never
 /// reaches it.
 #[allow(dead_code, reason = "only the cost harness builds one")]

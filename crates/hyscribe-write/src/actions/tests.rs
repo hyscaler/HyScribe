@@ -36,7 +36,7 @@ use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
-    const FIXED: [&str; 30] = [
+    const FIXED: &[&str] = &[
         "save_post",
         "wp_insert_post",
         "wp_after_insert_post",

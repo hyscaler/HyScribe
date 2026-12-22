@@ -4106,7 +4106,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 93] = [
+    let steps: &[&dyn Debug] = &[
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -4299,7 +4299,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 83] = [
+const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4402,7 +4402,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 16] = [
+    let each: &[(&str, &[&str], Cb, Cb, &str)] = &[
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -4420,7 +4420,7 @@ fn routes() -> Result<(), SdkError> {
         ("/basics/(?P<part>[a-z]+)", &["GET", "POST"], open, Cb::BasicsRoute, "{}"),
         ("/user-meta/(?P<id>\\d+)", &["GET"], open, Cb::UserMetaRoute, "{}"),
     ];
-    for (path, methods, permission, callback, args) in each {
+    for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
     }
     Ok(())
@@ -4460,7 +4460,7 @@ impl Plugin for Guest {
     fn init() -> Result<(), String> {
         // As a runtime seeds its hashes before anything else runs.
         random::random_bytes(16).map_err(why)?;
-        for (hook, callback, priority, accepted) in FILTERS {
+        for &(hook, callback, priority, accepted) in FILTERS {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;

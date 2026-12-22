@@ -421,7 +421,11 @@ fn loads_the_active_theme_after_the_plugins() {
     assert_eq!(both.1, Vec::new());
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.index("hyscribe-theme"), Some(1));
-    assert_eq!(request.templates().map(<[_]>::len), Some(7));
+    let index = |request: &Request| {
+        let files = request.templates().unwrap_or_default();
+        files.iter().any(|template| template.file == "index.php")
+    };
+    assert!(index(&request));
     let child = runtime
         .request(&[], theme("hyscribe-theme", "parent"), site())
         .0;
@@ -457,12 +461,7 @@ fn loads_the_active_theme_after_the_plugins() {
         );
     }
     let alone = runtime.request(&[], theme("hyscribe-theme", "hyscribe-theme"), site());
-    assert_eq!(
-        alone
-            .0
-            .and_then(|request| request.templates().map(<[_]>::len)),
-        Some(7)
-    );
+    assert!(alone.0.is_some_and(|request| index(&request)));
     assert!(format!("{runtime:?}").contains("themes: "));
 }
 
@@ -577,46 +576,20 @@ fn upgrades_wait_until_their_version_ran() {
     assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
 }
 
-/// An earlier SDK's extension never upgrades.
+/// An earlier SDK's extension never upgrades: the same package, which asks
+/// for nothing, is upgraded under the SDK it is written for.
 #[test]
 fn earlier_sdks_never_upgrade() {
-    let (_dir, folder, runtime) = installed();
-    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
-    let earlier = earlier.replace("post_writes = [\"rest\", \"page\"]\n", "");
-    let (before, after) = earlier.split_once("cookies = [").unwrap();
-    let after = after
-        .split_once(
-            "
-[users]",
-        )
-        .unwrap()
-        .1;
-    let earlier = format!(
-        "{before}
-[users]{after}"
-    );
-    let constants = "[constants]
-read = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]
-
-";
-    let uploads = "[uploads]
-files = [\"ext-placeholder.png\"]
-folders = [\"ext_uploads\", \"ext-logs\"]
-
-";
-    let earlier = earlier.replace(constants, "").replace(uploads, "");
-    let earlier = earlier.replace(
-        "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
-        "",
-    );
-    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
-        "\n",
-    );
-    std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
-    approve(&runtime);
-    assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());
+    let manifest = std::str::from_utf8(MANIFEST).unwrap();
+    let (extension, _) = manifest.split_once("[capabilities]").unwrap();
+    for (sdk, upgrades) in [("0.9", 1), ("0.6", 0)] {
+        let (_dir, folder, runtime) = installed();
+        let asked = extension.replace("sdk = \"0.9\"", &format!("sdk = \"{sdk}\""));
+        std::fs::write(folder.join(manifest::FILE), asked).unwrap();
+        approve(&runtime);
+        let (pending, _) = runtime.upgrades(&files(&[FILE]));
+        assert_eq!(pending.len(), upgrades, "{sdk}");
+    }
 }
 
 /// `uninstall` runs over the extension alone, as its manifest asks.

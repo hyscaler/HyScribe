@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 34] = [
+const LISTS: &[(&str, List)] = &[
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -65,7 +65,7 @@ const LISTS: [(&str, List); 34] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
@@ -84,10 +84,10 @@ const PLAIN: [List; 3] = [
 pub fn of(manifest: &Manifest) -> BTreeSet<String> {
     let mut grants = manifest.grants.clone();
     let mut items = BTreeSet::new();
-    for (key, list) in LISTS {
+    for &(key, list) in LISTS {
         items.extend(list(&mut grants).iter().map(|name| format!("{key}:{name}")));
     }
-    for (key, flag) in FLAGS {
+    for &(key, flag) in FLAGS {
         if *flag(&mut grants) {
             items.insert(key.to_owned());
         }
@@ -113,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 41] = [
+pub const HEADINGS: &[(&str, &str)] = &[
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -315,7 +315,7 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
         plugin_file: source.plugin_file.clone(),
         ..Grants::default()
     };
-    for (key, list) in LISTS {
+    for &(key, list) in LISTS {
         let kept = list(&mut source)
             .iter()
             .filter(|name| approved.contains(&format!("{key}:{name}")))
@@ -323,7 +323,7 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
             .collect::<Vec<_>>();
         list(&mut grants).extend(kept);
     }
-    for (key, flag) in FLAGS {
+    for &(key, flag) in FLAGS {
         *flag(&mut grants) = *flag(&mut source) && approved.contains(key);
     }
     if approved.contains(HOOKS) {

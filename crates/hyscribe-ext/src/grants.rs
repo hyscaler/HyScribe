@@ -419,7 +419,7 @@ pub(crate) fn core_capability(cap: &str) -> bool {
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
 /// let through; or whose answer decides a check: a grant of their own.
-const SENSITIVE: [&str; 38] = [
+const SENSITIVE: &[&str] = &[
     "after_password_reset",
     "authenticate",
     "determine_current_user",
@@ -586,7 +586,7 @@ fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
 
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
-const REFUSED: [&str; 1] = ["phpmailer_init"];
+const REFUSED: &[&str] = &["phpmailer_init"];
 
 impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.

@@ -501,6 +501,7 @@ async fn a_request_writes_its_posts_as_its_user() {
             held.clone(),
             None,
             Arc::default(),
+            None,
         );
         (Arc::new(live), viewer, held)
     };

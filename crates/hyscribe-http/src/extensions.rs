@@ -2034,6 +2034,7 @@ impl Live {
             secret: site.secret_key(),
             shown: site.shown(),
             uploads: site.uploads.clone(),
+            sessions: site.sessions.clone(),
         })
     }
 

@@ -1471,6 +1471,10 @@ async fn the_extension_runs_as_its_hooks_say() {
     write.commit().await.unwrap();
     hooks("trap").await;
     let to = act("activate").await;
+    // PHP's redirect has no reason, which HyScribe's adds at its end.
+    let (to, reason) = to.split_once("&reason=").unwrap();
+    assert!(reason.contains("&_reason_nonce="), "{reason}");
+    let to = to.to_string();
     let [_, php_location, ..] = action_row("activate-fails")[..] else {
         panic!("activate-fails");
     };

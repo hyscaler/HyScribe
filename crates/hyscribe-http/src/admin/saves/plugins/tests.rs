@@ -3929,10 +3929,10 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The test extension's endpoints and tags (SDK 0.9): a URL of an endpoint
-/// at a place it was added for gives its query var, set and empty when
-/// nothing follows the name, as PHP's `$matches` give it, and with plain
-/// permalinks the query string does.
+/// The test extension's endpoints and tags (SDK 0.9): each request of
+/// `reference/endpoints/requests.list` is answered with PHP's status, type
+/// and body, the endpoints' query vars as it sets them
+/// (`reference/endpoints/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_extension_s_endpoints_give_their_query_vars() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
@@ -3963,47 +3963,37 @@ async fn the_extension_s_endpoints_give_their_query_vars() {
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
-    let plain: &[(&str, &str)] = &[
-        ("/?ext-orders=4", "ext-orders=4"),
-        ("/?ext_pay=3&page_id=2", "ext_pay=3"),
-        ("/?ext/file/x=abc", "ext/file/x=abc"),
-    ];
-    let pretty: &[(&str, &str)] = &[
-        ("/hello-world/ext-api/v3/", "ext-api=v3"),
-        ("/hello-world/ext-api/", "ext-api="),
-        ("/sample-page/ext-orders/2/", "ext-orders=2"),
-        ("/sample-page/ext-orders/", "ext-orders="),
-        ("/sample-page/ext-pay/7/", "ext_pay=7"),
-        ("/ext-pay/5/", "ext_pay=5"),
-        ("/ext-api/", "ext-api="),
-        ("/ext/file/x/abc/def/", "ext/file/x=abc/def"),
-        ("/category/uncategorized/ext-api/1/", "ext-api=1"),
-        ("/2025/ext-year/1/", "ext-year=1"),
-        ("/search/foo/ext-year/2/", "ext-year=2"),
-        ("/author/admin/ext-year/", "ext-year="),
-        ("/comments/ext-year/3/", "ext-year=3"),
-        ("/hello-world/attachment/foo/ext-orders/9/", "ext-orders=9"),
-        ("/hello-world/foo/ext-orders/9/", "ext-orders=9"),
-        ("/?ext-orders=4", "ext-orders=4"),
-    ];
+    let golden = include_str!("../../../../tests/golden/extension-endpoint-pages.tsv");
     let mut failures = Vec::new();
-    for (structure, cases) in [("", plain), ("/%postname%/", pretty)] {
+    let mut seen = 0;
+    for (state, structure) in [("plain", ""), ("pretty", "/%postname%/")] {
         let mut write = writer.begin().await.unwrap();
         let structure = Value::String(structure.into());
         update_option(&mut write, "permalink_structure", &structure, None)
             .await
             .unwrap();
         write.commit().await.unwrap();
-        for (uri, vars) in cases {
-            let response = live(&site, uri, "").await;
-            let status = response.status().as_u16();
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, row[1], "").await;
+            let status = response.status().as_str().to_string();
+            let kind = response.headers().get("content-type");
+            let kind = kind.map_or("", |value| value.to_str().unwrap()).to_string();
             let page = page_of(response).await;
-            if (status, page.as_str()) != (200, format!("{vars}\n").as_str()) {
-                failures.push(format!("{uri}: {status} {page:.200}"));
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+            if (status.as_str(), kind.as_str(), page.as_str()) != (row[2], row[3], php.as_str()) {
+                failures.push(format!(
+                    "{state} {}: {status} {kind} {page:.200}",
+                    row[1]
+                ));
             }
+            seen += 1;
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(seen, golden.lines().count());
 }
 
 /// The `<i class="ext-bc">` spans of a page, or of the rendered content a

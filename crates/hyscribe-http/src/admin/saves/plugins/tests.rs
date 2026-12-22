@@ -2659,6 +2659,14 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         assert_eq!(response.status().as_str(), row[2], "{what}");
         let page = page_of(response).await;
         assert_eq!(listed(row[1], &page), row[3], "{what}");
+        // What `get()` answers and which conditional tags hold.
+        if state == "vars" {
+            let mut write = writer.begin().await.unwrap();
+            let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+            let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+            drop(write);
+            assert_eq!(got, row[5], "{what}");
+        }
         let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
         let php = crate::tests::as_hyscribe(php);
         assert!(
@@ -2668,7 +2676,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 20);
+    assert_eq!(seen, 38);
     // A var `WP_Query` reads that the site does not serve is refused.
     let mut write = writer.begin().await.unwrap();
     let probe = Value::String(b"probe".to_vec());

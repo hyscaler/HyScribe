@@ -8,7 +8,9 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::clauses::{Column, Compare, Condition, Join, JoinKind, Operand, Spec};
+use hyscribe_sqlcheck::clauses::{
+    Column, Compare, Condition, Join, JoinKind, Operand, Spec, clause_count,
+};
 use hyscribe_sqlcheck::{Float, Policy, Scopes, Value, check};
 use libfuzzer_sys::fuzz_target;
 
@@ -69,4 +71,10 @@ fuzz_target!(|bytes: &[u8]| {
         let _ = spec.condition(0, condition);
     }
     let _ = spec.clauses();
+    // A meta or tax query nested as deep as the bytes say counts its clauses.
+    let mut nested = value(next().as_bytes());
+    for _ in 0..bytes.len() % 200 {
+        nested = Value::Array(vec![(hyscribe_phpser::Key::Int(0), nested)]);
+    }
+    let _ = clause_count(&nested);
 });

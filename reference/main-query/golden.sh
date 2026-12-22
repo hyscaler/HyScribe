@@ -6,7 +6,9 @@
 # `ext_catalog` (ADR 0033), for the requests of requests.list as a visitor,
 # over reference/main-query/content.sql:
 # - crates/hyscribe-http/tests/golden/main-query.tsv:
-#   state<TAB>url<TAB>status<TAB>post IDs listed<TAB>hex(body)
+#   state<TAB>url<TAB>status<TAB>post IDs listed<TAB>hex(body)<TAB>vars
+#   (`vars`: the JSON the plugin sends in X-Mq-Vars in its `vars` state: what
+#   $query->get() answers and which conditional tags hold)
 # The plugin is loaded as a must-use plugin, with cron off, for the run and
 # removed after; the content is deleted and the options table put back
 # after. Needs php.sh up over a fresh db.sh up, answering as
@@ -21,6 +23,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/main-query.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
+HEADERS=$(mktemp)
 OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
@@ -35,7 +38,7 @@ UPDATE wp_term_taxonomy SET count = 1 WHERE term_taxonomy_id = 1;
 DROP TABLE IF EXISTS wp_ext_lookup;
 SQL
   sql < "$OPTIONS"
-  rm -f "$TMP" "$OPTIONS"
+  rm -f "$TMP" "$HEADERS" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-main-query.php" "$MU/hyscribe-test"
 }
 trap cleanup EXIT
@@ -52,11 +55,12 @@ grep -v '^#' "$ROOT/reference/main-query/requests.list" | while IFS=$'\t' read -
   # A state `sticky-<name>` is `<name>` with post 856 sticky.
   case "$state" in sticky-*) sticky='a:1:{i:0;i:856;}' ;; *) sticky='a:0:{}' ;; esac
   printf "DELETE FROM wp_options WHERE option_name = 'ext_catalog';\nINSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '%s', 'auto');\nUPDATE wp_options SET option_value = '%s' WHERE option_name = 'sticky_posts';\n" "$value" "$sticky" | sql
-  status=$(curl -s --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -o "$TMP" -w '%{http_code}' "$BASE$url")
+  status=$(curl -s -D "$HEADERS" --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -o "$TMP" -w '%{http_code}' "$BASE$url")
+  vars=$(tr -d '\r' < "$HEADERS" | sed -n 's/^[Xx]-[Mm]q-[Vv]ars: //p')
   case "$url" in
     *feed=*) ids=$(grep -oE '<guid[^>]*>[^<]*\?p=[0-9]+' "$TMP" | grep -oE '[0-9]+$' | paste -sd, || true) ;;
     *) ids=$(grep -oE 'wp-block-post post-[0-9]+' "$TMP" | grep -oE '[0-9]+$' | paste -sd, || true) ;;
   esac
-  printf '%s\t%s\t%s\t%s\t%s\n' "$state" "$url" "$status" "$ids" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$state" "$url" "$status" "$ids" "$(xxd -p "$TMP" | tr -d '\n')" "$vars" >> "$OUT"
 done
 cut -f1-4 "$OUT"

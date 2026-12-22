@@ -3534,6 +3534,20 @@ async fn the_embedded_theme_answers_when_it_is_active() {
     assert_eq!(supports(&theme, &["html5"]), Err(UNSERVED.into()));
 }
 
+/// The request keeps the site's stored `posts_per_page`, which a main
+/// query's page size is read against.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_request_keeps_the_stored_page_size() {
+    let config = hyscribe_testkit::fixture_database();
+    let site = site_on(&config, "").await;
+    let mut other = Arc::try_unwrap(site).ok().unwrap();
+    Arc::make_mut(&mut other.options).insert("posts_per_page".into(), b"7".to_vec());
+    let theme = Theme::new(false);
+    assert_eq!(theme.posts_per_page(), Vec::<u8>::new());
+    theme.for_site(&other);
+    assert_eq!(theme.posts_per_page(), b"7".to_vec());
+}
+
 /// The request keeps whether its query asks for the user's locale. A hash
 /// is never the theme's to sign.
 #[test]

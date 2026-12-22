@@ -22,6 +22,33 @@ pub const MAX_SORTS: usize = 16;
 pub const MAX_ITEMS: usize = 1000;
 /// The most bytes of a text value.
 pub const MAX_VALUE: usize = 4096;
+/// The most conditions of a main query that the extensions add, typed
+/// ones and the clauses of the `meta_query` and `tax_query` they set.
+pub const MAX_QUERY_CONDITIONS: usize = 256;
+/// The most in a request, over every main query it runs.
+pub const MAX_REQUEST_CONDITIONS: usize = 1024;
+
+/// The clauses a `meta_query` or a `tax_query` holds: each array in it, at
+/// any depth, that is a clause or a group of them, not a plain list of
+/// values such as a clause's `terms`. Counted without recursion, so a
+/// deeply nested value costs no stack.
+pub fn clause_count(query: &Value) -> usize {
+    let mut count = 0;
+    let mut pending = vec![query];
+    while let Some(value) = pending.pop() {
+        if let Value::Array(entries) = value {
+            let nested = entries
+                .iter()
+                .any(|(_, entry)| matches!(entry, Value::Array(_)));
+            let list = entries
+                .iter()
+                .all(|(key, _)| matches!(key, hyscribe_phpser::Key::Int(_)));
+            pending.extend(entries.iter().map(|(_, entry)| entry));
+            count += usize::from(!std::ptr::eq(value, query) && (nested || !list));
+        }
+    }
+    count
+}
 
 /// The columns of the posts table a condition or an order may name.
 const POST_COLUMNS: [&str; 14] = [
@@ -280,7 +307,8 @@ pub struct Condition {
 pub struct Spec {
     joins: Vec<(usize, Join, CheckedStatement)>,
     conditions: Vec<(usize, Condition)>,
-    order: Option<(usize, Vec<(Column, bool)>)>,
+    /// The columns sorted by, each with its owner.
+    order: Vec<(usize, Column, bool)>,
 }
 
 impl Spec {
@@ -324,8 +352,10 @@ impl Spec {
         Ok(())
     }
 
-    /// Replaces the order with `owner`'s: columns, each ascending when its
-    /// flag is set.
+    /// Sets `owner`'s order, columns each ascending when its flag is set:
+    /// it replaces the owner's earlier one and follows the other owners',
+    /// as each `posts_orderby` callback in turn prepends or appends to the
+    /// text before it.
     pub fn order(&mut self, owner: usize, order: Vec<(Column, bool)>) -> Result<(), Refused> {
         if order.is_empty() || order.len() > MAX_SORTS {
             return invalid("an order sorts by 1 to 16 columns");
@@ -333,7 +363,14 @@ impl Spec {
         for (column, _) in &order {
             self.early(owner, column)?;
         }
-        self.order = Some((owner, order));
+        let others = self.order.iter().filter(|(by, ..)| *by != owner).count();
+        if others + order.len() > MAX_SORTS {
+            return invalid("an order sorts by 1 to 16 columns");
+        }
+        self.order.retain(|(by, ..)| *by != owner);
+        let order = order.into_iter();
+        self.order
+            .extend(order.map(|(column, ascending)| (owner, column, ascending)));
         Ok(())
     }
 
@@ -366,7 +403,7 @@ impl Spec {
 
     /// Whether nothing was added.
     pub fn is_empty(&self) -> bool {
-        self.joins.is_empty() && self.conditions.is_empty() && self.order.is_none()
+        self.joins.is_empty() && self.conditions.is_empty() && self.order.is_empty()
     }
 
     /// The clauses the main query runs with; a column naming no join of
@@ -379,20 +416,12 @@ impl Spec {
             Ok((column, condition.compare, condition.operand.clone()))
         });
         let conditions = conditions.collect::<Result<_, _>>()?;
-        let order = match &self.order {
-            Some((owner, order)) => {
-                let known = order.iter().map(|(column, ascending)| {
-                    self.known(*owner, column)
-                        .map(|column| (column, *ascending))
-                });
-                Some(
-                    known
-                        .collect::<Result<_, _>>()
-                        .map_err(|why| (*owner, why))?,
-                )
-            }
-            None => None,
-        };
+        let known = self.order.iter().map(|(owner, column, ascending)| {
+            let column = self.known(*owner, column).map_err(|why| (*owner, why))?;
+            Ok((column, *ascending))
+        });
+        let order = known.collect::<Result<Vec<_>, _>>()?;
+        let order = (!order.is_empty()).then_some(order);
         let joins = self.joins.into_iter();
         Ok(Clauses {
             joins: joins

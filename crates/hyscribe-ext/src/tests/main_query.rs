@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The `main-query` interface (SDK 0.8, ADR 0033) over the test extension:
+//! The `main-query` interface (SDK 0.9, ADR 0033) over the test extension:
 //! `pre_get_posts` and the clause filters fire in `WP_Query`'s order, and
 //! each call is served on its own hooks, its grants and the checker first.
 
@@ -154,7 +154,7 @@ fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
 fn the_query_holds_its_vars_and_its_hooks_arguments() {
     use crate::main_query::MainQuery;
     let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
-    let mut query = MainQuery::new(vars, BTreeSet::new());
+    let mut query = MainQuery::new(vars, BTreeSet::new(), Default::default());
     assert!(query.room_for(0, "a", 1));
     query.set(0, "a", Value::Int(1));
     query.set(0, "paged", Value::Int(3));
@@ -165,20 +165,107 @@ fn the_query_holds_its_vars_and_its_hooks_arguments() {
     query.set(1, "b", Value::Int(1));
     assert!(!query.room_for(1, "c", 1) && query.room_for(1, "b", 1));
     assert!(query.room_for(0, "c", 3));
-    assert_eq!(query.current().len(), 3);
+    // The query's own vars are those given, typed as `WP_Query` holds them
+    // (`INTS`, `LISTS`), with those set.
+    assert_eq!(query.current().len(), 3 + 7 + 15);
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    assert_eq!(
-        query.argument(),
-        Value::Array(vec![
-            (key("a"), Value::Int(1)),
-            (key("b"), Value::Int(1)),
-            (key("paged"), Value::Int(3))
-        ])
-    );
+    let Value::Array(argument) = query.argument() else {
+        panic!("the argument is the vars");
+    };
+    let held = |name: &str| {
+        argument
+            .iter()
+            .find(|(k, _)| *k == key(name))
+            .map(|(_, v)| v)
+    };
+    assert_eq!(held("a"), Some(&Value::Int(1)));
+    assert_eq!(held("b"), Some(&Value::Int(1)));
+    assert_eq!(held("paged"), Some(&Value::Int(3)));
+    assert_eq!(held("year"), Some(&Value::Int(0)));
+    assert_eq!(held("post__in"), Some(&Value::Array(Vec::new())));
+    assert_eq!(held("hour"), None);
     let clauses = MainQuery::clause_texts();
     let names = [
         "where", "groupby", "join", "orderby", "distinct", "fields", "limits",
     ];
     let empty = names.map(|name| (key(name), Value::String(Vec::new())));
     assert_eq!(clauses, Value::Array(empty.to_vec()));
+}
+
+/// A query takes at most 256 conditions, typed ones and the clauses of the
+/// queries it sets, and a request at most 1024 over its main queries.
+#[test]
+fn conditions_are_capped_for_a_query_and_for_a_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_catalog", "caps");
+    let request = loaded.request(&site);
+    let clean = |text: &str| text.replace("Ok(())", "ok");
+    for _ in 0..4 {
+        request.main_query(BTreeMap::new(), BTreeSet::new());
+    }
+    let first = ran(&site);
+    // Each of the four runs: 250 clauses, then ten more refused; one of
+    // the seven conditions after them is refused too.
+    let query = "Err(SdkError::Invalid(\"at most 256 conditions are added to a query\"))";
+    for run in 0..4 {
+        let (set, add) = (&first[run * 2], &first[run * 2 + 1]);
+        assert_eq!(clean(set), format!("ok {query}"), "{first:?}");
+        assert_eq!(
+            clean(add),
+            format!("ok ok ok ok ok ok {query}"),
+            "{first:?}"
+        );
+    }
+    // The request's 1024 are spent: the fifth query takes none.
+    request.main_query(BTreeMap::new(), BTreeSet::new());
+    let last = ran(&site);
+    let request_cap = "Err(SdkError::Invalid(\"at most 1024 conditions are added in a request\"))";
+    assert!(last[8].starts_with(request_cap), "{last:?}");
+    Ok(())
+}
+
+#[test]
+fn a_query_s_budget_is_taken_from_the_request_s() {
+    use crate::main_query::MainQuery;
+    let request = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let mut first = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+    assert_eq!(first.spend(256), Ok(()));
+    assert!(first.spend(1).is_err());
+    for _ in 0..3 {
+        let mut next = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+        assert_eq!(next.spend(256), Ok(()));
+    }
+    let mut last = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+    assert_eq!(
+        last.spend(1),
+        Err("at most 1024 conditions are added in a request")
+    );
+    // A refusal takes nothing from the request.
+    assert_eq!(request.load(std::sync::atomic::Ordering::Relaxed), 1024);
+}
+
+/// The vars the request gives are held as `WP_Query` holds them: integers
+/// by `absint()`, those that are integers only when given left '' when
+/// empty, lists empty, and `cat` with its digits, commas and minus signs.
+#[test]
+fn the_request_s_vars_are_typed_as_wp_query_holds_them() {
+    use crate::main_query::MainQuery;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let vars = BTreeMap::from([
+        ("year".to_owned(), text("-2024")),
+        ("paged".to_owned(), text("abc")),
+        ("hour".to_owned(), text("")),
+        ("minute".to_owned(), text("7")),
+        ("cat".to_owned(), text("1,x-2")),
+    ]);
+    let query = MainQuery::new(vars, BTreeSet::new(), Default::default());
+    let held = query.current();
+    assert_eq!(held["year"], Value::Int(2024));
+    assert_eq!(held["paged"], Value::Int(0));
+    assert_eq!(held["hour"], text(""));
+    assert_eq!(held["minute"], Value::Int(7));
+    assert_eq!(held["cat"], text("1,-2"));
+    assert_eq!(held["day"], Value::Int(0));
+    assert_eq!(held["post__in"], Value::Array(Vec::new()));
 }

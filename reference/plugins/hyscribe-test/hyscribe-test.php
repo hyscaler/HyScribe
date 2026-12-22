@@ -2761,6 +2761,22 @@ add_action(
 	function ( $query ) {
 		$state = hyscribe_test_catalog( $query );
 		switch ( $state ) {
+			case 'vars':
+				// What `get()` answers and which conditional tags hold, in a header.
+				$names = array( 'paged', 'posts_per_page', 'orderby', 'order', 's', 'cat', 'p', 'page_id', 'year', 'monthnum', 'm', 'post_type', 'post_status', 'nopaging', 'offset', 'meta_key', 'author', 'name', 'tag', 'category_name', 'feed', 'ignore_sticky_posts', 'no_found_rows', 'unset_var', 'day', 'w', 'hour', 'minute', 'second', 'menu_order', 'attachment_id', 'post_parent', 'fields', 'error', 'preview', 'embed', 'tag_id', 'author_name', 'category__in', 'post__in', 'tag__in', 'author__in', 'post__not_in' );
+				$got   = array();
+				foreach ( $names as $name ) {
+					$got[ $name ] = $query->get( $name );
+				}
+				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular' );
+				$held  = array();
+				foreach ( $tags as $tag ) {
+					if ( $query->$tag() ) {
+						$held[] = $tag;
+					}
+				}
+				header( 'X-Mq-Vars: ' . wp_json_encode( array( 'vars' => $got, 'flags' => $held ) ) );
+				break;
 			case 'price':
 			case 'price-desc':
 			case 'popularity':

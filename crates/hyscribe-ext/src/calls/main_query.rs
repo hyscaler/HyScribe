@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `main-query` (SDK 0.8, ADR 0033): `WP_Query`'s methods on the main query
+//! `main-query` (SDK 0.9, ADR 0033): `WP_Query`'s methods on the main query
 //! while `pre_get_posts` and the clause filters run. A join names a table
 //! the `[database]` grant covers and the columns it reads, which must be
 //! the table's; its derived table is checked as `$wpdb` statements are.
@@ -10,7 +10,9 @@
 use std::sync::Arc;
 
 use hyscribe_phpser::{Key, Value};
-use hyscribe_sqlcheck::clauses::{Column, Compare, Condition, Join, JoinKind, Operand};
+use hyscribe_sqlcheck::clauses::{
+    Column, Compare, Condition, Join, JoinKind, Operand, clause_count,
+};
 
 use super::{
     SdkError, State, answering, columns, crossed, denied, granted, lifted, meta_keys, refused,
@@ -35,6 +37,11 @@ const ALL: [&str; 5] = [
 const MAX_VARS: usize = 64;
 const MAX_NAME: usize = 64;
 const MAX_VALUE: usize = 64 << 10;
+
+/// A budget of conditions spent, as the call's refusal.
+fn spent(why: &'static str) -> SdkError {
+    SdkError::Invalid(why.into())
+}
 
 /// Runs `run` on the main query while one of `hooks` runs, with the
 /// extension's place. Not generic, so each of its refusals counts once.
@@ -98,6 +105,10 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         }
         site.main_query_var(name, &value, &main.current())
             .map_err(SdkError::Invalid)?;
+        if matches!(name, "meta_query" | "tax_query") {
+            let clauses = clause_count(&value);
+            main.spend(clauses).map_err(spent)?;
+        }
         main.set(me, name, value.clone());
         Ok(())
     })
@@ -167,6 +178,7 @@ pub(super) fn add_where(
         operand,
     };
     on(state, &[POSTS_WHERE, POSTS_CLAUSES], &mut |main, me| {
+        main.spend(1).map_err(spent)?;
         main.spec.condition(me, condition.clone()).map_err(refused)
     })
 }

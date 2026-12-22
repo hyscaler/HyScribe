@@ -1822,7 +1822,7 @@ impl hyscribe_ext::Site for Live {
         value: &Value,
         vars: &std::collections::BTreeMap<String, Value>,
     ) -> Result<(), String> {
-        main_query::served(name, value, vars)
+        main_query::served(name, value, vars, &self.2.posts_per_page())
     }
 
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {

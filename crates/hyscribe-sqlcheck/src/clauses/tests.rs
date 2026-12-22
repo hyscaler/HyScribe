@@ -347,3 +347,52 @@ fn the_checker_refuses_what_the_grants_do_not_cover() {
     assert!(spec.join(0, lookup("l", JoinKind::Inner), written).is_err());
     assert!(spec.is_empty());
 }
+
+#[test]
+fn a_query_s_clauses_are_counted_at_any_depth() {
+    let count = |json: &str| clause_count(&hyscribe_phpser::json_decode(json.as_bytes()).unwrap());
+    assert_eq!(count("1"), 0);
+    assert_eq!(count("[]"), 0);
+    assert_eq!(count(r#"[{"taxonomy":"a"},{"taxonomy":"b"}]"#), 2);
+    assert_eq!(
+        count(r#"{"relation":"OR","x":[{"k":1},[{"k":2},{"k":3}]]}"#),
+        5
+    );
+    let deep = format!("{}1{}", "[".repeat(100), "]".repeat(100));
+    assert_eq!(count(&deep), 98);
+    assert_eq!(count(r#"[{"taxonomy":"a","terms":[1,2]}]"#), 1);
+}
+
+#[test]
+fn orders_of_two_owners_follow_each_other_and_an_owner_s_own_is_replaced() {
+    let mut spec = Spec::default();
+    let by = |name: &'static str, up| vec![(Column::Post(name), up)];
+    spec.order(0, by("post_title", true)).unwrap();
+    spec.order(1, by("menu_order", false)).unwrap();
+    let order = |spec: &Spec| spec.clone().clauses().unwrap().order().unwrap().to_vec();
+    assert_eq!(
+        order(&spec),
+        [
+            (Ref::Post("post_title"), true),
+            (Ref::Post("menu_order"), false)
+        ]
+    );
+    // The first owner sets its own again: it replaces its own, after the other's.
+    spec.order(0, by("post_date", false)).unwrap();
+    assert_eq!(
+        order(&spec),
+        [
+            (Ref::Post("menu_order"), false),
+            (Ref::Post("post_date"), false)
+        ]
+    );
+    // Together the orders sort by at most 16 columns.
+    let many: Vec<_> = (0..MAX_SORTS).map(|_| (Column::Post("ID"), true)).collect();
+    assert!(spec.order(2, many.clone()).is_err());
+    assert_eq!(order(&spec).len(), 2);
+    // One column of another owner's leaves room for 15 only.
+    let mut spec = Spec::default();
+    spec.order(0, by("ID", true)).unwrap();
+    assert!(spec.order(1, many.clone()).is_err());
+    assert!(spec.order(1, many[1..].to_vec()).is_ok());
+}

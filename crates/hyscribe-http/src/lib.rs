@@ -3587,10 +3587,6 @@ async fn list(
     let search = shown_search(query).filter(|_| !blog);
     let search = search.as_ref();
     let date = date_query(query);
-    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it.
-    if date.invalid {
-        return Ok((error_404(site, feed), None));
-    }
     let dated = date.archive && !blog;
     let paging = Paging::of(query);
     let flags = extensions::main_query::Flags {
@@ -3606,6 +3602,11 @@ async fn list(
         ),
     };
     let clauses = extensions::main_query::change(site, query, &flags, &mut post_query).await?;
+    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it; the
+    // query's hooks have run first, as PHP's `get_posts()` runs them.
+    if date.invalid {
+        return Ok((error_404(site, feed), None));
+    }
     let posts_page = async {
         match posts_page {
             Some(id) => site.db.post(id).await,

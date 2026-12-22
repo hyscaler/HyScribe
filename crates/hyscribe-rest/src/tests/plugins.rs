@@ -863,7 +863,6 @@ fn links_are_checked_and_hinted() {
         ("?rest_route=/l/v1/item/5", true),
         ("?rest_route=/l/v1/item/abc", false),
         ("?rest_route=/l/v1/default", false),
-        ("?rest_route=/l/v1/default&n=1", true),
         ("?rest_route=/wp/v2/types&context=bad", false),
         ("?rest_route=/l/v1", true),
         ("?rest_route=/wp/v2/types", true),

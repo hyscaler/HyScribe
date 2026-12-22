@@ -721,7 +721,10 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
             wp_set_object_terms(write, 1, &[], &counted, false)
                 .await
                 .unwrap();
-            assert_eq!(told(&seen), ["ext_kind ext_count 1", "ext_kind ext_count 1"]);
+            assert_eq!(
+                told(&seen),
+                ["ext_kind ext_count 1", "ext_kind ext_count 1"]
+            );
             // Core's count of a taxonomy with no callback runs no callback.
             let plain = kind(None);
             wp_set_object_terms(write, 1, &red, &plain, false)
@@ -732,7 +735,9 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
                 .await
                 .unwrap();
             assert_eq!(again, ids);
-            wp_update_post_term_count(write, &plain, &ids).await.unwrap();
+            wp_update_post_term_count(write, &plain, &ids)
+                .await
+                .unwrap();
             let posts = write.term_post_count(ids[0], &["publish"], &["post"]);
             assert_eq!(posts.await.unwrap(), 1);
         })

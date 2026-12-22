@@ -504,7 +504,8 @@ fn activation_asks_the_shape_of_a_table() -> Result<(), Fault> {
 }
 
 /// What a count write outside its taxonomy's callback is refused with.
-const OUTSIDE: &str = "counts are written by the taxonomy's own update_count_callback, of the terms it was given";
+const OUTSIDE: &str =
+    "counts are written by the taxonomy's own update_count_callback, of the terms it was given";
 
 /// What the `ext_db` filter's shop round answers.
 fn shop_round(request: &Request) -> String {
@@ -725,7 +726,10 @@ fn activation_keeps_the_site_fresh() -> Result<(), Fault> {
     assert!(request.core_removed("publish_post", fresh, 0));
     assert!(!request.core_removed("publish_post", fresh, 10));
     let logged = site.logged();
-    assert!(logged.iter().any(|call| call.starts_with("insert page")), "{logged:?}");
+    assert!(
+        logged.iter().any(|call| call.starts_with("insert page")),
+        "{logged:?}"
+    );
     Ok(())
 }
 

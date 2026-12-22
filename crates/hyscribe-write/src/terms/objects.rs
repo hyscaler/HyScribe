@@ -84,11 +84,7 @@ pub async fn wp_update_post_term_count(
 }
 
 /// `_update_post_term_count()` of `tt_ids`: the published posts of `types`.
-async fn post_count(
-    write: &mut Write<'_>,
-    tt_ids: &[u64],
-    types: &[&str],
-) -> Result<(), DbError> {
+async fn post_count(write: &mut Write<'_>, tt_ids: &[u64], types: &[&str]) -> Result<(), DbError> {
     for &tt_id in tt_ids {
         let count = write.term_post_count(tt_id, &["publish"], types).await?;
         write.set_term_count(tt_id, count).await?;
@@ -147,9 +143,7 @@ pub(super) async fn set_object_terms(
             added.push(tt_id);
         }
     }
-    steps
-        .run(async |w| count(w, &added, taxonomy).await)
-        .await;
+    steps.run(async |w| count(w, &added, taxonomy).await).await;
     let old_tt_ids: Vec<Value> = old.iter().map(|&(_, tt_id)| id_value(tt_id)).collect();
     let gone = old.into_iter().filter(|(_, tt_id)| !tt_ids.contains(tt_id));
     let gone: Vec<TermRef<'_>> = gone.map(|(id, _)| TermRef::Id(id)).collect();
@@ -216,9 +210,7 @@ pub(super) async fn remove_object_terms(
         return false;
     }
     let deleted = step!(steps, remove_relationships(object, &tt_ids));
-    steps
-        .run(async |w| count(w, &tt_ids, taxonomy).await)
-        .await;
+    steps.run(async |w| count(w, &tt_ids, taxonomy).await).await;
     deleted > 0
 }
 

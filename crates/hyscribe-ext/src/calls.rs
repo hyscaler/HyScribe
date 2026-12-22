@@ -1039,10 +1039,7 @@ const MAX_LABEL: usize = 200;
 /// registered again takes the first one's place. The statuses stay
 /// non-public whatever `public` says: no page, feed, search or REST answer
 /// shows a post by its status.
-fn register_post_status(
-    state: &mut State,
-    (name, args): (String, String),
-) -> Result<(), SdkError> {
+fn register_post_status(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
     if !state.admit(|grants| grants.post_status(&name))? {
         return state.dropped();
     }
@@ -1058,7 +1055,9 @@ fn register_post_status(
             "label_count" => {
                 matches!(value, Value::Array(forms) if forms.len() == 2 && forms.iter().all(|(_, form)| short(form)))
             }
-            "public" | "exclude_from_search" | "show_in_admin_all_list"
+            "public"
+            | "exclude_from_search"
+            | "show_in_admin_all_list"
             | "show_in_admin_status_list" => matches!(value, Value::Bool(_)),
             _ => return Err(SdkError::Invalid(format!("{key} is not served"))),
         };
@@ -1939,7 +1938,10 @@ fn write_counts(
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
     wrote(state);
     let counted = site.write_terms(&call(own)).map_err(failed)?;
-    termed(counted, |counted| matches!(counted, Termed::Counted).then_some(()))?.map_err(|(code, _)| SdkError::Failed(code))
+    termed(counted, |counted| {
+        matches!(counted, Termed::Counted).then_some(())
+    })?
+    .map_err(|(code, _)| SdkError::Failed(code))
 }
 
 /// `_update_post_term_count( $terms, $taxonomy )`, which a count callback
@@ -1950,10 +1952,7 @@ fn count_posts(state: &State, (taxonomy, tt_ids): (String, Vec<u64>)) -> Result<
 }
 
 /// The `count` of the term taxonomy `tt_id`, set by a count callback.
-fn set_count(
-    state: &State,
-    (taxonomy, tt_id, count): (String, u64, u64),
-) -> Result<(), SdkError> {
+fn set_count(state: &State, (taxonomy, tt_id, count): (String, u64, u64)) -> Result<(), SdkError> {
     let set = |_| TermCall::SetCount(tt_id, count);
     write_counts(state, (&taxonomy, &[tt_id]), set)
 }

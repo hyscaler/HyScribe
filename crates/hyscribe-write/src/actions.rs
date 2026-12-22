@@ -167,7 +167,8 @@ pub(crate) fn count_callback(
     (taxonomy, callback): (&str, &str),
     tt_ids: &[u64],
 ) -> bool {
-    let (taxonomy, callback, tt_ids) = (taxonomy.to_string(), callback.to_string(), tt_ids.to_vec());
+    let (taxonomy, callback, tt_ids) =
+        (taxonomy.to_string(), callback.to_string(), tt_ids.to_vec());
     in_write(write, move || {
         hooks::term_count(&taxonomy, &callback, &tt_ids)
     })

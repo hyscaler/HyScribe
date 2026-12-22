@@ -40,7 +40,8 @@ use hyscribe_write::options::{
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_untrash_page, wp_update_post_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_untrash_page,
+    wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
 use hyscribe_write::terms::{

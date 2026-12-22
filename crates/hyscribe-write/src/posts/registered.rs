@@ -95,7 +95,8 @@ impl PostType {
     /// Whether the type's posts may have `status`: a draft, published or
     /// scheduled, or one its extension registered.
     pub(super) fn serves(&self, status: &str) -> bool {
-        ["draft", "publish", "future"].contains(&status) || self.statuses.iter().any(|s| s == status)
+        ["draft", "publish", "future"].contains(&status)
+            || self.statuses.iter().any(|s| s == status)
     }
 
     /// Whether post `id` is there to write, refused when it is of another

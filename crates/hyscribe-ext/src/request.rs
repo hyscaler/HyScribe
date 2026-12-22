@@ -1194,7 +1194,8 @@ impl Shared {
         let hook = owner.and_then(|(ext, extension)| {
             let hooks = extension.registered.hooks.iter();
             let hook = hooks.filter(|hook| hook.action && hook.hook == callback);
-            hook.min_by_key(|hook| hook.priority).map(|hook| (ext, hook))
+            hook.min_by_key(|hook| hook.priority)
+                .map(|hook| (ext, hook))
         });
         let Some((ext, hook)) = hook else {
             return false;

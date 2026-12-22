@@ -928,7 +928,11 @@ impl Grants {
                 "[post_statuses] registers names at most {MAX_POST_STATUSES} statuses"
             ));
         }
-        if let Some(name) = self.post_statuses.iter().find(|name| !post_status_name(name)) {
+        if let Some(name) = self
+            .post_statuses
+            .iter()
+            .find(|name| !post_status_name(name))
+        {
             return Err(format!(
                 "[post_statuses] registers {name} is not a status name: at most 20 of a-z, 0-9, _ and -, and not one of core's"
             ));

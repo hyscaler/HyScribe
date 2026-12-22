@@ -785,7 +785,10 @@ fn a_withheld_registration_is_dropped() {
     assert_eq!(register_route(state, route("ns/v1")), Ok(()));
     assert_eq!(add_shortcode(state, ("s".into(), 1)), Ok(()));
     assert_eq!(register_post_type(state, ("t".into(), "{}".into())), Ok(()));
-    assert_eq!(register_post_status(state, ("s".into(), "{}".into())), Ok(()));
+    assert_eq!(
+        register_post_status(state, ("s".into(), "{}".into())),
+        Ok(())
+    );
     assert!(state.registered.post_statuses.is_empty());
     let taxonomy = ("x".into(), vec!["t".into()], "{}".into());
     assert_eq!(register_taxonomy(state, taxonomy), Ok(()));
@@ -861,8 +864,14 @@ fn post_statuses_are_bounded_and_checked() {
     };
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     assert_eq!(status(state, "s0", "{"), invalid("not JSON"));
-    assert_eq!(status(state, "s0", "1"), invalid("the arguments are an object"));
-    assert_eq!(status(state, "s0", r#"{"nope":1}"#), invalid("nope is not served"));
+    assert_eq!(
+        status(state, "s0", "1"),
+        invalid("the arguments are an object")
+    );
+    assert_eq!(
+        status(state, "s0", r#"{"nope":1}"#),
+        invalid("nope is not served")
+    );
     let long = format!(r#"{{"label":"{}"}}"#, "x".repeat(201));
     for (args, key) in [
         (r#"{"label":1}"#, "label"),
@@ -872,8 +881,14 @@ fn post_statuses_are_bounded_and_checked() {
         (r#"{"label_count":"a"}"#, "label_count"),
         (r#"{"public":"yes"}"#, "public"),
         (r#"{"exclude_from_search":1}"#, "exclude_from_search"),
-        (r#"{"show_in_admin_all_list":null}"#, "show_in_admin_all_list"),
-        (r#"{"show_in_admin_status_list":[]}"#, "show_in_admin_status_list"),
+        (
+            r#"{"show_in_admin_all_list":null}"#,
+            "show_in_admin_all_list",
+        ),
+        (
+            r#"{"show_in_admin_status_list":[]}"#,
+            "show_in_admin_status_list",
+        ),
     ] {
         let why = format!("{key} is of another type");
         assert_eq!(status(state, "s0", args), invalid(&why), "{args}");
@@ -893,7 +908,9 @@ fn post_statuses_are_bounded_and_checked() {
         json_encode(&registered[3].1),
         Some(br#"{"label":"Three"}"#.to_vec())
     );
-    let denied = Err(SdkError::Denied("post status other is not in the manifest".into()));
+    let denied = Err(SdkError::Denied(
+        "post status other is not in the manifest".into(),
+    ));
     assert_eq!(status(state, "other", "{}"), denied);
 }
 
@@ -1202,10 +1219,7 @@ fn taxonomies_whose_term_writes_are_ported() {
     ]);
     assert_eq!(ported(&given, types), Ok((own(true), "ext_assign".into())));
     let empty = taxonomy(vec![("update_count_callback", text(""))]);
-    assert_eq!(
-        ported(&empty, types),
-        Ok((own(false), "edit_posts".into()))
-    );
+    assert_eq!(ported(&empty, types), Ok((own(false), "edit_posts".into())));
     let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
     let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
     assert_eq!(

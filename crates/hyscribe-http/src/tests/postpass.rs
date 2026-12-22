@@ -166,7 +166,7 @@ fn masked(cookie: &str, password: Option<&[u8]>) -> String {
             false => part.to_string(),
         })
         .collect();
-    format!("{name}={mark};{}", masked.join(";").trim_start())
+    format!("{name}={mark};{}", masked.join(";"))
 }
 
 /// Every submit of `reference/postpass/submit.list` is answered as PHP

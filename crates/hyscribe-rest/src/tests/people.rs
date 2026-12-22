@@ -5,7 +5,7 @@
 
 use std::cmp::Ordering;
 
-use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentRow, User, UserOrder, UserQuery};
+use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, User, UserOrder, UserQuery};
 
 use hyscribe_testkit::rest_cases;
 
@@ -31,12 +31,12 @@ fn excluded<T: PartialEq>(list: &[T], value: &T) -> bool {
 
 impl Content {
     fn comment_selected(&self, query: &CommentQuery) -> Vec<&CommentRow> {
-        let ty = |c: &Comment| String::from_utf8_lossy(&c.comment_type).into_owned();
         let mut found: Vec<&CommentRow> = self
             .comments
             .iter()
             .filter(|row| {
                 let c = &row.comment;
+                let ty = String::from_utf8_lossy(&c.comment_type).into_owned();
                 query
                     .approved
                     .as_ref()
@@ -52,8 +52,9 @@ impl Content {
                         .author_email
                         .as_ref()
                         .is_none_or(|email| lower(email) == lower(&c.author_email))
-                    && among(&query.types, &ty(c))
-                    && !excluded(&query.excluded_types, &ty(c))
+                    && among(&query.types, &ty)
+                    && !excluded(&query.excluded_types, &ty)
+                    && (query.by_id || !excluded(&self.private_comment_types, &ty))
                     && query.search.as_ref().is_none_or(|search| {
                         [
                             &c.author,
@@ -295,6 +296,33 @@ fn allow(content: &'static Content, who: &str, target: &str) -> String {
     let served = super::get(content, who, target);
     let allow = served.headers.iter().find(|(name, _)| name == "Allow");
     allow.map(|(_, value)| value.clone()).unwrap_or_default()
+}
+
+/// As in `reference/plugins/private-comments.list`, the plugin filters the
+/// collection. A read by ID still checks the comment's approval status.
+#[test]
+fn private_comments_are_read_by_id_but_omitted_from_the_collection() {
+    let content = variant(|content| {
+        content.private_comment_types.push("ext_private".into());
+        for row in &mut content.comments {
+            if matches!(row.comment.id, 1 | 9004) {
+                row.comment.comment_type = b"ext_private".to_vec();
+            }
+        }
+    });
+    let collection = "/?rest_route=/wp/v2/comments&type=ext_private";
+    let listed = super::get(content, "administrator", collection);
+    assert_eq!(listed.status, 200);
+    assert_eq!(listed.body, b"[]");
+    let approved = super::get(content, "visitor", "/?rest_route=/wp/v2/comments/1");
+    assert_eq!(approved.status, 200);
+    let data = hyscribe_phpser::json_decode(&approved.body).unwrap();
+    assert_eq!(
+        data.get_str("type").unwrap().to_php_string(),
+        b"ext_private"
+    );
+    let held = super::get(content, "visitor", "/?rest_route=/wp/v2/comments/9004");
+    assert_eq!(held.status, 401);
 }
 
 /// `create_item_permissions_check()` reads `(int) $request['post']`, the

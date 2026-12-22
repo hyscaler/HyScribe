@@ -426,7 +426,23 @@ impl Site {
             waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
+        site.keep_comment_types_private();
         Ok(site)
+    }
+
+    /// Tells the database layer which comment types the active plugins keep
+    /// private (`[comments] private_types`), so every list, feed, count and
+    /// query of comments leaves them out as it leaves out notes.
+    fn keep_comment_types_private(&self) {
+        let Some(runtime) = &self.extensions else {
+            return;
+        };
+        let stored = self.options.get("active_plugins").map(Vec::as_slice);
+        let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
+        let kept = runtime.private_comment_types(&extensions::files(&listed));
+        if self.db.private_comment_types() != kept {
+            self.db.set_private_comment_types(&kept);
+        }
     }
 
     /// The theme `slug` with its newest published `wp_global_styles` post,

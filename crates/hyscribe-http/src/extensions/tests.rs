@@ -2118,3 +2118,51 @@ fn term_arguments_are_read_as_given() {
         (None, None, None, None)
     );
 }
+
+/// The comment types an active plugin's manifest keeps private reach the
+/// database layer on a request's reload, the comment answers leave them
+/// out, and they are free again once the plugin is not active.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_active_plugins_private_comment_types_are_left_out_of_comment_answers() {
+    use crate::tests::private_views::{execute, site};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = saves();
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let note = "INSERT INTO wp_comments (comment_post_ID, comment_author, comment_author_email, \
+                comment_author_url, comment_author_IP, comment_date, comment_date_gmt, \
+                comment_content, comment_karma, comment_approved, comment_agent, comment_type, \
+                comment_parent, user_id) VALUES (1, 'Shop', 's@example.test', '', '', \
+                '2026-10-28 08:08:15', '2026-10-28 08:08:15', 'private', 0, '1', '', \
+                'ext_private', 0, 0)";
+    execute(&config, note).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    install(&plugins);
+    let plain = Arc::into_inner(site(&config, dir.path(), "").await).unwrap();
+    plain.db.set_private_comment_types(&[]);
+    let extended = plain.with_extensions(&plugins, &plugins);
+    let shown = async |site: &Site| site.db.comments(1).await.unwrap().len();
+    assert_eq!(shown(&extended).await, 2);
+    // Not active yet: nothing kept private.
+    let extended = extended.reloaded().await.unwrap();
+    assert!(extended.db.private_comment_types().is_empty());
+    let active = "UPDATE wp_options SET option_value = \
+                  'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+                  WHERE option_name = 'active_plugins'";
+    execute(&config, active).await;
+    hyscribe_db::cache::flush(&config);
+    let extended = extended.reloaded().await.unwrap();
+    assert_eq!(extended.db.private_comment_types(), ["ext_private"]);
+    assert_eq!(shown(&extended).await, 1);
+    // A reload with the same types sets nothing new.
+    let extended = extended.reloaded().await.unwrap();
+    assert_eq!(extended.db.private_comment_types(), ["ext_private"]);
+    let inactive = "UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'";
+    execute(&config, inactive).await;
+    hyscribe_db::cache::flush(&config);
+    let extended = extended.reloaded().await.unwrap();
+    assert!(extended.db.private_comment_types().is_empty());
+    assert_eq!(shown(&extended).await, 2);
+}

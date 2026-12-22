@@ -643,3 +643,123 @@ async fn a_missing_table_errors_until_it_is_created() {
     assert!(links().await.unwrap().is_empty() && links().await.unwrap().is_empty());
     assert_eq!(db.cache_stats().hits, hits + 1);
 }
+
+/// A comment of `kind` on the fixture's first post.
+fn of_type(kind: &str, content: &str) -> crate::write::CommentFields {
+    crate::write::CommentFields {
+        post_id: 1,
+        author: b"WooCommerce".to_vec(),
+        author_email: b"shop@example.test".to_vec(),
+        author_url: Vec::new(),
+        author_ip: Vec::new(),
+        date: "2026-10-28 08:08:15".into(),
+        date_gmt: "2026-10-28 08:08:15".into(),
+        content: content.as_bytes().to_vec(),
+        karma: 0,
+        approved: "1".into(),
+        agent: Vec::new(),
+        comment_type: kind.into(),
+        parent: 0,
+        user_id: 0,
+    }
+}
+
+/// The comment types an extension keeps private are left out of every list,
+/// feed, count and query that leaves out notes, as soon as they are set
+/// and no longer once they are cleared, and a name that is not a bare
+/// type name is ignored.
+#[tokio::test]
+async fn private_comment_types_are_left_out_of_every_comment_answer() {
+    use hyscribe_model::{CommentQuery, CommentRow};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves(on(1 << 20)).await;
+    let mut write = writer.begin().await.unwrap();
+    let kept = write.insert_comment(&of_type("order_note", "secret")).await;
+    let kept = kept.unwrap();
+    let held = crate::write::CommentFields {
+        approved: "0".into(),
+        author_email: b"held@example.test".to_vec(),
+        ..of_type("order_note", "held secret")
+    };
+    let held = write.insert_comment(&held).await.unwrap();
+    write.commit().await.unwrap();
+    let ids = |rows: Vec<hyscribe_model::Comment>| rows.iter().map(|c| c.id).collect::<Vec<_>>();
+    let shown = async |db: &Db| {
+        let filter = crate::CommentFilter {
+            approved: &["0", "1"],
+            user: None,
+            types: &[],
+            search: None,
+            post: 0,
+        };
+        let listed = db.list_comments(&filter, &[("comment_ID", false)], 50, 0).await;
+        let queried = db.comment_query(&CommentQuery::default()).await.unwrap();
+        let ids_of = |rows: &[CommentRow]| {
+            let mut ids: Vec<u64> = rows.iter().map(|r| r.comment.id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let query = CommentQuery {
+            types: vec!["order_note".into()],
+            ..CommentQuery::default()
+        };
+        (
+            ids(db.comments(1).await.unwrap()),
+            ids(db.held_comments(1, b"held@example.test", None).await.unwrap()),
+            ids(db.feed_comments(None, 50).await.unwrap()),
+            ids(db.feed_comments(Some(1), 50).await.unwrap()),
+            ids(db.recent_comments(50).await.unwrap()),
+            ids(db.archive_feed_comments(&PostQuery::default(), 50).await.unwrap()),
+            listed.unwrap().iter().map(|(c, _)| c.id).collect::<Vec<_>>(),
+            db.count_comments(&crate::CommentFilter {
+                approved: &["0", "1"],
+                user: None,
+                types: &[],
+                search: None,
+                post: 0,
+            })
+            .await
+            .unwrap(),
+            db.comment_counts(0, 0).await.unwrap(),
+            ids_of(&queried),
+            db.count_comment_query(&CommentQuery::default()).await.unwrap(),
+            ids_of(&db.comment_query(&query).await.unwrap()),
+        )
+    };
+    // Core shows them: they are comments of a type it does not know.
+    let before = shown(&db).await;
+    assert!(before.0.contains(&kept) && before.1 == [held]);
+    assert!(before.2.contains(&kept) && before.3.contains(&kept) && before.4.contains(&kept));
+    assert!(before.5.contains(&kept) && before.6.contains(&kept) && before.9.contains(&kept));
+    assert_eq!(before.11, [kept, held]);
+    assert_eq!(before.8[0], 2);
+    // Kept private, they are gone from all of it, and the one comment of
+    // the fixture stays.
+    db.set_private_comment_types(&["order_note".into()]);
+    let after = shown(&db).await;
+    assert_eq!(after.0, [1]);
+    assert!(after.1.is_empty());
+    assert_eq!(after.2, [1]);
+    assert_eq!(after.3, [1]);
+    assert_eq!(after.4, [1]);
+    assert_eq!(after.5, [1]);
+    assert_eq!(after.6, [1]);
+    assert_eq!(after.7, 1);
+    assert_eq!(after.8[0], 1);
+    assert_eq!(after.8[1], 0);
+    assert_eq!(after.9, [1]);
+    assert_eq!(after.10, 1);
+    assert!(after.11.is_empty());
+    // A name that is not a bare type name is dropped, with the rest kept.
+    db.set_private_comment_types(&[
+        "x' OR '1'='1".into(),
+        "Upper".into(),
+        String::new(),
+        "a".repeat(21),
+        "order_note".into(),
+    ]);
+    assert_eq!(shown(&db).await, after);
+    // None again: shown as before.
+    db.set_private_comment_types(&[]);
+    assert_eq!(shown(&db).await, before);
+}

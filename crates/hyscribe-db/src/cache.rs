@@ -561,6 +561,8 @@ pub(crate) struct Site {
     /// The autoloaded options decoded from an answer the store holds, gone
     /// with it.
     alloptions: Mutex<Option<Decoded>>,
+    /// The comment types the active extensions keep private.
+    private: RwLock<Vec<String>>,
     hits: AtomicU64,
     misses: AtomicU64,
     refused: AtomicU64,
@@ -607,7 +609,47 @@ impl Site {
             evicted: AtomicU64::new(0),
             unsettled: Mutex::new(None),
             alloptions: Mutex::new(None),
+            private: RwLock::default(),
         }
+    }
+
+    /// Keeps `types` out of the lists and counts that leave out notes and
+    /// reactions, and out of the comment queries: each a name of lower case
+    /// letters, digits and `_` of at most 20 bytes, which a quoted SQL
+    /// string holds as it is; any other is dropped.
+    pub(crate) fn set_private(&self, types: &[String]) {
+        let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        let fit = |kind: &&String| (1..=20).contains(&kind.len()) && kind.bytes().all(named);
+        let kept: Vec<String> = types.iter().filter(fit).cloned().collect();
+        *self.private.write().unwrap_or_else(PoisonError::into_inner) = kept;
+    }
+
+    /// The types [`Site::set_private`] kept.
+    pub(crate) fn private(&self) -> Vec<String> {
+        self.private
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `text` with `{hidden}`, the comment types core leaves out of its
+    /// lists, and `{private}`, those of extensions alone, written as SQL
+    /// lists. `{private}` of none is a name no type can have.
+    pub(crate) fn expand(&self, text: String) -> String {
+        if !text.contains("{hidden}") && !text.contains("{private}") {
+            return text;
+        }
+        let held = self.private();
+        let quoted: Vec<String> = held.iter().map(|kind| format!("'{kind}'")).collect();
+        let private = if quoted.is_empty() {
+            "'-'".to_owned()
+        } else {
+            quoted.join(", ")
+        };
+        let hidden = quoted.iter().fold("'note', 'reaction'".to_owned(), |all, kind| {
+            format!("{all}, {kind}")
+        });
+        text.replace("{hidden}", &hidden).replace("{private}", &private)
     }
 
     /// The state of `config`'s site, made on first use with the settings

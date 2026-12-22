@@ -436,6 +436,34 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
+/// A private comment type is a bare name of its own: lower case letters,
+/// digits and `_`, 20 bytes at most, and none of WordPress's; a theme keeps
+/// none.
+#[test]
+fn private_comment_types_are_names_of_their_own() {
+    let own = |names: &str| {
+        let text = plugin(&format!("[comments]\nprivate_types = [{names}]\n"));
+        text.replace("sdk = \"0.1\"", "sdk = \"0.9\"")
+    };
+    let manifest = Manifest::parse(own("'order_note', 'webhook_delivery'").as_bytes()).unwrap();
+    let kept: Vec<_> = manifest.grants.private_types.iter().collect();
+    assert_eq!(kept, ["order_note", "webhook_delivery"]);
+    let refusal = |names: &str| refused(&own(names));
+    for bad in [
+        "'Order'", "'order-note'", "'a_name_over_twenty_by'", "'x%'", "'comment'",
+        "'review'", "'pingback'", "'trackback'", "'note'", "'reaction'",
+    ] {
+        assert!(
+            refusal(bad).contains("is not a comment type of its own"),
+            "{bad}: {}",
+            refusal(bad)
+        );
+    }
+    let theme = "[extension]\nkind = 'theme'\nid = 't'\nversion = '1'\nsdk = '0.9'\nlicense = 'MIT'\n\
+                 [comments]\nprivate_types = ['order_note']\n";
+    assert_eq!(refused(theme), "a theme keeps no comment type private");
+}
+
 /// `[request] cookies`, `[options] read`, `[constants] read` and `[uploads]`
 /// are of SDK 0.8 or later, the cookies it sets and `[headers]` of 0.9 or
 /// later.
@@ -486,6 +514,11 @@ fn the_basics_and_headers_need_their_sdk() {
         (
             "[headers]\nsend = ['Nonce']\n",
             "[headers] send",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[comments]\nprivate_types = ['order_note']\n",
+            "[comments] private_types",
             ("0.8", "0.9"),
         ),
         (

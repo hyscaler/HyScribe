@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: A plugin keeps comment types of its own out of WordPress's comment answers
+
+- A plugin lists the comment types it keeps private under `[comments] private_types` (SDK 0.9), such as a shop's order notes. While the plugin is active the database layer leaves them out of the comment template, the comment feeds, the latest comments block, the admin comment list with its counts and views, the admin bar's moderation count and the REST comments list and its totals, as it leaves out notes and reactions, so a note holding a customer's details never reaches a feed or a list. The declaration is a restriction, not a permission, so it is not an item to approve and holds whether or not the plugin is approved
+- Decided: only types of its own are accepted (not `comment`, `review`, `pingback`, `trackback`, `note` or `reaction`), a theme declares none, and the name is checked again before it is written into a statement, which holds no other text
+- Reads by a comment's ID, `get_comment_count()` and a post's stored `comment_count` stay as PHP has them
+- Tests: every list, feed, count and query over a committed private comment, set, ignored for a name that is not a bare type name, and cleared; the manifest's names, SDK and theme refusals; the runtime following the manifest; the site's reload setting and clearing the types with the plugin's activation
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

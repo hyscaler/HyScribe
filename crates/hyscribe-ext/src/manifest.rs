@@ -94,7 +94,7 @@ pub struct Manifest {
     pub requires: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
-    /// `[request]`, `[users]`, `[database]` and `[constants]`.
+    /// `[request]`, `[users]`, `[database]`, `[constants]` and `[comments]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -130,6 +130,7 @@ impl Manifest {
         let mut constants = taken("constants");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
+        let mut comments = taken("comments");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -191,6 +192,7 @@ impl Manifest {
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
                 send_headers: headers.names("send"),
+                private_types: comments.names("private_types"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -236,6 +238,7 @@ impl Manifest {
             constants,
             uploads,
             headers,
+            comments,
         ] {
             keys.done()?;
         }
@@ -280,6 +283,9 @@ impl Manifest {
             if shown.iter().any(|text| !text.is_empty()) {
                 return Err("a theme's name and headers are read from its public/style.css".into());
             }
+            if !self.grants.private_types.is_empty() {
+                return Err("a theme keeps no comment type private".into());
+            }
             if !self.grants.database.own.is_empty() {
                 return Err(
                     "a theme owns no table: it has no activate, upgrade or uninstall to make or drop one"
@@ -310,6 +316,7 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            ("[comments] private_types", &self.grants.private_types, HEADERS),
         ];
         let early = keys
             .iter()

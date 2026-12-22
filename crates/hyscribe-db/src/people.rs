@@ -61,6 +61,7 @@ fn comment_where(sql: &mut Sql, query: &CommentQuery) {
         true,
         texts(&query.excluded_types).collect(),
     );
+    sql.push(" AND comment_type NOT IN ({private})");
     if let Some(search) = &query.search {
         sql.push(
             " AND (comment_author LIKE ? OR comment_author_email LIKE ? OR comment_author_url LIKE ? \

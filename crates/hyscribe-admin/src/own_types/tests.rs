@@ -204,3 +204,21 @@ fn a_taxonomy_takes_wordpress_s_defaults() {
     );
     assert!(hidden.show_in_quick_edit);
 }
+
+#[test]
+fn core_taxonomies_a_type_names_come_first() {
+    let own = OwnTaxonomy::registered("ext_tag", &args(r#"{"show_admin_column":true}"#));
+    let kind = OwnType::registered(
+        "ext_item",
+        &args(r#"{"taxonomies":["post_tag","category","post_tag","ext_tag","nothing"]}"#),
+        vec![own.clone()],
+    );
+    let names: Vec<&str> = kind.taxonomies.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["post_tag", "category", "ext_tag"]);
+    assert_eq!(kind.taxonomies[0].query_var.as_deref(), Some("tag"));
+    assert!(kind.taxonomies[1].hierarchical && kind.taxonomies[1].show_admin_column);
+    assert_eq!(kind.taxonomies[2], own);
+    assert_eq!(OwnTaxonomy::core("nav_menu"), None);
+    let plain = OwnType::registered("ext_item", &args("{}"), Vec::new());
+    assert!(plain.taxonomies.is_empty());
+}

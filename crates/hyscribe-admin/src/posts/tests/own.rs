@@ -721,3 +721,29 @@ fn the_header_hooks_run_before_the_list_is_built() {
     );
     assert!(at("admin_head") < at("views_edit-ext_item"), "{seen:?}");
 }
+
+#[test]
+fn a_type_with_categories_gets_their_column_and_dropdown() {
+    let site = Role("administrator");
+    let nav = |args: &str| {
+        let kind = kind(args, Vec::new());
+        let listing = Listing {
+            kind: kind.clone(),
+            ..Listing::default()
+        };
+        let columns = keys(&columns(&kind, "", false))
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        (
+            columns,
+            tablenav(&site, &listing, "top", &[], String::new()),
+        )
+    };
+    let (columns, with) = nav(r#"{"show_ui":true,"taxonomies":["category"]}"#);
+    assert!(columns.contains(&"categories".to_string()), "{columns:?}");
+    assert!(with.contains("name='cat'"), "{with}");
+    let (columns, without) = nav(r#"{"show_ui":true}"#);
+    assert!(!columns.contains(&"categories".to_string()));
+    assert!(!without.contains("name='cat'"), "{without}");
+}

@@ -195,34 +195,9 @@ impl PostType {
         match &self.own {
             Some(own) => own.taxonomies.clone(),
             None if *self == PAGE => Vec::new(),
-            None => [("category", true), ("post_tag", false)]
+            None => ["category", "post_tag"]
                 .into_iter()
-                .map(|(name, hierarchical)| OwnTaxonomy {
-                    name: name.into(),
-                    hierarchical,
-                    show_admin_column: true,
-                    show_in_quick_edit: true,
-                    query_var: Some(if hierarchical { "category_name" } else { "tag" }.into()),
-                    label: if hierarchical { "Categories" } else { "Tags" }.into(),
-                    no_terms: if hierarchical {
-                        "No categories"
-                    } else {
-                        "No tags"
-                    }
-                    .into(),
-                    separate: if hierarchical {
-                        ""
-                    } else {
-                        "Separate tags with commas"
-                    }
-                    .into(),
-                    assign_terms: if hierarchical {
-                        "edit_posts"
-                    } else {
-                        "assign_post_tags"
-                    }
-                    .into(),
-                })
+                .filter_map(OwnTaxonomy::core)
                 .collect(),
         }
     }
@@ -2022,8 +1997,10 @@ fn tablenav(
                 &kind.labels().filter_by_date,
             ));
         }
-        if *kind == POST {
+        if kind.taxonomies().iter().any(|t| t.name == "category") {
             extra.push_str(&categories_dropdown(site, &listing.cat));
+        }
+        if *kind == POST {
             if !listing.trash() {
                 extra.push_str(&formats_dropdown(site, &listing.post_format));
             }

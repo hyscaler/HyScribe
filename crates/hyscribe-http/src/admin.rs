@@ -1658,6 +1658,13 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut named = 0;
     let mut alone = false;
     let mut vars = HashMap::new();
+    // The query variables of the extensions' taxonomies, with their names.
+    let query_vars: Vec<(String, String)> = admin
+        .own_types()
+        .into_iter()
+        .flat_map(|kind| kind.taxonomies)
+        .filter_map(|taxonomy| Some((taxonomy.query_var?, taxonomy.name)))
+        .collect();
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
@@ -1699,6 +1706,27 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                         vars.insert(name, value);
                     }
                 }
+            }
+            // `taxonomy` with `term`, which `WP_Query` filters by.
+            (Key::String(key), Value::String(value)) if key == b"taxonomy" || key == b"term" => {
+                let value = String::from_utf8(value.clone()).ok()?;
+                let name = String::from_utf8_lossy(key).into_owned();
+                if vars.insert(name, value).is_some() {
+                    return None;
+                }
+            }
+            // An extension taxonomy's query variable: one slug, as a plain
+            // `taxonomy` and `term`; lists and paths of terms are not ported.
+            (Key::String(key), Value::String(value))
+                if query_vars.iter().any(|(var, _)| var.as_bytes() == key) =>
+            {
+                let value = String::from_utf8(value.clone()).ok()?;
+                if value.contains(['+', ',', '/']) || vars.contains_key("taxonomy") {
+                    return None;
+                }
+                let (_, taxonomy) = query_vars.iter().find(|(var, _)| var.as_bytes() == key)?;
+                vars.insert("taxonomy".into(), taxonomy.clone());
+                vars.insert("term".into(), value);
             }
             (Key::String(key), Value::String(value)) if key == b"orderby" || key == b"order" => {
                 let value = Some(String::from_utf8(value.clone()).ok()?);

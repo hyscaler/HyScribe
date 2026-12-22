@@ -138,6 +138,43 @@ pub struct OwnTaxonomy {
 }
 
 impl OwnTaxonomy {
+    /// The taxonomy core registers under `name`: categories and tags.
+    pub fn core(name: &str) -> Option<OwnTaxonomy> {
+        let hierarchical = match name {
+            "category" => true,
+            "post_tag" => false,
+            _ => return None,
+        };
+        let (label, no_terms, separate, assign_terms, query_var) = if hierarchical {
+            (
+                "Categories",
+                "No categories",
+                "",
+                "edit_posts",
+                "category_name",
+            )
+        } else {
+            (
+                "Tags",
+                "No tags",
+                "Separate tags with commas",
+                "assign_post_tags",
+                "tag",
+            )
+        };
+        Some(OwnTaxonomy {
+            name: name.into(),
+            hierarchical,
+            show_admin_column: true,
+            show_in_quick_edit: true,
+            query_var: Some(query_var.into()),
+            label: label.into(),
+            no_terms: no_terms.into(),
+            separate: separate.into(),
+            assign_terms: assign_terms.into(),
+        })
+    }
+
     /// `register_taxonomy( $name, $object_type, $args )` in the admin.
     pub fn registered(name: &str, args: &Value) -> OwnTaxonomy {
         let args = args.as_array().unwrap_or_default();
@@ -215,6 +252,19 @@ impl OwnType {
     pub fn registered(name: &str, args: &Value, taxonomies: Vec<OwnTaxonomy>) -> OwnType {
         let caps = TypeCaps::registered(args);
         let args = args.as_array().unwrap_or_default();
+        // `taxonomies` names core's categories and tags, which come first.
+        let mut named: Vec<OwnTaxonomy> = Vec::new();
+        for (_, listed) in given(args, "taxonomies")
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+        {
+            let listed = text(&listed.to_php_string());
+            if named.iter().all(|taxonomy| taxonomy.name != listed) {
+                named.extend(OwnTaxonomy::core(&listed));
+            }
+        }
+        named.extend(taxonomies);
+        let taxonomies = named;
         let public = truthy(args, "public", false);
         let hierarchical = truthy(args, "hierarchical", false);
         let show_ui = truthy(args, "show_ui", public);

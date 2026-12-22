@@ -100,6 +100,29 @@ async fn the_extension_s_lists_are_php_s() {
     ] {
         assert_eq!(live(&site, uri, &cookies).await.status(), status, "{uri}");
     }
+    // A taxonomy's query variable, and `taxonomy` with `term`, filter the list.
+    for (query, shown) in [
+        ("ext_product_cat=shirts", true),
+        ("taxonomy=ext_product_cat&term=shirts", true),
+        ("ext_product_cat=summer", false),
+        ("taxonomy=ext_product_cat&term=nothing", false),
+    ] {
+        let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
+        let response = live(&site, &uri, &cookies).await;
+        assert_eq!(response.status(), 200, "{query}");
+        let page = page_of(response).await;
+        assert_eq!(page.contains("Blue Shirt"), shown, "{query}");
+        assert!(!page.contains("Red Hat"), "{query}");
+    }
+    for query in [
+        "ext_product_cat=shirts,summer",
+        "ext_product_cat=a%2Fb",
+        "ext_product_cat=shirts&taxonomy=ext_product_tag&term=summer",
+        "taxonomy=ext_product_tag&term=summer&ext_product_cat=shirts",
+    ] {
+        let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
+        assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
+    }
     // An author may edit their own product without edit_others_posts.
     crate::admin::media::tests::as_role(&config, "author").await;
     let uri = "/hs-admin/edit?post_type=ext_product";

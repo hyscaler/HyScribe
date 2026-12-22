@@ -807,17 +807,20 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
     assert_eq!(listed[30].1, ["wpcf7_submission"]);
     assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
+    assert_eq!(listed[32].1, ["wpcf7_dashboard"]);
+    assert_eq!(listed[33].1, ["wpcf7-bar"]);
+    assert_eq!(listed[34].1, ["permalink"]);
+    assert_eq!(listed[35].1, ["cf7_log"]);
     assert_eq!(
-        listed[33].1,
+        listed[36].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(listed[37].1, ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[38].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -826,7 +829,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[39].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 

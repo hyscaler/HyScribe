@@ -35,10 +35,6 @@ use hyscribe_sdk::{
 
 hyscribe_sdk::callbacks! {
     enum Cb {
-        Widget => widget_round,
-        PermalinkSection => permalink_section,
-        PermalinkField => permalink_field,
-        PermalinkSave => permalink_save,
         Content => content_filter,
         Trap => trap,
         Spin => spin,
@@ -171,6 +167,10 @@ hyscribe_sdk::callbacks! {
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
+        Widget => widget_round,
+        PermalinkSection => permalink_section,
+        PermalinkField => permalink_field,
+        PermalinkSave => permalink_save,
     }
 }
 

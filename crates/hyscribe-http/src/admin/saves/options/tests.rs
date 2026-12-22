@@ -712,7 +712,7 @@ async fn a_settings_save_shows_to_the_next_read() {
 /// `load-options-permalink.php` fires at the start of the Permalinks save,
 /// before anything is read from it, for a save that goes on to its redirect
 /// and one that does not.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_permalinks_save_fires_its_load_hook() {
     let _one = ONE.lock().await;
     let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);

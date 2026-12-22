@@ -2023,8 +2023,10 @@ add_action(
 );
 
 // The page template the extension adds (the SDK's plugin_templates): the
-// template of the requests of its own post types and taxonomies, when the
-// option ext_template names it. The file is the package's own.
+// template of the requests of its own post types and taxonomies, and of the
+// page its option ext_shop_page holds (the page of a shop, as WooCommerce's
+// woocommerce_shop_page_id holds it), when the option ext_template names it.
+// The option must hold exactly the page's ID. The file is the package's own.
 add_filter(
 	'template_include',
 	function ( $template ) {
@@ -2033,6 +2035,8 @@ add_filter(
 			return $template;
 		}
 		$own = is_singular( 'ext_product' ) || is_post_type_archive( 'ext_product' ) || is_tax( 'ext_product_cat' ) || is_tax( 'ext_product_tag' );
+		$held = get_option( 'ext_shop_page' );
+		$own  = $own || ( is_page() && is_string( $held ) && get_queried_object_id() > 0 && (string) get_queried_object_id() === $held );
 		return $own ? __DIR__ . '/templates/ext-archive.php' : $template;
 	}
 );

@@ -39,6 +39,7 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.block_template_parts", |g| {
         &mut g.block_template_parts
     }),
+    ("templates.pages", |g| &mut g.template_pages),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -171,6 +172,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("widgets.registers", "Widgets it registers"),
     ("templates.own", "Page templates it may take over"),
+    ("templates.pages", "Pages whose template it may take over"),
     (
         "templates.theme_part",
         "Page templates with the theme's header and footer",
@@ -213,6 +215,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.logins" => "sign in names".into(),
         "users.write" => format!("{name} of any user"),
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
+        "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
         }
@@ -253,7 +256,7 @@ pub const ESCALATING: [&str; 7] = [
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | "http.hosts" => true,
+        "hooks.sensitive" | "http.hosts" | "templates.pages" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.write" | "users.login_write" => true,
         "database.write" => crate::tables::core(name),
@@ -366,6 +369,12 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     let sensitive = grants.clone();
     grants.actions.retain(|hook| !sensitive.is_sensitive(hook));
     grants.filters.retain(|hook| !sensitive.is_sensitive(hook));
+    // A page's option is one the extension owns, which `Grants::check`
+    // asks of the manifest: with the option withheld the page goes too.
+    let owned = grants.options.clone();
+    grants
+        .template_pages
+        .retain(|option| owned.contains(option));
     // The one grant that needs another: what `Grants::check` refuses is
     // never left standing, so reading `users` goes with `[users] profiles`.
     if grants.reads_users_unseen() {
@@ -408,6 +417,8 @@ fn every_field(grants: Grants, tables: Tables) {
         logins: _,
         widgets: _,
         templates: _,
+        template_pages: _,
+        page_ids: _,
         theme_part: _,
         user_meta: _,
         user_writes: _,

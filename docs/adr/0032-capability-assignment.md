@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17 and 2026-12-20
+- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20 and 2026-12-22
 - Date: 2026-12-15
 
 ## Context
@@ -252,6 +252,21 @@ Decided 2026-12-17: refusing `database.own:<table>` or `roles.names:<role>` is a
 Decided 2026-12-20 (the owner's option B for the question of core roles as sources): consent per source is the rule for core roles. A source the manifest lists under `copy_from` and the owner approved is copied as stored; a declared source the owner refused or left pending answers false and changes nothing. A source the manifest does not list is not denied outright: each capability that `add_from` copies, and each that `sync` would change, must be one `[roles] capabilities` names, as `roles::add` requires, so a role of its own, or a role made only of capabilities the manifest names, stays a source without a declaration, and `author`, `editor` or `administrator` without one is refused. The two checks never widen each other: the strict check applies exactly where no consent was asked.
 
 Amended 2026-12-22: the per capability check of a source not listed is the check `roles::add` makes for the role being written, not a match against the names of `[roles] capabilities`, whose prefixes could name WordPress's own capabilities (`manage_*` passed `manage_options`). A capability withheld answers false and changes nothing, as for `roles::add`. The site is given the capabilities checked and copies, or changes, none other in the same write, so a capability the source gains between the check and the write stops the copy.
+
+### A page's template: the approval is for a page
+
+Decided 2026-12-22 (the owner's choice that a plugin may take over only the page the administrator chose). A shop plugin shows its product archive on an ordinary page, the page its option `woocommerce_shop_page_id` holds, and replaces the theme's template there. The manifest names the options (`[templates] pages`, each also in `[capabilities] options`, never page IDs or slugs), and each is the item `templates.pages:<option>`: its own permission, shown unchecked until decided, which the Permissions screen words with the title of the page the option holds now, or "no page is chosen".
+
+The plugin owns the option, so it can write another page's ID into it after the administrator looked. Approving the option alone would let it take over any page it names, unseen. Choices weighed: approve the option and trust it (a hole); forbid the plugin to write it (breaks the plugin, which creates its pages on activation); bind the approval to the page. The last is built:
+
+- Approving `templates.pages:<option>` records the page the option holds beside the decision, as a `page <item> <id>` line of `grants.txt` (`0` when none was chosen), written by the same save. The Permissions form posts back the page it showed (`page[<item>]`), and a save whose option holds another page by then is refused, so the page approved is the page the administrator saw. The command line names it: `--approve templates.pages:<option>=<page ID>`
+- The host offers the plugin's template for a page only if the option, read at the request, holds exactly that page's ID (decimal digits, no sign, space or leading zero), the ID is the page asked for and the one approved, the page is published, the option is in the approved `[capabilities] options` and the item is approved. Anything else leaves the theme's template, as PHP's loader does with the plugin inactive
+- An option that moves to another page takes nothing, and the Permissions screen shows the approval as changed and unchecked with the new page's title; approving it again binds the new page and, as any approval of a changed meaning, asks for the password. Saving other items does not rebind it: a page is rebound only when the form is posted with the page it showed and the item checked
+- Refusing the item, or the option it needs, drops the page. An update that makes the item required renews it and its page with it. The front page set to the page takes the template as any page does
+
+| Item | Refused |
+| --- | --- |
+| `templates.pages:<option>` | the plugin's template is never offered for the page; the theme's prints it, as PHP's loader prints it with the plugin inactive |
 
 ### Updates: renewed items
 

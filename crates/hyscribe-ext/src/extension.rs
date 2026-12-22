@@ -715,7 +715,8 @@ impl Extension {
     }
 
     /// Whether the request `queried` is of a post type or taxonomy this
-    /// extension registered.
+    /// extension registered, or of the page the administrator approved for
+    /// one of its `[templates] pages` options.
     pub(crate) fn owns(&self, queried: &crate::request::Queried) -> bool {
         let post_type = queried.post_type.as_ref();
         let taxonomy = queried.taxonomy.as_ref();
@@ -726,6 +727,7 @@ impl Extension {
                 .any(|(own, _)| own == name)
         }) || taxonomy
             .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+            || self.grants.takes_page(queried)
     }
 
     /// The widgets it registered, in the order registered.

@@ -111,6 +111,7 @@ registers = ["woocommerce_widget_cart"] # the id_base of each widget it register
 [templates]                             # SDK 0.9
 own = ["templates/archive-product.php"] # template files of its package that template_include may name, for requests of its own post types and taxonomies
 theme_part = true                       # its templates include the theme's header and footer
+pages = ["woocommerce_shop_page_id"]    # options of its own that hold a page's ID: its templates may take that page, once the administrator approves the page
 
 [options]                               # SDK 0.8
 read = ["blog_public"]                  # options it only reads, never writes
@@ -338,7 +339,10 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - The template runs in the extension's instance for rendering, under its limits; a part of the theme is refused while the theme is printing, so templates cannot nest. `current_theme_supports( 'woocommerce' )` is what the `context` conditional answers, so a callback can leave a theme that does not support the plugin to the theme
 - A block theme has no PHP templates, and the filter does not run on its pages. A theme's own copies of a plugin's templates (a `woocommerce/` folder) are PHP and never run
 - Checked against PHP through the plugin the test extension stands in for (`reference/plugins/templates-golden.sh`)
-- Not yet: the shop page (a page, not a post type's archive) as the plugin's own request, which needs the plugin's own conditionals, the template tags (the loop and the title) inside a plugin's template, and `get_sidebar()` and `get_template_part()` from it
+- A page's template (SDK 0.9): `[templates] pages` names options of the plugin's own, each also in `[capabilities] options`, that hold a page's ID (WooCommerce's `woocommerce_shop_page_id`). Each is a permission (`templates.pages:<option>`, unchecked until decided) that the Permissions screen shows with the title of the page the option holds now, or says none is chosen. Approving binds the page shown: `grants.txt` keeps it beside the approval, and `hyscribe plugin grants <id> --approve templates.pages:<option>=<page ID>` names it
+- On a classic theme's page the host offers the plugin's template (a name the plugin added with `plugin_templates::add`, answered from `template_include`) only when the option, read as the request stands, holds exactly the ID of the approved page (a decimal number with no sign, space or leading zero), the page is published, and the option is one the plugin owns and the administrator approved. The plugin writes its own option, so an option that moved to another page takes nothing until that page is approved, with the password; the Permissions screen shows such an approval as changed and unchecked. The front page set to the page works as for any page. A page with no approval, or approved for no page, is the theme's
+- A page whose slug is a post type's `has_archive` is that post type's archive (`is_post_type_archive()`, not `is_page()`), as in PHP, with the rewrite rules, the conditional tags and the posts `reference/catalog/golden.sh` records; the plugin reads the page's title itself under `[capabilities] core_posts`
+- Not yet: the template tags (the loop and the title) inside a plugin's template, and `get_sidebar()` and `get_template_part()` from it
 
 ### REST routes (SDK 0.5)
 

@@ -40,6 +40,8 @@ fn grants() -> Grants {
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
         templates: set(&["templates/form.php"]),
+        template_pages: set(&["wpcf7"]),
+        page_ids: BTreeMap::new(),
         theme_part: true,
         block_templates: set(&["single-wpcf7_form"]),
         block_template_parts: set(&["wpcf7-header"]),
@@ -810,6 +812,7 @@ fn lists_what_it_asks_for() {
             "Image sizes it adds",
             "Widgets it registers",
             "Page templates it may take over",
+            "Pages whose template it may take over",
             "Page templates with the theme's header and footer",
             "Block templates it adds",
             "Block template parts it adds",
@@ -869,6 +872,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Page templates it may take over"),
         ["templates/form.php"]
+    );
+    assert_eq!(
+        named(&listed, "Pages whose template it may take over"),
+        ["wpcf7"]
     );
     assert_eq!(
         named(&listed, "Page templates with the theme's header and footer"),
@@ -1384,6 +1391,62 @@ fn block_template_parts_are_named() {
         grants.block_template_part("header"),
         Err("block template part header is not in the manifest".into())
     );
+}
+
+/// A page's option is one the extension owns, and the template of a page is
+/// taken only for the page approved for the option, while the option, read
+/// as the request stands, holds exactly that page's ID.
+#[test]
+fn a_page_s_template_is_taken_only_for_the_approved_page() {
+    use crate::request::Queried;
+    let mut grants = grants();
+    grants.page_ids.insert("wpcf7".into(), 12);
+    let asked = |page: Option<u64>, held: Option<&str>| Queried {
+        page,
+        options: held
+            .map(|held| ("wpcf7".to_string(), held.as_bytes().to_vec()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    assert!(grants.takes_page(&asked(Some(12), Some("12"))));
+    // The option now holds another page, or the request is of another.
+    assert!(!grants.takes_page(&asked(Some(12), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(13), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("012"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some(" 12"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12 "))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12.0"))));
+    assert!(!grants.takes_page(&asked(Some(12), None)));
+    assert!(!grants.takes_page(&asked(None, Some("12"))));
+    // An approval that named no page takes none, even of page 0.
+    let mut none = grants.clone();
+    none.page_ids.insert("wpcf7".into(), 0);
+    assert!(!none.takes_page(&asked(Some(0), Some("0"))));
+    assert!(!none.takes_page(&asked(Some(12), Some("12"))));
+    // An option the extension does not own takes nothing.
+    let mut foreign = grants.clone();
+    foreign.options.clear();
+    assert!(!foreign.takes_page(&asked(Some(12), Some("12"))));
+    // Nothing is approved, nothing is bound.
+    let mut unbound = grants.clone();
+    unbound.page_ids.clear();
+    assert!(!unbound.takes_page(&asked(Some(12), Some("12"))));
+    assert_eq!(grants.page_options().collect::<Vec<_>>(), ["wpcf7"]);
+    assert_eq!(none.page_options().count(), 0);
+    assert_eq!(foreign.page_options().count(), 0);
+    assert_eq!(unbound.page_options().count(), 0);
+    // The manifest names an option of its own.
+    let mut stray = Grants::default();
+    stray.template_pages.insert("other".into());
+    assert!(
+        stray
+            .check()
+            .unwrap_err()
+            .contains("[templates] pages other")
+    );
+    stray.options.insert("other".into());
+    assert_eq!(stray.check(), Ok(()));
 }
 
 /// Every option core's installer writes and every one the manifest needs no

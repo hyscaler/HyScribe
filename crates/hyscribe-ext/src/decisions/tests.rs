@@ -69,6 +69,7 @@ fn decisions() -> Decisions {
         ]
         .map(|(item, decided)| (item.to_owned(), decided))
         .into(),
+        pages: BTreeMap::new(),
     }
 }
 
@@ -517,6 +518,7 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
             *item == "database.read:users"
                 || item.starts_with("roles.core_capabilities:")
                 || item.starts_with("request.script_cookies:")
+                || item.starts_with("templates.pages:")
         };
         assert!(lost.iter().all(goes_with_another), "{lost:?}");
     }
@@ -594,4 +596,152 @@ fn a_swap_carries_what_an_update_keeps() {
 #[test]
 fn now_is_after_the_files_were_first_written() {
     assert!(now() > 1_765_000_000);
+}
+
+const PAGE_ITEM: &str = "templates.pages:ext_shop_page";
+
+/// The decisions with the page item approved for page 12.
+fn paged() -> Decisions {
+    let mut decisions = decisions();
+    let approve = Decided {
+        decision: Decision::Approve,
+        at: 4,
+        user: 1,
+    };
+    decisions.items.insert(PAGE_ITEM.into(), approve);
+    decisions.pages.insert(PAGE_ITEM.into(), 12);
+    decisions
+}
+
+/// The page an approval is for is kept beside it, and a file whose page
+/// records do not match its decisions does not read.
+#[test]
+fn the_page_of_an_approval_is_kept_beside_it() {
+    let decisions = paged();
+    let text = decisions.text();
+    assert!(text.ends_with(&format!("approve {PAGE_ITEM} 4 1\npage {PAGE_ITEM} 12\n")));
+    assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions));
+    let approve = format!("approve {PAGE_ITEM} 4 1\n");
+    let page = format!("page {PAGE_ITEM} 12\n");
+    let bad = [
+        // A page of an item that is refused, or not decided, or not a page item.
+        text.replace(&approve, &format!("refuse {PAGE_ITEM} 4 1\n")),
+        text.replace(&approve, ""),
+        text.replace(&page, "page hooks 12\n"),
+        text.replace(&page, "page capabilities.mail 12\n"),
+        text.replace(&page, "page templates.pages: 12\n"),
+        // Two for one item, or a number that is not one.
+        format!("{text}{page}"),
+        text.replace("12\n", "x\n"),
+        text.replace("12\n", "-1\n"),
+        text.replace("12\n", "\n"),
+        text.replace("12\n", "12 1\n"),
+        text.replace("page templates", "pages templates"),
+    ];
+    for text in &bad {
+        assert_eq!(Decisions::parse(text.as_bytes()), None, "{text:?}");
+    }
+    // An approval with no page record is for no page.
+    let bare = text.replace(&page, "");
+    assert_eq!(Decisions::parse(bare.as_bytes()).unwrap().pages.len(), 0);
+}
+
+/// An option holds a page only as its ID written in decimal.
+#[test]
+fn an_option_holds_a_page_as_its_id_alone() {
+    for (held, page) in [
+        (Some("12"), 12),
+        (Some("1"), 1),
+        (Some("18446744073709551615"), u64::MAX),
+        (Some("0"), 0),
+        (Some("012"), 0),
+        (Some(" 12"), 0),
+        (Some("12 "), 0),
+        (Some("+12"), 0),
+        (Some("-12"), 0),
+        (Some("12.0"), 0),
+        (Some("1e1"), 0),
+        (Some("12abc"), 0),
+        (Some("18446744073709551616"), 0),
+        (Some(""), 0),
+        (None, 0),
+    ] {
+        assert_eq!(page_of(held.map(str::as_bytes)), page, "{held:?}");
+    }
+    assert_eq!(page_of(Some(&[0xff])), 0);
+}
+
+/// Approving a page binds the page given, a later decision on other items
+/// keeps it, approving again with none unbinds it to no page, and refusing
+/// drops it. What the extension runs with holds the page bound.
+#[test]
+fn approving_a_page_binds_it_until_it_is_decided_again() {
+    let (dir, folder) = plugin(MANIFEST);
+    let plugins = dir.path();
+    let none = BTreeSet::new();
+    let page = set(&[PAGE_ITEM, "capabilities.options:ext_shop_page"]);
+    let bind = |page| BTreeMap::from([(PAGE_ITEM.to_string(), page)]);
+    let written = decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(12)).unwrap();
+    assert_eq!(written.pages, bind(12));
+    assert_eq!(read(&folder).unwrap(), Some(written));
+    assert_eq!(
+        bound(&found(dir.path())),
+        BTreeMap::from([("ext_shop_page".to_string(), 12)])
+    );
+    // Other decisions keep it, whatever page they are given for it.
+    let hooks = set(&["hooks"]);
+    let written = decide_pages(plugins, "hyscribe-test", asked(&hooks, &none), &bind(99)).unwrap();
+    assert_eq!(written.pages, bind(12));
+    // Approving it again binds the page now given, or none.
+    let written = decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(13)).unwrap();
+    assert_eq!(written.pages, bind(13));
+    let written = decide(plugins, "hyscribe-test", asked(&page, &none)).unwrap();
+    assert_eq!(written.pages, bind(0));
+    // What runs holds the page bound, and the option that goes with it.
+    let installed = found(dir.path());
+    decide_pages(plugins, "hyscribe-test", asked(&page, &none), &bind(12)).unwrap();
+    let (grants, _) = effective(&installed).unwrap().unwrap();
+    assert_eq!(
+        grants.page_ids,
+        BTreeMap::from([("ext_shop_page".to_string(), 12)])
+    );
+    assert!(grants.template_pages.contains("ext_shop_page"));
+    assert!(grants.options.contains("ext_shop_page"));
+    // Refusing it drops the page; an item not approved has none.
+    let refuse = set(&[PAGE_ITEM]);
+    let written = decide(plugins, "hyscribe-test", asked(&none, &refuse)).unwrap();
+    assert_eq!(written.pages, BTreeMap::new());
+    assert_eq!(bound(&found(dir.path())), BTreeMap::new());
+    // Decisions that do not read bind no page.
+    fs::write(folder.join(FILE), "x").unwrap();
+    assert_eq!(bound(&found(dir.path())), BTreeMap::new());
+    // An earlier whole approval approves a page for none.
+    fs::remove_file(folder.join(FILE)).unwrap();
+    installed::approve(&found(dir.path())).unwrap();
+    assert_eq!(bound(&found(dir.path())), BTreeMap::new());
+    let written = decide(plugins, "hyscribe-test", asked(&none, &none)).unwrap();
+    assert_eq!(written.pages, bind(0));
+}
+
+/// An update that makes a page item mandatory renews it, and the page it
+/// was approved for goes with the decision.
+#[test]
+fn a_renewed_page_item_loses_its_page() {
+    let (_dir, staging) = plugin(MANIFEST);
+    let old = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    fs::write(staging.join(FILE), paged().text()).unwrap();
+    let text = MANIFEST.replacen(
+        "sdk = \"0.9\"",
+        &format!("sdk = \"0.9\"\nrequires = ['{PAGE_ITEM}']"),
+        1,
+    );
+    let new = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(carry(&staging, Some(&old), &new).is_ok());
+    let carried = read(&staging).unwrap().unwrap();
+    assert!(!carried.items.contains_key(PAGE_ITEM));
+    assert!(carried.pages.is_empty());
+    // An update that renews nothing keeps the page.
+    fs::write(staging.join(FILE), paged().text()).unwrap();
+    assert!(carry(&staging, Some(&old), &old).is_ok());
+    assert_eq!(read(&staging).unwrap(), Some(paged()));
 }

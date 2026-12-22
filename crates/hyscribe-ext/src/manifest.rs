@@ -214,6 +214,8 @@ impl Manifest {
                 image_sizes: capabilities.names("image_sizes"),
                 widgets: widgets.names("registers"),
                 templates: templates.names("own"),
+                template_pages: templates.names("pages"),
+                page_ids: std::collections::BTreeMap::new(),
                 theme_part: templates.flag("theme_part"),
                 block_templates: capabilities.names("block_templates"),
                 block_template_parts: capabilities.names("block_template_parts"),
@@ -350,6 +352,7 @@ impl Manifest {
                 &self.grants.block_template_parts,
                 HEADERS,
             ),
+            ("[templates] pages", &self.grants.template_pages, HEADERS),
         ];
         let early = keys
             .iter()

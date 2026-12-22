@@ -1095,7 +1095,11 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
             sdk: "0.9",
             slug,
             wasm: guest::component(),
-            grants: grants(),
+            // The page the administrator approved for `ext_shop_page`.
+            grants: Grants {
+                page_ids: [("ext_shop_page".to_string(), 7502)].into(),
+                ..grants()
+            },
             limits,
             folder: folder.path(),
         })?));

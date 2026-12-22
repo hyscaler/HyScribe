@@ -104,6 +104,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The notice of an activation that ended in a fatal error now ends with the reason the extension gave (it was not loaded and why, it trapped, it ran past its time or memory limit), cut to 300 characters and escaped. The redirect carries the reason with a nonce made for that reason alone, so a link someone else wrote cannot put words in the notice; without a valid nonce the notice reads as PHP's does
 - Tests: the redirect of a failed activation names the reason and the nonce vouching for it, every fault has its wording, and the screen shows a vouched reason escaped and ignores a forged one
+## 2026-12-22: A plugin's template on the page the administrator chose (SDK 0.9)
+
+- A plugin can name, under `[templates] pages`, the options of its own that hold a page's ID (a shop plugin's shop page option), and its page template then replaces the theme's for that page. It is a permission of its own, `templates.pages:<option>`, unchecked until decided; the Permissions screen names the page each option points at by title, or says none is chosen
+- Decided: the approval is for a page, not for the option. The page the option held when the administrator approved is kept in `grants.txt` beside the approval, the template is taken only while the option, read at the request, holds exactly that page's ID, the page is published and the option is one the plugin owns and was approved, and an option the plugin later points at another page takes nothing until the administrator approves that page, with the password. The form posts back the page it showed, so a change between the screen and the save is refused. `hyscribe plugin grants` approves a page as `templates.pages:<option>=<page ID>`
+- The front page set to that page takes the template as any page does. The shop page's own archive, a page whose slug is a post type's `has_archive`, was already served as the post type's archive, as PHP serves it
+- Tests: the template of the test extension on pages as PHP prints it for each state of the option (the right ID, none, a padded or zero-led value, another page, the front page), and each refusal (no page approved, another approved, the option moved, the option or the permission refused, a draft page, a changed or mismatched form)
 
 ## 2026-12-22: Widgets and page templates from a plugin (SDK 0.9)
 

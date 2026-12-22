@@ -1169,6 +1169,30 @@ pub mod admin {
         wit::wp_die(message, title, status)
     }
 
+    /// `add_settings_error( $setting, $code, $message, $type )` (SDK 0.9):
+    /// `setting` an option the manifest grants or a settings group it
+    /// registered, `kind` `error`, `success`, `warning` or `info`.
+    pub fn add_settings_error(
+        setting: &str,
+        code: &str,
+        message: &str,
+        kind: &str,
+    ) -> Result<(), SdkError> {
+        wit::add_settings_error(setting, code, message, kind)
+    }
+
+    /// `get_settings_errors( $setting )` (SDK 0.9) of this request, the
+    /// setting, code, message and type of each; all of them for `""`.
+    pub fn get_settings_errors(setting: &str) -> Vec<(String, String, String, String)> {
+        wit::get_settings_errors(setting)
+    }
+
+    /// `settings_errors( $setting )` (SDK 0.9): the notices core prints for
+    /// what `get_settings_errors` gives.
+    pub fn settings_errors(setting: &str) -> Vec<u8> {
+        wit::settings_errors(setting)
+    }
+
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
     /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
     /// off the site's host goes to the admin.

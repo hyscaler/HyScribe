@@ -424,6 +424,21 @@ interface admin {
     /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
     /// with core's error page, `message` markup and `title` core's when empty.
     wp-die: func(message: string, title: string, status: u16) -> result<_, sdk-error>;
+
+    /// `add_settings_error( $setting, $code, $message, $type )` (0.9): the
+    /// request's list of the extension's own, at most 32 entries of 4096
+    /// bytes of message. `setting` names an option of the manifest's
+    /// `[capabilities] options` or a settings group the extension registered.
+    add-settings-error: func(setting: string, code: string, message: string, kind: string) -> result<_, sdk-error>;
+
+    /// `get_settings_errors( $setting )` (0.9) of the extension's own
+    /// entries of this request: the setting, code, message and type of each,
+    /// all of them for an empty `setting`.
+    get-settings-errors: func(setting: string) -> list<tuple<string, string, string, string>>;
+
+    /// What `settings_errors( $setting )` prints (0.9): a notice for each
+    /// entry `get-settings-errors` gives, as core prints it.
+    settings-errors: func(setting: string) -> list<u8>;
 }
 
 /// What an extension reads of the page a request renders, and the

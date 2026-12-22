@@ -833,6 +833,20 @@ async fn superglobals_hold_a_post_s_form_only() {
         named("HTTPS", "on"),
     ];
     assert_eq!(server.server, own);
+    // A multipart body is read as the form of a page's `POST`; one that
+    // cannot be read, and another kind of body, are no form.
+    let multipart = HeaderValue::from_static("multipart/form-data; boundary=B");
+    headers.insert(header::CONTENT_TYPE, multipart);
+    let unread = axum::body::Bytes::from_static(b"junk");
+    assert!(crate::extensions::form(&site, &headers, &unread).is_none());
+    assert!(crate::extensions::form(&site, &headers, &body).is_none());
+    let sent = "--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--B--\r\n";
+    let sent = axum::body::Bytes::from(sent);
+    let (post, files, uploads) = crate::extensions::form(&site, &headers, &sent).unwrap();
+    assert_eq!(post.get_str("a"), Some(&Value::String(b"1".to_vec())));
+    assert_eq!((files, uploads.len()), (Value::Array(Vec::new()), 0));
+    headers.remove(header::CONTENT_TYPE);
+    assert!(crate::extensions::form(&site, &headers, &sent).is_none());
 }
 
 /// A body is refused with 413 once past its limit: an upload's

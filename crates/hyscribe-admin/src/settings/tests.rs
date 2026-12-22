@@ -299,3 +299,27 @@ fn kept_notices_by_type() {
     // A transient expires only after its timeout.
     assert!(page("o5now:administrator").contains("Settings saved."));
 }
+
+/// An extension's `add_settings_error()` entries print as `settings_errors()`
+/// prints them: each its type's class and the code in its `id`.
+#[test]
+fn an_extension_s_settings_errors_are_notices() {
+    assert_eq!(extension_notices(&[]), "");
+    let entry = |code: &str, message: &str, kind: &str| {
+        (
+            "ext".to_string(),
+            code.to_string(),
+            message.to_string(),
+            kind.to_string(),
+        )
+    };
+    let notices = extension_notices(&[
+        entry("ext_saved", "Saved.", "success"),
+        entry("ext_odd", "Odd.", "updated"),
+        entry("ext_other", "Other.", "custom kind"),
+    ]);
+    let one = "<div class=\"notice notice-success is-dismissible settings-error\" id=\"setting-error-ext_saved\"><p><strong>Saved.</strong></p></div>";
+    let two = "<div class=\"notice notice-success is-dismissible settings-error\" id=\"setting-error-ext_odd\"><p><strong>Odd.</strong></p></div>";
+    let three = "<div class=\"notice is-dismissible settings-error custom kind\" id=\"setting-error-ext_other\"><p><strong>Other.</strong></p></div>";
+    assert_eq!(notices, format!("{one}{two}{three}"));
+}

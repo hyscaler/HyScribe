@@ -295,6 +295,10 @@ pub struct State {
     pub vars: BTreeMap<String, String>,
     /// What the plugin answered the request with, the last answer kept.
     pub answer: Option<Answer>,
+    /// `add_settings_error()`: the setting, code, message and type of each.
+    pub settings_errors: Vec<(String, String, String, String)>,
+    /// What `settings_errors()` prints: the host's markup for each entry.
+    pub settings_notice: String,
     /// `$wpdb->prefix` (SDK 0.7).
     pub prefix: String,
     /// `$wpdb->get_charset_collate()`.

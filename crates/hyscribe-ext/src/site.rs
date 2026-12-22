@@ -562,6 +562,9 @@ pub trait Site: Send + Sync {
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
+    /// What `settings_errors()` prints for `errors`, each its setting, code,
+    /// message and type (SDK 0.9): a notice each, as core prints it.
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8>;
     /// `wp_insert_post( $postarr )` of `new`, its keys, values and grants
     /// checked: the post's ID.
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String>;

@@ -1207,6 +1207,33 @@ fn admin_pages_and_settings() {
     let away = Answer::Redirect("/x".into(), 301, "WordPress".into());
     host.state(|state| assert_eq!(state.answer, Some(away)));
     assert!(admin::SUBMIT_BUTTON.contains("value=\"Save Changes\"  />"));
+    // Settings errors (SDK 0.9): kept in the order added, read by setting,
+    // printed as the host's notices when any is read.
+    assert_eq!(admin::settings_errors(""), Vec::<u8>::new());
+    assert_eq!(admin::add_settings_error("one", "a", "A", "error"), Ok(()));
+    assert_eq!(
+        admin::add_settings_error("two", "b", "B", "success"),
+        Ok(())
+    );
+    host.state(|state| state.settings_notice = "<notice>".into());
+    let a = (
+        "one".to_string(),
+        "a".to_string(),
+        "A".to_string(),
+        "error".to_string(),
+    );
+    let b = (
+        "two".to_string(),
+        "b".to_string(),
+        "B".to_string(),
+        "success".to_string(),
+    );
+    assert_eq!(admin::get_settings_errors("one"), vec![a.clone()]);
+    assert_eq!(admin::get_settings_errors(""), vec![a, b]);
+    assert_eq!(admin::get_settings_errors("three"), Vec::new());
+    assert_eq!(admin::settings_errors("two"), b"<notice>".to_vec());
+    assert_eq!(admin::settings_errors(""), b"<notice>".to_vec());
+    assert_eq!(admin::settings_errors("three"), Vec::<u8>::new());
 }
 
 /// A route's answers (SDK 0.5): a response of a status, headers and data,

@@ -217,7 +217,18 @@ pub(crate) struct Shared {
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
     /// Whether a `post-content` call is rendering a post.
     rendering: AtomicBool,
+    /// `$wp_settings_errors`: each extension's own entries, by its place.
+    settings_errors: Mutex<Vec<(usize, SettingsError)>>,
 }
+
+/// An `add_settings_error()` entry: the setting, the code, the message and
+/// the type.
+pub(crate) type SettingsError = (String, String, String, String);
+
+/// The most entries of `$wp_settings_errors` one extension adds in a
+/// request, and the bytes of a message.
+const MAX_SETTINGS_ERRORS: usize = 32;
+const MAX_SETTINGS_MESSAGE: usize = 4096;
 
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
@@ -261,6 +272,7 @@ impl Request {
             personal: AtomicBool::new(false),
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
+            settings_errors: Mutex::default(),
         }))
     }
 
@@ -849,6 +861,29 @@ impl Shared {
         }
         *slot = Some(answer);
         true
+    }
+
+    /// `add_settings_error()` for the extension at `me`: refused past the
+    /// bounds of one request.
+    pub(crate) fn add_settings_error(&self, me: usize, error: SettingsError) -> Result<(), String> {
+        let mut errors = lock(&self.settings_errors);
+        let own = errors.iter().filter(|(at, _)| *at == me).count();
+        if own >= MAX_SETTINGS_ERRORS || error.2.len() > MAX_SETTINGS_MESSAGE {
+            return Err(format!(
+                "at most {MAX_SETTINGS_ERRORS} settings errors a request, of {MAX_SETTINGS_MESSAGE} bytes of message"
+            ));
+        }
+        errors.push((me, error));
+        Ok(())
+    }
+
+    /// `get_settings_errors( $setting )` of the extension at `me`, in the
+    /// order added: every one for an empty `setting`.
+    pub(crate) fn settings_errors(&self, me: usize, setting: &str) -> Vec<SettingsError> {
+        let errors = lock(&self.settings_errors);
+        let own = errors.iter().filter(|(at, _)| *at == me);
+        let named = own.filter(|(_, error)| setting.is_empty() || error.0 == setting);
+        named.map(|(_, error)| error.clone()).collect()
     }
 
     /// Marks the answer as one visitor's ([`Sending::personal`]).

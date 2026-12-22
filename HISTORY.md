@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Forms posted to an extension's admin page
+
+- An extension's admin page now answers a `POST` as `admin.php` does: its `load-{$page_hook}` action reads the form (`$_POST`, and `$_FILES` of a multipart one with the files' bytes through `uploaded()`), checks its own nonce and the user's capability, saves, and ends the request with `wp_die()` or a redirect, or the page prints below. Core's own actions still come first, and a page's capability is checked before its load action on a `POST` too; a page asked with arguments beside `page` is served with them in `$_GET`
+- SDK 0.9 adds `add_settings_error()`, `get_settings_errors()` and `settings_errors()` for the extension's own settings errors of a request, at most 32 of 4096 bytes of message each, for a setting that is an option of its manifest or a group it registered
+- Tests: the test extension's top page over urlencoded and multipart forms, an expired nonce, an editor refused, a form that stays and one that redirects, checked against PHP's answers for the plugin it stands in for; the bounds and refusals of the settings errors
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

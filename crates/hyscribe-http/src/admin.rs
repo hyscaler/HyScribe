@@ -86,15 +86,24 @@ pub(crate) fn is_admin(path: &str) -> bool {
     (path == "/hs-admin" || path.starts_with("/hs-admin/")) && screen
 }
 
+/// Whether a POST to `uri` may be one to an extension's admin page: an admin
+/// screen asked with a `page`, whose multipart body its `$_POST` and `$_FILES`
+/// are read from.
+pub(crate) fn takes_page_form(uri: &Uri) -> bool {
+    let route = hyscribe_phpser::parse_str(uri.query().unwrap_or_default().as_bytes());
+    is_admin(uri.path()) && route.get_str("page").is_some_and(|page| !page.is_empty())
+}
+
 /// The answer to a request for an admin screen, a POST or not, from the
 /// connection's `peer`; `form` is `$_POST`, `None` for a body only PHP
-/// reads, and `files` `$_FILES`.
+/// reads, and `files` `$_FILES`. `held` is the `$_FILES` and the files that
+/// arrived of a multipart POST to an extension's page.
 pub(crate) async fn respond(
     site: &Arc<Site>,
     uri: Uri,
     headers: HeaderMap,
     (post, peer): (bool, Option<std::net::IpAddr>),
-    (form, files): (Option<Value>, crate::uploads::Files),
+    (form, files, held): (Option<Value>, crate::uploads::Files, Held),
 ) -> Response {
     let site = Arc::clone(site);
     let (now, handle) = (now(), Handle::current());
@@ -115,6 +124,7 @@ pub(crate) async fn respond(
                 post,
                 form: form.as_ref(),
                 files: &files,
+                held: &held,
                 ip,
             };
             answer(&site, &asked, now, handle)
@@ -122,6 +132,10 @@ pub(crate) async fn respond(
         .await,
     )
 }
+
+/// The `$_FILES` of a multipart POST to an extension's page, and the bytes
+/// of the files that arrived.
+pub(crate) type Held = Option<(Value, crate::extensions::Uploads)>;
 
 /// An admin request as read.
 struct Asking<'a> {
@@ -134,6 +148,9 @@ struct Asking<'a> {
     form: Option<&'a Value>,
     /// `$_FILES`, by field.
     files: &'a [(Vec<u8>, crate::uploads::Sent)],
+    /// `$_FILES` and the files that arrived, of a multipart POST to an
+    /// extension's page, which the extensions read.
+    held: &'a Held,
     /// `$_SERVER['REMOTE_ADDR']`.
     ip: Vec<u8>,
 }
@@ -501,21 +518,18 @@ impl MenuUser for Admin<'_> {
     }
 }
 
-/// The `page` an extension's admin page is asked with, alone, or under
-/// Settings also with the `settings-updated` a save sends it back with.
+/// The `page` an extension's admin page is asked with, beside any other
+/// argument its callbacks read from `$_GET`, but a `settings-updated`, which
+/// only a Settings page is sent back with.
 fn page_argument(screen: &str, query: &str) -> Option<String> {
-    let mut page = None;
-    for (key, value) in query_strings(query)? {
-        match key.as_str() {
-            "page" => page = Some(value),
-            "settings-updated" if screen == "options-general" => {}
-            _ => return None,
-        }
-    }
-    page
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
+    let page = get.get_str("page").and_then(Value::as_bytes)?;
+    let back = get.get_str("settings-updated").is_some();
+    let page = String::from_utf8(page.to_vec()).ok()?;
+    (screen == "options-general" || !back).then_some(page)
 }
 
-/// An active extension's admin page asked with `page` alone under
+/// An active extension's admin page asked with a `page` under
 /// `screen` (`admin`, or a core menu's file), as `admin.php` serves it:
 /// the access check first, then its callback if it is on the page's hook
 /// for the user; `None` for a page no active extension has.
@@ -571,6 +585,29 @@ fn extension_screen(
     let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
     let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
     Some(served(admin, Answer::from_page(page)))
+}
+
+/// An extension's admin page asked by `POST`, as `admin.php` serves it: its
+/// `load-{$page_hook}` action reads the form, then the page prints; none for
+/// any other screen, which only an action of its own takes a POST to.
+fn posted(
+    admin: &Admin,
+    path: &str,
+    request_uri: &str,
+    (url, origin, browser): (&str, &str, &Browser),
+) -> Option<Response> {
+    let screen = path.strip_prefix("/hs-admin/").unwrap_or_default();
+    let canonical =
+        String::from_utf8_lossy(&remove_query_arg(&REMOVABLE, url.as_bytes())).into_owned();
+    let raw = String::from_utf8_lossy(&stripslashes(request_uri.as_bytes())).into_owned();
+    let query = raw.split_once('?').map_or("", |(_, query)| query);
+    let request = Request {
+        canonical: &canonical,
+        origin,
+        uri: request_uri,
+        browser,
+    };
+    extension_screen(admin, screen, query, &request)
 }
 
 /// `do_action( "load-{$page_hook}" )` before an extension's page prints
@@ -2617,8 +2654,12 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
         let uri = asking.uri.path_and_query().map_or("", |uri| uri.as_str());
         let form = asking.form.cloned().unwrap_or(Value::Array(Vec::new()));
         let held = (asking.headers, asking.ip.clone());
-        let globals = crate::extensions::globals(site, held, (uri, form), Value::Array(Vec::new()));
-        running.superglobals.set((globals, Vec::new()));
+        let (files, uploads) = match asking.held {
+            Some((files, uploads)) => (files.clone(), uploads.clone()),
+            None => (Value::Array(Vec::new()), Vec::new()),
+        };
+        let globals = crate::extensions::globals(site, held, (uri, form), files);
+        running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {
         let get = parse_str(uri.query().unwrap_or_default().as_bytes());
@@ -2686,7 +2727,6 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post && !installs && !decides => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2737,8 +2777,12 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     return with_cookies(answer, renewed);
                 }
                 let render = |admin: &Admin| {
-                    screen(admin, uri.path(), &requested, &url, &origin, &browser)
-                        .unwrap_or_else(not_ported)
+                    // A POST no action claims is an extension's page's alone.
+                    let answered = match post {
+                        true => posted(admin, uri.path(), &requested, (&url, &origin, &browser)),
+                        false => screen(admin, uri.path(), &requested, &url, &origin, &browser),
+                    };
+                    answered.unwrap_or_else(not_ported)
                 };
                 match &site.writer {
                     Some(writer) => {

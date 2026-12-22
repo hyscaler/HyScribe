@@ -404,24 +404,32 @@ pub(crate) fn superglobals(
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
     (uri, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
-    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
-    let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
-    let form = boundary.and_then(|boundary| crate::multipart::read(body, boundary));
     let empty = || Value::Array(Vec::new());
-    let (post, files, uploads) = match form {
-        Some(form) => {
-            let (files, arrived) = form.files(site.upload_max());
-            let named = arrived.iter().enumerate();
-            let uploads =
-                named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
-            (form.post(), files, uploads.collect())
-        }
+    let (post, files, uploads) = match post.then(|| form(site, headers, body)).flatten() {
+        Some(form) => form,
         None if post => (crate::trackback::form(headers, body), empty(), Vec::new()),
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
     let superglobals = globals(site, (headers, remote), (uri, post), files);
     (superglobals, uploads)
+}
+
+/// `$_POST`, `$_FILES` and the files that arrived, by their `tmp_name`, of
+/// a `multipart/form-data` body as PHP reads it with `UPLOAD_MAX_SIZE` as
+/// `upload_max_filesize`; `None` for another body, or one it cannot read.
+pub(crate) fn form(
+    site: &Site,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Option<(Value, Value, Uploads)> {
+    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
+    let form = crate::multipart::read(body, kind.and_then(crate::multipart::boundary)?)?;
+    let (files, arrived) = form.files(site.upload_max());
+    let named = arrived.iter().enumerate();
+    let uploads =
+        named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
+    Some((form.post(), files, uploads.collect()))
 }
 
 /// The superglobals of a request from `remote` to `uri`, its path and
@@ -1499,6 +1507,10 @@ impl hyscribe_ext::Site for Live {
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
         let fields = lock(&self.3.0).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))
+    }
+
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8> {
+        hyscribe_admin::settings::extension_notices(errors).into_bytes()
     }
 
     /// Served in an action as the user acting; `wp_insert_post_data` fires on

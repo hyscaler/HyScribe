@@ -65,6 +65,14 @@ fn asset_path(state: &State, slug: &str, src: &str) -> String {
     format!("{}/{slug}/{src}", folder(&state.themes, slug))
 }
 
+/// The address of `src` for `asset_path()`, none for a handle without one.
+fn asset_url(state: &State, slug: &str, src: &str) -> String {
+    if src.is_empty() {
+        return String::new();
+    }
+    format!("/wp-content/{}", asset_path(state, slug, src))
+}
+
 /// The conditionals of the request rather than its page (SDK 0.8),
 /// answered anywhere in it.
 const REQUEST: [&str; 6] = [
@@ -859,10 +867,7 @@ impl Theme {
         if state.scripts.needs_itself(&asset.handle, &asset.deps) {
             return Err(format!("{} would need itself", asset.handle));
         }
-        let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
-        let src = src.map_or(String::new(), |src| {
-            format!("/wp-content/{}", asset_path(&state, slug, src))
-        });
+        let src = asset_url(&state, slug, &asset.src);
         let version = asset.version.as_deref().unwrap_or_default();
         let scripts = &mut state.scripts;
         scripts.register_script(&asset.handle, &src, &asset.deps, version);
@@ -987,10 +992,7 @@ impl Theme {
         {
             match call {
                 AdminAsset::Register(slug, asset) => {
-                    let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
-                    let src = src.map_or(String::new(), |src| {
-                        format!("/wp-content/{}", asset_path(&state, slug, src))
-                    });
+                    let src = asset_url(&state, slug, &asset.src);
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {
                         assets.register_style(&asset.handle, &src, version);

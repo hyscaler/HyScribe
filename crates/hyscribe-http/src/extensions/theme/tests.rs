@@ -3859,3 +3859,20 @@ async fn a_block_theme_s_first_view_keeps_the_custom_css_lookup() {
         assert_eq!(written, [kept], "{visit}");
     }
 }
+
+/// A file's address is under its package's folder, none without a file.
+#[test]
+fn an_asset_without_a_file_has_no_address() {
+    let theme = Theme::default();
+    lock(&theme.0).themes = ["child".into(), "child".into()];
+    let state = lock(&theme.0);
+    assert_eq!(asset_url(&state, "child", ""), "");
+    assert_eq!(
+        asset_url(&state, "child", "a.js"),
+        "/wp-content/themes/child/a.js"
+    );
+    assert_eq!(
+        asset_url(&state, "plug", "a.js"),
+        "/wp-content/plugins/plug/a.js"
+    );
+}

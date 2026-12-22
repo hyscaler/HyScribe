@@ -43,7 +43,9 @@ async fn helpers_run_the_host_s_ports() {
 }
 
 /// The page of a request HyScribe does not handle is the one the `501`
-/// middleware draws, whole, for an extension to send as it is.
+/// middleware draws, whole, for an extension to send as it is. PHP has no
+/// counterpart: its not handled page is HyScribe's own, so this is compared
+/// with the host's page, not a golden.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_not_handled_page_is_the_host_s_own() {
     let site = crate::tests::oracle_site().await;

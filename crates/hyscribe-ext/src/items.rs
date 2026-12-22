@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 34] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -54,6 +54,7 @@ const LISTS: [(&str, List); 33] = [
     ("headers.send", |g| &mut g.send_headers),
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
+    ("users.write", |g| &mut g.user_writes),
     ("constants.read", |g| &mut g.constants),
     ("uploads.files", |g| &mut g.upload_files),
     ("uploads.folders", |g| &mut g.upload_folders),
@@ -64,11 +65,12 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
+    ("users.login_write", |g| &mut g.login_write),
     ("database.personal", |g| &mut g.database.personal),
 ];
 
@@ -112,7 +114,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 42] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -151,6 +153,8 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
     ("users.meta", "User meta it reads"),
+    ("users.write", "User fields it writes"),
+    ("users.login_write", "Sign in names it changes"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("database.own", "Database tables it creates"),
@@ -184,6 +188,8 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
                 .into()
         }
         "users.logins" => "sign in names".into(),
+        "users.write" => format!("{name} of any user"),
+        "users.login_write" => crate::grants::LOGIN_WRITE.into(),
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -223,6 +229,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     match key {
         "hooks.sensitive" | "http.hosts" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "users.write" | "users.login_write" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -373,6 +380,8 @@ fn every_field(grants: Grants, tables: Tables) {
         profiles: _,
         logins: _,
         user_meta: _,
+        user_writes: _,
+        login_write: _,
         hash_schemes: _,
         image_sizes: _,
         database: _,

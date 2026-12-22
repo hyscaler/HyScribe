@@ -84,14 +84,34 @@ pub(crate) fn secret_option(name: &[u8]) -> bool {
 }
 
 /// Fields of a post, comment or user an action never hands an extension:
-/// secrets, and the commenter's address and IP, which are personal.
-const WITHHELD: [&[u8]; 5] = [
+/// secrets, and the commenter's and the user's address and the commenter's
+/// IP, which are personal.
+const WITHHELD: [&[u8]; 6] = [
     b"post_password",
     b"comment_author_email",
     b"comment_author_IP",
     b"user_pass",
     b"user_activation_key",
+    b"user_email",
 ];
+
+/// `value` without the [`WITHHELD`] fields, at any depth: a user's
+/// `WP_User` holds its row in `data`.
+fn withheld(value: Value) -> Value {
+    let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));
+    let strip = |entries: Vec<(Key, Value)>| {
+        let kept = entries.into_iter().filter(keep);
+        kept.map(|(key, value)| (key, withheld(value))).collect()
+    };
+    match value {
+        Value::Object { class, properties } => Value::Object {
+            class,
+            properties: strip(properties),
+        },
+        Value::Array(entries) => Value::Array(strip(entries)),
+        other => other,
+    }
+}
 
 /// What an extension is given of an action: nothing of a secret option or
 /// user meta key, and the arguments without the withheld fields.
@@ -110,16 +130,7 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));
-    let args = args.into_iter().map(|arg| match arg {
-        Value::Object { class, properties } => Value::Object {
-            class,
-            properties: properties.into_iter().filter(keep).collect(),
-        },
-        Value::Array(entries) => Value::Array(entries.into_iter().filter(keep).collect()),
-        other => other,
-    });
-    Some(args.collect())
+    Some(args.into_iter().map(withheld).collect())
 }
 
 /// `do_action( $hook, ...$args )` from within `write`: the callbacks run

@@ -120,6 +120,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -312,6 +313,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
@@ -541,6 +543,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -633,6 +636,7 @@ async fn requests_go_through_the_site_s_client() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -656,6 +660,7 @@ async fn requests_go_through_the_site_s_client() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -686,6 +691,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -722,6 +728,7 @@ async fn auth_answers_for_the_logged_in_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     ));
     let can = async |capability: &'static str| {
         asked(&live, move |live| live.user_can(capability, &[])).await
@@ -749,6 +756,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -773,6 +781,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -798,6 +807,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -814,6 +824,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -837,6 +848,7 @@ fn user_options_are_the_current_user_s() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         )
     };
     assert_eq!(live(None).current(), 0);
@@ -864,6 +876,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -994,6 +1007,7 @@ fn posting() -> Posting {
         secret: None,
         shown: Shown::default(),
         uploads: None,
+        sessions: None,
     }
 }
 
@@ -1210,6 +1224,7 @@ async fn a_query_fails_with_its_statement() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
         let mut write = writer.begin().await.unwrap();
@@ -1297,6 +1312,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     (writer, Arc::new(live))
 }
@@ -1315,6 +1331,80 @@ async fn asked<T: Send + 'static>(
 fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String> {
     let call = hyscribe_ext::ContextCall::Get(name.into(), args.to_vec());
     live.context(&call, &|_| false)
+}
+
+/// Each profile field reaches its own column or meta key; a changed login
+/// ends the user's sessions, an unchanged or refused one ends none, and
+/// none changes where there are no sessions to end.
+#[tokio::test(flavor = "multi_thread")]
+async fn users_are_written_through_wordpress_s_functions() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, mut live) = scratch(Theme::new(false), None).await;
+    let login = |live: &Arc<Live>, login: &'static str| {
+        let live = live.clone();
+        async move { asked(&live, move |live| live.update_login(1, login)).await }
+    };
+    assert_eq!(login(&live, "robert").await, Err(NO_SESSIONS.into()));
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Sessions::new(dir.path()));
+    Arc::get_mut(&mut live).unwrap().10 = Some(sessions.clone());
+    let origin = hyscribe_auth::sessions::Origin {
+        ip: b"",
+        ua: b"",
+        login: crate::now(),
+    };
+    let later = crate::now() + 3600;
+    sessions.create(1, later, &origin).unwrap();
+    let written = asked(&live, |live| {
+        let fields = [
+            ("display_name", "Display"),
+            ("user_nicename", "nice"),
+            ("user_url", "http://url.test"),
+            ("first_name", "First"),
+            ("last_name", "Last"),
+            ("nickname", "Nick"),
+            ("description", "Words"),
+        ];
+        let fields = fields.map(|(field, value)| (field.to_string(), value.to_string()));
+        let email = [("user_email".to_string(), "e@a.test".to_string())];
+        (
+            live.update_user(1, &fields),
+            live.update_user(999, &fields),
+            live.update_user(1, &email),
+        )
+    });
+    let (done, missing, email) = written.await;
+    assert_eq!(done, Ok(Ok(1)));
+    assert_eq!(missing, Ok(Err("invalid_user_id".into())));
+    assert_eq!(email, Err("user_email is not a profile field".into()));
+    let read = async || {
+        let mut write = writer.begin().await.unwrap();
+        write.user(1).await.unwrap().unwrap()
+    };
+    let (_, row) = read().await;
+    let columns = [row.display_name, row.nicename, row.url, row.email];
+    let expected = [
+        "Display",
+        "nice",
+        "http://url.test",
+        "admin@default-install.test",
+    ];
+    assert_eq!(columns, expected.map(|text| text.as_bytes().to_vec()));
+    let meta = asked(&live, |live| {
+        ["first_name", "last_name", "nickname", "description"]
+            .map(|key| live.get_meta(ObjectKind::User, 1, key).unwrap())
+    });
+    let expected = ["First", "Last", "Nick", "Words"].map(|value| vec![text(value)]);
+    assert_eq!(meta.await, expected);
+    assert_eq!(login(&live, "admin").await, Ok(Ok(1)));
+    assert_eq!(
+        login(&live, "ab").await,
+        Ok(Err("user_login_too_short".into()))
+    );
+    assert_eq!(sessions.count(1, crate::now()), 1);
+    assert_eq!(login(&live, "robert").await, Ok(Ok(1)));
+    assert_eq!(sessions.count(1, crate::now()), 0);
+    assert_eq!(read().await.0, b"robert");
 }
 
 /// `wp_hash()` with a plugin's scheme signs under `secret_key`, drawn and
@@ -1373,6 +1463,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
@@ -1389,6 +1480,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         Some(Secret::new("sk")),
         Arc::default(),
+        None,
     );
     assert_eq!(
         configured.context(&call, &|_| false),
@@ -1416,6 +1508,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let acting = Arc::new(acting);
     let reads_only = async {
@@ -1505,6 +1598,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
@@ -1538,6 +1632,7 @@ async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Wr
         Arc::default(),
         None,
         Arc::default(),
+        None,
     )
 }
 
@@ -1647,6 +1742,7 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     ));
     let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
     let drawn = rand(Vec::new()).await.unwrap();
@@ -1809,6 +1905,7 @@ async fn a_page_view_reads_on_the_read_session() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let own = BTreeSet::new();
     let read = BTreeSet::from(["options".to_string()]);
@@ -1908,6 +2005,7 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
     assert_eq!(next.await.unwrap(), None);

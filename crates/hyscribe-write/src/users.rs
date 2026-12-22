@@ -181,8 +181,89 @@ pub async fn wp_insert_user(write: &mut Write<'_>, data: &UserData) -> Result<u6
         _ => Pass::Hashed(Ok(String::from_utf8_lossy(pass).into_owned())),
     };
     let mut steps = Steps::new(write);
-    let id = insert(&mut steps, data, pass).await;
+    let id = insert(&mut steps, data, pass, given(data)).await;
     steps.finish(id)
+}
+
+/// The keys of `$userdata` a caller gives, in the order `wp_insert_user()`
+/// reads an `ArrayAccess` one.
+fn given(data: &UserData) -> Vec<(String, Value)> {
+    let fields = [
+        ("user_pass", &data.user_pass),
+        ("user_login", &data.user_login),
+        ("user_nicename", &data.user_nicename),
+        ("user_url", &data.user_url),
+        ("user_email", &data.user_email),
+        ("display_name", &data.display_name),
+        ("nickname", &data.nickname),
+        ("first_name", &data.first_name),
+        ("last_name", &data.last_name),
+        ("description", &data.description),
+        ("rich_editing", &data.rich_editing),
+        ("syntax_highlighting", &data.syntax_highlighting),
+        ("infinite_scrolling", &data.infinite_scrolling),
+        ("comment_shortcuts", &data.comment_shortcuts),
+        ("admin_color", &data.admin_color),
+        ("use_ssl", &data.use_ssl),
+        ("user_registered", &data.user_registered),
+        ("user_activation_key", &data.user_activation_key),
+        ("show_admin_bar_front", &data.show_admin_bar_front),
+        ("role", &data.role),
+        ("locale", &data.locale),
+    ];
+    let mut given = vec![("ID".to_string(), Value::Int(data.id.cast_signed()))];
+    for (key, field) in fields {
+        let field = field.as_ref().map(|value| Value::String(value.clone()));
+        given.extend(field.map(|value| (key.to_string(), value)));
+    }
+    let meta = data
+        .meta_input
+        .iter()
+        .map(|(key, value)| (Key::String(key.clone().into_bytes()), value.clone()));
+    let meta = (!data.meta_input.is_empty()).then(|| Value::Array(meta.collect()));
+    given.extend(meta.map(|meta| ("meta_input".to_string(), meta)));
+    given
+}
+
+/// `do_action( 'profile_update', $user_id, $old_user_data, $userdata )`,
+/// which an update fires last; the old user is read only for an extension
+/// on it.
+const PROFILE_UPDATE: &str = "profile_update";
+
+/// Fires [`PROFILE_UPDATE`] for user `id`, `before` as `get_userdata()`
+/// read it before the update.
+async fn profile_update(
+    steps: &mut Steps<'_, '_, Error>,
+    id: u64,
+    before: Option<Value>,
+    raw: Vec<(String, Value)>,
+) {
+    let Some(before) = before else { return };
+    let raw = raw
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.into_bytes()), value));
+    let args = vec![
+        Value::Int(id.cast_signed()),
+        before,
+        Value::Array(raw.collect()),
+    ];
+    let fire = async |w: &mut Write<'_>| {
+        crate::actions::do_action(w, PROFILE_UPDATE, args);
+        Ok::<(), Error>(())
+    };
+    steps.run(fire).await;
+}
+
+/// `get_userdata()` of the user `found` before an update, while an
+/// extension is on [`PROFILE_UPDATE`].
+async fn before_update(
+    steps: &mut Steps<'_, '_, Error>,
+    id: u64,
+    found: Option<&(Vec<u8>, UserFields)>,
+) -> Option<Value> {
+    let (login, row) = found.filter(|_| crate::actions::fired(PROFILE_UPDATE))?;
+    let read = async |w: &mut Write<'_>| roles::wp_user(w, id, (login, row)).await;
+    Some(steps.run(read).await)
 }
 
 /// The password `wp_insert_user()` stores.
@@ -200,6 +281,7 @@ async fn insert(
     steps: &mut Steps<'_, '_, Error>,
     data: &UserData,
     pass: Pass<'_>,
+    raw: Vec<(String, Value)>,
 ) -> Result<u64, Error> {
     let hash = match pass {
         Pass::Plain(pass) => hash_password(pass).map(Some),
@@ -211,6 +293,7 @@ async fn insert(
         id => step!(steps, user(id)),
     };
     let hash = steps.keep(hash.map_err(Error::Random));
+    let before = before_update(steps, data.id, found.as_ref()).await;
     let old = match data.id {
         0 => None,
         _ => Some(found.ok_or(Error::Refused("invalid_user_id"))?.1),
@@ -324,6 +407,7 @@ async fn insert(
     if old.is_none() {
         update_user_count(steps).await;
     }
+    profile_update(steps, id, before, raw).await;
     Ok(id)
 }
 
@@ -409,6 +493,20 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         .clone()
         .filter(|email| *email != addslashes(&user.email));
     let mut merged = data.clone();
+    // `$user`, the row and the meta below as `wp_update_user()` reads them.
+    let column = |key: &str, value: &[u8]| (key.to_string(), Value::String(addslashes(value)));
+    let mut own = vec![
+        column("ID", data.id.to_string().as_bytes()),
+        column("user_login", &login),
+        column("user_pass", user.pass.as_bytes()),
+        column("user_nicename", &user.nicename),
+        column("user_email", &user.email),
+        column("user_url", &user.url),
+        column("user_registered", user.registered.as_bytes()),
+        column("user_activation_key", user.activation_key.as_bytes()),
+        column("user_status", b"0"),
+        column("display_name", &user.display_name),
+    ];
     // `add_magic_quotes()` on the user's own values.
     let fill = |field: &mut Option<Vec<u8>>, value: &[u8]| {
         field.get_or_insert_with(|| addslashes(value));
@@ -441,9 +539,11 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         let values = steps.run(async |w| get_metadata(w, Meta::User, data.id, key).await);
         let values = values.await;
         let value = values.first().map(Value::to_php_string).unwrap_or_default();
+        own.push(column(key, &value));
         fill(field, &value);
     }
-    let id = insert(steps, &merged, Pass::Hashed(pass)).await?;
+    let raw = merge(own, &given(data));
+    let id = insert(steps, &merged, Pass::Hashed(pass), raw).await?;
     Ok(Updated {
         id,
         login,
@@ -451,6 +551,76 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
         password_changed: changed.is_some(),
         new_email,
     })
+}
+
+/// `update_login( $id, $new_login )`: the user's sign in name changed as
+/// the Change Username plugin changes it, after its checks: between 3 and
+/// 60 characters, kept whole by `sanitize_user( $login, true )`, not in the
+/// `illegal_user_logins` filter's list and no user's yet, as the database
+/// compares names. Their nicename and display name follow where they were
+/// the old login. Then [`PROFILE_UPDATE`] fires, given the user before and
+/// `ID` and `user_login`. Whether it changed: not when the login is the
+/// user's own already. The caller ends the sessions of a user it changed,
+/// which the old login signed.
+pub async fn update_login(write: &mut Write<'_>, id: u64, login: &[u8]) -> Result<bool, Error> {
+    let mut steps = Steps::new(write);
+    let renamed = rename(&mut steps, id, login).await;
+    steps.finish(renamed)
+}
+
+async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Result<bool, Error> {
+    let found = step!(steps, user(id));
+    let Some((old, _)) = &found else {
+        return Err(Error::Refused("invalid_user_id"));
+    };
+    if old == login {
+        return Ok(false);
+    }
+    let length = mb_strlen(login);
+    if length < 3 {
+        return Err(Error::Refused("user_login_too_short"));
+    }
+    if length > 60 {
+        return Err(Error::Refused("user_login_too_long"));
+    }
+    if !register::validate_username(login) {
+        return Err(Error::Refused("invalid_username"));
+    }
+    if illegal(steps, login).await {
+        return Err(Error::Refused("invalid_username"));
+    }
+    if step!(steps, user_id_by_login(login)).is_some() {
+        return Err(Error::Refused("existing_user_login"));
+    }
+    let before = before_update(steps, id, found.as_ref()).await;
+    step!(steps, rename_user(id, old, login));
+    let raw = vec![
+        ("ID".to_string(), Value::Int(id.cast_signed())),
+        ("user_login".to_string(), Value::String(login.to_vec())),
+    ];
+    profile_update(steps, id, before, raw).await;
+    Ok(true)
+}
+
+/// Whether `login` is in the `illegal_user_logins` filter's list, compared
+/// without case.
+async fn illegal(steps: &mut Steps<'_, '_, Error>, login: &[u8]) -> bool {
+    const HOOK: &str = "illegal_user_logins";
+    if !crate::actions::fired(HOOK) {
+        return false;
+    }
+    let listed = async |w: &mut Write<'_>| {
+        let none = Value::Array(Vec::new());
+        Ok::<_, Error>(crate::actions::apply_filters(w, HOOK, none, Vec::new()))
+    };
+    // `(array)` of the answer: a list's values, or the answer alone.
+    let listed = match steps.run(listed).await {
+        Value::Array(names) => names.into_iter().map(|(_, name)| name).collect(),
+        name => vec![name],
+    };
+    listed
+        .iter()
+        .any(|name| name.to_php_string().eq_ignore_ascii_case(login))
 }
 
 /// A password reset key kept for a user, for the mail that carries it.

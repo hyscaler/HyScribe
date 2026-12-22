@@ -15,9 +15,10 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers`, the
 /// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// (ADR 0032), and the profile fields and sign in names it writes
+/// (`users`).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -694,6 +695,7 @@ world plugin {
     import transactions;
     import core-indexes;
     import image-sizes;
+    import users;
     export guest;
 }
 
@@ -1072,4 +1074,25 @@ interface image-sizes {
     /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
     /// or a list of two positions. In `init` only.
     add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
+}
+
+/// A user's profile fields and sign in name (0.9), written as PHP writes
+/// them, for any user once the grant is approved, as PHP lets a plugin. An
+/// update or a change PHP refuses answers its `WP_Error` code.
+interface users {
+    use types.{sdk-error};
+
+    /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
+    /// field `[users] write` names (`display_name`, `user_nicename`,
+    /// `user_url`, `first_name`, `last_name`, `nickname` or `description`)
+    /// and its value slashed, as PHP takes it: sanitized, the nicename made
+    /// unique, `profile_update` fired. The user's ID.
+    update-user: func(id: u64, fields: list<tuple<string, string>>) -> result<result<u64, string>, sdk-error>;
+    /// The user `id`'s sign in name changed to `login` under `[users]
+    /// login_write`, as the Change Username plugin changes it: between 3 and
+    /// 60 characters, as `sanitize_user( $login, true )` keeps it, allowed by
+    /// `illegal_user_logins` and no user's yet; the nicename and display
+    /// name follow where they were the old login, `profile_update` fires and
+    /// every session of the user ends. The user's ID.
+    update-login: func(id: u64, login: string) -> result<result<u64, string>, sdk-error>;
 }

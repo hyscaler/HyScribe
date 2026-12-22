@@ -226,6 +226,12 @@ impl Site for Quiet {
     fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
         Ok(0)
     }
+    fn update_user(&self, _: u64, _: &[(String, String)]) -> Result<Result<u64, String>, String> {
+        Ok(Ok(0))
+    }
+    fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, String> {
+        Ok(Ok(0))
+    }
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Ok(false)
     }
@@ -321,7 +327,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
+             document_title_parts document_title wp_robots ext_posts ext_users ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
@@ -387,6 +393,8 @@ pub fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
+        user_writes: names("user_nicename user_url first_name last_name nickname description"),
+        login_write: true,
         hash_schemes: names("ext_scheme"),
         image_sizes: names("ext_wide ext_crop ext_corner"),
         database: hyscribe_ext::Tables {

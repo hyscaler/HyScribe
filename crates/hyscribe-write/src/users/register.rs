@@ -46,7 +46,7 @@ pub fn registration_failed(admin_email: &[u8]) -> Rejected {
 
 /// `validate_username()` of a login as given: it keeps every character
 /// `sanitize_user( $login, true )` keeps, and is not `empty()`.
-fn validate_username(login: &[u8]) -> bool {
+pub(super) fn validate_username(login: &[u8]) -> bool {
     let strict = sanitize_user_strict(login);
     strict == login && !is_empty_string(&strict)
 }

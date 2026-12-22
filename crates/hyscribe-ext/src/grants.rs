@@ -77,6 +77,11 @@ pub struct Grants {
     /// `[users] meta`: the user meta keys of its own it reads, a name or a
     /// prefix ending in `*`, of the users `profiles` would show.
     pub user_meta: BTreeSet<String>,
+    /// `[users] write`: the profile fields it writes with `wp_update_user()`,
+    /// each one of [`USER_FIELDS`] (SDK 0.9).
+    pub user_writes: BTreeSet<String>,
+    /// `[users] login_write`: it changes the names users sign in with.
+    pub login_write: bool,
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
@@ -398,6 +403,27 @@ pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
         .map(|(_, what)| *what)
 }
 
+/// The profile fields `[users] write` may name: those `wp_update_user()`
+/// sanitizes and stores as a column of `wp_users` or as user meta. Never
+/// the address, the password, the login or the roles.
+pub const USER_FIELDS: [&str; 7] = [
+    "display_name",
+    "user_nicename",
+    "user_url",
+    "first_name",
+    "last_name",
+    "nickname",
+    "description",
+];
+
+/// The fields of a user no extension writes through `wp_update_user()`:
+/// what signs them in, reaches them or decides what they may do.
+const KEPT_USER_FIELDS: [&str; 5] = ["user_email", "user_pass", "user_login", "role", "roles"];
+
+/// What `[users] login_write` gives, as the screens say it.
+pub(crate) const LOGIN_WRITE: &str =
+    "changes the names users sign in with, which signs them out everywhere";
+
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
@@ -601,6 +627,7 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -695,6 +722,14 @@ impl Grants {
                 self.user_meta.iter().cloned().collect(),
             ),
             (
+                "User fields it writes",
+                self.user_writes.iter().cloned().collect(),
+            ),
+            (
+                "Sign in names it changes",
+                login_write.into_iter().collect(),
+            ),
+            (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
             ),
@@ -737,6 +772,24 @@ impl Grants {
         }
         if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
             return Err(format!("{key} is user meta no extension reads"));
+        }
+        let fields = self.user_writes.iter();
+        if let Some(field) = fields
+            .clone()
+            .find(|field| KEPT_USER_FIELDS.contains(&field.as_str()))
+        {
+            return Err(format!(
+                "{field} is a user field no extension writes: [users] login_write changes the login"
+            ));
+        }
+        if let Some(field) = fields
+            .clone()
+            .find(|field| !USER_FIELDS.contains(&field.as_str()))
+        {
+            return Err(format!(
+                "{field} is not a field [users] write names: {}",
+                USER_FIELDS.join(", ")
+            ));
         }
         if let Some(cookie) = self.cookies.iter().find(|name| core_cookie(name)) {
             return Err(format!(
@@ -1072,6 +1125,20 @@ impl Grants {
         })?;
         allow(!login || self.logins, || {
             "[users] logins is not in the manifest".into()
+        })
+    }
+
+    /// `wp_update_user()` of the profile field `field`.
+    pub(crate) fn user_write(&self, field: &str) -> Result<(), String> {
+        allow(self.user_writes.contains(field), || {
+            format!("{field} is not under [users] write in the manifest")
+        })
+    }
+
+    /// A change of a user's sign in name.
+    pub(crate) fn login_write(&self) -> Result<(), String> {
+        allow(self.login_write, || {
+            "[users] login_write is not in the manifest".into()
         })
     }
 

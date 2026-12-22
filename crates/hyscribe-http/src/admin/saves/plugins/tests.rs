@@ -280,6 +280,25 @@ async fn an_activation_keeps_user_options_as_php() {
     .await;
 }
 
+/// An activation writing user 1's profile fields and sign in name writes
+/// PHP's rows and answers PHP's refusals.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_writes_users_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let writes = (&[][..], None, Some("user-writes"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-user-writes",
+        writes,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
 /// The date functions answer as PHP's in UTC and in a zone with summer time.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_activation_formats_dates_as_php() {
@@ -995,6 +1014,44 @@ async fn a_screen_activation_places_uploads() {
     assert!(location(&response).contains("activate=true"));
     let placed = dir.path().join("uploads/ext-placeholder.png");
     assert_eq!(std::fs::read(placed).unwrap(), picture);
+}
+
+/// An activation through the screen that changes the acting user's sign in
+/// name ends their session: the next screen asks them to log in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_sign_in_name_signs_the_user_out() {
+    use crate::admin::tests::{SAVES, location, send, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Value::String(b"user-writes".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let sessions = site.sessions.clone().unwrap();
+    assert_eq!(sessions.count(1, crate::now()), 1);
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    let response = send(&site, "GET", &uri, &cookies, None).await;
+    assert!(location(&response).contains("activate=true"));
+    assert_eq!(sessions.count(1, crate::now()), 0);
+    let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
+    assert!(location(&response).contains("wp-login.php"));
 }
 
 /// An activation whose export fails writes nothing of its own (PHP's

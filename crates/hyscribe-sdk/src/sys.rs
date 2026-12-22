@@ -1899,6 +1899,35 @@ pub mod headers {
     }
 }
 
+pub mod users {
+    //! `users`: each write kept in `user_writes`, answering the user's ID
+    //! or the code of `user_refused`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    fn kept(call: &str, id: u64, done: String) -> Result<Result<u64, String>, SdkError> {
+        live(call, |state| {
+            state.user_writes.push(done);
+            state.user_refused.clone().map_or(Ok(id), Err)
+        })
+    }
+
+    pub fn update_user(
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, SdkError> {
+        kept("users.update-user", id, format!("update {id} {fields:?}"))
+    }
+
+    pub fn update_login(id: u64, login: &str) -> Result<Result<u64, String>, SdkError> {
+        kept("users.update-login", id, format!("login {id} {login}"))
+    }
+}
+
 pub mod terms {
     //! `terms`: each call kept in `terms`, answering its place there.
 

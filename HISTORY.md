@@ -16,6 +16,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Plugins write users' profile fields and sign in names
+
+- Built: SDK 0.9's `users` interface. Under `[users] write`, a plugin updates the profile fields it names (display name, nicename, URL, first and last name, nickname, biography) of any user through `wp_update_user()`, sanitized and unique as PHP makes them. Under `[users] login_write`, it changes a sign in name as the Change Username plugin does, with its checks; the nicename and display name follow where they were the old login, and the user's sessions end. Each field and the login change are approved apart on the Permissions screen, unchecked until then
+- The address, the password, the login through `wp_update_user()` and the roles are never written this way: a manifest naming one is refused
+- `profile_update` now fires for every user update, with the user as it was; the user's address, password hash and reset key are left out of what extensions are handed, inside a `WP_User` too
+- Tests: the rows, refusals and answers of the PHP stand-in's activation, the save actions of both writes as PHP fires them, and each check of a login change
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

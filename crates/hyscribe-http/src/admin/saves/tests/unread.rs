@@ -119,6 +119,14 @@ impl Acting for Unread {
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         self.3.clone()
     }
+    /// Sessions in a folder of the test run's own, which a login change ends.
+    fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {
+        let dir =
+            std::env::temp_dir().join(format!("hyscribe-unread-sessions-{}", std::process::id()));
+        Some(std::sync::Arc::new(hyscribe_auth::sessions::Sessions::new(
+            dir,
+        )))
+    }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         None
     }

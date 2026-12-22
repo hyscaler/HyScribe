@@ -118,6 +118,9 @@ impl Acting for Unfiltered {
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         unreachable!()
     }
+    fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {
+        unreachable!()
+    }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         None
     }

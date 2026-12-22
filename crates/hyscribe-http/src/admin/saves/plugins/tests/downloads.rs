@@ -95,7 +95,11 @@ async fn the_extension_s_downloads_are_php_s() {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&body)), row[13], "{what}");
+        let sum: String = Sha256::digest(&body)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(sum, row[13], "{what}");
         seen += 1;
     }
     assert_eq!(seen, 25);

@@ -469,6 +469,13 @@ fn install_at(
     if manifest.kind != want {
         return Err(wrong_kind.into());
     }
+    // A plugin package always has one (`Hyx::read`).
+    let Some(wasm) = hyx.file(COMPONENT) else {
+        return Err(format!(
+            "{} has no {COMPONENT}: a theme package runs its component, and block themes are served only when built into HyScribe",
+            manifest.id
+        ));
+    };
     if let Some(claim) = claim {
         let signed = (&claim.id, &claim.version, &claim.sdk);
         if signed != (&manifest.id, &manifest.version, &manifest.sdk) {
@@ -497,7 +504,7 @@ fn install_at(
         kind: manifest.kind,
         sdk: &manifest.sdk,
         slug: id,
-        wasm: hyx.file(COMPONENT).unwrap_or_default(),
+        wasm,
         grants: manifest.grants.clone(),
         limits: manifest.limits,
         folder: &staging,

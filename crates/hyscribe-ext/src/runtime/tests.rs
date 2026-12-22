@@ -604,7 +604,14 @@ files = [\"ext-placeholder.png\"]
 folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
-    let earlier = earlier.replace(constants, "").replace(uploads, "");
+    let comments = "[comments]
+types = [\"review\", \"ext_review\"]
+
+";
+    let earlier = earlier
+        .replace(constants, "")
+        .replace(uploads, "")
+        .replace(comments, "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",

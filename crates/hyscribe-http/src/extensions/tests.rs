@@ -503,6 +503,37 @@ fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {
     written
 }
 
+/// `$commentdata` as the write takes it: texts unslashed, the status as
+/// text, and a date only where one is given; a refusal as PHP's code.
+#[test]
+fn comment_data_is_taken_as_php_takes_it() {
+    let data = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let given = data(
+        r#"{"comment_post_ID":7,"comment_author":"O\\'Neil","comment_content":"a\\\\b","comment_type":"review","comment_approved":0,"comment_date":"2026-12-01 10:00:00","comment_karma":3,"comment_parent":2,"user_id":4,"comment_author_email":"a@b.test","comment_author_url":"u","comment_author_IP":"::1","comment_agent":"x"}"#,
+    );
+    let comment = comment_of(&given);
+    assert_eq!(
+        (
+            comment.post_id,
+            comment.parent,
+            comment.user_id,
+            comment.karma
+        ),
+        (7, 2, 4, 3)
+    );
+    assert_eq!(comment.author, b"O'Neil");
+    assert_eq!(comment.content, b"a\\b");
+    assert_eq!(comment.approved.as_deref(), Some("0"));
+    assert_eq!(comment.date.as_deref(), Some("2026-12-01 10:00:00"));
+    assert_eq!(comment.date_gmt, None);
+    assert_eq!(comment.comment_type, "review");
+    let status = data(r#"{"comment_approved":"spam"}"#);
+    assert_eq!(comment_of(&status).approved.as_deref(), Some("spam"));
+    assert_eq!(comment_of(&data("{}")).approved, None);
+    assert_eq!(refusal_code(Refused::Duplicate), "comment_duplicate");
+    assert_eq!(refusal_code(Refused::Flood), "comment_flood");
+}
+
 /// What a term write answers: PHP's `WP_Error` codes, or a failure for
 /// what is not ported.
 #[test]
@@ -891,6 +922,9 @@ fn what_is_not_served_yet() {
         .clone()
         .map(|()| hyscribe_ext::Termed::Deleted(false));
     assert_eq!(live.write_terms(&delete), unwritten);
+    let comment = unserved.clone().map(|()| Ok(0));
+    assert_eq!(live.insert_comment(&none, true), comment);
+    assert_eq!(live.insert_comment(&none, false), comment);
     let own = OwnType {
         name: "ext_item".into(),
         args: Value::Null,

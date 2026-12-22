@@ -596,6 +596,11 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
+    /// `wp_insert_comment( $commentdata )`, or with `new` `wp_new_comment(
+    /// $commentdata, true )`, of data whose keys, types and grants are
+    /// checked, texts slashed as PHP takes them, in an action: the new
+    /// comment's ID, or the code of PHP's `WP_Error`.
+    fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String>;
     /// A term write of the extension's own taxonomy, in an action.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
     /// The extension `slug`'s statement, checked against its grants, within

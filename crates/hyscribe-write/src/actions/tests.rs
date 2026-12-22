@@ -16,8 +16,8 @@ use hyscribe_testkit::fixture_database;
 use super::{Firing, Job, do_action, firing, redacted, run_in_firing_write};
 
 use crate::comments::{
-    CommentEdit, delete_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
-    update_comment,
+    CommentEdit, Commenter, NewComment, delete_comment, insert_comment, new_comment,
+    set_comment_status, spam_comment, trash_comment, untrash_comment, update_comment,
 };
 use crate::options::{
     Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
@@ -33,6 +33,7 @@ use crate::terms::{
     Taxonomy, TermArgs, TermList, wp_delete_term, wp_insert_term, wp_set_post_terms, wp_update_term,
 };
 use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
+use crate::users::{UserData, wp_delete_user, wp_insert_user};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
@@ -167,7 +168,42 @@ fn withheld(line: &str) -> String {
     let Some(args) = redacted(hook, args) else {
         return String::new();
     };
+    // `WP_Internal_Pointers` is a callback of the admin's own, which this
+    // write does not run.
+    if json.contains("dismissed_wp_pointers") {
+        return String::new();
+    }
+    let args = args.into_iter().map(served_user).collect();
     format!("{case}\t{hook}\t{}", json_list(args))
+}
+
+/// A `WP_User` as an extension is given one: its `ID` and `user_login`,
+/// the rest of its fields being the extension's to read under a grant. The
+/// golden's JSON holds the object as an array with a `cap_key`.
+fn served_user(arg: Value) -> Value {
+    let Value::Array(entries) = &arg else {
+        return arg;
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let field = |entries: &[(Key, Value)], name: &str| {
+        entries
+            .iter()
+            .find(|(found, _)| *found == key(name))
+            .map(|(_, value)| value.clone())
+    };
+    if field(entries, "cap_key").is_none() {
+        return arg;
+    }
+    let data = match field(entries, "data") {
+        Some(Value::Array(data)) => data,
+        _ => Vec::new(),
+    };
+    let picked =
+        ["ID", "user_login"].map(|name| (key(name), field(&data, name).unwrap_or(Value::Null)));
+    Value::Array(vec![
+        (key("data"), Value::Array(picked.into())),
+        (key("ID"), field(entries, "ID").unwrap_or(Value::Null)),
+    ])
 }
 
 /// Arguments as the JSON list the golden keeps.
@@ -253,6 +289,9 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             };
             wp_insert_post(write, ctx, future).await.unwrap()
         }
+        "user-update" | "user-delete" | "user-delete-reassign" => {
+            wp_insert_user(write, &oracle_user()).await.unwrap()
+        }
         "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
         "post-delete-trashed" => u64::from(wp_trash_post(write, ctx, 1).await.unwrap()),
         "meta-update" | "meta-update-previous" | "meta-delete" => {
@@ -275,6 +314,18 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
         "comment-delete-held" => u64::from(set_comment_status(write, 1, "hold").await.unwrap()),
         "comment-delete-spam" => u64::from(spam_comment(write, comments, 1).await.unwrap()),
         _ => 0,
+    }
+}
+
+/// The user the cases add: `wp_insert_user()`'s array in its order.
+fn oracle_user() -> UserData {
+    let some = |text: &str| Some(text.as_bytes().to_vec());
+    UserData {
+        user_pass: some("secret"),
+        user_login: some("oracle-a"),
+        user_email: some("oracle-a@example.test"),
+        role: some("editor"),
+        ..UserData::default()
     }
 }
 
@@ -376,6 +427,18 @@ async fn act(
                 };
                 wp_insert_post(write, ctx, args).await.map(drop)
             }
+            "user-insert" => wp_insert_user(write, &oracle_user()).await.map(drop),
+            "user-update" => {
+                let change = UserData {
+                    id: state,
+                    user_login: oracle_user().user_login,
+                    display_name: Some(b"Changed".to_vec()),
+                    ..UserData::default()
+                };
+                wp_insert_user(write, &change).await.map(drop)
+            }
+            "user-delete" => wp_delete_user(write, state, None, ctx).await.map(drop),
+            "user-delete-reassign" => wp_delete_user(write, state, Some(1), ctx).await.map(drop),
             other => return other_case(other, write, (state, comments)).await,
         }
         .map_err(boxed)
@@ -468,6 +531,40 @@ async fn other_case(
             wp_delete_term(write, Taxonomy::PostTag, state)
                 .await
                 .map_err(boxed)?;
+        }
+        "comment-insert" => {
+            let comment = NewComment {
+                post_id: 1,
+                author: b"Ann".to_vec(),
+                author_email: b"ann@example.com".to_vec(),
+                content: b"Raw".to_vec(),
+                comment_type: "review".into(),
+                ..NewComment::default()
+            };
+            insert_comment(write, comments, &comment)
+                .await
+                .map_err(boxed)?;
+        }
+        "comment-new" => {
+            let comment = NewComment {
+                post_id: 1,
+                author: b"Ann".to_vec(),
+                author_email: b"ann@example.com".to_vec(),
+                content: b"Great <b>stuff</b>".to_vec(),
+                author_ip: b"127.0.0.1".to_vec(),
+                agent: b"HyScribe Test".to_vec(),
+                comment_type: "review".into(),
+                ..NewComment::default()
+            };
+            let commenter = Commenter {
+                moderate_comments: true,
+                manage_options: true,
+                unfiltered_html: false,
+            };
+            let saved = new_comment(write, comments, comment, commenter)
+                .await
+                .map_err(boxed)?;
+            saved.map_err(boxed)?;
         }
         "comment-update" => {
             let edit = CommentEdit {

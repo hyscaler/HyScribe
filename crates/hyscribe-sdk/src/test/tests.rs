@@ -18,9 +18,9 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
-    http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
-    superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
+    SdkError, auth, blocks, clock, comments, constants, content, context, cron, dates, db, format,
+    hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes,
+    site, superglobals, template, terms, transients, uploads, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -523,6 +523,18 @@ fn own_tables_and_the_lifecycle() {
     let plain = Host::<Plain>::new();
     assert_eq!(plain.upgrade("0.1.0"), Ok(()));
     assert_eq!(plain.uninstall(), Ok(()));
+}
+
+#[test]
+fn comment_inserts_are_kept() {
+    let host = host();
+    assert_eq!(comments::insert("{}"), Ok(1));
+    assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
+    host.state(|state| {
+        assert_eq!(state.comments, ["insert {}", r#"new {"a":1}"#]);
+        state.fails.insert("comments");
+    });
+    assert_eq!(comments::insert("{}"), Err(failed("comments")));
 }
 
 #[test]

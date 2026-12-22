@@ -30,6 +30,7 @@ use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::caps::Caps as UserCaps;
+use hyscribe_write::comments::{Commenter, NewComment, Refused, insert_comment, new_comment};
 use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
@@ -616,6 +617,47 @@ fn termed<T>(
         Err(TermError::InvalidTerm) => error("invalid_term", 0),
         Err(e) => Err(e),
     }
+}
+
+/// `$commentdata` as the write takes it: texts unslashed, as
+/// `wp_insert_comment()` unslashes them.
+fn comment_of(data: &Value) -> NewComment {
+    let entries = data.as_array().unwrap_or_default();
+    let text = |key| {
+        let text = lookup(entries, key).and_then(Value::as_bytes);
+        text.map(stripslashes).unwrap_or_default()
+    };
+    let string = |key| String::from_utf8_lossy(&text(key)).into_owned();
+    let number = |key| lookup(entries, key).map_or(0, Value::to_int);
+    let date = |key| lookup(entries, key).map(|_| string(key));
+    NewComment {
+        post_id: number("comment_post_ID").cast_unsigned(),
+        author: text("comment_author"),
+        author_email: text("comment_author_email"),
+        author_url: text("comment_author_url"),
+        author_ip: text("comment_author_IP"),
+        date: date("comment_date"),
+        date_gmt: date("comment_date_gmt"),
+        content: text("comment_content"),
+        karma: number("comment_karma"),
+        approved: lookup(entries, "comment_approved").map(|status| match status {
+            Value::Int(status) => status.to_string(),
+            status => String::from_utf8_lossy(status.as_bytes().unwrap_or_default()).into_owned(),
+        }),
+        agent: text("comment_agent"),
+        comment_type: string("comment_type"),
+        parent: number("comment_parent").cast_unsigned(),
+        user_id: number("user_id").cast_unsigned(),
+    }
+}
+
+/// The code of the `WP_Error` `wp_allow_comment()` answers.
+fn refusal_code(refused: Refused) -> String {
+    match refused {
+        Refused::Duplicate => "comment_duplicate",
+        Refused::Flood => "comment_flood",
+    }
+    .into()
 }
 
 /// Runs `call`, a term write of the extension's own taxonomy.
@@ -1670,6 +1712,34 @@ impl hyscribe_ext::Site for Live {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
+        }))
+    }
+
+    /// Served in an action, as the post writes are, as the user acting: a
+    /// moderator's comment is approved, a new comment is checked as PHP
+    /// checks the current user's.
+    fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let comment = comment_of(data);
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let context = hyscribe_write::comments::Context {
+                    now: crate::now(),
+                    home: posting.home.as_bytes(),
+                    empty_trash_days: posting.constants.empty_trash_days,
+                };
+                if !new {
+                    return insert_comment(write, context, &comment).await.map(Ok);
+                }
+                let caps = UserCaps::load(write, posting.user, None, posting.constants).await?;
+                let commenter = Commenter {
+                    moderate_comments: caps.can("moderate_comments", &[]),
+                    manage_options: caps.can("manage_options", &[]),
+                    unfiltered_html: caps.can("unfiltered_html", &[]),
+                };
+                let saved = new_comment(write, context, comment, commenter).await?;
+                Ok(saved.map_err(refusal_code))
+            })
         }))
     }
 

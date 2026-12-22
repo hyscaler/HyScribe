@@ -15,6 +15,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
+use crate::actions::{fired, wp_user};
 use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
@@ -211,9 +212,12 @@ async fn insert(
         id => step!(steps, user(id)),
     };
     let hash = steps.keep(hash.map_err(Error::Random));
-    let old = match data.id {
-        0 => None,
-        _ => Some(found.ok_or(Error::Refused("invalid_user_id"))?.1),
+    let (old_login, old) = match data.id {
+        0 => (Vec::new(), None),
+        _ => {
+            let (login, old) = found.ok_or(Error::Refused("invalid_user_id"))?;
+            (login, Some(old))
+        }
     };
     let pass = hash
         .or_else(|| old.as_ref().map(|old| old.pass.clone()))
@@ -321,10 +325,73 @@ async fn insert(
     if let Some(role) = role {
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
+    let hook = if old.is_some() {
+        "profile_update"
+    } else {
+        "user_register"
+    };
+    if fired(hook) {
+        // `profile_update( $user_id, $old_user_data, $userdata )` or
+        // `user_register( $user_id, $userdata )`.
+        let id_arg = Value::Int(id.cast_signed());
+        let mut args = vec![id_arg];
+        args.extend(old.is_some().then(|| wp_user(id, &old_login)));
+        args.push(userdata(data));
+        fire(steps, hook, args).await;
+    }
     if old.is_none() {
         update_user_count(steps).await;
     }
     Ok(id)
+}
+
+/// `do_action( $hook, ...$args )` as a step of the action.
+async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
+    let fire = async |write: &mut Write<'_>| {
+        crate::actions::do_action(write, hook, args);
+        Ok::<(), Error>(())
+    };
+    steps.run(fire).await;
+}
+
+/// The array `wp_insert_user()` was given, as an action takes it: the
+/// fields it held, in the order `wp_insert_user()` lists them.
+fn userdata(data: &UserData) -> Value {
+    let fields = [
+        ("user_pass", &data.user_pass),
+        ("user_login", &data.user_login),
+        ("user_nicename", &data.user_nicename),
+        ("user_url", &data.user_url),
+        ("user_email", &data.user_email),
+        ("display_name", &data.display_name),
+        ("nickname", &data.nickname),
+        ("first_name", &data.first_name),
+        ("last_name", &data.last_name),
+        ("description", &data.description),
+        ("rich_editing", &data.rich_editing),
+        ("syntax_highlighting", &data.syntax_highlighting),
+        ("infinite_scrolling", &data.infinite_scrolling),
+        ("comment_shortcuts", &data.comment_shortcuts),
+        ("admin_color", &data.admin_color),
+        ("use_ssl", &data.use_ssl),
+        ("user_registered", &data.user_registered),
+        ("user_activation_key", &data.user_activation_key),
+        ("show_admin_bar_front", &data.show_admin_bar_front),
+        ("locale", &data.locale),
+        ("role", &data.role),
+    ];
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let id = (data.id != 0).then(|| (key("ID"), Value::Int(data.id.cast_signed())));
+    let given = fields.into_iter().filter_map(|(name, field)| {
+        let text = field.as_ref()?;
+        Some((key(name), Value::String(text.clone())))
+    });
+    let meta = Some(&data.meta_input).filter(|meta| !meta.is_empty());
+    let meta = meta.map(|meta| {
+        let meta = meta.iter().map(|(name, value)| (key(name), value.clone()));
+        (key("meta_input"), Value::Array(meta.collect()))
+    });
+    Value::Array(id.into_iter().chain(given).chain(meta).collect())
 }
 
 /// `array_merge()` of string keys: a key `more` repeats takes its value in
@@ -658,8 +725,18 @@ async fn delete(
     reassign: Option<u64>,
     request: &crate::posts::Context,
 ) -> Result<bool, Error> {
-    if step!(steps, user(id)).is_none() {
+    let Some((login, _)) = step!(steps, user(id)) else {
         return Ok(false);
+    };
+    // `do_action( 'delete_user', $id, $reassign, $user )` and, with the user
+    // gone, `deleted_user`.
+    let action = |hook: &str| {
+        let heir = reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed()));
+        let args = vec![Value::Int(id.cast_signed()), heir, wp_user(id, &login)];
+        fired(hook).then_some(args)
+    };
+    if let Some(args) = action("delete_user") {
+        fire(steps, "delete_user", args).await;
     }
     if let Some(heir) = reassign {
         step!(steps, reassign_posts(id, heir));
@@ -680,6 +757,9 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
         .await;
     step!(steps, delete_user(id));
+    if let Some(args) = action("deleted_user") {
+        fire(steps, "deleted_user", args).await;
+    }
     update_user_count(steps).await;
     Ok(true)
 }

@@ -996,3 +996,48 @@ async fn a_comment_count_is_told_to_either_action() {
         assert!(fired.iter().any(|fired| fired == hook), "{hook}: {fired:?}");
     }
 }
+
+/// `comment_post`'s arguments: the status as PHP leaves it, a number for
+/// `0` and `1` and text for the rest, the empty type as `comment`, and the
+/// keys `wp_new_comment()` ends with.
+#[test]
+fn comment_post_is_given_php_s_arguments() {
+    let comment = |approved: &str, kind: &str| NewComment {
+        post_id: 3,
+        comment_type: kind.into(),
+        approved: Some(approved.into()),
+        date: Some("2026-12-01 10:00:00".into()),
+        ..NewComment::default()
+    };
+    let status = |approved: &str, kind: &str| {
+        let args = fired::comment_post(9, &comment(approved, kind));
+        (args[0].clone(), args[1].clone())
+    };
+    assert_eq!(status("0", ""), (Value::Int(9), Value::Int(0)));
+    assert_eq!(status("1", "review").1, Value::Int(1));
+    assert_eq!(status("spam", "").1, Value::String(b"spam".to_vec()));
+    let args = fired::comment_post(9, &comment("1", "0"));
+    let Value::Array(data) = &args[2] else {
+        panic!("{args:?}");
+    };
+    let key = |name: &str| {
+        data.iter()
+            .find(|(key, _)| *key == Key::String(name.into()))
+    };
+    assert_eq!(
+        key("comment_type").unwrap().1,
+        Value::String(b"comment".to_vec())
+    );
+    assert_eq!(key("comment_post_ID").unwrap().1, Value::Int(3));
+    assert_eq!(key("filtered").unwrap().1, Value::Bool(true));
+    let date = Value::String(b"2026-12-01 10:00:00".to_vec());
+    assert_eq!(key("comment_date").unwrap().1, date);
+    let blank = fired::comment_post(9, &NewComment::default());
+    let Value::Array(data) = &blank[2] else {
+        panic!("{blank:?}");
+    };
+    let date = data
+        .iter()
+        .find(|(key, _)| *key == Key::String("comment_date".into()));
+    assert_eq!(date.unwrap().1, Value::String(Vec::new()));
+}

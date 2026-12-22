@@ -154,6 +154,7 @@ return array(
 	'admin-plugins-activate-roles'      => $plugins_case( array(), null, 'activate', 'roles' ),
 	'admin-plugins-activate-uploads'    => $plugins_uploads( $plugins_case( array(), null, 'activate', 'uploads' ) ),
 	'admin-plugins-activate-shop'       => $plugins_case( array(), null, 'activate', 'shop' ),
+	'admin-plugins-activate-reviews'    => $plugins_case( array(), null, 'activate', 'reviews' ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),

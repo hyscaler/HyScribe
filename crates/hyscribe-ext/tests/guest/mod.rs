@@ -260,6 +260,9 @@ impl Site for Quiet {
     fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
         Err(String::new())
     }
+    fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
+        Err(String::new())
+    }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())
     }
@@ -377,6 +380,7 @@ pub fn grants() -> Grants {
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         upload_files: names("ext-placeholder.png"),
         upload_folders: names("ext_uploads ext-logs"),
+        comment_types: names("review ext_review"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

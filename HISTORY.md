@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions insert comments of their own types and hear the user actions
+
+- An extension inserts a comment of a type its manifest lists under `[comments] types` (`comments.insert`, as `wp_insert_comment()` stores it) or a new one (`comments.new`, as `wp_new_comment()` takes it: the same duplicate and flood checks, the same sanitizing, held for moderation as PHP holds it). `wp_insert_comment` and `comment_post` reach other extensions' callbacks with PHP's arguments, checked against a golden recorded from PHP, as is a plugin's activation that inserts reviews. It is served where an extension's own writes run (activation, upgrade, uninstall and cron), not on a front end comment form
+- `user_register`, `profile_update`, `delete_user` and `deleted_user` and the login actions `wp_login`, `wp_logout`, `set_auth_cookie` and `set_logged_in_cookie` reach extensions in PHP's order. The password hash, the activation key and the email address are never passed, and the two cookie actions are sensitive hooks that need their own approval
+- Tests: the save action golden of PHP gained the comment and user cases; the login test checks the cookie arguments, their order and the logout of a visitor
+
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 
 - Decided: a plugin lists the core roles it copies under `[roles] copy_from`, and each copy is approved or refused on the Permissions screen as `roles.copy_from:<role>`. An approved source is copied as stored, so a shop plugin's manager role can be built from an editor's; a source the plugin does not list is refused, and one it lists but the owner refused or left pending changes nothing

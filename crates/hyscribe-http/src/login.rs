@@ -20,7 +20,7 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities};
 use hyscribe_auth::cookie::{generate_auth_cookie, parse_auth_cookie};
 use hyscribe_auth::sessions::Origin;
 use hyscribe_auth::{create_nonce, nonce_tick};
-use hyscribe_model::{Credentials, UserField};
+use hyscribe_model::{Credentials, UserField, hooks};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
 use hyscribe_write::users::{UserData, wp_set_password, wp_update_user};
@@ -830,6 +830,8 @@ fn logout(
         // A session that cannot be removed expires all the same.
         let _ = sessions.destroy(*user, token, reads.now);
     }
+    // `wp_logout( $user_id )`, with the user's ID taken before the cookies go.
+    hooks::do_action("wp_logout", &[user]);
     let expired = (reads.now - YEAR, reads.now);
     let admin_path = format!("{}hs-admin", names.site_path);
     for name in [names.auth(false), names.auth(true)] {
@@ -888,6 +890,32 @@ fn auth_cookies(
     let cookie =
         |salt: &[u8]| generate_auth_cookie(&user.login, &user.pass, expiration, token, salt);
     let (auth, logged_in) = (cookie(&auth_salt), cookie(&logged_in_salt));
+    // `do_action( 'set_auth_cookie', $cookie, $expire, $expiration, $user_id, $scheme, $token )`
+    // and `set_logged_in_cookie` after it, before the cookies are sent.
+    let scheme: &'static str = if secure { "secure_auth" } else { "auth" };
+    let given = (expires, expiration, user.id);
+    hooks::do_action(
+        "set_auth_cookie",
+        &[
+            &auth,
+            &given.0,
+            &given.1,
+            &given.2,
+            &scheme,
+            &token.to_vec(),
+        ],
+    );
+    hooks::do_action(
+        "set_logged_in_cookie",
+        &[
+            &logged_in,
+            &given.0,
+            &given.1,
+            &given.2,
+            &"logged_in",
+            &token.to_vec(),
+        ],
+    );
     let home = reads.site.home.to_ascii_lowercase();
     let secure_logged_in = secure && home.starts_with("https:");
     let admin_path = format!("{}hs-admin", names.site_path);
@@ -1014,6 +1042,9 @@ fn logged_in(
                 (remember, secure),
                 salts,
             );
+            // `do_action( 'wp_login', $user->user_login, $user )`, after the cookies.
+            let account = hyscribe_write::actions::wp_user(id, &user.login);
+            hooks::do_action("wp_login", &[&user.login, &account]);
             let caps = Capabilities::load(reads, site.db.prefix(), id);
             let can = |cap: &str| caps.has_cap(reads, cap, &[]);
             Some((cookies, location(reads, &can, (id, secure), redirect_to)))

@@ -309,6 +309,8 @@ pub struct State {
     pub truncated: Vec<String>,
     /// Each term write, as text (SDK 0.8): an insert's IDs are its place.
     pub terms: Vec<String>,
+    /// Each comment insert, as text (SDK 0.9): the comment's ID is its place.
+    pub comments: Vec<String>,
     /// Each statement `$wpdb` ran: its pieces, each a query and its
     /// `prepare()` arguments, or text given as it is.
     pub statements: Vec<Vec<crate::sys::db::Piece>>,

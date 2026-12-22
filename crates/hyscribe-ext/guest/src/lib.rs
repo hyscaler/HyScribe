@@ -28,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, comments, constants, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, widgets,
 };
@@ -373,6 +373,7 @@ fn log_table() -> Result<Vec<String>, SdkError> {
 fn db_round(args: Vec<Value>) -> Answer {
     let name = match args.first() {
         Some(Value::Text(name)) if name == "shop" => return shop_round(),
+        Some(Value::Text(name)) if name == "comments" => return comments_round(),
         Some(Value::Text(name)) if name == "unported" => {
             let input = r#"{"post_type":"ext_item","tax_input":{"ext_odd":["a"]}}"#;
             return rounds(&[&posts::insert(input)]);
@@ -599,6 +600,59 @@ fn open_shop() -> Result<(), SdkError> {
         set == Ok(vec![clothing_tt])
     );
     options::add("ext_locale", &Value::Text(kept), None).map(drop)
+}
+
+/// The comments activation inserts while `ext_hooks` is `reviews`, as the
+/// PHP plugin inserts them, keeping in `ext_locale` what each call answered.
+fn open_reviews() -> Result<(), SdkError> {
+    let review = |author: &str, content: &str| {
+        format!(
+            r#"{{"comment_post_ID":1,"comment_type":"review","comment_author":"{author}","comment_author_email":"{author}@example.com","comment_author_url":"","comment_content":"{content}","comment_author_IP":"127.0.0.1","comment_agent":"HyScribe Test"}}"#
+        )
+    };
+    let raw = comments::insert(&review("ann", "Raw <script>x</script> text"))?;
+    let new = comments::new(&review("bob", "Great <b>stuff</b>"))?;
+    let again = comments::new(&review("bob", "Great <b>stuff</b>"))?;
+    let kept = format!(
+        "{} {} {}",
+        raw > 0,
+        new.is_ok(),
+        again.err().unwrap_or_else(|| "false".into())
+    );
+    options::add("ext_locale", &Value::Text(kept), None).map(drop)
+}
+
+/// The comment inserts outside an action and the lifecycle, and what their
+/// grants and keys refuse.
+fn comments_round() -> Answer {
+    let long = "a".repeat(246);
+    let review = |extra: &str| format!(r#"{{"comment_post_ID":7,"comment_type":"review"{extra}}}"#);
+    rounds(&[
+        &comments::insert(&review(r#","comment_content":"Good","comment_author":"A""#)),
+        &comments::new(&review(r#","comment_content":"dup""#)),
+        &comments::new(&review(r#","comment_content":"fail""#)),
+        &comments::new(&review(r#","comment_content":"Fine","comment_parent":0,"user_id":1"#)),
+        &comments::insert("1"),
+        &comments::insert(r#"{"comment_post_ID":7,"comment_type":"comment"}"#),
+        &comments::insert(r#"{"comment_post_ID":7,"comment_type":"note"}"#),
+        &comments::insert(r#"{"comment_post_ID":7}"#),
+        &comments::insert(r#"{"comment_post_ID":8,"comment_type":"review"}"#),
+        &comments::insert(r#"{"comment_post_ID":99,"comment_type":"review"}"#),
+        &comments::insert(r#"{"comment_type":"review"}"#),
+        &comments::insert(&review(r#","comment_ID":5"#)),
+        &comments::insert(&review(r#","comment_content":1"#)),
+        &comments::insert(r#"{"comment_post_ID":"7","comment_type":"review"}"#),
+        &comments::insert(r#"{"comment_post_ID":-1,"comment_type":"review"}"#),
+        &comments::insert(&review(r#","comment_approved":"spam""#)),
+        &comments::insert(&review(r#","comment_approved":0"#)),
+        &comments::insert(&review(r#","comment_approved":2"#)),
+        &comments::insert(&review(r#","comment_approved":"later""#)),
+        &comments::new(&review(r#","comment_approved":1"#)),
+        &comments::insert(&review(r#","comment_date":"yesterday""#)),
+        &comments::insert(&review(r#","comment_date":"2026-12-01 10:00:00","comment_karma":-3"#)),
+        &comments::insert(&review(&format!(r#","comment_author":"{long}""#))),
+        &comments::insert(&review(r#","comment_parent":-1"#)),
+    ])
 }
 
 /// The term writes and pages outside an action and the
@@ -4379,6 +4433,7 @@ impl Plugin for Guest {
                     Some("roles") => add_roles().map_err(why),
                     Some("uploads") => place_uploads().map_err(why),
                     Some("shop") => open_shop().map_err(why),
+                    Some("reviews") => open_reviews().map_err(why),
                     // The lifecycle's refusals: a page that is not a draft or
                     // published, or with fields the grants do not reach.
                     Some("page-refusals") => {

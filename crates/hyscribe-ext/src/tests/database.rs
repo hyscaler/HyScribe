@@ -529,6 +529,66 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
     Ok(())
 }
 
+/// Comment inserts of a type the manifest names, on a post that is there,
+/// with the keys and types served; what else is refused before the site.
+#[test]
+fn comment_inserts_and_what_their_grants_refuse() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let answered = request.filter("ext_db", text("comments"), &[]);
+    let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let kind = |kind: &str| {
+        denied(&format!(
+            "comment type {kind} is not in the manifest's [comments] types"
+        ))
+    };
+    let gone = r#"Err(SdkError::Failed("the database went away"))"#.to_string();
+    let expected = [
+        "Ok(9)".to_string(),
+        r#"Ok(Err("comment_duplicate"))"#.into(),
+        gone.clone(),
+        "Ok(Ok(9))".into(),
+        invalid("the comment data is an object"),
+        kind("comment"),
+        kind("note"),
+        kind(""),
+        invalid("a post that is there"),
+        gone,
+        invalid("a post that is there"),
+        invalid("comment_ID is not served"),
+        invalid("comment_content is of another type"),
+        invalid("comment_post_ID is of another type"),
+        invalid("comment_post_ID is of another type"),
+        "Ok(9)".into(),
+        "Ok(9)".into(),
+        invalid("comment_approved is of another type"),
+        invalid("comment_approved is of another type"),
+        invalid("comment_approved is not served"),
+        invalid("comment_date is of another type"),
+        "Ok(9)".into(),
+        invalid("comment_author is of another type"),
+        invalid("comment_parent is of another type"),
+    ];
+    assert_eq!(answered, expected.join(" "));
+    let logged = site.logged();
+    let calls = [
+        r#"insert {"comment_post_ID":7,"comment_type":"review","comment_content":"Good","comment_author":"A"}"#,
+        r#"new {"comment_post_ID":7,"comment_type":"review","comment_content":"dup"}"#,
+        r#"new {"comment_post_ID":7,"comment_type":"review","comment_content":"Fine","comment_parent":0,"user_id":1}"#,
+        r#"insert {"comment_post_ID":7,"comment_type":"review","comment_approved":"spam"}"#,
+        r#"insert {"comment_post_ID":7,"comment_type":"review","comment_approved":0}"#,
+        r#"insert {"comment_post_ID":7,"comment_type":"review","comment_date":"2026-12-01 10:00:00","comment_karma":-3}"#,
+    ];
+    for call in calls {
+        assert!(logged.contains(&call.to_string()), "{call} {logged:?}");
+    }
+    assert_eq!(logged.len(), 7);
+    Ok(())
+}
+
 /// A `tax_input` taxonomy whose term writes are not ported fails the insert,
 /// where an unknown one is left out.
 #[test]

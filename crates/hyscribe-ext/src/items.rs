@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 34] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -55,6 +55,7 @@ const LISTS: [(&str, List); 33] = [
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
     ("constants.read", |g| &mut g.constants),
+    ("comments.types", |g| &mut g.comment_types),
     ("uploads.files", |g| &mut g.upload_files),
     ("uploads.folders", |g| &mut g.upload_folders),
     ("database.own", |g| &mut g.database.own),
@@ -112,7 +113,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 41] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -142,6 +143,7 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("request.client", "Reads of the request"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
+    ("comments.types", "Comment types it inserts"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("request.set_cookies", "Cookies it sets"),
@@ -381,6 +383,7 @@ fn every_field(grants: Grants, tables: Tables) {
         constants: _,
         upload_files: _,
         upload_folders: _,
+        comment_types: _,
         set_cookies: _,
         script_cookies: _,
         read_headers: _,

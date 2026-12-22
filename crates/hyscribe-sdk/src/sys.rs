@@ -1899,6 +1899,31 @@ pub mod headers {
     }
 }
 
+pub mod comments {
+    //! `comments`: each call kept in `comments`, answering its place there.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    fn kept(done: String) -> Result<u64, SdkError> {
+        live("comments", |state| {
+            state.comments.push(done);
+            state.comments.len() as u64
+        })
+    }
+
+    pub fn insert(commentdata: &str) -> Result<u64, SdkError> {
+        kept(format!("insert {commentdata}"))
+    }
+
+    pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
+        kept(format!("new {commentdata}")).map(Ok)
+    }
+}
+
 pub mod terms {
     //! `terms`: each call kept in `terms`, answering its place there.
 

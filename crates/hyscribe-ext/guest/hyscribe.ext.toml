@@ -69,6 +69,9 @@ read = ["users_can_register"]
 [constants]
 read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 
+[comments]
+types = ["review", "ext_review"]
+
 [uploads]
 files = ["ext-placeholder.png"]
 folders = ["ext_uploads", "ext-logs"]

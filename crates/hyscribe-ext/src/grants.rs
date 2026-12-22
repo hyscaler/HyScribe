@@ -92,6 +92,9 @@ pub struct Grants {
     pub cookies: BTreeSet<String>,
     /// `[constants] read`: the constants it reads, never a secret.
     pub constants: BTreeSet<String>,
+    /// `[comments] types`: the comment types it inserts comments of, never
+    /// the types core keeps apart (`note`, `reaction`).
+    pub comment_types: BTreeSet<String>,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -410,7 +413,7 @@ pub(crate) fn core_capability(cap: &str) -> bool {
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
 /// let through; or whose answer decides a check: a grant of their own.
-const SENSITIVE: [&str; 37] = [
+const SENSITIVE: [&str; 39] = [
     "after_password_reset",
     "authenticate",
     "determine_current_user",
@@ -433,6 +436,8 @@ const SENSITIVE: [&str; 37] = [
     "rest_request_after_callbacks",
     "rest_request_before_callbacks",
     "retrieve_password_key",
+    "set_auth_cookie",
+    "set_logged_in_cookie",
     "upload_mimes",
     "user_has_cap",
     "user_request_key_expiration",
@@ -663,6 +668,10 @@ impl Grants {
                 self.constants.iter().cloned().collect(),
             ),
             (
+                "Comment types it inserts",
+                self.comment_types.iter().cloned().collect(),
+            ),
+            (
                 "Files it places in the uploads folder",
                 self.upload_files.iter().cloned().collect(),
             ),
@@ -755,6 +764,11 @@ impl Grants {
             .find(|name| hyscribe_config::secret_constant(name))
         {
             return Err(format!("{name} is a secret: no extension reads it"));
+        }
+        if let Some(kind) = self.comment_types.iter().find(|kind| !comment_type(kind)) {
+            return Err(format!(
+                "[comments] types {kind} is not a comment type of its own: lowercase letters, digits, - and _, at most 20, never note or reaction"
+            ));
         }
         let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
         if let Some(path) = uploads.find(|path| !uploaded(path)) {
@@ -1165,6 +1179,14 @@ impl Grants {
         })
     }
 
+    /// `wp_insert_comment()` of a comment of type `kind`: one `[comments]
+    /// types` names.
+    pub(crate) fn comment_type(&self, kind: &str) -> Result<(), String> {
+        allow(self.comment_types.contains(kind), || {
+            format!("comment type {kind} is not in the manifest's [comments] types")
+        })
+    }
+
     /// A file `path` within the uploads folder it places: one `[uploads]
     /// files` names, or a file right inside one of its `folders`.
     pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
@@ -1261,6 +1283,16 @@ pub(crate) fn relative(path: &str) -> bool {
 /// hidden step, so `.htaccess` stays the host's.
 fn uploaded(path: &str) -> bool {
     relative(path) && path.split('/').all(|step| !step.starts_with('.'))
+}
+
+/// Whether `kind` is a comment type an extension may insert: a short name
+/// of lowercase letters, digits, `-` and `_`, not one core keeps apart.
+fn comment_type(kind: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_';
+    !kind.is_empty()
+        && kind.len() <= 20
+        && kind.bytes().all(plain)
+        && !matches!(kind, "note" | "reaction")
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

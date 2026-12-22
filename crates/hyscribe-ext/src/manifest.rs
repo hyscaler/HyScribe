@@ -44,6 +44,9 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with the `comments` interface: `[comments] types`.
+pub const COMMENTS: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -128,6 +131,7 @@ impl Manifest {
         let mut database = taken("database");
         let mut options = taken("options");
         let mut constants = taken("constants");
+        let mut comments = taken("comments");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
         let limits = taken("limits");
@@ -187,6 +191,7 @@ impl Manifest {
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
                 upload_folders: uploads.names("folders"),
+                comment_types: comments.names("types"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -234,6 +239,7 @@ impl Manifest {
             database,
             options,
             constants,
+            comments,
             uploads,
             headers,
         ] {
@@ -310,6 +316,7 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            ("[comments] types", &self.grants.comment_types, COMMENTS),
         ];
         let early = keys
             .iter()

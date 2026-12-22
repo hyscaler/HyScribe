@@ -144,9 +144,9 @@ async fn balance_tags(steps: &mut Steps<'_, '_, DbError>) -> bool {
 }
 
 /// `wp_insert_comment()`: the new comment's ID. An approved comment
-/// recounts its post's comments.
-#[cfg(test)]
-pub(crate) async fn insert_comment(
+/// recounts its post's comments, and extensions are given
+/// `wp_insert_comment`.
+pub async fn insert_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
     comment: &NewComment,
@@ -185,8 +185,12 @@ async fn insert(
         user_id: comment.user_id,
     };
     let id = step!(steps, insert_comment(&fields));
-    if Value::String(fields.approved.into_bytes()).to_int() == 1 {
+    if Value::String(fields.approved.clone().into_bytes()).to_int() == 1 {
         update_count(steps, fields.post_id).await;
+    }
+    if fired("wp_insert_comment") {
+        let args = vec![Value::Int(id.cast_signed()), wp_comment(id, &fields)];
+        fire(steps, "wp_insert_comment", args).await;
     }
     id
 }
@@ -241,6 +245,10 @@ pub async fn new_comment(
     };
     comment.approved = Some(approved);
     let id = insert(&mut steps, context, &comment).await;
+    if fired("comment_post") {
+        let args = fired::comment_post(id, &comment);
+        fire(&mut steps, "comment_post", args).await;
+    }
     steps.finish(Ok(Ok(id)))
 }
 

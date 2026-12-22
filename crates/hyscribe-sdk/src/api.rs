@@ -1701,6 +1701,34 @@ pub mod constants {
     }
 }
 
+/// `wp_insert_comment()` and `wp_new_comment()` of a comment of a type the
+/// manifest's `[comments] types` names (SDK 0.9), on a post that is there,
+/// where a post insert is served. Each writes and fires `wp_insert_comment`
+/// as PHP does, and `wp_new_comment()` `comment_post`.
+pub mod comments {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::sys::comments as wit;
+
+    /// `wp_insert_comment( $commentdata )`, `$commentdata` as JSON and
+    /// slashed, as PHP takes it (`comment_post_ID`, `comment_author`,
+    /// `comment_author_email`, `comment_author_url`, `comment_author_IP`,
+    /// `comment_agent`, `comment_content`, `comment_type`, `comment_parent`,
+    /// `user_id`, `comment_karma`, `comment_date`, `comment_date_gmt` and
+    /// `comment_approved`): the comment's ID.
+    pub fn insert(commentdata: &str) -> Result<u64, SdkError> {
+        wit::insert(commentdata)
+    }
+
+    /// `wp_new_comment( $commentdata, true )`, the same data but for
+    /// `comment_approved`, which it decides: the comment's ID, or the code
+    /// of PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
+    pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
+        wit::new(commentdata)
+    }
+}
+
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
 /// `wp_set_object_terms()` of the taxonomies the plugin registered and its
 /// manifest's `[taxonomies] write` grants, where a post insert is served.

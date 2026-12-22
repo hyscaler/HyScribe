@@ -69,6 +69,7 @@ Each item, refused:
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
+| `comments.types` | `comments::insert` and `comments::new` of a comment of the type answer `denied`; no comment is written |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |

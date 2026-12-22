@@ -2,7 +2,7 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-18: Extensions discover taxonomies, check any user's capabilities and send the not handled page
+## 2026-12-22: Extensions discover taxonomies, check any user's capabilities and send the not handled page
 
 - Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug or ID. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000
 - `user_can( $user_id, $capability )` answers for any user under a new grant, `[users] capabilities`, which the Permissions screen shows as a careful item, since what a user may do is private to them. It answers a yes or a no, false for a user that does not exist, and takes a post's ID for the post capabilities of a post type the plugin may read; other capabilities that take an object are refused

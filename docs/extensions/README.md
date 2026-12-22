@@ -2,7 +2,7 @@
 
 An extension is a plugin or a theme for HyScribe, packaged as a `.hyx` file and run as a sandboxed WebAssembly component. It stands in for one WordPress plugin or theme slug, so the `active_plugins` and `template`/`stylesheet` options keep their meaning, and the database stays usable by PHP WordPress if a site switches back.
 
-Every extension talks to the host through one interface, the WIT package in [crates/hyscribe-ext/wit/sdk.wit](../../crates/hyscribe-ext/wit/sdk.wit) (HyScribe SDK 0.9). A language's SDK wraps that interface in the language's own idioms and WordPress's function names.
+Every extension talks to the host through one interface, the WIT package in [crates/hyscribe-ext/wit/sdk.wit](../../crates/hyscribe-ext/wit/sdk.wit) (HyScribe SDK 0.10). A language's SDK wraps that interface in the language's own idioms and WordPress's function names.
 
 ## Guides by language
 

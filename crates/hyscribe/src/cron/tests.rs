@@ -167,11 +167,18 @@ fn each_run_is_logged() {
         )]);
         let schedule = hyscribe_write::cron::wp_schedule_event;
         let first = 1_793_088_000;
-        schedule(&mut write, first, "weekly", "publish_future_post", &post)
-            .await
-            .unwrap();
+        schedule(
+            &mut write,
+            first,
+            "weekly",
+            "publish_future_post",
+            &post,
+            &[],
+        )
+        .await
+        .unwrap();
         let hook = "delete_expired_transients";
-        schedule(&mut write, first + 1, "daily", hook, &none)
+        schedule(&mut write, first + 1, "daily", hook, &none, &[])
             .await
             .unwrap();
         write.commit().await.unwrap();
@@ -242,6 +249,7 @@ fn a_hook_that_failed_runs_again_in_a_later_run() {
             "weekly",
             "publish_future_post",
             &post,
+            &[],
         )
         .await
         .unwrap();
@@ -365,9 +373,16 @@ fn the_trash_is_emptied_with_an_attachment_s_files() {
         let none = hyscribe_phpser::Value::Array(Vec::new());
         let first = 1_793_088_000;
         let schedule = hyscribe_write::cron::wp_schedule_event;
-        schedule(&mut write, first, "daily", "wp_scheduled_delete", &none)
-            .await
-            .unwrap();
+        schedule(
+            &mut write,
+            first,
+            "daily",
+            "wp_scheduled_delete",
+            &none,
+            &[],
+        )
+        .await
+        .unwrap();
         write.commit().await.unwrap();
         let log = logged(writer, settings, PHP_LOCK + 61.0).await;
         assert!(log.contains("cron: wp_scheduled_delete ran\n"), "{log}");

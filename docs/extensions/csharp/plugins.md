@@ -120,7 +120,7 @@ public class GuestExportsImpl : IGuestExports
 kind = "plugin"
 id = "hyscribe-hello-csharp"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-hello-csharp/hyscribe-hello-csharp.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -365,7 +365,7 @@ The stub's WIT files are the WASI packages the .NET component imports, as `wasm-
 package hyscribe:wasi-stub;
 
 world wasi-stub {
-    import hyscribe:sdk/clock@0.9.0;
+    import hyscribe:sdk/clock@0.10.0;
     export wasi:clocks/monotonic-clock@0.2.6;
     export wasi:clocks/wall-clock@0.2.6;
     export wasi:random/random@0.2.6;
@@ -406,17 +406,17 @@ $ unzip -l out/hyscribe-hello-csharp-0.1.0.hyx
   1640579  extension.wasm
     34780  LICENSE
 $ wasm-tools component wit extension.wasm | grep -E '^  (import|export)'
-  import hyscribe:sdk/types@0.9.0;
-  import hyscribe:sdk/hooks@0.9.0;
-  import hyscribe:sdk/options@0.9.0;
-  import hyscribe:sdk/rest@0.9.0;
-  import hyscribe:sdk/shortcodes@0.9.0;
-  import hyscribe:sdk/auth@0.9.0;
-  import hyscribe:sdk/admin@0.9.0;
-  import hyscribe:sdk/clock@0.9.0;
-  import hyscribe:sdk/context@0.9.0;
-  import hyscribe:sdk/db@0.9.0;
-  export hyscribe:sdk/guest@0.9.0;
+  import hyscribe:sdk/types@0.10.0;
+  import hyscribe:sdk/hooks@0.10.0;
+  import hyscribe:sdk/options@0.10.0;
+  import hyscribe:sdk/rest@0.10.0;
+  import hyscribe:sdk/shortcodes@0.10.0;
+  import hyscribe:sdk/auth@0.10.0;
+  import hyscribe:sdk/admin@0.10.0;
+  import hyscribe:sdk/clock@0.10.0;
+  import hyscribe:sdk/context@0.10.0;
+  import hyscribe:sdk/db@0.10.0;
+  export hyscribe:sdk/guest@0.10.0;
 ```
 
 The component imports only the SDK interfaces the code calls: the trimmer drops the bindings of the rest.
@@ -1102,7 +1102,7 @@ package hyscribe:wasi-stub;
 /// does not link: the time is the request's, the monotonic clock only counts
 /// up, and the bytes are a seeded generator's, not a secure source.
 world wasi-stub {
-    import hyscribe:sdk/clock@0.9.0;
+    import hyscribe:sdk/clock@0.10.0;
     export wasi:clocks/monotonic-clock@0.2.6;
     export wasi:clocks/wall-clock@0.2.6;
     export wasi:random/random@0.2.6;
@@ -1234,7 +1234,7 @@ export!(Stub);
 kind = "theme"
 id = "hyscribe-hello-csharp-classic"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

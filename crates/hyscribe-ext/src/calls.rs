@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.9.0`, ADR 0022, 0023 and 0025). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.10.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -2425,6 +2425,12 @@ fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Res
     answer_request(&shared, Reply::Died(message, title, status))
 }
 
+/// `rewrite.set-not-found` (SDK 0.10), also linked under 0.9's and earlier
+/// name, `set-404`, which current WIT tools refuse.
+fn not_found(cx: Cx<'_>, (): ()) -> Answer<()> {
+    answer(set_404(cx.data()))
+}
+
 fn set_404(state: &State) -> Result<(), SdkError> {
     let shared = answering(state, &["template_redirect"])?;
     answer_request(&shared, Reply::NotFound)
@@ -2491,9 +2497,10 @@ fn schedule(
     (timestamp, recurrence, hook, args): (i64, Option<String>, String, Vec<Lifted>),
 ) -> Result<(), SdkError> {
     state.grants.cron(&hook).map_err(denied)?;
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     let args = lifted_all(args)?;
-    site.schedule(timestamp, recurrence.as_deref(), &hook, &args)
+    let added = shared.extensions.schedules();
+    site.schedule(timestamp, recurrence.as_deref(), &hook, &args, &added)
         .map_err(failed)
 }
 
@@ -3390,8 +3397,8 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 9] = [
-    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0",
+const VERSIONS: [&str; 10] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
 ];
 
 /// Defines one interface's functions under each version from `since` on,
@@ -3573,7 +3580,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "respond" => |cx: Cx<'_>, args| answer(respond(cx.data(), args)),
             func_wrap "redirect" => |cx: Cx<'_>, args| answer(redirect(cx.data(), args)),
-            func_wrap "set-404" => |cx: Cx<'_>, (): ()| answer(set_404(cx.data())),
+            func_wrap "set-404" => not_found,
+            func_wrap "set-not-found" => not_found,
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),

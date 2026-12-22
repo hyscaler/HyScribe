@@ -354,7 +354,7 @@ pub enum Answer {
     Sent(u16, Vec<(String, String)>, Vec<u8>),
     /// `redirect`: location, status and `X-Redirect-By`.
     Redirect(String, u16, String),
-    /// `set-404`.
+    /// `set-not-found`.
     NotFound,
     /// `admin.wp-die`: message, title and status.
     Died(String, String, u16),

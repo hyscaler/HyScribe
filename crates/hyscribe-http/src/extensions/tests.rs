@@ -1879,11 +1879,14 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (_writer, live) = scratch(Theme::new(false), None).await;
     let one = [text("x")];
+    // A recurrence an extension adds.
+    let often = [("often".to_string(), 60)];
     let answers = asked(&live, move |live| {
         (
-            live.schedule(0, None, "ext_event", &[]),
-            live.schedule(1, Some("often"), "ext_event", &[]),
-            live.schedule(4_102_444_800, Some("weekly"), "ext_event", &one),
+            live.schedule(0, None, "ext_event", &[], &[]),
+            live.schedule(1, Some("often"), "ext_event", &[], &[]),
+            live.schedule(4_102_444_800, Some("weekly"), "ext_event", &one, &[]),
+            live.schedule(4_102_444_900, Some("often"), "ext_event", &[], &often),
             live.next_scheduled("ext_event", &one),
             live.unschedule("ext_event", &one),
             live.next_scheduled("ext_event", &one),
@@ -1894,9 +1897,10 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
     assert_eq!(answers.0, refused("0 is not a timestamp"));
     assert_eq!(answers.1, refused("often is not a recurrence"));
     assert_eq!(answers.2, Ok(()));
-    assert_eq!(answers.3, Some(4_102_444_800));
-    assert_eq!(answers.4, Ok(1));
-    assert_eq!(answers.5, None);
+    assert_eq!(answers.3, Ok(()));
+    assert_eq!(answers.4, Some(4_102_444_800));
+    assert_eq!(answers.5, Ok(1));
+    assert_eq!(answers.6, None);
     let read_only = Live(
         Through::Own(None, reader().await, None, Handle::current()),
         None,
@@ -1976,6 +1980,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         let cron = cron.unwrap();
         assert!(cron.answers("ext_event"));
         assert!(!cron.answers("oracle_plugin_hook"));
+        assert_eq!(cron.schedules(), [("every_minute".to_string(), 60)]);
         let ctx = Context {
             user: 0,
             can_publish: false,

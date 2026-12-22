@@ -79,3 +79,9 @@ Accepted on 2026-11-16 as proposed, with the setup wizard copying both constants
 - Each callback is bounded by its extension's call and request limits, and each event is a request of its own; a callback that faults is reported and counted in the extension's fault record, and its event counts as run, as a fatal error in a PHP callback leaves the event unscheduled. A database error rolls the action back and keeps the event, as a failing job's
 - Events of a hook no active extension names stay for PHP, as before; a theme's hooks are not run yet
 - `hyscribe cron run` now runs on a multi-threaded runtime, as an extension's callbacks run on a thread of their own
+
+## Amendment (2026-12-22): recurrences extensions add
+
+- A plugin adds a recurrence (Action Scheduler's `every_minute`, WooCommerce's `monthly`) through the `cron_schedules` filter. An extension declares it in its manifest instead, under `[schedules]` (SDK 0.10): a name and a whole number of seconds from 1 to `u32::MAX`. The cron runner must know every recurrence where no extension code runs, and an extension scheduling from its own callback could not enter its own filter, so a filter callback would not serve
+- `wp_get_schedules()` is the declared recurrences of the active, approved extensions in load order, a name declared again keeping its first place with the later interval as successive filter callbacks leave it, then core's four, whose intervals stay core's. `cron::schedule` takes those of the extensions loaded for the request, and the runner those of the active manifests, so an extension's `every_minute` event is due, run and rescheduled a minute on, as `wp-cron.php` runs it with the plugin active. An event of a recurrence no active extension declares stays for PHP, as before
+- What is written to the `cron` option is what PHP writes with the plugin active (the recurrence's name and interval), so a site switched back to PHP with the plugin runs the same events

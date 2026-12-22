@@ -201,7 +201,7 @@ fn a_file_that_does_not_read_refuses_everything() {
     let (states, unread) = states(&installed);
     assert_eq!(unread, Some(why));
     assert!(states.values().all(|state| *state == State::Refused));
-    let requiring = MANIFEST.replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1);
+    let requiring = MANIFEST.replacen("sdk = \"0.10\"", "sdk = \"0.10\"\nrequires = ['hooks']", 1);
     fs::write(folder.join(manifest::FILE), requiring).unwrap();
     let installed = found(dir.path());
     assert!(!installed.approved);
@@ -274,8 +274,8 @@ fn an_earlier_whole_approval_is_read_as_decisions() {
     // Limits other than the copy's, or an item it makes mandatory, wait.
     let limited = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
     let limited = limited.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['request.client']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['request.client']",
         1,
     );
     fs::write(folder.join(manifest::FILE), &limited).unwrap();
@@ -370,7 +370,7 @@ fn a_decision_is_recorded_and_kept() {
 fn a_decision_is_refused_and_changes_nothing() {
     let (dir, folder) = plugin(
         MANIFEST
-            .replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1)
+            .replacen("sdk = \"0.10\"", "sdk = \"0.10\"\nrequires = ['hooks']", 1)
             .as_str(),
     );
     let plugins = dir.path();
@@ -527,8 +527,8 @@ fn an_update_renews_changed_limits_and_newly_required_items() {
     let old = Manifest::parse(MANIFEST.as_bytes()).unwrap();
     assert_eq!(renewed(Some(&old), &old), BTreeSet::new());
     let text = MANIFEST.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = ['hooks', 'request.client']",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = ['hooks', 'request.client']",
         1,
     );
     let requiring = Manifest::parse(text.as_bytes()).unwrap();
@@ -568,7 +568,7 @@ fn a_swap_carries_what_an_update_keeps() {
     assert!(carry(&staging, Some(&old), &old).is_ok());
     assert_eq!(read(&staging).unwrap(), Some(decisions.clone()));
     let text = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
-    let text = text.replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1);
+    let text = text.replacen("sdk = \"0.10\"", "sdk = \"0.10\"\nrequires = ['hooks']", 1);
     let new = Manifest::parse(text.as_bytes()).unwrap();
     assert!(carry(&staging, Some(&old), &new).is_ok());
     let carried = read(&staging).unwrap().unwrap();

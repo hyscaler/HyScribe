@@ -114,17 +114,17 @@ One more thing had to be replaced. wasi-libc's emulated `mmap` in wasi-sdk 34 re
 `build.sh` checks the result: `wasm-tools component wit extension.wasm` lists only `hyscribe:sdk/...` imports, and the build fails if a `wasi:` line appears:
 
 ```
-import hyscribe:sdk/types@0.9.0;
-import hyscribe:sdk/hooks@0.9.0;
-import hyscribe:sdk/options@0.9.0;
-import hyscribe:sdk/rest@0.9.0;
-import hyscribe:sdk/shortcodes@0.9.0;
-import hyscribe:sdk/auth@0.9.0;
-import hyscribe:sdk/admin@0.9.0;
-import hyscribe:sdk/clock@0.9.0;
-import hyscribe:sdk/context@0.9.0;
-import hyscribe:sdk/db@0.9.0;
-export hyscribe:sdk/guest@0.9.0;
+import hyscribe:sdk/types@0.10.0;
+import hyscribe:sdk/hooks@0.10.0;
+import hyscribe:sdk/options@0.10.0;
+import hyscribe:sdk/rest@0.10.0;
+import hyscribe:sdk/shortcodes@0.10.0;
+import hyscribe:sdk/auth@0.10.0;
+import hyscribe:sdk/admin@0.10.0;
+import hyscribe:sdk/clock@0.10.0;
+import hyscribe:sdk/context@0.10.0;
+import hyscribe:sdk/db@0.10.0;
+export hyscribe:sdk/guest@0.10.0;
 ```
 
 ## 5. The runtime
@@ -142,7 +142,7 @@ A fresh instance serves each request and is dropped at its end, as for every lan
 Built with `PREINIT=1`, the bridge also exports `wizer-initialize`, and the build calls it: Ruby starts and runs the prelude and `plugin.rb` there, with no host behind it (the tool links every SDK import as a trap and caps memory at 16 MiB, as the host caps an instance). The module is written back with that memory as its starting state, so an instance starts with Ruby running and every block already numbered, and a request goes straight to its callback.
 
 - The prelude keeps each registration `plugin.rb` made at build time. When the host calls `init` at load, the bridge hands those to the host (`HyScribe.__replay`) instead of starting Ruby again
-- `plugin.rb`'s top level may not call the host: there is none at build time. A `get_option` or `wp(...)` at the top level stops the build with `unknown import: hyscribe:sdk/options@0.9.0::get has not been defined`, which is the build failing, not the site. Calls inside blocks are made at request time, as before
+- `plugin.rb`'s top level may not call the host: there is none at build time. A `get_option` or `wp(...)` at the top level stops the build with `unknown import: hyscribe:sdk/options@0.10.0::get has not been defined`, which is the build failing, not the site. Calls inside blocks are made at request time, as before
 - What the top level computes is frozen into the package: constants, and the random state of section 4
 
 ### Asyncify and the entry loop
@@ -195,7 +195,7 @@ What a block answers goes back the same way: a `Hash` or an `Array` is sent as J
 kind = "plugin"
 id = "hyscribe-hello-ruby"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-hello-ruby/hyscribe-hello-ruby.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -534,7 +534,7 @@ curl -sfL -o musl-COPYRIGHT https://raw.githubusercontent.com/WebAssembly/wasi-l
 { printf 'Third party notices\n\n...\n'; for f in COPYING BSDL LEGAL wasi-libc-LICENSE-MIT musl-COPYRIGHT; do printf '\n==> %s <==\n\n' $f; cat $f; done; } > runtime/NOTICE
 ```
 
-- A package may hold only `hyscribe.ext.toml`, `extension.wasm`, `LICENSE` and the folders `public`, `languages`, `blocks` and `templates`; a `NOTICE` file at the top is refused (`NOTICE is not a name a package may hold`). `build.sh` therefore appends `runtime/NOTICE` to the plugin's `LICENSE`, which made the packaged `LICENSE` 53,728 bytes
+- When this guide was written a package could hold only `hyscribe.ext.toml`, `extension.wasm`, `LICENSE` and the folders `public`, `languages`, `blocks` and `templates`, and a `NOTICE` file at the top was refused (`NOTICE is not a name a package may hold`). `build.sh` therefore appends `runtime/NOTICE` to the plugin's `LICENSE`, which made the packaged `LICENSE` 53,728 bytes. A package may now hold a `NOTICE` at the top as well
 - The runtime files (`hyscribe.c`, `prelude.rb`, `wasi_stubs.c`) carry `Apache-2.0 OR MIT`, like the SDK, so a plugin of any licence can copy them
 
 ## 17. Themes in Ruby
@@ -625,7 +625,7 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18471/wp-content/the
 | `Refused("... denied: the_content is not in the manifest ...")` | Add the hook to `[hooks] filters` or `actions`. The same shape appears for a shortcode, a REST namespace, a table or an option |
 | `PREINIT=1 ./build.sh` stops with `unknown import: ... has not been defined` | `plugin.rb` calls the host at its top level, where the pre-initializer has none. Move the call into a block (section 5) |
 | `preinit: not found` | Build the tool and put its folder on `PATH` (section 11) |
-| `NOTICE is not a name a package may hold` | A package's top level holds only the manifest, the component and `LICENSE`. Append notices to `LICENSE` (section 16) |
+| `NOTICE is not a name a package may hold` | A HyScribe from before `NOTICE` was allowed at a package's top. Append notices to `LICENSE` (section 16) |
 | `error: a theme package: install it with hyscribe theme install` | A theme package given to `hyscribe plugin install`; install it with `hyscribe theme install` (section 17) |
 | A callback answers nothing and the log shows `failed: no page is being rendered` | A conditional tag or template call outside a page view, as `the_content` during a REST request. `conditional` answers `false` there; handle it for other calls |
 | The plugin is active but its routes answer `rest_no_route` after an update | The new manifest is not approved yet. Deactivate and activate it (section 13) |
@@ -2068,7 +2068,7 @@ It uses `runtime/`, `wit/sdk.wit` and `build.sh` of Appendix A, unchanged. `LICE
 kind = "theme"
 id = "hyscribe-hello-classic-ruby"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 ```

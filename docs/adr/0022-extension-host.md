@@ -173,7 +173,7 @@ The parser and its fuzzing are 11.3; the format is fixed here:
 
 - A zip archive: stored or deflate entries only, no encryption, no zip64, no symbolic links, UTF-8 names, no duplicate names, no absolute paths, no `..`, no `\`, no names differing only in case
 - Limits: at most 10,000 entries, 256 MiB uncompressed in total, 64 MiB for one entry, a compression ratio of at most 100 to 1 for any entry; each checked from the central directory and again while inflating
-- Layout: `hyscribe.ext.toml` (the manifest), `extension.wasm` (the component, absent for a block theme that is only data), `public/`, `languages/`, `blocks/`, `templates/`, `LICENSE`; nothing else at the top
+- Layout: `hyscribe.ext.toml` (the manifest), `extension.wasm` (the component, absent for a block theme that is only data), `public/`, `languages/`, `blocks/`, `templates/`, `LICENSE`, `NOTICE` (since 2026-12-22, for the notices of a runtime a component bundles); nothing else at the top
 - The manifest is TOML, read with unknown keys refused: `[extension]` (`kind`, `id` as the WordPress slug, `version`, `sdk`, `replaces`, `replaces_versions`, `compatibility`, `license`), `[capabilities]` and `[hooks]` as EXTENSIONS.md shows (with `sensitive` above), and `[limits]` as above. Its parser gets a fuzz target with the package's (11.3)
 - `license` must be GPL compatible for a port (ADR 0004); a GPL-2.0-only original is refused
 - Signing and where packages come from are decided separately

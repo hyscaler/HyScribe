@@ -27,6 +27,8 @@ pub(crate) struct TestSite {
     pub(crate) transients: Mutex<BTreeMap<(bool, String), (Value, i64)>>,
     roles: Mutex<Vec<(String, Caps)>>,
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
+    /// The recurrences the extensions declared, as the last schedule had them.
+    schedules: Mutex<Vec<(String, i64)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
@@ -358,8 +360,10 @@ impl Site for TestSite {
         recurrence: Option<&str>,
         hook: &str,
         args: &[Value],
+        added: &[(String, i64)],
     ) -> Result<(), String> {
         fails(recurrence.unwrap_or_default())?;
+        *held(&self.schedules) = added.to_vec();
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         events.push((timestamp, hook.into(), args.to_vec()));
         Ok(())
@@ -998,7 +1002,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -1413,6 +1417,42 @@ fn cron_hooks_are_checked_against_their_grant() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The recurrences the active extensions' manifests declare reach the
+/// site's `wp_schedule_event()` as successive `cron_schedules` callbacks
+/// leave them: a later extension's interval in the first one's place.
+#[test]
+fn declared_schedules_reach_the_site_in_load_order() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let named = |name: &str, interval| (name.to_string(), interval);
+    let declared = [
+        vec![named("every_minute", 60), named("ext_often", 30)],
+        vec![named("every_minute", 90)],
+    ];
+    let (mut list, mut folders) = (Vec::new(), Vec::new());
+    for (slug, schedules) in ["ext", "ext2"].into_iter().zip(declared) {
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let package = Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug,
+            wasm: guest::component(),
+            grants: grants(),
+            limits: Limits::default(),
+            folder: folder.path(),
+        };
+        let prepared = host.prepare_declared(package, grants(), schedules)?;
+        list.push(Arc::new(prepared.start(None)?));
+        folders.push(folder);
+    }
+    let site = TestSite::new();
+    let given: Arc<dyn Site> = site.clone();
+    let request = Request::new(&host, &Arc::new(Extensions::new(list)), given);
+    round(&request, "ext_cron");
+    let merged = [named("every_minute", 90), named("ext_often", 30)];
+    assert_eq!(*held(&site.schedules), merged);
+    Ok(())
+}
+
 #[test]
 fn mail_assets_users_and_translations() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -1556,7 +1596,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1789,7 +1829,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1800,7 +1840,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2213,7 +2253,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2252,7 +2292,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2286,7 +2326,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -2300,7 +2340,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.9.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.10.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -2347,7 +2387,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.9.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.10.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -2788,7 +2828,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -2920,7 +2960,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.9",
+        sdk: "0.10",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -3314,7 +3354,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let load = |slug, root: &tempfile::TempDir| {
         host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.9",
+            sdk: "0.10",
             slug,
             wasm: guest::component(),
             grants: grants(),

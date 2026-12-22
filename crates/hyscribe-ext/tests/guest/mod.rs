@@ -148,7 +148,14 @@ impl Site for Quiet {
     fn post(&self, _: u64) -> Result<Option<Post>, String> {
         Ok(None)
     }
-    fn schedule(&self, _: i64, _: Option<&str>, _: &str, _: &[Value]) -> Result<(), String> {
+    fn schedule(
+        &self,
+        _: i64,
+        _: Option<&str>,
+        _: &str,
+        _: &[Value],
+        _: &[(String, i64)],
+    ) -> Result<(), String> {
         Ok(())
     }
     fn unschedule(&self, _: &str, _: &[Value]) -> Result<u32, String> {

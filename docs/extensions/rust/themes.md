@@ -98,7 +98,7 @@ The manifest of the classic theme is short:
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -110,7 +110,7 @@ actions = ["after_setup_theme", "widgets_init", "wp_enqueue_scripts", "wp_head"]
 ```
 
 - `kind = "theme"` and `id`, the stylesheet slug, which is also the folder name and the value of the `stylesheet` option. A theme has no `replaces`
-- `sdk` is 0.3 or later for a theme; this guide uses 0.9. The component's imports must be of that SDK version
+- `sdk` is 0.3 or later for a theme; this guide uses 0.10. The component's imports must be of that SDK version
 - `[capabilities] options` lists the options the theme may read and write. A theme's own theme mods need no grant, but any other option does
 - `[hooks]` lists every action and filter the theme adds. A hook that is not listed is refused when the component loads: the log says `Refused("SdkError::Denied(\"wp_head is not in the manifest\")")` and the site falls back to the default theme
 - A theme owns no table: `[database] own` is refused for a theme, as it has no activate, upgrade or uninstall to make or drop one. It may name tables under `read` and `write`
@@ -530,7 +530,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -845,7 +845,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -1592,7 +1592,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

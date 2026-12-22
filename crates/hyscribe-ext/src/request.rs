@@ -48,7 +48,7 @@ pub enum Answer {
     Sent(u16, Vec<(String, String)>, Vec<u8>),
     /// `redirect`: the location as given, the status and `X-Redirect-By`.
     Redirect(String, u16, String),
-    /// `set-404`: the request carries on to the 404 page.
+    /// `set-not-found`: the request carries on to the 404 page.
     NotFound,
     /// `wp-die` (SDK 0.8): the message markup, the title and the status.
     Died(String, String, u16),

@@ -253,8 +253,8 @@ async fn the_screen_decides_and_activates() {
         .join(hyscribe_ext::manifest::FILE);
     let text = std::fs::read_to_string(&manifest).unwrap();
     let requiring = text.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
         1,
     );
     assert_ne!(requiring, text);
@@ -291,8 +291,8 @@ async fn a_required_item_posted_stays_approved() {
         .join(hyscribe_ext::manifest::FILE);
     let text = std::fs::read_to_string(&manifest).unwrap();
     let requiring = text.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
         1,
     );
     assert_ne!(requiring, text);

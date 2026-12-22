@@ -65,8 +65,8 @@ npx jco guest-types wit --world-name plugin -o types
 It writes one file per interface, `types/interfaces/hyscribe-sdk-<name>.d.ts`, each a module declaration you import by its WIT name:
 
 ```ts
-import * as hooks from "hyscribe:sdk/hooks@0.9.0";
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import * as hooks from "hyscribe:sdk/hooks@0.10.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 hooks.add("the_content", "filter", 0, 20, 1);
 ```
@@ -100,10 +100,10 @@ With `--disable all` the component imports the SDK's interfaces and nothing else
 
 ```
 $ npx jco wit extension.wasm | grep -E '^\s*(import|export)'
-  import hyscribe:sdk/types@0.9.0;
-  import hyscribe:sdk/hooks@0.9.0;
+  import hyscribe:sdk/types@0.10.0;
+  import hyscribe:sdk/hooks@0.10.0;
   ...                                   every interface of the plugin world
-  export hyscribe:sdk/guest@0.9.0;
+  export hyscribe:sdk/guest@0.10.0;
 $ npx jco wit extension.wasm | grep -c wasi
 0
 ```
@@ -133,8 +133,8 @@ Without it the build still works, with a warning for every SDK import and every 
 A plugin exports the `guest` interface: `init`, `activate`, `deactivate`, `upgrade`, `uninstall` and `invoke`. The smallest plugin that loads:
 
 ```ts
-import * as hooks from "hyscribe:sdk/hooks@0.9.0";
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import * as hooks from "hyscribe:sdk/hooks@0.10.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 const callbacks = [(args: Value[]): Value => ["text", 0n, 0, args[0][3] + "<p>Hi</p>"]];
 
@@ -205,7 +205,7 @@ export const guest = {
 kind = "plugin"
 id = "hyscribe-hello-javascript"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 replaces = "hyscribe-hello-javascript/hyscribe-hello-javascript.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -268,7 +268,7 @@ export function note(text: string): string {
 
 ### Page context on `template_redirect`
 
-The page context answers on `template_redirect` as well, before any template renders, and in a REST request, over the request's main query as PHP answers there. On `template_redirect` the conditional tags (`is_embed()`, `is_singular()`, `is_404()` and the rest), the request URI, the locale and `is_user_logged_in()` are what PHP's are at that point, `get_the_ID()` is the main query's first post and `in_the_loop()` is false. In a REST request, which PHP serves before its main query runs, the conditional tags are false. Nothing enqueues or prints on `template_redirect`, and a database read that fails there fails its call, not the request. The hook goes in the manifest's `[hooks] actions`. Not wrapped as a call of its own: `is("is_embed")` is `context.conditional`, and `wp("REQUEST_URI")` or `wp("get_locale")` is `context.get`, both from `hyscribe:sdk/context@0.9.0`. Ending the request is `rewrite.respond` from `hyscribe:sdk/rewrite@0.9.0`, which `src/sdk.ts` does not wrap; import it as the helper imports the others.
+The page context answers on `template_redirect` as well, before any template renders, and in a REST request, over the request's main query as PHP answers there. On `template_redirect` the conditional tags (`is_embed()`, `is_singular()`, `is_404()` and the rest), the request URI, the locale and `is_user_logged_in()` are what PHP's are at that point, `get_the_ID()` is the main query's first post and `in_the_loop()` is false. In a REST request, which PHP serves before its main query runs, the conditional tags are false. Nothing enqueues or prints on `template_redirect`, and a database read that fails there fails its call, not the request. The hook goes in the manifest's `[hooks] actions`. Not wrapped as a call of its own: `is("is_embed")` is `context.conditional`, and `wp("REQUEST_URI")` or `wp("get_locale")` is `context.get`, both from `hyscribe:sdk/context@0.10.0`. Ending the request is `rewrite.respond` from `hyscribe:sdk/rewrite@0.10.0`, which `src/sdk.ts` does not wrap; import it as the helper imports the others.
 
 ## 8. A shortcode
 
@@ -333,7 +333,7 @@ Saving through `options.php` is the host's work, the same for every language. On
 Cron is not wrapped in `src/sdk.ts`; import the interface as the helper imports the others. `cron` in `sdk.wit` has three functions: `schedule(timestamp, recurrence, hook, args)` (`wp_schedule_event()`, or `wp_schedule_single_event()` without a recurrence), `unschedule(hook, args)` (`wp_clear_scheduled_hook()`, answering the number of events removed) and `next(hook, args)` (`wp_next_scheduled()`). As generated for TypeScript, a `s64` is a `bigint`, an `option` is the value or `undefined`, and a failure is thrown as an `Error` whose `payload` is the `SdkError`:
 
 ```ts
-import * as cron from "hyscribe:sdk/cron@0.9.0";
+import * as cron from "hyscribe:sdk/cron@0.10.0";
 
 export function schedule_event(timestamp: number, recurrence: string | undefined, hook: string): void {
   cron.schedule(BigInt(timestamp), recurrence, hook, []);
@@ -432,7 +432,7 @@ The page printed the `<link>` tag for `/wp-content/plugins/hyscribe-hello-javasc
 
 Node runs the plugin's TypeScript directly (type stripping), so its own code is tested with `node --test` and no WebAssembly, against an in-memory host as the Rust SDK's `test::Host` does:
 
-- `test/register.mjs` is a Node module hook. Every `hyscribe:sdk/<interface>@0.9.0` import becomes a module whose functions, read from the generated `types/`, call `test/host.ts`
+- `test/register.mjs` is a Node module hook. Every `hyscribe:sdk/<interface>@0.10.0` import becomes a module whose functions, read from the generated `types/`, call `test/host.ts`
 - `test/host.ts` keeps the site in `state`: options, conditional tags, capabilities, and what the plugin registered, enqueued and sent to the database. A test fills it and reads it
 - The tests call `guest.init()`, then the callbacks by the numbers the plugin registered
 
@@ -732,14 +732,14 @@ sha256sum "$hyx" >&2
 // names (add_filter, add_shortcode, get_option and the rest) and plain
 // JavaScript values instead of the WIT tuples.
 
-import * as hooks from "hyscribe:sdk/hooks@0.9.0";
-import * as options from "hyscribe:sdk/options@0.9.0";
-import * as shortcodes from "hyscribe:sdk/shortcodes@0.9.0";
-import * as rest from "hyscribe:sdk/rest@0.9.0";
-import * as admin from "hyscribe:sdk/admin@0.9.0";
-import * as context from "hyscribe:sdk/context@0.9.0";
-import * as db from "hyscribe:sdk/db@0.9.0";
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import * as hooks from "hyscribe:sdk/hooks@0.10.0";
+import * as options from "hyscribe:sdk/options@0.10.0";
+import * as shortcodes from "hyscribe:sdk/shortcodes@0.10.0";
+import * as rest from "hyscribe:sdk/rest@0.10.0";
+import * as admin from "hyscribe:sdk/admin@0.10.0";
+import * as context from "hyscribe:sdk/context@0.10.0";
+import * as db from "hyscribe:sdk/db@0.10.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 export type { Value };
 
@@ -979,9 +979,9 @@ export const wpdb = {
 // HyScribe Hello in TypeScript: a content filter, a shortcode, a wp_head
 // action, a settings page, REST routes and a small table, as one example plugin.
 
-import * as assets from "hyscribe:sdk/assets@0.9.0";
-import * as auth from "hyscribe:sdk/auth@0.9.0";
-import * as clock from "hyscribe:sdk/clock@0.9.0";
+import * as assets from "hyscribe:sdk/assets@0.10.0";
+import * as auth from "hyscribe:sdk/auth@0.10.0";
+import * as clock from "hyscribe:sdk/clock@0.10.0";
 import {
   Json, SUBMIT_BUTTON, add_action, add_filter, add_options_page, add_settings_field, add_settings_section,
   add_shortcode, callbacks, delete_option, do_settings_sections, esc_attr, esc_html, fromValue, get_option,
@@ -1141,7 +1141,7 @@ export const guest = {
 
 ```js
 // Lets Node run the plugin's TypeScript against the test host: every
-// `hyscribe:sdk/<interface>@0.9.0` import becomes a module whose functions,
+// `hyscribe:sdk/<interface>@0.10.0` import becomes a module whose functions,
 // read from the types jco generated, call `sdk.<interface>` in test/host.ts.
 import { registerHooks } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
@@ -1181,7 +1181,7 @@ registerHooks({
 ```ts
 // An in-memory site standing in for the host, as the Rust SDK's test host
 // does: tests fill `state` and read what the plugin registered and wrote.
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 const text = (s: string): Value => ["text", 0n, 0, s];
 
@@ -1266,7 +1266,7 @@ import { readFileSync } from "node:fs";
 import { reset, state } from "./host.ts";
 import { clean_greeting, greeting, guest, name_of, note } from "../src/plugin.ts";
 import { Json, esc_html } from "../src/sdk.ts";
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 const text = (s: string): Value => ["text", 0n, 0, s];
 const json = (data: unknown): Value => ["json", 0n, 0, JSON.stringify(data)];
@@ -1409,7 +1409,7 @@ The theme uses the plugin's `bundle.config.mjs`, `wit/` and npm packages.
 kind = "theme"
 id = "hyscribe-hello-classic-javascript"
 version = "0.1.0"
-sdk = "0.9"
+sdk = "0.10"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -1446,10 +1446,10 @@ Text Domain: hyscribe-hello-classic-javascript
 // HyScribe Hello Classic in TypeScript: one template file, index.php, that
 // runs the loop, and a wp_head action.
 
-import * as hooks from "hyscribe:sdk/hooks@0.9.0";
-import * as setup from "hyscribe:sdk/theme-setup@0.9.0";
-import * as template from "hyscribe:sdk/template@0.9.0";
-import type { Value } from "hyscribe:sdk/types@0.9.0";
+import * as hooks from "hyscribe:sdk/hooks@0.10.0";
+import * as setup from "hyscribe:sdk/theme-setup@0.10.0";
+import * as template from "hyscribe:sdk/template@0.10.0";
+import type { Value } from "hyscribe:sdk/types@0.10.0";
 
 const utf8 = new TextDecoder();
 const text = (s: string): Value => ["text", 0n, 0, s];

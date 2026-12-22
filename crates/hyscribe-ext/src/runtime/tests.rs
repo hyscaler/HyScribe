@@ -582,7 +582,7 @@ fn upgrades_wait_until_their_version_ran() {
 fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
+    let earlier = manifest.replace("sdk = \"0.10\"", "sdk = \"0.6\"");
     let (before, after) = earlier.split_once("cookies = [").unwrap();
     let after = after
         .split_once(
@@ -605,6 +605,7 @@ folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
+    let earlier = earlier.replace("[schedules]\nevery_minute = 60\n\n", "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
@@ -775,6 +776,19 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
 }
 
+/// The recurrences an approved active extension's manifest declares are
+/// the cron's and its requests'; one not yet approved adds none.
+#[test]
+fn declared_schedules_are_the_cron_s_and_the_request_s() {
+    let (_dir, _, runtime) = installed();
+    assert!(runtime.cron_hooks(&files(&[FILE])).schedules().is_empty());
+    approve(&runtime);
+    let every = vec![("every_minute".to_string(), 60)];
+    assert_eq!(runtime.cron_hooks(&files(&[FILE])).schedules(), every);
+    let request = runtime.request(&files(&[FILE]), None, site()).0.unwrap();
+    assert_eq!(request.0.extensions.schedules(), every);
+}
+
 /// Each permission of the test extension refused alone: no call of its
 /// `init` traps or fails, and it loads, unless the transcript of answers its
 /// `init` checks itself against (`IN_INIT`) changed with the refusal; that
@@ -838,8 +852,8 @@ fn a_required_permission_withheld_stops_it() {
     decisions::decide(runtime.plugins(), "hyscribe-test", asked(&approve)).unwrap();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let requiring = manifest.replacen(
-        "sdk = \"0.9\"",
-        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        "sdk = \"0.10\"",
+        "sdk = \"0.10\"\nrequires = [\"capabilities.mail\"]",
         1,
     );
     std::fs::write(folder.join(manifest::FILE), requiring).unwrap();

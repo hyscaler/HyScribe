@@ -2801,8 +2801,7 @@ fn edit_page(
     (screen, menu): (Screen, PageMenu),
     (canonical, origin): (&str, &str),
     browser: &Browser,
-    content: &str,
-    screen_options: &str,
+    late: &dyn Fn() -> (String, String),
 ) -> String {
     let (help, sidebar) = help(kind);
     let id = format!("edit-{}", kind.name);
@@ -2821,7 +2820,7 @@ fn edit_page(
         title: &title,
         help: &help,
         sidebar,
-        screen_options,
+        screen_options: "",
         styles: &[],
         scripts: &["inline-edit-post", "heartbeat"],
         late_scripts: &[],
@@ -2831,7 +2830,7 @@ fn edit_page(
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content,
+        content: "",
         canonical,
         origin,
         view: archive.as_deref().map(|href| BarView {
@@ -2840,7 +2839,11 @@ fn edit_page(
             about: About::Archive,
         }),
     };
-    page_with_menu(site, &page, browser, &Extras::default(), menu)
+    let extras = Extras {
+        late: Some(late),
+        ..Extras::default()
+    };
+    page_with_menu(site, &page, browser, &extras, menu)
 }
 
 /// `edit.php` for `args`: the list, a redirect from a page past the last or
@@ -2942,25 +2945,29 @@ pub fn edit(
         mode: view_mode(site, args.mode.as_deref(), args.settings.as_deref()),
         notice,
     };
-    let hidden = hidden_columns(site, &format!("edit-{}", kind.name));
-    let hidden_keys: Vec<&str> = hidden.iter().map(String::as_str).collect();
-    let columns = columns(kind, filter, args.orderby.is_some());
-    let content = list_content(
-        site,
-        &listing,
-        (&columns, &hidden_keys),
-        (canonical, origin),
-        request_uri,
-    );
-    let screen_options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
+    // The columns, views and filters of the extensions run after the header's
+    // hooks, as `edit.php` builds the list after `admin-header.php`.
+    let late = || {
+        let hidden = hidden_columns(site, &format!("edit-{}", kind.name));
+        let hidden_keys: Vec<&str> = hidden.iter().map(String::as_str).collect();
+        let columns = columns(kind, filter, args.orderby.is_some());
+        let content = list_content(
+            site,
+            &listing,
+            (&columns, &hidden_keys),
+            (canonical, origin),
+            request_uri,
+        );
+        let options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
+        (options, content)
+    };
     Some(Answer::Page(edit_page(
         site,
         kind,
         (screen, menu),
         (canonical, origin),
         browser,
-        &content,
-        &screen_options,
+        &late,
     )))
 }
 

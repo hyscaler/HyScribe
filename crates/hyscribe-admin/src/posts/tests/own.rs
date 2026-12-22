@@ -672,3 +672,52 @@ fn columns_and_sortable_columns_are_bounded() {
         .collect();
     assert!(sorted.is_empty(), "{sorted:?}");
 }
+
+/// Records the order of the hooks it is asked about.
+struct Order(std::sync::Mutex<Vec<String>>);
+
+impl Dispatch for Order {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(
+            hook,
+            "admin_head" | "manage_edit-ext_item_columns" | "views_edit-ext_item"
+        )
+    }
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        self.0.lock().unwrap().push(hook.into());
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn printing(
+        &self,
+        hook: &str,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        self.0.lock().unwrap().push(hook.into());
+        core(None)
+    }
+}
+
+#[test]
+fn the_header_hooks_run_before_the_list_is_built() {
+    let site = Role("own:administrator");
+    let args = ListArgs {
+        post_type: PostType::named(b"ext_item", site.own_types()).unwrap(),
+        ..ListArgs::default()
+    };
+    let order = Arc::new(Order(std::sync::Mutex::new(Vec::new())));
+    let dispatch: Arc<dyn Dispatch> = order.clone();
+    let uri = "/hs-admin/edit?post_type=ext_item";
+    let answer = scoped(&dispatch, || {
+        edit(&site, &args, &format!("{SITE}{uri}"), SITE, uri, &BROWSER)
+    });
+    assert!(page(answer).contains("wp-list-table"));
+    let seen = order.0.lock().unwrap();
+    let at = |hook: &str| seen.iter().position(|seen| seen == hook).unwrap();
+    assert!(
+        at("admin_head") < at("manage_edit-ext_item_columns"),
+        "{seen:?}"
+    );
+    assert!(at("admin_head") < at("views_edit-ext_item"), "{seen:?}");
+}

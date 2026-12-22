@@ -442,6 +442,7 @@ pub fn boot_page(
         enqueued: Some(&styles),
         assets: Some(&more),
         footer: None,
+        late: None,
     };
     let mount = format!(
         "\t<div class=\"wrap hide-if-js\">\n\t\t<h1 class=\"wp-heading-inline\">{}</h1>\n\t\t<div class=\"notice notice-error\"><p>This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p></div>\t</div>\n\t\t<div id=\"{slug}-wp-admin-app\" class=\"boot-layout-container\"></div>\n\t",

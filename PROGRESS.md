@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-17
+Last updated: 2026-12-22
 
 ## Current phase
 
@@ -302,6 +302,8 @@ The releases and what works today: [docs/ROADMAP.md](docs/ROADMAP.md).
 Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 caught, 21 unviable, none missed. `hyscribe-service` and `hyscribe` after the service commands: 90 mutants, none missed.
 
 ## Recently done
+
+Active plugins' `[comments] private_types` apply inside a write to admin comment counts, the replies checked when moving a comment and the page of a new comment. As in WordPress 7.2, the moderation email includes all held comments in its count.
 
 Done 2026-12-17 (docs/EXTENSIONS.md): blocks of extensions get their block context and are served hooked: a folder `blocks::register` names with a `block.json` is a block type whose render callback is handed `$block` (`context` with `postId`, `postType`, `queryId`, `query` and what `usesContext` and `providesContext` name, `parsed_block`, `inner_html`), the `render_block_context` filter runs, and `blockHooks`, `hooked_block_types`, `hooked_block` and `hooked_block_{$type}` with `ignoredHookedBlocks` apply to templates, template parts, patterns, synced patterns, navigation, post content and the REST API's templates as WordPress 7.2 applies them; a save and an edit-context read run the algorithm as PHP does even with nothing hooked (the template part's `theme`, canonical attributes; a create stores the content as sent), and the `render_block_context` filter follows `WP_Block` for root and inner blocks; checked against PHP through the test extension (`reference/plugins/blocks-golden.sh`, `reference/writes/golden.sh rest-posts-update-canonical`).
 

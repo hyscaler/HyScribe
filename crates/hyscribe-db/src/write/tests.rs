@@ -1504,6 +1504,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     ];
     let counts = [
         alone!(w.approved_comment_count(1).await.err()),
+        alone!(w.comments_waiting().await.err()),
         alone!(w.comment_counts(1).await.err()),
         alone!(w.comment_ids_before("trash", "2001-01-01").await.err()),
         alone!(w.comment_child_ids(&[1]).await.err()),

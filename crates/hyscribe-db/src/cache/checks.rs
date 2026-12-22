@@ -670,6 +670,52 @@ fn of_type(kind: &str, content: &str) -> crate::write::CommentFields {
     }
 }
 
+/// The action sees its uncommitted comments and the site's current private
+/// types. Only the reads through `WP_Comment_Query` apply that filter.
+#[tokio::test]
+async fn private_comment_types_on_the_write_connection() {
+    use crate::Unapproved;
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves(on(1 << 20)).await;
+    let mut write = writer.begin().await.unwrap();
+    let held = crate::write::CommentFields {
+        approved: "0".into(),
+        user_id: 7,
+        ..of_type("order_note", "held")
+    };
+    write.insert_comment(&held).await.unwrap();
+    let reply = crate::write::CommentFields {
+        parent: 1,
+        ..of_type("order_note", "reply")
+    };
+    let reply = write.insert_comment(&reply).await.unwrap();
+    for kind in ["shop_log", "note"] {
+        write.insert_comment(&of_type(kind, kind)).await.unwrap();
+    }
+    db.set_private_comment_types(&["order_note".into(), "shop_log".into()]);
+    let end = "2026-10-29 00:00:00";
+    let user = Some(Unapproved::User(7));
+    let email = Some(Unapproved::Email(&held.author_email));
+    assert_eq!(write.comment_counts(0).await.unwrap(), [1, 0, 0, 0, 0]);
+    assert_eq!(write.comment_counts(1).await.unwrap(), [1, 0, 0, 0, 0]);
+    assert!(write.comment_child_ids(&[1]).await.unwrap().is_empty());
+    // Pagination asks for all types, so the core note still counts.
+    assert_eq!(write.comments_before(1, end, None).await.unwrap(), 2);
+    assert_eq!(write.comments_before(1, end, user).await.unwrap(), 2);
+    assert_eq!(write.comments_before(1, end, email).await.unwrap(), 2);
+    assert_eq!(write.approved_comment_count(1).await.unwrap(), 3);
+    assert_eq!(write.comments_waiting().await.unwrap(), 1);
+
+    db.set_private_comment_types(&[]);
+    assert_eq!(write.comment_counts(0).await.unwrap(), [3, 1, 0, 0, 0]);
+    assert_eq!(write.comment_counts(1).await.unwrap(), [3, 1, 0, 0, 0]);
+    assert_eq!(write.comment_child_ids(&[1]).await.unwrap(), [reply]);
+    assert_eq!(write.comments_before(1, end, None).await.unwrap(), 3);
+    assert_eq!(write.comments_before(1, end, user).await.unwrap(), 4);
+    assert_eq!(write.comments_before(1, end, email).await.unwrap(), 4);
+}
+
 /// The comment types an extension keeps private are left out of every list,
 /// feed, count and query that leaves out notes, as soon as they are set
 /// and no longer once they are cleared, and a name that is not a bare

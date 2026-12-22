@@ -430,7 +430,7 @@ impl Db {
     /// The rows `sql` selects, without those holding a secret when
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
-        sql.text = self.site.expand(std::mem::take(&mut sql.text));
+        self.site.expand(&mut sql);
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
             return self.fetch(sql, unsecret).await;
         };
@@ -2982,6 +2982,7 @@ pub enum StatusOrder {
 }
 
 /// SQL assembled only from fixed fragments, with bound values.
+#[derive(Clone)]
 struct Sql {
     text: String,
     binds: Vec<Bind>,

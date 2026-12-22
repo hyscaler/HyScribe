@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 use hashlink::LinkedHashMap;
 use hyscribe_config::{Database, Mode, ObjectCache};
 
-use crate::Bind;
 use crate::record::Record;
+use crate::{Bind, Sql};
 
 /// A WordPress core table, by its name without the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -630,12 +630,12 @@ impl Site {
             .clone()
     }
 
-    /// `text` with `{hidden}`, the comment types core leaves out of its
-    /// lists, and `{private}`, those of extensions alone, written as SQL
-    /// lists. `{private}` of none is a name no type can have.
-    pub(crate) fn expand(&self, text: String) -> String {
-        if !text.contains("{hidden}") && !text.contains("{private}") {
-            return text;
+    /// Expand `{hidden}` (notes, reactions and private types) and `{private}`
+    /// (extensions alone) from the names checked by [`Site::set_private`].
+    /// `{private}` of none is a name no type can have.
+    pub(crate) fn expand(&self, sql: &mut Sql) {
+        if !sql.text.contains("{hidden}") && !sql.text.contains("{private}") {
+            return;
         }
         let held = self.private();
         let quoted: Vec<String> = held.iter().map(|kind| format!("'{kind}'")).collect();
@@ -649,8 +649,10 @@ impl Site {
             .fold("'note', 'reaction'".to_owned(), |all, kind| {
                 format!("{all}, {kind}")
             });
-        text.replace("{hidden}", &hidden)
-            .replace("{private}", &private)
+        sql.text = sql
+            .text
+            .replace("{hidden}", &hidden)
+            .replace("{private}", &private);
     }
 
     /// The state of `config`'s site, made on first use with the settings

@@ -365,7 +365,7 @@ fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let field =
         |entry: &[(Key, Value)], name: &str| lookup(entry, name).map(|value| value.to_php_string());
     let fields = files.as_array()?;
-    let found = fields.iter().find_map(|(_, entry)| {
+    fields.iter().find_map(|(_, entry)| {
         let entry = entry.as_array()?;
         let named = field(entry, "tmp_name")?;
         (named == tmp_name.as_bytes()).then(|| {
@@ -374,8 +374,7 @@ fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
                 field(entry, "type").unwrap_or_default(),
             )
         })
-    });
-    found
+    })
 }
 
 /// The mail transport of an extension's `wp_mail()`, and the runtime that
@@ -2050,7 +2049,7 @@ impl Live {
             unfiltered_html: can("unfiltered_html"),
             unfiltered_upload: can("unfiltered_upload"),
         };
-        if !ask.who.visitors && !(ask.who.users && can("upload_files")) {
+        if !(ask.who.visitors || ask.who.users && can("upload_files")) {
             let why = "the user may not upload files: [uploads] handle names users, who may, not visitors";
             return Err(Unkept::Denied(why.into()));
         }
@@ -2070,11 +2069,11 @@ impl Live {
             .7
             .4
             .fetch_add(size, std::sync::atomic::Ordering::Relaxed);
-        let bytes = MAX_KEPT_BYTES.max(site.upload_max().saturating_mul(2));
-        if files >= MAX_KEPT_FILES || total.saturating_add(size) > bytes {
+        let max_bytes = MAX_KEPT_BYTES.max(site.upload_max().saturating_mul(2));
+        if files >= MAX_KEPT_FILES || total.saturating_add(size) > max_bytes {
             let why = format!(
                 "a request keeps at most {MAX_KEPT_FILES} files and {} MiB of them",
-                bytes >> 20
+                max_bytes >> 20
             );
             return Err(Unkept::Denied(why));
         }

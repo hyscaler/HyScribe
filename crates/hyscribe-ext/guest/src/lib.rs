@@ -721,7 +721,10 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-sidebar-{hex}")]
             } else if on == "usermeta" {
                 vec![format!("ext-bios-{}", bios())]
-            } else if matches!(on, "keep" | "keep-folder" | "keep-media" | "keep-parent" | "keep-forged") {
+            } else if matches!(
+                on,
+                "keep" | "keep-folder" | "keep-media" | "keep-parent" | "keep-forged" | "keep-repeat"
+            ) {
                 vec![format!("ext-kept-{}", keep(on))]
             } else {
                 let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2313,6 +2316,8 @@ fn keep(mode: &str) -> String {
     // Names no file of the request has, as a form could forge them.
     if mode == "keep-forged" {
         kept = vec!["/etc/passwd", "hyscribe-upload-9"];
+    } else if mode == "keep-repeat" {
+        kept = kept.repeat(9);
     }
     let shown: Vec<String> = kept
         .into_iter()

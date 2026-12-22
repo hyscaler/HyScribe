@@ -861,8 +861,8 @@ impl Uploads {
         let option = |name: &str| site.raw_option(name);
         let path = hyscribe_phpser::php_trim(option("upload_path"));
         let default = is_empty_string(path) || path == b"wp-content/uploads";
-        let folder = matches!(self.place, Place::Folder(_));
-        if folder && (!default || !is_empty_string(option("upload_url_path"))) {
+        let local = matches!(self.place, Place::Folder(_));
+        if local && (!default || !is_empty_string(option("upload_url_path"))) {
             return Err(Refused::Unported);
         }
         let (file, url) = match self.write_file(site, (time, folder), &name, &sent.bytes, who) {

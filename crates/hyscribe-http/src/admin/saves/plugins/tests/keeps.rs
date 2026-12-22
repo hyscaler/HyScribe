@@ -271,17 +271,11 @@ async fn a_request_keeps_at_most_so_many_bytes() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
-    hooks(&writer, "keep").await;
-    // Nine files a byte under the limit of a file: the ninth is over 16 MiB.
+    hooks(&writer, "keep-repeat").await;
+    // Nine keeps of a file a byte under its limit: the ninth is over 16 MiB.
     let big = vec![b'a'; (2 << 20) - 1];
-    let names: Vec<String> = (1..=9).map(|n| format!("b{n}.txt")).collect();
-    let fields: Vec<String> = (1..=9).map(|n| format!("file-{n}")).collect();
-    let parts: Vec<(&str, &str, &str, &[u8])> = fields
-        .iter()
-        .zip(&names)
-        .map(|(field, name)| (field.as_str(), name.as_str(), "text/plain", big.as_slice()))
-        .collect();
-    let tag = post(&site, "", (KIND, form(&parts))).await;
+    let body = form(&[("file-1", "big.txt", "text/plain", &big)]);
+    let tag = post(&site, "", (KIND, body)).await;
     assert_eq!(tag.matches("text/plain").count(), 8, "{tag}");
     assert_eq!(
         tag.matches("a request keeps at most 10 files and 16 MiB of them")

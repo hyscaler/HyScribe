@@ -1114,9 +1114,9 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
         Err(SdkError::Denied(outside.into()))
     );
     // Granted, but in `init`, which has no request.
-    let none = Err(SdkError::Failed(IN_REQUEST.into()));
-    assert_eq!(handle_upload(state, "ok".into(), "logs"), none);
-    assert_eq!(media_handle_upload(state, "ok".into(), 0), none);
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
+    assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
     let site: Arc<dyn Site> = crate::tests::TestSite::new();
     state.phase = Phase::Live {
         site,
@@ -1137,11 +1137,8 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
         handle_upload(state, "denied".into(), "logs"),
         Err(SdkError::Denied("no".into()))
     );
-    let fault = SdkError::Failed("the database went away".into());
-    assert_eq!(
-        handle_upload(state, "failed".into(), ""),
-        Err(fault.clone())
-    );
+    let fault = || SdkError::Failed("the database went away".into());
+    assert_eq!(handle_upload(state, "failed".into(), ""), Err(fault()));
     assert_eq!(media_handle_upload(state, "ok".into(), 4), Ok(Ok(9)));
     assert_eq!(
         media_handle_upload(state, "refused".into(), 0),
@@ -1151,7 +1148,7 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
         media_handle_upload(state, "denied".into(), 0),
         Err(SdkError::Denied("no".into()))
     );
-    assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault));
+    assert_eq!(media_handle_upload(state, "failed".into(), 0), Err(fault()));
 }
 
 /// A package's file is a plain file of its `public/` folder, no larger

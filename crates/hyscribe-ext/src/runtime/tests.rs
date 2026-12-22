@@ -783,7 +783,15 @@ fn the_private_comment_types_are_the_active_plugins_manifest_types() {
     let (_dir, folder, runtime) = installed();
     let active = files(&[FILE, "missing/missing.php"]);
     assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
-    // Asked again, it answers from what it kept.
+    // Asked again, it answers from what it kept: a manifest of the same
+    // size and time, rewritten, is not read again.
+    let path = folder.join(manifest::FILE);
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let same = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_privatf");
+    std::fs::write(&path, same).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
     assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
     assert!(runtime.private_comment_types(&[]).is_empty());
     assert!(

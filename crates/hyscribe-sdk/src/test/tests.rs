@@ -487,7 +487,7 @@ fn widget_areas() {
     assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
-/// The main query (SDK 0.8): `get` and `is` read what the test host holds,
+/// The main query (SDK 0.9): `get` and `is` read what the test host holds,
 /// and what the other calls give is kept.
 #[test]
 fn main_query_calls_are_kept() {

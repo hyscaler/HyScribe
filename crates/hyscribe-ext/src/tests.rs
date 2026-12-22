@@ -27,8 +27,6 @@ pub(crate) struct TestSite {
     pub(crate) transients: Mutex<BTreeMap<(bool, String), (Value, i64)>>,
     roles: Mutex<Vec<(String, Caps)>>,
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
-    /// The recurrences the extensions declared, as the last schedule had them.
-    schedules: Mutex<Vec<(String, i64)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
@@ -360,10 +358,8 @@ impl Site for TestSite {
         recurrence: Option<&str>,
         hook: &str,
         args: &[Value],
-        added: &[(String, i64)],
     ) -> Result<(), String> {
         fails(recurrence.unwrap_or_default())?;
-        *held(&self.schedules) = added.to_vec();
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         events.push((timestamp, hook.into(), args.to_vec()));
         Ok(())
@@ -1414,42 +1410,6 @@ fn cron_hooks_are_checked_against_their_grant() -> Result<(), Fault> {
         "None",
     ];
     assert_eq!(round(&request, "ext_cron"), expected.join(" "));
-    Ok(())
-}
-
-/// The recurrences the active extensions' manifests declare reach the
-/// site's `wp_schedule_event()` as successive `cron_schedules` callbacks
-/// leave them: a later extension's interval in the first one's place.
-#[test]
-fn declared_schedules_reach_the_site_in_load_order() -> Result<(), Fault> {
-    let host = Host::new()?;
-    let named = |name: &str, interval| (name.to_string(), interval);
-    let declared = [
-        vec![named("every_minute", 60), named("ext_often", 30)],
-        vec![named("every_minute", 90)],
-    ];
-    let (mut list, mut folders) = (Vec::new(), Vec::new());
-    for (slug, schedules) in ["ext", "ext2"].into_iter().zip(declared) {
-        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
-        let package = Package {
-            kind: manifest::Kind::Plugin,
-            sdk: "0.10",
-            slug,
-            wasm: guest::component(),
-            grants: grants(),
-            limits: Limits::default(),
-            folder: folder.path(),
-        };
-        let prepared = host.prepare_declared(package, grants(), schedules)?;
-        list.push(Arc::new(prepared.start(None)?));
-        folders.push(folder);
-    }
-    let site = TestSite::new();
-    let given: Arc<dyn Site> = site.clone();
-    let request = Request::new(&host, &Arc::new(Extensions::new(list)), given);
-    round(&request, "ext_cron");
-    let merged = [named("every_minute", 90), named("ext_often", 30)];
-    assert_eq!(*held(&site.schedules), merged);
     Ok(())
 }
 

@@ -15,11 +15,10 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
+/// the plugin's own image sizes (`image-sizes`), 0.9 `headers` and its
 /// manifest's grant items it cannot run without, `[extension] requires`
 /// (ADR 0032), and 0.10 `rewrite`'s `set-not-found`, which 0.9 and earlier
-/// name `set-404` (still linked for them), and the recurrences a manifest
-/// declares under `[schedules]`.
+/// name `set-404` (still linked for them).
 package hyscribe:sdk@0.10.0;
 
 interface types {

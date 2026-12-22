@@ -605,7 +605,6 @@ folders = [\"ext_uploads\", \"ext-logs\"]
 
 ";
     let earlier = earlier.replace(constants, "").replace(uploads, "");
-    let earlier = earlier.replace("[schedules]\nevery_minute = 60\n\n", "");
     let earlier = earlier.replace(
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
@@ -774,19 +773,6 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!hooks.answers("ext_cron"));
     assert!(!hooks.answers("wp_version_check"));
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
-}
-
-/// The recurrences an approved active extension's manifest declares are
-/// the cron's and its requests'; one not yet approved adds none.
-#[test]
-fn declared_schedules_are_the_cron_s_and_the_request_s() {
-    let (_dir, _, runtime) = installed();
-    assert!(runtime.cron_hooks(&files(&[FILE])).schedules().is_empty());
-    approve(&runtime);
-    let every = vec![("every_minute".to_string(), 60)];
-    assert_eq!(runtime.cron_hooks(&files(&[FILE])).schedules(), every);
-    let request = runtime.request(&files(&[FILE]), None, site()).0.unwrap();
-    assert_eq!(request.0.extensions.schedules(), every);
 }
 
 /// Each permission of the test extension refused alone: no call of its

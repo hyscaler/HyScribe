@@ -1279,29 +1279,27 @@ impl hyscribe_ext::Site for Live {
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
     /// recurrence: refused for a timestamp below 1 or a recurrence
-    /// `wp_get_schedules()` does not know with the extensions' `added`,
-    /// where PHP answers false.
+    /// `wp_get_schedules()` does not know, where PHP answers false.
     fn schedule(
         &self,
         at: i64,
         recurrence: Option<&str>,
         hook: &str,
         args: &[Value],
-        added: &[cron::Schedule],
     ) -> Result<(), String> {
         if at <= 0 {
             return Err(format!("{at} is not a timestamp"));
         }
-        let schedules = cron::wp_get_schedules(added);
+        let schedules = cron::wp_get_schedules();
         if let Some(recurrence) = recurrence.filter(|r| !schedules.iter().any(|(n, _)| n == r)) {
             return Err(format!("{recurrence} is not a recurrence"));
         }
         let (recurrence, hook) = (recurrence.map(str::to_string), hook.to_string());
-        let (args, now, added) = (listed(args), crate::now(), added.to_vec());
+        let (args, now) = (listed(args), crate::now());
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 match recurrence {
-                    Some(every) => cron::wp_schedule_event(write, at, &every, &hook, &args, &added)
+                    Some(every) => cron::wp_schedule_event(write, at, &every, &hook, &args)
                         .await
                         .map(drop),
                     None => cron::wp_schedule_single_event(write, (now, at), &hook, &args).await,
@@ -2261,10 +2259,6 @@ pub async fn cron_extensions(
 impl cron::Extensions for Cron {
     fn answers(&self, hook: &str) -> bool {
         self.hooks.answers(hook)
-    }
-
-    fn schedules(&self) -> Vec<cron::Schedule> {
-        self.hooks.schedules()
     }
 
     /// The hook's callbacks, each bounded by its extension's limits; one

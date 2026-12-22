@@ -177,20 +177,14 @@ fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
 }
 
 /// The hooks the cron fires to the active extensions: those their grants
-/// name as actions (ADR 0017), with the recurrences their manifests add.
+/// name as actions (ADR 0017).
 #[derive(Debug, Default)]
-pub struct CronHooks(Vec<(Grants, Vec<(String, i64)>)>);
+pub struct CronHooks(Vec<Grants>);
 
 impl CronHooks {
     /// Whether an active extension answers the events of `hook`.
     pub fn answers(&self, hook: &str) -> bool {
-        self.0.iter().any(|(grants, _)| grants.cron(hook).is_ok())
-    }
-
-    /// The recurrences the active extensions add, as
-    /// [`Extensions::schedules`] merges them.
-    pub fn schedules(&self) -> Vec<(String, i64)> {
-        crate::extension::schedules(self.0.iter().map(|(_, schedules)| schedules))
+        self.0.iter().any(|grants| grants.cron(hook).is_ok())
     }
 }
 
@@ -280,8 +274,7 @@ impl Runtime {
                 folder: &installed.folder,
             };
             let declared = manifest.grants.clone();
-            let schedules = manifest.schedules.clone();
-            let prepared = host.prepare_declared(package, declared, schedules);
+            let prepared = host.prepare_declared(package, declared);
             prepared.map(|prepared| (prepared, host))
         })
     }
@@ -571,11 +564,8 @@ impl Runtime {
         let found = files
             .iter()
             .filter_map(|file| installed::find(&self.plugins, file));
-        let granted = found.filter_map(|found| {
-            let effective = decisions::effective(&found).ok().flatten();
-            effective.map(|(grants, _)| (grants, found.manifest.schedules))
-        });
-        CronHooks(granted.collect())
+        let granted = found.filter_map(|found| decisions::effective(&found).ok().flatten());
+        CronHooks(granted.map(|(grants, _)| grants).collect())
     }
 
     /// The approved extensions of `files` (SDK 0.7 or later) whose

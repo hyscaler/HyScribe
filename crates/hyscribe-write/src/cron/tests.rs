@@ -477,8 +477,9 @@ fn schedules_are_core_s_after_the_filter_s() {
         ("daily", 86_400),
         ("weekly", 604_800),
     ];
-    assert_eq!(wp_get_schedules(&[]), named(&core));
+    assert_eq!(wp_get_schedules(), named(&core));
     let added = named(&[("often", 60), ("daily", 5)]);
+    assert_eq!(cron_schedules(added.clone()), added);
     let expected = [
         ("often", 60),
         ("daily", 86_400),
@@ -486,7 +487,7 @@ fn schedules_are_core_s_after_the_filter_s() {
         ("twicedaily", 43_200),
         ("weekly", 604_800),
     ];
-    assert_eq!(wp_get_schedules(&added), named(&expected));
+    assert_eq!(with_core_schedules(added), named(&expected));
 }
 
 #[tokio::test]
@@ -497,31 +498,22 @@ async fn events_are_scheduled_found_and_unscheduled_by_name() {
         _set_cron_array(w, Vec::new()).await.unwrap();
         // A timestamp below 1, or an unknown recurrence, schedules nothing.
         for (at, every) in [(0, "daily"), (NOW, "often")] {
-            assert!(
-                !wp_schedule_event(w, at, every, "h", &none, &[])
-                    .await
-                    .unwrap()
-            );
+            assert!(!wp_schedule_event(w, at, every, "h", &none).await.unwrap());
         }
-        // One an extension adds is known with it.
-        let often = [("often".to_string(), 60)];
-        let added = wp_schedule_event(w, NOW, "often", "h2", &none, &often).await;
-        assert!(added.unwrap());
-        assert_eq!(wp_next_scheduled(w, "h2", &none).await.unwrap(), Some(NOW));
         assert_eq!(wp_next_scheduled(w, "h", &none).await.unwrap(), None);
         assert!(
-            wp_schedule_event(w, NOW + 9, "hourly", "h", &post, &[])
+            wp_schedule_event(w, NOW + 9, "hourly", "h", &post)
                 .await
                 .unwrap()
         );
         assert!(
-            wp_schedule_event(w, NOW, "weekly", "h", &post, &[])
+            wp_schedule_event(w, NOW, "weekly", "h", &post)
                 .await
                 .unwrap()
         );
         // The same event again changes nothing.
         assert!(
-            !wp_schedule_event(w, NOW, "weekly", "h", &post, &[])
+            !wp_schedule_event(w, NOW, "weekly", "h", &post)
                 .await
                 .unwrap()
         );
@@ -559,7 +551,7 @@ async fn events_are_scheduled_found_and_unscheduled_by_name() {
         assert_eq!(w.option_value("cron").await.unwrap(), None);
         w.fail_after(0);
         for result in [
-            wp_schedule_event(w, NOW, "daily", "h", &none, &[]).await,
+            wp_schedule_event(w, NOW, "daily", "h", &none).await,
             wp_unschedule_event(w, NOW, "h", &none).await,
         ] {
             assert!(matches!(result, Err(Error::Db(_))));
@@ -616,7 +608,7 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
             act(writer, conn, &admin(), async |w, ctx| {
                 cleared(w, &VIEW_EVENTS).await?;
                 let at = ctx.now + 3_600;
-                wp_schedule_event(w, at, "daily", "delete_expired_transients", &none, &[]).await?;
+                wp_schedule_event(w, at, "daily", "delete_expired_transients", &none).await?;
                 Ok(())
             })
             .await
@@ -670,18 +662,14 @@ fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
     assert!(!admin_events_scheduled(b""));
 }
 
-/// Extensions answering the hooks that start with `ext_`, adding the
-/// recurrence `every_minute`, keeping what each event fired.
+/// Extensions answering the hooks that start with `ext_`, keeping what each
+/// event fired.
 #[derive(Default)]
 struct Answering(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
 
 impl Extensions for Answering {
     fn answers(&self, hook: &str) -> bool {
         hook.starts_with("ext_")
-    }
-
-    fn schedules(&self) -> Vec<Schedule> {
-        vec![("every_minute".into(), 60)]
     }
 
     fn fire<'a>(
@@ -758,46 +746,6 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
     assert_eq!(fired, [("ext_event".to_string(), vec![text("x")])]);
 }
 
-/// An event of a recurrence an active extension adds (`every_minute`) is
-/// scheduled and due only with the extensions, at their interval, and runs
-/// again within a minute; without them it is left for PHP.
-#[tokio::test]
-async fn an_extension_s_recurrence_is_known_with_the_extensions() {
-    let answering = Answering::default();
-    let ctx = cron();
-    rolled_back(async |w| {
-        _set_cron_array(w, Vec::new()).await.unwrap();
-        let (none, hook) = (args(None), "ext_queue");
-        let unknown = wp_schedule_event(w, NOW - 5, "every_minute", hook, &none, &[]).await;
-        assert!(!unknown.unwrap());
-        let added = answering.schedules();
-        let known = wp_schedule_event(w, NOW - 5, "every_minute", hook, &none, &added).await;
-        assert!(known.unwrap());
-        assert_eq!(
-            wp_get_ready_cron_jobs(w, NOW, (None, None)).await.unwrap(),
-            []
-        );
-        let due = wp_get_ready_cron_jobs(w, NOW, (Some(&answering), None)).await;
-        let expected = Event {
-            at: NOW - 5,
-            hook: Hook::Extension(hook.into()),
-            args: none.clone(),
-            recurrence: Some(("every_minute".into(), 60)),
-        };
-        assert_eq!(due.unwrap(), std::slice::from_ref(&expected));
-        let uploads = no_uploads();
-        let given = (&ctx, uploads.as_path().into());
-        run(w, given, &expected, (Some(&answering), None))
-            .await
-            .unwrap();
-        let next = ctx.now + 60 - (ctx.now - (NOW - 5)).max(0) % 60;
-        assert_eq!(wp_next_scheduled(w, hook, &none).await.unwrap(), Some(next));
-    })
-    .await;
-    let fired = answering.0.into_inner().unwrap();
-    assert_eq!(fired, [("ext_queue".to_string(), Vec::new())]);
-}
-
 /// A host counting the checks it was asked to run.
 #[derive(Default)]
 struct Checked(std::sync::Mutex<usize>);
@@ -820,7 +768,7 @@ async fn the_weekly_site_health_check_needs_its_host() {
     rolled_back(async |w| {
         _set_cron_array(w, Vec::new()).await.unwrap();
         let hook = "wp_site_health_scheduled_check";
-        wp_schedule_event(w, NOW - 5, "weekly", hook, &args(None), &[])
+        wp_schedule_event(w, NOW - 5, "weekly", hook, &args(None))
             .await
             .unwrap();
         assert_eq!(

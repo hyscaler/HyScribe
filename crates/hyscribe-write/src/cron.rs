@@ -110,8 +110,6 @@ impl Hook {
 pub trait Extensions {
     /// Whether an active extension answers the events of `hook`.
     fn answers(&self, hook: &str) -> bool;
-    /// The recurrences the active extensions add to `cron_schedules`.
-    fn schedules(&self) -> Vec<Schedule>;
     /// `do_action_ref_array( $hook, $args )` over the extensions' callbacks,
     /// with no user, their database calls in `write`.
     fn fire<'a>(
@@ -170,11 +168,15 @@ impl<'a> From<&'a Path> for Uploads<'a> {
 /// A recurrence's name and interval in seconds.
 pub type Schedule = (String, i64);
 
-/// `wp_get_schedules()`: the recurrences the active extensions add to the
-/// `cron_schedules` filter (`added`, their manifests' `[schedules]`), then
-/// core's.
-pub fn wp_get_schedules(added: &[Schedule]) -> Vec<Schedule> {
-    with_core_schedules(added.to_vec())
+/// The `cron_schedules` filter: the recurrences extensions add, none until
+/// the extension runtime exists (docs/EXTENSIONS.md).
+pub fn cron_schedules(schedules: Vec<Schedule>) -> Vec<Schedule> {
+    schedules
+}
+
+/// `wp_get_schedules()`: the filter's recurrences, then core's.
+pub fn wp_get_schedules() -> Vec<Schedule> {
+    with_core_schedules(cron_schedules(Vec::new()))
 }
 
 /// `array_merge( $filtered, $core )`: a core name keeps the filter's place
@@ -393,17 +395,16 @@ fn put_recurring(crons: &mut Crons, at: i64, hook: &str, args: Value, every: (&s
 }
 
 /// `wp_schedule_event( $at, $recurrence, $hook, $args )`: false for a
-/// timestamp below 1 or a recurrence [`wp_get_schedules`] does not know
-/// with the extensions' `added`, else whether the option changed.
+/// timestamp below 1 or a recurrence [`wp_get_schedules`] does not know,
+/// else whether the option changed.
 pub async fn wp_schedule_event(
     write: &mut Write<'_>,
     at: i64,
     recurrence: &str,
     hook: &str,
     args: &Value,
-    added: &[Schedule],
 ) -> Result<bool> {
-    let schedules = wp_get_schedules(added);
+    let schedules = wp_get_schedules();
     let every = schedules.iter().find(|(name, _)| name == recurrence);
     let Some((name, interval)) = every.filter(|_| at > 0) else {
         return Ok(false);
@@ -423,8 +424,7 @@ pub(crate) async fn schedule_unless_scheduled(
 ) -> Result<()> {
     let none = Value::Array(Vec::new());
     if wp_next_scheduled(write, hook, &none).await?.is_none() {
-        // Core's jobs recur by core's schedules.
-        wp_schedule_event(write, now, recurrence, hook, &none, &[]).await?;
+        wp_schedule_event(write, now, recurrence, hook, &none).await?;
     }
     Ok(())
 }
@@ -504,16 +504,14 @@ fn reschedule(crons: &mut Crons, now: i64, event: &Event) {
 
 /// `wp_get_ready_cron_jobs()` at `now` as `wp-cron.php` goes through them:
 /// the due events of the hooks HyScribe runs, core's and those `extensions`
-/// answer, in PHP's order. An event of a recurrence no active extension
-/// adds, or with no arguments array, is left for PHP.
+/// answer, in PHP's order. An event of a recurrence a plugin adds, or with
+/// no arguments array, is left for PHP.
 pub async fn wp_get_ready_cron_jobs(
     write: &mut Write<'_>,
     now: i64,
     (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<Vec<Event>> {
-    let added = extensions.map(|extensions| extensions.schedules());
-    let added = added.unwrap_or_default();
-    let schedules = wp_get_schedules(&added);
+    let schedules = wp_get_schedules();
     let mut due = Vec::new();
     for (stamp, hooks) in _get_cron_array(write).await? {
         // A timestamp is an integer key; others sort after them.

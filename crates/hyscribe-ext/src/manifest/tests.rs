@@ -498,11 +498,6 @@ fn the_basics_and_headers_need_their_sdk() {
             "[request] set_cookies",
             ("0.8", "0.9"),
         ),
-        (
-            "[schedules]\nevery_minute = 60\n",
-            "[schedules]",
-            ("0.9", "0.10"),
-        ),
     ] {
         let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
         assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));
@@ -598,53 +593,4 @@ fn requires_names_what_it_asks_for_from_sdk_0_9() {
         assert_eq!(refused(&with(requires)), why, "{requires}");
     }
     assert!(since("0.9", REQUIRES) && !since("0.8", REQUIRES));
-}
-
-/// `[schedules]` (SDK 0.10): the recurrences a plugin adds to
-/// `cron_schedules`, in the order written, each a name and a whole number
-/// of seconds from 1 to `u32::MAX`.
-#[test]
-fn schedules_are_names_and_intervals_from_sdk_0_10() {
-    let with = |table: &str| {
-        plugin(&format!("[schedules]\n{table}")).replace("sdk = \"0.1\"", "sdk = \"0.10\"")
-    };
-    let read = Manifest::parse(with("every_minute = 60\nmonthly = 2635200\n").as_bytes());
-    let named = |name: &str, interval| (name.to_string(), interval);
-    assert_eq!(
-        read.unwrap().schedules,
-        [named("every_minute", 60), named("monthly", 2_635_200)]
-    );
-    assert!(
-        Manifest::parse(plugin("").as_bytes())
-            .unwrap()
-            .schedules
-            .is_empty()
-    );
-    let most = with("long = 4294967295\n");
-    assert_eq!(
-        Manifest::parse(most.as_bytes()).unwrap().schedules,
-        [named("long", 4_294_967_295)]
-    );
-    let long = "a".repeat(255);
-    let longest = with(&format!("{long} = 1\n"));
-    assert_eq!(
-        Manifest::parse(longest.as_bytes()).unwrap().schedules,
-        [named(&long, 1)]
-    );
-    let why =
-        |name: &str| format!("[schedules] {name} must be an interval from 1 to 4294967295 seconds");
-    for (table, name) in [
-        ("never = 0\n", "never"),
-        ("back = -60\n", "back"),
-        ("far = 4294967296\n", "far"),
-        ("text = '60'\n", "text"),
-        ("on = true\n", "on"),
-    ] {
-        assert_eq!(refused(&with(table)), why(name), "{table}");
-    }
-    let too_long = "a".repeat(256);
-    assert_eq!(
-        refused(&with(&format!("{too_long} = 60\n"))),
-        why(&too_long)
-    );
 }

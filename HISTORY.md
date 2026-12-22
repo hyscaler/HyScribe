@@ -2,13 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-22: SDK 0.10: `set-not-found`, recurrences of a plugin's own, `has_action` and a notices file
+## 2026-12-22: SDK 0.10: `set-not-found`, `has_action` and a notices file
 
 - The `rewrite` interface's `set-404` is `set-not-found` in SDK 0.10: current WIT tools refuse a name segment that starts with a digit, so the Go, C, C#, JavaScript and Python toolchains could not read the SDK's WIT unchanged. The host links both names under every version, so a package built against 0.9 or earlier keeps working, and the Go guide copies the WIT as it is. The language guides, the test extension and the test theme move to 0.10
-- A plugin declares the recurrences it adds to `cron_schedules`, such as Action Scheduler's `every_minute`, under `[schedules]` in its manifest (SDK 0.10, [ADR 0017](docs/adr/0017-cron-in-the-service.md) amended): a name and a whole number of seconds. `cron::schedule` and the service's cron know the recurrences of the active, approved extensions, a name declared again taking the later interval in its first place as PHP's successive filter callbacks leave it, then core's; an event of such a recurrence is due, fired and rescheduled as `wp-cron.php` runs it with the plugin active, and one no active extension declares stays for PHP
 - `hooks::has_action` and `hooks::has_filter` in the SDK answer whether a callback of the plugin or of another extension is on a hook, so a queue fails an action nobody handles, as Action Scheduler does in PHP
 - A package may carry `NOTICE` at its top beside `LICENSE`, for the notices of a runtime a component bundles ([ADR 0022](docs/adr/0022-extension-host.md))
-- Tests: the manifest's `[schedules]` and its limits, the recurrences merged in load order as the site and the cron get them, an extension's `every_minute` event scheduled, due and rescheduled a minute on only with the extensions, `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
+- Tests: `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

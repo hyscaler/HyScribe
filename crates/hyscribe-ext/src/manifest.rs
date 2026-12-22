@@ -44,14 +44,6 @@ pub const REQUIRES: &str = "0.9";
 /// request and response headers of `[headers]`.
 pub const HEADERS: &str = "0.9";
 
-/// The first SDK whose manifest declares the recurrences it adds to
-/// `cron_schedules`, `[schedules]` (ADR 0017).
-pub const SCHEDULES: &str = "0.10";
-
-/// The longest interval a recurrence may declare, in seconds: a timestamp
-/// and an interval added never overflow.
-const MAX_INTERVAL: i64 = u32::MAX as i64;
-
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -106,9 +98,6 @@ pub struct Manifest {
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
-    /// `[schedules]`: the recurrences it adds to `cron_schedules`, each
-    /// name with its interval in seconds, in the order written.
-    pub schedules: Vec<(String, i64)>,
 }
 
 impl Manifest {
@@ -142,7 +131,6 @@ impl Manifest {
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
         let limits = taken("limits");
-        let schedules = taken("schedules");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
         }
@@ -219,7 +207,6 @@ impl Manifest {
                 plugin_file: None,
             },
             limits: limits.limits()?,
-            schedules: schedules.schedules()?,
         };
         if kind.is_none() {
             return Err(
@@ -336,9 +323,6 @@ impl Manifest {
         let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
         if uploads > 0 && !since(&self.sdk, BASICS) {
             return Err(format!("[uploads] needs SDK {BASICS} or later"));
-        }
-        if !self.schedules.is_empty() && !since(&self.sdk, SCHEDULES) {
-            return Err(format!("[schedules] needs SDK {SCHEDULES} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(
@@ -489,24 +473,6 @@ impl Keys {
             asked.push((key.as_str(), *value));
         }
         Limits::asked(&asked)
-    }
-
-    /// `[schedules]`: each key a recurrence's name, its value the interval.
-    fn schedules(self) -> Result<Vec<(String, i64)>, String> {
-        let mut declared = Vec::new();
-        for (name, item) in self.0 {
-            match item {
-                Item::Int(interval) if visible(&name) && (1..=MAX_INTERVAL).contains(&interval) => {
-                    declared.push((name, interval));
-                }
-                _ => {
-                    return Err(format!(
-                        "[schedules] {name} must be an interval from 1 to {MAX_INTERVAL} seconds"
-                    ));
-                }
-            }
-        }
-        Ok(declared)
     }
 
     fn done(self) -> Result<(), String> {

@@ -486,15 +486,13 @@ pub trait Site: Send + Sync {
     /// `get_post( $id )`.
     fn post(&self, id: u64) -> Result<Option<Post>, String>;
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
-    /// recurrence, `added` the recurrences the extensions add to
-    /// `cron_schedules` (`[schedules]`).
+    /// recurrence.
     fn schedule(
         &self,
         timestamp: i64,
         recurrence: Option<&str>,
         hook: &str,
         args: &[Value],
-        added: &[(String, i64)],
     ) -> Result<(), String>;
     /// `wp_clear_scheduled_hook( $hook, $args )`: the events removed.
     fn unschedule(&self, hook: &str, args: &[Value]) -> Result<u32, String>;

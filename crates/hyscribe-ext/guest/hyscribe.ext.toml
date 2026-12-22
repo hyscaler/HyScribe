@@ -66,9 +66,6 @@ sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_in
 [options]
 read = ["users_can_register"]
 
-[schedules]
-every_minute = 60
-
 [constants]
 read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 

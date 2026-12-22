@@ -357,7 +357,6 @@ pub(crate) struct Prepared {
     init: ComponentExportIndex,
     exports: Exports,
     pub(crate) record: Record,
-    schedules: Vec<(String, i64)>,
 }
 
 /// A loaded extension.
@@ -379,8 +378,6 @@ pub struct Extension {
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
     pub(crate) disabled: AtomicBool,
-    /// The recurrences its manifest adds to `cron_schedules`.
-    schedules: Vec<(String, i64)>,
 }
 
 impl Host {
@@ -393,17 +390,15 @@ impl Host {
     /// The checks, the compilation and the linking of [`Host::load`].
     pub(crate) fn prepare(&self, package: Package<'_>) -> Result<Prepared, Fault> {
         let declared = package.grants.clone();
-        self.prepare_declared(package, declared, Vec::new())
+        self.prepare_declared(package, declared)
     }
 
     /// [`Host::prepare`] of a package whose grants are what the site approved
-    /// of `declared`, its manifest's (ADR 0032); never more than those, with
-    /// the recurrences its manifest declares.
+    /// of `declared`, its manifest's (ADR 0032); never more than those.
     pub(crate) fn prepare_declared(
         &self,
         package: Package<'_>,
         declared: Grants,
-        schedules: Vec<(String, i64)>,
     ) -> Result<Prepared, Fault> {
         package.grants.check().map_err(Fault::Refused)?;
         let record = faults::read(package.folder).ok_or(Fault::Disabled)?;
@@ -480,7 +475,6 @@ impl Host {
             init,
             exports,
             record,
-            schedules,
         })
     }
 }
@@ -562,7 +556,6 @@ impl Prepared {
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
             disabled: AtomicBool::new(false),
-            schedules: self.schedules.clone(),
         })
     }
 }
@@ -822,33 +815,11 @@ impl Extensions {
         &self.list
     }
 
-    /// `apply_filters( 'cron_schedules', array() )` of the extensions'
-    /// declared recurrences, in load order: a name declared again keeps its
-    /// first place with the later interval, as a PHP array's key does.
-    pub(crate) fn schedules(&self) -> Vec<(String, i64)> {
-        schedules(self.list.iter().map(|extension| &extension.schedules))
-    }
-
     /// The registration of a chain's entry.
     pub(crate) fn hook(&self, (ext, n): (usize, usize)) -> Option<&Hook> {
         let extension = self.list.get(ext);
         extension.and_then(|extension| extension.registered.hooks.get(n))
     }
-}
-
-/// The recurrences of `each` merged as successive `cron_schedules`
-/// callbacks set them.
-pub(crate) fn schedules<'a>(
-    each: impl Iterator<Item = &'a Vec<(String, i64)>>,
-) -> Vec<(String, i64)> {
-    let mut merged: Vec<(String, i64)> = Vec::new();
-    for (name, interval) in each.flatten() {
-        match merged.iter_mut().find(|(known, _)| known == name) {
-            Some(known) => known.1 = *interval,
-            None => merged.push((name.clone(), *interval)),
-        }
-    }
-    merged
 }
 
 fn utf8(bytes: &[u8]) -> Option<String> {

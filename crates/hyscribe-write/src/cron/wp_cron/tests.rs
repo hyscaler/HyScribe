@@ -226,7 +226,7 @@ async fn a_run_stops_when_its_lock_is_taken() {
         let none = Value::Array(Vec::new());
         let hook = "delete_expired_transients";
         assert!(
-            wp_schedule_event(w, FIRST - 1, "daily", hook, &none, &[])
+            wp_schedule_event(w, FIRST - 1, "daily", hook, &none)
                 .await
                 .unwrap()
         );

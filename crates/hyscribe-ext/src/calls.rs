@@ -2497,10 +2497,9 @@ fn schedule(
     (timestamp, recurrence, hook, args): (i64, Option<String>, String, Vec<Lifted>),
 ) -> Result<(), SdkError> {
     state.grants.cron(&hook).map_err(denied)?;
-    let (site, shared, _) = state.live()?;
+    let site = state.site()?;
     let args = lifted_all(args)?;
-    let added = shared.extensions.schedules();
-    site.schedule(timestamp, recurrence.as_deref(), &hook, &args, &added)
+    site.schedule(timestamp, recurrence.as_deref(), &hook, &args)
         .map_err(failed)
 }
 

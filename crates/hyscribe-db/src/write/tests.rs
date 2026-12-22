@@ -2205,7 +2205,12 @@ async fn a_commit_landing_late_leaves_no_stale_answer() {
     let posts = crate::cache::Tables::NONE.with(Table::Posts);
     let (land, landing) = tokio::sync::oneshot::channel();
     let commit = async move { landing.await.unwrap() };
-    left(carried(commit, Arc::clone(&site), posts_changed())).await;
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
     assert_eq!(*told.lock().unwrap(), 1);
     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     let early = site.before(posts);
@@ -2227,12 +2232,22 @@ async fn a_server_s_answer_settles_a_commit() {
     let refused = || sqlx::query("SELECT no_such_column").execute(&writer.pool);
     let message = refused().await.unwrap_err().to_string();
     let answered = refused().await.map(drop);
-    let err = carried(async move { answered }, Arc::clone(&site), posts_changed()).await;
+    let err = carried(
+        Box::pin(async move { answered }),
+        Arc::clone(&site),
+        posts_changed(),
+    )
+    .await;
     assert_eq!(err.unwrap_err().to_string(), message);
     assert!(!site.unsettled());
     let (land, landing) = tokio::sync::oneshot::channel();
     let commit = async move { landing.await.unwrap() };
-    left(carried(commit, Arc::clone(&site), posts_changed())).await;
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
     land.send(refused().await.map(drop)).unwrap();
     settles(&site).await;
     assert_eq!(*told.lock().unwrap(), 3);
@@ -2246,14 +2261,19 @@ async fn an_unanswered_commit_holds_answers_back_for_a_while() {
     let (site, told) = told_site();
     let lost = || async { Err(sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into())) };
     assert!(
-        carried(lost(), Arc::clone(&site), posts_changed())
+        carried(Box::pin(lost()), Arc::clone(&site), posts_changed())
             .await
             .is_err()
     );
     assert!(site.unsettled());
     let (land, landing) = tokio::sync::oneshot::channel();
     let commit = async move { landing.await.unwrap() };
-    left(carried(commit, Arc::clone(&site), posts_changed())).await;
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
     land.send(lost().await).unwrap();
     tokio::time::sleep(UNANSWERED - std::time::Duration::from_secs(1)).await;
     assert!(site.unsettled());
@@ -2275,7 +2295,12 @@ async fn a_commit_answered_after_minutes_leaves_no_stale_answer() {
     let posts = crate::cache::Tables::NONE.with(Table::Posts);
     let (land, landing) = tokio::sync::oneshot::channel();
     let commit = async move { landing.await.unwrap() };
-    left(carried(commit, Arc::clone(&site), posts_changed())).await;
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&site),
+        posts_changed(),
+    ))
+    .await;
     tokio::time::sleep(UNANSWERED - std::time::Duration::from_secs(1)).await;
     assert!(site.unsettled());
     let early = site.before(posts);
@@ -2301,10 +2326,10 @@ async fn a_caller_waiting_past_the_hold_is_answered() {
         tokio::time::sleep(UNANSWERED * 2).await;
         Ok(())
     };
-    let answer = carried(slow(), Arc::clone(&site), posts_changed()).await;
+    let answer = carried(Box::pin(slow()), Arc::clone(&site), posts_changed()).await;
     assert!(answer.is_ok());
     assert_eq!((*told.lock().unwrap(), site.unsettled()), (2, false));
-    let waiting = carried(slow(), Arc::clone(&site), posts_changed());
+    let waiting = carried(Box::pin(slow()), Arc::clone(&site), posts_changed());
     let waited = tokio::time::timeout(UNANSWERED + UNANSWERED / 2, waiting).await;
     assert!(waited.is_err());
     assert_eq!((*told.lock().unwrap(), site.unsettled()), (3, false));
@@ -2319,7 +2344,7 @@ async fn a_commit_whose_task_is_lost_settles() {
     let (site, told) = told_site();
     let commit = async { panic!("lost") };
     assert!(
-        carried(commit, Arc::clone(&site), posts_changed())
+        carried(Box::pin(commit), Arc::clone(&site), posts_changed())
             .await
             .is_err()
     );

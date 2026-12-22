@@ -10,6 +10,7 @@
 
 use hyscribe_config::{Database, Mode, Prefix};
 
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -289,14 +290,13 @@ impl Drop for Waiter {
     }
 }
 
+/// A commit on its way to the server.
+type Committing = Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send>>;
+
 /// Runs `commit` to its end in a task of its own, so its end is seen even
 /// when the caller stops waiting (the time limit, a client gone), and
 /// tells the site what it wrote once it ends.
-async fn carried(
-    commit: impl Future<Output = Result<(), sqlx::Error>> + Send + 'static,
-    site: Arc<Site>,
-    changes: Changes,
-) -> Result<(), DbError> {
+async fn carried(mut commit: Committing, site: Arc<Site>, changes: Changes) -> Result<(), DbError> {
     let state = Arc::new(Mutex::new(Commit::Waited));
     let _waiter = Waiter {
         site: Arc::clone(&site),
@@ -312,7 +312,6 @@ async fn carried(
             state,
             unanswered: true,
         };
-        let mut commit = std::pin::pin!(commit);
         let committed = match tokio::time::timeout(UNANSWERED, &mut commit).await {
             Ok(committed) => committed,
             Err(_) => {
@@ -479,7 +478,12 @@ impl<'w> Write<'w> {
         }
         match self.tx {
             Tx::Own(tx) if !self.changes.tables.is_empty() => {
-                carried(tx.commit(), Arc::clone(&self.writer.site), self.changes).await
+                carried(
+                    Box::pin(tx.commit()),
+                    Arc::clone(&self.writer.site),
+                    self.changes,
+                )
+                .await
             }
             Tx::Own(tx) => tx.commit().await.map_err(db_error),
             Tx::On(tx) => tx.commit().await.map_err(db_error),

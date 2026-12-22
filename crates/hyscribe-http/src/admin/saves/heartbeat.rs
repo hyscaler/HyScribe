@@ -196,15 +196,10 @@ fn screen_id(post: &[(Key, Value)]) -> Vec<u8> {
 /// taken.
 fn received(response: Response, data: &[(Key, Value)], screen: &[u8]) -> Response {
     let given = || vec![Value::Array(data.to_vec()), Value::String(screen.to_vec())];
-    match apply_filters_among_with(
-        "heartbeat_received",
-        Value::Array(response.clone()),
-        given,
-        Vec::new(),
-    ) {
-        Value::Array(answer) => answer,
-        _ => response,
-    }
+    let sent = Value::Array(response.clone());
+    let answer = apply_filters_among_with("heartbeat_received", sent, given, Vec::new());
+    let answer = answer.as_array().map(<[(Key, Value)]>::to_vec);
+    answer.unwrap_or(response)
 }
 
 /// `wp_ajax_heartbeat()`, past the check of its nonce's presence.

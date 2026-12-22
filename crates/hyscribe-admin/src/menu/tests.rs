@@ -793,4 +793,12 @@ fn the_menu_follows_menu_order_only_when_asked() {
         .collect();
     assert_eq!(&ids[2..], &rest[..ids.len() - 2], "{ids:?}");
     assert!(after[0].1.ends_with("menu-top-first"), "{:?}", after[0]);
+    // The first item alone, named, stays before those not named.
+    let answers = [
+        ("custom_menu_order", Value::Bool(true)),
+        ("menu_order", list(&["index.php"])),
+    ];
+    let kept: Vec<_> = tops(&menu(&answers).0).into_iter().map(|t| t.0).collect();
+    let as_was: Vec<_> = before.iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(kept, as_was);
 }

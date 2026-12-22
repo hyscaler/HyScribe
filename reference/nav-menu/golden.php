@@ -8,8 +8,9 @@
 //   item<TAB>menu ID<TAB>json(the post's fields and its _menu_item_* meta)
 //   option<TAB>name<TAB>json(value)
 //   case<TAB>json(arguments)<TAB>page asked for<TAB>hex(markup) or false<TAB>filter
-// The last column names what `wp_nav_menu_objects` did for the case, empty for
-// no callback (see `$objects` below).
+// The last column names what `wp_nav_menu_objects` (`$objects` below) or, for
+// a name that starts with args-, `nav_menu_item_args` (`$item_args`) did for
+// the case, empty for no callback.
 // The page asked for is front, post:<ID> or page:<ID>. wp_nav_menu()'s list
 // of printed IDs is kept from case to case, as in one request.
 
@@ -211,6 +212,25 @@ $objects = array(
 		return array();
 	},
 );
+// What a callback on `nav_menu_item_args` does to each item's arguments, as
+// one that clones them does.
+$item_args = array(
+	// Marks the item's link with what the callback is handed.
+	'args-marks' => function ( $args, $item, $depth ) {
+		$args              = clone $args;
+		$args->before      = '<i>' . $depth . '</i>';
+		$args->link_before = '<b>';
+		$args->link_after  = '[' . $item->ID . ']</b>';
+		$args->after       = '<u>' . $args->menu_class . '</u>';
+		return $args;
+	},
+	// A depth the walker's class filter reads.
+	'args-depth' => function ( $args ) {
+		$args        = clone $args;
+		$args->depth = 1;
+		return $args;
+	},
+);
 add_filter(
 	'nav_menu_item_title',
 	function ( $title, $item ) {
@@ -230,6 +250,10 @@ $variants = array(
 	array( array( 'theme_location' => 'menu-2' ) + $hello, 'front', 'empty' ),
 	array( array( 'menu' => 'Orphans' ) + $hello, 'front', 'drop' ),
 	array( array( 'menu' => 'Orphans' ) + $hello, 'front', 'add' ),
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'args-marks' ),
+	array( array( 'theme_location' => 'menu-1', 'depth' => 2, 'menu_class' => 'm', 'before' => '<q>' ) + $hello, 'post:1', 'args-marks' ),
+	array( array( 'theme_location' => 'menu-1' ) + $hello, 'front', 'args-depth' ),
+	array( array( 'menu' => 'Orphans', 'depth' => 2 ) + $hello, 'front', 'args-depth' ),
 );
 foreach ( $cases as $at => $case ) {
 	$cases[ $at ][] = '';
@@ -242,12 +266,13 @@ foreach ( $cases as list( $args, $page, $variant ) ) {
 	$query                = array( 'front' => '', 'post' => "p=$id", 'page' => "page_id=$id" )[ $kind ];
 	$_SERVER['REQUEST_URI'] = '' === $query ? '/' : "/?$query";
 	query_posts( $query );
+	$named = str_starts_with( $variant, 'args-' );
 	if ( '' !== $variant ) {
-		add_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10, 2 );
+		$named ? add_filter( 'nav_menu_item_args', $item_args[ $variant ], 10, 3 ) : add_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10, 2 );
 	}
 	$markup = wp_nav_menu( $args );
 	if ( '' !== $variant ) {
-		remove_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10 );
+		$named ? remove_filter( 'nav_menu_item_args', $item_args[ $variant ], 10 ) : remove_filter( 'wp_nav_menu_objects', $objects[ $variant ], 10 );
 	}
 	$out = false === $markup ? 'false' : bin2hex( $markup );
 	echo "case\t" . wp_json_encode( $args ) . "\t$page\t$out\t$variant\n";

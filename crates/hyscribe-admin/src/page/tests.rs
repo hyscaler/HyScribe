@@ -328,6 +328,38 @@ fn the_screens_own_hooks_fire_in_php_s_order() {
     }
 }
 
+/// The block editors fire `enqueue_block_editor_assets` before
+/// `admin_enqueue_scripts`; no other screen does.
+#[test]
+fn the_block_editors_fire_their_assets_action_first() {
+    let order = |fired: &[(String, Value, Vec<Value>)]| {
+        fired
+            .iter()
+            .filter(|(hook, ..)| {
+                hook == "enqueue_block_editor_assets" || hook == "admin_enqueue_scripts"
+            })
+            .map(|(hook, ..)| hook.clone())
+            .collect::<Vec<_>>()
+    };
+    let (_, plain) = hyscribe_testkit::hooks::recorded(&[], || render(&site(), &page(&[], "", "")));
+    assert_eq!(order(&plain), ["admin_enqueue_scripts"]);
+    let editor = Extras {
+        block_editor: true,
+        ..Extras::default()
+    };
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        admin_page_with(&site(), &page(&[], "", ""), &Browser::default(), &editor)
+    });
+    assert_eq!(
+        order(&fired),
+        ["enqueue_block_editor_assets", "admin_enqueue_scripts"]
+    );
+    let given = fired
+        .iter()
+        .find(|(hook, ..)| hook == "enqueue_block_editor_assets");
+    assert!(given.is_some_and(|(_, _, args)| args.is_empty()));
+}
+
 /// An extension's page is `$page_hook`, as `get_plugin_page_hookname()` makes it.
 #[test]
 fn an_extension_page_fires_its_page_hook_suffix() {

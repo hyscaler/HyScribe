@@ -970,10 +970,11 @@ fn admin_avatars_load_lazily() {
 fn comment_avatars() {
     let options =
         |show: &'static [u8]| move |name: &str| (name == "show_avatars").then(|| show.to_vec());
-    let avatar = String::from_utf8(comment_avatar(&options(b"1"), b"a@b.test", 50)).unwrap();
+    let avatar =
+        String::from_utf8(comment_avatar(&options(b"1"), (None, b"a@b.test"), 50)).unwrap();
     assert!(avatar.contains("?s=50&#038;d=mm' srcset="), "{avatar}");
     assert_eq!(
-        comment_avatar(&options(b"0"), b"a@b.test", 50),
+        comment_avatar(&options(b"0"), (None, b"a@b.test"), 50),
         [] as [u8; 0]
     );
 }
@@ -1024,4 +1025,328 @@ fn avatar_urls_are_gravatars() {
     let forced = forced_avatar_url(&options, 96);
     let expected = "https://secure.gravatar.com/avatar/?s=96&d=mm&f=y&r=g";
     assert_eq!(String::from_utf8(forced).unwrap(), expected);
+}
+
+/// The avatar block over the fixture, as its user 1 or as the commenter of
+/// a comment, with avatars shown.
+fn avatar_block(comment: Option<hyscribe_model::Comment>) -> String {
+    let theme = twentytwentyfive();
+    let site = Fixture {
+        options: HashMap::from([
+            ("show_avatars".to_owned(), b"1".to_vec()),
+            ("avatar_rating".to_owned(), b"G".to_vec()),
+        ]),
+        ..Fixture::default()
+    };
+    let request = Request::default();
+    let context = Context {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        post_id: None,
+        query: None,
+        comment,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        passwords: Default::default(),
+    };
+    let markup = br#"<!-- wp:avatar {"userId":1,"size":48} /-->"#;
+    String::from_utf8(render_markup(&context, markup)).unwrap()
+}
+
+fn commenter(kind: &str, user_id: u64) -> hyscribe_model::Comment {
+    hyscribe_model::Comment {
+        id: 5,
+        author: b"Wapuu".to_vec(),
+        author_email: b" A@b.test".to_vec(),
+        comment_type: kind.as_bytes().to_vec(),
+        user_id,
+        ..hyscribe_model::Comment::default()
+    }
+}
+
+fn avatar_options(show: &'static str) -> impl Fn(&str) -> Option<Vec<u8>> {
+    move |name: &str| match name {
+        "show_avatars" => Some(show.as_bytes().to_vec()),
+        "avatar_default" => Some(b"initials".to_vec()),
+        "avatar_rating" => Some(b"G".to_vec()),
+        _ => None,
+    }
+}
+
+fn avatar_user() -> hyscribe_model::User {
+    hyscribe_model::User {
+        id: 7,
+        email: b" Secret@Example.test ".to_vec(),
+        display_name: b"Ann Example".to_vec(),
+        ..hyscribe_model::User::default()
+    }
+}
+
+const A_B_HASH: &str = "d98fb7ed563d6a2727d2de61d3ec97dbdf76dbc88916a54cefb32e3f54d531fa";
+
+/// Everything the admin and the front end print of an avatar, as one text.
+fn avatars() -> Vec<String> {
+    let options = avatar_options("1");
+    let user = avatar_user();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    vec![
+        avatar_block(None),
+        avatar_block(Some(commenter("comment", 0))),
+        avatar_block(Some(commenter("comment", 1))),
+        avatar_block(Some(commenter("pingback", 0))),
+        text(user_avatar(&options, &user, 28)),
+        text(user_avatar(&options, &user, -24)),
+        text(user_avatar(&avatar_options(""), &user, 28)),
+        text(comment_avatar(&options, (None, b"a@b.test"), 50)),
+        text(comment_avatar(&options, (Some(&user), b"a@b.test"), 0)),
+        text(default_avatar(
+            &options,
+            b"jo.an_li-x@b.test",
+            "initials",
+            32,
+        )),
+        text(default_avatar(
+            &avatar_options(""),
+            b"nobody",
+            "mystery",
+            32,
+        )),
+        text(avatar_url(&options, b" A@b.test", b"", 24)),
+        text(user_avatar_url(&options, &user, 24)),
+        text(forced_avatar_url(&options, 96)),
+    ]
+}
+
+/// With a callback on an avatar filter that changes nothing, every avatar
+/// prints as it does without one.
+#[test]
+fn avatars_with_filters_attached_print_as_they_do_without() {
+    let plain = avatars();
+    let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], avatars);
+    assert_eq!(hooked, plain);
+    assert!(fired.iter().any(|(hook, ..)| hook == "get_avatar"));
+}
+
+/// The filters come in PHP's order, the 2x URL's first, and no extension is
+/// handed an address: the user's ID, or the address's hash.
+#[test]
+fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
+    let options = avatar_options("1");
+    let user = avatar_user();
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || user_avatar(&options, &user, 28));
+    let names: Vec<&str> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    let mut expected = vec!["pre_get_avatar"];
+    for _ in 0..2 {
+        expected.extend(["pre_get_avatar_data", "get_avatar_url", "get_avatar_data"]);
+    }
+    expected.push("get_avatar");
+    assert_eq!(names, expected);
+    assert!(!format!("{fired:?}").to_lowercase().contains("secret"));
+    for (hook, _, args) in &fired {
+        assert_eq!(args[0], Value::Int(7), "{hook}");
+    }
+    let (_, first, args) = &fired[0];
+    assert_eq!(*first, Value::Null);
+    let Value::Array(handed) = &args[1] else {
+        panic!("{args:?}");
+    };
+    let get = |name: &str| args[1].get_str(name).cloned().unwrap();
+    assert_eq!(get("size"), Value::Int(28));
+    assert_eq!(get("force_display"), Value::Bool(false));
+    assert_eq!(get("loading"), Value::String(b"lazy".to_vec()));
+    assert_eq!(get("decoding"), Value::String(b"async".to_vec()));
+    assert_eq!(get("extra_attr"), Value::String(Vec::new()));
+    assert_eq!(handed.len(), 14);
+    // `get_avatar_data()` adds its own keys, and the URL is as it is for the
+    // size asked, twice the size for the first call.
+    let (_, url, given) = &fired[2];
+    assert!(
+        matches!(url, Value::String(url) if url.starts_with(b"https://secure.gravatar.com/avatar/"))
+    );
+    assert_eq!(given[1].get_str("size"), Some(&Value::Int(56)));
+    assert_eq!(given[1].get_str("found_avatar"), Some(&Value::Bool(true)));
+    assert_eq!(given[1].get_str("processed_args"), Some(&Value::Null));
+    assert_eq!(fired[5].2[1].get_str("size"), Some(&Value::Int(28)));
+    let (_, html, last) = fired.last().unwrap();
+    assert!(matches!(html, Value::String(html) if html.starts_with(b"<img alt=''")));
+    let default = Value::String(b"initials".to_vec());
+    assert_eq!(
+        last[1..4],
+        [Value::Int(28), default, Value::String(Vec::new())]
+    );
+    // A commenter with no account is told the address's hash.
+    let hash = Value::String(format!("{A_B_HASH}@sha256.gravatar.com").into_bytes());
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        comment_avatar(&options, (None, b" A@b.test"), 50)
+    });
+    assert_eq!(fired[0].2[0], hash);
+    assert_eq!(
+        fired[0].2[1].get_str("default"),
+        Some(&Value::String(b"mystery".to_vec()))
+    );
+    // No address, nothing to tell.
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || forced_avatar_url(&options, 96));
+    assert_eq!(fired[0].2[0], Value::String(Vec::new()));
+    assert_eq!(
+        fired[0].1.get_str("force_default"),
+        Some(&Value::Bool(true))
+    );
+    // The avatar block: a user's ID, a registered commenter's, or the hash.
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || avatar_block(None));
+    assert_eq!(fired[0].2[0], Value::Int(1));
+    let (_, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 1))));
+    assert_eq!(fired[0].2[0], Value::Int(1));
+    let (_, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 0))));
+    assert_eq!(fired[0].2[0], hash);
+}
+
+fn answered<R>(answers: &[(&str, Value)], run: impl FnOnce() -> R) -> R {
+    hyscribe_testkit::hooks::recorded(answers, run).0
+}
+
+/// What `pre_get_avatar` answers is the avatar, which `get_avatar` then
+/// filters; `get_avatar_url` gives the address of both sizes, escaped.
+#[test]
+fn avatar_filters_replace_the_html_and_the_url() {
+    let options = avatar_options("1");
+    let user = avatar_user();
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let run = |answers: &[(&str, Value)]| {
+        String::from_utf8(answered(answers, || user_avatar(&options, &user, 28))).unwrap()
+    };
+    assert_eq!(
+        run(&[("pre_get_avatar", string("<i>pre</i>"))]),
+        "<i>pre</i>"
+    );
+    let both = [
+        ("pre_get_avatar", string("<i>pre</i>")),
+        ("get_avatar", string("<i>done</i>")),
+    ];
+    assert_eq!(run(&both), "<i>done</i>");
+    assert_eq!(run(&[("get_avatar", Value::Bool(false))]), "");
+    let cdn = [("get_avatar_url", string("https://cdn.test/a.png?x=1&y=2"))];
+    let shown = run(&cdn);
+    assert!(
+        shown.contains("src='https://cdn.test/a.png?x=1&#038;y=2' srcset='https://cdn.test/a.png?x=1&#038;y=2 2x'"),
+        "{shown}"
+    );
+    assert_eq!(run(&[("get_avatar_url", Value::Bool(false))]), "");
+    // Another type than the arguments' array is not taken.
+    assert_eq!(run(&[("get_avatar_data", string("x"))]), run(&[]));
+}
+
+fn entries(pairs: &[(&str, Value)]) -> Value {
+    Value::Array(
+        pairs
+            .iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value.clone()))
+            .collect(),
+    )
+}
+
+/// An answer to `get_avatar_data` is what the `<img>` is made from: its
+/// alternative text, classes, extra attributes and the loading ones.
+#[test]
+fn avatar_data_answers_make_the_image() {
+    let options = avatar_options("1");
+    let user = avatar_user();
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let classes = Value::Array(vec![(Key::Int(0), string("a")), (Key::Int(1), string("b"))]);
+    let data = |class: Value, extra: &str| {
+        entries(&[
+            ("size", Value::Int(40)),
+            ("height", Value::Int(41)),
+            ("width", Value::Int(42)),
+            ("default", string("mm")),
+            ("force_default", Value::Bool(false)),
+            ("url", string("https://cdn.test/d.png")),
+            ("found_avatar", Value::Bool(true)),
+            ("alt", string("ALT")),
+            ("class", class),
+            ("extra_attr", string(extra)),
+            ("loading", string("lazy")),
+            ("fetchpriority", string("high")),
+            ("decoding", string("weird")),
+        ])
+    };
+    let run = |answer: Value| {
+        let answers = [("get_avatar_data", answer)];
+        String::from_utf8(answered(&answers, || user_avatar(&options, &user, 28))).unwrap()
+    };
+    assert_eq!(
+        run(data(classes, "data-x='1' loading = 'eager'")),
+        "<img alt='ALT' src='https://cdn.test/d.png' srcset='https://cdn.test/d.png 2x' \
+         class='avatar avatar-40 photo a b' height='41' width='42' \
+         data-x='1' loading = 'eager' fetchpriority='high'/>"
+    );
+    let shown = run(data(string("solo"), "xloading='x'"));
+    assert!(
+        shown.contains("class='avatar avatar-40 photo solo'"),
+        "{shown}"
+    );
+    assert!(
+        shown.ends_with("xloading='x' loading='lazy' fetchpriority='high'/>"),
+        "{shown}"
+    );
+    let forced = run(entries(&[
+        ("size", Value::Int(40)),
+        ("url", string("/x.png")),
+        ("force_default", Value::Bool(true)),
+        ("found_avatar", Value::Bool(true)),
+    ]));
+    assert!(
+        forced.contains("class='avatar avatar-40 photo avatar-default'"),
+        "{forced}"
+    );
+}
+
+/// A URL given to `pre_get_avatar_data` is kept, and `get_avatar_url` does
+/// not run; a comment type without avatars has none for `get_avatar_data`.
+#[test]
+fn avatar_data_before_and_without_a_url() {
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let pre = entries(&[
+        ("size", Value::Int(30)),
+        ("height", Value::Int(30)),
+        ("width", Value::Int(30)),
+        ("url", string("https://cdn.test/p.png")),
+    ]);
+    let answers = [("pre_get_avatar_data", pre)];
+    let (shown, fired) = hyscribe_testkit::hooks::recorded(&answers, || avatar_block(None));
+    assert!(shown.contains("src='https://cdn.test/p.png'"), "{shown}");
+    assert!(
+        shown.contains("class='avatar avatar-30 photo avatar-default"),
+        "{shown}"
+    );
+    assert!(!fired.iter().any(|(hook, ..)| hook == "get_avatar_url"));
+    let (shown, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("pingback", 0))));
+    assert!(!shown.contains("<img"), "{shown}");
+    let (_, data, _) = fired
+        .iter()
+        .find(|(hook, ..)| hook == "get_avatar_data")
+        .unwrap();
+    assert_eq!(data.get_str("url"), Some(&Value::Bool(false)));
+    assert!(!fired.iter().any(|(hook, ..)| hook == "get_avatar_url"));
+}
+
+/// The Discussion settings show avatars whether or not the site does; a
+/// site that shows none gives an admin list none, `pre_get_avatar` first.
+#[test]
+fn avatars_follow_show_avatars_with_filters_attached() {
+    let user = avatar_user();
+    let (none, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || user_avatar(&avatar_options(""), &user, 28));
+    assert!(none.is_empty());
+    assert_eq!(fired.len(), 1);
+    let (shown, _) = hyscribe_testkit::hooks::recorded(&[], || {
+        default_avatar(&avatar_options(""), b"nobody", "mystery", 32)
+    });
+    assert!(shown.starts_with(b"<img"));
 }

@@ -516,7 +516,7 @@ fn comment_row(
         .map_or(&comment.author_email, |user| &user.email);
     // `get_avatar()` draws only comments' avatars.
     let avatar = if matches!(&comment.comment_type[..], b"" | b"comment") {
-        comment_avatar(&|name| site.option(name), email, 50)
+        comment_avatar(&|name| site.option(name), (row.user.as_ref(), email), 50)
     } else {
         Vec::new()
     };

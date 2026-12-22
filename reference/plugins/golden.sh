@@ -15,6 +15,7 @@
 #   (the Location's nonces masked as the body's)
 #   the options as the action left them: value and autoload, or - for none,
 #   recently_activated's times as %time%.
+# - the block editor's assets (SDK 0.9) in x28editor, over x28admin's state;
 # - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
 #   extension's page and the Plugins screen, into the same
 #   extension-admin.tsv
@@ -215,6 +216,13 @@ for path in admin.php?page=hyscribe-test-top plugins.php; do
   printf '%s\t%s\t%s\t%s\t%s\n' x28admin "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
+# The block editor's assets of its own (SDK 0.9, x28editor): the lines of the
+# post editor as the administrator that hold the plugin's enqueued assets.
+state x28admin
+: > "$TMP"
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x28admin" "$BASE/wp-admin/post.php?post=1&action=edit")
+printf '%s\t%s\t%s\t%s\t%s\n' x28editor "post.php?post=1&action=edit" administrator "$status" "$(grep -E 'ext-(editor|admin)-(css|js)' "$TMP" | xxd -p | tr -d '\n')" >> "$ADMIN"
+sql < "$OPTIONS"
 # Its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 # x29redirect and x29away: the Location header, if one is sent, then the page.
 for variant in x29die x29die-plain x29redirect x29away; do

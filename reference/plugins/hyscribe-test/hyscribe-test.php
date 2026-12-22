@@ -45,7 +45,8 @@
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
  *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
  * - while it is `values`, hooks whose values are arrays or objects (a block,
- *   a post, image attributes, a menu's arguments and items) mark the page
+ *   a post, image attributes, a menu's arguments, items and each item's
+ *   arguments, avatars) mark the page
  * - while it is `cform`, the comment form's actions and filters each mark the
  *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
@@ -1185,6 +1186,106 @@ add_filter(
 			$classes[] = "ext-sub-$depth";
 		}
 		return $classes;
+	},
+	10,
+	3
+);
+
+// Each item's arguments, which it is printed with: a mark after its link of
+// its depth and order, on a copy of the menu's.
+add_filter(
+	'nav_menu_item_args',
+	function ( $args, $menu_item, $depth ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$args              = clone $args;
+			$args->link_after .= '<!--ext-args:' . $depth . wp_json_encode( $menu_item->menu_order ) . '-->';
+		}
+		return $args;
+	},
+	10,
+	3
+);
+
+// Avatars (SDK 0.9): what an extension is told of `$id_or_email` is a user's
+// ID or the address's hash, never the address, so the callbacks read it
+// through this, which PHP needs to see what the host hands over.
+$hyscribe_test_who = function ( $who ) {
+	if ( is_object( $who ) && isset( $who->comment_ID ) ) {
+		$who = get_comment( $who );
+	}
+	if ( $who instanceof WP_User ) {
+		return (int) $who->ID;
+	}
+	if ( $who instanceof WP_Post ) {
+		return (int) $who->post_author;
+	}
+	if ( $who instanceof WP_Comment ) {
+		if ( ! empty( $who->user_id ) && get_user_by( 'id', (int) $who->user_id ) ) {
+			return (int) $who->user_id;
+		}
+		$who = $who->comment_author_email;
+	}
+	if ( is_numeric( $who ) ) {
+		return (int) $who;
+	}
+	if ( is_string( $who ) && '' !== $who && false === strpos( $who, '@sha256.gravatar.com' ) ) {
+		return hash( 'sha256', strtolower( trim( $who ) ) ) . '@sha256.gravatar.com';
+	}
+	return $who;
+};
+
+// User 1's avatar is an image of the callback's own.
+add_filter(
+	'pre_get_avatar',
+	function ( $avatar, $who, $args ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		$who = $hyscribe_test_who( $who );
+		if ( $hyscribe_test_values() && 1 === $who ) {
+			return '<img class="ext-pre" alt="" data-ext="' . $args['size'] . ':' . $who . '"/>';
+		}
+		return $avatar;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'pre_get_avatar_data',
+	function ( $args, $who ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		if ( $hyscribe_test_values() ) {
+			$args['extra_attr'] = trim( $args['extra_attr'] . " data-pre='" . wp_json_encode( $hyscribe_test_who( $who ) ) . "'" );
+		}
+		return $args;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'get_avatar_data',
+	function ( $args, $who ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		if ( $hyscribe_test_values() ) {
+			$args['class'] = trim( ( is_string( $args['class'] ) ? $args['class'] : '' ) . ' ext-data' );
+			$args['alt']   = ( $args['alt'] ?? '' ) . ( $args['found_avatar'] ? ' found' : ' unknown' );
+		}
+		return $args;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'get_avatar_url',
+	function ( $url, $who, $args ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		return $hyscribe_test_values() ? $url . '&ext=' . rawurlencode( wp_json_encode( $hyscribe_test_who( $who ) ) ) . '&s2=' . $args['size'] : $url;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'get_avatar',
+	function ( $avatar, $who, $size ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		return $hyscribe_test_values() ? $avatar . '<!--ext-avatar:' . wp_json_encode( $hyscribe_test_who( $who ) ) . ':' . $size . '-->' : $avatar;
 	},
 	10,
 	3
@@ -2333,6 +2434,19 @@ add_action(
 			wp_enqueue_style( 'ext-admin' );
 			wp_register_script( 'ext-admin', plugins_url( 'js/admin.js', __FILE__ ), array( 'jquery' ), '1.0', true );
 			wp_enqueue_script( 'ext-admin' );
+		}
+	}
+);
+// The block editors' assets of its own (SDK 0.9), enqueued in
+// enqueue_block_editor_assets before the screen's admin_enqueue_scripts.
+add_action(
+	'enqueue_block_editor_assets',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			wp_register_style( 'ext-editor', plugins_url( 'css/editor.css', __FILE__ ), array(), '1.0', 'all' );
+			wp_enqueue_style( 'ext-editor' );
+			wp_register_script( 'ext-editor', plugins_url( 'js/editor.js', __FILE__ ), array(), '1.0', true );
+			wp_enqueue_script( 'ext-editor' );
 		}
 	}
 );

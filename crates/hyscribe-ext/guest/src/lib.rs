@@ -133,6 +133,13 @@ hyscribe_sdk::callbacks! {
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
         MenuObjects => menu_objects,
+        ItemArgs => item_args,
+        PreAvatar => pre_avatar,
+        PreAvatarData => pre_avatar_data,
+        AvatarData => avatar_data,
+        AvatarUrl => avatar_url,
+        AvatarHtml => avatar_html,
+        EditorEnqueue => editor_enqueue,
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
@@ -842,6 +849,30 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
         assets::enqueue(AssetKind::Style, "ext-admin")?;
         assets::register(&asset(AssetKind::Script, "ext-admin", "js/admin.js", &["jquery"], "true"))?;
         assets::enqueue(AssetKind::Script, "ext-admin")
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `enqueue_block_editor_assets` (SDK 0.9): a stylesheet and a footer
+/// script of its own, while the admin hooks are on.
+fn editor_enqueue(_: Vec<Value>) -> Answer {
+    if !admin_on() {
+        return Ok(Value::Null);
+    }
+    let asset = |kind, src: &str, placement: &str| Asset {
+        kind,
+        handle: "ext-editor".into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: placement.into(),
+    };
+    let run = || -> Result<(), SdkError> {
+        assets::register(&asset(AssetKind::Style, "css/editor.css", "all"))?;
+        assets::enqueue(AssetKind::Style, "ext-editor")?;
+        assets::register(&asset(AssetKind::Script, "js/editor.js", "true"))?;
+        assets::enqueue(AssetKind::Script, "ext-editor")
     };
     run().map_err(why)?;
     Ok(Value::Null)
@@ -1576,6 +1607,98 @@ fn menu_objects(args: Vec<Value>) -> Answer {
                 &format!("\"current_item_parent\":true,\"ext_obj\":\"o{depth}\"}}"),
             );
         Ok(Value::Json(marked))
+    })
+}
+
+/// `nav_menu_item_args`: a mark after each item's link, of its depth and
+/// order.
+fn item_args(args: Vec<Value>) -> Answer {
+    valued(args, |arguments, args| {
+        let Value::Json(arguments) = arguments else {
+            return Ok(arguments);
+        };
+        let order = member(&json_of(args.first()), "menu_order").to_string();
+        let mark = format!("<!--ext-args:{}{order}-->", json_of(args.get(1)));
+        Ok(Value::Json(with_more(&arguments, "link_after", &mark)))
+    })
+}
+
+/// `rawurlencode()`.
+fn rawurlencode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// `pre_get_avatar`: user 1's avatar is an image of its own. What the
+/// avatar filters are handed for `$id_or_email` is a user's ID or the
+/// address's hash, never the address (SDK 0.9).
+fn pre_avatar(args: Vec<Value>) -> Answer {
+    valued(args, |avatar, args| {
+        if json_of(args.first()) != "1" {
+            return Ok(avatar);
+        }
+        let size = member(&json_of(args.get(1)), "size").to_string();
+        text(format!("<img class=\"ext-pre\" alt=\"\" data-ext=\"{size}:1\"/>"))
+    })
+}
+
+/// `pre_get_avatar_data`: what it is handed marks the extra attributes.
+fn pre_avatar_data(args: Vec<Value>) -> Answer {
+    valued(args, |data, args| {
+        let Value::Json(data) = data else {
+            return Ok(data);
+        };
+        let who = json_of(args.first()).replace('"', "\\\"");
+        let current = member(&data, "extra_attr");
+        let apart = if current.trim_matches('"').is_empty() { "" } else { " " };
+        let more = format!("{apart}data-pre='{who}'");
+        Ok(Value::Json(with_more(&data, "extra_attr", &more)))
+    })
+}
+
+/// `get_avatar_data`: a class of its own, and what was found after the
+/// alternative text.
+fn avatar_data(args: Vec<Value>) -> Answer {
+    valued(args, |data, _| {
+        let Value::Json(data) = data else {
+            return Ok(data);
+        };
+        let class = member(&data, "class").to_string();
+        let inner = class.strip_prefix('"').and_then(|c| c.strip_suffix('"'));
+        let new = match inner {
+            Some(inner) if !inner.is_empty() => format!("\"{inner} ext-data\""),
+            _ => "\"ext-data\"".to_string(),
+        };
+        let data = data.replacen(&format!("\"class\":{class}"), &format!("\"class\":{new}"), 1);
+        let found = if member(&data, "found_avatar") == "true" { " found" } else { " unknown" };
+        Ok(Value::Json(with_more(&data, "alt", found)))
+    })
+}
+
+/// `get_avatar_url`: who it was for and the size, in the query.
+fn avatar_url(args: Vec<Value>) -> Answer {
+    valued(args, |url, args| match url {
+        Value::Text(url) => {
+            let who = rawurlencode(&json_of(args.first()));
+            let size = member(&json_of(args.get(1)), "size").to_string();
+            text(format!("{url}&ext={who}&s2={size}"))
+        }
+        url => Ok(url),
+    })
+}
+
+/// `get_avatar`: who it was for and the size, after the image.
+fn avatar_html(args: Vec<Value>) -> Answer {
+    valued(args, |avatar, args| {
+        let mark = format!("<!--ext-avatar:{}:{}-->", json_of(args.first()), json_of(args.get(1)));
+        appended(avatar, &mark)
     })
 }
 
@@ -4219,7 +4342,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 83] = [
+const FILTERS: [(&str, Cb, i32, u32); 89] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -4289,6 +4412,12 @@ const FILTERS: [(&str, Cb, i32, u32); 83] = [
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
     ("wp_nav_menu_objects", Cb::MenuObjects, 10, 2),
+    ("nav_menu_item_args", Cb::ItemArgs, 10, 3),
+    ("pre_get_avatar", Cb::PreAvatar, 10, 3),
+    ("pre_get_avatar_data", Cb::PreAvatarData, 10, 2),
+    ("get_avatar_data", Cb::AvatarData, 10, 2),
+    ("get_avatar_url", Cb::AvatarUrl, 10, 3),
+    ("get_avatar", Cb::AvatarHtml, 10, 6),
     ("wp_nav_menu", Cb::Menu, 10, 1),
     ("ext_lookups", Cb::Lookups, 10, 1),
     ("ext_random", Cb::Random, 10, 1),
@@ -4405,6 +4534,7 @@ impl Plugin for Guest {
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
+            ("enqueue_block_editor_assets", Cb::EditorEnqueue),
             ("admin_head", Cb::AdminHead),
             ("load-toplevel_page_hyscribe-test-top", Cb::Load),
             ("admin_notices", Cb::AdminNotices),

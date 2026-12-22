@@ -30,7 +30,7 @@ use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Request;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
-use hyscribe_render::{avatar_url, the_excerpt, user_name};
+use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
 use super::url_posts::{self, Named};
@@ -1178,7 +1178,7 @@ impl Theme {
                         Value::Int(id) => {
                             let user = u64::try_from(*id).ok().and_then(|id| reads.user(id));
                             let user = user.ok_or(Unserved)?;
-                            avatar_url(&option, &user.email, &user_name(&user), size)
+                            user_avatar_url(&option, &user, size)
                         }
                         Value::String(email) => avatar_url(&option, email, b"", size),
                         _ => return Err(Unserved),

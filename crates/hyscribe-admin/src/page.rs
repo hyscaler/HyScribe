@@ -634,6 +634,11 @@ fn enqueue(
             assets.enqueue_style(style);
         }
     }
+    // `edit-form-blocks.php` and the site editor's file fire it before
+    // `admin-header.php` does `admin_enqueue_scripts`.
+    if block_editor {
+        do_action("enqueue_block_editor_assets", &[]);
+    }
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
     do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);

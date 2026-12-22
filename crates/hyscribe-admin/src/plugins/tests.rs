@@ -177,7 +177,8 @@ fn an_activation_error_gives_a_vouched_reason() {
         let args = Args::parse(query).unwrap();
         let args = args.vouched(|nonce, action| nonce == format!("%nonce:{action}%").as_bytes());
         let uri = format!("/hs-admin/plugins?{query}");
-        let request = request(&format!("{SITE}{uri}"), &uri, &BROWSER);
+        let canonical = format!("{SITE}{uri}");
+        let request = request(&canonical, &uri, &BROWSER);
         let Some(Answer::Page(page)) = plugins(
             &Role("x:administrator"),
             &request,

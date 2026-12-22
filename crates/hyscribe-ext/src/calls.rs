@@ -2206,10 +2206,6 @@ fn query_db(
 }
 
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
-    if !state.admit(|grants| grants.rest(&route.namespace))? {
-        return state.dropped();
-    }
-    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     within(
         MAX_NAME,
         "a route's namespace and path",
@@ -2217,6 +2213,10 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     )?;
     within(MAX_ARGS, "a route's arguments", &[&route.args])?;
     listed(route.methods.len(), "a route's methods")?;
+    if !state.admit(|grants| grants.rest(&route.namespace))? {
+        return state.dropped();
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     let namespace = &route.namespace;
     if namespace.is_empty() || namespace.starts_with('/') || namespace.ends_with('/') {
         return invalid("a namespace neither empty nor starting or ending with /");
@@ -3282,11 +3282,11 @@ fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a setting's group and option", &[&group, &option])?;
+    within(MAX_ARGS, "a setting's arguments", &[&args])?;
     if !state.admit(|grants| grants.option(&option))? {
         return state.dropped();
     }
-    within(MAX_NAME, "a setting's group and option", &[&group, &option])?;
-    within(MAX_ARGS, "a setting's arguments", &[&args])?;
     own_settings(&group, "settings group")?;
     let args = json(&args)?;
     let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if [&b"type"[..], b"label", b"description"].contains(&key.as_slice()));

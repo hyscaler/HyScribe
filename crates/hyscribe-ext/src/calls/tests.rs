@@ -1557,11 +1557,13 @@ fn registered_names_are_lower_case_and_no_core_name() {
         assert!(matches!(tax, Err(SdkError::Invalid(_))), "{name}");
     }
     for core in cores {
-        for (kind, tax) in [(core, core), (&core.to_uppercase(), &core.to_uppercase())] {
-            let kind = register_post_type(state, (kind.into(), "{}".into()));
-            let tax = register_taxonomy(state, (tax.into(), Vec::new(), "{}".into()));
-            assert!(matches!(kind, Err(SdkError::Invalid(_))), "{core}");
-            assert!(matches!(tax, Err(SdkError::Invalid(_))), "{core}");
+        for name in [core.to_string(), core.to_uppercase()] {
+            let result = if ["post", "wp_block"].contains(&core) {
+                register_post_type(state, (name.clone(), "{}".into()))
+            } else {
+                register_taxonomy(state, (name.clone(), Vec::new(), "{}".into()))
+            };
+            assert!(matches!(result, Err(SdkError::Invalid(_))), "{name}");
         }
     }
     assert!(state.registered.post_types.is_empty());

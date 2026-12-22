@@ -2143,9 +2143,18 @@ fn redirected(
     let answer = over((site, running), &outcome, asked, || {
         front::fire(site, "template_redirect", priorities)
     });
-    let Some(answer) = answer else {
+    let Some(mut answer) = answer else {
         return ControlFlow::Continue(outcome);
     };
+    // `handle_404()` set the 404 status before the hook; an answer that
+    // sets none of its own (the SDK's 200) keeps it, as PHP's does.
+    let missing = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        _ => false,
+    };
+    if let (true, hyscribe_ext::Answer::Sent(status @ 200, ..)) = (missing, &mut answer) {
+        *status = 404;
+    }
     match front::response(site, answer, sent) {
         Some(response) => ControlFlow::Break(Outcome::Answered(response)),
         None => ControlFlow::Continue(Outcome::Page(Box::new(not_found(site, false)))),

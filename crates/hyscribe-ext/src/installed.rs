@@ -514,6 +514,8 @@ fn install_at(
         sha256: signature::sha256(bytes),
         revoked: None,
     };
+    // What the files were before, to put back should the unpacking fail.
+    let before = [&kept, &signature].map(|path| fs::read(path).ok());
     let unpacked = private_dir(packages)
         .and_then(|()| replace(&kept, bytes))
         .and_then(|()| match vouch {
@@ -525,6 +527,13 @@ fn install_at(
         // What the swap moved goes back before the staging folder goes.
         let _ = recover(&folder.join(id), &staging, &old);
         let _ = remove_tree(&staging);
+        // So the kept package is what is installed, as before.
+        for (path, was) in [&kept, &signature].into_iter().zip(before) {
+            let _ = match was {
+                Some(bytes) => replace(path, &bytes),
+                None => gone(fs::remove_file(path)),
+            };
+        }
         cannot(e)
     })?;
     Ok(hyx.manifest)

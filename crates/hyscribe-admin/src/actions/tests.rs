@@ -1348,3 +1348,61 @@ fn an_extension_s_settings_group_is_allowed() {
     // Then the capability is checked, through `map_meta_cap`.
     assert_eq!(fired.first(), Some(&asked));
 }
+
+/// A personal data request is carried out past its ID, its capability, of
+/// which an erasure takes both, and the nonce of that request and action.
+#[test]
+fn personal_data_requests_take_their_capabilities_and_nonce() {
+    let ask = |role: Oracle, action: &str, rest: &str| {
+        let post = fields(&format!("action=wp-privacy-{action}-personal-data{rest}"));
+        let asked = Asked {
+            get: &[],
+            post: &post,
+            referer: None,
+            uri: b"",
+            home: HOME,
+            user: 1,
+            now: 0,
+            ip: b"",
+            agent: b"",
+        };
+        admin_ajax(Some(&role), &asked)
+    };
+    let error = |message: &str| match message {
+        "missing" => "{\"success\":false,\"data\":\"Missing request ID.\"}",
+        "invalid" => "{\"success\":false,\"data\":\"Invalid request ID.\"}",
+        _ => "{\"success\":false,\"data\":\"Sorry, you are not allowed to perform this action.\"}",
+    };
+    let refused = |message| {
+        Err(Refusal {
+            status: 200,
+            body: Body::Json(error(message)),
+        })
+    };
+    let keeper = "editor+manage_options";
+    for action in ["export", "erase"] {
+        let nonce = |id| {
+            let action = format!("wp-privacy-{action}-personal-data-{id}");
+            format!("&id={id}&security=%25nonce:{action}%25")
+        };
+        for (rest, message) in [("", "missing"), ("&id=0", "missing"), ("&id=-7", "invalid")] {
+            assert_eq!(ask(role("administrator"), action, rest), refused(message));
+        }
+        for refusing in ["editor", "editor+delete_users", "subscriber"] {
+            assert_eq!(ask(role(refusing), action, &nonce(7)), refused("cap"));
+        }
+        assert_eq!(ask(role("administrator"), action, &nonce(7)), Ok(()));
+        let other = nonce(7).replace("id=7", "id=8");
+        for rest in ["&id=7", &other] {
+            assert_eq!(
+                ask(role("administrator"), action, rest),
+                Err(ajax(403, "-1"))
+            );
+        }
+        let by_keeper = match action {
+            "export" => Ok(()),
+            _ => refused("cap"),
+        };
+        assert_eq!(ask(role(keeper), action, &nonce(7)), by_keeper);
+    }
+}

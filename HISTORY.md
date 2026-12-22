@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Personal data requests are carried out
+
+- Tools, Export Personal Data and Erase Personal Data now do their work: the two Ajax actions run WordPress's exporters (the profile with its location and sessions, comments, media) and its comments eraser page by page, write the export as WordPress 7.2 does (a ZIP of `export.json` and `index.html`), give its link or mail it, complete the request and tell the person their data was erased. The scheduled job that deletes exports after three days was there already
+- Decided, where PHP is not followed: an erasure takes every comment of the person, where PHP's skips those past the first 500 (each page skips as many again although the page before no longer matches); an address must be the person's own but for the case of its letters, not only equal to the database's collation; an IPv6 address PHP's anonymizing stops on becomes `::`; an export file's stored name is used again only when it ends in a random key; HyScribe's own sessions are exported beside WordPress's; and the meta actions of an export do not reach extensions
+- No extension manifest may name the `user_request` post type or the requests' meta
+- Tests: every step of both actions against PHP, page by page, with the rows, mails and files each leaves, and `wp_privacy_anonymize_ip()` over a list of addresses (`reference/privacy/golden.sh`); a new fuzz target, `personal_data`
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

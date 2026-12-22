@@ -1510,6 +1510,9 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             ajax_referer(site, asked, nonce, None)?;
             Err(site_health_error())
         }
+        "wp-privacy-export-personal-data" | "wp-privacy-erase-personal-data" => {
+            privacy_ajax(site, asked, action == "wp-privacy-erase-personal-data")
+        }
         // `wp_ajax_get_community_events()` checks only `community_events`.
         "get-community-events" => ajax_referer(site, asked, "community_events", None),
         "search-install-plugins" => ajax_referer(site, asked, "updates", None),
@@ -1523,6 +1526,37 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
         }
         _ => Ok(()),
     }
+}
+
+/// `wp_ajax_wp_privacy_export_personal_data()` and
+/// `wp_ajax_wp_privacy_erase_personal_data()` up to their nonce: a request's
+/// ID, then the capability to export others' data, or both that erase takes,
+/// then the nonce of that request.
+fn privacy_ajax(site: &dyn ActionSite, asked: &Asked, erase: bool) -> Checked {
+    let error = |json| {
+        Err(Refusal {
+            status: 200,
+            body: Body::Json(json),
+        })
+    };
+    let Some(id) = asked.post("id").filter(|id| !id.is_empty()) else {
+        return error("{\"success\":false,\"data\":\"Missing request ID.\"}");
+    };
+    let id = id.to_int();
+    if id < 1 {
+        return error("{\"success\":false,\"data\":\"Invalid request ID.\"}");
+    }
+    let (kind, caps): (_, &[&str]) = match erase {
+        true => ("erase", &["erase_others_personal_data", "delete_users"]),
+        false => ("export", &["export_others_personal_data"]),
+    };
+    if !caps.iter().all(|cap| site.current_user_can(cap, &[])) {
+        return error(
+            "{\"success\":false,\"data\":\"Sorry, you are not allowed to perform this action.\"}",
+        );
+    }
+    let nonce = format!("wp-privacy-{kind}-personal-data-{id}");
+    ajax_referer(site, asked, &nonce, Some("security"))
 }
 
 /// `wp_ajax_save_attachment()` and `wp_ajax_save_attachment_compat()`:

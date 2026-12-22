@@ -43,6 +43,11 @@ pub(crate) fn outbox() -> &'static Outbox {
 }
 
 impl Recorder {
+    /// Makes the sends fail, or succeed again.
+    pub(crate) fn fail(&self, failing: bool) {
+        self.failing.store(failing, Ordering::Relaxed);
+    }
+
     /// The messages handed to `wp_mail()` so far, taken.
     pub(crate) fn taken(&self) -> Vec<Mail> {
         self.mails.lock().unwrap().drain(..).collect()
@@ -56,7 +61,7 @@ pub(crate) fn mailed() -> Vec<Mail> {
 
 /// Makes this test's sends fail, or succeed again.
 pub(crate) fn failing(failing: bool) {
-    RECORDED.with(|(recorder, _)| recorder.failing.store(failing, Ordering::Relaxed));
+    RECORDED.with(|(recorder, _)| recorder.fail(failing));
 }
 
 /// `mails` as `reference/mail/run.php` prints those of its save `case`,

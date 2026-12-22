@@ -260,6 +260,29 @@ impl Uploads {
         &self.place
     }
 
+    /// The personal data export `name` with `bytes`, over the one of that
+    /// name, in a folder of its own with WordPress's `index.php`, on this
+    /// machine whatever keeps the uploads. PHP's message when it cannot be.
+    pub(crate) fn keep_export(&self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        const FOLDER: &str = "Unable to create personal data export folder.";
+        let local = match &self.place {
+            Place::Folder(local) => Some(local),
+            Place::Bucket(_) => self.exports.as_ref(),
+        };
+        let local = local.ok_or(FOLDER)?;
+        local.names(EXPORTS).map_err(|_| FOLDER)?;
+        let index = format!("{EXPORTS}/index.php");
+        if local.open(&index).is_none() {
+            let silence = b"<?php\n// Silence is golden.\n";
+            local
+                .put(EXPORTS, "index.php", silence, false)
+                .map_err(|_| "Unable to protect personal data export folder from browsing.")?;
+        }
+        local
+            .put(EXPORTS, name, bytes, true)
+            .map_err(|_| "Unable to open personal data export file (archive) for writing.")
+    }
+
     /// Where a bucket keeps the uploads, for Media Settings; none for the
     /// uploads folder.
     pub(crate) fn note(&self) -> Option<hyscribe_admin::settings::StorageNote> {

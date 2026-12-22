@@ -2068,3 +2068,48 @@ fn upload_size_limit_lowers_the_limit_only() {
     // Nothing attached: the number as configured.
     assert_eq!(uploads.max_size(), 1 << 20);
 }
+
+/// A personal data export goes into a folder of its own beside the
+/// uploads, or in the one kept for it when a bucket has the uploads, over
+/// an earlier one of its name; never outside it.
+#[test]
+fn personal_data_exports_are_kept_on_this_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let kept = in_bucket(&store, None);
+    let folder = "Unable to create personal data export folder.";
+    assert_eq!(kept.keep_export("a.zip", b"one"), Err(folder));
+    let place = dir.path().join("kept");
+    let kept = kept.with_exports_in(place.clone());
+    let own = dir.path().join("own");
+    for (uploads, place) in [(kept, place), (uploads(&own), own)] {
+        assert_eq!(uploads.keep_export("a.zip", b"one"), Ok(()));
+        assert_eq!(uploads.keep_export("a.zip", b"two"), Ok(()));
+        let place = place.join("wp-personal-data-exports");
+        assert_eq!(std::fs::read(place.join("a.zip")).unwrap(), b"two");
+        let index = std::fs::read(place.join("index.php")).unwrap();
+        assert_eq!(index, b"<?php\n// Silence is golden.\n");
+        std::fs::write(place.join("index.php"), "kept").unwrap();
+        let writing = "Unable to open personal data export file (archive) for writing.";
+        assert_eq!(uploads.keep_export("../b.zip", b""), Err(writing));
+        assert_eq!(std::fs::read(place.join("index.php")).unwrap(), b"kept");
+    }
+    assert!(store.objects().is_empty());
+}
+
+/// An exports folder that is a file, or whose `index.php` cannot be made,
+/// takes no export.
+#[test]
+fn an_exports_folder_that_cannot_be_kept_takes_no_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let place = dir.path().join("wp-personal-data-exports");
+    std::fs::write(&place, "").unwrap();
+    let folder = "Unable to create personal data export folder.";
+    assert_eq!(uploads.keep_export("a.zip", b""), Err(folder));
+    std::fs::remove_file(&place).unwrap();
+    std::fs::create_dir_all(place.join("index.php")).unwrap();
+    let index = "Unable to protect personal data export folder from browsing.";
+    assert_eq!(uploads.keep_export("a.zip", b""), Err(index));
+    assert!(!place.join("a.zip").exists());
+}

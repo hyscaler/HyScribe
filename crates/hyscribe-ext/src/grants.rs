@@ -578,6 +578,34 @@ fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
 /// replaces the transport (ADR 0022 refuses its object).
 const REFUSED: [&str; 1] = ["phpmailer_init"];
 
+/// The post type of the personal data requests, whose posts hold a
+/// person's address and the key that confirms the request: no grant names it.
+const REQUESTS: &str = "user_request";
+
+/// The meta of a personal data request that no grant names: a person's
+/// data while it is put together, the file that holds it, and when the
+/// request was confirmed and completed.
+const REQUEST_META: [&str; 9] = [
+    "_export_data_raw",
+    "_export_data_grouped",
+    "_export_file_name",
+    "_export_file_path",
+    "_export_file_url",
+    "_wp_user_request_confirmed_timestamp",
+    "_wp_user_request_completed_timestamp",
+    "_wp_user_notified",
+    "_wp_admin_notified",
+];
+
+/// Whether the meta grant `grant`, a key or a prefix ending in `*`, reaches
+/// a key of [`REQUEST_META`].
+fn reaches_request(grant: &str) -> bool {
+    match grant.strip_suffix('*') {
+        Some(prefix) => REQUEST_META.iter().any(|key| key.starts_with(prefix)),
+        None => REQUEST_META.contains(&grant),
+    }
+}
+
 impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.
     pub fn is_sensitive(&self, hook: &str) -> bool {
@@ -734,6 +762,17 @@ impl Grants {
             .any(|keys| keys.contains("*"))
         {
             return Err("a meta grant names its keys or their prefix".into());
+        }
+        if self.post_types.contains(REQUESTS) {
+            return Err(format!(
+                "{REQUESTS} holds personal data requests: no extension reads or writes them"
+            ));
+        }
+        let mut meta = self.meta.iter().chain(&self.read_meta);
+        if let Some(key) = meta.find(|key| reaches_request(key)) {
+            return Err(format!(
+                "{key} reaches the meta of personal data requests, which no extension reads or writes"
+            ));
         }
         if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
             return Err(format!("{key} is user meta no extension reads"));

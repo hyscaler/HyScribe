@@ -2197,7 +2197,7 @@ fn query_db(
         if checked.kind() == Kind::Truncate {
             no_transaction(state)?;
         }
-        if loading && (checked.kind() != Kind::Select || checked.locking() || checked.scoped()) {
+        if loading && (checked.kind() != Kind::Select || checked.locking()) {
             let why = "init reads its own tables with a SELECT that locks nothing";
             return Err(SdkError::Invalid(why.into()));
         }

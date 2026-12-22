@@ -1035,6 +1035,10 @@ async fn an_action_s_extensions_report_their_faults() {
     assert!(matches!(activated, Some(Err(hyscribe_ext::Fault::Trap(_)))));
     let reports = acted.reports();
     assert!(matches!(reports.as_slice(), [Report { hook, .. }] if hook == "activate"));
+    // Its writes land when it ends, which counts as a table change.
+    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    drop(acted);
+    assert!(CHANGES.load(std::sync::atomic::Ordering::Relaxed) > before);
 }
 
 /// A panic in the extensions' thread is the action's.
@@ -1846,6 +1850,64 @@ async fn a_page_view_reads_on_the_read_session() {
             .iter()
             .any(|column| column.0 == "option_name")
     );
+}
+
+/// A statement that writes counts as a write of its extension, one that only
+/// reads does not, and a table change counts for every extension.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_writes_are_counted() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let live = Live(
+        Through::Own(None, reader().await, None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+    );
+    let own = BTreeSet::from(["ext_count".to_string()]);
+    let none = BTreeSet::new();
+    let scopes = hyscribe_ext::sql::Scopes::default();
+    let policy = hyscribe_ext::sql::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &none,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let bounds = Bounds {
+        time: std::time::Duration::from_secs(5),
+        rows: 10,
+        bytes: 1000,
+    };
+    let check = |sql: &str| {
+        let query = hyscribe_ext::sql::Prepared::raw(sql).unwrap();
+        hyscribe_ext::sql::check(policy, &query).unwrap()
+    };
+    let counted = |slug: &str| lock(&WRITES).get(slug).copied();
+    let live = Arc::new(live);
+    let read = check("SELECT 1 FROM wp_ext_count");
+    let write = check("UPDATE wp_ext_count SET a = 1 WHERE b = 2");
+    let (read, write) = asked(&live, move |live| {
+        let read = live.statement("count-read", &read, bounds);
+        let write = live.statement("count-write", &write, bounds);
+        (read.is_err(), write.is_err())
+    })
+    .await;
+    assert!(read && write, "no table, no writer: both fail");
+    assert_eq!(counted("count-read"), None);
+    assert_eq!(counted("count-write"), Some(1));
+    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    written(None);
+    assert!(CHANGES.load(std::sync::atomic::Ordering::Relaxed) > before);
+    let mine = hyscribe_ext::Site::writes(&*live, "count-write");
+    assert!(mine >= 2);
+    assert_eq!(counted("count-other"), None);
 }
 
 /// A post type whose arguments the writes do not port fails every post

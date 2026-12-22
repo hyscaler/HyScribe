@@ -403,6 +403,9 @@ fn init_rows(from: &str) -> Result<(), SdkError> {
             return Ok(());
         }
         "rows" => {
+            // Twice, which `init` keeps one record of.
+            let first = format!("SELECT id FROM {}", db::table("ext_log")?);
+            wpdb.get_results(first, db::Output::ArrayN);
             let rows = wpdb.get_results(format!("SELECT id FROM {}", db::table("ext_log")?), db::Output::ArrayN);
             return match rows {
                 db::Results::Numbered(rows) if !rows.is_empty() => {
@@ -411,6 +414,10 @@ fn init_rows(from: &str) -> Result<(), SdkError> {
                 _ => Ok(()),
             };
         }
+        "lock" => matches!(
+            wpdb.get_results(format!("SELECT id FROM {} FOR UPDATE", db::table("ext_log")?), db::Output::ArrayN),
+            db::Results::Numbered(rows) if rows.is_empty()
+        ),
         "write" => wpdb.query(format!("DELETE FROM {}", db::table("ext_log")?)).is_none(),
         _ => matches!(
             wpdb.get_results(format!("SELECT ID FROM {}", db::table("posts")?), db::Output::ArrayN),

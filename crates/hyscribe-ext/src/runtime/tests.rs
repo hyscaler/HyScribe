@@ -849,23 +849,32 @@ fn a_statement_init_read_loads_it_again_after_a_write() {
     assert_eq!(reports, Vec::new());
     let first = first.unwrap();
     assert!(types(&first).contains(&"ext_stored".to_string()));
-    assert_eq!(statements(&site), 1);
+    assert_eq!(statements(&site), 2);
+    let kept = &first.0.extensions.list[0].init_reads;
+    let kept = kept
+        .iter()
+        .filter(|read| matches!(read, InitRead::Writes(..)));
+    assert_eq!(kept.count(), 1);
     let on: Arc<dyn Site> = site.clone();
     let active = files(&[FILE]);
     let again = runtime.request(&active, None, on.clone()).0.unwrap();
-    assert_eq!((set_of(&first), statements(&site)), (set_of(&again), 1));
+    assert_eq!((set_of(&first), statements(&site)), (set_of(&again), 2));
     site.writes
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let after = runtime.request(&active, None, on).0.unwrap();
     assert_ne!(set_of(&again), set_of(&after));
-    assert_eq!(statements(&site), 2);
+    assert_eq!(statements(&site), 4);
 }
 
 /// Neither a write of its own table nor a read of another is let through
 /// in `init`.
 #[test]
 fn a_statement_in_init_reads_only_its_own_tables() {
-    for (from, kept) in [("write", "ext_doc"), ("posts", "ext_gadget")] {
+    for (from, kept) in [
+        ("write", "ext_doc"),
+        ("posts", "ext_gadget"),
+        ("lock", "ext_gadget"),
+    ] {
         let (_dir, _, site, (request, reports)) = loaded_from(from, false);
         assert_eq!(reports, Vec::new());
         assert!(

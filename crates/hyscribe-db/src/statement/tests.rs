@@ -379,6 +379,8 @@ async fn selections_past_their_time_are_stopped() {
     // MySQL's killed `SLEEP()` answers 1, the watchdog's time is what cuts.
     assert_eq!(cut.unwrap_err().0, "TimedOut");
     assert!(started.elapsed() < Duration::from_secs(4));
+    let cut = db.timed(vec![slow()], Duration::from_millis(20)).await;
+    assert_eq!(cut.unwrap_err().0, "TimedOut");
     let one = || Sql::new("SELECT 1 AS found");
     let ran = db.timed(vec![one(), one()], Duration::from_secs(2)).await;
     let ran = ran.unwrap();

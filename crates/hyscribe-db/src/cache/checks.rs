@@ -750,6 +750,7 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
     // Kept private, they are gone from all of it, and the one comment of
     // the fixture stays.
     db.set_private_comment_types(&["order_note".into()]);
+    assert_eq!(db.private_comment_types(), ["order_note"]);
     let after = shown(&db).await;
     assert_eq!(after.0, [1]);
     assert!(after.1.is_empty());
@@ -772,8 +773,10 @@ async fn private_comment_types_are_left_out_of_every_comment_answer() {
         "a".repeat(21),
         "order_note".into(),
     ]);
+    assert_eq!(db.private_comment_types(), ["order_note"]);
     assert_eq!(shown(&db).await, after);
     // None again: shown as before.
     db.set_private_comment_types(&[]);
+    assert!(db.private_comment_types().is_empty());
     assert_eq!(shown(&db).await, before);
 }

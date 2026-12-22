@@ -186,6 +186,10 @@ interface rest {
         permission: u32,
         /// The `args` schema as JSON.
         args: string,
+        /// `allow_batch` of `array( 'v1' => true )`: `/batch/v1` serves a
+        /// request for this route, each request with its own permission
+        /// check (0.9).
+        allow-batch: bool,
     }
 
     register: func(route: route) -> result<_, sdk-error>;

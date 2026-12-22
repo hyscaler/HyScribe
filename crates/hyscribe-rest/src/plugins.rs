@@ -36,6 +36,8 @@ pub struct PluginRoute {
     /// The headers its extension's manifest lets it send beside those every
     /// extension may ([`settable`]).
     pub headers: Vec<String>,
+    /// `allow_batch` of `array( 'v1' => true )`: `/batch/v1` serves it.
+    pub allow_batch: bool,
 }
 
 /// A route as `WP_REST_Server` keeps it: the endpoints of every
@@ -172,10 +174,23 @@ fn found<'e>(entries: &'e [Entry<'e>], (method, path): (&str, &[u8])) -> Option<
     })
 }
 
-/// Whether `method` on `path` reaches an extension's route.
-pub(crate) fn matches(context: &Context, method: &str, path: &[u8]) -> bool {
-    let routes = registered(context);
-    found(&entries(&routes), (method, path)).is_some()
+/// The route of the extensions' `method` on `path` reaches, as
+/// `found()` finds it but for a namespace's index, which no batched method
+/// serves: its group, endpoint and URL parameters.
+fn found_endpoint<'e>(
+    entries: &'e [Entry<'e>],
+    (method, path): (&str, &[u8]),
+) -> Option<(&'e Group<'e>, &'e PluginRoute, Pairs)> {
+    candidates(entries, path).into_iter().find_map(|entry| {
+        let Entry::Route(group) = entry else {
+            return None;
+        };
+        let methods = group.endpoints.iter().map(|endpoint| &endpoint.methods);
+        let at = routes::serving(methods, method)?;
+        let url = matching(entry, path)?;
+        let endpoint = group.endpoints.get(at);
+        endpoint.map(|endpoint| (group, *endpoint, url))
+    })
 }
 
 /// `dispatch()` of a request no core route matches, over the extensions'
@@ -213,7 +228,7 @@ pub(crate) fn options(
         ..params.clone()
     };
     let response = Response::new(describe(context, entry), 200);
-    let request = request(context, ("OPTIONS", path), &params);
+    let request = request(context, ("OPTIONS", path), &params, (context.given, None));
     Some(finished(
         context,
         entry,
@@ -425,8 +440,13 @@ fn callback(schema: &Value, kind: &str) -> Option<u32> {
 /// The request as an extension's callback is given it: its method, route,
 /// parameters as `get_params()` gives them, content type and body; none
 /// where any of them is not UTF-8, which cannot cross.
-fn request(context: &Context, (method, path): (&str, &[u8]), params: &Params) -> Option<Value> {
-    let (content_type, body) = context.given;
+fn request(
+    context: &Context,
+    (method, path): (&str, &[u8]),
+    params: &Params,
+    (given, headers): (Given, Option<&Value>),
+) -> Option<Value> {
+    let (content_type, body) = given;
     let content_type = content_type.map_or(Value::Null, |kind| Value::String(kind.to_vec()));
     let mut merged = params.merged();
     // `rest_route` only under pretty permalinks.
@@ -434,13 +454,17 @@ fn request(context: &Context, (method, path): (&str, &[u8]), params: &Params) ->
     if plain.is_none_or(|structure| crate::unserialized(&structure).is_empty()) {
         merged.retain(|(key, _)| key.to_php_string() != b"rest_route");
     }
-    let request = object([
+    let mut request = object([
         ("method", text(method)),
         ("route", Value::String(path.to_vec())),
         ("params", Value::Array(merged)),
         ("content_type", content_type),
         ("body", Value::String(body.to_vec())),
     ]);
+    // A request of a batch has its own headers.
+    if let (Value::Array(entries), Some(headers)) = (&mut request, headers) {
+        entries.push((Key::String(b"headers".to_vec()), headers.clone()));
+    }
     let sources = [
         &params.json,
         &params.post,
@@ -453,6 +477,12 @@ fn request(context: &Context, (method, path): (&str, &[u8]), params: &Params) ->
         .all(|source| json_encode(&Value::Array(source.to_vec())).is_some());
     (crosses && json_encode(&request).is_some()).then_some(request)
 }
+
+/// A list of parameters, as pairs of name and value.
+type Pairs = Vec<(Key, Value)>;
+
+/// A request's content type and body.
+type Given<'a> = (Option<&'a [u8]>, &'a [u8]);
 
 /// The extension's answer of `callback` of `endpoint` over `args`; a fatal
 /// error where it does not answer.
@@ -683,15 +713,24 @@ fn sanitized(
     Ok(invalid.check())
 }
 
-/// `dispatch()` and `respond_to_request()` of an extension's endpoint:
-/// the body's JSON, its arguments checked and sanitized, its permission
-/// callback, and its callback only when that answered `true`.
-fn answer(
+/// A request of an extension's endpoint, its arguments checked and
+/// sanitized: what the callbacks are given and the check's outcome.
+#[derive(Clone)]
+struct Prepared {
+    params: Params,
+    asked: Value,
+    checked: Result<(), RestError>,
+}
+
+/// The body's JSON, then the arguments of an extension's endpoint checked
+/// and sanitized, as `dispatch()` and `has_valid_params()` do.
+fn prepare(
     context: &Context,
     (method, path): (&str, &[u8]),
-    (entry, endpoint): (&Entry, &PluginRoute),
+    endpoint: &PluginRoute,
     (params, refused): (Params, Option<Option<JsonError>>),
-) -> Result<Response, Halt> {
+    sent: (Given, Option<&Value>),
+) -> Result<Prepared, Halt> {
     let defaults = arguments(&endpoint.args).filter_map(|(name, schema)| {
         let default = schema
             .get_str("default")
@@ -702,7 +741,7 @@ fn answer(
         defaults: defaults.collect(),
         ..params
     };
-    let asked = request(context, (method, path), &params).ok_or(Halt::NotPorted)?;
+    let asked = request(context, (method, path), &params, sent).ok_or(Halt::NotPorted)?;
     let checked = match refused {
         Some(Some(error)) => Err(invalid_json(error)),
         Some(None) => return Err(Halt::NotPorted),
@@ -711,7 +750,27 @@ fn answer(
             Err(error) => Err(error),
         },
     };
-    let asked = request(context, (method, path), &params).ok_or(Halt::NotPorted)?;
+    let asked = request(context, (method, path), &params, sent).ok_or(Halt::NotPorted)?;
+    Ok(Prepared {
+        params,
+        asked,
+        checked,
+    })
+}
+
+/// `respond_to_request()` of an extension's endpoint: its permission
+/// callback, and its callback only when that answered `true`, then the
+/// filters after dispatching.
+fn respond(
+    context: &Context,
+    (entry, endpoint): (&Entry, &PluginRoute),
+    prepared: Prepared,
+) -> Result<Response, Halt> {
+    let Prepared {
+        params,
+        asked,
+        checked,
+    } = prepared;
     let response = match checked {
         Err(error) => error.into_response(),
         Ok(()) => {
@@ -734,6 +793,188 @@ fn answer(
         }
     };
     finished(context, entry, response, &params, Some(&asked))
+}
+
+/// `dispatch()` of an extension's endpoint: the body's JSON, its arguments
+/// checked and sanitized, then its permission callback and callback.
+fn answer(
+    context: &Context,
+    asked: (&str, &[u8]),
+    (entry, endpoint): (&Entry, &PluginRoute),
+    given: (Params, Option<Option<JsonError>>),
+) -> Result<Response, Halt> {
+    let sent = (context.given, None);
+    let prepared = prepare(context, asked, endpoint, given, sent)?;
+    respond(context, (entry, endpoint), prepared)
+}
+
+/// A request of a batch to an extension's route, checked as
+/// `serve_batch_request_v1()` checks each request before it answers any.
+#[derive(Clone)]
+pub(crate) struct Batched {
+    pub(crate) method: String,
+    pub(crate) path: Vec<u8>,
+    entry: Held,
+    target: Target,
+}
+
+impl Batched {
+    /// The error its checks found, if any.
+    pub(crate) fn failure(&self) -> Option<RestError> {
+        match &self.target {
+            Target::Endpoint(_, prepared) => prepared.checked.clone().err(),
+            Target::Refused(error, ..) => Some(error.clone()),
+        }
+    }
+}
+
+/// The route a path reached, kept past the registry it was found in.
+#[derive(Clone)]
+struct Held {
+    route: String,
+    namespace: String,
+    endpoints: Vec<PluginRoute>,
+}
+
+impl Held {
+    fn of(group: &Group) -> Held {
+        Held {
+            route: group.route.to_string(),
+            namespace: group.namespace.to_string(),
+            endpoints: group.endpoints.iter().copied().cloned().collect(),
+        }
+    }
+
+    fn entry(&self) -> Entry<'_> {
+        Entry::Route(Group {
+            route: &self.route,
+            namespace: &self.namespace,
+            endpoints: self.endpoints.iter().collect(),
+        })
+    }
+}
+
+/// What a request of a batch comes to.
+#[derive(Clone)]
+enum Target {
+    /// An endpoint of the extension's, its arguments checked.
+    Endpoint(PluginRoute, Prepared),
+    /// A route that does not allow batching: the error, and what the
+    /// filters after dispatching are given.
+    Refused(RestError, Params, Value),
+}
+
+/// The request `method` on `path` of a batch, `post` its body's parameters
+/// and `get` its query's, to an extension's route; none when none matches.
+/// The route must allow batching, else `rest_batch_not_allowed`. The
+/// request's own `headers` reach the callback as the manifest lets it read
+/// them, and only when the batch itself came as JSON, which a page of
+/// another origin cannot send without CORS's say.
+pub(crate) fn batch_prepare(
+    context: &Context,
+    (method, path): (&str, &[u8]),
+    (post, get, sent): (Pairs, Pairs, &[(Key, Value)]),
+) -> Option<Result<Batched, Halt>> {
+    let routes = registered(context);
+    let entries = entries(&routes);
+    let (group, endpoint, url) = found_endpoint(&entries, (method, path))?;
+    let held = Held::of(group);
+    let params = Params {
+        post,
+        get,
+        url,
+        ..Params::default()
+    };
+    if !endpoint.allow_batch {
+        let message = "The requested route does not support batch requests.";
+        let error = RestError::status("rest_batch_not_allowed", message, 400);
+        let asked = request(context, (method, path), &params, ((None, b""), None));
+        let target = asked.map(|asked| Target::Refused(error, params, asked));
+        let target = target.ok_or(Halt::NotPorted);
+        return Some(target.map(|target| Batched {
+            method: method.to_string(),
+            path: path.to_vec(),
+            entry: held,
+            target,
+        }));
+    }
+    let outer_json = context
+        .given
+        .0
+        .is_some_and(|kind| kind.to_ascii_lowercase().starts_with(b"application/json"));
+    let headers = if outer_json {
+        named_headers(sent)
+    } else {
+        Vec::new()
+    };
+    let kind = headers
+        .iter()
+        .find(|(name, _)| name == "content-type")
+        .map(|(_, value)| value.as_slice());
+    let own = Value::Array(
+        headers
+            .iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), text(value.clone())))
+            .collect(),
+    );
+    let sent = ((kind, &b""[..]), Some(&own));
+    let prepared = prepare(context, (method, path), endpoint, (params, None), sent);
+    let target = |prepared| Target::Endpoint(endpoint.clone(), prepared);
+    Some(prepared.map(|prepared| Batched {
+        method: method.to_string(),
+        path: path.to_vec(),
+        entry: held,
+        target: target(prepared),
+    }))
+}
+
+/// The headers a batch's request gives, as `WP_REST_Request::set_headers()`
+/// keeps them: names lower case, a list of values joined by commas, any
+/// other value left out.
+pub(crate) fn named_headers(sent: &[(Key, Value)]) -> Vec<(String, Vec<u8>)> {
+    let mut named: Vec<(String, Vec<u8>)> = Vec::new();
+    for (name, value) in sent {
+        let name = String::from_utf8_lossy(&name.to_php_string())
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        let value = match value {
+            Value::String(value) => value.clone(),
+            Value::Array(values) => {
+                let each: Vec<Vec<u8>> = values
+                    .iter()
+                    .filter_map(|(_, value)| match value {
+                        Value::String(value) => Some(value.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                each.join(&b","[..])
+            }
+            _ => continue,
+        };
+        match named.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, held)) => *held = value,
+            None => named.push((name, value)),
+        }
+    }
+    named
+}
+
+/// The answer of `batched` once every request of its batch was checked: the
+/// permission callback, the callback and the filters after dispatching.
+pub(crate) fn batch_answer(context: &Context, batched: &Batched) -> Result<Response, Halt> {
+    let entry = batched.entry.entry();
+    match &batched.target {
+        Target::Endpoint(endpoint, prepared) => {
+            respond(context, (&entry, endpoint), prepared.clone())
+        }
+        Target::Refused(error, params, asked) => finished(
+            context,
+            &entry,
+            error.clone().into_response(),
+            params,
+            Some(asked),
+        ),
+    }
 }
 
 /// The filters after dispatching an extension's route: the `Allow` header,

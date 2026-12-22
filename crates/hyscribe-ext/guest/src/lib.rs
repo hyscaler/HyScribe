@@ -137,6 +137,8 @@ hyscribe_sdk::callbacks! {
         ReadsFront => reads_front,
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
+        BatchEcho => batch_echo,
+        BatchCount => batch_count,
         Db => db_round,
         Sql => sql_round,
         Fields => fields_round,
@@ -735,6 +737,13 @@ fn body_class(args: Vec<Value>) -> Answer {
 /// scripts, a config printed before one as Elementor prints its own, and
 /// its stylesheets, an RTL one that needs another among them.
 fn scripts(_: Vec<Value>) -> Answer {
+    // Core's packages that carry the viewer's nonce and user.
+    if switched().as_deref() == Some("apifetch") {
+        for handle in ["wp-api-fetch", "wp-api-request", "wp-data"] {
+            assets::enqueue(AssetKind::Script, handle).map_err(why)?;
+        }
+        return Ok(Value::Null);
+    }
     if switched().as_deref() != Some("scripts") {
         return Ok(Value::Null);
     }
@@ -2262,6 +2271,41 @@ fn valid(args: Vec<Value>) -> Answer {
         "no" => Value::Bool(false),
         _ => rest::error("ext_code", "The code is not ok.", 400),
     })
+}
+
+/// A request's own header `name`, lower case, as `/batch/v1` gave it: none
+/// where it has no `headers` or not that one.
+fn request_header(request: &str, name: &str) -> String {
+    let headers = request.split_once("\"headers\":{").map_or("", |(_, rest)| rest);
+    let key = format!("\"{name}\":\"");
+    let value = headers.split_once(key.as_str()).map_or("", |(_, rest)| rest);
+    value.split('"').next().unwrap_or_default().to_string()
+}
+
+/// The routes of `ext-batch/v1` that echo: the `name` parameter, the
+/// request's own `nonce` header and its content type, as a request of a
+/// batch carries them.
+fn batch_echo(args: Vec<Value>) -> Answer {
+    let request = request(&args);
+    let kind = request.split_once("\"content_type\":\"").map_or("", |(_, rest)| rest);
+    let fields = [
+        ("name", json::string(&param(request, "name"))),
+        ("nonce", json::string(&request_header(request, "nonce"))),
+        ("content_type", json::string(&kind.split('"').next().unwrap_or_default().replace("\\/", "/"))),
+    ];
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(Value::Json(json::object(&fields)))
+}
+
+/// `POST /ext-batch/v1/count`: the option `ext` as a count, one more.
+fn batch_count(_: Vec<Value>) -> Answer {
+    let count = match options::get("ext").map_err(why)? {
+        Some(Value::Text(count)) => count.parse::<i64>().unwrap_or(0),
+        _ => 0,
+    };
+    let count = count + 1;
+    options::set("ext", &Value::Text(count.to_string()), None).map_err(why)?;
+    Ok(Value::Json(json::object(&[("count", &count.to_string())])))
 }
 
 /// The parameter `name` of a request, a string without escapes, as the
@@ -4176,6 +4220,23 @@ fn routes() -> Result<(), SdkError> {
     ];
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
+    }
+    let count = r#"{"count":{"type":"integer","minimum":1,"maximum":10,"default":3}}"#;
+    let name = format!(r#"{{"name":{{"type":"string"}},{}"#, &count[1..]);
+    let batched: [(&str, &[&str], Cb, Cb, &str); 5] = [
+        ("/items", &["POST"], open, Cb::BatchEcho, &name),
+        ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, Cb::BatchEcho, id),
+        ("/closed", &["GET", "POST"], Cb::Closed, Cb::BatchEcho, "{}"),
+        ("/count", &["POST"], Cb::Editor, Cb::BatchCount, "{}"),
+        ("/plain", &["POST"], open, Cb::BatchEcho, "{}"),
+    ];
+    for (path, methods, permission, callback, args) in batched {
+        // Only `/plain` stays out of `/batch/v1`.
+        if path == "/plain" {
+            rest::route("ext-batch/v1", path, methods, callback, permission, args)?;
+        } else {
+            rest::batch_route("ext-batch/v1", path, methods, callback, permission, args)?;
+        }
     }
     Ok(())
 }

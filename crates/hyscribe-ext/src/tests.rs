@@ -1149,6 +1149,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/context",
             "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
+            "/ext-batch/v1/items",
+            "/ext-batch/v1/items/(?P<id>\\d+)",
+            "/ext-batch/v1/closed",
+            "/ext-batch/v1/count",
+            "/ext-batch/v1/plain",
         ]
     );
     assert_eq!(
@@ -1647,7 +1652,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 16);
+    assert_eq!(routes.len(), 21);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);

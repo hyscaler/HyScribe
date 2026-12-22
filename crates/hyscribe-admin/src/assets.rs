@@ -457,6 +457,30 @@ impl Assets {
             .insert((handle.to_string(), key.to_string()), value);
     }
 
+    /// The user `wp-data`'s persistence keeps its preferences for, as
+    /// `wp_default_packages_inline_scripts()` reads `get_current_user_id()`:
+    /// the registry's is a visitor's, 0.
+    pub fn set_current_user(&mut self, user: u64) {
+        let list = self
+            .scripts
+            .data("wp-data", "after")
+            .and_then(Value::as_array);
+        let list = list.unwrap_or_default();
+        let own = format!("var userId = {user};").into_bytes();
+        let list = list.iter().map(|(key, script)| {
+            let script = script.to_php_string();
+            let from = b"var userId = 0;";
+            let at = script.windows(from.len()).position(|window| window == from);
+            let script = at.map_or(script.clone(), |at| {
+                let (head, tail) = (script.get(..at), script.get(at + from.len()..));
+                [head.unwrap_or_default(), &own, tail.unwrap_or_default()].concat()
+            });
+            (key.clone(), Value::String(script))
+        });
+        let list = Value::Array(list.collect());
+        self.set_script_data("wp-data", "after", list);
+    }
+
     /// `wp_localize_script( $handle, $object_name, $l10n )` of an array:
     /// its scalars decoded as `html_entity_decode()` does, the script's
     /// data gaining `var $object_name = …;`; false for an unregistered handle.

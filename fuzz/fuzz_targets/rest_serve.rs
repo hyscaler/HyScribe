@@ -37,6 +37,7 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             methods: vec!["GET".into(), "POST".into()],
             permission: 1,
             callback: 2,
+            allow_batch: true,
             args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap_or_default(),
             headers: vec!["Nonce".into()],
         };

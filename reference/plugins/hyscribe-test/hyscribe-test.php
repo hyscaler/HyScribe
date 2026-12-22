@@ -35,6 +35,8 @@
  *   `body_class` a class for what `parse_request` read and one showing a
  *   form posted to the page; while it is `context`, `body_class` gains
  *   what the page context and the escaping functions answer instead (SDK 0.6)
+ * - while it is `apifetch`, `wp_enqueue_scripts` enqueues core's
+ *   `wp-api-fetch`, `wp-api-request` and `wp-data` (SDK 0.9)
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
  *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
@@ -880,6 +882,14 @@ add_filter(
 add_action(
 	'wp_enqueue_scripts',
 	function () {
+		// While it is `apifetch`: core's packages that carry the viewer's
+		// nonce and user, enqueued as WooCommerce's blocks enqueue them.
+		if ( 'apifetch' === get_option( 'ext_hooks' ) ) {
+			foreach ( array( 'wp-api-fetch', 'wp-api-request', 'wp-data' ) as $handle ) {
+				wp_enqueue_script( $handle );
+			}
+			return;
+		}
 		if ( 'scripts' !== get_option( 'ext_hooks' ) ) {
 			return;
 		}
@@ -1597,6 +1607,90 @@ add_action(
 					return array( 'values' => get_user_meta( (int) $request['id'], '_ext_bio' ) );
 				},
 				'permission_callback' => '__return_true',
+			)
+		);
+		// Routes `/batch/v1` serves, and one it does not (SDK 0.9): each
+		// request of a batch is checked by its route's own permission
+		// callback.
+		$batched = array(
+			'callback'    => function ( WP_REST_Request $request ) {
+				return array(
+					'name'         => (string) $request->get_param( 'name' ),
+					'nonce'        => (string) $request->get_header( 'nonce' ),
+					'content_type' => (string) $request->get_header( 'content_type' ),
+				);
+			},
+			'allow_batch' => array( 'v1' => true ),
+		);
+		$args    = array(
+			'name'  => array( 'type' => 'string' ),
+			'count' => array(
+				'type'    => 'integer',
+				'minimum' => 1,
+				'maximum' => 10,
+				'default' => 3,
+			),
+		);
+		register_rest_route(
+			'ext-batch/v1',
+			'/items',
+			array_merge(
+				$batched,
+				array(
+					'methods'             => 'POST',
+					'permission_callback' => '__return_true',
+					'args'                => $args,
+				)
+			)
+		);
+		register_rest_route(
+			'ext-batch/v1',
+			'/items/(?P<id>\\d+)',
+			array_merge(
+				$batched,
+				array(
+					'methods'             => 'DELETE',
+					'permission_callback' => function () {
+						return current_user_can( 'edit_posts' );
+					},
+					'args'                => array( 'id' => array( 'type' => 'integer' ) ),
+				)
+			)
+		);
+		register_rest_route(
+			'ext-batch/v1',
+			'/closed',
+			array_merge(
+				$batched,
+				array(
+					'methods'             => array( 'GET', 'POST' ),
+					'permission_callback' => '__return_false',
+				)
+			)
+		);
+		register_rest_route(
+			'ext-batch/v1',
+			'/plain',
+			array(
+				'methods'             => 'POST',
+				'callback'            => $batched['callback'],
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext-batch/v1',
+			'/count',
+			array(
+				'methods'             => 'POST',
+				'callback'            => function () {
+					$count = (int) get_option( 'ext' ) + 1;
+					update_option( 'ext', (string) $count );
+					return array( 'count' => $count );
+				},
+				'permission_callback' => function () {
+					return current_user_can( 'edit_posts' );
+				},
+				'allow_batch'         => array( 'v1' => true ),
 			)
 		);
 	}

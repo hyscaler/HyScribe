@@ -2568,6 +2568,7 @@ fn render_page(
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
         if let Some(theme) = theme {
+            theme.print_as(viewer.clone());
             theme.begin_blocks((site, request));
         }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);

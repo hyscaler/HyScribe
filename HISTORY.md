@@ -16,6 +16,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+## 2026-12-18: Batches of an extension's routes, and the viewer's nonce in core script data
+
+- `/batch/v1` serves requests to an extension's REST routes (SDK 0.9): a route registered with `rest::batch_route` allows batching, as `allow_batch` does in WordPress; one registered with `rest::route` answers `rest_batch_not_allowed` inside the batch. The requests are checked first and answered in order, each by its own permission callback, so a refused one answers its error and the others go on; a request's own headers reach the callback only over a JSON batch and only those the manifest lets it read. Checked against PHP for a visitor and every role (`reference/rest/batch-extension.list`), with writes of core's and the extension's mixed
+- Core's `wp-api-fetch`, `wp-api-request` and `wp-data` print the logged in viewer's own `wp_rest` nonce, `wpApiSettings` and user ID on the front end, where they printed a visitor's; checked against PHP for a visitor, the administrator and a subscriber (`reference/script-data/golden.sh`)
+- A route of an extension that is itself a batch route, such as WooCommerce's `POST /wc/store/v1/batch`, is not served yet, and refusing script data on handles an extension did not register is not done
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

@@ -90,6 +90,7 @@ struct RouteIn {
     callback: u32,
     permission: u32,
     args: String,
+    allow_batch: bool,
 }
 
 // The records cross as `Val`s, whose shape the linker has checked: field
@@ -149,6 +150,7 @@ fn route_in(params: &[Val]) -> RouteIn {
         callback: number(field(fields, 3)),
         permission: number(field(fields, 4)),
         args: text(field(fields, 5)),
+        allow_batch: matches!(field(fields, 6), Some(Val::Bool(true))),
     }
 }
 
@@ -2223,6 +2225,7 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
         callback: route.callback,
         permission: route.permission,
         args,
+        allow_batch: route.allow_batch,
     };
     // Matched as `@^route$@i` against request paths, with its limits.
     if hyscribe_phpser::Pattern::caseless(&format!("^{}$", route.full())).is_none() {

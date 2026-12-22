@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Batch requests (batch/v1) to the routes of the test extension's namespace
+# ext-batch/v1 (SDK 0.9) for reference/rest/golden.sh (method, target,
+# flags, body), as the plugin it stands in for, reference/plugins/hyscribe-test,
+# registers them: routes that allow batching, one that does not, the
+# namespace index, a route that refuses, one that needs edit_posts, one that
+# writes an option (each request sees the one before), arguments checked
+# and sanitized, both validation modes, a request's own headers, and an
+# extension's requests mixed with core's writes.
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","body":{"name":"a"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items?name=q&count=2"},{"path":"/ext-batch/v1/items","body":{"name":"b","count":"4"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","body":{"count":11}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","body":{"count":"abc"}},{"path":"/ext-batch/v1/items","body":{"name":"ok"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/plain"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/closed"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/nope"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"DELETE","path":"/ext-batch/v1/items/5"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"PUT","path":"/ext-batch/v1/items"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/count"},{"path":"/ext-batch/v1/count"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"validation":"require-all-validate","requests":[{"path":"/ext-batch/v1/items","body":{"name":"a"}},{"path":"/ext-batch/v1/plain"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"validation":"require-all-validate","requests":[{"path":"/ext-batch/v1/items","body":{"name":"a"}},{"path":"/ext-batch/v1/closed"}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","headers":{"Nonce":"abc","Content-Type":"application/json","X-Other":"1"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","headers":{"Nonce":["a","b"]}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/EXT-BATCH/V1/Items","body":{"name":"case"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/wp/v2/posts","body":{"title":"Core first"}},{"path":"/ext-batch/v1/count"},{"path":"/wp/v2/posts","body":{"title":"Core last"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/count"},{"path":"/wp/v2/posts","body":{"title":"After ext"}}]}
+POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"path":"/ext-batch/v1/items","body":{"name":"a"}},{"path":"http:///x"}]}

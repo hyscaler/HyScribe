@@ -4034,3 +4034,232 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     hooks(None).await;
     assert_eq!(seen, 9);
 }
+
+/// Batches of the test extension's routes (SDK 0.9, `reference/rest/batch-extension.list`)
+/// answer as PHP answers them for each role: the routes that allow batching,
+/// the one that does not, permissions each request's own, a write each
+/// request sees the one before it made, a request's own headers, and
+/// core's writes between them. The site is put back after each batch.
+#[tokio::test(flavor = "multi_thread")]
+async fn batches_of_the_extension_s_routes_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let state = include_str!("../../../../../../reference/rest/batch-extension.sql");
+    hyscribe_testkit::writes::run_sql(&config, state.to_string())
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let rest_nonce = session_nonce(&site, &cookies, "wp_rest").await;
+    let masks = crate::rest::tests::sent_nonces(&site, 1, &cookies, &rest_nonce).await;
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/batch-extension.tsv");
+    let mut seen = 0;
+    for case in hyscribe_testkit::rest_cases(golden) {
+        let visitor = case.who == "visitor";
+        crate::admin::media::tests::as_role(&config, &case.who).await;
+        let mut request = axum::http::Request::builder()
+            .method(case.method.as_str())
+            .uri(&case.target)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+        if !visitor {
+            request = request
+                .header(axum::http::header::COOKIE, &cookies)
+                .header("x-wp-nonce", &rest_nonce);
+        }
+        let body = axum::body::Body::from(case.sent.clone());
+        let response =
+            tower::ServiceExt::oneshot(crate::live(site.clone()), request.body(body).unwrap());
+        let response = response.await.unwrap();
+        let what = format!("{} {} {}", case.who, case.method, case.target);
+        let sent = String::from_utf8_lossy(&case.sent).into_owned();
+        let what = format!("{what} {sent}");
+        assert_eq!(response.status().as_u16(), case.status, "{what}");
+        let headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = crate::rest::tests::unnonced(value.to_str().unwrap(), &masks);
+                (name.to_string(), value)
+            })
+            .collect();
+        assert_eq!(
+            hyscribe_testkit::rest_headers(&headers),
+            own_headers(&case),
+            "{what}"
+        );
+        let ours = page_of(response).await;
+        let php = String::from_utf8(case.body.clone()).unwrap();
+        if sent.contains("/wp/v2/posts") {
+            // Core's writes carry dates and links of their own: the
+            // extension's answers and every status must be PHP's.
+            let list = |text: &str| {
+                let batch = hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+                batch
+                    .get_str("responses")
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .to_vec()
+            };
+            let (ours, php) = (list(&ours), list(&php));
+            assert_eq!(ours.len(), php.len(), "{what}");
+            for ((_, ours), (_, php)) in ours.iter().zip(&php) {
+                assert_eq!(ours.get_str("status"), php.get_str("status"), "{what}");
+                // A core post has an ID; the extension's answers are PHP's.
+                if php
+                    .get_str("body")
+                    .and_then(|body| body.get_str("id"))
+                    .is_none()
+                {
+                    assert_eq!(ours, php, "{what}");
+                }
+            }
+        } else {
+            assert_eq!(ours, php, "{what}");
+        }
+        // The batch's own writes undone, as `restore` puts the site back.
+        let undo = "DELETE FROM wp_options WHERE option_name = 'ext'; \
+            DELETE FROM wp_posts WHERE ID > 3; DELETE FROM wp_postmeta WHERE post_id > 3; \
+            ALTER TABLE wp_posts AUTO_INCREMENT = 4";
+        hyscribe_testkit::writes::run_sql(&config, undo.to_string())
+            .await
+            .unwrap();
+        hyscribe_db::cache::flush(&config);
+        seen += 1;
+    }
+    crate::admin::media::tests::as_role(&config, "administrator").await;
+    assert_eq!(seen, 6 * 19);
+}
+
+/// The tags of the script data core prints for `wp-api-fetch`,
+/// `wp-api-request` and `wp-data` in `page`, in order, a line each, as
+/// `reference/script-data/golden.sh` keeps them.
+fn api_script_tags(page: &str) -> String {
+    let ids = [
+        "wp-api-fetch-js",
+        "wp-api-fetch-js-after",
+        "wp-api-request-js-extra",
+        "wp-api-request-js",
+        "wp-data-js",
+        "wp-data-js-after",
+    ];
+    let mut found = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<script id=\"") {
+        let tag = rest.get(at..).unwrap();
+        let end = tag.find("</script>").unwrap() + "</script>".len();
+        let id = tag.get(12..).unwrap().split('"').next().unwrap();
+        if ids.contains(&id) {
+            found.push(tag.get(..end).unwrap());
+        }
+        rest = tag.get(end..).unwrap();
+    }
+    found.join("\n")
+}
+
+/// `text` with the nonces of `wp-api-fetch`'s middleware and of
+/// `wpApiSettings` read as `%nonce%`, and the nonce they share.
+fn masked_nonce(text: &str) -> (String, String) {
+    let mut nonces = Vec::new();
+    let mut out = text.to_string();
+    for lead in ["createNonceMiddleware( \"", "\"nonce\":\""] {
+        let at = out.find(lead).unwrap() + lead.len();
+        nonces.push(out.get(at..at + 10).unwrap().to_string());
+        out.replace_range(at..at + 10, "%nonce%");
+    }
+    assert_eq!(nonces[0], nonces[1]);
+    (out, nonces.remove(0))
+}
+
+/// The nonce, root and user core prints for the viewer in the script data
+/// of `wp-api-fetch`, `wp-api-request` and `wp-data` (SDK 0.9): PHP's
+/// (`reference/script-data/golden.sh`) for a visitor and for the user
+/// logged in as the administrator and as a subscriber, whose nonce is their
+/// own `wp_rest` nonce and never the visitor's.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_script_data_carries_the_viewer_s_nonce() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'apifetch', 'auto')",
+    )
+    .await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let own = session_nonce(&site, &cookies, "wp_rest").await;
+    let golden = include_str!("../../../../tests/golden/extension-script-data.tsv");
+    let mut visitors = Vec::new();
+    let mut seen = 0;
+    for row in golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+    {
+        let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        let (who, path, php) = (row[0], unhex(row[1]), unhex(row[2]));
+        let role = if who == "visitor" {
+            "administrator"
+        } else {
+            who
+        };
+        crate::admin::media::tests::as_role(&config, role).await;
+        let sent = if who == "visitor" {
+            ""
+        } else {
+            cookies.as_str()
+        };
+        let page = page_of(live(&site, &path, sent).await).await;
+        let (ours, printed) = masked_nonce(&api_script_tags(&page));
+        // The root and the admin's Ajax file as PHP prints them; the one
+        // user these roles log in as, whom PHP's subscriber is 704.
+        let ours = ours.replace("/hs-admin/admin-ajax?", "/wp-admin/admin-ajax.php?");
+        let php = php.replace("var userId = 704;", "var userId = 1;");
+        assert_eq!(ours, php, "{who} {path}");
+        if who == "visitor" {
+            visitors.push(printed);
+        } else {
+            assert_eq!(printed, own, "{who} {path}");
+            assert!(visitors.iter().all(|visitor| *visitor != printed));
+        }
+        seen += 1;
+    }
+    crate::admin::media::tests::as_role(&config, "administrator").await;
+    assert_eq!(seen, 6);
+}

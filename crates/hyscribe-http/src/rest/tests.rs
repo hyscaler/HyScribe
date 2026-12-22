@@ -788,3 +788,22 @@ async fn the_editor_s_preloads_are_answered() {
     .await
     .unwrap();
 }
+
+/// Only a route's permission and main callbacks are given the request.
+#[test]
+fn only_a_routes_own_callbacks_get_the_request() {
+    let route = hyscribe_rest::PluginRoute {
+        place: (0, 0),
+        namespace: "ext/v1".into(),
+        route: "/ext/v1/x".into(),
+        methods: vec!["GET".into()],
+        permission: 1,
+        callback: 2,
+        args: hyscribe_phpser::Value::Null,
+        allow_batch: false,
+        headers: Vec::new(),
+    };
+    assert!(carries_request(&route, 1));
+    assert!(carries_request(&route, 2));
+    assert!(!carries_request(&route, 3));
+}

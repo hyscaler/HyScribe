@@ -357,7 +357,7 @@ pub fn grants() -> Grants {
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
         ),
         read_taxonomies: names("category post_tag"),
-        rest: names("ext/v1"),
+        rest: names("ext/v1 ext-batch/v1"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),

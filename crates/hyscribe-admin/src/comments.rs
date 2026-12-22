@@ -15,7 +15,7 @@ use hyscribe_render::{
     admin_comment_text, comment_author_of, comment_author_url, comment_avatar, number_format,
 };
 
-use crate::admin_bar::{BarSite, BarView, html_excerpt};
+use crate::admin_bar::{About, BarSite, BarView, html_excerpt};
 use crate::dashboard::{CommentCounts, DashboardSite, RecentComment, approved_of};
 use crate::list_table::{Column, Order, Paging, Sort, View, bulk_actions, column_headers};
 use crate::list_table::{
@@ -878,12 +878,12 @@ fn columns(response: bool) -> Vec<Column> {
         sort,
         primary: key == "comment",
     };
-    let sort = |orderby, abbr, caption| {
+    let sort = |orderby: &'static str, abbr: &'static str, caption: &'static str| {
         Some(Sort {
-            orderby,
+            orderby: orderby.into(),
             desc_first: false,
-            abbr,
-            caption,
+            abbr: abbr.into(),
+            caption: caption.into(),
             initial: None,
         })
     };
@@ -1365,7 +1365,7 @@ pub fn edit_comments(
         .map(|(title, href, preview)| BarView {
             title,
             href,
-            preview: *preview,
+            about: preview.map_or(About::View, About::Preview),
         });
     let page = comments_page(site, request, &content, &screen_options, &title, view);
     Some(Answer::from_page(page))

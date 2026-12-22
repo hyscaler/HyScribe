@@ -27,6 +27,7 @@ use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
 };
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
@@ -53,7 +54,7 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
-use hyscribe_render::permalinks::home_path;
+use hyscribe_render::permalinks::{self, home_path};
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -478,6 +479,24 @@ impl MenuUser for Admin<'_> {
     fn can(&self, cap: &str) -> bool {
         self.caps.has_cap(self, cap, &[])
     }
+    fn own_types(&self) -> Vec<OwnType> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let taxonomies = running.request.taxonomies();
+        let types = running.request.post_types();
+        types
+            .into_iter()
+            .map(|(name, args)| {
+                let own = taxonomies
+                    .iter()
+                    .filter(|taxonomy| taxonomy.object_types.contains(&name))
+                    .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
+                    .collect();
+                OwnType::registered(&name, &args, own)
+            })
+            .collect()
+    }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
     }
@@ -627,6 +646,10 @@ impl BarSite for Admin<'_> {
         let avatar =
             hyscribe_render::user_avatar(&|name| self.reads.reads.option(name), &self.user, size);
         String::from_utf8_lossy(&avatar).into_owned()
+    }
+    fn archive_link(&self, post_type: &str) -> Option<String> {
+        let link = permalinks::post_type_archive_link(&self.reads.reads, post_type)?;
+        Some(String::from_utf8_lossy(&link).into_owned())
     }
     fn site_icon(&self, size: i64) -> Option<Vec<u8>> {
         hyscribe_admin::media::site_icon_url(self, size)
@@ -793,7 +816,7 @@ impl PostsSite for Admin<'_> {
         self.caps.has_cap(self, cap, &[Value::Int(id)])
     }
     fn permalink(&self, post: &Post) -> String {
-        let link = hyscribe_render::permalinks::permalink(&self.reads.reads, post);
+        let link = permalinks::permalink(&self.reads.reads, post);
         String::from_utf8_lossy(&link).into_owned()
     }
     fn clock(&self) -> (Zone, i64) {
@@ -1640,7 +1663,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                 list.status = String::from_utf8(value.clone()).ok()?;
             }
             (Key::String(key), Value::String(value)) if key == b"post_type" => {
-                list.post_type = PostType::named(value)?;
+                list.post_type = PostType::named(value, admin.own_types())?;
                 alone = true;
             }
             (Key::String(key), Value::String(value)) if key == b"mode" => {

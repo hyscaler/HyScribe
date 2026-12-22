@@ -697,3 +697,77 @@ fn appearance_leaves_out_the_screens_answered_501() {
     let sub = menu.submenu.get("themes.php");
     assert!(sub.iter().all(|s| s.title != "Widgets"));
 }
+
+/// A user with these post types of the extensions.
+struct Shop(Vec<OwnType>);
+
+impl MenuUser for Shop {
+    fn can(&self, _: &str) -> bool {
+        true
+    }
+    fn own_types(&self) -> Vec<OwnType> {
+        self.0.clone()
+    }
+    fn moderated_comments(&self) -> u64 {
+        0
+    }
+    fn transient(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        Vec::new()
+    }
+}
+
+/// Each takes the first free place from its position, or after Comments,
+/// never a separator's, with its icon; one out of the menu takes none.
+#[test]
+fn the_extensions_types_take_php_s_places() {
+    let kind = |name: &str, args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        OwnType::registered(name, &args, Vec::new())
+    };
+    let icon = "data:image/svg+xml;base64,PHN2Zy8+";
+    let shop = Shop(vec![
+        kind("ext_a", r#"{"public":true}"#),
+        kind("ext_off", r#"{"public":true,"show_in_menu":false}"#),
+        kind("ext_under", r#"{"public":true,"show_in_menu":"tools.php"}"#),
+        kind(
+            "ext_b",
+            r#"{"public":true,"menu_icon":"http://example.org/a.png?a=1&b=2"}"#,
+        ),
+        kind(
+            "ext_c",
+            r#"{"public":true,"menu_position":26,"menu_icon":"dashicons-cart"}"#,
+        ),
+        kind(
+            "ext_d",
+            &format!(r#"{{"public":true,"menu_position":59,"menu_icon":"{icon}"}}"#),
+        ),
+        kind(
+            "ext_e",
+            r#"{"public":true,"menu_position":9223372036854775807}"#,
+        ),
+    ]);
+    let mut menu = Registry::default();
+    menu.own_post_types(&shop);
+    let placed: Vec<(i32, &str, &str)> = menu
+        .items
+        .iter()
+        .map(|(at, item)| (*at, item.id.as_str(), item.icon.as_str()))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            (26, "menu-posts-ext_a", "dashicons-admin-post"),
+            (
+                27,
+                "menu-posts-ext_b",
+                "http://example.org/a.png?a=1&#038;b=2"
+            ),
+            (28, "menu-posts-ext_c", "dashicons-cart"),
+            (61, "menu-posts-ext_d", icon),
+            (i32::MAX, "menu-posts-ext_e", "dashicons-admin-post"),
+        ]
+    );
+}

@@ -1,0 +1,12 @@
+# The list screens reference/admin-lists/golden.sh records: the state, then
+# the screen and its query.
+plain edit.php?post_type=ext_product
+plain edit.php?post_type=ext_gadget
+plain edit.php?post_type=ext_doc
+lists edit.php?post_type=ext_product
+lists edit.php?post_type=ext_product&post_status=draft
+lists edit.php?post_type=ext_coupon
+lists edit.php?post_type=ext_coupon&post_status=trash
+lists edit.php?post_type=ext_doc
+lists edit.php?post_type=ext_product&orderby=title&order=asc
+lists edit.php?post_type=ext_coupon&untrashed=1&ids=975

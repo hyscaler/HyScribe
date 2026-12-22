@@ -105,9 +105,13 @@ struct Fake {
     names: (&'static str, &'static str),
     moderated: u64,
     avatar: bool,
+    types: Vec<crate::own_types::OwnType>,
 }
 
 impl MenuUser for Fake {
+    fn own_types(&self) -> Vec<crate::own_types::OwnType> {
+        self.types.clone()
+    }
     fn can(&self, cap: &str) -> bool {
         match cap {
             "read" => self.read,
@@ -158,6 +162,7 @@ fn fake() -> Fake {
         names: ("Ann", "ann"),
         moderated: 1,
         avatar: false,
+        types: Vec::new(),
     }
 }
 
@@ -197,6 +202,33 @@ fn the_account_without_a_name() {
     assert!(bar.contains("<span class=\"display-name user-display-name\">ann</span>"));
     let bar = account(("<b>Bo</b>", "bo"));
     assert!(bar.contains("aria-label='Bo'"));
+}
+
+/// The extensions' post types the user may write, under New: one named
+/// `content` apart from its parent, and no label as markup.
+#[test]
+fn the_new_menu_lists_the_extensions_types() {
+    let kind = |name: &str, args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        crate::own_types::OwnType::registered(name, &args, Vec::new())
+    };
+    let site = Fake {
+        types: vec![
+            kind("content", r#"{"public":true}"#),
+            kind(
+                "ext_b",
+                r#"{"show_ui":true,"labels":{"singular_name":"<i>B</i>"}}"#,
+            ),
+            kind("ext_off", r#"{"public":true,"show_in_admin_bar":false}"#),
+            kind("ext_shop", r#"{"public":true,"capability_type":"shop"}"#),
+        ],
+        ..fake()
+    };
+    let bar = admin_bar(&site, &agent(b""), None);
+    let place = |id: &str| bar.find(&format!("id='wp-admin-bar-{id}'"));
+    assert!(place("add-new-content").unwrap() < place("new-ext_b").unwrap());
+    assert!(bar.contains("post-new?post_type=ext_b'>&lt;i&gt;B&lt;/i&gt;</a>"));
+    assert_eq!((place("new-ext_off"), place("new-ext_shop")), (None, None));
 }
 
 /// The icons 7.2 prints before a node's title.

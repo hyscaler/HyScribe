@@ -3759,6 +3759,7 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod headers;
+mod lists;
 /// The test extension's post types and taxonomies are served as PHP serves
 /// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]

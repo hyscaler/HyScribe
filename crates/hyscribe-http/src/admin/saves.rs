@@ -367,8 +367,8 @@ fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
     let fresh = Admin::new(&reads, site, admin.user.clone());
     let field = |name| lookup(asked.post, name).map_or_else(Vec::new, Value::to_php_string);
     let kind = match &field("screen")[..] {
-        b"edit-page" => PAGE,
-        _ => POST,
+        b"edit-page" => &PAGE,
+        _ => &POST,
     };
     let filter = text(&field("post_status"));
     let excerpt = field("post_view") == b"excerpt";

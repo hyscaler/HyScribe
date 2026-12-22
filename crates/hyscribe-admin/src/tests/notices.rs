@@ -25,7 +25,7 @@ fn list_args(query: &str) -> ListArgs {
     let mut args = ListArgs::default();
     for (key, value) in arguments(query) {
         match key.as_str() {
-            "post_type" => args.post_type = PostType::named(value.as_bytes()).unwrap(),
+            "post_type" => args.post_type = PostType::named(value.as_bytes(), Vec::new()).unwrap(),
             "post_status" => args.status = value,
             "paged" => args.paged = Some(value),
             "ids" => args.ids = Some(value),

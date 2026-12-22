@@ -2,6 +2,8 @@
 
 //! `WP_List_Table`: the parts every admin list shares.
 
+use std::borrow::Cow;
+
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_phpser::{
     Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
@@ -33,9 +35,9 @@ pub fn views(heading: &str, views: &[View]) -> String {
     )
 }
 
-/// The links of `views()`, in their list.
-pub fn view_list(views: &[View]) -> String {
-    let links: Vec<String> = views
+/// Each of `views` as `get_views()` answers it: its class and its link.
+pub fn view_links(views: &[View]) -> Vec<(String, String)> {
+    views
         .iter()
         .map(|view| {
             let current = if view.current {
@@ -43,17 +45,44 @@ pub fn view_list(views: &[View]) -> String {
             } else {
                 ""
             };
-            format!(
-                "\t<li class='{}'><a href=\"{}\"{current}>{}</a>",
-                view.class,
-                esc_link(&view.url),
-                view.label
+            (
+                view.class.clone(),
+                format!(
+                    "<a href=\"{}\"{current}>{}</a>",
+                    esc_link(&view.url),
+                    view.label
+                ),
             )
         })
+        .collect()
+}
+
+/// `views()` of `links` by their classes, as the filter on them left them,
+/// with its screen reader `heading`; nothing for none.
+pub fn view_items(heading: &str, links: &[(String, String)]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<h2 class='screen-reader-text'>{heading}</h2>{}",
+        view_ul(links)
+    )
+}
+
+/// The links of `views()`, in their list.
+pub fn view_list(views: &[View]) -> String {
+    view_ul(&view_links(views))
+}
+
+/// `links` by their classes in the list of `views()`.
+fn view_ul(links: &[(String, String)]) -> String {
+    let items: Vec<String> = links
+        .iter()
+        .map(|(class, link)| format!("\t<li class='{class}'>{link}"))
         .collect();
     format!(
         "<ul class='subsubsub'>\n{}</li>\n</ul>",
-        links.join(" |</li>\n")
+        items.join(" |</li>\n")
     )
 }
 
@@ -393,13 +422,13 @@ pub struct Column {
 /// `abbr` and caption, and its order in the initial view if sorted by it.
 pub struct Sort {
     /// The `orderby` value.
-    pub orderby: &'static str,
+    pub orderby: Cow<'static, str>,
     /// Sorted descending first.
     pub desc_first: bool,
     /// The heading's `abbr`.
-    pub abbr: &'static str,
+    pub abbr: Cow<'static, str>,
     /// The table's caption when sorted by it.
-    pub caption: &'static str,
+    pub caption: Cow<'static, str>,
     /// `asc` or `desc` when the initial view sorts by it.
     pub initial: Option<&'static str>,
 }
@@ -423,7 +452,7 @@ fn current<'a>(columns: &'a [Column], order: &Order<'a>) -> (&'a str, &'a str) {
         None => columns
             .iter()
             .filter_map(|column| column.sort.as_ref())
-            .find_map(|sort| sort.initial.map(|initial| (sort.orderby, initial)))
+            .find_map(|sort| sort.initial.map(|initial| (sort.orderby.as_ref(), initial)))
             .unwrap_or(("", direction)),
     }
 }
@@ -527,7 +556,9 @@ pub fn table_description(columns: &[Column], order: &Order) -> String {
     columns
         .iter()
         .filter_map(|column| column.sort.as_ref())
-        .find(|sort| sort.orderby == current && !sort.caption.is_empty())
+        // A column without a caption ends the search, as in PHP.
+        .find(|sort| sort.caption.is_empty() || sort.orderby == current)
+        .filter(|sort| !sort.caption.is_empty())
         .map_or_else(String::new, |sort| {
             let direction = if direction == "asc" {
                 "Ascending."
@@ -571,7 +602,7 @@ const SPECIAL_COLUMNS: [&str; 8] = [
 ];
 
 /// `render_screen_options()` of a list: a box for each column but the
-/// special and primary ones, `hidden` ones unchecked, the number per
+/// special and unnamed ones, `hidden` ones unchecked, the number per
 /// page saved as `option`, then `view_mode`'s fields.
 pub fn screen_options(
     columns: &[Column],
@@ -583,7 +614,8 @@ pub fn screen_options(
 ) -> String {
     let labels: String = columns
         .iter()
-        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()) && !column.primary)
+        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()))
+        .filter(|column| !hyscribe_phpser::is_empty_string(column.label.as_bytes()))
         .map(|column| {
             let key = column.key.as_str();
             let checked = if hidden.iter().any(|h| h == key) {

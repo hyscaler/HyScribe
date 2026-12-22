@@ -461,15 +461,16 @@ fn query(
 /// `get_columns()`: the comments only with attachment pages, and neither
 /// they nor the parent for the unattached.
 fn columns(site: &dyn MediaSite, detached: bool) -> Vec<Column> {
-    let sort = |orderby, desc_first, abbr, caption, initial| {
-        Some(Sort {
-            orderby,
-            desc_first,
-            abbr,
-            caption,
-            initial,
-        })
-    };
+    let sort =
+        |orderby: &'static str, desc_first, abbr: &'static str, caption: &'static str, initial| {
+            Some(Sort {
+                orderby: orderby.into(),
+                desc_first,
+                abbr: abbr.into(),
+                caption: caption.into(),
+                initial,
+            })
+        };
     let column = |key: &'static str, label: &str, sort| Column {
         key: key.into(),
         label: label.into(),

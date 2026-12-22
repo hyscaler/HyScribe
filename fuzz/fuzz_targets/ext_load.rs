@@ -9,11 +9,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hyscribe_ext::lists::UserList;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
     Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Outgoing, OwnType,
-    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade,
+    Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -166,6 +168,9 @@ impl Site for Empty {
         Err("read only".into())
     }
     fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn list_users(&self, _: &UserList) -> Result<Option<Value>, String> {
         Err("read only".into())
     }
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {

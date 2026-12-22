@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use hyscribe_model::hooks::ExtBlock;
+use hyscribe_model::hooks::{ExtBlock, ExtWidget};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -233,6 +233,27 @@ impl Drop for Rendering<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Relaxed);
     }
+}
+
+/// What a request is for, as an extension's page template is taken: the
+/// post type and the taxonomy the template loader's request is of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Queried {
+    /// The post type of a singular request or of a post type's archive.
+    pub post_type: Option<String>,
+    /// The taxonomy of a term's archive.
+    pub taxonomy: Option<String>,
+}
+
+/// An extension's page template that `template_include` named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Included {
+    /// The extension's place.
+    pub ext: usize,
+    /// The callback that prints the template.
+    pub callback: u32,
+    /// The template's file in the package.
+    pub file: String,
 }
 
 /// The active extensions in one request.
@@ -552,6 +573,36 @@ impl Request {
         theme.map(Extension::templates)
     }
 
+    /// `apply_filters( 'template_include', $template )` for the template
+    /// file `picked`, which the template loader chose for a request of the
+    /// post type or taxonomy `queried`: the page template of an extension
+    /// that a callback answered by name, none when no callback changed the
+    /// pick. A name is taken only of a template its extension added in
+    /// `init`, and only for a request of a post type or taxonomy that same
+    /// extension registered, so no extension takes a page of another's or
+    /// of core's.
+    pub fn template_include(&self, picked: &str, queried: &Queried) -> Option<Included> {
+        let answer = self.filter("template_include", Value::String(picked.into()), &[]);
+        let name = answer.as_bytes().and_then(|name| String::from_utf8(name.to_vec()).ok());
+        let name = name.filter(|name| name != picked)?;
+        let list = self.0.extensions.list.iter().enumerate();
+        list.filter(|(_, extension)| !extension.disabled() && extension.owns(queried))
+            .find_map(|(ext, extension)| {
+                let template = extension.page_templates().iter().find(|t| t.file == name);
+                template.map(|template| Included {
+                    ext,
+                    callback: template.render,
+                    file: name.clone(),
+                })
+            })
+    }
+
+    /// The page template `included` prints, in the extension's instance for
+    /// rendering. A fault stops the extension for the rest of the request.
+    pub fn render_template(&self, included: &Included) -> Result<Vec<u8>, Fault> {
+        self.0.render_template(included)
+    }
+
     /// The active theme's `render` of one of its template files, in its
     /// instance for rendering (ADR 0023). A fault stops the theme for the
     /// rest of the request, as in a callback.
@@ -687,6 +738,27 @@ impl hyscribe_model::hooks::Dispatch for Request {
             metadata: block.metadata.clone(),
             dynamic: render.is_some(),
         })
+    }
+
+    fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
+        let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
+        let widget = extension.and_then(|e| e.registered.widgets.get(n))?;
+        Some(ExtWidget {
+            id_base: widget.id_base.clone(),
+            name: widget.name.clone(),
+            class_name: widget.class_name.clone(),
+        })
+    }
+
+    fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
+        let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
+        let extension = self.0.extensions.list.get(ext)?;
+        let widget = extension.registered.widgets.get(n)?;
+        let printed = self
+            .0
+            .call(ext, widget.render, id_base, &args, Registered::Other)?;
+        printed.as_bytes().map(<[u8]>::to_vec)
     }
 
     fn block_hooks(&self) -> Vec<(String, String, String)> {
@@ -1025,7 +1097,39 @@ impl Shared {
         })
     }
 
-    fn render(&self, file: &str) -> Result<Vec<u8>, Fault> {
+    /// An extension's page template, printed by its callback in the
+    /// extension's instance for rendering, as the theme's `render` is.
+    fn render_template(&self, included: &Included) -> Result<Vec<u8>, Fault> {
+        let Included { ext, callback, file } = included;
+        let extension = self.extensions.list.get(*ext);
+        let extension = extension.ok_or(Fault::Refused("no extension".into()))?;
+        let slot = self.renders.get(*ext).and_then(|slot| slot.try_lock().ok());
+        let mut slot = slot.ok_or(Fault::Refused("the extension is rendering".into()))?;
+        let ledger = self.ledger(*ext);
+        if extension.disabled() {
+            return Err(Fault::Disabled);
+        }
+        if ledger.stopped {
+            return Err(Fault::Refused("stopped in this request".into()));
+        }
+        let args = [Value::String(file.clone().into_bytes())];
+        let crossing = lower_all(&args).ok_or(Fault::Value("a file name does not cross".into()))?;
+        let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
+        let budget = Shared::budget(extension, ledger);
+        let export = extension.invoke();
+        let ran = self.run::<Args<'_>, Answered>(
+            (extension, *ext),
+            &mut slot,
+            (budget, export),
+            (*callback, &lowered),
+        );
+        let answer = self.settle((extension, *ext), file, Some(*callback), ran.map(|(a,)| a))?;
+        let printed = lift(answer);
+        let printed = printed.as_ref().and_then(Value::as_bytes).map(<[u8]>::to_vec);
+        printed.ok_or(Fault::Value("its template did not print text".into()))
+    }
+
+    pub(crate) fn render(&self, file: &str) -> Result<Vec<u8>, Fault> {
         let (ext, extension, export) = self.theme().ok_or(Fault::Refused("no theme".into()))?;
         let slot = self.renders.get(ext).and_then(|slot| slot.try_lock().ok());
         let mut slot = slot.ok_or(Fault::Refused("the theme is rendering".into()))?;

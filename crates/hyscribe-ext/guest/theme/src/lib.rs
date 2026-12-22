@@ -206,6 +206,8 @@ impl Plugin for TestTheme {
             file("single.php", None, &[]),
             file("page-wide.php", Some("Wide"), &["page", "post"]),
             file("template-parts/header.php", None, &[]),
+            file("header.php", None, &[]),
+            file("footer.php", None, &[]),
             file("front-page.php", None, &[]),
             file("search.php", None, &[]),
             file("searchform.php", None, &[]),
@@ -251,6 +253,26 @@ impl Theme for TestTheme {
                 let mut page = b"<head>\n".to_vec();
                 page.extend(template::print("wp_head", &[]).map_err(why)?);
                 page.extend_from_slice(b"</head>\n<main>index</main>\n");
+                page.extend(template::print("wp_footer", &[]).map_err(why)?);
+                Ok(page)
+            }
+            // What a plugin's page template includes of the theme: the head
+            // and, past the footer sidebar, the footer.
+            "header.php" => {
+                let why = |e: SdkError| format!("{e:?}");
+                let mut page = b"<head>\n".to_vec();
+                page.extend(template::print("wp_head", &[]).map_err(why)?);
+                page.extend_from_slice(b"</head>\n<header>theme</header>\n");
+                Ok(page)
+            }
+            "footer.php" => {
+                let why = |e: SdkError| format!("{e:?}");
+                let sidebar = [Value::Text("sidebar-1".into())];
+                let mut page = Vec::new();
+                if template::is("is_active_sidebar", &sidebar).map_err(why)? {
+                    page.extend(template::print("dynamic_sidebar", &sidebar).map_err(why)?);
+                }
+                page.extend_from_slice(b"<footer>theme</footer>\n");
                 page.extend(template::print("wp_footer", &[]).map_err(why)?);
                 Ok(page)
             }

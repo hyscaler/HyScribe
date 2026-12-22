@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The widgets and page templates of SDK 0.9, over the test extension.
+
+use hyscribe_model::hooks::{Dispatch, ExtWidget};
+
+use super::*;
+
+/// `$args` as a widget's callback is handed them, and an instance.
+fn arguments() -> [Value; 2] {
+    let text = |name: &str, value: &str| (Key::String(name.into()), text(value));
+    let wrappers = Value::Array(vec![
+        text("before_widget", "<section id=\"ext_widget-2\">"),
+        text("after_widget", "</section>"),
+    ]);
+    [wrappers, Value::Array(vec![text("title", "Hey")])]
+}
+
+/// The extension registers the widget and the template its manifest names,
+/// and the request serves the widget's class and what its callback prints.
+#[test]
+fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    let [widget] = extension.widgets() else {
+        panic!("{:?}", extension.widgets());
+    };
+    assert_eq!(
+        (
+            widget.id_base.as_str(),
+            widget.name.as_str(),
+            widget.class_name.as_str(),
+            widget.description.as_str()
+        ),
+        (
+            "ext_widget",
+            "Ext Widget",
+            "widget_ext",
+            "A widget of the test extension"
+        )
+    );
+    let [template] = extension.page_templates() else {
+        panic!("{:?}", extension.page_templates());
+    };
+    assert_eq!(template.file, "templates/ext-archive.php");
+    let request = loaded.request(&TestSite::new());
+    let class = ExtWidget {
+        id_base: "ext_widget".into(),
+        name: "Ext Widget".into(),
+        class_name: "widget_ext".into(),
+    };
+    assert_eq!(request.widget_type("ext_widget"), Some(class));
+    assert_eq!(request.widget_type("search"), None);
+    let printed = request.render_widget("ext_widget", arguments());
+    let wrappers = r#"{"before_widget":"<section id=\"ext_widget-2\">","after_widget":"</section>"}"#;
+    let expected = format!("<b class=\"ext-widget\">{wrappers}|{{\"title\":\"Hey\"}}</b>");
+    assert_eq!(printed, Some(expected.into_bytes()));
+    assert_eq!(request.render_widget("search", arguments()), None);
+    // A disabled extension serves no widget.
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(request.widget_type("ext_widget"), None);
+    assert_eq!(request.render_widget("ext_widget", arguments()), None);
+    Ok(())
+}
+
+/// A widget no callback of a stopped extension answers is not printed.
+#[test]
+fn a_widget_of_a_stopped_extension_is_skipped() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    request.filter("ext_trap", Value::Null, &[]);
+    assert_eq!(request.render_widget("ext_widget", arguments()), None);
+    Ok(())
+}
+
+fn queried(post_type: Option<&str>, taxonomy: Option<&str>) -> Queried {
+    Queried {
+        post_type: post_type.map(String::from),
+        taxonomy: taxonomy.map(String::from),
+    }
+}
+
+/// `template_include`: a name the extension listed replaces the pick for
+/// a request of its own post type or taxonomy, and for no other.
+#[test]
+fn template_include_takes_an_own_template_for_an_own_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let own = "templates/ext-archive.php";
+    // No callback answer changes the pick.
+    assert_eq!(request.template_include("single.php", &queried(Some("ext_item"), None)), None);
+    site.set_option("ext_template", own);
+    let included = request.template_include("single.php", &queried(Some("ext_item"), None));
+    let included = included.expect("the extension's own template");
+    assert_eq!((included.ext, included.file.as_str()), (0, own));
+    let by_taxonomy = request.template_include("index.php", &queried(None, Some("ext_kind")));
+    assert_eq!(by_taxonomy, Some(included.clone()));
+    let both = request.template_include("index.php", &queried(Some("post"), Some("ext_kind")));
+    assert_eq!(both, Some(included));
+    // A request of core's, or of no type, keeps the theme's template.
+    for kind in [
+        queried(Some("post"), None),
+        queried(None, Some("category")),
+        queried(Some("post"), Some("category")),
+        queried(None, None),
+    ] {
+        assert_eq!(request.template_include("single.php", &kind), None, "{kind:?}");
+    }
+    // A name the extension did not list, or the pick itself, changes nothing.
+    let own_request = queried(Some("ext_item"), None);
+    site.set_option("ext_template", "templates/other.php");
+    assert_eq!(request.template_include("single.php", &own_request), None);
+    site.set_option("ext_template", "single.php");
+    assert_eq!(request.template_include("single.php", &own_request), None);
+    site.set_option("ext_template", "");
+    assert_eq!(request.template_include("single.php", &own_request), None);
+    Ok(())
+}
+
+/// A disabled extension takes no page.
+#[test]
+fn a_disabled_extension_takes_no_template() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_template", "templates/ext-archive.php");
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let own = queried(Some("ext_item"), None);
+    assert_eq!(request.template_include("single.php", &own), None);
+    Ok(())
+}
+
+/// A template prints in the extension's instance for rendering, the
+/// theme's parts around it; a fault stops it for the request.
+#[test]
+fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_template", "templates/ext-archive.php");
+    let own = queried(Some("ext_item"), None);
+    let included = request.template_include("single.php", &own).unwrap();
+    let printed = request.render_template(&included)?;
+    let expected = "<main class=\"ext-template\">templates/ext-archive.php</main>";
+    assert_eq!(String::from_utf8_lossy(&printed), expected);
+    // The extension is not rendering, so it prints again.
+    assert_eq!(request.render_template(&included)?, printed);
+    request.filter("ext_trap", Value::Null, &[]);
+    let stopped = request.render_template(&included);
+    assert_eq!(stopped, Err(Fault::Refused("stopped in this request".into())));
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(request.render_template(&included), Err(Fault::Disabled));
+    let missing = Included {
+        ext: 9,
+        ..included
+    };
+    assert_eq!(
+        request.render_template(&missing),
+        Err(Fault::Refused("no extension".into()))
+    );
+    Ok(())
+}
+
+/// The theme's parts as a call outside a page asks for them: none where
+/// the theme has none, a name that is not a file, and a theme not there.
+#[test]
+fn the_theme_s_parts_are_served_with_their_limits() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let answered = round(&request, "ext_part");
+    let ok = "Ok([])".to_string();
+    let bytes = r#"Err(SdkError::Failed("a file name"))"#;
+    let no_theme = r#"Err(SdkError::Failed("Refused(\"no theme\")"))"#;
+    let fail = format!("Err(SdkError::Failed(\"{FAIL}\"))");
+    let long = r#"Err(SdkError::Invalid("a part's name is at most 255 bytes"))"#;
+    let steps = [ok.as_str(), bytes, no_theme, fail.as_str(), no_theme, long];
+    assert_eq!(answered, steps.join(" "));
+    Ok(())
+}
+
+/// Without `[templates] theme_part` a template prints the refusal in the
+/// place of the theme's header and footer.
+#[test]
+fn a_template_without_the_theme_s_parts_prints_the_refusal() -> Result<(), Fault> {
+    let loaded = load_with(Grants {
+        theme_part: false,
+        ..grants()
+    })?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_template", "templates/ext-archive.php");
+    let included = request
+        .template_include("single.php", &queried(Some("ext_item"), None))
+        .unwrap();
+    let printed = request.render_template(&included)?;
+    let denied = r#"Denied("the theme's header and footer need [templates] theme_part")"#;
+    let expected = format!("Err({denied})<main class=\"ext-template\">templates/ext-archive.php</main>Err({denied})");
+    assert_eq!(String::from_utf8_lossy(&printed).replace("SdkError::", ""), expected);
+    Ok(())
+}
+
+/// The widget and the template the manifest does not name stop `init`.
+#[test]
+fn a_widget_or_a_template_the_manifest_does_not_name_stops_init() {
+    let mut without = grants();
+    without.widgets.remove("ext_widget");
+    let denied = load_with(without).err();
+    assert_eq!(
+        denied,
+        Some(Fault::Refused(
+            "Denied(\"widget ext_widget is not in the manifest\")".into()
+        ))
+    );
+    let mut without = grants();
+    without.templates.clear();
+    let denied = load_with(without).err();
+    assert_eq!(
+        denied,
+        Some(Fault::Refused(
+            "Denied(\"template templates/ext-archive.php is not in the manifest\")".into()
+        ))
+    );
+}
+
+/// The test extension loaded alone with `grants`.
+fn load_with(grants: Grants) -> Result<Loaded, Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants,
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    Ok(Loaded {
+        host,
+        extensions: Arc::new(Extensions::new(vec![Arc::new(extension)])),
+        folders: vec![folder],
+    })
+}

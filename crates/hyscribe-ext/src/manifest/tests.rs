@@ -174,6 +174,16 @@ fn refuses_what_the_format_does_not_allow() {
             "filesystem ../x is not a folder",
         ),
         ("[constants]\nwrite = []\n", "[constants] has no key write"),
+        ("[widgets]\nother = []\n", "[widgets] has no key other"),
+        ("[templates]\nother = []\n", "[templates] has no key other"),
+        (
+            "[widgets]\nregisters = ['Bad Name']\n",
+            "[widgets] registers Bad Name is not an id_base: at most 64 of a-z, 0-9, _ and -",
+        ),
+        (
+            "[templates]\nown = ['../shop.php']\n",
+            "[templates] own ../shop.php is not a PHP file inside the package",
+        ),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
             "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
@@ -477,6 +487,21 @@ fn the_basics_and_headers_need_their_sdk() {
             "[capabilities]\nimage_sizes = ['shop_thumb']\n",
             "[capabilities] image_sizes",
             ("0.7", "0.8"),
+        ),
+        (
+            "[widgets]\nregisters = ['woocommerce_widget']\n",
+            "[widgets] registers",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\nown = ['templates/shop.php']\n",
+            "[templates] own",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\ntheme_part = true\n",
+            "[templates] theme_part",
+            ("0.8", "0.9"),
         ),
         (
             "[headers]\nread = ['Nonce']\n",

@@ -609,6 +609,10 @@ folders = [\"ext_uploads\", \"ext-logs\"]
         "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
         "",
     );
+    let earlier = earlier.replace(
+        "[widgets]\nregisters = [\"ext_widget\", \"ext_w1\", \"ext_w2\", \"ext_w3\", \"ext_w4\", \"ext_w5\", \"ext_w6\", \"ext_w7\", \"ext_w8\", \"ext_w9\", \"ext_w10\", \"ext_w11\", \"ext_w12\", \"ext_w13\", \"ext_w14\", \"ext_w15\", \"ext_w16\"]\n\n[templates]\nown = [\"templates/ext-archive.php\"]\ntheme_part = true\n\n",
+        "",
+    );
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
         "\n",

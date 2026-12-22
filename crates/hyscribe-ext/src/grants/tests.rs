@@ -35,6 +35,9 @@ fn grants() -> Grants {
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
+        widgets: set(&["wpcf7_widget"]),
+        templates: set(&["templates/form.php"]),
+        theme_part: true,
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
@@ -767,6 +770,9 @@ fn lists_what_it_asks_for() {
             "User meta it reads",
             "Signs with its schemes",
             "Image sizes it adds",
+            "Widgets it registers",
+            "Page templates it may take over",
+            "Page templates with the theme's header and footer",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -799,17 +805,23 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
     assert_eq!(listed[30].1, ["wpcf7_submission"]);
     assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
+    assert_eq!(listed[32].1, ["wpcf7_widget"]);
+    assert_eq!(listed[33].1, ["templates/form.php"]);
     assert_eq!(
-        listed[33].1,
+        listed[34].1,
+        ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
+    );
+    assert_eq!(listed[35].1, ["cf7_log"]);
+    assert_eq!(
+        listed[36].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(listed[37].1, ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        listed[38].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
@@ -818,7 +830,7 @@ fn lists_what_it_asks_for() {
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
     assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(listed[39].1, ["posts.cf7_type(post_type)"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -1163,6 +1175,58 @@ fn image_sizes_are_named() {
         grants.image_size("thumb"),
         Err("image size thumb is not in the manifest".into())
     );
+}
+
+/// A plugin registers the widgets and takes over the page templates its
+/// manifest names, and names them as relative PHP files.
+#[test]
+fn widgets_and_page_templates_are_named() {
+    let grants = grants();
+    assert_eq!(grants.widget("wpcf7_widget"), Ok(()));
+    assert_eq!(
+        grants.widget("other"),
+        Err("widget other is not in the manifest".into())
+    );
+    assert_eq!(grants.template("templates/form.php"), Ok(()));
+    assert_eq!(
+        grants.template("single.php"),
+        Err("template single.php is not in the manifest".into())
+    );
+    assert_eq!(grants.theme_part(), Ok(()));
+    let without = Grants::default();
+    assert_eq!(
+        without.theme_part(),
+        Err("the theme's header and footer need [templates] theme_part".into())
+    );
+    for (base, ok) in [
+        ("wpcf7", true),
+        ("a_b-c1", true),
+        ("", false),
+        ("Upper", false),
+        ("a b", false),
+        ("1a", true),
+        (&"a".repeat(MAX_WIDGET_BASE), true),
+        (&"a".repeat(MAX_WIDGET_BASE + 1), false),
+    ] {
+        let mut named = Grants::default();
+        named.widgets.insert(base.to_string());
+        assert_eq!(named.check().is_ok(), ok, "{base}");
+    }
+    for (file, ok) in [
+        ("templates/form.php", true),
+        ("form.php", true),
+        ("", false),
+        ("form.html", false),
+        ("/etc/x.php", false),
+        ("../x.php", false),
+        ("a/../x.php", false),
+        ("a//x.php", false),
+        ("a\\x.php", false),
+    ] {
+        let mut named = Grants::default();
+        named.templates.insert(file.to_string());
+        assert_eq!(named.check().is_ok(), ok, "{file}");
+    }
 }
 
 /// Every option core's installer writes and every one the manifest needs no

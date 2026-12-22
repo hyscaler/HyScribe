@@ -1609,6 +1609,46 @@ pub mod widgets {
     pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
         wit::registered_sidebars()
     }
+
+    /// `register_widget( $class )` of a `WP_Widget` subclass, in `init`: its
+    /// `id_base` (one of the manifest's `[widgets] registers`), name,
+    /// `classname` and description, and the callback that prints
+    /// `widget( $args, $instance )`. It is handed `$args` (`before_widget`
+    /// with the widget's ID and class filled in, `after_widget`,
+    /// `before_title`, `after_title`, `widget_id` and `widget_name`) and the
+    /// stored instance as arrays, and answers the text the widget prints.
+    pub fn register(
+        id_base: &str,
+        name: &str,
+        class_name: &str,
+        description: &str,
+        render: impl Into<u32>,
+    ) -> Result<(), SdkError> {
+        wit::register(id_base, name, class_name, description, render.into())
+    }
+}
+
+/// A plugin's own page templates.
+pub mod plugin_templates {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    pub use crate::sys::plugin_templates::ThemePartKind;
+    use crate::sys::plugin_templates as wit;
+
+    /// A template file of the package, which `template_include` may name
+    /// for a request of the extension's own post types and taxonomies (the
+    /// manifest's `[templates] own`), in `init`, and the callback that
+    /// prints it.
+    pub fn add(file: &str, render: impl Into<u32>) -> Result<(), SdkError> {
+        wit::add(file, render.into())
+    }
+
+    /// `get_header( $name )` and `get_footer( $name )` as the active theme
+    /// prints them, from a plugin's template (`[templates] theme_part`).
+    pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        wit::theme_part(kind, name)
+    }
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in

@@ -331,7 +331,7 @@ pub fn grants() -> Grants {
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link ext_headers wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
+             cancel_comment_reply_link ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
@@ -345,7 +345,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_template ext_probe ext_part",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -389,6 +389,11 @@ pub fn grants() -> Grants {
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         hash_schemes: names("ext_scheme"),
         image_sizes: names("ext_wide ext_crop ext_corner"),
+        widgets: names(
+            "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
+        ),
+        templates: names("templates/ext-archive.php"),
+        theme_part: true,
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),

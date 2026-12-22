@@ -530,6 +530,7 @@ impl Site for TestSite {
             ThemeCall::Part(_, slug, name, _) => match name.as_deref() {
                 None => Value::Null,
                 Some("bytes") => bytes,
+                Some("fail") => return Err(FAIL.into()),
                 Some(name) => text(&format!("{slug}-{name}.php")),
             },
             ThemeCall::Sidebar(_) => text("sidebar-1"),
@@ -3114,6 +3115,7 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod pages;
 mod theme;
 
 /// The random values and the clock through the extension: the shapes PHP

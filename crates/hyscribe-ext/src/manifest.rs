@@ -130,6 +130,8 @@ impl Manifest {
         let mut constants = taken("constants");
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
+        let mut widgets = taken("widgets");
+        let mut templates = taken("templates");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -197,6 +199,9 @@ impl Manifest {
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
+                widgets: widgets.names("registers"),
+                templates: templates.names("own"),
+                theme_part: templates.flag("theme_part"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
@@ -236,6 +241,8 @@ impl Manifest {
             constants,
             uploads,
             headers,
+            widgets,
+            templates,
         ] {
             keys.done()?;
         }
@@ -310,12 +317,17 @@ impl Manifest {
             ),
             ("[headers] read", &self.grants.read_headers, HEADERS),
             ("[headers] send", &self.grants.send_headers, HEADERS),
+            ("[widgets] registers", &self.grants.widgets, HEADERS),
+            ("[templates] own", &self.grants.templates, HEADERS),
         ];
         let early = keys
             .iter()
             .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
         if let Some((key, _, sdk)) = early {
             return Err(format!("{key} needs SDK {sdk} or later"));
+        }
+        if self.grants.theme_part && !since(&self.sdk, HEADERS) {
+            return Err(format!("[templates] theme_part needs SDK {HEADERS} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

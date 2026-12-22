@@ -27,12 +27,14 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 33] = [
+const LISTS: [(&str, List); 35] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
+    ("widgets.registers", |g| &mut g.widgets),
+    ("templates.own", |g| &mut g.templates),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -64,12 +66,13 @@ const LISTS: [(&str, List); 33] = [
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: [(&str, Flag); 6] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("request.client", |g| &mut g.client),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("database.personal", |g| &mut g.database.personal),
+    ("templates.theme_part", |g| &mut g.theme_part),
 ];
 
 /// The lists of the plain hooks, which make the one item [`HOOKS`].
@@ -112,7 +115,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 40] = [
+pub const HEADINGS: [(&str, &str); 43] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -153,6 +156,12 @@ pub const HEADINGS: [(&str, &str); 40] = [
     ("users.meta", "User meta it reads"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
+    ("widgets.registers", "Widgets it registers"),
+    ("templates.own", "Page templates it may take over"),
+    (
+        "templates.theme_part",
+        "Page templates with the theme's header and footer",
+    ),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
@@ -184,6 +193,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
                 .into()
         }
         "users.logins" => "sign in names".into(),
+        "templates.theme_part" => {
+            "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+        }
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -372,6 +384,9 @@ fn every_field(grants: Grants, tables: Tables) {
         client: _,
         profiles: _,
         logins: _,
+        widgets: _,
+        templates: _,
+        theme_part: _,
         user_meta: _,
         hash_schemes: _,
         image_sizes: _,

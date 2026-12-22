@@ -22,8 +22,8 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Taxonomy,
-    TemplateFile,
+    Block, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaKey, PageTemplate, Registered,
+    Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
@@ -1299,6 +1299,119 @@ fn dynamic_sidebar(state: &State, index: Lifted) -> Result<Vec<u8>, SdkError> {
     let printed = theme_call(state, call)?.to_php_string();
     match printed.len() > MAX_CONTENT {
         true => Err(SdkError::Failed("the widget area is over 8 MiB".into())),
+        false => Ok(printed),
+    }
+}
+
+/// The longest name of a theme's part (`header-{name}.php`).
+const MAX_PART_NAME: usize = 255;
+
+/// The longest name, class name and description of a widget.
+const MAX_WIDGET_TEXT: usize = 1_000;
+
+/// `widgets.register`: a widget of a base the manifest names, at most
+/// [`MAX_WIDGETS`] to an extension, each base once.
+fn register_widget(
+    state: &mut State,
+    (id_base, name, class_name, description, render): (String, String, String, String, u32),
+) -> Result<(), SdkError> {
+    if !crate::grants::widget_base(&id_base) {
+        return Err(SdkError::Invalid(format!(
+            "{id_base} is not an id_base: at most 64 of a-z, 0-9, _ and -"
+        )));
+    }
+    if [&name, &class_name, &description]
+        .iter()
+        .any(|text| text.len() > MAX_WIDGET_TEXT)
+    {
+        return Err(SdkError::Invalid("a widget's texts are at most 1000 bytes".into()));
+    }
+    if !state.admit(|grants| grants.widget(&id_base))? {
+        return state.dropped();
+    }
+    let registered = state.registering()?;
+    if registered.widgets.iter().any(|w| w.id_base == id_base) {
+        return Err(SdkError::Invalid(format!("{id_base} is registered already")));
+    }
+    if registered.widgets.len() >= MAX_WIDGETS {
+        return Err(SdkError::Invalid(format!(
+            "at most {MAX_WIDGETS} widgets an extension"
+        )));
+    }
+    registered.widgets.push(Widget {
+        id_base,
+        name,
+        class_name,
+        description,
+        render,
+    });
+    Ok(())
+}
+
+/// `plugin-templates.add`: a template file of the manifest's `[templates]
+/// own`, at most [`MAX_PAGE_TEMPLATES`], each once.
+fn add_page_template(
+    state: &mut State,
+    (file, render): (String, u32),
+) -> Result<(), SdkError> {
+    if !crate::grants::template_file(&file) {
+        return Err(SdkError::Invalid(format!(
+            "{file} is not a PHP file inside the package"
+        )));
+    }
+    if !state.admit(|grants| grants.template(&file))? {
+        return state.dropped();
+    }
+    let registered = state.registering()?;
+    if registered.page_templates.iter().any(|t| t.file == file) {
+        return Err(SdkError::Invalid(format!("{file} is added already")));
+    }
+    if registered.page_templates.len() >= MAX_PAGE_TEMPLATES {
+        return Err(SdkError::Invalid(format!(
+            "at most {MAX_PAGE_TEMPLATES} page templates an extension"
+        )));
+    }
+    registered.page_templates.push(PageTemplate { file, render });
+    Ok(())
+}
+
+/// `plugin-templates.theme-part-kind`.
+#[derive(ComponentType, Lift, Clone, Copy)]
+#[component(enum)]
+#[repr(u8)]
+#[allow(dead_code, reason = "the guest constructs them; the host lifts them")]
+enum ThemePart {
+    #[component(name = "header")]
+    Header,
+    #[component(name = "footer")]
+    Footer,
+}
+
+/// `plugin-templates.theme-part`: `get_header( $name )` or `get_footer(
+/// $name )` as the active theme prints it, from a plugin's template.
+fn theme_part(
+    state: &State,
+    (kind, name): (ThemePart, Option<String>),
+) -> Result<Vec<u8>, SdkError> {
+    state.grants.theme_part().map_err(denied)?;
+    let (_, shared, _) = state.live()?;
+    let (kind, slug) = match kind {
+        ThemePart::Header => (Part::Header, "header"),
+        ThemePart::Footer => (Part::Footer, "footer"),
+    };
+    if name.as_ref().is_some_and(|name| name.len() > MAX_PART_NAME) {
+        return Err(SdkError::Invalid(format!(
+            "a part's name is at most {MAX_PART_NAME} bytes"
+        )));
+    }
+    let call = ThemeCall::Part(kind, slug.into(), name, Vec::new());
+    let file = match theme_call(state, call)? {
+        Value::String(file) => String::from_utf8(file).map_err(|_| failed("a file name".into()))?,
+        _ => return Ok(Vec::new()),
+    };
+    let printed = shared.render(&file).map_err(|fault| failed(format!("{fault:?}")))?;
+    match printed.len() > MAX_CONTENT {
+        true => Err(SdkError::Failed("the theme's part is over 8 MiB".into())),
         false => Ok(printed),
     }
 }
@@ -3725,6 +3838,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "widgets", 8, {
+            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_widget(cx.data_mut(), args)),
+        }),
+        interface!(linker, "plugin-templates", 8, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),
+            func_wrap "theme-part" => |cx: Cx<'_>, args| answer(theme_part(cx.data(), args)),
         }),
         interface!(linker, "random", 7, {
             func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),

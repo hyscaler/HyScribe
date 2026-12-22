@@ -89,6 +89,28 @@ pub trait Dispatch: Send + Sync {
     fn render_block(&self, _name: &str, _args: [Value; 3]) -> Option<Value> {
         None
     }
+    /// The widget an extension registered with `register_widget()` as
+    /// `id_base`, the first registered of a base: none for any other.
+    fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
+        None
+    }
+    /// `$widget->widget( $args, $instance )` of an extension's widget: the
+    /// text it prints, `None` when its callback was not run or did not
+    /// answer text.
+    fn render_widget(&self, _id_base: &str, _args: [Value; 2]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// A widget class an extension registered with `register_widget()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtWidget {
+    /// `$id_base`.
+    pub id_base: String,
+    /// `$name`.
+    pub name: String,
+    /// `$widget_options['classname']`, which `before_widget` takes.
+    pub class_name: String,
 }
 
 /// A block type an extension registered with `register_block_type()`.
@@ -410,6 +432,16 @@ pub fn block_hooks() -> Vec<(String, String, String)> {
 /// What an extension's render callback of block `name` answers.
 pub fn render_block(name: &str, args: [Value; 3]) -> Option<Value> {
     current().and_then(|dispatch| dispatch.render_block(name, args))
+}
+
+/// The widget an extension registered as `id_base`.
+pub fn widget_type(id_base: &str) -> Option<ExtWidget> {
+    current().and_then(|dispatch| dispatch.widget_type(id_base))
+}
+
+/// What an extension's widget `id_base` prints for `$args` and `$instance`.
+pub fn render_widget(id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
+    current().and_then(|dispatch| dispatch.render_widget(id_base, args))
 }
 
 /// `has_filter( $hook )` of the extensions' callbacks.

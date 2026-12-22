@@ -42,8 +42,8 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
-    Setting, Taxonomy, TemplateFile,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, PageTemplate, Package, Rewritten,
+    Route, Rule, Setting, Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{Grants, ROLE_CEILING};
 
@@ -59,7 +59,7 @@ pub use host::{Host, TICK};
 pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
 pub use manifest::Manifest;
-pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
+pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,

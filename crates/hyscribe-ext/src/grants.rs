@@ -83,6 +83,15 @@ pub struct Grants {
     /// `[capabilities] image_sizes`: the image sizes it adds with
     /// `add_image_size()` (SDK 0.8).
     pub image_sizes: BTreeSet<String>,
+    /// `[widgets] registers`: the `id_base` of each widget it registers with
+    /// `register_widget()` (SDK 0.9).
+    pub widgets: BTreeSet<String>,
+    /// `[templates] own`: the template files of its package the template
+    /// loader may include in place of the theme's (SDK 0.9).
+    pub templates: BTreeSet<String>,
+    /// `[templates] theme_part`: its templates include the theme's header
+    /// and footer, so its page carries the theme's chrome (SDK 0.9).
+    pub theme_part: bool,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -398,6 +407,23 @@ pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
         .map(|(_, what)| *what)
 }
 
+/// The longest `id_base` of a widget.
+pub const MAX_WIDGET_BASE: usize = 64;
+
+/// Whether `name` is a widget's `id_base`: lowercase letters, digits, `_`
+/// and `-`.
+pub(crate) fn widget_base(name: &str) -> bool {
+    (1..=MAX_WIDGET_BASE).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Whether `file` is a PHP template file inside the package.
+pub(crate) fn template_file(file: &str) -> bool {
+    relative(file) && file.ends_with(".php")
+}
+
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
@@ -601,6 +627,9 @@ impl Grants {
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let theme_part = self
+            .theme_part
+            .then(|| "the theme's header.php and footer.php, so its page carries the theme's chrome".to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -702,6 +731,15 @@ impl Grants {
                 "Image sizes it adds",
                 self.image_sizes.iter().cloned().collect(),
             ),
+            (
+                "Widgets it registers",
+                self.widgets.iter().cloned().collect(),
+            ),
+            (
+                "Page templates it may take over",
+                self.templates.iter().cloned().collect(),
+            ),
+            ("Page templates with the theme's header and footer", theme_part.into_iter().collect()),
         ];
         lists
             .into_iter()
@@ -760,6 +798,16 @@ impl Grants {
         if let Some(path) = uploads.find(|path| !uploaded(path)) {
             return Err(format!(
                 "[uploads] {path} is not a path within the uploads folder"
+            ));
+        }
+        if let Some(id_base) = self.widgets.iter().find(|name| !widget_base(name)) {
+            return Err(format!(
+                "[widgets] registers {id_base} is not an id_base: at most {MAX_WIDGET_BASE} of a-z, 0-9, _ and -"
+            ));
+        }
+        if let Some(file) = self.templates.iter().find(|file| !template_file(file)) {
+            return Err(format!(
+                "[templates] own {file} is not a PHP file inside the package"
             ));
         }
         self.check_headers()?;
@@ -1184,6 +1232,27 @@ impl Grants {
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
             format!("{folder} is not a folder the manifest's [uploads] grants")
+        })
+    }
+
+    /// `register_widget()` of the widget `id_base`, which the manifest names.
+    pub(crate) fn widget(&self, id_base: &str) -> Result<(), String> {
+        allow(self.widgets.contains(id_base), || {
+            format!("widget {id_base} is not in the manifest")
+        })
+    }
+
+    /// A page template file of the package, which the manifest names.
+    pub(crate) fn template(&self, file: &str) -> Result<(), String> {
+        allow(self.templates.contains(file), || {
+            format!("template {file} is not in the manifest")
+        })
+    }
+
+    /// A page template's include of the theme's header or footer.
+    pub(crate) fn theme_part(&self) -> Result<(), String> {
+        allow(self.theme_part, || {
+            "the theme's header and footer need [templates] theme_part".into()
         })
     }
 

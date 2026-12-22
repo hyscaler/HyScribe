@@ -2557,7 +2557,13 @@ fn render_page(
         running
             .theme
             .begin((site, request), files, (title, Some(global)));
-        lossy(&running.theme.end(running.request.render(file))?)
+        // `template_include`: an extension's own template for a request of
+        // its own post type or taxonomy.
+        let printed = match running.request.template_include(file, &queried(request)) {
+            Some(included) => running.request.render_template(&included),
+            None => running.request.render(file),
+        };
+        lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
@@ -2603,6 +2609,28 @@ fn render_page(
     let read = reads.finish().and(extensions_read);
     read.map_err(extensions::Failed::Database)?;
     Ok(document)
+}
+
+/// What the template loader's request is of, for an extension's page
+/// template: the post type of a post or of a post type's archive, and the
+/// taxonomy of a term archive of an extension's.
+fn queried(request: &Request) -> hyscribe_ext::Queried {
+    let single = request.singular.then(|| request.posts.first());
+    let single = single.flatten().map(|post| post.post_type.clone());
+    match &request.archive {
+        Some(Archive::PostType(name, _)) => hyscribe_ext::Queried {
+            post_type: Some(name.clone()),
+            taxonomy: None,
+        },
+        Some(Archive::Custom(taxonomy, _, _)) => hyscribe_ext::Queried {
+            post_type: None,
+            taxonomy: Some(taxonomy.clone()),
+        },
+        _ => hyscribe_ext::Queried {
+            post_type: single,
+            taxonomy: None,
+        },
+    }
 }
 
 /// The global styles of the active classic theme: its `theme.json`, if its

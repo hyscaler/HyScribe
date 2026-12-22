@@ -334,7 +334,7 @@ pub fn grants() -> Grants {
              cancel_comment_reply_link ext_headers wp_headers rest_exposed_cors_headers rest_allowed_cors_headers",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
@@ -348,7 +348,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),

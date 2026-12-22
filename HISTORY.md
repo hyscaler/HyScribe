@@ -7,6 +7,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen
 - `heartbeat_received` is a sensitive hook with a grant of its own; a site without extensions prints the same pages and answers the same heartbeats as before
 
+## 2026-12-22: Request lifecycle hooks reach extensions
+
+- An extension's callbacks on `wp_loaded`, `wp` and `shutdown` now run where PHP fires them: `wp_loaded` before the request is routed, `wp` after the main query and `send_headers`, `shutdown` once the response is built. A form handler such as an add to cart link can redirect on the first two with `rewrite::redirect`, ending the request there, and a session save runs on the last without holding the visitor
+- `rewrite::respond` stays refused on all three, and `shutdown` answers nothing. Needs only the manifest's hook list, no new call
+- Tests: the order of the hooks and how many times each had fired, over pages of each kind, a 404, a feed, an error, answers on other hooks and both redirects, against PHP's (`reference/lifecycle/golden.sh`)
+- Already served and left as it was: the headers an extension sends on an ordinary page view (`nocache_headers()`, `send_headers`, `wp_headers` and named headers under the `[headers]` grant)
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

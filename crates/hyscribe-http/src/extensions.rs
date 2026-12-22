@@ -2323,6 +2323,28 @@ pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
     running.request.clone()
 }
 
+/// `do_action( 'shutdown' )` of the request's extensions, once its answer
+/// is built: a task of its own that runs after the response is on its way,
+/// so a callback's work never holds the visitor. What it sends or answers
+/// goes nowhere, as PHP's headers are out by then, and what it faults is
+/// logged.
+pub(crate) fn shutdown(running: Running) {
+    if !running.request.attached("shutdown") {
+        return;
+    }
+    let seen = running.request.reports().len();
+    let calls = dispatch(&running);
+    let served = async move {
+        tokio::task::block_in_place(|| running.request.action("shutdown", &[]));
+        let reports = running.request.reports();
+        log(
+            reports.get(seen..).unwrap_or_default(),
+            &mut std::io::stderr(),
+        );
+    };
+    tokio::spawn(hyscribe_model::hooks::within(Some(calls), served));
+}
+
 /// What an action runs of its extensions, and what it answers: a lifecycle
 /// export's outcome, if it ran one.
 pub(crate) type Run = Box<dyn FnOnce(&Request) -> Ran + Send>;

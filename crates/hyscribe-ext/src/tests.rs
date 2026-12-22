@@ -835,7 +835,8 @@ impl Site for TestSite {
     }
 
     /// Attachment 1 has a URL, a size and metadata, 41 is hidden, 43
-    /// fails, 5's metadata is no UTF-8; any post's thumbnail is the next ID.
+    /// fails, 5's metadata is no UTF-8; 9 is a kept file and any post's
+    /// thumbnail is the next ID.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
         let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or_default());
         Ok(match call {
@@ -844,6 +845,7 @@ impl Site for TestSite {
                 return Err(Unread::Failed(FAIL.into()));
             }
             AttachmentCall::Url(1) => text("http://x/a.jpg"),
+            AttachmentCall::Url(9) => text("http://x/kept.txt"),
             AttachmentCall::ImageSrc(1, _) => Value::Array(vec![
                 (Key::Int(0), text("http://x/a-150x150.jpg")),
                 (Key::Int(1), Value::Int(150)),
@@ -1112,9 +1114,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 140);
+    assert_eq!(extension.hooks().len(), 141);
     assert_eq!(
-        extension.hooks().get(83),
+        extension.hooks().get(84),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -3319,6 +3321,14 @@ fn a_constant_with_a_login_is_not_given() -> Result<(), Fault> {
 fn a_requests_files_are_kept_through_the_site() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
+    let file = Value::Array(vec![(
+        Key::String(b"tmp_name".to_vec()),
+        text("hyscribe-upload-1"),
+    )]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        files: Value::Array(vec![(Key::String(b"f".to_vec()), file)]),
+        ..Superglobals::default()
+    });
     let request = loaded.request(&site);
     let kept = |mode: &str| match request.filter("ext_uploads", text(mode), &[]) {
         Value::String(text) => String::from_utf8_lossy(&text).into_owned(),
@@ -3328,7 +3338,7 @@ fn a_requests_files_are_kept_through_the_site() -> Result<(), Fault> {
     assert_eq!(kept("keep"), json);
     let folder = r#"{"file":"ext_uploads/hyscribe-upload-1","url":"http://x.test/ext_uploads/hyscribe-upload-1","type":"text/plain"}"#;
     assert_eq!(kept("keep-folder"), folder);
-    assert!(kept("keep-media").starts_with("media "));
+    assert_eq!(kept("keep-media"), "media http://x/kept.txt ");
     let log = held(&site.log).clone();
     assert!(
         log.contains(&"handle hyscribe-upload-1  truetrue".to_string()),

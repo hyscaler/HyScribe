@@ -665,11 +665,20 @@ async fn unstored_fills_serve_the_render() {
     let cache = cache_in(dir.path(), 600, 1 << 20);
     let renders = Arc::new(AtomicUsize::new(0));
     let app = app(&cache, Answer::default(), &renders);
-    cache.lock().fills = (now(), FILLS_PER_SECOND);
-    let first = get(&app, "GET", "/", &[]).await;
-    assert_eq!(first.body, b"<html>page</html>");
-    assert_eq!(first.headers["vary"], "Accept-Encoding");
-    assert_eq!(cache.held().0, 0);
+    for attempt in 0..10 {
+        let second = now();
+        cache.lock().fills = (second, FILLS_PER_SECOND);
+        let first = get(&app, "GET", "/", &[]).await;
+        assert_eq!(first.body, b"<html>page</html>");
+        assert_eq!(first.headers["vary"], "Accept-Encoding");
+        let filled_in = cache.lock().fills.0;
+        if filled_in == second {
+            assert_eq!(cache.held().0, 0);
+            break;
+        }
+        assert!(attempt < 9, "the fill must finish in the second it starts");
+        cache.purge();
+    }
     cache.lock().fills = (0, FILLS_PER_SECOND);
     get(&app, "GET", "/", &[]).await;
     assert_eq!(cache.held().0, 1);

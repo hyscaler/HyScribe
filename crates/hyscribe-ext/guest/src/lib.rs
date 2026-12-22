@@ -28,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, attachments, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, widgets,
 };
@@ -112,7 +112,6 @@ hyscribe_sdk::callbacks! {
         Posts => posts_round,
         Parsed => parsed,
         Superglobals => superglobals_round,
-        Keep => keep_round,
         Form => form_route,
         Scripts => scripts,
         Block => block,
@@ -179,6 +178,7 @@ hyscribe_sdk::callbacks! {
         LifeLoaded => life_loaded,
         LifeWp => life_wp,
         LifeShutdown => life_shutdown,
+        Keep => keep_round,
     }
 }
 
@@ -4319,7 +4319,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 83] = [
+const FILTERS: [(&str, Cb, i32, u32); 84] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),

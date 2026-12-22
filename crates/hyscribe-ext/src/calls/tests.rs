@@ -1082,14 +1082,12 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     let engine = wasmtime::Engine::default();
     let clock = crate::clock::machine();
     let slug: Arc<str> = Arc::from("ext");
-    let grants = |handle: &[&str]| {
-        Arc::new(crate::Grants {
-            upload_handle: handle.iter().map(|who| who.to_string()).collect(),
-            upload_folders: ["logs".to_string()].into(),
-            ..crate::Grants::default()
-        })
+    let grants = |handle: &[&str]| crate::Grants {
+        upload_handle: handle.iter().map(|who| who.to_string()).collect(),
+        upload_folders: ["logs".to_string()].into(),
+        ..crate::Grants::default()
     };
-    let none_granted = grants(&[]);
+    let none_granted = Arc::new(grants(&[]));
     let mut store = State::store(
         &engine,
         (&none_granted, &slug),
@@ -1107,7 +1105,7 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
         media_handle_upload(state, "ok".into(), 0),
         Err(SdkError::Denied(handle.into()))
     );
-    state.grants = grants(&["visitors"]);
+    state.grants = Arc::new(grants(&["visitors"]));
     let outside = "x is not a folder the manifest's [uploads] grants";
     assert_eq!(
         handle_upload(state, "ok".into(), "x"),
@@ -1117,12 +1115,8 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     let none = || SdkError::Failed(IN_REQUEST.into());
     assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
     assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
-    let site: Arc<dyn Site> = crate::tests::TestSite::new();
-    state.phase = Phase::Live {
-        site,
-        shared: std::sync::Weak::new(),
-        me: 0,
-    };
+    let (store, _request, _site) = live_store(grants(&["visitors"]));
+    let state = store.data();
     let json = r#"{"file":"logs\/ok","url":"http:\/\/x.test\/logs\/ok","type":"text\/plain"}"#;
     assert_eq!(
         handle_upload(state, "ok".into(), "logs"),

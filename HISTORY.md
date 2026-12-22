@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The post is written as the request's user, a visitor as user 0, by the same write as an activation's, its hooks firing as PHP fires them
 - A request writes at most 500 posts and terms, and a page view that wrote any is not kept in the page cache
 - Tests: the REST route of the test extension writes, changes, trashes, untrashes and deletes posts as a visitor and each role, with the answers of PHP's own functions recorded; a request's kinds, authors, slug rule and write count; each grant refusal
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail

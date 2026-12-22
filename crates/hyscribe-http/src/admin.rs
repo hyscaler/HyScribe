@@ -32,7 +32,9 @@ use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
     Answer, BULK, ListArgs, PostType, PostsSite, edit, kept_ids, sorted_ids,
 };
-use hyscribe_admin::profile::{EditArgs, ProfileSite, Refusal, profile, user_edit};
+use hyscribe_admin::profile::{
+    EditArgs, ProfileSite, Refusal as ProfileRefusal, profile, user_edit,
+};
 use hyscribe_admin::settings::{SettingsSite, general, reading, writing};
 use hyscribe_admin::settings_more;
 use hyscribe_admin::site_health::{EnvFile, Environment, HealthSite, Install, info, status};
@@ -1422,7 +1424,7 @@ fn edit_args(admin: &Admin, query: &str) -> Option<EditArgs> {
             _ => return None,
         }
     }
-    args.refusal = admin.again.as_ref().map(|again| Refusal {
+    args.refusal = admin.again.as_ref().map(|again| ProfileRefusal {
         user_id: again.user_id.clone(),
         referer: again.referer.clone(),
         messages: again.messages.clone(),

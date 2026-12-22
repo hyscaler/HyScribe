@@ -907,7 +907,7 @@ fn edit_golden(row: &str) -> String {
 
 /// `page` with its generated password, escaped and the attribute's whole
 /// value, masked as the goldens mask it.
-fn masked(page: &str) -> String {
+pub(crate) fn masked(page: &str) -> String {
     let at = page.find("data-pw=\"").unwrap() + 9;
     let end = at + page.get(at..).unwrap().find('"').unwrap();
     assert!(end - at >= 24);
@@ -2253,10 +2253,23 @@ pub(crate) async fn send(
     cookie: &str,
     form: Option<(&str, &str)>,
 ) -> Response {
+    send_host(site, method, uri, cookie, form, "127.0.0.1:8081").await
+}
+
+/// [`send`] with the `Host` header `host`, which the screens' canonical URL
+/// follows, as `wp_admin_canonical_url()` reads `$_SERVER['HTTP_HOST']`.
+pub(crate) async fn send_host(
+    site: &Arc<Site>,
+    method: &str,
+    uri: &str,
+    cookie: &str,
+    form: Option<(&str, &str)>,
+    host: &str,
+) -> Response {
     let mut request = axum::http::Request::builder()
         .method(method)
         .uri(uri)
-        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::HOST, host)
         .header(header::COOKIE, cookie);
     let body = match form {
         Some((kind, body)) => {

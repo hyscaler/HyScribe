@@ -31,6 +31,7 @@ fn answer(variant: &str, role: &str, screen: &str) -> Option<String> {
         Answer::Missing(message) => die(404, message),
         Answer::Conflict(message) => die(409, message),
         Answer::Died(message) => die(500, message),
+        Answer::Again(_) => unreachable!("the editor is no user form"),
     })
 }
 

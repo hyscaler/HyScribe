@@ -387,10 +387,12 @@ fn user_form(
     };
     let me = site.user_id();
     // `$_REQUEST`, which a refused save's POST fills.
-    let requested = args.refusal.as_ref().map_or(
-        (&args.user_id, &args.referer),
-        |refusal| (&refusal.user_id, &refusal.referer),
-    );
+    let requested = args
+        .refusal
+        .as_ref()
+        .map_or((&args.user_id, &args.referer), |refusal| {
+            (&refusal.user_id, &refusal.referer)
+        });
     let asked = given(requested.0).map_or(0, |id| absint(&id));
     let profile = profile_page || asked == me;
     // The current user's own profile is not looked up first.
@@ -406,10 +408,34 @@ fn user_form(
             "Sorry, you are not allowed to edit this user.",
         ));
     }
-    // `sanitize_url()`, then without the arguments of an update.
+    // `sanitize_url()`, then without the arguments of an update, then as
+    // hs-admin names the screen: a posted `wp-admin` path names the very
+    // screen the form is shown on (ADR 0008).
     let referer = given(requested.1).map_or_else(Vec::new, |referer| {
         let referer = esc_url_raw(&referer.to_php_string());
-        remove_query_arg(&[b"update", b"delete_count", b"user_id"], &referer)
+        let referer = remove_query_arg(&[b"update", b"delete_count", b"user_id"], &referer);
+        let Some(file) = referer.strip_prefix(b"/wp-admin/".as_slice()) else {
+            return referer;
+        };
+        let named = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+        let end = file.iter().position(|c| !named(*c)).unwrap_or(file.len());
+        let (name, tail) = file.split_at(end);
+        let tail = match tail.strip_prefix(b".php".as_slice()) {
+            Some(after)
+                if !name.is_empty()
+                    && !after
+                        .first()
+                        .is_some_and(|c| named(*c) || b"./".contains(c)) =>
+            {
+                after
+            }
+            _ => tail,
+        };
+        let mut path = Vec::with_capacity(referer.len());
+        path.extend_from_slice(b"/hs-admin/");
+        path.extend_from_slice(name);
+        path.extend_from_slice(tail);
+        path
     });
     let script_id = args
         .user_id

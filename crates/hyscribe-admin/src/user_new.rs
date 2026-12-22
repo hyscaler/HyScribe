@@ -77,13 +77,19 @@ pub fn user_new(
                     String::new()
                 },
             ),
-            ("errors", errors(refused.map_or(&[][..], |(messages, _)| messages))),
+            (
+                "errors",
+                errors(refused.map_or(&[][..], |(messages, _)| messages)),
+            ),
             ("login", typed("user_login")),
             ("email", typed("email")),
             ("first_name", typed("first_name")),
             ("last_name", typed("last_name")),
             ("url", typed("url")),
-            ("notify", if notify { " checked='checked'" } else { "" }.into()),
+            (
+                "notify",
+                if notify { " checked='checked'" } else { "" }.into(),
+            ),
             (
                 "nonce",
                 wp_nonce_field(site, "create-user", "_wpnonce_create-user", request.uri),
@@ -144,6 +150,7 @@ fn errors(messages: &[String]) -> String {
         return String::new();
     }
     let paragraphs: String = messages.iter().map(|m| format!("<p>{m}</p>\n")).collect();
-    let notice = wp_admin_notice(&paragraphs, "", "error", false, "");
-    format!("{notice}\n")
+    // `settings_errors()` ends at its closing `div`, the template's
+    // `ajax-response` div following on the same line.
+    wp_admin_notice(&paragraphs, "", "error", false, "")
 }

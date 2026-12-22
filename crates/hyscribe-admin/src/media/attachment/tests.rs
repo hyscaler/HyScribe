@@ -79,6 +79,7 @@ fn answer(
         Answer::Missing(message) => die(404, message),
         Answer::Conflict(message) => die(409, message),
         Answer::Denied(message) | Answer::Died(message) => die(403, message),
+        Answer::Again(_) => unreachable!("an attachment is no user form"),
     })
 }
 

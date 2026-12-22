@@ -87,7 +87,10 @@ const WRITE_ERRORS: [(&str, &str); 9] = [
         "user_login_too_long",
         "Username may not be longer than 60 characters.",
     ),
-    ("existing_user_login", "Sorry, that username already exists!"),
+    (
+        "existing_user_login",
+        "Sorry, that username already exists!",
+    ),
     ("invalid_username", "Sorry, that username is not allowed."),
     (
         "empty_user_nicename",
@@ -425,7 +428,9 @@ async fn updated(
     }
     let current = Caps::load(write, asked.user, None, site.constants()).await?;
     let email = email.map(|email| stripslashes(&email));
-    if let Edited::Refused(messages) = edit_user(write, (asked, site), (id, &current), email).await? {
+    if let Edited::Refused(messages) =
+        edit_user(write, (asked, site), (id, &current), email).await?
+    {
         return Ok(Answer::Again(messages));
     }
     let link = if id == asked.user {

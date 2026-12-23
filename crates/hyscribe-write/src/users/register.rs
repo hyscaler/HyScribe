@@ -12,7 +12,7 @@ use hyscribe_render::formatting::{is_email, sanitize_user, sanitize_user_strict}
 
 use super::{ResetKey, UserData, get_password_reset_key, illegal, wp_insert_user};
 use crate::Error;
-use crate::options::{get_option, update_metadata};
+use crate::options::{add_metadata, get_option, update_metadata};
 use crate::steps::{Steps, step};
 
 /// An error of `register_new_user()`'s `WP_Error`: its code and message,
@@ -112,6 +112,46 @@ async fn check(
     (errors, sanitized, email)
 }
 
+/// `update_user_option( $id, 'default_password_nag', true, true )`: the
+/// admin asks the user to change a password drawn for them.
+async fn ask_new_password(steps: &mut Steps<'_, '_, Error>, id: u64) {
+    let (nag, none) = (Value::Bool(true), Value::Null);
+    let meta = async |w: &mut Write<'_>| {
+        update_metadata(w, Meta::User, id, "default_password_nag", &nag, &none).await
+    };
+    steps.run(meta).await;
+}
+
+/// `wp_insert_user( $userdata )` of a new account as a shop's checkout makes
+/// it: without a password one is drawn as `wp_generate_password()` draws it,
+/// and `default_password_nag` set after. In an `admin` request, an Ajax one
+/// among them, the new user has no pointer to dismiss
+/// (`dismiss_pointers_for_new_users()`). The new user's ID.
+pub async fn create_account(
+    write: &mut Write<'_>,
+    mut data: UserData,
+    admin: bool,
+) -> Result<u64, Error> {
+    let mut steps = Steps::new(write);
+    let drawn = data.user_pass.as_deref().is_none_or(is_empty_string);
+    if drawn {
+        let pass = steps.keep(generate_password(12, true).map_err(Error::Random));
+        data.user_pass = Some(pass.into_bytes());
+    }
+    let id = steps.run(async |w| wp_insert_user(w, &data).await).await;
+    if admin {
+        let none = Value::String(Vec::new());
+        let key = "dismissed_wp_pointers";
+        let meta =
+            async |w: &mut Write<'_>| add_metadata(w, Meta::User, id, key, &none, false).await;
+        steps.run(meta).await;
+    }
+    if drawn {
+        ask_new_password(&mut steps, id).await;
+    }
+    steps.finish(Ok(id))
+}
+
 /// `register_new_user( $user_login, $user_email )` on the login and
 /// address as given, unslashed: the new user with a reset key for their
 /// mail, or the errors; `login_url` is `wp_login_url()`.
@@ -144,19 +184,7 @@ pub async fn register_new_user(
         let admin = admin.await.to_php_string();
         return steps.finish(Ok(Err(vec![registration_failed(&admin)])));
     }
-    let nag = (Value::Bool(true), Value::Null);
-    let meta = async |w: &mut Write<'_>| {
-        update_metadata(
-            w,
-            Meta::User,
-            created,
-            "default_password_nag",
-            &nag.0,
-            &nag.1,
-        )
-        .await
-    };
-    steps.run(meta).await;
+    ask_new_password(&mut steps, created).await;
     do_action("register_new_user", &[&created]);
     steps.finish(Ok(()))?;
     get_password_reset_key(write, created).await.map(Ok)

@@ -131,3 +131,28 @@ fn a_failure_fires_wp_login_failed() {
         ]
     );
 }
+
+/// `WP_Error::get_error_code()` and `get_error_message()` of the blank
+/// fields' errors, as `wp_authenticate_username_password()` words them.
+#[test]
+fn a_notice_tells_its_code_and_message() {
+    let oracle = Oracle::default();
+    let filters = core(&oracle, &Session::None, false);
+    let Err(errors) = wp_authenticate(&oracle, &filters, b"", b"") else {
+        panic!("blank fields logged in");
+    };
+    let told: Vec<(&str, &str)> = errors.iter().map(Notice::error).collect();
+    assert_eq!(
+        told,
+        [
+            (
+                "empty_username",
+                "<strong>Error:</strong> The username field is empty."
+            ),
+            (
+                "empty_password",
+                "<strong>Error:</strong> The password field is empty."
+            ),
+        ]
+    );
+}

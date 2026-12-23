@@ -73,6 +73,11 @@ fn every_grant_is_an_item() {
         "users.meta:ext_title",
         "users.write:nickname",
         "users.login_write",
+        "users.create:ext_customer",
+        "users.own:user_email",
+        "users.sign_in",
+        "users.sessions",
+        "users.log_out",
         "constants.read:WC_REMOVE_ALL_DATA",
         "comments.types:review",
         "uploads.files:ext-placeholder.png",
@@ -222,6 +227,11 @@ fn marked() -> Grants {
         user_meta: one(),
         user_writes: one(),
         login_write: true,
+        user_creates: one(),
+        own_writes: one(),
+        sign_in: true,
+        sessions: true,
+        log_out: true,
         hash_schemes: one(),
         image_sizes: one(),
         widgets: one(),
@@ -345,6 +355,32 @@ fn a_required_read_of_users_needs_the_profiles() {
         granted(&manifest, &items),
         Err(
             "database.read:users is required but needs users.profiles, which is not approved"
+                .into()
+        )
+    );
+}
+
+/// A role it may not add is one it creates no account with; a subscriber's
+/// needs no other item.
+#[test]
+fn an_account_s_role_goes_with_the_role() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("roles.names:ext_customer");
+    items.remove("roles.names:ext_shop");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert_eq!(grants.user_creates, set(&["subscriber"]));
+    assert_eq!(grants.check(), Ok(()));
+    let text = GUEST.replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['users.create:ext_shop']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "users.create:ext_shop is required but needs roles.names:ext_shop, which is not approved"
                 .into()
         )
     );
@@ -525,6 +561,39 @@ fn every_item_is_described() {
     let personal = described(&alone, "database.personal").unwrap().1;
     assert_eq!(personal, crate::tables::PERSONAL);
     assert_eq!(
+        said("users.create:ext_customer"),
+        (
+            "Accounts it creates, by role",
+            "creates accounts with the role ext_customer".into()
+        )
+    );
+    assert_eq!(
+        said("users.own:user_email"),
+        (
+            "Fields of their own account a user changes with it",
+            "user_email of the current user".into()
+        )
+    );
+    assert_eq!(
+        said("users.sign_in"),
+        (
+            "Signs users in",
+            "checks a user's password and signs them in".into()
+        )
+    );
+    assert_eq!(
+        said("users.sessions"),
+        (
+            "Starts sessions",
+            "signs in, without a password, an account it has just created or the current user again"
+                .into()
+        )
+    );
+    assert_eq!(
+        said("users.log_out"),
+        ("Logs users out", "ends the current user's session".into())
+    );
+    assert_eq!(
         said("database.read:posts"),
         (
             "Database tables it reads",
@@ -579,6 +648,11 @@ fn the_cautious_items() {
         "users.write:nickname",
         "users.login_write",
         "users.capabilities",
+        "users.create:ext_customer",
+        "users.own:user_email",
+        "users.sign_in",
+        "users.sessions",
+        "users.log_out",
         "database.personal",
         "templates.pages:ext_shop_page",
         "database.write:postmeta",

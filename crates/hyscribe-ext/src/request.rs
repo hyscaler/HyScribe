@@ -8,7 +8,7 @@
 //! hooks the theme's callbacks answer; both share its budget.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
@@ -241,6 +241,11 @@ pub(crate) struct Shared {
     nonce_passed: AtomicBool,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
+    /// The account the request created and the place of the extension that
+    /// did, which alone may start its session.
+    account: Mutex<Option<(usize, u64)>>,
+    /// The accounts the request tried to create.
+    tries: AtomicU32,
 }
 
 /// An `add_settings_error()` entry: the setting, the code, the message and
@@ -258,6 +263,10 @@ const MAX_SETTINGS_MESSAGE: usize = 4096;
 /// The most bytes a dashboard widget, or a section or field of a core
 /// Settings screen, prints.
 const MAX_OUTPUT: usize = 256 << 10;
+
+/// The accounts a request may try to create: a name taken is tried again
+/// with another, as WooCommerce tries one it makes.
+const MAX_TRIES: u32 = 10;
 
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
@@ -338,6 +347,8 @@ impl Request {
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
             written: Mutex::default(),
+            account: Mutex::default(),
+            tries: AtomicU32::new(0),
         }))
     }
 
@@ -1312,6 +1323,26 @@ impl Shared {
         } else {
             all.remove(&callback)
         }
+    }
+
+    /// Counts one more try to create an account: refused once the request
+    /// created one, and past [`MAX_TRIES`].
+    pub(crate) fn try_account(&self) -> Result<(), String> {
+        let tried = self.tries.fetch_add(1, Ordering::Relaxed);
+        if lock(&self.account).is_some() || tried >= MAX_TRIES {
+            return Err("a request creates one account, in at most 10 tries".into());
+        }
+        Ok(())
+    }
+
+    /// Keeps that extension `ext` created the account `id`.
+    pub(crate) fn created(&self, ext: usize, id: u64) {
+        *lock(&self.account) = Some((ext, id));
+    }
+
+    /// Whether extension `ext` created the account `id` in this request.
+    pub(crate) fn created_by(&self, ext: usize, id: u64) -> bool {
+        *lock(&self.account) == Some((ext, id))
     }
 
     /// Marks a `post-content` call rendering for the request: none while

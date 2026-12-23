@@ -45,6 +45,7 @@ actions = [
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
+  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "restrict_manage_users", "pre_get_posts",
@@ -59,7 +60,7 @@ filters = [
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite", "ext_kept",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
-  "ext_posts", "ext_users", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
+  "ext_posts", "ext_users", "ext_accounts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
@@ -116,7 +117,7 @@ names = ["ext_cache", "ext_tmp_*"]
 site = ["ext_site*"]
 
 [roles]
-names = ["ext_base", "ext_manager", "ext_fail", "ext_shop"]
+names = ["ext_base", "ext_manager", "ext_fail", "ext_shop", "ext_customer"]
 capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
 core_capabilities = [
   "level_9", "level_8", "level_7", "level_6", "level_5", "level_4", "level_3", "level_2", "level_1",
@@ -164,6 +165,11 @@ capabilities = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
 login_write = true
+create = ["ext_customer", "ext_shop", "subscriber"]
+own = ["first_name", "last_name", "display_name", "user_email", "user_pass"]
+sign_in = true
+sessions = true
+log_out = true
 
 [database]
 own = ["ext_log", "ext_lookup"]

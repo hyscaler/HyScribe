@@ -657,6 +657,31 @@ fn the_basics_and_headers_need_their_sdk() {
             "[users] queries",
             ("0.8", "0.9"),
         ),
+        (
+            "[users]\ncreate = ['subscriber']\n",
+            "[users] create",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nown = ['first_name']\n",
+            "[users] own",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nsign_in = true\n",
+            "[users] sign_in",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nsessions = true\n",
+            "[users] sessions",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nlog_out = true\n",
+            "[users] log_out",
+            ("0.8", "0.9"),
+        ),
     ] {
         let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
         assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));

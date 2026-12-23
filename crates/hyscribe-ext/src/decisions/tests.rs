@@ -517,6 +517,7 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
         let goes_with_another = |item: &&String| {
             *item == "database.read:users"
                 || item.starts_with("roles.core_capabilities:")
+                || item.starts_with("users.create:")
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
                 || item.starts_with("rest.own_nonce:")

@@ -21,9 +21,9 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Kept, KeptCall, Message, NewPost,
-    ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals,
-    TermCall, Termed, Unmade,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request,
+    SignedOn, Superglobals, TermCall, Termed, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -60,6 +60,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::Site;
 use crate::uploads::attach::save;
 
+mod accounts;
 mod attachments;
 mod dates;
 mod helpers;
@@ -72,6 +73,7 @@ mod site_info;
 mod theme;
 mod url_posts;
 mod urls;
+pub(crate) use accounts::Visit;
 pub(crate) use theme::{Failed, Theme};
 
 /// What a sign in name's change answers where no login sessions are kept
@@ -253,6 +255,11 @@ pub(crate) struct Viewer {
     logged_in: std::sync::Mutex<Option<(u64, bool)>>,
     /// The current user's session token, which their nonces are made with.
     token: std::sync::Mutex<Vec<u8>>,
+    /// Who sent the request, where its answer is still to be sent.
+    visit: std::sync::Mutex<Option<Arc<Visit>>>,
+    /// The session cookies an account call sets on the answer, the last
+    /// call's.
+    cookies: std::sync::Mutex<Vec<String>>,
     shown: Shown,
 }
 
@@ -309,6 +316,16 @@ impl Viewer {
     /// The current user's session token, once their login is read.
     pub(crate) fn session(&self, token: &[u8]) {
         *lock(&self.token) = token.to_vec();
+    }
+
+    /// Who sent the request.
+    pub(crate) fn visited(&self, visit: Visit) {
+        *lock(&self.visit) = Some(Arc::new(visit));
+    }
+
+    /// The session cookies to send with the answer.
+    pub(crate) fn cookies(&self) -> Vec<String> {
+        lock(&self.cookies).clone()
     }
 }
 
@@ -1917,6 +1934,36 @@ impl hyscribe_ext::Site for Live {
             })
         }))?
         .map_err(failed)
+    }
+
+    fn insert_user(
+        &self,
+        role: &str,
+        fields: &[(String, String)],
+        grants: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        self.create(role, fields, grants)
+    }
+
+    fn update_own(
+        &self,
+        fields: &[(String, String)],
+        password: Option<&str>,
+        grants: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        self.change_own(fields, password, grants)
+    }
+
+    fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone> {
+        self.sign_in(login, password, remember)
+    }
+
+    fn start_session(&self, id: u64, remember: bool) -> Result<(), NotDone> {
+        self.begin_session(id, remember)
+    }
+
+    fn log_out(&self) -> Result<bool, NotDone> {
+        self.end_session()
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {

@@ -4842,6 +4842,7 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
     assert!(page.contains("akismet.php\",\"isInstalled\":true"));
 }
 
+mod accounts;
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod downloads;

@@ -22,7 +22,10 @@ pub(super) const NOCACHE: [&str; 2] = [
 
 /// The install with the test extension active, with the page cache and
 /// `CDN_CACHE_TTL` when `cached`, and user 1's cookies.
-async fn active(dir: &Path, cached: bool) -> (Arc<Site>, String, tempfile::TempDir, Database) {
+pub(super) async fn active(
+    dir: &Path,
+    cached: bool,
+) -> (Arc<Site>, String, tempfile::TempDir, Database) {
     let config = Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -195,7 +198,7 @@ async fn the_cookies_and_headers_are_php_s() {
 }
 
 /// Whether `headers` let a shared cache keep the answer.
-fn public(headers: &HeaderMap) -> bool {
+pub(super) fn public(headers: &HeaderMap) -> bool {
     let control = headers.get_all(header::CACHE_CONTROL).iter();
     let control: Vec<&str> = control.map(|value| value.to_str().unwrap()).collect();
     let control = control.join(", ");

@@ -90,6 +90,23 @@ fn a_user_is_told_field_by_field() {
     );
 }
 
+/// A new account's fields are told as an updated one's.
+#[test]
+fn a_new_user_is_told_field_by_field() {
+    let given = ["user_login", "first_name", "display_name", "user_pass"];
+    let given = given.map(|name| (Key::String(name.into()), text("x")));
+    let args = [Value::Int(9), Value::Array(given.into())];
+    let said = |grants: &Grants| {
+        let told = told(grants, "user_register", &args).unwrap();
+        String::from_utf8(hyscribe_phpser::json_encode(&told[1]).unwrap()).unwrap()
+    };
+    assert_eq!(said(&grants(false, false, &[])), "[]");
+    assert_eq!(
+        said(&grants(true, true, &["first_name"])),
+        r#"{"user_login":"x","first_name":"x","display_name":"x"}"#
+    );
+}
+
 /// A plugin's own meta named as a user's parts are is its own, whole.
 #[test]
 fn meta_named_as_a_user_s_parts_is_told_whole() {

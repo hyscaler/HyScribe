@@ -390,7 +390,7 @@ pub(crate) fn client_addr(site: &Site, headers: &HeaderMap, peer: Option<IpAddr>
 
 /// Behind a proxy, the last `X-Forwarded-For` entry where it names no
 /// address, as sent.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Unnamed(pub(crate) String);
 
 /// The client's address as [`client_addr`] finds it. Behind a proxy, the

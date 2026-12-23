@@ -6,11 +6,12 @@
 #![cfg(test)]
 
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use hyscribe_ext::{
     Asset, AssetKind, Begun, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message,
-    ObjectKind, Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
+    NotDone, ObjectKind, Outgoing, OwnType, Post, Removal, SignedOn, Site, Superglobals, ThemeCall,
+    Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -295,6 +296,31 @@ impl Site for Quiet {
     fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, String> {
         Ok(Ok(0))
     }
+    fn insert_user(
+        &self,
+        _: &str,
+        _: &[(String, String)],
+        _: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Ok(Ok(0))
+    }
+    fn update_own(
+        &self,
+        _: &[(String, String)],
+        _: Option<&str>,
+        _: &Arc<Grants>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Ok(Ok(0))
+    }
+    fn sign_on(&self, _: &str, _: &str, _: bool) -> Result<SignedOn, NotDone> {
+        Ok(Ok(0))
+    }
+    fn start_session(&self, _: u64, _: bool) -> Result<(), NotDone> {
+        Ok(())
+    }
+    fn log_out(&self) -> Result<bool, NotDone> {
+        Ok(false)
+    }
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Ok(false)
     }
@@ -420,7 +446,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_users ext_superglobals ext_reads ext_db ext_sql ext_fields \
+             document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
@@ -443,7 +469,7 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers restrict_manage_users pre_get_posts",
+             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts",
         ),
         sensitive: names(
             "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment",
@@ -469,7 +495,7 @@ pub fn grants() -> Grants {
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_base ext_manager ext_fail ext_shop"),
+        roles: names("ext_base ext_manager ext_fail ext_shop ext_customer"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
@@ -509,6 +535,11 @@ pub fn grants() -> Grants {
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         user_writes: names("user_nicename user_url first_name last_name nickname description"),
         login_write: true,
+        user_creates: names("ext_customer ext_shop subscriber"),
+        own_writes: names("first_name last_name display_name user_email user_pass"),
+        sign_in: true,
+        sessions: true,
+        log_out: true,
         hash_schemes: names("ext_scheme"),
         image_sizes: names("ext_wide ext_crop ext_corner"),
         widgets: names(

@@ -66,6 +66,8 @@ const LISTS: &[(&str, List)] = &[
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
     ("users.write", |g| &mut g.user_writes),
+    ("users.create", |g| &mut g.user_creates),
+    ("users.own", |g| &mut g.own_writes),
     ("constants.read", |g| &mut g.constants),
     ("comments.types", |g| &mut g.comment_types),
     ("uploads.files", |g| &mut g.upload_files),
@@ -92,6 +94,9 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.queries", |g| &mut g.user_queries),
     ("users.login_write", |g| &mut g.login_write),
     ("users.capabilities", |g| &mut g.capabilities_of_users),
+    ("users.sign_in", |g| &mut g.sign_in),
+    ("users.sessions", |g| &mut g.sessions),
+    ("users.log_out", |g| &mut g.log_out),
     ("database.personal", |g| &mut g.database.personal),
     ("templates.theme_part", |g| &mut g.theme_part),
 ];
@@ -189,6 +194,14 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.meta", "User meta it reads"),
     ("users.write", "User fields it writes"),
     ("users.login_write", "Sign in names it changes"),
+    ("users.create", "Accounts it creates, by role"),
+    (
+        "users.own",
+        "Fields of their own account a user changes with it",
+    ),
+    ("users.sign_in", "Signs users in"),
+    ("users.sessions", "Starts sessions"),
+    ("users.log_out", "Logs users out"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("widgets.registers", "Widgets it registers"),
@@ -247,6 +260,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
         }
+        "users.create" => format!("creates accounts with the role {name}"),
+        "users.own" => format!("{name} of the current user"),
+        "users.sign_in" => crate::grants::SIGN_IN.into(),
+        "users.sessions" => crate::grants::SESSIONS.into(),
+        "users.log_out" => crate::grants::LOG_OUT.into(),
         "users.capabilities" => "what any user may do".into(),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
@@ -298,6 +316,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
+        "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -358,6 +377,16 @@ pub fn granted(
             ));
         }
         grants.script_cookies.remove(&name);
+    }
+    // Accounts are created with a role of its own only while it may add it.
+    while let Some(role) = grants.unowned_role() {
+        let item = format!("users.create:{role}");
+        if mandatory(manifest).contains(&item) {
+            return Err(format!(
+                "{item} is required but needs roles.names:{role}, which is not approved"
+            ));
+        }
+        grants.user_creates.remove(&role);
     }
     // Likewise `[roles] core_capabilities` needs `[roles] names`, which
     // `Grants::check` refuses without: the capabilities go with the roles.
@@ -476,6 +505,11 @@ fn every_field(grants: Grants, tables: Tables) {
         user_meta: _,
         user_writes: _,
         login_write: _,
+        user_creates: _,
+        own_writes: _,
+        sign_in: _,
+        sessions: _,
+        log_out: _,
         hash_schemes: _,
         image_sizes: _,
         block_templates: _,

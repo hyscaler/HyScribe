@@ -39,13 +39,13 @@ async fn login_site(dir: Option<&std::path::Path>) -> Arc<Site> {
     })
 }
 
-pub(super) struct Reply {
-    pub(super) status: StatusCode,
-    pub(super) headers: HeaderMap,
-    pub(super) body: String,
+pub(crate) struct Reply {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: String,
 }
 
-pub(super) async fn send(
+pub(crate) async fn send(
     site: &Arc<Site>,
     method: &str,
     uri: &str,
@@ -467,7 +467,7 @@ async fn a_limited_guess_never_reaches_the_hash() {
 
 /// A clock that moves on by the whole wait each time it is read, so that a
 /// check waits for none.
-pub(super) fn hurried() -> std::time::Instant {
+pub(crate) fn hurried() -> std::time::Instant {
     static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let reads = READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1150,6 +1150,62 @@ async fn the_request_and_the_site_shape_the_screens() {
         out.headers.get(header::LOCATION).unwrap(),
         "http://login.test/hs-admin/"
     );
+}
+
+/// Keeps the arguments of `wp_login` and `wp_logout`, as JSON.
+#[derive(Default)]
+struct Heard(std::sync::Mutex<Vec<String>>);
+
+impl hooks::Dispatch for Heard {
+    fn attached(&self, hook: &str) -> bool {
+        ["wp_login", "wp_logout"].contains(&hook)
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, hook: &str, args: &[Value]) {
+        let args = args.iter().map(hyscribe_phpser::json_encode);
+        let args = args.map(|json| String::from_utf8(json.unwrap()).unwrap());
+        let said = format!("{hook} {}", args.collect::<Vec<_>>().join(" "));
+        self.0.lock().unwrap().push(said);
+    }
+}
+
+/// A login fires `wp_login` with the name and the user, and a logout
+/// `wp_logout` with their ID; no hash, key, address, role, cookie or token
+/// is among what they are handed. A login that fails fires neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_in_and_out_fires_their_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let heard = Arc::new(Heard::default());
+    hooks::within(Some(heard.clone()), async {
+        let form = "log=admin&pwd=wrong";
+        send(&site, "POST", "/hs-login", "", form).await;
+        assert!(heard.0.lock().unwrap().is_empty());
+        let form = "log=admin&pwd=reference-only-password";
+        let reply = send(&site, "POST", "/hs-login", "", form).await;
+        let cookies = all(&reply.headers, header::SET_COOKIE);
+        let cookies: Vec<&str> = cookies
+            .iter()
+            .map(|cookie| cookie.split(';').next().unwrap())
+            .collect();
+        let cookies = cookies.join("; ");
+        let asked = send(&site, "GET", "/hs-login?action=logout", &cookies, "").await;
+        let nonce = logout_nonce(&asked.body);
+        let uri = format!("/hs-login?action=logout&_wpnonce={nonce}");
+        assert_eq!(
+            send(&site, "GET", &uri, &cookies, "").await.status,
+            StatusCode::FOUND
+        );
+    })
+    .await;
+    let registered = r#""user_registered":"2026-10-27 08:08:15""#;
+    let user = format!(
+        r#"{{"data":{{"ID":"1","user_login":"admin","user_nicename":"admin","user_url":"http:\/\/default-install.test",{registered},"user_status":"0","display_name":"admin"}},"ID":1,"filter":null}}"#
+    );
+    let expected = [format!("wp_login \"admin\" {user}"), "wp_logout 1".into()];
+    assert_eq!(*heard.0.lock().unwrap(), expected);
 }
 
 /// `wp_update_user()` sets the cookies again, on the same session, when an

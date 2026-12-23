@@ -218,6 +218,8 @@ hyscribe_sdk::callbacks! {
         ReviewRating => review_rating,
         KeptRound => kept_round,
         AjaxFiles => ajax_files,
+        Accounts => accounts_round,
+        AjaxAccount => ajax_account,
     }
 }
 
@@ -2956,6 +2958,9 @@ fn send_headers(_: Vec<Value>) -> Answer {
         Some("public-read") => superglobals::cookie("ext_pref")
             .and_then(|_| headers::header("Cache-Control", "public, s-maxage=600")),
         Some("vary") => headers::header("Vary", "Cookie"),
+        // A visitor signed in as the page is made, which it would have kept.
+        Some("signon") => users::wp_signon("ann", "secret", false)
+            .and_then(|_| headers::header("Cache-Control", "public, max-age=600")),
         _ => Ok(()),
     };
     sent.map(|()| Value::Null).map_err(why)
@@ -5829,6 +5834,106 @@ fn users_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// The account calls, granted or not, a session of who it did not create,
+/// and failing ones; for `tries`, one account too many.
+fn accounts_round(args: Vec<Value>) -> Answer {
+    let ann = [("user_login", "ann"), ("user_pass", "secret")];
+    match first(&args).as_str() {
+        "tries" => {
+            let tried: Vec<_> = (0..11).map(|_| users::wp_insert_user("ext_customer", &[("user_login", "taken")])).collect();
+            return rounds(&[&tried]);
+        }
+        "fail" => {
+            return rounds(&[
+                &users::wp_insert_user("ext_shop", &ann),
+                &users::wp_insert_user("ext_customer", &ann),
+                &users::update_own_account(&[("first_name", "fail")], None),
+                &users::wp_signon("fail", "x", false),
+                &users::start_session(7, false),
+                &users::wp_logout(),
+            ]);
+        }
+        _ => {}
+    }
+    rounds(&[
+        &users::start_session(9, true),
+        &users::wp_insert_user("editor", &ann),
+        &users::wp_insert_user("ext_customer", &[("user_login", "ann"), ("role", "administrator")]),
+        &users::wp_insert_user("ext_customer", &ann),
+        &users::start_session(9, true),
+        &users::start_session(8, true),
+        &users::start_session(0, true),
+        &users::start_session(7, false),
+        &users::wp_insert_user("subscriber", &[("user_login", "bob")]),
+        &users::update_own_account(&[("first_name", "Ann"), ("user_pass", "new")], Some("old")),
+        &users::update_own_account(&[("first_name", "Ann"), ("user_url", "u")], None),
+        &users::wp_signon("ann", "secret", true),
+        &users::wp_signon("ann", "wrong", false),
+        &users::wp_logout(),
+    ])
+}
+
+/// A field of the form posted, none when it was not.
+fn posted(name: &str) -> Option<String> {
+    let post = superglobals::post().ok()?;
+    let mut value = String::new();
+    let mut rest = post.split_once(&format!("\"{name}\":\""))?.1.chars();
+    while let Some(c) = rest.next().filter(|c| *c != '"') {
+        value.push(if c == '\\' { rest.next()? } else { c });
+    }
+    Some(value)
+}
+
+/// `wp_ajax_ext_account`: what a shop's checkout and account pages do of a
+/// visitor's account, by `op`, as the PHP plugin does it.
+fn ajax_account(_: Vec<Value>) -> Answer {
+    let op = posted("op").unwrap_or_default();
+    let names = ["user_login", "user_pass", "user_email", "first_name", "last_name", "display_name"];
+    let given: Vec<(&str, String)> = names.iter().filter_map(|name| Some((*name, posted(name)?))).collect();
+    let fields: Vec<(&str, &str)> = given.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let remember = posted("remember").is_some();
+    let role = posted("role").unwrap_or("ext_customer".into());
+    let done = |answer: Result<u64, String>| answer.map_or_else(|code| code, |_| "done".into());
+    let answer = match op.as_str() {
+        "role" => {
+            roles::add("ext_customer", "Customer", &[("read", true)]).map_err(why)?;
+            "done".into()
+        }
+        "create" => done(users::wp_insert_user(&role, &fields).map_err(why)?),
+        "join" => match users::wp_insert_user(&role, &fields).map_err(why)? {
+            Ok(id) => {
+                users::start_session(id, true).map_err(why)?;
+                format!("done {}", auth::current_user() == id)
+            }
+            Err(code) => code,
+        },
+        "again" => {
+            users::start_session(auth::current_user(), remember).map_err(why)?;
+            "done".into()
+        }
+        "session" => format!("{:?}", users::start_session(int(&posted("id").unwrap_or_default()), true)),
+        "signon" => {
+            let (login, pass) = (posted("log").unwrap_or_default(), posted("pwd").unwrap_or_default());
+            match users::wp_signon(&login, &pass, remember).map_err(why)? {
+                Ok(_) => format!("done {}", auth::current_user()),
+                Err(errors) => errors.into_iter().map(|(code, _)| code).collect::<Vec<_>>().join(","),
+            }
+        }
+        "own" => done(users::update_own_account(&fields, posted("current").as_deref()).map_err(why)?),
+        "logout" => {
+            users::wp_logout().map_err(why)?;
+            format!("done {}", auth::current_user())
+        }
+        _ => match users::wp_get_current_user().map_err(why)? {
+            Value::Json(user) if !user.contains("\"ID\":0,") => user.split_once("\"user_login\":\"").map_or(String::new(), |(_, rest)| rest.split('"').next().unwrap_or_default().into()),
+            _ => "nobody".into(),
+        },
+    };
+    let data = json::object(&[("answer", &json::string(&answer))]);
+    hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// The posts activation writes and edits while `ext_hooks` is `edits`, as
 /// the PHP plugin does: revisions, slugs, the trash and deletes.
 fn edit_posts() -> Result<(), SdkError> {
@@ -6741,7 +6846,7 @@ fn permalink_field(args: Vec<Value>) -> Answer {
         Some(Value::Json(json)) => json.clone(),
         _ => String::new(),
     };
-    let name = posted(&given, "name").unwrap_or_default();
+    let name = posted_in(&given, "name").unwrap_or_default();
     let kept = match options::get("ext_permalinks") {
         Ok(Some(Value::Text(kept))) => kept,
         _ => String::new(),
@@ -6756,7 +6861,7 @@ fn permalink_field(args: Vec<Value>) -> Answer {
 /// when the user may manage options, as the PHP plugin keeps it.
 fn permalink_save(_: Vec<Value>) -> Answer {
     let post = superglobals::post().map_err(why)?;
-    if let Some(base) = posted(&post, "ext_permalink_base")
+    if let Some(base) = posted_in(&post, "ext_permalink_base")
         && auth::can("manage_options", &[])
     {
         options::set("ext_permalinks", &Value::Text(base), None).map_err(why)?;
@@ -6766,7 +6871,7 @@ fn permalink_save(_: Vec<Value>) -> Answer {
 
 /// The string `name` holds in `json`, an object of strings with no escape in
 /// the value.
-fn posted(json: &str, name: &str) -> Option<String> {
+fn posted_in(json: &str, name: &str) -> Option<String> {
     let key = format!("\"{name}\":\"");
     let rest = json.get(json.find(&key)? + key.len()..)?;
     Some(rest[..rest.find('"')?].to_string())
@@ -7171,6 +7276,7 @@ impl Plugin for Guest {
         hooks::on_filter("user_row_actions", Cb::UsersRowActions, 10, 2).map_err(why)?;
         hooks::on_filter("illegal_user_logins", Cb::IllegalLogins, 10, 1).map_err(why)?;
         hooks::on_filter("preprocess_comment", Cb::ReviewType, 1, 1).map_err(why)?;
+        hooks::on_filter("ext_accounts", Cb::Accounts, 10, 1).map_err(why)?;
         for (hook, callback) in [
             ("wp_ajax_ext_ping", Cb::AjaxPing),
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
@@ -7181,6 +7287,8 @@ impl Plugin for Guest {
             ("wp_ajax_ext_files", Cb::AjaxFiles),
             ("wp_ajax_ext_cookie", Cb::AjaxCookie),
             ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
+            ("wp_ajax_ext_account", Cb::AjaxAccount),
+            ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

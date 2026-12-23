@@ -38,8 +38,8 @@ use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, Message, NewPost,
-    ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Setting, Site,
-    Store, TermCall, Termed, ThemeCall, Unmade, Unread,
+    NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule,
+    Setting, SignedOn, Site, Store, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2162,6 +2162,102 @@ fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer,
     may_edit_user(site.as_ref(), id, false)?;
     wrote(state);
     site.update_login(id, &login).map_err(failed)
+}
+
+/// The fields a new account is given beside its role.
+const NEW_USER: [&str; 6] = [
+    "user_login",
+    "user_pass",
+    "user_email",
+    "first_name",
+    "last_name",
+    "display_name",
+];
+
+fn not_done(why: NotDone) -> SdkError {
+    match why {
+        NotDone::Denied(why) => SdkError::Denied(why),
+        NotDone::Failed(why) => SdkError::Failed(why),
+    }
+}
+
+/// The request an account call runs in, one still to be answered, whose
+/// answer is its visitor's alone from here on.
+fn accounts(state: &State) -> Result<Live<'_>, SdkError> {
+    sending(state)?;
+    state.live().inspect(|(_, shared, _)| shared.personal())
+}
+
+/// `wp_insert_user()` of a new account with `role` (SDK 0.9), a role
+/// `[users] create` names.
+fn insert_user(
+    state: &State,
+    (role, fields): (String, Vec<(String, String)>),
+) -> Result<UserAnswer, SdkError> {
+    let (site, shared, me) = accounts(state)?;
+    state.grants.creates(&role).map_err(denied)?;
+    if let Some((field, _)) = fields.iter().find(|(f, _)| !NEW_USER.contains(&f.as_str())) {
+        let why = format!("{field} is not a field of a new account");
+        return Err(SdkError::Invalid(why));
+    }
+    shared.try_account().map_err(denied)?;
+    wrote(state);
+    let created = site.insert_user(&role, &fields, &state.grants);
+    let created = created.map_err(not_done)?;
+    if let Ok(id) = created {
+        shared.created(me, id);
+    }
+    Ok(created)
+}
+
+/// `wp_update_user()` of the current user's own account (SDK 0.9), each
+/// field one `[users] own` grants.
+fn update_own(
+    state: &State,
+    (fields, password): (Vec<(String, String)>, Option<String>),
+) -> Result<UserAnswer, SdkError> {
+    let (site, ..) = accounts(state)?;
+    for (field, _) in &fields {
+        state.grants.own_write(field).map_err(denied)?;
+    }
+    wrote(state);
+    site.update_own(&fields, password.as_deref(), &state.grants)
+        .map_err(not_done)
+}
+
+/// `wp_signon()` (SDK 0.9), under `[users] sign_in`.
+fn sign_on(
+    state: &State,
+    (login, password, remember): (String, String, bool),
+) -> Result<SignedOn, SdkError> {
+    let (site, ..) = accounts(state)?;
+    let granted = state.grants.users_flag(state.grants.sign_in, "sign_in");
+    granted.map_err(denied)?;
+    site.sign_on(&login, &password, remember).map_err(not_done)
+}
+
+/// `wp_set_current_user()` and `wp_set_auth_cookie()` (SDK 0.9), under
+/// `[users] sessions`: of the account the extension created in this request
+/// or of the current user, never of another it names.
+fn start_session(state: &State, (id, remember): (u64, bool)) -> Result<(), SdkError> {
+    let (site, shared, me) = accounts(state)?;
+    let granted = state.grants.users_flag(state.grants.sessions, "sessions");
+    granted.map_err(denied)?;
+    if !shared.created_by(me, id) && (id == 0 || site.current_user() != id) {
+        return Err(denied(
+            "a session starts for an account it created in this request, or for the current user"
+                .into(),
+        ));
+    }
+    site.start_session(id, remember).map_err(not_done)
+}
+
+/// `wp_logout()` (SDK 0.9), under `[users] log_out`.
+fn log_out(state: &State) -> Result<bool, SdkError> {
+    let (site, ..) = accounts(state)?;
+    let granted = state.grants.users_flag(state.grants.log_out, "log_out");
+    granted.map_err(denied)?;
+    site.log_out().map_err(not_done)
 }
 
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
@@ -5453,6 +5549,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "users", 8, {
             func_wrap "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
             func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
+            func_wrap "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
+            func_wrap "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
+            func_wrap "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
+            func_wrap "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
+            func_wrap "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),
         }),
         interface!(linker, "images", 8, {
             func_wrap "save" => |cx: Cx<'_>, args| answer(images::save(cx.data(), args)),

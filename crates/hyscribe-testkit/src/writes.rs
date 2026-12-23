@@ -799,6 +799,23 @@ pub async fn run_sql(db: &hyscribe_config::Database, sql: String) -> Result<(), 
     ran.map(drop)
 }
 
+/// The first column of each row the `SELECT`s of `sql` answer, one after
+/// another, as text.
+pub async fn read_sql(
+    db: &hyscribe_config::Database,
+    sql: String,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut conn = MySqlConnection::connect_with(&options(db)).await?;
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .fetch_all(&mut conn)
+        .await?;
+    let text = |row: &MySqlRow| {
+        let bytes = row.try_get_unchecked::<Vec<u8>, _>(0);
+        bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    };
+    rows.iter().map(text).collect()
+}
+
 /// A MariaDB dump without its MariaDB only lines (`/*M!...*/;`), which MySQL
 /// reads as empty statements.
 fn portable(dump: &str) -> String {

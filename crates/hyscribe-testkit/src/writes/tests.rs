@@ -64,6 +64,18 @@ async fn an_install_that_cannot_load_is_an_error() {
     assert!(load_install(&closed, "7.2").await.is_err());
 }
 
+/// The first column of every row, and an error for a statement that fails
+/// or a database that is not there.
+#[tokio::test]
+async fn rows_are_read_as_text() {
+    let db = crate::fixture_database();
+    let rows = read_sql(&db, "SELECT 'a', 1; SELECT 2 UNION SELECT 3".into());
+    assert_eq!(rows.await.unwrap(), ["a", "2", "3"]);
+    assert!(read_sql(&db, "SELECT nothing".into()).await.is_err());
+    let closed = hyscribe_config::Database { port: 1, ..db };
+    assert!(read_sql(&closed, "SELECT 1".into()).await.is_err());
+}
+
 async fn run(conn: &mut MySqlConnection, sql: &'static str) -> Result<(), String> {
     sqlx::raw_sql(sql)
         .execute(conn)

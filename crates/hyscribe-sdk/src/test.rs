@@ -313,7 +313,7 @@ pub struct State {
     /// `add_settings_field()`s.
     pub fields: Vec<Field>,
     /// `wp_add_dashboard_widget()`s (SDK 0.9).
-    pub widgets: Vec<Widget>,
+    pub dashboard_widgets: Vec<Widget>,
     /// `add_node()`s of the admin bar (SDK 0.9).
     pub bar_nodes: Vec<BarNode>,
     /// What `do_settings_sections( $page )` prints, by page, in the host's

@@ -1327,7 +1327,7 @@ pub mod admin {
         priority: &str,
     ) -> Result<(), SdkError> {
         registering("admin.add-dashboard-widget", |state| {
-            state.widgets.push(Widget {
+            state.dashboard_widgets.push(Widget {
                 id: id.into(),
                 name: name.into(),
                 callback,

@@ -2416,7 +2416,7 @@ fn dashboard_widgets_and_bar_nodes() {
             context: "side".into(),
             priority: "high".into(),
         };
-        assert_eq!(state.widgets, [widget]);
+        assert_eq!(state.dashboard_widgets, [widget]);
         let node = crate::test::BarNode {
             id: "n".into(),
             parent: "site-name".into(),

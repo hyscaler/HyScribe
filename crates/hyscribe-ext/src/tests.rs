@@ -1297,6 +1297,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "block_type_metadata",
             "block_type_metadata_settings",
             "ext_gone",
+            "load-options-permalink.php",
             "sanitize_option_ext_title"
         ]
     );

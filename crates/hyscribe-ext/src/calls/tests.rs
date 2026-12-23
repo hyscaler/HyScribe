@@ -2627,7 +2627,7 @@ fn dashboard_widgets_are_registered_within_bounds() {
     assert_eq!(add_dashboard_widget(state, open), invalid(why));
     // Withheld: answered as made, nothing registered.
     assert_eq!(add_dashboard_widget(state, widget("gone", "", "")), Ok(()));
-    assert_eq!(state.registered.widgets.len(), 2);
+    assert_eq!(state.registered.dashboard_widgets.len(), 2);
     assert_eq!(
         add_dashboard_widget(state, widget("other", "", "")),
         Err(SdkError::Denied(

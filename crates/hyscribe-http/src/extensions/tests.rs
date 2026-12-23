@@ -3039,6 +3039,12 @@ async fn an_unreadable_parent_fails_the_upload() {
             visitors: true,
         },
     };
+    let nothing = UploadAsk {
+        tmp_name: "t2".into(),
+        ..ask.clone()
+    };
+    let made = asked(&live, move |live| live.media_handle_upload(&nothing, 1)).await;
+    assert_eq!(made, Ok(Err(NOT_UPLOADED.into())));
     let made = asked(&live, move |live| live.media_handle_upload(&ask, 1)).await;
     assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);

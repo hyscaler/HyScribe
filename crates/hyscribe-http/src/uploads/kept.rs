@@ -136,10 +136,10 @@ impl Uploads {
         if past_a_file(bytes.len()) {
             return Err(Error::other("past what a file may hold"));
         }
-        match place_new(&dir, name, bytes)? {
+        place_new(&dir, name, bytes).and_then(|placed| match placed {
             true => Ok(bytes.len() as u64),
             false => Err(Error::from(ErrorKind::AlreadyExists)),
-        }
+        })
     }
 
     /// Deletes the plain file `name` of `folder`: whether there was one.

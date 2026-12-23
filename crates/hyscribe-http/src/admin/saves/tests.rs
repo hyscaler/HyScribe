@@ -321,3 +321,12 @@ async fn an_action_shows_the_site_s_users() {
     let shown = Acting::shown(&admin(&site, &reads));
     assert_eq!((shown.author_archives, shown.public_users), (true, false));
 }
+
+/// An action reads the active theme's name for its theme mods.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_reads_the_active_theme_s_name() {
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    assert_eq!(Acting::theme_name(&admin), "Twenty Twenty-Five");
+}

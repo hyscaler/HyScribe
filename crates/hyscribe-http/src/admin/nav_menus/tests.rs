@@ -481,15 +481,20 @@ async fn a_read_only_site_shows_the_menus() {
     assert!(page.contains(READ_ONLY));
 }
 
-/// The screen's forms are sent as `multipart/form-data`, which no other
-/// screen without an upload reads; a theme without menus is refused.
+/// The screen's forms are sent as `multipart/form-data`, as upload screens
+/// are, which no other screen without an upload reads; a theme without
+/// menus is refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_forms_are_multipart() {
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies) = logged_in("wordpress", dir.path()).await;
     let body = "--b\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nupdate\r\n--b--\r\n";
     let form = ("multipart/form-data; boundary=b", body);
-    for (path, status) in [("/hs-admin/nav-menus", 500), ("/hs-admin/widgets", 501)] {
+    for (path, status) in [
+        ("/hs-admin/nav-menus", 500),
+        ("/hs-admin/async-upload", 403),
+        ("/hs-admin/widgets", 501),
+    ] {
         let response = send(&site, "POST", path, &cookies, Some(form)).await;
         assert_eq!(response.status().as_u16(), status, "{path}");
     }
@@ -550,6 +555,15 @@ async fn what_the_database_refuses() {
             "{page}"
         );
     }
+    // Legacy theme mods kept under the active theme's name are not ported.
+    let legacy = "DELETE FROM wp_options \
+        WHERE option_name IN ('theme_mods_twentytwentyfive', 'current_theme'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('mods_Twenty Twenty-Five', 'a:0:{}', 'auto')";
+    run_sql(&db, legacy.into()).await.unwrap();
+    let body = format!("action=update&menu=902&menu-name=Side&update-nav-menu-nonce={nonce}");
+    let request = ("POST", "/hs-admin/nav-menus".to_string(), body);
+    assert_eq!(asked(&site, &cookies, request).await.0, 501);
 }
 
 /// A database that fails before the view's writes begin ends the view.

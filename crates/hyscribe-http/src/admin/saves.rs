@@ -114,9 +114,7 @@ pub(crate) trait Acting: ActionSite {
     fn theme_name(&self) -> String;
     /// The menu locations the request's active theme registered, each with
     /// its description.
-    fn registered_menus(&self) -> Vec<(String, String)> {
-        Vec::new()
-    }
+    fn registered_menus(&self) -> Vec<(String, String)>;
     /// The sidebars the request's active theme registered.
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()

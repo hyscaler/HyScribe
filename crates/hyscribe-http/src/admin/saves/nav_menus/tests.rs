@@ -753,6 +753,17 @@ async fn what_an_action_refuses() {
             .await
             .unwrap();
     }
+    // Creating a menu for a location the theme did not register leaves the
+    // locations as they were.
+    let post = fields("menu=0&menu-name=Placed&use-location=nope");
+    let asked = asked("/hs-admin/nav-menus", &[], &post);
+    let unread = Unread::default();
+    let outcome = update(write, &asked, &unread).await.ok().unwrap();
+    assert!(redirect_to_menu(&outcome), "{outcome:?}");
+    let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+    let locations = nav_menu_locations(write, theme).await.unwrap();
+    let expected = [(Key::String(b"primary".to_vec()), Value::Int(main))];
+    assert_eq!(locations, expected);
 }
 
 /// `nav-menu-data`'s names lead into arrays, over what the form posted.

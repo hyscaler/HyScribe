@@ -4140,40 +4140,29 @@ async fn by_slug(
         // The guess uses the slug even if the main query would find a row.
         extensions::main_query::missing(site, query);
         None
-    } else if key == "pagename" {
-        let post = match hooks {
-            Some(request) => {
-                let lookup = PostQuery {
-                    include: Some(vec![page.map_or(0, |p| p.id)]),
-                    post_types: vec!["page".into()],
-                    statuses_out: Some(Vec::new()),
-                    limit: 1,
-                    ..PostQuery::default()
-                };
-                extensions::main_query::one(site, request, query, key, lookup).await?
-            }
-            None => page.filter(|p| p.post_type == "page").cloned(),
-        };
-        narrowed(site, query, visible(post).await, viewer).await?
     } else {
         let name = String::from_utf8_lossy(&name);
-        let kind = if key == "attachment" {
-            "attachment"
-        } else {
-            queryable.unwrap_or("post")
+        let kind = match key {
+            "name" => queryable.unwrap_or("post"),
+            _ => post_type,
         };
         let attachment = kind == "attachment";
         let post = match hooks {
             Some(request) => {
-                let lookup = PostQuery {
-                    names: vec![name.into_owned()],
+                let mut lookup = PostQuery {
                     post_types: vec![kind.into()],
                     statuses_out: Some(Vec::new()),
                     limit: 1,
                     ..PostQuery::default()
                 };
+                if key == "pagename" {
+                    lookup.include = Some(vec![page.map_or(0, |p| p.id)]);
+                } else {
+                    lookup.names.push(name.into_owned());
+                }
                 extensions::main_query::one(site, request, query, key, lookup).await?
             }
+            None if key == "pagename" => page.filter(|p| p.post_type == "page").cloned(),
             None if attachment || viewer.is_some() => site.db.newest_by_name(&name, kind).await?,
             None => site.db.post_by_name(&name).await?,
         };

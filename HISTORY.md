@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-24: Singular query lookups
+
+- Page paths and post slugs share the filtered lookup. Pages retain their resolved ID and drafts still require permission to preview.
+- Regression tests cover comment feeds after a 404, paged permalink guesses and the database reads used when no main query hook runs.
+
 ## 2026-12-23: Main query filters on single posts and pages
 
 - A 404 feed honours taxonomy, metadata and clause filters. A post excluded from the feed can supply a canonical link only if the reader may see it.

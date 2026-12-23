@@ -3168,6 +3168,39 @@ fn listed(url: &str, page: &str) -> String {
     ids.join(",")
 }
 
+async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
+    use std::collections::HashMap;
+
+    let _cache = hyscribe_testkit::cache::on(&site.db).await;
+    let vars = HashMap::from([("pagename".into(), "sample-page".into())]);
+    let found = crate::by_slug(site, None, &vars, None, None).await.unwrap();
+    assert!(matches!(
+        found,
+        Some(crate::Slug::Post(("pagename", 2, "page")))
+    ));
+
+    let vars = HashMap::from([("name".into(), "item-a".into())]);
+    let post = site.db.post_by_name("item-a").await.unwrap().unwrap();
+    let hits = site.db.cache_stats().hits;
+    let found = crate::by_slug(site, None, &vars, None, None).await.unwrap();
+    assert!(matches!(found, Some(crate::Slug::Post(("name", id, "post"))) if id == post.id));
+    assert_eq!(site.db.cache_stats().hits, hits + 1);
+
+    // Without filters the failed lookup already answered get_post() for the redirect.
+    let raw = "p=99999&feed=rss2&error=404";
+    let vars = HashMap::from([
+        ("p".into(), "99999".into()),
+        ("feed".into(), "rss2".into()),
+        ("error".into(), "404".into()),
+    ]);
+    let hits = site.db.cache_stats().hits;
+    let outcome = crate::route(site, "/", Some(raw), &vars, None)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
+    assert_eq!(site.db.cache_stats().hits, hits);
+}
+
 /// The conditional tags before the lookup and on `template_redirect`, and
 /// the filters of `reference/main-query/singular.list`.
 async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &str) {
@@ -3237,6 +3270,16 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             assert!(got.contains(r#""p":0"#) && got.contains(r#""error":"404""#));
         }
     }
+    let preview = live(site, "/?p=851&preview=true", "").await;
+    assert_eq!(preview.status(), 301);
+    assert_eq!(
+        preview.headers()["location"],
+        "http://127.0.0.1:8081/?p=851"
+    );
+    assert_eq!(live(site, "/?p=851&preview=0", "").await.status(), 200);
+    let draft = "/?pagename=privacy-policy";
+    assert_eq!(live(site, draft, "").await.status(), 404);
+    assert_eq!(live(site, draft, cookies).await.status(), 200);
     let feed_error = r#""is_feed","is_404""#;
     recorded("/?name=item-a&error=404&feed=rss2", feed_error).await;
     for uri in [
@@ -3304,6 +3347,11 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         }
     }
     for (mode, uri, status) in [
+        ("vars", "/?pagename=absent/sample-page", 301),
+        ("vars", "/?post_type=post&name=sample-page", 404),
+        ("vars", "/?name=item-a&post_type=attachment", 404),
+        ("vars", "/?name=hel&page=2", 404),
+        ("vars", "/?name=hel&feed=rss2", 200),
         ("empty", "/?p=851", 404),
         ("empty", "/?page_id=2", 404),
         ("empty", "/?attachment_id=870", 404),
@@ -3352,6 +3400,25 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             assert!(!body.contains("<item>") && !body.contains("Item A"));
         }
     }
+    state("only").await;
+    for (uri, status, ids) in [
+        ("/?feed=rss2&withcomments=1&error=404", 404, "851"),
+        ("/?feed=rss2&withcomments=1&p=-1", 200, "851"),
+        ("/?feed=rss2&withcomments=1&paged=2", 404, ""),
+        ("/?feed=rss2&year=1999", 200, ""),
+    ] {
+        let response = live(site, uri, "").await;
+        assert_eq!(response.status(), status, "{uri}");
+        let body = page_of(response).await;
+        assert!(
+            body.contains("<rss") && !body.contains("Comments for"),
+            "{uri}"
+        );
+        assert_eq!(listed(uri, &body), ids, "{uri}");
+    }
+    let comments = live(site, "/?feed=rss2&withcomments=1", "").await;
+    assert_eq!(comments.status(), 200);
+    assert!(page_of(comments).await.contains("Comments for"));
     state("filter").await;
     let moved = live(site, "/?feed=rss2&p=851&error=404", "").await;
     assert_eq!(moved.status(), 301);
@@ -3432,6 +3499,12 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         assert_eq!(moved.status(), 301, "{uri}");
         assert_eq!(moved.headers()["location"], "http://127.0.0.1:8081/item-a/");
     }
+    let paged = live(site, "/?name=hel&page=2", "").await;
+    assert_eq!(paged.status(), 301);
+    assert_eq!(
+        paged.headers()["location"],
+        "http://127.0.0.1:8081/hello-world/2/"
+    );
     let private = live(site, "/?p=871", cookies).await;
     assert_eq!(private.status(), 301);
     assert_eq!(
@@ -3518,6 +3591,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     let extra = include_str!("../../../../../../reference/main-query/singular.sql");
     raw_sql(&config, extra).await;
     hyscribe_db::cache::flush(&config);
+    singular_reads_without_hooks(&site).await;
     singular_queries(&site, &writer, &cookies).await;
     // A var `WP_Query` reads that the site does not serve is refused.
     let mut write = writer.begin().await.unwrap();

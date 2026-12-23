@@ -931,7 +931,7 @@ async fn as_user<T: Send + 'static>(
             now: 0,
             client: None,
             remote_addr: client.0,
-            postpass: false,
+            postpass: None,
             user_agent: client.1,
             method_override: None,
             content_type: Some(b"application/json"),
@@ -2446,10 +2446,10 @@ async fn editor_meta_saves_match_php() {
     );
 }
 
-/// A post password cookie, which would let a protected post be sticky, is
-/// not read: the save answers 501.
+/// A protected post is not made sticky with a post password cookie that is
+/// not its password's.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_post_password_cookie_is_not_ported() {
+async fn a_wrong_post_password_cookie_makes_no_post_sticky() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let state = include_str!("../../../../../reference/rest/editor-meta.sql");
     fresh_with(state).await;
@@ -2467,7 +2467,7 @@ async fn a_post_password_cookie_is_not_ported() {
         .header("x-http-method-override", "PUT")
         .header(header::CONTENT_TYPE, "application/json");
     let response = send(&site, request, r#"{"id":9705,"sticky":true}"#).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 /// The footnotes saves leave the rows PHP's leave, with the revisions they

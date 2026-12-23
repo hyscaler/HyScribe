@@ -263,7 +263,7 @@ fuzz_target!(|data: &[u8]| {
         nonce: header.get(..1),
         own_nonce: header.get(1..2),
         remote_addr: header.get(1..).unwrap_or_default(),
-        postpass: header.first().is_some_and(|b| b % 2 == 1),
+        postpass: header.first().is_some_and(|b| b % 2 == 1).then_some(header),
         user_agent: Some(header),
         method_override: None,
         content_type,

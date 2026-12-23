@@ -1260,6 +1260,7 @@ dependencies = [
 name = "hyscribe-rest"
 version = "0.2.7"
 dependencies = [
+ "hyscribe-auth",
  "hyscribe-fetch",
  "hyscribe-image",
  "hyscribe-kses",

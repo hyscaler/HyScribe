@@ -116,11 +116,13 @@ pub fn wp_validate_redirect(
 }
 
 /// `wp_safe_redirect()`'s location, of a request to a screen in the site's
-/// folder: `location` kept on the site's host, else `fallback`, sanitized.
+/// folder: `location` sanitized, kept on the site's host, else `fallback`,
+/// and sanitized again as `wp_redirect()` does.
 pub(crate) fn wp_safe_redirect(site: &crate::Site, location: &[u8], fallback: &str) -> String {
     let host = hyscribe_kses::url_host(site.home.as_bytes()).unwrap_or_default();
     let folder = hyscribe_render::permalinks::home_path(&site.home);
-    let location = wp_validate_redirect(location, &host, fallback.as_bytes(), folder);
+    let location = wp_sanitize_redirect(location);
+    let location = wp_validate_redirect(&location, &host, fallback.as_bytes(), folder);
     String::from_utf8_lossy(&wp_sanitize_redirect(&location)).into_owned()
 }
 

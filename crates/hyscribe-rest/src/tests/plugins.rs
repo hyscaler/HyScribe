@@ -675,7 +675,7 @@ fn bodies_and_indexes() {
             nonce: None,
             own_nonce: None,
             remote_addr: b"",
-            postpass: false,
+            postpass: None,
             user_agent: None,
             method_override: Some(b"GET"),
             content_type: Some(content_type),

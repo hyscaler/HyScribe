@@ -84,6 +84,8 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
     let (path, query) = target.split_once('?').unwrap();
     let get = parse_str(query.as_bytes()).as_array().unwrap().to_vec();
     let route = super::route(path, &get);
+    // The cookie of the password `secret`, which post 9901 has.
+    let cookie = hyscribe_auth::postpass::hash_post_password_with(b"secret", [3; 6]);
     let user = super::role(who).1;
     let request = Request {
         method: "GET",
@@ -96,7 +98,7 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
         nonce: (user != 0).then_some(b"%nonce%"),
         own_nonce: None,
         remote_addr: b"",
-        postpass,
+        postpass: postpass.then_some(&cookie[..]),
         user_agent: None,
         method_override: None,
         content_type: None,
@@ -278,7 +280,12 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     };
     let content = "&input[fields][]=content";
     let protected = asked(site, "administrator", &query(9901, content), true);
-    assert_eq!(protected.status, 501, "{}", body(&protected));
+    assert_eq!(protected.status, 200, "{}", body(&protected));
+    // A reader who may not edit it sees its content only with a cookie of its password.
+    let hidden = asked(site, "subscriber", &query(9901, content), false);
+    assert!(!body(&hidden).contains("Hidden"), "{}", body(&hidden));
+    let shown = asked(site, "subscriber", &query(9901, content), true);
+    assert!(body(&shown).contains("Hidden"), "{}", body(&shown));
     let embeds = asked(site, "administrator", &query(9902, content), false);
     assert_eq!(embeds.status, 501, "{}", body(&embeds));
     let dates = "&input[fields][]=date&input[fields][]=modified.gmt";
@@ -359,4 +366,28 @@ fn users_query_gives_null_for_a_bad_email() {
         "{}",
         body(&served)
     );
+}
+
+/// The `wp-postpass_` cookie of the request reaches what a read renders: a
+/// cookie that opens the post leaves it with the `post-password-protected`
+/// class and its excerpt in a block, no cookie asks for the password.
+#[test]
+fn the_password_cookie_reaches_a_read_s_rendering() {
+    let state = "INSERT INTO `wp_posts` VALUES ('9901',1,'2026-11-01 10:00:00','2026-11-01 10:00:00','An excerpt','T9901','','publish','open','open','secret','p9901','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://wp.test/?p=9901',0,'post','',0);";
+    let site: &'static Content = Box::leak(Box::new(content::default_install_with(state)));
+    let classes = "/?rest_route=/wp/v2/posts/9901&_fields=class_list";
+    for (cookie, class) in [
+        (true, "post-password-protected"),
+        (false, "post-password-required"),
+    ] {
+        let served = asked(site, "administrator", classes, cookie);
+        let body = body(&served);
+        assert!(body.contains(&format!("\"{class}\"")), "{body}");
+    }
+    let excerpt = "/?rest_route=/wp/v2/block-renderer/core/post-excerpt&context=edit&post_id=9901";
+    let opened = body(&asked(site, "administrator", excerpt, true));
+    assert!(opened.contains("An excerpt"), "{opened}");
+    let closed = body(&asked(site, "administrator", excerpt, false));
+    assert!(!closed.contains("An excerpt"), "{closed}");
+    assert!(closed.contains("There is no excerpt because this is a protected post."));
 }

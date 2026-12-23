@@ -22,17 +22,17 @@ const FORM: &str = "application/x-www-form-urlencoded";
 const BOUNDARY: &str = "----HyScribeBoundary";
 
 /// A case of `cases.list`.
-struct Case {
-    name: &'static str,
-    method: &'static str,
-    admin: bool,
-    cookie: &'static str,
-    setup: &'static str,
-    first: &'static str,
-    body: &'static str,
+pub(super) struct Case {
+    pub(super) name: &'static str,
+    pub(super) method: &'static str,
+    pub(super) admin: bool,
+    pub(super) cookie: &'static str,
+    pub(super) setup: &'static str,
+    pub(super) first: &'static str,
+    pub(super) body: &'static str,
 }
 
-fn cases() -> Vec<Case> {
+pub(super) fn cases() -> Vec<Case> {
     let lines = CASES.lines().filter(|line| !line.starts_with('#'));
     lines
         .map(|line| {
@@ -54,7 +54,7 @@ fn cases() -> Vec<Case> {
 }
 
 /// PHP's answer to `case`: status, `Location`, cookies and body.
-fn php(case: &str) -> (u16, String, String, Vec<u8>) {
+pub(super) fn php(case: &str) -> (u16, String, String, Vec<u8>) {
     let row = GOLDEN
         .lines()
         .find(|row| row.starts_with(&format!("{case}\t")));
@@ -110,7 +110,11 @@ fn expand(body: &str, nonce: &str) -> String {
 /// A response as the golden records it: the new comment's ID as `%id%`,
 /// `hash` as `%hash%`, hs-admin as wp-admin, cookies' expiry as `%expires%`
 /// and without the attributes HyScribe adds.
-async fn recorded(response: Response, id: u64, hash: &str) -> (u16, String, String, Vec<u8>) {
+pub(super) async fn recorded(
+    response: Response,
+    id: u64,
+    hash: &str,
+) -> (u16, String, String, Vec<u8>) {
     let status = response.status().as_u16();
     let to = response
         .headers()
@@ -161,7 +165,7 @@ fn asked_of(body: &str, cookie: &str) -> (Asked, Value) {
 
 /// The answer to `body` as one action on `conn`, whose statements after
 /// `budget` fail, from 192.0.2.1 with `cookie`.
-async fn post(
+pub(super) async fn post(
     (site, writer): (&Site, &Writer),
     conn: &mut Connection,
     (body, cookie): (&str, &str),
@@ -181,14 +185,14 @@ async fn post(
 }
 
 /// The last comment's ID and moderation hash under the test salts.
-async fn last_comment(conn: &mut Connection) -> (u64, String) {
+pub(super) async fn last_comment(conn: &mut Connection) -> (u64, String) {
     let sql = "SELECT comment_ID, CAST(comment_date_gmt AS CHAR) FROM wp_comments ORDER BY comment_ID DESC LIMIT 1";
     let (id, date): (u64, String) = sqlx::query_as(sql).fetch_one(conn).await.unwrap();
     let hash = hyscribe_phpser::hash_hmac_md5(date.as_bytes(), b"AUTH_KEYAUTH_SALT");
     (id, hash)
 }
 
-async fn comment_count(conn: &mut Connection) -> i64 {
+pub(super) async fn comment_count(conn: &mut Connection) -> i64 {
     let sql = "SELECT COUNT(*) FROM wp_comments";
     sqlx::query_scalar(sql).fetch_one(conn).await.unwrap()
 }
@@ -273,7 +277,7 @@ async fn posts_answer_and_write_as_php() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-async fn connect() -> sqlx::MySqlConnection {
+pub(super) async fn connect() -> sqlx::MySqlConnection {
     let db = fixture_database();
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)

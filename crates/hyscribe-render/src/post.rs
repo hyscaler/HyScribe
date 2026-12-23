@@ -3,6 +3,7 @@
 //! Post template tags from `wp-includes/post-template.php`: the title, and
 //! the classes of a post and of the page body.
 
+use hyscribe_auth::postpass;
 use hyscribe_kses::esc_attr;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{Post, PostQuery};
@@ -146,7 +147,12 @@ fn taxonomies(post_type: &str) -> &'static [&'static str] {
 /// `get_post_class( $class, $post )`, joined by spaces, for `request` or
 /// the admin (`None`), where every post asks for its password.
 pub fn post_class(site: &dyn Site, request: Option<&Request>, class: &str, post: &Post) -> Vec<u8> {
-    post_class_asking(site, request, class, post, !post.password.is_empty())
+    let cookie = request.and_then(|request| request.postpass.as_deref());
+    let required = match request {
+        Some(_) => postpass::post_password_required(&post.password, cookie),
+        None => !is_empty_string(&post.password),
+    };
+    post_class_asking(site, request, class, post, required)
 }
 
 /// [`post_class`] where the post asks for its password if
@@ -174,7 +180,7 @@ pub(crate) fn post_class_asking(
     }
     if password_required {
         classes.push(b"post-password-required".to_vec());
-    } else if !post.password.is_empty() {
+    } else if !is_empty_string(&post.password) {
         classes.push(b"post-password-protected".to_vec());
     }
     let thumbnail = site

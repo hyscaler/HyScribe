@@ -152,6 +152,25 @@ pub fn cookies<'a>(values: impl IntoIterator<Item = &'a [u8]>) -> Vec<(Vec<u8>, 
     cookies
 }
 
+/// What a page's rendering reads of the visitor's password cookie: the
+/// `wp-postpass_` cookie's value and the `Referer` header, when sent.
+pub(crate) fn postpass_request(
+    site: &Site,
+    headers: &HeaderMap,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let jar = cookies(
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .map(HeaderValue::as_bytes),
+    );
+    let name = format!("wp-postpass_{}", Names::new(site).hash);
+    let referer = headers
+        .get(header::REFERER)
+        .map(|value| value.as_bytes().to_vec());
+    (cookie(&jar, &name).map(<[u8]>::to_vec), referer)
+}
+
 pub(crate) fn cookie<'a>(cookies: &'a [(Vec<u8>, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
     cookies
         .iter()
@@ -748,6 +767,10 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
             let (status, body) = logout(&reads, &names, &request, &mut headers);
             return response(status, headers, body);
         }
+        "postpass" => {
+            let answer = postpass(&reads, &names, asked, &request, &mut headers);
+            return finished(site, reads, Some(answer), headers);
+        }
         "login" | "entered_recovery_mode" => login::login(&reads, &request),
         "lostpassword" | "retrievepassword" if asked.post => {
             let (answer, _mail) = reset::lost_password(&reads, &request, &action, &mut headers);
@@ -922,6 +945,124 @@ pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
     let paths = names.site_paths().into_iter();
     let logged_in = paths.map(|path| set_cookie(&names.logged_in(), b" ", expired, path, false));
     auth.into_iter().chain(logged_in).collect()
+}
+
+/// `wp_get_referer()` as `wp-login.php` reads it: `_wp_http_referer` when it
+/// is a string that is not empty, else the `Referer` header, unless that is
+/// this request's own address, and kept on the site's host.
+fn wp_get_referer(reads: &LoginReads, asked: &Asked, request: &Request) -> Option<Vec<u8>> {
+    let given = request
+        .request("_wp_http_referer")
+        .filter(|referer| !referer.is_empty())
+        .and_then(Value::as_bytes);
+    let sent = asked
+        .headers
+        .get(header::REFERER)
+        .map(HeaderValue::as_bytes);
+    let raw = given.or(sent.filter(|sent| !hyscribe_phpser::is_empty_string(sent)))?;
+    let query = asked
+        .query
+        .as_deref()
+        .map_or(String::new(), |q| format!("?{q}"));
+    let uri = format!("{PATH}{query}");
+    let here = format!("{}{uri}", reads.site.home.trim_end_matches('/'));
+    if raw == uri.as_bytes() || raw == here.as_bytes() {
+        return None;
+    }
+    let valid = reads.validate_redirect(raw, b"");
+    (!valid.is_empty()).then_some(valid)
+}
+
+/// What `wp-login.php?action=postpass` makes of the form of a protected
+/// post's password: the `wp-postpass_` cookie, which holds the phpass hash
+/// of whatever was typed (nothing here knows whether it was right; the post
+/// checks it on the next view), then a safe redirect to `redirect_to` or
+/// the page the visitor came from.
+///
+/// Hashing costs 2^13 rounds over the password, so it takes a turn of the
+/// client's network and a permit of the site wide cap, as a login's check
+/// does, and is turned away with a 503 without one.
+fn postpass(
+    reads: &LoginReads,
+    names: &Names,
+    asked: &Asked,
+    request: &Request,
+    headers: &mut Vec<(header::HeaderName, String)>,
+) -> (StatusCode, Vec<u8>) {
+    // `$_POST['redirect_to'] ?? wp_get_referer()`: a text, or false.
+    let posted = asked.form.get_str("redirect_to");
+    let redirect_to = match posted {
+        Some(posted) => Some(posted.to_php_string()),
+        None => wp_get_referer(reads, asked, request),
+    };
+    let fallback = reads.admin_url("");
+    let redirect = |headers: &mut Vec<_>| {
+        let Some(to) = &redirect_to else {
+            return (StatusCode::OK, Vec::new());
+        };
+        let location = wp_safe_redirect(reads.site, to, &fallback);
+        // `wp_redirect()` sends nothing for no location, or "0".
+        match hyscribe_phpser::is_empty_string(location.as_bytes()) {
+            true => (StatusCode::OK, Vec::new()),
+            false => redirected(headers, location),
+        }
+    };
+    let Some(Value::String(password)) = asked.form.get_str("post_password") else {
+        return redirect(headers);
+    };
+    // `parse_url( $redirect_to )` raises a `TypeError` for an array.
+    if matches!(posted, Some(Value::Array(_))) {
+        return fatal(reads);
+    }
+    let limiter = &reads.site.limiter;
+    let Some(_turn) = limiter.turn(reads.address()) else {
+        return busy(reads, headers);
+    };
+    let Some(_check) = limiter.checks.start() else {
+        return busy(reads, headers);
+    };
+    let Ok(hash) = hyscribe_auth::postpass::hash_post_password(password) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
+    };
+    let day = 10 * DAY;
+    let expires =
+        hyscribe_model::hooks::apply_filters("post_password_expires", reads.now + day, &[]);
+    let secure = redirect_to
+        .as_deref()
+        .filter(|to| !hyscribe_phpser::is_empty_string(to))
+        .is_some_and(|to| hyscribe_kses::url_scheme(to).as_deref() == Some(b"https".as_slice()));
+    let cookie = set_cookie(
+        &format!("wp-postpass_{}", names.hash),
+        &hash,
+        (expires, reads.now),
+        &names.path,
+        secure,
+    );
+    headers.push((header::SET_COOKIE, cookie));
+    redirect(headers)
+}
+
+/// A turn or a permit that did not come in time: nothing is hashed, and
+/// the visitor is asked to try again.
+fn busy(
+    reads: &LoginReads,
+    headers: &mut Vec<(header::HeaderName, String)>,
+) -> (StatusCode, Vec<u8>) {
+    headers.push((header::RETRY_AFTER, "1".to_string()));
+    let message = "<p>Too many requests at once. Please try again in a moment.</p>";
+    let page = hyscribe_admin::die::page(reads.site.public(), "WordPress &rsaquo; Error", message);
+    (StatusCode::SERVICE_UNAVAILABLE, page)
+}
+
+/// PHP's critical error page, for the `TypeError` that an array given as
+/// `redirect_to` raises.
+fn fatal(reads: &LoginReads) -> (StatusCode, Vec<u8>) {
+    let page = hyscribe_admin::die::page(
+        reads.site.public(),
+        "WordPress &rsaquo; Error",
+        crate::CRITICAL_MAILED,
+    );
+    (StatusCode::INTERNAL_SERVER_ERROR, page)
 }
 
 /// When a login's cookies and session expire: in two weeks when remembered,

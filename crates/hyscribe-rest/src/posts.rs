@@ -709,6 +709,7 @@ pub(crate) fn render_request(context: &Context) -> Request {
     Request {
         uri: context.uri.to_vec(),
         now: context.now,
+        postpass: context.postpass.map(<[u8]>::to_vec),
         ..Request::default()
     }
 }

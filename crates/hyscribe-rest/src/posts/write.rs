@@ -906,8 +906,8 @@ fn dates(context: &Context, params: &Params, existing: Option<&Post>, save: &mut
 }
 
 /// The password and stickiness checks of `prepare_item_for_database()`.
-/// A password protected post made sticky is refused unless a post password
-/// cookie was sent, which `post_password_required()` would check: not ported.
+/// A post that asks for its password, as `post_password_required()` says
+/// of the request's cookie, is refused as sticky.
 fn protection(
     context: &Context,
     params: &Params,
@@ -931,12 +931,9 @@ fn protection(
         let post = context.site.post(id);
         let protected = post
             .as_ref()
-            .is_some_and(|post| !is_empty_string(&post.password));
-        if protected && context.postpass {
-            return Err(RestError::not_ported());
-        }
+            .is_some_and(|post| context.post_password_required(&post.password));
         let args: [&dyn std::any::Any; 1] = [&post];
-        if crate::hooks::apply_filters("post_password_required", protected, &args) {
+        if crate::hooks::apply_filters_truthy("post_password_required", protected, &args) {
             let message = "A password protected post can not be set to sticky.";
             return Err(invalid("rest_invalid_field", message));
         }

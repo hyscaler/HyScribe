@@ -300,3 +300,49 @@ fn later_pages_of_a_post() {
     // A page past the last shows the last, as WordPress does.
     assert!(page(9).contains("<p>Three</p>"));
 }
+
+/// `get_the_password_form()` tells a wrong password from none yet by the
+/// `wp-postpass_` cookie and `wp_get_raw_referer()` being the post's own
+/// address: the `_wp_http_referer` query var when it is not empty (nor
+/// `0`), else the `Referer` header when that is not.
+#[test]
+fn a_password_form_shows_the_error_for_a_cookie_and_the_post_s_own_referer() {
+    let theme = twentytwentyfive();
+    let (site, request) = case(
+        br#"{"singular":true,"home":"","siteurl":""}"#,
+        br#"{"ID":5,"post_title":"T","post_content":"<p>x</p>","post_password":"enter"}"#,
+    );
+    let own = String::from_utf8(crate::permalinks::permalink(&site, &site.post)).unwrap();
+    let other = "/elsewhere";
+    let query =
+        |value: &str| hyscribe_phpser::parse_str(format!("_wp_http_referer={value}").as_bytes());
+    let shown = |cookie: bool, get: &str, header: Option<&str>| {
+        let request = Request {
+            postpass: cookie.then(|| b"not-the-hash".to_vec()),
+            get: query(get),
+            referer: header.map(|header| header.as_bytes().to_vec()),
+            ..request.clone()
+        };
+        let html = render_content(&theme, &site, &request, b"<!-- wp:post-content /-->");
+        let html = String::from_utf8(html).unwrap();
+        assert!(html.contains("post-password-form"), "{html}");
+        let error = html.contains("<p id=\"error-pwbox-5\">Invalid password.</p>");
+        assert_eq!(error, html.contains(" password-form-error"), "{html}");
+        assert_eq!(error, html.contains(" aria-describedby=\"error-pwbox-5\""));
+        error
+    };
+    // The header names the post, or the query var does.
+    assert!(shown(true, "", Some(&own)));
+    assert!(shown(true, &own, None));
+    // A query var that is empty or `0` leaves it to the header.
+    assert!(shown(true, "0", Some(&own)));
+    // A query var that is not empty wins over the header.
+    assert!(!shown(true, other, Some(&own)));
+    assert!(shown(true, &own, Some(other)));
+    // No cookie, another page or no referer is no wrong password.
+    assert!(!shown(false, &own, Some(&own)));
+    assert!(!shown(true, "", Some(other)));
+    assert!(!shown(true, "", None));
+    assert!(!shown(true, "", Some("")));
+    assert!(!shown(true, "", Some("0")));
+}

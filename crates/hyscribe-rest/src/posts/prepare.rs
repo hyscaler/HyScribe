@@ -400,7 +400,8 @@ fn prepared(
     if lifted {
         rendering.ask(Passwords::Given(post.id));
     }
-    let unlocked = post.password.is_empty() || lifted;
+    let by_cookie = !context.post_password_required(&post.password);
+    let unlocked = by_cookie || lifted;
     let open = Post {
         password: Vec::new(),
         ..post.clone()
@@ -563,9 +564,13 @@ fn prepared(
         }
     }
     if has("class_list") {
-        // The password filter is off again by now, so a protected post
-        // shows as one even in the edit context.
-        let classes = post_class(reads, Some(&Request::default()), "", post);
+        // The password filter is off again by now, so the class follows the
+        // cookie alone, even in the edit context.
+        let request = Request {
+            postpass: context.postpass.map(<[u8]>::to_vec),
+            ..Request::default()
+        };
+        let classes = post_class(reads, Some(&request), "", post);
         let classes = classes
             .split(|&b| b == b' ')
             .map(|class| text(class.to_vec()));

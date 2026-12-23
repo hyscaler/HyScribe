@@ -38,6 +38,7 @@ pub(crate) fn to_data(
         parameters: false,
         remote_addr: context.remote_addr,
         postpass: context.postpass,
+        postpass_checks: context.postpass_checks.clone(),
         user_agent: context.user_agent,
         host: context.host,
         now: context.now,

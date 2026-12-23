@@ -446,10 +446,26 @@ fn more_tag(content: &[u8]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-/// `get_the_password_form()` in a block theme, for a visitor without the
-/// password cookie: `the_password_form` is handed the post and no message.
+/// `wp_get_raw_referer()`: the `_wp_http_referer` query var when it is a
+/// string that is not empty, else the `Referer` header when that is not.
+fn raw_referer(request: &Request) -> Option<&[u8]> {
+    let given = request
+        .get
+        .get_str("_wp_http_referer")
+        .and_then(Value::as_bytes)
+        .filter(|referer| !is_empty_string(referer));
+    given.or(request
+        .referer
+        .as_deref()
+        .filter(|referer| !is_empty_string(referer)))
+}
+
+/// `get_the_password_form()` in a block theme: the form, with the message
+/// of a wrong password when the visitor comes back to the post's own
+/// address with a password cookie that did not open it.
 pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
     let site = renderer.context.site;
+    let request = renderer.context.request;
     let action = esc_url(
         &[
             &site.option("siteurl").unwrap_or_default()[..],
@@ -457,20 +473,45 @@ pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
         ]
         .concat(),
     );
-    let redirect = esc_attr(&renderer_permalink(renderer, post));
+    let permalink = renderer_permalink(renderer, post);
     let id = post.id;
+    let wrong = request.postpass.is_some() && raw_referer(request) == Some(&permalink[..]);
+    let args = |message: &[u8]| vec![wp_post(post), Value::String(message.to_vec())];
+    let message = if wrong {
+        hooks::apply_filters_among_with(
+            "the_password_form_incorrect_password",
+            Value::String(b"Invalid password.".to_vec()),
+            || vec![wp_post(post)],
+            Vec::new(),
+        )
+        .to_php_string()
+    } else {
+        Vec::new()
+    };
+    let (class, aria, invalid) = if wrong {
+        (
+            " password-form-error".to_string(),
+            format!(" aria-describedby=\"error-pwbox-{id}\""),
+            format!(
+                "<div class=\"post-password-form-invalid-password\" role=\"alert\"><p id=\"error-pwbox-{id}\">{}</p></div>",
+                String::from_utf8_lossy(&message)
+            ),
+        )
+    } else {
+        Default::default()
+    };
+    let redirect = esc_attr(&permalink);
     let form = format!(
-        "<form action=\"{}\" class=\"post-password-form\" method=\"post\"><input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />\n\
+        "<form action=\"{}\" class=\"post-password-form{class}\" method=\"post\"><input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />{invalid}\n\
          \t<p>This content is password-protected. To view it, please enter the password below.</p>\n\
-         \t<p><label for=\"pwbox-{id}\">Password: <input name=\"post_password\" id=\"pwbox-{id}\" type=\"password\" spellcheck=\"false\" required size=\"20\" /></label> \
+         \t<p><label for=\"pwbox-{id}\">Password: <input name=\"post_password\" id=\"pwbox-{id}\" type=\"password\" spellcheck=\"false\" required size=\"20\"{aria} /></label> \
          <span class=\"wp-block-button\"><input type=\"submit\" name=\"Submit\" class=\"wp-block-button__link wp-element-button\" value=\"Enter\" /></span></p></form>\n\t",
         String::from_utf8_lossy(&action)
     );
-    let args = || vec![wp_post(post), Value::String(Vec::new())];
     let form = hooks::apply_filters_among_with(
         "the_password_form",
         Value::String(form.into_bytes()),
-        args,
+        || args(&message),
         Vec::new(),
     );
     form.to_php_string()

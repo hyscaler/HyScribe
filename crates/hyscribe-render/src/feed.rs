@@ -178,7 +178,7 @@ fn comment_item(renderer: &Renderer<'_>, comment: &Comment) -> Vec<u8> {
     let post = site.post(comment.post_id).unwrap_or_default();
     let author = ent2ncr(&comment_author(context, comment));
     let title = comment_title(context, &post, &author);
-    let body = if post.password.is_empty() {
+    let body = if !context.password_required(&post) {
         let text = feed_comment_text(context, comment);
         [
             b"\t\t\t<description><![CDATA[".as_slice(),
@@ -509,7 +509,7 @@ fn atom_comment_entry(renderer: &Renderer<'_>, comment: &Comment, html_type: &[u
         [b"<uri>".as_slice(), &url, b"</uri>"].concat()
     };
     let date = date::format(ATOM_DATE, &comment.date_gmt, Zone::Utc);
-    let text = if post.password.is_empty() {
+    let text = if !context.password_required(&post) {
         comment_text(site, &feed_comment_text(context, comment))
     } else {
         password_form(renderer, &post)
@@ -744,7 +744,7 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     } else {
         Vec::new()
     };
-    let enclosure = atom_enclosure(site, post);
+    let enclosure = atom_enclosure(&renderer.context, post);
     let use_excerpt = !is_empty_string(&option("rss_use_excerpt"));
     let excerpt = excerpt_rss(renderer, post);
     let content = if use_excerpt {
@@ -798,10 +798,11 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
 }
 
 /// `atom_enclosure()`: a link for each `enclosure` field of the post.
-fn atom_enclosure(site: &dyn Site, post: &Post) -> Vec<u8> {
-    if !post.password.is_empty() {
+fn atom_enclosure(context: &Context<'_>, post: &Post) -> Vec<u8> {
+    if context.password_required(post) {
         return Vec::new();
     }
+    let site = context.site;
     let hooks = site.hooks();
     let fields = site.post_meta_all(post.id, "enclosure");
     let links = fields.iter().map(|field| atom_enclosure_link(field));
@@ -929,7 +930,7 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         b"\n\t\t",
         &comment_feed,
         b"\n\t\t",
-        &enclosure(site, post),
+        &enclosure(&renderer.context, post),
         b"\n\t\t\t</item>\n\t",
     ]
     .concat()
@@ -968,10 +969,11 @@ fn category_names(site: &dyn Site, post: &Post, filter: fn(&[u8]) -> Vec<u8>) ->
 }
 
 /// `rss_enclosure()`: an element for each `enclosure` field of the post.
-fn enclosure(site: &dyn Site, post: &Post) -> Vec<u8> {
-    if !post.password.is_empty() {
+fn enclosure(context: &Context<'_>, post: &Post) -> Vec<u8> {
+    if context.password_required(post) {
         return Vec::new();
     }
+    let site = context.site;
     let hooks = site.hooks();
     let fields = site.post_meta_all(post.id, "enclosure");
     let elements = fields.iter().map(|field| enclosure_element(field));

@@ -5,7 +5,7 @@
 //! `prepare_attributes_for_render()` leaves them.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with};
 use hyscribe_model::{Comment, Post, StatusFilter, User};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_trim, urlencode};
 
@@ -53,6 +53,9 @@ pub(crate) struct Context<'a> {
     pub(crate) oembeds: std::rc::Rc<std::cell::Cell<u32>>,
     /// Which posts' passwords are asked for.
     pub(crate) passwords: Passwords,
+    /// The passwords the request's `wp-postpass_` cookie was checked
+    /// against, and whether it opened each; every copy shares them.
+    pub(crate) cookie_checks: std::rc::Rc<std::cell::RefCell<hyscribe_auth::postpass::Checks>>,
     /// The terms query block's context and the term template's.
     pub(crate) terms: TermContext,
 }
@@ -252,14 +255,31 @@ impl Block<'_> {
 }
 
 impl Context<'_> {
-    /// `post_password_required( $post )`: no password cookie is read.
+    /// `post_password_required( $post )`: a password, unless the request's
+    /// cookie is the hash of it, the REST API's filter lets some go, and
+    /// then an extension's `post_password_required` filter decides.
     pub(crate) fn password_required(&self, post: &Post) -> bool {
-        !post.password.is_empty()
+        let wanted = !is_empty_string(&post.password) && self.cookie_required(&post.password);
+        let wanted = wanted
             && match self.passwords {
                 Passwords::Asked => true,
                 Passwords::Given(id) if id == post.id => false,
                 _ => !self.site.can_edit_post(post.id),
-            }
+            };
+        let filtered = apply_filters_among_untyped_with(
+            "post_password_required",
+            Value::Bool(wanted),
+            || vec![crate::post::wp_post(post)],
+            Vec::new(),
+        );
+        !filtered.is_empty()
+    }
+
+    /// Whether the `wp-postpass_` cookie fails to open a post with
+    /// `password`, each distinct password hashed once for the request.
+    fn cookie_required(&self, password: &[u8]) -> bool {
+        let cookie = self.request.postpass.as_deref();
+        self.cookie_checks.borrow_mut().required(password, cookie)
     }
 
     /// The post in the `postId` context: outside a query block, the main

@@ -266,7 +266,8 @@ fn can_read_post(context: &Context, params: &Params, post: &Post) -> bool {
         && (!matches!(params.get("post"), Some(Value::Array(_))) || posts.len() == 1))
         || params.get("id").is_some_and(|id| !id.is_empty());
     let unlocked = requested && can_access_password(context, params, post);
-    if !post.password.is_empty() && !unlocked {
+    let asks = context.post_password_required(&post.password);
+    if asks && !unlocked {
         return context.can_for("edit_post", post.id);
     }
     // The post type's controller: the patterns' and global styles' own.

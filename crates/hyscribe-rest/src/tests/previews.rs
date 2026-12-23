@@ -77,7 +77,8 @@ fn cached_pages_last_until_their_timeout() {
         now,
         given: (None, None),
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
+        postpass_checks: Default::default(),
         user_agent: None,
     };
     let page = crate::url_details::cached(&at(4_102_444_800), key);

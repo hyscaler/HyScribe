@@ -1642,6 +1642,7 @@ fn own_cookies_only() {
         "wp-resetpass-1",
         "wp-settings-1",
         "wp-saving-post",
+        "wp-postpass_868d72495b7d63175cfbaed4ef4dd9ea",
         "comment_author_x",
         "wp_lang",
         "wp*",

@@ -197,7 +197,7 @@ fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::S
         nonce: (user != 0).then_some(b"%nonce%"),
         own_nonce: None,
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
         user_agent: None,
         method_override: None,
         content_type: case.flag("json").then_some(b"application/json"),

@@ -1813,7 +1813,9 @@ async fn page(
             [(header::LOCATION, sent_location(&location)), redirect_by()],
         )
             .into_response(),
-        Outcome::Feed(page, feed) => {
+        Outcome::Feed(mut page, feed) => {
+            (page.request.postpass, page.request.referer) =
+                login::postpass_request(&site, &headers);
             let page = requested(*page, &original, &uri);
             feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
@@ -1836,6 +1838,8 @@ async fn page(
             let embed = embeds(&query, &uri, page.request.singular);
             page.request.embed = embed;
             page.request.commenter = comment_post::commenter(&site, &headers);
+            (page.request.postpass, page.request.referer) =
+                login::postpass_request(&site, &headers);
             let mut response =
                 html(render(&site, requested(*page, &original, &uri), viewer.clone()).await);
             if embed {
@@ -2561,8 +2565,11 @@ fn finished<T, E: std::fmt::Display>(
     }
 }
 
+/// The message of a fatal error when the site's admin is mailed about it.
+pub(crate) const CRITICAL_MAILED: &str = "<p>There has been a critical error on this website. Please check your site admin email inbox for instructions. If you continue to have problems, please try the <a href=\"https://wordpress.org/support/forums/\">support forums</a>.</p><p><a href=\"https://wordpress.org/documentation/article/faq-troubleshooting/\">Learn more about troubleshooting WordPress.</a></p>";
+
 /// `WP_Fatal_Error_Handler`'s message for a fatal error.
-const CRITICAL: &str = "<p>There has been a critical error on this website.</p><p><a href=\"https://wordpress.org/documentation/article/faq-troubleshooting/\">Learn more about troubleshooting WordPress.</a></p>";
+pub(crate) const CRITICAL: &str = "<p>There has been a critical error on this website.</p><p><a href=\"https://wordpress.org/documentation/article/faq-troubleshooting/\">Learn more about troubleshooting WordPress.</a></p>";
 
 /// `WP_Fatal_Error_Handler::display_default_error_template()` on the front
 /// end, PHP's page for a fatal error, as a theme's fault answers (ADR 0023);

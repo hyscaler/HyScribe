@@ -4035,6 +4035,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         cookies: vec![
             (b"ext_pref".to_vec(), b"dark".to_vec()),
             (b"wp-settings-1".to_vec(), b"x".to_vec()),
+            (b"wp-postpass_x".to_vec(), b"$P$BsecretHash".to_vec()),
         ],
         files: Value::Array(vec![(key("f"), file)]),
         headers: None,

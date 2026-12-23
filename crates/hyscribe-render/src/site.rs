@@ -453,6 +453,12 @@ pub struct Request {
     pub get: Value,
     /// `wp_get_current_commenter()`: the commenter's cookies.
     pub commenter: Commenter,
+    /// The value of the `wp-postpass_` cookie, which `post_password_required()`
+    /// checks against each protected post's password; none when not sent.
+    pub postpass: Option<Vec<u8>>,
+    /// The `Referer` header, which the password form compares with the
+    /// post's address to tell a wrong password from none yet.
+    pub referer: Option<Vec<u8>>,
     /// The query vars: `$_GET` with what the path gives under pretty
     /// permalinks.
     pub vars: Value,

@@ -207,6 +207,7 @@ fn context_of<'a>(context: &Context<'a>, parameters: bool) -> Context<'a> {
         parameters,
         remote_addr: context.remote_addr,
         postpass: context.postpass,
+        postpass_checks: context.postpass_checks.clone(),
         user_agent: context.user_agent,
         host: context.host,
         now: context.now,

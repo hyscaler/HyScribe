@@ -883,6 +883,20 @@ fn probed(mode: &str, more_templates: bool) -> String {
     }
 }
 
+/// A page ID in `ext_probe`, as the untrash state keeps it, names no mode:
+/// `init` loads.
+#[test]
+fn a_probe_option_naming_no_mode_loads() {
+    let (_dir, _folder, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    site.update_option("ext_probe", text("45"), None).unwrap();
+    let on: Arc<dyn Site> = site;
+    let (request, reports) = runtime.request(&files(&[FILE]), None, on);
+    assert!(request.is_some(), "{reports:?}");
+    assert!(reports.is_empty(), "{reports:?}");
+}
+
 /// A widget's registration is checked, bounded and counted by the host.
 #[test]
 fn a_widget_registration_is_checked_and_bounded() {

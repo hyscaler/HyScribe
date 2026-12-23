@@ -362,6 +362,34 @@ async fn every_status(w: &mut Write<'_>, ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// An update writes the GUID as `get_post_field( 'guid' )` gives it, in
+/// the display context: `esc_url()`'s `&#038;` for an ampersand.
+#[tokio::test]
+async fn an_update_keeps_the_guid_as_esc_url_gives_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let guids = rolled_back(async |w, ctx| {
+        let id = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        let mut guids = Vec::new();
+        for guid in [
+            &b"http://example.test/?post_type=a&p=1"[..],
+            b"urn:oracle:custom",
+            b"",
+        ] {
+            w.set_post_guid(id, guid).await?;
+            wp_update_post(w, ctx, id, &|args| args.title = guid.to_vec()).await?;
+            guids.push(w.post(id).await?.map(|post| post.guid));
+        }
+        Ok(guids)
+    })
+    .await
+    .unwrap();
+    let url = Some(b"http://example.test/?post_type=a&#038;p=1".to_vec());
+    assert_eq!(
+        guids,
+        [url, Some(b"urn:oracle:custom".to_vec()), Some(Vec::new())]
+    );
+}
+
 #[tokio::test]
 async fn guids_under_pretty_permalinks_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;

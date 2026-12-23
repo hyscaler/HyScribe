@@ -28,9 +28,10 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
-    urls, user_options, users, widgets,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context,
+    cron, dates, db, format, headers, hooks, http, i18n, image_sizes, json, meta, options,
+    plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes,
+    superglobals, terms, transients, uploads, urls, user_options, users, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -273,7 +274,12 @@ fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
         Some(Value::Text(ran)) => ran,
         _ => String::new(),
     };
-    options::set("ext_ran", &Value::Text(format!("{ran}{taxonomy}:{};", ids.len())), None).map(drop)
+    options::set(
+        "ext_ran",
+        &Value::Text(format!("{ran}{taxonomy}:{};", ids.len())),
+        None,
+    )
+    .map(drop)
 }
 
 /// `ext_tally`'s `update_count_callback`: core's count of the posts.
@@ -314,14 +320,16 @@ fn count_terms() -> Result<(), SdkError> {
     )?;
     terms::set_object_terms(note, r#"["Green"]"#, "ext_tally", true)?;
     terms::set_object_terms(note, "[]", "ext_tally_set", false)?;
-    let (term, _) = terms::insert("ext_tally", "Gone", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let (term, _) =
+        terms::insert("ext_tally", "Gone", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
     terms::delete("ext_tally", term).map(drop)
 }
 
 /// The writes of the `statuses` state: a post of a status the extension
 /// registered, moved to another and back to the trash and out of it.
 fn hold_note() -> Result<(), SdkError> {
-    let note = posts::insert(r#"{"post_type":"ext_note","post_status":"ext_hold","post_title":"Held"}"#)?;
+    let note =
+        posts::insert(r#"{"post_type":"ext_note","post_status":"ext_hold","post_title":"Held"}"#)?;
     posts::update(&format!(r#"{{"ID":{note},"post_status":"ext_closed"}}"#))?;
     posts::trash(note)?;
     let untrashed = posts::untrash(note)?;
@@ -417,7 +425,10 @@ fn seen(args: Vec<Value>) -> Answer {
 
 /// `ext_event`, which the cron fires: its argument, or `none`, kept in `ext_ran`.
 fn event(args: Vec<Value>) -> Answer {
-    let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
+    let ran = args
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Text("none".into()));
     let ran = match switched().as_deref() {
         Some("unsent") => unsent(),
         _ => ran,
@@ -448,7 +459,12 @@ fn schedule_events() -> Result<(), SdkError> {
     cron::schedule(4_102_448_400, None, "ext_event", &[Value::Int(2)])?;
     let cleared = cron::unschedule("ext_event", &[Value::Int(2)])?;
     let next = cron::next("ext_event", &one).map_or(String::new(), |at| at.to_string());
-    options::add("ext_locale", &Value::Text(format!("{cleared} {next}")), None).map(drop)
+    options::add(
+        "ext_locale",
+        &Value::Text(format!("{cleared} {next}")),
+        None,
+    )
+    .map(drop)
 }
 
 /// Fires `ext_chain` from inside a chain: run as another extension's step,
@@ -522,19 +538,34 @@ fn shape_round(args: &[Value]) -> Answer {
     let indexes = match db::indexes(&table) {
         Ok(indexes) => {
             let shown = |(name, columns, unique): (String, Vec<String>, bool)| {
-                format!("{name}({}){}", columns.join(","), if unique { "U" } else { "N" })
+                format!(
+                    "{name}({}){}",
+                    columns.join(","),
+                    if unique { "U" } else { "N" }
+                )
             };
             indexes.into_iter().map(shown).collect::<Vec<_>>().join(";")
         }
         Err(error) => format!("error:{}", why(error)),
     };
-    text(format!("{}\t{}\t{indexes}", flag(db::table_exists(&table)), flag(db::column_exists(&table, &column))))
+    text(format!(
+        "{}\t{}\t{indexes}",
+        flag(db::table_exists(&table)),
+        flag(db::column_exists(&table, &column))
+    ))
 }
 
 /// What `$wpdb` kept of a statement, its rows as text.
 fn kept(wpdb: &db::Db, returned: &dyn Debug, rows: &[Vec<db::Field>]) -> String {
-    let field = |field: &db::Field| field.as_ref().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-    let rows: Vec<Vec<Option<String>>> = rows.iter().map(|row| row.iter().map(field).collect()).collect();
+    let field = |field: &db::Field| {
+        field
+            .as_ref()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    };
+    let rows: Vec<Vec<Option<String>>> = rows
+        .iter()
+        .map(|row| row.iter().map(field).collect())
+        .collect();
     format!(
         "{returned:?} rows={rows:?} error={:?} query={:?} id={} affected={} num={}",
         wpdb.last_error, wpdb.last_query, wpdb.insert_id, wpdb.rows_affected, wpdb.num_rows
@@ -563,10 +594,19 @@ fn sql_round(args: Vec<Value>) -> Answer {
     }
     let table = db::table(LOG).map_err(why)?;
     let mut steps = Vec::new();
-    let row = |message: &str| [("level", Value::from("info")), ("message", Value::from(message))];
+    let row = |message: &str| {
+        [
+            ("level", Value::from("info")),
+            ("message", Value::from(message)),
+        ]
+    };
     let inserted = wpdb.insert(&table, &row("one"), &[]);
     steps.push(kept(&wpdb, &inserted, &[]));
-    let replaced = wpdb.replace(&table, &[("id", Value::Int(1)), ("message", "two".into())], &["%d"]);
+    let replaced = wpdb.replace(
+        &table,
+        &[("id", Value::Int(1)), ("message", "two".into())],
+        &["%d"],
+    );
     steps.push(kept(&wpdb, &replaced, &[]));
     let set = [("level", Value::from("warn"))];
     let updated = wpdb.update(&table, &set, &[("id", Value::Int(1))], &[], &["%d"]);
@@ -612,7 +652,9 @@ fn transaction_round(how: &str) -> Answer {
                 "statement" => {
                     let mut wpdb = db::Db::default();
                     let emptied = wpdb.query(format!("TRUNCATE TABLE {table}"));
-                    emptied.map(|_| begun).ok_or(SdkError::Invalid(wpdb.last_error))
+                    emptied
+                        .map(|_| begun)
+                        .ok_or(SdkError::Invalid(wpdb.last_error))
                 }
                 _ => Ok(begun),
             }
@@ -635,7 +677,9 @@ fn index_round(asked: Result<bool, SdkError>) -> Result<(), String> {
 /// values, a condition's column and value (`-` for none); what it answered
 /// and `last_error`, tab separated.
 fn fields_round(args: Vec<Value>) -> Answer {
-    let given: Vec<&str> = (0..7).map(|at| args.get(at).and_then(Value::text).unwrap_or("-")).collect();
+    let given: Vec<&str> = (0..7)
+        .map(|at| args.get(at).and_then(Value::text).unwrap_or("-"))
+        .collect();
     let column = |at: usize| (given[at] != "-").then(|| (given[at], Value::from(given[at + 1])));
     let data: Vec<(&str, Value)> = [1, 3].into_iter().filter_map(column).collect();
     let at: Vec<(&str, Value)> = column(5).into_iter().collect();
@@ -659,20 +703,46 @@ fn log_rows() -> Result<(), String> {
     let mut wpdb = db::Db::default();
     let row = |id: i64, at: &str, level: &str, message: &str| {
         let id = (id > 0).then_some(("id", Value::Int(id)));
-        let fields = [("created", Value::from(at)), ("level", level.into()), ("message", message.into())];
+        let fields = [
+            ("created", Value::from(at)),
+            ("level", level.into()),
+            ("message", message.into()),
+        ];
         id.into_iter().chain(fields).collect::<Vec<_>>()
     };
     let wrote = [
-        wpdb.insert(&table, &row(0, "2026-12-01 10:00:00", "info", "from insert"), &[]),
+        wpdb.insert(
+            &table,
+            &row(0, "2026-12-01 10:00:00", "info", "from insert"),
+            &[],
+        ),
         wpdb.query(db::prepare(
             &format!("INSERT INTO {table} (created, level, message) VALUES (%s, %s, %s)"),
-            &["2026-12-01 10:00:01".into(), "debug".into(), "from query".into()],
+            &[
+                "2026-12-01 10:00:01".into(),
+                "debug".into(),
+                "from query".into(),
+            ],
         )),
-        wpdb.replace(&table, &row(3, "2026-12-01 10:00:02", "info", "from replace"), &["%d", "%s", "%s", "%s"]),
-        wpdb.update(&table, &[("level", "warn".into())], &[("message", "from insert".into())], &[], &[]),
+        wpdb.replace(
+            &table,
+            &row(3, "2026-12-01 10:00:02", "info", "from replace"),
+            &["%d", "%s", "%s", "%s"],
+        ),
+        wpdb.update(
+            &table,
+            &[("level", "warn".into())],
+            &[("message", "from insert".into())],
+            &[],
+            &[],
+        ),
         wpdb.insert(
             &db::table("postmeta").map_err(why)?,
-            &[("post_id", Value::Int(1)), ("meta_key", "_ext_sql".into()), ("meta_value", "from sql".into())],
+            &[
+                ("post_id", Value::Int(1)),
+                ("meta_key", "_ext_sql".into()),
+                ("meta_value", "from sql".into()),
+            ],
             &[],
         ),
     ];
@@ -685,13 +755,44 @@ fn log_rows() -> Result<(), String> {
 /// The WordPress capabilities its shop role holds, as a store plugin gives
 /// its manager: the editor's but `unfiltered_html`, and a few more.
 const SHOP_CAPS: [&str; 39] = [
-    "level_9", "level_8", "level_7", "level_6", "level_5", "level_4", "level_3", "level_2", "level_1",
-    "level_0", "read", "read_private_pages", "read_private_posts", "edit_posts", "edit_pages",
-    "edit_published_posts", "edit_published_pages", "edit_private_pages", "edit_private_posts",
-    "edit_others_posts", "edit_others_pages", "publish_posts", "publish_pages", "delete_posts",
-    "delete_pages", "delete_private_pages", "delete_private_posts", "delete_published_pages",
-    "delete_published_posts", "delete_others_posts", "delete_others_pages", "manage_categories",
-    "manage_links", "moderate_comments", "upload_files", "export", "import", "list_users",
+    "level_9",
+    "level_8",
+    "level_7",
+    "level_6",
+    "level_5",
+    "level_4",
+    "level_3",
+    "level_2",
+    "level_1",
+    "level_0",
+    "read",
+    "read_private_pages",
+    "read_private_posts",
+    "edit_posts",
+    "edit_pages",
+    "edit_published_posts",
+    "edit_published_pages",
+    "edit_private_pages",
+    "edit_private_posts",
+    "edit_others_posts",
+    "edit_others_pages",
+    "publish_posts",
+    "publish_pages",
+    "delete_posts",
+    "delete_pages",
+    "delete_private_pages",
+    "delete_private_posts",
+    "delete_published_pages",
+    "delete_published_posts",
+    "delete_others_posts",
+    "delete_others_pages",
+    "manage_categories",
+    "manage_links",
+    "moderate_comments",
+    "upload_files",
+    "export",
+    "import",
+    "list_users",
     "edit_theme_options",
 ];
 
@@ -720,14 +821,31 @@ fn open_shop() -> Result<(), SdkError> {
     roles::add_cap("ext_shop", "ext_manage", true)?;
     roles::add_cap("administrator", "ext_manage", true)?;
     let shop = shop_page("shop", "Shop", "")?;
-    let cart = shop_page("cart", "Cart", "<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->")?;
-    let (clothing, clothing_tt) = terms::insert("ext_cat", "Clothing", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let cart = shop_page(
+        "cart",
+        "Cart",
+        "<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->",
+    )?;
+    let (clothing, clothing_tt) =
+        terms::insert("ext_cat", "Clothing", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
     let shirts = format!(r#"{{"parent":{clothing},"description":"Tops \\o/"}}"#);
-    let (shirts, _) = terms::insert("ext_cat", "Shirts", &shirts)?.map_err(|(code, _)| SdkError::Failed(code))?;
-    let renamed = terms::update("ext_cat", shirts, r#"{"name":"T-shirts","slug":"t-shirts"}"#)?;
-    let (old, _) = terms::insert("ext_cat", "Old", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let (shirts, _) =
+        terms::insert("ext_cat", "Shirts", &shirts)?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let renamed = terms::update(
+        "ext_cat",
+        shirts,
+        r#"{"name":"T-shirts","slug":"t-shirts"}"#,
+    )?;
+    let (old, _) =
+        terms::insert("ext_cat", "Old", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
     let again = terms::insert("ext_cat", "Clothing", "{}")?;
-    meta::add(ObjectKind::Term, clothing, "_ext_order", &Value::Text("1".into()), false)?;
+    meta::add(
+        ObjectKind::Term,
+        clothing,
+        "_ext_order",
+        &Value::Text("1".into()),
+        false,
+    )?;
     let deleted = terms::delete("ext_cat", old)?;
     let item = posts::insert(&format!(
         r#"{{"post_type":"ext_item","post_status":"publish","post_title":"Shirt","tax_input":{{"ext_cat":[{shirts}]}}}}"#
@@ -774,7 +892,9 @@ fn shop_round() -> Answer {
         &terms::set_object_terms(70, "{", "ext_cat", false),
         &terms::set_object_terms(70, "[0]", "ext_cat", false),
         &terms::set_object_terms(70, r#"["fail"]"#, "ext_cat", false),
-        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}}"#),
+        &posts::insert(
+            r#"{"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}}"#,
+        ),
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}}"#),
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":-1}}"#),
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":[true]}}"#),
@@ -799,7 +919,10 @@ fn switched() -> Option<String> {
 /// Whether `ext_hooks` asks for pages nothing of the request is read for,
 /// which only their headers keep out of the page cache.
 fn unread() -> bool {
-    matches!(switched().as_deref(), Some("headers" | "nocache" | "public" | "vary"))
+    matches!(
+        switched().as_deref(),
+        Some("headers" | "nocache" | "public" | "vary")
+    )
 }
 
 /// What `parse_request` read in this instance: the length of `$_POST`'s
@@ -819,7 +942,12 @@ fn parsed(_: Vec<Value>) -> Answer {
 /// `$_FILES` as JSON, each file's `tmp_name` as `TMP:` and its bytes.
 fn shown_files() -> String {
     let mut files = superglobals::files().unwrap_or_default();
-    let strings: Vec<String> = files.split('"').skip(1).step_by(2).map(String::from).collect();
+    let strings: Vec<String> = files
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(String::from)
+        .collect();
     for tmp in strings {
         if let Some(bytes) = superglobals::uploaded(&tmp) {
             let shown = format!("TMP:{}", String::from_utf8_lossy(&bytes));
@@ -840,8 +968,14 @@ fn form() -> String {
         _ => "null".into(),
     };
     let names = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"].map(|name| (name, server(name)));
-    let server = names.each_ref().map(|(name, value)| (*name, value.as_str()));
-    json::object(&[("post", &post), ("files", &files), ("server", &json::object(&server))])
+    let server = names
+        .each_ref()
+        .map(|(name, value)| (*name, value.as_str()));
+    json::object(&[
+        ("post", &post),
+        ("files", &files),
+        ("server", &json::object(&server)),
+    ])
 }
 
 /// `body_class`: two classes added to the list, which crosses as JSON, and
@@ -856,7 +990,11 @@ fn body_class(args: Vec<Value>) -> Answer {
                 context_classes()
             } else if on == "sidebar" {
                 let printed = widgets::dynamic_sidebar(&Value::Text("sidebar-1".into()));
-                let hex: String = printed.unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect();
+                let hex: String = printed
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
                 vec![format!("ext-sidebar-{hex}")]
             } else if on == "usermeta" {
                 vec![format!("ext-bios-{}", bios())]
@@ -889,7 +1027,10 @@ fn modules() -> Result<(), SdkError> {
     let module = |id: &str, src: &str, deps: &[(&str, bool)], version: Option<&str>| ScriptModule {
         id: id.into(),
         src: src.into(),
-        deps: deps.iter().map(|(dep, dynamic)| ((*dep).into(), *dynamic)).collect(),
+        deps: deps
+            .iter()
+            .map(|(dep, dynamic)| ((*dep).into(), *dynamic))
+            .collect(),
         version: version.map(Into::into),
         in_footer: false,
         fetchpriority: "auto".into(),
@@ -898,7 +1039,11 @@ fn modules() -> Result<(), SdkError> {
     assets::register_module(&base)?;
     // A module registered again keeps its first registration.
     assets::register_module(&module("ext/base", "js/other.js", &[], Some("9.0")))?;
-    let deps = [("ext/base", false), ("ext/lazy", true), ("@wordpress/interactivity", false)];
+    let deps = [
+        ("ext/base", false),
+        ("ext/lazy", true),
+        ("@wordpress/interactivity", false),
+    ];
     let view = ScriptModule {
         fetchpriority: "high".into(),
         ..module("ext/view", "js/view.js", &deps, Some("2.0"))
@@ -909,10 +1054,20 @@ fn modules() -> Result<(), SdkError> {
     let footer = ScriptModule {
         in_footer: true,
         fetchpriority: "low".into(),
-        ..module("ext/footer", "js/footer.js", &[("ext/bare", false)], Some("3.0"))
+        ..module(
+            "ext/footer",
+            "js/footer.js",
+            &[("ext/bare", false)],
+            Some("3.0"),
+        )
     };
     assets::register_module(&footer)?;
-    assets::register_module(&module("ext/broken", "js/broken.js", &[("ext/nowhere", false)], None))?;
+    assets::register_module(&module(
+        "ext/broken",
+        "js/broken.js",
+        &[("ext/nowhere", false)],
+        None,
+    ))?;
     assets::register_module(&module("ext/alias", "", &[], None))?;
     let classic = Asset {
         kind: AssetKind::Script,
@@ -924,9 +1079,21 @@ fn modules() -> Result<(), SdkError> {
     };
     assets::register(&classic)?;
     let wanted = r#"["ext/lazy",{"id":"ext/bare"},"ext/missing",7]"#;
-    assets::add_data(AssetKind::Script, "ext-classic", "module_dependencies", wanted)?;
+    assets::add_data(
+        AssetKind::Script,
+        "ext-classic",
+        "module_dependencies",
+        wanted,
+    )?;
     assets::enqueue(AssetKind::Script, "ext-classic")?;
-    for id in ["ext/view", "ext/footer", "ext/broken", "ext/alias", "ext/unknown", "@wordpress/a11y"] {
+    for id in [
+        "ext/view",
+        "ext/footer",
+        "ext/broken",
+        "ext/alias",
+        "ext/unknown",
+        "@wordpress/a11y",
+    ] {
         assets::enqueue_module(id)?;
     }
     Ok(())
@@ -976,13 +1143,20 @@ fn scripts(_: Vec<Value>) -> Answer {
         };
         let version = || Some("3.0".into());
         assets::register(&style("ext-style", "css/style.css", &[], version(), "all"))?;
-        let rtl = style("ext-style-rtl", "css/style-rtl.css", &["ext-style"], version(), "all");
+        let rtl = style(
+            "ext-style-rtl",
+            "css/style-rtl.css",
+            &["ext-style"],
+            version(),
+            "all",
+        );
         assets::register(&rtl)?;
         assets::register(&style("ext-print", "css/print.css", &[], None, "print"))?;
         assets::enqueue(AssetKind::Style, "ext-style")?;
         assets::enqueue(AssetKind::Style, "ext-print")?;
         let url = json::string(&urls::home_url("/", None)?);
-        let data = format!("{{\"url\":{url},\"n\":3,\"on\":true,\"html\":\"&amp; <b>\",\"list\":[1,2]}}");
+        let data =
+            format!("{{\"url\":{url},\"n\":3,\"on\":true,\"html\":\"&amp; <b>\",\"list\":[1,2]}}");
         assets::localize("ext-app", "extData", &data)?;
         register("ext-gone", "js/gone.js", &[], Some("1.0"), false)?;
         assets::enqueue(script, "ext-gone")?;
@@ -1003,7 +1177,11 @@ fn scripts(_: Vec<Value>) -> Answer {
         ];
         let mut is = String::new();
         for (kind, handle, status) in asked {
-            is.push(if assets::is(kind, handle, status)? { '1' } else { '0' });
+            is.push(if assets::is(kind, handle, status)? {
+                '1'
+            } else {
+                '0'
+            });
         }
         assets::add_inline(script, "ext-app", &format!("var extIs = \"{is}\";"), false)
     };
@@ -1030,9 +1208,21 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
         placement: placement.into(),
     };
     let run = || -> Result<(), SdkError> {
-        assets::register(&asset(AssetKind::Style, "ext-admin", "css/admin.css", &[], "all"))?;
+        assets::register(&asset(
+            AssetKind::Style,
+            "ext-admin",
+            "css/admin.css",
+            &[],
+            "all",
+        ))?;
         assets::enqueue(AssetKind::Style, "ext-admin")?;
-        assets::register(&asset(AssetKind::Script, "ext-admin", "js/admin.js", &["jquery"], "true"))?;
+        assets::register(&asset(
+            AssetKind::Script,
+            "ext-admin",
+            "js/admin.js",
+            &["jquery"],
+            "true",
+        ))?;
         assets::enqueue(AssetKind::Script, "ext-admin")
     };
     run().map_err(why)?;
@@ -1041,7 +1231,11 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
 
 /// Prints `markup` while the admin hooks are on.
 fn admin_print(markup: String) -> Answer {
-    Ok(if admin_on() { Value::Text(markup) } else { Value::Null })
+    Ok(if admin_on() {
+        Value::Text(markup)
+    } else {
+        Value::Null
+    })
 }
 
 /// Its top level page's `load-{$page_hook}` (SDK 0.8): `wp_die()` or
@@ -1053,7 +1247,8 @@ fn load_page(_: Vec<Value>) -> Answer {
         Some("die") => admin::wp_die("<p>Not <em>now</em>.</p>", "Stopped", 403),
         Some("die-plain") => admin::wp_die("Plain.", "", 500),
         Some("redirect") => {
-            let to = urls::admin_url("options-general.php?page=hyscribe-test", None).map_err(why)?;
+            let to =
+                urls::admin_url("options-general.php?page=hyscribe-test", None).map_err(why)?;
             admin::wp_safe_redirect(&to, 302)
         }
         Some("away") => admin::wp_safe_redirect("https://evil.test/x", 301),
@@ -1101,7 +1296,8 @@ fn forms_load() -> Answer {
     }
     let note = json_field(&post, "ext_note").unwrap_or_default();
     options::set("ext_form_note", &Value::Text(note), None).map_err(why)?;
-    admin::add_settings_error("ext_form_note", "ext_saved", "Note saved.", "success").map_err(why)?;
+    admin::add_settings_error("ext_form_note", "ext_saved", "Note saved.", "success")
+        .map_err(why)?;
     if json_field(&post, "ext_stay").is_none() {
         let to = urls::admin_url("admin.php?page=hyscribe-test-top&saved=1", None).map_err(why)?;
         admin::wp_safe_redirect(&to, 302).map_err(why)?;
@@ -1120,10 +1316,23 @@ fn settings_errors_round() -> Answer {
     for n in 0..33 {
         over = admin::add_settings_error("ext_form_note", &format!("c{n}"), "m", "error");
     }
-    let (own, all) = (admin::get_settings_errors("hyscribe_test"), admin::get_settings_errors(""));
+    let (own, all) = (
+        admin::get_settings_errors("hyscribe_test"),
+        admin::get_settings_errors(""),
+    );
     let printed = String::from_utf8_lossy(&admin::settings_errors("hyscribe_test")).into_owned();
     let none = admin::settings_errors("ext_nope").len();
-    let ran = rounds(&[&first, &unknown, &exact, &long, &over, &own, &all.len(), &printed, &none])?;
+    let ran = rounds(&[
+        &first,
+        &unknown,
+        &exact,
+        &long,
+        &over,
+        &own,
+        &all.len(),
+        &printed,
+        &none,
+    ])?;
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
 }
@@ -1149,12 +1358,16 @@ fn forms_page() -> Result<String, SdkError> {
 
 fn admin_head(_: Vec<Value>) -> Answer {
     let done = hooks::did_action("admin_enqueue_scripts");
-    admin_print(format!("<meta name=\"ext-admin-head\" content=\"{done}\">\n"))
+    admin_print(format!(
+        "<meta name=\"ext-admin-head\" content=\"{done}\">\n"
+    ))
 }
 
 fn admin_notices(_: Vec<Value>) -> Answer {
     let admin = context::is_admin().map_err(why)?;
-    admin_print(format!("<div class=\"notice notice-info\"><p>HyScribe Test notice, admin {admin}.</p></div>\n"))
+    admin_print(format!(
+        "<div class=\"notice notice-info\"><p>HyScribe Test notice, admin {admin}.</p></div>\n"
+    ))
 }
 
 fn all_admin_notices(_: Vec<Value>) -> Answer {
@@ -1212,7 +1425,10 @@ fn action_links(args: Vec<Value>) -> Answer {
         return Ok(first);
     };
     let url = urls::admin_url("options-general.php?page=hyscribe-test", None).map_err(why)?;
-    let link = json::string(&format!("<a href=\"{}\">Settings</a>", format::esc_url(&url, None).map_err(why)?));
+    let link = json::string(&format!(
+        "<a href=\"{}\">Settings</a>",
+        format::esc_url(&url, None).map_err(why)?
+    ));
     let rest = links.strip_prefix('{').unwrap_or("}");
     let comma = if rest == "}" { "" } else { "," };
     Ok(Value::Json(format!("{{\"settings\":{link}{comma}{rest}")))
@@ -1259,7 +1475,10 @@ fn ajax_echo(_: Vec<Value>) -> Answer {
 }
 
 fn ajax_nonce(_: Vec<Value>) -> Answer {
-    if hyscribe_sdk::ajax::check_ajax_referer("wp_rest", None).map_err(why)?.is_some() {
+    if hyscribe_sdk::ajax::check_ajax_referer("wp_rest", None)
+        .map_err(why)?
+        .is_some()
+    {
         hyscribe_sdk::ajax::wp_send_json("{\"ok\":1}", None).map_err(why)?;
     }
     Ok(Value::Null)
@@ -1288,7 +1507,9 @@ fn head_on() -> Option<String> {
 /// `wp_head` at `priority`: a meta tag naming it.
 fn head_meta(priority: u32) -> Answer {
     match head_on() {
-        Some(_) => text(format!("<meta name=\"ext-head\" content=\"{priority}\" />\n")),
+        Some(_) => text(format!(
+            "<meta name=\"ext-head\" content=\"{priority}\" />\n"
+        )),
         None => Ok(Value::Null),
     }
 }
@@ -1504,7 +1725,11 @@ fn card(args: Vec<Value>) -> Answer {
     };
     let context = member(&block, "context");
     let query = member(context, "query");
-    let per_page = if query.is_empty() { "null".into() } else { raw(query, "perPage") };
+    let per_page = if query.is_empty() {
+        "null".into()
+    } else {
+        raw(query, "perPage")
+    };
     let inner = member(member(&block, "parsed_block"), "innerBlocks")
         .matches("\"blockName\"")
         .count();
@@ -1528,7 +1753,10 @@ fn card(args: Vec<Value>) -> Answer {
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     let content = args.get(1).and_then(Value::text).unwrap_or_default();
-    text(format!("<i class=\"ext-bc\">{}</i>{content}", fields.join(";")))
+    text(format!(
+        "<i class=\"ext-bc\">{}</i>{content}",
+        fields.join(";")
+    ))
 }
 
 /// The number of members of the JSON object `json`.
@@ -1582,7 +1810,9 @@ fn block_context(args: Vec<Value>) -> Answer {
     if !named {
         return Ok(args.into_iter().next().unwrap_or(Value::Null));
     }
-    let label = member(member(&block, "attrs"), "label").trim_matches('"').to_string();
+    let label = member(member(&block, "attrs"), "label")
+        .trim_matches('"')
+        .to_string();
     let mut added = vec!["\"hyscribe-test/filtered\":\"yes\"".to_string()];
     let mut object = context;
     match label.as_str() {
@@ -1627,7 +1857,10 @@ fn hooked_types(args: Vec<Value>) -> Answer {
 }
 
 fn first_of(args: &[Value], at: usize) -> String {
-    args.get(at).and_then(Value::text).unwrap_or_default().to_string()
+    args.get(at)
+        .and_then(Value::text)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// `hooked_block_hyscribe-test/hooked`: the block is labeled with where it goes.
@@ -1709,7 +1942,11 @@ fn cform_filter(args: Vec<Value>) -> Answer {
             let Value::Json(json) = &value else {
                 return Ok(value);
             };
-            return Ok(Value::Json(with_more(json, "comment", "<!--ext-cf:fields-->")));
+            return Ok(Value::Json(with_more(
+                json,
+                "comment",
+                "<!--ext-cf:fields-->",
+            )));
         }
         "comment_form_logged_in" => format!("logged_in:{}", json_of(args.get(2))),
         "comment_form_submit_button" => {
@@ -1906,15 +2143,42 @@ fn context_classes() -> Vec<String> {
         ("doing_ajax", context::wp_doing_ajax()),
         ("logged_in", context::is_user_logged_in()),
         ("is_ssl", context::is_ssl()),
-        ("supports_html5", context::current_theme_supports("html5", &[])),
-        ("supports_html5_script", context::current_theme_supports("html5", &["script"])),
-        ("supports_html5_nope", context::current_theme_supports("html5", &["nope"])),
-        ("supports_title_tag", context::current_theme_supports("title-tag", &[])),
-        ("supports_thumbnails_post", context::current_theme_supports("post-thumbnails", &["post"])),
-        ("supports_formats_aside", context::current_theme_supports("post-formats", &["aside"])),
-        ("supports_formats_nope", context::current_theme_supports("post-formats", &["nope"])),
-        ("supports_templates_x", context::current_theme_supports("block-templates", &["x"])),
-        ("supports_header_uploads", context::current_theme_supports("custom-header-uploads", &[])),
+        (
+            "supports_html5",
+            context::current_theme_supports("html5", &[]),
+        ),
+        (
+            "supports_html5_script",
+            context::current_theme_supports("html5", &["script"]),
+        ),
+        (
+            "supports_html5_nope",
+            context::current_theme_supports("html5", &["nope"]),
+        ),
+        (
+            "supports_title_tag",
+            context::current_theme_supports("title-tag", &[]),
+        ),
+        (
+            "supports_thumbnails_post",
+            context::current_theme_supports("post-thumbnails", &["post"]),
+        ),
+        (
+            "supports_formats_aside",
+            context::current_theme_supports("post-formats", &["aside"]),
+        ),
+        (
+            "supports_formats_nope",
+            context::current_theme_supports("post-formats", &["nope"]),
+        ),
+        (
+            "supports_templates_x",
+            context::current_theme_supports("block-templates", &["x"]),
+        ),
+        (
+            "supports_header_uploads",
+            context::current_theme_supports("custom-header-uploads", &[]),
+        ),
     ];
     let mut classes: Vec<String> = tags
         .iter()
@@ -1929,7 +2193,10 @@ fn context_classes() -> Vec<String> {
     let html = "<a href=\"x\">'&amp;&#39;&</a>";
     let values = [
         ("queried", queried),
-        ("queried_id", context::get_queried_object_id().map(|id| id.to_string())),
+        (
+            "queried_id",
+            context::get_queried_object_id().map(|id| id.to_string()),
+        ),
         ("the_id", id),
         ("uri", context::request_uri()),
         ("home", context::home_url("/path?x=1")),
@@ -1937,18 +2204,45 @@ fn context_classes() -> Vec<String> {
         ("locale", context::get_locale()),
         ("esc_html", Ok(format::esc_html(html))),
         ("esc_attr", Ok(format::esc_attr(html))),
-        ("esc_url", format::esc_url("example.com/a b?x=1&y='2'", None)),
-        ("esc_url_script", format::esc_url("javascript:alert(1)", None)),
-        ("esc_url_ftp", format::esc_url("ftp://example.com/x", Some(&["http", "https"]))),
-        ("esc_url_own", format::esc_url("ftp://example.com/x", Some(&["ftp"]))),
-        ("strip", format::wp_strip_all_tags("<p>a</p>\n<script>x</script><b>b</b>  c", true)),
-        ("strip_kept", format::wp_strip_all_tags("<p>a</p>\n<b>b</b>", false)),
-        ("shortcodes", format::strip_shortcodes("a[gallery ids=\"1\"]b[[caption]x[/caption]]c[unknown]d")),
+        (
+            "esc_url",
+            format::esc_url("example.com/a b?x=1&y='2'", None),
+        ),
+        (
+            "esc_url_script",
+            format::esc_url("javascript:alert(1)", None),
+        ),
+        (
+            "esc_url_ftp",
+            format::esc_url("ftp://example.com/x", Some(&["http", "https"])),
+        ),
+        (
+            "esc_url_own",
+            format::esc_url("ftp://example.com/x", Some(&["ftp"])),
+        ),
+        (
+            "strip",
+            format::wp_strip_all_tags("<p>a</p>\n<script>x</script><b>b</b>  c", true),
+        ),
+        (
+            "strip_kept",
+            format::wp_strip_all_tags("<p>a</p>\n<b>b</b>", false),
+        ),
+        (
+            "shortcodes",
+            format::strip_shortcodes("a[gallery ids=\"1\"]b[[caption]x[/caption]]c[unknown]d"),
+        ),
         ("excerpt", format::get_the_excerpt(1)),
         ("hash", format::wp_hash("admin1")),
         ("avatar", format::get_avatar_url(&Value::Int(1), Some(96))),
-        ("avatar_email", format::get_avatar_url(&"Someone@Example.com".into(), None)),
-        ("hash_scheme", format::wp_hash_scheme("admin1", "ext_scheme")),
+        (
+            "avatar_email",
+            format::get_avatar_url(&"Someone@Example.com".into(), None),
+        ),
+        (
+            "hash_scheme",
+            format::wp_hash_scheme("admin1", "ext_scheme"),
+        ),
         ("server_name", server("SERVER_NAME")),
         ("http_host", server("HTTP_HOST")),
         ("https", server("HTTPS")),
@@ -1965,7 +2259,9 @@ fn context_classes() -> Vec<String> {
 /// `$_SERVER[ $name ]` as text, `unset` when it is not set.
 fn server(name: &str) -> Result<String, SdkError> {
     let value = superglobals::server(name)?;
-    Ok(value.map_or("unset".into(), |value| String::from_utf8_lossy(&value).into_owned()))
+    Ok(value.map_or("unset".into(), |value| {
+        String::from_utf8_lossy(&value).into_owned()
+    }))
 }
 
 /// `determine_locale()`, then what switching to it, to a language that is
@@ -1989,7 +2285,10 @@ fn context_route(_: Vec<Value>) -> Answer {
     let quoted = |answer: Result<String, SdkError>| answer.map(|text| json::string(&text));
     let supports = context::current_theme_supports("html5", &["script"]);
     let fields = [
-        ("hash", quoted(format::wp_hash_scheme("admin1", "ext_scheme"))),
+        (
+            "hash",
+            quoted(format::wp_hash_scheme("admin1", "ext_scheme")),
+        ),
         ("locales", quoted(locales())),
         ("supports", supports.map(|supports| supports.to_string())),
         ("server_name", quoted(server("SERVER_NAME"))),
@@ -2036,16 +2335,24 @@ fn headers_route() -> Answer {
     };
     let (nonce, token) = (read("Nonce")?, read("Cart-Token")?);
     let quoted = |value: &Option<String>| value.as_deref().map_or("null".into(), json::string);
-    headers::set_cookie("ext_c_1", token.as_deref().unwrap_or("none").as_bytes(), 0).map_err(why)?;
+    headers::set_cookie("ext_c_1", token.as_deref().unwrap_or("none").as_bytes(), 0)
+        .map_err(why)?;
     headers::header("X-Ext-Sent", "rest").map_err(why)?;
     let sent = json::object(&[
-        ("Cart-Token", &quoted(&token.clone().or(Some("none".into())))),
+        (
+            "Cart-Token",
+            &quoted(&token.clone().or(Some("none".into()))),
+        ),
         ("Nonce", "\"n2\""),
         ("X-Ext-Route", "\"1\""),
         ("Set-Cookie", "\"wordpress_x=1\""),
     ]);
     let data = json::object(&[("nonce", &quoted(&nonce)), ("token", &quoted(&token))]);
-    Ok(Value::Json(json::object(&[("status", "201"), ("headers", &sent), ("data", &data)])))
+    Ok(Value::Json(json::object(&[
+        ("status", "201"),
+        ("headers", &sent),
+        ("data", &data),
+    ])))
 }
 
 /// Where the extension is, which it puts in the header `name` of `value`:
@@ -2058,7 +2365,8 @@ fn by(name: &str, value: &Value) -> Result<Option<String>, String> {
         Some("by-first") => !there,
         _ => return Ok(None),
     };
-    adds.then(|| urls::plugin_basename().map_err(why)).transpose()
+    adds.then(|| urls::plugin_basename().map_err(why))
+        .transpose()
 }
 
 /// `wp_headers` while `ext_hooks` is `headers`: robots, the page's kind and
@@ -2081,9 +2389,22 @@ fn wp_headers(args: Vec<Value>) -> Answer {
     if switched().as_deref() != Some("headers") {
         return Ok(value);
     }
-    let page = if context::is_singular(&[]).map_err(why)? { "singular" } else { "list" };
-    let core = |name: &&str| matches!(&value, Value::Json(json) if json.contains(&json::string(name)));
-    let given = ["Cache-Control", "Content-Type", "ETag", "Expires", "Last-Modified"].into_iter().filter(core);
+    let page = if context::is_singular(&[]).map_err(why)? {
+        "singular"
+    } else {
+        "list"
+    };
+    let core =
+        |name: &&str| matches!(&value, Value::Json(json) if json.contains(&json::string(name)));
+    let given = [
+        "Cache-Control",
+        "Content-Type",
+        "ETag",
+        "Expires",
+        "Last-Modified",
+    ]
+    .into_iter()
+    .filter(core);
     let given = given.collect::<Vec<_>>().join(" ");
     let more = format!(
         "\"X-Ext-Given\":\"{given}\",\"X-Robots-Tag\":\"noindex, nofollow\",\"X-Ext-Count\":7,\"X-Frame-Options\":\"ALLOWALL\",\"X-Ext-Page\":\"{page}\""
@@ -2098,9 +2419,11 @@ fn send_headers(_: Vec<Value>) -> Answer {
     let sent = match switched().as_deref() {
         Some("headers") => headers::header("X-Ext-Sent", "yes"),
         Some("nocache") => headers::nocache_headers(),
-        Some("cookies") => headers::set_cookie("ext_pref", "dark blue;=é".as_bytes(), 2_000_000_000)
-            .and_then(|()| headers::set_cookie("ext_c_1", b"1", 0))
-            .and_then(|()| headers::clear_cookie("ext_c_2")),
+        Some("cookies") => {
+            headers::set_cookie("ext_pref", "dark blue;=é".as_bytes(), 2_000_000_000)
+                .and_then(|()| headers::set_cookie("ext_c_1", b"1", 0))
+                .and_then(|()| headers::clear_cookie("ext_c_2"))
+        }
         Some("visit") => match superglobals::cookie("ext_pref").map_err(why)? {
             Some(name) => headers::header("X-Ext-Visit", &String::from_utf8_lossy(&name)),
             None => headers::set_cookie("ext_pref", b"new", 0),
@@ -2192,18 +2515,45 @@ fn basic_urls() -> Basics {
     vec![
         ("site", quoted(urls::site_url("", None))),
         ("site_path", quoted(urls::site_url("x.php?a=1", None))),
-        ("site_relative", quoted(urls::site_url("/x/", Some("relative")))),
+        (
+            "site_relative",
+            quoted(urls::site_url("/x/", Some("relative"))),
+        ),
         ("site_https", quoted(urls::site_url("x", Some("https")))),
-        ("home_relative", quoted(urls::home_url("/a/", Some("relative")))),
+        (
+            "home_relative",
+            quoted(urls::home_url("/a/", Some("relative"))),
+        ),
         ("home_zero", quoted(urls::home_url("0", None))),
         ("admin", quoted(urls::admin_url("", None))),
-        ("admin_page", quoted(urls::admin_url("options-general.php?page=hyscribe-test", None))),
-        ("admin_ajax", quoted(urls::admin_url("admin-ajax.php", Some("relative")))),
-        ("network_admin", quoted(urls::network_admin_url("edit.php", None))),
-        ("self_admin", quoted(urls::self_admin_url("/profile.php", None))),
-        ("network_site", quoted(urls::network_site_url("x.php", None))),
+        (
+            "admin_page",
+            quoted(urls::admin_url(
+                "options-general.php?page=hyscribe-test",
+                None,
+            )),
+        ),
+        (
+            "admin_ajax",
+            quoted(urls::admin_url("admin-ajax.php", Some("relative"))),
+        ),
+        (
+            "network_admin",
+            quoted(urls::network_admin_url("edit.php", None)),
+        ),
+        (
+            "self_admin",
+            quoted(urls::self_admin_url("/profile.php", None)),
+        ),
+        (
+            "network_site",
+            quoted(urls::network_site_url("x.php", None)),
+        ),
         ("network_home", quoted(urls::network_home_url("", None))),
-        ("includes", quoted(urls::includes_url("js/jquery/jquery.js", None))),
+        (
+            "includes",
+            quoted(urls::includes_url("js/jquery/jquery.js", None)),
+        ),
         ("content", quoted(urls::content_url(""))),
         ("content_path", quoted(urls::content_url("/uploads/x.png"))),
         ("rest", quoted(urls::rest_url("ext/v1/basics"))),
@@ -2212,7 +2562,10 @@ fn basic_urls() -> Basics {
         ("plugin_dir", quoted(urls::plugin_dir_url())),
         ("basename", quoted(urls::plugin_basename())),
         ("login", quoted(urls::wp_login_url("", false))),
-        ("login_back", quoted(urls::wp_login_url("http://127.0.0.1:8081/?p=1&x=a b", true))),
+        (
+            "login_back",
+            quoted(urls::wp_login_url("http://127.0.0.1:8081/?p=1&x=a b", true)),
+        ),
         ("register", quoted(urls::wp_registration_url())),
         ("lost", quoted(urls::wp_lostpassword_url("/back/"))),
     ]
@@ -2221,7 +2574,9 @@ fn basic_urls() -> Basics {
 /// A cookie's value as JSON, null when it is not set.
 fn cookie_json(name: &str) -> Result<String, SdkError> {
     let value = superglobals::cookie(name)?;
-    Ok(value.map_or("null".into(), |value| json::string(&String::from_utf8_lossy(&value))))
+    Ok(value.map_or("null".into(), |value| {
+        json::string(&String::from_utf8_lossy(&value))
+    }))
 }
 
 fn basic_context() -> Basics {
@@ -2245,8 +2600,21 @@ fn basic_context() -> Basics {
 
 fn basic_site() -> Basics {
     let shows = [
-        "name", "description", "wpurl", "url", "charset", "html_type", "language", "text_direction", "rss2_url",
-        "atom_url", "comments_rss2_url", "pingback_url", "stylesheet_url", "stylesheet_directory", "template_url",
+        "name",
+        "description",
+        "wpurl",
+        "url",
+        "charset",
+        "html_type",
+        "language",
+        "text_direction",
+        "rss2_url",
+        "atom_url",
+        "comments_rss2_url",
+        "pingback_url",
+        "stylesheet_url",
+        "stylesheet_directory",
+        "template_url",
     ];
     let mut info = Vec::new();
     for show in shows {
@@ -2268,9 +2636,18 @@ fn basic_site() -> Basics {
     };
     vec![
         ("info", Ok(json::object(&info))),
-        ("name_display", quoted(site_info::get_bloginfo_display("name"))),
-        ("active", site_info::is_plugin_active("akismet/akismet.php").map(|is| is.to_string())),
-        ("inactive", site_info::is_plugin_inactive("akismet/akismet.php").map(|is| is.to_string())),
+        (
+            "name_display",
+            quoted(site_info::get_bloginfo_display("name")),
+        ),
+        (
+            "active",
+            site_info::is_plugin_active("akismet/akismet.php").map(|is| is.to_string()),
+        ),
+        (
+            "inactive",
+            site_info::is_plugin_inactive("akismet/akismet.php").map(|is| is.to_string()),
+        ),
         ("theme", json_of(site_info::wp_get_theme())),
         ("locale", quoted(context::get_locale())),
         ("determined", quoted(context::determine_locale())),
@@ -2288,14 +2665,35 @@ fn basic_users() -> Basics {
     };
     let drawn = hyscribe_sdk::users::wp_rand(1, 3).map(|n| (1..=3).contains(&n).to_string());
     vec![
-        ("current", json_of(hyscribe_sdk::users::wp_get_current_user())),
-        ("id", Ok(hyscribe_sdk::users::get_current_user_id().to_string())),
+        (
+            "current",
+            json_of(hyscribe_sdk::users::wp_get_current_user()),
+        ),
+        (
+            "id",
+            Ok(hyscribe_sdk::users::get_current_user_id().to_string()),
+        ),
         ("by_id", json_of(hyscribe_sdk::users::get_user_by_id(1))),
-        ("by_none", json_of(hyscribe_sdk::users::get_user_by_id(99999))),
-        ("by_slug", json_of(hyscribe_sdk::users::get_user_by_slug(" admin "))),
-        ("by_login", json_of(hyscribe_sdk::users::get_user_by_login("<b>admin</b>"))),
-        ("by_nobody", json_of(hyscribe_sdk::users::get_user_by_slug("nobody"))),
-        ("rand", hyscribe_sdk::users::wp_rand(5, 5).map(|n| n.to_string())),
+        (
+            "by_none",
+            json_of(hyscribe_sdk::users::get_user_by_id(99999)),
+        ),
+        (
+            "by_slug",
+            json_of(hyscribe_sdk::users::get_user_by_slug(" admin ")),
+        ),
+        (
+            "by_login",
+            json_of(hyscribe_sdk::users::get_user_by_login("<b>admin</b>")),
+        ),
+        (
+            "by_nobody",
+            json_of(hyscribe_sdk::users::get_user_by_slug("nobody")),
+        ),
+        (
+            "rand",
+            hyscribe_sdk::users::wp_rand(5, 5).map(|n| n.to_string()),
+        ),
         ("drawn", drawn),
     ]
 }
@@ -2347,12 +2745,24 @@ fn basic_write() -> Basics {
         }),
     );
     let change = format!(r#"{{"ID":{b},"post_title":"C","post_status":"draft"}}"#);
-    push("updated", posts::update(&change).and_then(|id| then(b, id == b)));
+    push(
+        "updated",
+        posts::update(&change).and_then(|id| then(b, id == b)),
+    );
     push("trashed", posts::trash(b).and_then(|done| then(b, done)));
-    push("untrashed", posts::untrash(b).and_then(|done| then(b, done)));
-    push("deleted", posts::delete(b, true).and_then(|done| then(b, done)));
+    push(
+        "untrashed",
+        posts::untrash(b).and_then(|done| then(b, done)),
+    );
+    push(
+        "deleted",
+        posts::delete(b, true).and_then(|done| then(b, done)),
+    );
     let a = a.unwrap_or_default();
-    push("deleted_draft", posts::delete(a, false).and_then(|done| then(a, done)));
+    push(
+        "deleted_draft",
+        posts::delete(a, false).and_then(|done| then(a, done)),
+    );
     steps
 }
 
@@ -2388,7 +2798,10 @@ fn user_meta_route(args: Vec<Value>) -> Answer {
                 _ => "null".into(),
             };
             let values: Vec<String> = values.iter().map(quoted).collect();
-            Ok(Value::Json(format!("{{\"values\":[{}]}}", values.join(","))))
+            Ok(Value::Json(format!(
+                "{{\"values\":[{}]}}",
+                values.join(",")
+            )))
         }
         Err(e) => Ok(rest::error("ext_meta", &why(e), 500)),
     }
@@ -2411,7 +2824,10 @@ fn scoped(args: Vec<Value>) -> Answer {
             (api, db::prepare(query, &[table, Value::Text(key)]))
         }
         "users" => {
-            let query = format!("SELECT ID FROM {} ORDER BY ID", db::table("users").map_err(why)?);
+            let query = format!(
+                "SELECT ID FROM {} ORDER BY ID",
+                db::table("users").map_err(why)?
+            );
             (Ok(Vec::new()), db::Prepared::from(query))
         }
         kind => {
@@ -2494,7 +2910,10 @@ fn context_round(_: Vec<Value>) -> Answer {
         &format::wp_hash_scheme("d", "ext_scheme"),
         &format::wp_hash_scheme("d", "other"),
         &format::wp_hash_scheme("d", "nonce"),
-        &context::get("wp_hash", &[Value::Json("[1]".into()), Value::from("ext_scheme")]),
+        &context::get(
+            "wp_hash",
+            &[Value::Json("[1]".into()), Value::from("ext_scheme")],
+        ),
         &context::get("wp_hash", &[Value::from("d"), Value::from("auth")]),
         &context::get("wp_hash", &[Value::from("d"), Value::Int(1)]),
         &context::is_feed(),
@@ -2529,8 +2948,14 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &context::get("check_ajax_referer", &["a".into(), Value::Bool(false)]),
         &context::get("check_ajax_referer", &["a".into(), "n".into()]),
         &context::get("check_ajax_referer", &[Value::Json("[1]".into())]),
-        &context::get("check_admin_referer", &["a".into(), Value::Json("[1]".into())]),
-        &context::get("check_admin_referer", &[Value::Json("[1]".into()), "n".into()]),
+        &context::get(
+            "check_admin_referer",
+            &["a".into(), Value::Json("[1]".into())],
+        ),
+        &context::get(
+            "check_admin_referer",
+            &[Value::Json("[1]".into()), "n".into()],
+        ),
     ])
 }
 
@@ -2664,7 +3089,9 @@ fn valid(args: Vec<Value>) -> Answer {
 /// The parameter `name` of a request, a string without escapes, as the
 /// test's are: the extension reads the host's JSON without a parser.
 fn param(request: &str, name: &str) -> String {
-    let params = request.split_once("\"params\":").map_or("", |(_, rest)| rest);
+    let params = request
+        .split_once("\"params\":")
+        .map_or("", |(_, rest)| rest);
     let key = format!("\"{name}\":\"");
     let value = params.split_once(key.as_str()).map_or("", |(_, rest)| rest);
     value.split('"').next().unwrap_or_default().to_string()
@@ -2683,7 +3110,10 @@ fn made(args: Vec<Value>) -> Answer {
         _ => String::new(),
     };
     let data = json::object(&[("saved", &json::string(&saved))]);
-    let headers = [("Location", "http://example.test/made"), ("X-WP-Total", "2")];
+    let headers = [
+        ("Location", "http://example.test/made"),
+        ("X-WP-Total", "2"),
+    ];
     Ok(rest::response(201, &headers, &data))
 }
 
@@ -2692,25 +3122,64 @@ fn made(args: Vec<Value>) -> Answer {
 const QUERIES: [(&str, &str); 16] = [
     ("empty", "{}"),
     ("default", r#"{"post_type":"post"}"#),
-    ("any-page", r#"{"post_type":"page","post_status":"any","posts_per_page":1,"offset":0,"orderby":"ID","order":"ASC"}"#),
-    ("paged", r#"{"post_type":["post","page"],"post_status":"publish,draft","posts_per_page":2,"paged":2,"orderby":"title","order":"ASC"}"#),
-    ("all", r#"{"post_type":"page","posts_per_page":-1,"orderby":"menu_order title"}"#),
-    ("title", r#"{"post_type":"page","post_status":"any","title":" privacy policy "}"#),
-    ("regexp", r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"REGEXP","value":"^ab"}]}"#),
-    ("meta-or", r#"{"post_type":["post","page"],"post_status":"any","orderby":"ID","order":"ASC","meta_query":{"relation":"or","a":{"key":"_ext_hash","value":"xyz"},"b":{"key":"_ext_note","compare":"like","value":"_b%"}}}"#),
-    ("meta-not", r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"NOT REGEXP","value":"^abc"},{"key":"_ext_hash","compare":"!=","value":"zzz"}]}"#),
-    ("meta-exists", r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"EXISTS"}],"no_found_rows":true}"#),
-    ("meta-like", r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"NOT LIKE","value":"world"}]}"#),
+    (
+        "any-page",
+        r#"{"post_type":"page","post_status":"any","posts_per_page":1,"offset":0,"orderby":"ID","order":"ASC"}"#,
+    ),
+    (
+        "paged",
+        r#"{"post_type":["post","page"],"post_status":"publish,draft","posts_per_page":2,"paged":2,"orderby":"title","order":"ASC"}"#,
+    ),
+    (
+        "all",
+        r#"{"post_type":"page","posts_per_page":-1,"orderby":"menu_order title"}"#,
+    ),
+    (
+        "title",
+        r#"{"post_type":"page","post_status":"any","title":" privacy policy "}"#,
+    ),
+    (
+        "regexp",
+        r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"REGEXP","value":"^ab"}]}"#,
+    ),
+    (
+        "meta-or",
+        r#"{"post_type":["post","page"],"post_status":"any","orderby":"ID","order":"ASC","meta_query":{"relation":"or","a":{"key":"_ext_hash","value":"xyz"},"b":{"key":"_ext_note","compare":"like","value":"_b%"}}}"#,
+    ),
+    (
+        "meta-not",
+        r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"NOT REGEXP","value":"^abc"},{"key":"_ext_hash","compare":"!=","value":"zzz"}]}"#,
+    ),
+    (
+        "meta-exists",
+        r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"EXISTS"}],"no_found_rows":true}"#,
+    ),
+    (
+        "meta-like",
+        r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"NOT LIKE","value":"world"}]}"#,
+    ),
     ("trash", r#"{"post_type":"page","post_status":"trash"}"#),
     ("bogus", r#"{"post_status":"bogus","posts_per_page":"2"}"#),
-    ("nopaging", r#"{"nopaging":true,"posts_per_page":1,"post_status":["publish","PRIVATE"]}"#),
-    ("cat", r#"{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}"#),
+    (
+        "nopaging",
+        r#"{"nopaging":true,"posts_per_page":1,"post_status":["publish","PRIVATE"]}"#,
+    ),
+    (
+        "cat",
+        r#"{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}"#,
+    ),
     ("tag", r#"{"tag_id":"7"}"#),
 ];
 
 /// A post as the plugin answers it: its fields in `WP_Post`'s order.
 fn post_json(post: &query::Post) -> String {
-    let text = [&post.name, &post.title, &post.content, &post.excerpt, &post.date_gmt];
+    let text = [
+        &post.name,
+        &post.title,
+        &post.content,
+        &post.excerpt,
+        &post.date_gmt,
+    ];
     let text: Vec<String> = text.iter().map(|text| json::string(text)).collect();
     format!(
         "[{},{},{},{},{},{},{},{}]",
@@ -2750,7 +3219,11 @@ fn queried(args: Vec<Value>) -> Answer {
     let posts: Vec<String> = found.posts.iter().map(post_json).collect();
     let posts = format!("[{}]", posts.join(","));
     let (total, max) = (format!("{}", found.total), format!("{}", found.max_pages));
-    Ok(Value::Json(json::object(&[("posts", &posts), ("total", &total), ("max", &max)])))
+    Ok(Value::Json(json::object(&[
+        ("posts", &posts),
+        ("total", &total),
+        ("max", &max),
+    ])))
 }
 
 /// `GET /post/<id>`: `get_post( $id )`, its post null for none.
@@ -2772,11 +3245,17 @@ fn mailed(_: Vec<Value>) -> Answer {
         to: vec!["a@example.test".into(), "Bee <b@example.test>".into()],
         subject: "Hello".into(),
         body: "Hi there".into(),
-        headers: vec!["Cc: c@example.test".into(), "Reply-To: r@example.test".into()],
+        headers: vec![
+            "Cc: c@example.test".into(),
+            "Reply-To: r@example.test".into(),
+        ],
         attachments: Vec::new(),
     };
     match mail::send(&message) {
-        Ok(sent) => Ok(Value::Json(json::object(&[("sent", if sent { "true" } else { "false" })]))),
+        Ok(sent) => Ok(Value::Json(json::object(&[(
+            "sent",
+            if sent { "true" } else { "false" },
+        )]))),
         Err(e) => Ok(rest::error("ext_mail", &why(e), 500)),
     }
 }
@@ -2818,7 +3297,9 @@ fn parse_request(_: Vec<Value>) -> Answer {
 /// `(int)` of a query var's leading digits.
 fn int(value: &str) -> u64 {
     let digits = value.bytes().take_while(u8::is_ascii_digit);
-    digits.fold(0, |n, d| n.saturating_mul(10).saturating_add(u64::from(d - b'0')))
+    digits.fold(0, |n, d| {
+        n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+    })
 }
 
 /// `template_redirect` at 1, before `redirect_canonical()`: each map's
@@ -2921,21 +3402,34 @@ fn names() -> Result<String, SdkError> {
         ("is_tax", &[Text("ext_product_cat"), Int(952)]),
         ("is_tax", &[Text("ext_product_cat"), Int(951)]),
         ("is_tax", &[Text("ext_product_cat"), Text("clothing")]),
-        ("is_tax", &[Text("ext_product_cat"), List(&["clothing", "shirts"])]),
+        (
+            "is_tax",
+            &[Text("ext_product_cat"), List(&["clothing", "shirts"])],
+        ),
         ("is_tax", &[Text("ext_product_cat"), Text("0")]),
         ("is_tax", &[Text("ext_product_tag"), Text("blue")]),
         ("is_tax", &[Text("ext_product_tag"), Text("Blue")]),
         ("is_tax", &[Text("ext_product_cat"), Text("blue")]),
-        ("is_tax", &[List(&["ext_product_cat", "ext_product_tag"]), Text("blue")]),
+        (
+            "is_tax",
+            &[List(&["ext_product_cat", "ext_product_tag"]), Text("blue")],
+        ),
         ("is_tax", &[Text("post_format"), Text("post-format-aside")]),
         ("is_tax", &[Text("post_format"), Int(960)]),
-        ("is_tax", &[Text("post_format"), Text("post-format-gallery")]),
+        (
+            "is_tax",
+            &[Text("post_format"), Text("post-format-gallery")],
+        ),
     ];
     let mut lines = Vec::new();
     for (name, args) in tags {
         let values: Vec<Value> = args.iter().map(Named::value).collect();
         let shown: Vec<String> = args.iter().map(Named::shown).collect();
-        lines.push(format!("{name}({})={}", shown.join(","), context::is(name, &values)?));
+        lines.push(format!(
+            "{name}({})={}",
+            shown.join(","),
+            context::is(name, &values)?
+        ));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -2994,7 +3488,10 @@ fn types() -> Result<String, SdkError> {
     }
     for kind in ["ext_product", "ext_gadget", "ext_none"] {
         let found = context::get("get_post_type_archive_link", &[Value::from(kind)])?;
-        lines.push(format!("get_post_type_archive_link({kind})={}", link(found)));
+        lines.push(format!(
+            "get_post_type_archive_link({kind})={}",
+            link(found)
+        ));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -3008,7 +3505,10 @@ fn request_context(ctx: &str) -> Result<(), SdkError> {
             return Ok(());
         }
         let html = [("Content-Type", "text/html; charset=UTF-8")];
-        let body = format!("<h1>Under maintenance</h1><p>{}</p>\n", format::esc_html(&uri));
+        let body = format!(
+            "<h1>Under maintenance</h1><p>{}</p>\n",
+            format::esc_html(&uri)
+        );
         return rewrite::respond(503, &html, body.as_bytes());
     }
     if ctx == "types" {
@@ -3047,7 +3547,10 @@ fn request_context(ctx: &str) -> Result<(), SdkError> {
     }
     let id = context::get_the_id()?.map_or("false".into(), |id| id.to_string());
     lines.push(format!("get_the_ID={id}"));
-    lines.push(format!("get_queried_object_id={}", context::get_queried_object_id()?));
+    lines.push(format!(
+        "get_queried_object_id={}",
+        context::get_queried_object_id()?
+    ));
     let plain = [("Content-Type", "text/plain; charset=UTF-8")];
     rewrite::respond(200, &plain, format!("{}\n", lines.join("\n")).as_bytes())
 }
@@ -3139,7 +3642,10 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("protected", found_ids(r#"{"has_password":true}"#)),
                 ("open", found_ids(r#"{"has_password":false}"#)),
                 ("either", found_ids(r#"{"has_password":null}"#)),
-                ("pages_locked", found_ids(r#"{"has_password":1,"post_type":"page"}"#)),
+                (
+                    "pages_locked",
+                    found_ids(r#"{"has_password":1,"post_type":"page"}"#),
+                ),
             ]
         }
         "users" => {
@@ -3154,11 +3660,23 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ("reader_name", meta("display_name", 802)),
                 ("no_user", meta("display_name", 999)),
                 ("posts", counted(reads::count_user_posts(1, &["post"]))),
-                ("both", counted(reads::count_user_posts(801, &["post", "page"]))),
+                (
+                    "both",
+                    counted(reads::count_user_posts(801, &["post", "page"])),
+                ),
                 ("pages", context::get("count_user_posts", &pages)),
-                ("none", counted(reads::count_user_posts(802, &["post", "page"]))),
-                ("authors", reads::get_users(r#"{"has_published_posts":true,"number":10}"#)),
-                ("of_pages", reads::get_users(r#"{"has_published_posts":["page"],"number":10}"#)),
+                (
+                    "none",
+                    counted(reads::count_user_posts(802, &["post", "page"])),
+                ),
+                (
+                    "authors",
+                    reads::get_users(r#"{"has_published_posts":true,"number":10}"#),
+                ),
+                (
+                    "of_pages",
+                    reads::get_users(r#"{"has_published_posts":["page"],"number":10}"#),
+                ),
                 (
                     "by_id",
                     reads::get_users(
@@ -3196,7 +3714,10 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ("term", reads::get_term(812, "category")),
             ("other_kind", reads::get_term(812, "post_tag")),
             ("no_term", reads::get_term(999, "category")),
-            ("used", reads::get_terms(r#"{"taxonomy":"category","number":10}"#)),
+            (
+                "used",
+                reads::get_terms(r#"{"taxonomy":"category","number":10}"#),
+            ),
             (
                 "all",
                 reads::get_terms(
@@ -3209,7 +3730,10 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                     r#"{"taxonomy":["category"],"hide_empty":false,"number":10,"fields":"ids","orderby":"id","order":"DESC"}"#,
                 ),
             ),
-            ("used_tags", reads::get_terms(r#"{"taxonomy":"post_tag","number":10}"#)),
+            (
+                "used_tags",
+                reads::get_terms(r#"{"taxonomy":"post_tag","number":10}"#),
+            ),
             (
                 "all_tags",
                 reads::get_terms(
@@ -3218,7 +3742,9 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
             ),
             (
                 "children",
-                reads::get_terms(r#"{"taxonomy":"category","parent":811,"number":1,"fields":"ids"}"#),
+                reads::get_terms(
+                    r#"{"taxonomy":"category","parent":811,"number":1,"fields":"ids"}"#,
+                ),
             ),
             (
                 "top",
@@ -3237,7 +3763,9 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
     let (kind, id) = group.rsplit_once('-').unwrap_or((group, ""));
     let id: u64 = id.parse().unwrap_or_default();
     let numbered = |list: &[(&'static str, &str)], read: fn(&str) -> Result<u64, SdkError>| {
-        let each = list.iter().map(|(name, url)| (*name, read(url).map(|id| Value::Json(id.to_string()))));
+        let each = list
+            .iter()
+            .map(|(name, url)| (*name, read(url).map(|id| Value::Json(id.to_string()))));
         each.collect()
     };
     match kind {
@@ -3256,12 +3784,16 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
         "attachment" if group != "attachment-urls" => attachment_reads(id),
         "attachment" => numbered(&ATTACHMENT_URLS, attachments::url_to_postid),
         "thumbnail" => {
-            vec![("thumbnail", attachments::thumbnail_id(id).map(|id| Value::Json(id.to_string())))]
+            vec![(
+                "thumbnail",
+                attachments::thumbnail_id(id).map(|id| Value::Json(id.to_string())),
+            )]
         }
         "urls" => numbered(&URLS, urls::url_to_postid),
         "post" => {
             let field = |field| reads::get_post_field(field, id).map(Value::Text);
-            let title = reads::the_title_attribute(id).map(|title| title.map_or(Value::Null, Value::Text));
+            let title =
+                reads::the_title_attribute(id).map(|title| title.map_or(Value::Null, Value::Text));
             vec![
                 ("title_attribute", title),
                 ("title", field("post_title")),
@@ -3283,13 +3815,28 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
 
 /// The attachment URLs `attachment-urls` reads back, as the plugin names them.
 const ATTACHMENT_URLS: [(&str, &str); 8] = [
-    ("full", "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg"),
-    ("https", "https://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg"),
-    ("sized", "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo-300x200.jpg"),
+    (
+        "full",
+        "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg",
+    ),
+    (
+        "https",
+        "https://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg",
+    ),
+    (
+        "sized",
+        "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo-300x200.jpg",
+    ),
     ("path", "2026/11/PHOTO.JPG"),
     ("exact", "2026/11/photo.jpg"),
-    ("pdf", "http://127.0.0.1:8081/wp-content/uploads/2026/11/paper.pdf"),
-    ("elsewhere", "http://other.test/wp-content/uploads/2026/11/photo.jpg"),
+    (
+        "pdf",
+        "http://127.0.0.1:8081/wp-content/uploads/2026/11/paper.pdf",
+    ),
+    (
+        "elsewhere",
+        "http://other.test/wp-content/uploads/2026/11/photo.jpg",
+    ),
     ("empty", ""),
 ];
 
@@ -3302,7 +3849,10 @@ const BALANCED: [(&str, &str); 5] = [
     ("comment", "< !-- x --><b>1 < 2"),
 ];
 
-const HIDDEN_FILE: [(&str, &str); 1] = [("file", "http://127.0.0.1:8081/wp-content/uploads/2026/11/hidden.png")];
+const HIDDEN_FILE: [(&str, &str); 1] = [(
+    "file",
+    "http://127.0.0.1:8081/wp-content/uploads/2026/11/hidden.png",
+)];
 
 /// What attachment `id` reads as, as the plugin prints it: a size as its
 /// URL, width, height and whether it stands in, `false` for none.
@@ -3321,7 +3871,10 @@ fn attachment_reads(id: u64) -> Vec<(&'static str, Read)> {
         .and_then(|url| attachments::url_to_postid(&url.unwrap_or_default()));
     let large = [("class", "x y"), ("loading", "")];
     vec![
-        ("url", url.map(|url| url.map_or(Value::Bool(false), Value::Text))),
+        (
+            "url",
+            url.map(|url| url.map_or(Value::Bool(false), Value::Text)),
+        ),
         ("link", linked(reads::get_permalink(id))),
         ("back", back.map(|id| Value::Json(id.to_string()))),
         ("thumbnail", src(Size::Named("thumbnail"))),
@@ -3332,10 +3885,22 @@ fn attachment_reads(id: u64) -> Vec<(&'static str, Read)> {
         ("unknown", src(Size::Named("unknown"))),
         ("box", src(Size::Sides(100, 100))),
         ("wide", src(Size::Sides(600, 0))),
-        ("metadata", attachments::metadata(id).map(|found| found.map_or(Value::Bool(false), Value::Json))),
-        ("image", attachments::image(id, Size::Named("thumbnail"), &[]).map(Value::Text)),
-        ("image_large", attachments::image(id, Size::Named("large"), &large).map(Value::Text)),
-        ("image_box", attachments::image(id, Size::Sides(300, 300), &[]).map(Value::Text)),
+        (
+            "metadata",
+            attachments::metadata(id).map(|found| found.map_or(Value::Bool(false), Value::Json)),
+        ),
+        (
+            "image",
+            attachments::image(id, Size::Named("thumbnail"), &[]).map(Value::Text),
+        ),
+        (
+            "image_large",
+            attachments::image(id, Size::Named("large"), &large).map(Value::Text),
+        ),
+        (
+            "image_box",
+            attachments::image(id, Size::Sides(300, 300), &[]).map(Value::Text),
+        ),
     ]
 }
 
@@ -3344,7 +3909,10 @@ const URLS: [(&str, &str); 29] = [
     ("p", "http://127.0.0.1:8081/?p=1"),
     ("page_id", "http://127.0.0.1:8081/?page_id=2"),
     ("no_post", "http://127.0.0.1:8081/?p=999"),
-    ("attachment_id", "http://127.0.0.1:8081/?x=1&attachment_id=5"),
+    (
+        "attachment_id",
+        "http://127.0.0.1:8081/?x=1&attachment_id=5",
+    ),
     ("zero", "http://127.0.0.1:8081/?p=0"),
     ("name", "http://127.0.0.1:8081/hello-world/"),
     ("unslashed", "http://127.0.0.1:8081/hello-world"),
@@ -3545,7 +4113,11 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
 /// core's own coming first, and its query vars.
 fn front_routes() -> Result<(), SdkError> {
     let rules = [
-        ("ext-([a-z]+?)([0-9]+)?\\.xml$", "index.php?ext_map=$matches[1]&ext_n=$matches[2]", true),
+        (
+            "ext-([a-z]+?)([0-9]+)?\\.xml$",
+            "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+            true,
+        ),
         ("ext\\.css$", "index.php?ext_style=1", true),
         ("ext-late/?$", "index.php?ext_late=1", true),
         ("ext-early$", "index.php?ext_early=1", true),
@@ -3555,7 +4127,16 @@ fn front_routes() -> Result<(), SdkError> {
     for (regex, query, top) in rules {
         rewrite::add_rule(regex, query, top)?;
     }
-    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life"] {
+    for name in [
+        "ext_map",
+        "ext_n",
+        "ext_style",
+        "ext_late",
+        "ext_early",
+        "ext_reads",
+        "ext_ctx",
+        "ext_life",
+    ] {
         rewrite::add_query_var(name)?;
     }
     Ok(())
@@ -3694,12 +4275,17 @@ fn page_template(args: Vec<Value>) -> Answer {
     };
     let head = part(plugin_templates::ThemePartKind::Header);
     let foot = part(plugin_templates::ThemePartKind::Footer);
-    text(format!("{head}<main class=\"ext-template\">{file}</main>{foot}"))
+    text(format!(
+        "{head}<main class=\"ext-template\">{file}</main>{foot}"
+    ))
 }
 
 /// The theme's parts as an extension that is not in a page asks for them.
 fn part_round(_: Vec<Value>) -> Answer {
-    use plugin_templates::{ThemePartKind::{Footer, Header}, theme_part};
+    use plugin_templates::{
+        ThemePartKind::{Footer, Header},
+        theme_part,
+    };
     rounds(&[
         &theme_part(Header, None),
         &theme_part(Header, Some("bytes")),
@@ -3726,12 +4312,28 @@ fn block_template_list() -> Result<(), SdkError> {
     use hyscribe_sdk::block_templates::{self, TemplateArgs};
     macro_rules! file {
         ($slug:literal) => {
-            include_bytes!(concat!("../../../../reference/plugins/hyscribe-test/templates/", $slug, ".html"))
+            include_bytes!(concat!(
+                "../../../../reference/plugins/hyscribe-test/templates/",
+                $slug,
+                ".html"
+            ))
         };
     }
     let templates: [(&str, &str, &str, &[&str], &[u8]); 6] = [
-        ("single-ext_product", "Single Product", "Displays a single product.", &[], file!("single-ext_product")),
-        ("archive-ext_product", "Product Catalog", "Displays the products.", &[], file!("archive-ext_product")),
+        (
+            "single-ext_product",
+            "Single Product",
+            "Displays a single product.",
+            &[],
+            file!("single-ext_product"),
+        ),
+        (
+            "archive-ext_product",
+            "Product Catalog",
+            "Displays the products.",
+            &[],
+            file!("archive-ext_product"),
+        ),
         (
             "taxonomy-ext_product_cat",
             "Products by Category",
@@ -3739,9 +4341,27 @@ fn block_template_list() -> Result<(), SdkError> {
             &[],
             file!("taxonomy-ext_product_cat"),
         ),
-        ("page-ext-cart", "Page: Cart", "The cart.", &["page"], file!("page-ext-cart")),
-        ("404", "Shop 404", "Not shown: the theme has its own.", &[], file!("404")),
-        ("ext-landing", "Landing", "A landing page.", &["page", "ext_product"], file!("ext-landing")),
+        (
+            "page-ext-cart",
+            "Page: Cart",
+            "The cart.",
+            &["page"],
+            file!("page-ext-cart"),
+        ),
+        (
+            "404",
+            "Shop 404",
+            "Not shown: the theme has its own.",
+            &[],
+            file!("404"),
+        ),
+        (
+            "ext-landing",
+            "Landing",
+            "A landing page.",
+            &["page", "ext_product"],
+            file!("ext-landing"),
+        ),
     ];
     for (slug, title, description, post_types, content) in templates {
         let args = TemplateArgs {
@@ -3800,13 +4420,26 @@ fn life(hook: &str) -> Answer {
     // What each hook lets it answer with, shown as the host answers.
     if mode == "answers" {
         let body = format!("{:?}", rewrite::respond(200, &[], b""));
-        let moved = format!("{:?}", rewrite::redirect("/ext-life-moved", 302, "HyScribe Test"));
+        let moved = format!(
+            "{:?}",
+            rewrite::redirect("/ext-life-moved", 302, "HyScribe Test")
+        );
         let line = format!("{before}{hook} {body} {moved}\n");
         options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
         return Ok(Value::Null);
     }
-    let names = ["wp_loaded", "parse_request", "send_headers", "wp", "template_redirect", "shutdown"];
-    let seen: Vec<String> = names.iter().map(|name| hooks::did_action(name).to_string()).collect();
+    let names = [
+        "wp_loaded",
+        "parse_request",
+        "send_headers",
+        "wp",
+        "template_redirect",
+        "shutdown",
+    ];
+    let seen: Vec<String> = names
+        .iter()
+        .map(|name| hooks::did_action(name).to_string())
+        .collect();
     let line = format!("{before}{hook} {}\n", seen.join(","));
     options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
     if mode == "loaded" && hook == "wp_loaded" || mode == "wp" && hook == "wp" {
@@ -3867,7 +4500,10 @@ fn life_wp(_: Vec<Value>) -> Answer {
 /// `shutdown` at priority 0, as WooCommerce sends its cart cookies from it:
 /// only the `send-` modes act here, the log is the other callback's.
 fn life_shutdown0(_: Vec<Value>) -> Answer {
-    match rewrite::query_var("ext_life").as_deref().and_then(|mode| mode.strip_prefix("send-")) {
+    match rewrite::query_var("ext_life")
+        .as_deref()
+        .and_then(|mode| mode.strip_prefix("send-"))
+    {
         Some(sending) => life_send("shutdown0", sending),
         None => Ok(Value::Null),
     }
@@ -3882,13 +4518,18 @@ fn life_shutdown(_: Vec<Value>) -> Answer {
 fn random_round(_: Vec<Value>) -> Answer {
     let password = |special, extra| {
         random::wp_generate_password(200, special, extra).map(|password| {
-            let mut odd: Vec<char> = password.chars().filter(|c| !c.is_ascii_alphanumeric()).collect();
+            let mut odd: Vec<char> = password
+                .chars()
+                .filter(|c| !c.is_ascii_alphanumeric())
+                .collect();
             odd.sort_unstable();
             odd.dedup();
             (password.len(), odd.into_iter().collect::<String>())
         })
     };
-    let drawn = (0..200).map(|_| random::wp_rand(-3, 2)).collect::<Result<Vec<_>, _>>();
+    let drawn = (0..200)
+        .map(|_| random::wp_rand(-3, 2))
+        .collect::<Result<Vec<_>, _>>();
     let range = drawn.map(|drawn| (drawn.iter().min().copied(), drawn.iter().max().copied()));
     let uuid = random::wp_generate_uuid4().map(|uuid| {
         let variant = uuid.get(19..20).is_some_and(|v| "89ab".contains(v));
@@ -3917,7 +4558,14 @@ fn place_uploads() -> Result<(), SdkError> {
     let file = "ext-placeholder.png";
     uploads::copy_file("assets/placeholder.png", file)?;
     let url = match urls::wp_upload_dir(None)? {
-        Value::Json(json) => json.split("\"url\":\"").nth(1).unwrap_or_default().split('"').next().unwrap_or_default().replace("\\/", "/"),
+        Value::Json(json) => json
+            .split("\"url\":\"")
+            .nth(1)
+            .unwrap_or_default()
+            .split('"')
+            .next()
+            .unwrap_or_default()
+            .replace("\\/", "/"),
         _ => String::new(),
     };
     let attachment = json::object(&[
@@ -3953,17 +4601,23 @@ fn rounds(steps: &[&dyn Debug]) -> Answer {
 /// The top level admin page: its own markup and a nonce field with the
 /// referer's (SDK 0.8).
 fn top_page(_: Vec<Value>) -> Answer {
-    let field = hyscribe_sdk::wp::wp_nonce_field("hyscribe_test-options", "_wpnonce", true).map_err(why)?;
+    let field =
+        hyscribe_sdk::wp::wp_nonce_field("hyscribe_test-options", "_wpnonce", true).map_err(why)?;
     let forms = match switched().as_deref() {
         Some("forms") => forms_page().map_err(why)?,
         _ => String::new(),
     };
-    text(format!("<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{field}{forms}</div>"))
+    text(format!(
+        "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{field}{forms}</div>"
+    ))
 }
 
 /// Its submenu page.
 fn sub_page(_: Vec<Value>) -> Answer {
-    text("<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>".into())
+    text(
+        "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
+            .into(),
+    )
 }
 
 /// The settings page under Settings: a form of the settings API, as the
@@ -4007,13 +4661,17 @@ fn more(_: Vec<Value>) -> Answer {
 /// refused it.
 fn admin_page(_: Vec<Value>) -> Answer {
     let refused = admin::settings_fields("ext_other").is_err();
-    text(format!("<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"))
+    text(format!(
+        "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"
+    ))
 }
 
 /// `ext_title`'s sanitize callback: letters, digits and spaces only.
 fn sanitize(args: Vec<Value>) -> Answer {
     let given = first(&args);
-    let kept = given.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ');
+    let kept = given
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ');
     text(kept.collect())
 }
 
@@ -4189,7 +4847,13 @@ fn insert_posts() -> Result<(), SdkError> {
         r#"{"post_type":"ext_item","post_status":"publish","post_title":"Contact form 1","post_content":"<p onclick=\"x()\">It\\'s [text* your-name]</p>","meta_input":{"_ext":"form"}}"#,
     )?;
     let post = ObjectKind::Post;
-    meta::add(post, first, "_ext_time", &clock::current_time("mysql", false)?, false)?;
+    meta::add(
+        post,
+        first,
+        "_ext_time",
+        &clock::current_time("mysql", false)?,
+        false,
+    )?;
     let unix = clock::current_time("timestamp", true)?;
     meta::add(post, first, "_ext_unix", &unix, false)?;
     posts::insert(r#"{"post_type":"ext_item"}"#).map(drop)
@@ -4213,7 +4877,9 @@ fn posts_round(_: Vec<Value>) -> Answer {
         &clock::current_time("mysql", true),
         &clock::current_time("fail", false),
         &clock::current_time("bytes", false),
-        &posts::update(r#"{"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}}"#),
+        &posts::update(
+            r#"{"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}}"#,
+        ),
         &posts::update(r#"{"ID":5}"#),
         &posts::update(r#"{"ID":1}"#),
         &posts::update(r#"{"ID":72}"#),
@@ -4266,7 +4932,10 @@ fn edit_posts() -> Result<(), SdkError> {
     let first = posts::insert(
         r#"{"post_type":"ext_note","post_status":"publish","post_title":"First note","post_content":"One","meta_input":{"_ext":"a"}}"#,
     )?;
-    update(first, r#","post_title":"First note, edited","post_name":"","meta_input":{"_ext":"b"}"#)?;
+    update(
+        first,
+        r#","post_title":"First note, edited","post_name":"","meta_input":{"_ext":"b"}"#,
+    )?;
     update(first, r#","post_content":"Two""#)?;
     update(first, "")?;
     let second = posts::insert(r#"{"post_type":"ext_note","post_title":"Second note"}"#)?;
@@ -4274,7 +4943,9 @@ fn edit_posts() -> Result<(), SdkError> {
     posts::trash(second)?;
     posts::untrash(second)?;
     posts::delete(second, true)?;
-    let third = posts::insert(r#"{"post_type":"ext_note","post_status":"publish","post_title":"Third note"}"#)?;
+    let third = posts::insert(
+        r#"{"post_type":"ext_note","post_status":"publish","post_title":"Third note"}"#,
+    )?;
     update(third, r#","post_content":"Edited""#)?;
     posts::delete(third, false)?;
     posts::trash(first).map(drop)
@@ -4285,7 +4956,11 @@ fn edit_posts() -> Result<(), SdkError> {
 fn edit_user_options() -> Result<(), SdkError> {
     user_options::update("ext", &"site".into(), false)?;
     user_options::update("ext_title", &"global".into(), true)?;
-    let read = [user_options::get("ext")?, user_options::get("ext_title")?, user_options::get("ext_locale")?];
+    let read = [
+        user_options::get("ext")?,
+        user_options::get("ext_title")?,
+        user_options::get("ext_locale")?,
+    ];
     let shown: Vec<String> = read.iter().map(|value| shown(value.as_ref())).collect();
     options::add("ext_locale", &Value::Text(shown.join("|")), None).map(drop)
 }
@@ -4340,12 +5015,30 @@ fn record_dates() -> Result<(), SdkError> {
         text(dates::wp_date("D, d M Y g:i a l F jS", Some(summer))?),
         Some(dates::date_i18n("Y-m-d H:i:s T", Some(winter), false)?),
         Some(dates::date_i18n("U", Some(winter), true)?),
-        text(dates::get_date_from_gmt("2027-01-01 00:00:00", "Y-m-d H:i:s")?),
-        text(dates::get_date_from_gmt("2026-07-02 12:30:00", "D, d M Y H:i")?),
-        text(dates::get_gmt_from_date("2027-01-01 00:00:00", "Y-m-d H:i:s")?),
-        text(dates::get_gmt_from_date("2026-07-02T12:30:00+02:00", "Y-m-d H:i:s")?),
-        text(dates::get_gmt_from_date("2026-11-01 01:30:00", "Y-m-d H:i:s")?),
-        text(dates::get_gmt_from_date("2026-03-08 02:30:00", "Y-m-d H:i:s")?),
+        text(dates::get_date_from_gmt(
+            "2027-01-01 00:00:00",
+            "Y-m-d H:i:s",
+        )?),
+        text(dates::get_date_from_gmt(
+            "2026-07-02 12:30:00",
+            "D, d M Y H:i",
+        )?),
+        text(dates::get_gmt_from_date(
+            "2027-01-01 00:00:00",
+            "Y-m-d H:i:s",
+        )?),
+        text(dates::get_gmt_from_date(
+            "2026-07-02T12:30:00+02:00",
+            "Y-m-d H:i:s",
+        )?),
+        text(dates::get_gmt_from_date(
+            "2026-11-01 01:30:00",
+            "Y-m-d H:i:s",
+        )?),
+        text(dates::get_gmt_from_date(
+            "2026-03-08 02:30:00",
+            "Y-m-d H:i:s",
+        )?),
         dates::mysql2date("Y-m-d g:i A", "2026-07-02 12:30:00", true)?,
         dates::mysql2date("U", "2026-07-02 12:30:00", true)?,
         dates::mysql2date("G", "2027-01-01 00:00:00", true)?,
@@ -4466,8 +5159,12 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(Query::new().var("fail", "1").posts()),
         &ids(raw_query::posts("5")),
         &ids(raw_query::posts("{")),
-        &ids(raw_query::posts(r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":"_ext"}"#)),
-        &ids(raw_query::posts(r#"{"meta_query":{"a":{"b":{"key":"_secret"}}}}"#)),
+        &ids(raw_query::posts(
+            r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":"_ext"}"#,
+        )),
+        &ids(raw_query::posts(
+            r#"{"meta_query":{"a":{"b":{"key":"_secret"}}}}"#,
+        )),
         &ids(raw_query::posts(r#"{"meta_key":["_ext","_secret"]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":[{"key":5}]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":"x"}"#)),
@@ -4668,9 +5365,8 @@ fn in_init() -> String {
     let post = ObjectKind::Post;
     let long_type = "ext_item_named_too_long";
     let long_taxonomy = "ext_kind_named_far_too_long_for_wp";
-    let page = |slug, parent| {
-        admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
-    };
+    let page =
+        |slug, parent| admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None);
     let steps: &[&dyn Debug] = &[
         &posts::insert("{}"),
         &clock::time(),
@@ -4985,13 +5681,31 @@ fn routes() -> Result<(), SdkError> {
         ("/fail", &["GET"], open, Cb::Fail, "{}"),
         ("/made", &["POST"], open, Cb::Made, value),
         ("/trap", &["GET", "POST"], open, Cb::Trap, "{}"),
-        ("/query/(?P<case>[a-z-]+)", &["GET"], open, Cb::Queried, "{}"),
+        (
+            "/query/(?P<case>[a-z-]+)",
+            &["GET"],
+            open,
+            Cb::Queried,
+            "{}",
+        ),
         ("/post/(?P<id>\\d+)", &["GET"], open, Cb::GotPost, "{}"),
         ("/mail", &["POST"], open, Cb::Mailed, "{}"),
         ("/form", &["POST"], open, Cb::Form, "{}"),
         ("/context", &["GET"], open, Cb::ContextRoute, "{}"),
-        ("/basics/(?P<part>[a-z]+)", &["GET", "POST"], open, Cb::BasicsRoute, "{}"),
-        ("/user-meta/(?P<id>\\d+)", &["GET"], open, Cb::UserMetaRoute, "{}"),
+        (
+            "/basics/(?P<part>[a-z]+)",
+            &["GET", "POST"],
+            open,
+            Cb::BasicsRoute,
+            "{}",
+        ),
+        (
+            "/user-meta/(?P<id>\\d+)",
+            &["GET"],
+            open,
+            Cb::UserMetaRoute,
+            "{}",
+        ),
     ];
     for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
@@ -5001,15 +5715,50 @@ fn routes() -> Result<(), SdkError> {
 
 fn admin_pages() -> Result<(), SdkError> {
     let top = "hyscribe-test-top";
-    admin::add_menu_page("HyScribe Test", "HyScribe Test", "read", top, Cb::TopPage, "", None)?;
+    admin::add_menu_page(
+        "HyScribe Test",
+        "HyScribe Test",
+        "read",
+        top,
+        Cb::TopPage,
+        "",
+        None,
+    )?;
     let tools = "HyScribe Test Tools";
-    admin::add_submenu_page(top, tools, "Tools", "manage_options", "hyscribe-test-sub", Cb::SubPage, None)?;
+    admin::add_submenu_page(
+        top,
+        tools,
+        "Tools",
+        "manage_options",
+        "hyscribe-test-sub",
+        Cb::SubPage,
+        None,
+    )?;
     let settings = "HyScribe Test Settings";
-    admin::add_options_page(settings, "HyScribe Test", "manage_options", "hyscribe-test", Cb::SettingsPage)?;
+    admin::add_options_page(
+        settings,
+        "HyScribe Test",
+        "manage_options",
+        "hyscribe-test",
+        Cb::SettingsPage,
+    )?;
     let title = "HyScribe Test Admin";
-    admin::add_menu_page(title, title, "manage_options", "hyscribe-test-admin", Cb::AdminPage, "", None)?;
+    admin::add_menu_page(
+        title,
+        title,
+        "manage_options",
+        "hyscribe-test-admin",
+        Cb::AdminPage,
+        "",
+        None,
+    )?;
     let string = "{\"type\":\"string\"}";
-    admin::register_setting("hyscribe_test", "ext_title", string, Some(Cb::Sanitize.into()))?;
+    admin::register_setting(
+        "hyscribe_test",
+        "ext_title",
+        string,
+        Some(Cb::Sanitize.into()),
+    )?;
     let (main, page) = ("hyscribe_test_main", "hyscribe-test");
     // Each added twice: the second takes the first one's place.
     for _ in 0..2 {
@@ -5019,7 +5768,14 @@ fn admin_pages() -> Result<(), SdkError> {
     }
     admin::add_settings_section("hyscribe_test_more", "", None, page)?;
     let class = "{\"class\":\"ext-row\"}";
-    admin::add_settings_field("ext_more", "More", Cb::More, page, "hyscribe_test_more", class)?;
+    admin::add_settings_field(
+        "ext_more",
+        "More",
+        Cb::More,
+        page,
+        "hyscribe_test_more",
+        class,
+    )?;
     admin::add_settings_section("hyscribe_test_empty", "Empty", None, page)
 }
 
@@ -5070,18 +5826,35 @@ impl Plugin for Guest {
             ("admin_notices", Cb::AdminNotices),
             ("all_admin_notices", Cb::AllAdminNotices),
             ("admin_footer", Cb::AdminFooter),
-            ("admin_print_styles-toplevel_page_hyscribe-test-top", Cb::PageStyles),
-            ("admin_print_scripts-toplevel_page_hyscribe-test-top", Cb::PageScripts),
+            (
+                "admin_print_styles-toplevel_page_hyscribe-test-top",
+                Cb::PageStyles,
+            ),
+            (
+                "admin_print_scripts-toplevel_page_hyscribe-test-top",
+                Cb::PageScripts,
+            ),
             ("admin_head-toplevel_page_hyscribe-test-top", Cb::PageHead),
-            ("admin_print_footer_scripts-toplevel_page_hyscribe-test-top", Cb::PageFooterScripts),
-            ("admin_footer-toplevel_page_hyscribe-test-top", Cb::PageFooter),
+            (
+                "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
+                Cb::PageFooterScripts,
+            ),
+            (
+                "admin_footer-toplevel_page_hyscribe-test-top",
+                Cb::PageFooter,
+            ),
             ("admin_head-plugins.php", Cb::CoreHead),
             ("admin_footer-plugins.php", Cb::CoreFooter),
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }
-        hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
-            .map_err(why)?;
+        hooks::on_filter(
+            "plugin_action_links_hyscribe-test/hyscribe-test.php",
+            Cb::ActionLinks,
+            10,
+            1,
+        )
+        .map_err(why)?;
         hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
         hooks::on_filter("ext_users", Cb::Users, 10, 1).map_err(why)?;
         for (hook, callback) in [
@@ -5125,7 +5898,8 @@ impl Plugin for Guest {
             content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
             // A store's own categories, which its term writes reach.
             let hierarchical = r#"{"hierarchical":true}"#;
-            content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical).map_err(why)?;
+            content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical)
+                .map_err(why)?;
             // Taxonomies whose counts the extension's own callbacks make.
             let tally = r#"{"update_count_callback":"ext_tally_count"}"#;
             content::register_taxonomy("ext_tally", &["ext_note".into()], tally).map_err(why)?;
@@ -5140,7 +5914,10 @@ impl Plugin for Guest {
         front_routes().map_err(why)?;
         image_size_list().map_err(why)?;
         widget_and_template().map_err(why)?;
-        if let Ok(Some(Value::Text(mode))) = options::get("ext_probe") {
+        // Other values of the option are the page the `untrash` state reuses.
+        if let Ok(Some(Value::Text(mode))) = options::get("ext_probe")
+            && matches!(mode.as_str(), "widgets" | "templates")
+        {
             return Err(probe(&mode));
         }
         if matches!(options::get("ext_templates"), Ok(Some(_))) {
@@ -5194,8 +5971,10 @@ impl Plugin for Guest {
                     Some("index-early") => index_round(db::drop_index(INDEX)),
                     // A write to WordPress's tables first, whose transaction
                     // an index build would wait on.
-                    Some(written @ ("index-after-page" | "index-after-term" | "index-after-edit"
-                    | "index-after-trash" | "index-after-option")) => {
+                    Some(
+                        written @ ("index-after-page" | "index-after-term" | "index-after-edit"
+                        | "index-after-trash" | "index-after-option"),
+                    ) => {
                         match written {
                             "index-after-page" => shop_page("shop", "Shop", "").map(drop),
                             "index-after-term" => terms::delete("ext_cat", 5).map(drop),
@@ -5218,10 +5997,14 @@ impl Plugin for Guest {
                     // What the locale calls answer where an action asks.
                     Some("locale") => {
                         let answered = Value::Text(locales().map_err(why)?);
-                        options::add("ext_locale", &answered, None).map(drop).map_err(why)
+                        options::add("ext_locale", &answered, None)
+                            .map(drop)
+                            .map_err(why)
                     }
                     Some("usermeta-write") => write_user_meta().map_err(why),
-                    Some("unsent") => options::set("ext_ran", &unsent(), None).map(drop).map_err(why),
+                    Some("unsent") => options::set("ext_ran", &unsent(), None)
+                        .map(drop)
+                        .map_err(why),
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
                     Some("uploads") => place_uploads().map_err(why),
@@ -5241,16 +6024,22 @@ impl Plugin for Guest {
                             posts::insert(r#"{"post_type":"page","tax_input":{}}"#),
                             posts::insert(r#"{"post_type":"page","meta_input":{"_other":1}}"#),
                         ];
-                        let page = posts::insert(r#"{"post_type":"page","post_status":"draft","post_author":2,"meta_input":{"_ext":"a"}}"#);
+                        let page = posts::insert(
+                            r#"{"post_type":"page","post_status":"draft","post_author":2,"meta_input":{"_ext":"a"}}"#,
+                        );
                         let kept = format!("{refused:?} {page:?}");
-                        options::add("ext_locale", &Value::Text(kept), None).map(drop).map_err(why)
+                        options::add("ext_locale", &Value::Text(kept), None)
+                            .map(drop)
+                            .map_err(why)
                     }
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // What the introspection calls answer where an action asks.
                     Some("shape") => {
                         let shape = shape_round(&[Value::Null, "ext_fields".into(), "v5".into()]);
-                        options::add("ext_locale", &shape?, None).map(drop).map_err(why)
+                        options::add("ext_locale", &shape?, None)
+                            .map(drop)
+                            .map_err(why)
                     }
                     // A statement first holds what `dbDelta()` would wait on.
                     Some("late") => {
@@ -5280,9 +6069,7 @@ impl Plugin for Guest {
         options::set("ext", &Value::Text(previous.into()), None).map_err(why)?;
         match switched().as_deref() {
             // Its cache emptied, as a plugin's upgrade does.
-            Some("table") => log_table()
-                .and_then(|_| db::truncate(LOG))
-                .map_err(why),
+            Some("table") => log_table().and_then(|_| db::truncate(LOG)).map_err(why),
             // Its page again, as a store plugin's update does.
             Some("shop") => shop_page("shop", "Shop", "").map(drop).map_err(why),
             Some("index") => index_round(db::add_index(INDEX)),
@@ -5297,7 +6084,9 @@ impl Plugin for Guest {
             Some("table") => db::drop(LOG).map_err(why),
             Some("shop") => {
                 let page = posts::insert(r#"{"post_type":"page"}"#);
-                options::add("ext_locale", &Value::Text(format!("{page:?}")), None).map(drop).map_err(why)
+                options::add("ext_locale", &Value::Text(format!("{page:?}")), None)
+                    .map(drop)
+                    .map_err(why)
             }
             Some("index") => index_round(db::drop_index(INDEX)),
             Some("held") => db::transaction(|_| db::drop(LOG)).map_err(why),

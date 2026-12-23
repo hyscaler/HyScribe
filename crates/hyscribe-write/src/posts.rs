@@ -918,7 +918,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => post.guid.clone(),
+            Some(post) => hyscribe_kses::esc_url(&post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };

@@ -1597,14 +1597,12 @@ impl hyscribe_ext::Site for Live {
         given(postarr, &mut args);
         let meta = meta_input(postarr);
         let post_type = match new {
-            NewPost::Own(registered, taxonomies, terms) => {
+            NewPost::Own(own, terms) => {
                 let terms = terms
                     .iter()
                     .map(|(own, given)| (self::registered(own), given.clone()));
                 args.registered_terms = terms.collect();
-                let post_type = PostType::registered(&args.post_type, registered);
-                let taxonomies = taxonomies.iter().map(self::registered).collect();
-                Some(post_type.map_err(failed)?.with_taxonomies(taxonomies))
+                Some(own_type(own)?)
             }
             NewPost::Page => None,
         };

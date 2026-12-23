@@ -76,10 +76,10 @@ pub struct OwnTaxonomy {
 /// The new post a `posts.insert` writes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NewPost {
-    /// Of a type the extension registered, with `$args`, the taxonomies
-    /// registered for it, and the terms of its own taxonomies `tax_input`
-    /// gives that the user may assign.
-    Own(Value, Vec<OwnTaxonomy>, Vec<(OwnTaxonomy, Value)>),
+    /// Of a type the extension registered, with its taxonomies and post
+    /// statuses, and the terms of its own taxonomies `tax_input` gives that
+    /// the user may assign.
+    Own(OwnType, Vec<(OwnTaxonomy, Value)>),
     /// A page, under `[capabilities] core_posts`.
     Page,
 }

@@ -1761,7 +1761,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         served(state, site.as_ref())?;
         meta_input(state, entries)?;
         let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
-        let new = NewPost::Own(own.args, own.taxonomies, terms);
+        let new = NewPost::Own(own, terms);
         wrote(state);
         return site.insert_post(&postarr, &new).map_err(failed);
     }

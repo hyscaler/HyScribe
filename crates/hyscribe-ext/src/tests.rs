@@ -629,14 +629,14 @@ impl Site for TestSite {
         let json = |value| String::from_utf8(hyscribe_phpser::json_encode(value).unwrap()).unwrap();
         let postarr = json(postarr);
         match new {
-            NewPost::Own(registered, _, terms) => {
+            NewPost::Own(registered, terms) => {
                 let terms = terms
                     .iter()
                     .map(|(own, terms)| format!("{} {}", own.name, json(terms)));
                 let terms: Vec<String> = terms.collect();
                 self.note(format!(
                     "insert {postarr} as {} {terms:?}",
-                    json(registered)
+                    json(&registered.args)
                 ));
             }
             NewPost::Page => self.note(format!("insert page {postarr}")),

@@ -323,8 +323,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
-        let public = NewPost::Own(json(r#"{"public":true}"#), Vec::new(), Vec::new());
-        let queried = NewPost::Own(json(r#"{"query_var":"x"}"#), Vec::new(), Vec::new());
+        let own = |args: &str| OwnType {
+            name: "ext_item".into(),
+            args: json(args),
+            taxonomies: Vec::new(),
+            statuses: Vec::new(),
+        };
+        let public = NewPost::Own(own(r#"{"public":true}"#), Vec::new());
+        let queried = NewPost::Own(own(r#"{"query_var":"x"}"#), Vec::new());
         let posts = [
             online.insert_post(&draft, &queried),
             online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
@@ -521,7 +527,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         statuses: Vec::new(),
     };
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
-    let new = NewPost::Own(own.args.clone(), own.taxonomies.clone(), Vec::new());
+    let new = NewPost::Own(own.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
@@ -540,7 +546,20 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.log_in(1, true);
     let id = insert(&draft, &new).await.unwrap();
     assert_eq!(read(id).await.unwrap().unwrap().author, 1);
-    // So is a REST route's, and the other writes follow.
+    // A status the extension registered is served on an insert, and one it
+    // did not register is not.
+    let on_hold = json(r#"{"post_type":"ext_item","post_title":"A","post_status":"ext_hold"}"#);
+    let refused = insert(&on_hold, &new).await.unwrap_err();
+    assert!(refused.contains("did not register"), "{refused}");
+    let registered = OwnType {
+        statuses: vec!["ext_hold".into()],
+        ..own.clone()
+    };
+    let kept = insert(&on_hold, &NewPost::Own(registered, Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(read(kept).await.unwrap().unwrap().status, "ext_hold");
+    // A REST route's user writes too, and the other writes follow.
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));

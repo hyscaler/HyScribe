@@ -1228,4 +1228,201 @@ mod tests {
         assert_eq!(page_by_path(&parts, &pages), Some(&page));
         assert_eq!(page_by_path_of(&parts, &pages, "post"), Some(&posted));
     }
+
+    /// The test extension's rules, as the plugin it stands in for adds them
+    /// on `init`.
+    fn front_rules() -> Vec<Registered> {
+        let rule = |regex: &str, query: &str, top| {
+            Registered::Rule(AddedRule {
+                regex: regex.into(),
+                query: query.into(),
+                top,
+            })
+        };
+        vec![
+            rule(
+                "ext-([a-z]+?)([0-9]+)?\\.xml$",
+                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+                true,
+            ),
+            rule("ext\\.css$", "index.php?ext_style=1", true),
+            rule("ext-late/?$", "index.php?ext_late=1", true),
+            rule("ext-early$", "index.php?ext_early=1", true),
+            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+        ]
+    }
+
+    /// The shop's post types and taxonomies of the test extension's
+    /// `ext_catalog` state, then its rules.
+    fn catalog() -> Vec<Registered> {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let product = ["ext_product".to_string()];
+        let taxonomy =
+            |name, args| Registered::Taxonomy(Taxonomy::registered(name, &product, &json(args)));
+        let kind = |name, args| Registered::PostType(PostType::registered(name, &json(args)));
+        let mut registered = vec![
+            taxonomy(
+                "ext_product_cat",
+                r#"{"hierarchical":true,"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
+            ),
+            taxonomy(
+                "ext_product_tag",
+                r#"{"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
+            ),
+            taxonomy(
+                "ext_cat_plain",
+                r#"{"hierarchical":true,"rewrite":{"slug":"ext-cat-plain"}}"#,
+            ),
+            taxonomy("ext_cat_off", r#"{"hierarchical":true,"rewrite":false}"#),
+            taxonomy(
+                "ext_flat_path",
+                r#"{"rewrite":{"slug":"ext-flat-path","hierarchical":true}}"#,
+            ),
+            kind(
+                "ext_product",
+                r#"{"public":true,"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true}}"#,
+            ),
+            kind("ext_gadget", r#"{"public":true,"has_archive":true}"#),
+            kind(
+                "ext_doc",
+                r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"ext-docs"}}"#,
+            ),
+        ];
+        registered.extend(front_rules());
+        registered
+    }
+
+    /// The endpoints and rewrite tags of the test extension's
+    /// `ext_endpoints` state: each endpoint's query var, `None` for PHP's
+    /// `false`.
+    fn endpoints() -> Vec<Registered> {
+        let endpoint = |name: &str, places, var: Option<&str>| {
+            Registered::Endpoint(Endpoint {
+                name: name.into(),
+                places,
+                query_var: var.map(String::from),
+            })
+        };
+        let tag = |tag: &str, regex: &str, query: &str| {
+            Registered::Tag(Tag {
+                tag: tag.into(),
+                regex: regex.into(),
+                query: query.into(),
+            })
+        };
+        vec![
+            endpoint("ext-api", 8191, Some("ext-api")),
+            endpoint("ext/file/x", 8191, Some("ext/file/x")),
+            endpoint("ext-orders", 4096, Some("ext-orders")),
+            endpoint("ext-pay", 4096 | 64, Some("ext_pay")),
+            endpoint("ext-none", 64 | 1, None),
+            endpoint("ext-year", 8 | 256 | 2048 | 128, Some("ext-year")),
+            endpoint("ext-orders", 4096 | 2, Some("ext-orders")),
+            tag("%ext_code%", "([a-z]{2})", "ext_code="),
+            tag("%ext_num%", "([0-9]+)", "ext_num="),
+            tag("%post_id%", "([0-9]{1,9})", "p="),
+            tag("%author%", "([a-z0-9-]+)", "author_name="),
+            tag("%ext_product_tag%", "([a-z-]+)", "ext_product_tag="),
+        ]
+    }
+
+    /// The rules of each setup of `reference/endpoints/setups.list` are
+    /// PHP's, in PHP's order, byte for byte (`reference/endpoints/golden.sh`),
+    /// the random content rules, which this test leaves out of the settings,
+    /// aside.
+    #[test]
+    fn an_extension_s_endpoints_and_tags_make_php_s_rules() {
+        let golden = include_str!("../../hyscribe-http/tests/golden/extension-endpoints.tsv");
+        let render = |lines: String| -> String {
+            lines
+                .lines()
+                .filter(|line| !line.contains("random=1"))
+                .map(|line| format!("{line}\n"))
+                .collect()
+        };
+        let mut setups = 0;
+        for setup in golden.split("setup\t").skip(1) {
+            let (head, expected) = setup.split_once('\n').unwrap();
+            let [structure, shop, front] = head.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("{head}");
+            };
+            let mut registered = match shop {
+                "1" => catalog(),
+                _ => front_rules(),
+            };
+            registered.extend(endpoints());
+            let settings = Settings {
+                structure,
+                page_on_front: front,
+                registered: &registered,
+                random_base: Some("random"),
+                ..Settings::default()
+            };
+            let ours: String = rules(&settings)
+                .iter()
+                .map(|(regex, query)| format!("{regex}\t{query}\n"))
+                .collect();
+            let (ours, expected) = (render(ours), render(expected.to_string()));
+            let at = ours.bytes().zip(expected.bytes()).position(|(a, b)| a != b);
+            assert!(ours == expected, "{head}: differs at {at:?}");
+            setups += 1;
+        }
+        assert_eq!(setups, 8);
+    }
+
+    /// Two cases PHP's recording does not cover, worked out from
+    /// `WP_Rewrite::generate_rewrite_rules()` and
+    /// `WP_Rewrite::rewrite_rules()`: a type registered with
+    /// `rewrite.endpoints` false gets no endpoint rules (its `ep_mask` is
+    /// `EP_NONE`), and the month's and the day's date folders take the
+    /// endpoints of `EP_MONTH` and `EP_DAY`, each with its own captures.
+    #[test]
+    fn endpoints_of_the_dated_folders_and_of_types_without_them() {
+        let query = |made: &[(String, String)], regex: &str| {
+            let found = made.iter().find(|(r, _)| r == regex);
+            found.map(|(_, q)| q.clone())
+        };
+        let ep = "(/(.*))?/?$";
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let mut shop = catalog();
+        let plain = r#"{"public":true,"rewrite":{"endpoints":false}}"#;
+        shop.push(Registered::PostType(PostType::registered(
+            "ext_plain",
+            &json(plain),
+        )));
+        shop.extend(endpoints());
+        let settings = Settings {
+            structure: "/%postname%/",
+            registered: &shop,
+            random_base: Some("random"),
+            ..Settings::default()
+        };
+        let catalog = rules(&settings);
+        assert_eq!(
+            query(&catalog, &format!("ext_plain/([^/]+)/ext-api{ep}")),
+            None
+        );
+        assert!(query(&catalog, "ext_plain/([^/]+)/embed/?$").is_some());
+        let dated = [Registered::Endpoint(Endpoint {
+            name: "ext-md".into(),
+            places: 16 | 32,
+            query_var: Some("ext-md".into()),
+        })];
+        let settings = Settings {
+            structure: "/%postname%/",
+            registered: &dated,
+            random_base: Some("random"),
+            ..Settings::default()
+        };
+        let dated = rules(&settings);
+        let month = "([0-9]{4})/([0-9]{1,2})";
+        let day = format!("{month}/([0-9]{{1,2}})");
+        assert_eq!(
+            query(&dated, &format!("{month}/ext-md{ep}")).as_deref(),
+            Some("index.php?year=$matches[1]&monthnum=$matches[2]&ext-md=$matches[4]")
+        );
+        assert!(query(&dated, &format!("{day}/ext-md{ep}")).is_some());
+        assert_eq!(query(&dated, &format!("([0-9]{{4}})/ext-md{ep}")), None);
+    }
 }

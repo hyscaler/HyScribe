@@ -365,3 +365,27 @@ fn users_query_gives_null_for_a_bad_email() {
         body(&served)
     );
 }
+
+/// The `wp-postpass_` cookie of the request reaches what a read renders: a
+/// cookie that opens the post leaves it with the `post-password-protected`
+/// class and its excerpt in a block, no cookie asks for the password.
+#[test]
+fn the_password_cookie_reaches_a_read_s_rendering() {
+    let state = "INSERT INTO `wp_posts` VALUES ('9901',1,'2026-11-01 10:00:00','2026-11-01 10:00:00','An excerpt','T9901','','publish','open','open','secret','p9901','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://wp.test/?p=9901',0,'post','',0);";
+    let site: &'static Content = Box::leak(Box::new(content::default_install_with(state)));
+    let classes = "/?rest_route=/wp/v2/posts/9901&_fields=class_list";
+    for (cookie, class) in [
+        (true, "post-password-protected"),
+        (false, "post-password-required"),
+    ] {
+        let served = asked(site, "administrator", classes, cookie);
+        let body = body(&served);
+        assert!(body.contains(&format!("\"{class}\"")), "{body}");
+    }
+    let excerpt = "/?rest_route=/wp/v2/block-renderer/core/post-excerpt&context=edit&post_id=9901";
+    let opened = body(&asked(site, "administrator", excerpt, true));
+    assert!(opened.contains("An excerpt"), "{opened}");
+    let closed = body(&asked(site, "administrator", excerpt, false));
+    assert!(!closed.contains("An excerpt"), "{closed}");
+    assert!(closed.contains("There is no excerpt because this is a protected post."));
+}

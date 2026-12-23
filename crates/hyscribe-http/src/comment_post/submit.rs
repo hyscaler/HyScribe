@@ -222,3 +222,6 @@ pub(super) async fn options<const N: usize>(
     }
     Ok(values)
 }
+
+#[cfg(test)]
+mod tests;

@@ -4864,6 +4864,7 @@ mod clients;
 mod downloads;
 mod headers;
 mod lists;
+mod terms;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test
 /// extension, against PHP's (`reference/plugins/users-golden.sh`).

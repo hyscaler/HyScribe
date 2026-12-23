@@ -45,8 +45,40 @@ pub struct CapPost {
     pub parent: u64,
 }
 
+/// The capabilities of a taxonomy an extension registered
+/// (`WP_Taxonomy->cap`), which `map_meta_cap()` reads as it does core's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnCaps {
+    /// `manage_terms`.
+    pub manage_terms: String,
+    /// `edit_terms`.
+    pub edit_terms: String,
+    /// `delete_terms`.
+    pub delete_terms: String,
+    /// `assign_terms`.
+    pub assign_terms: String,
+}
+
+impl OwnCaps {
+    /// The capability `name` (`manage_terms` and so on), empty for another.
+    pub fn get(&self, name: &str) -> &str {
+        match name {
+            "manage_terms" => &self.manage_terms,
+            "edit_terms" => &self.edit_terms,
+            "delete_terms" => &self.delete_terms,
+            "assign_terms" => &self.assign_terms,
+            _ => "",
+        }
+    }
+}
+
 /// The site data capability checks read.
 pub trait CapabilityData {
+    /// The capabilities of the taxonomy `taxonomy` when an extension
+    /// registered it, else `None`.
+    fn own_taxonomy_caps(&self, _taxonomy: &str) -> Option<OwnCaps> {
+        None
+    }
     /// `get_option( $name )`, as stored.
     fn option(&self, name: &str) -> Option<Vec<u8>>;
     /// `get_user_meta( $user_id, $key, true )`, as stored.
@@ -227,6 +259,18 @@ pub fn post_status_flags(status: &str) -> Option<(bool, bool)> {
 pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
     let tax = registry().taxonomies.get(taxonomy)?;
     Some(tax.name(name))
+}
+
+/// [`taxonomy_cap`] for a taxonomy core registers or an extension did.
+pub fn taxonomy_cap_of(
+    data: &(impl CapabilityData + ?Sized),
+    taxonomy: &str,
+    name: &str,
+) -> Option<String> {
+    taxonomy_cap(taxonomy, name).or_else(|| {
+        let own = data.own_taxonomy_caps(taxonomy)?;
+        Some(own.get(name).to_string())
+    })
 }
 
 /// A stored option or meta value, unserialized.
@@ -610,11 +654,19 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             let taxonomy = u64::try_from(term)
                 .ok()
                 .and_then(|id| data.term_taxonomy(id));
-            let Some((taxonomy, tax)) =
-                taxonomy.and_then(|t| Some((t.clone(), registry.taxonomies.get(&t)?)))
-            else {
+            let Some(taxonomy) = taxonomy else {
                 return deny();
             };
+            let Some(tax_cap) = taxonomy_cap_of(data, &taxonomy, &format!("{cap}s")) else {
+                return deny();
+            };
+            // A registered term capability cannot recursively name a term check.
+            if matches!(
+                tax_cap.as_str(),
+                "edit_term" | "delete_term" | "assign_term"
+            ) {
+                return deny();
+            }
             let default = [
                 format!("default_{taxonomy}"),
                 format!("default_term_{taxonomy}"),
@@ -624,7 +676,6 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             if cap == "delete_term" && default {
                 return deny();
             }
-            let tax_cap = tax.cap.get(&format!("{cap}s")).cloned().unwrap_or_default();
             map_meta_cap(data, user, &tax_cap, &[Value::Int(term)])
         }
         "manage_post_tags" | "edit_categories" | "edit_post_tags" | "delete_categories"

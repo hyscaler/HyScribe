@@ -4,26 +4,70 @@
 //! actions of its list and form, `add-tag`, `inline-save-tax` and `delete-tag`.
 
 use hyscribe_admin::actions::{Asked, items};
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::terms::{Added, Taxonomy as Listed, add_failed};
-use hyscribe_auth::caps::taxonomy_cap;
+use hyscribe_auth::caps::taxonomy_cap_of;
 use hyscribe_db::{TermRow, Write};
 use hyscribe_kses::sanitize_key;
 use hyscribe_model::Term;
 use hyscribe_phpser::{Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
 use hyscribe_write::Error;
 use hyscribe_write::terms::{
-    Deletion, Taxonomy, TermArgs, TermError, wp_delete_term, wp_insert_term, wp_update_term,
+    Deletion, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, wp_delete_term,
+    wp_insert_term, wp_update_term,
 };
 
 use super::{Acting, Ajax, Saving, Stop, id_of, referer};
 
-/// The taxonomy `name`, if hyscribe-write writes its terms.
-fn written(name: &[u8]) -> Result<(Taxonomy, Listed), Error> {
-    let listed = Listed::named(name).ok_or(Error::Unported("the terms of this taxonomy"))?;
+/// The taxonomy of a write: core's, or one an extension registered.
+enum Written {
+    Core(Taxonomy),
+    Own(Registered),
+}
+
+impl Written {
+    fn reference(&self) -> TaxonomyRef<'_> {
+        match self {
+            Written::Core(taxonomy) => TaxonomyRef::Core(*taxonomy),
+            Written::Own(taxonomy) => TaxonomyRef::Registered(taxonomy),
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.reference().name()
+    }
+
+    fn hierarchical(&self) -> bool {
+        match self {
+            Written::Core(taxonomy) => *taxonomy == Taxonomy::Category,
+            Written::Own(taxonomy) => taxonomy.hierarchical,
+        }
+    }
+}
+
+/// The taxonomy `name`, if the admin lists it and hyscribe-write writes its
+/// terms: core's categories and tags, or one of `own` with a screen.
+fn written(
+    name: &[u8],
+    own: &[TaxonomyScreen],
+    post_type: Option<&str>,
+) -> Result<(Written, Listed), Error> {
+    let listed = Listed::for_screen(name, own, post_type)
+        .ok_or(Error::Unported("the terms of this taxonomy"))?;
     let taxonomy = match name {
-        b"category" => Taxonomy::Category,
-        _ => Taxonomy::PostTag,
+        b"category" => Written::Core(Taxonomy::Category),
+        b"post_tag" => Written::Core(Taxonomy::PostTag),
+        _ => {
+            let screen = own.iter().find(|screen| screen.name.as_bytes() == name);
+            let screen = screen.ok_or(Error::Unported("the terms of this taxonomy"))?;
+            Written::Own(Registered {
+                name: screen.name.clone(),
+                hierarchical: screen.hierarchical,
+                object_types: screen.object_types.clone(),
+                default_term: screen.default_term,
+            })
+        }
     };
     Ok((taxonomy, listed))
 }
@@ -90,14 +134,14 @@ type Failure = (&'static str, String);
 
 /// A term function's result: its database and unported errors stop the
 /// action, the others are PHP's `WP_Error`.
-fn kept<T>(result: Result<T, TermError>, taxonomy: Taxonomy) -> Result<Result<T, Failure>, Error> {
+fn kept<T>(result: Result<T, TermError>, hierarchical: bool) -> Result<Result<T, Failure>, Error> {
     let (code, message) = match result {
         Ok(value) => return Ok(Ok(value)),
         Err(TermError::EmptyName) => ("empty_term_name", "A name is required for this term."),
         Err(TermError::MissingParent) => ("missing_parent", "Parent term does not exist."),
         Err(TermError::InvalidName) => ("invalid_term_name", "Invalid term name."),
         Err(TermError::InvalidTerm) => ("invalid_term", "Empty Term."),
-        Err(TermError::Exists(_)) if taxonomy == Taxonomy::Category => (
+        Err(TermError::Exists(_)) if hierarchical => (
             "term_exists",
             "A term with the name provided already exists with this parent.",
         ),
@@ -143,9 +187,10 @@ fn sent(asked: &Asked, location: &[u8]) -> Answer {
 }
 
 /// The terms of `edit-tags.php` are those of `$_REQUEST['taxonomy']`.
-fn listed_taxonomy(asked: &Asked) -> Result<Taxonomy, Error> {
+fn listed_taxonomy(asked: &Asked, acting: &dyn Acting) -> Result<Written, Error> {
     let name = asked.request("taxonomy").and_then(Value::as_bytes);
-    Ok(written(name.unwrap_or_default())?.0)
+    let own = acting.registered_taxonomies();
+    Ok(written(name.unwrap_or_default(), &own, None)?.0)
 }
 
 /// `add-tag`: the term of the list's form added, then the list with
@@ -153,13 +198,19 @@ fn listed_taxonomy(asked: &Asked) -> Result<Taxonomy, Error> {
 pub(super) fn add_tag<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
-        let taxonomy = listed_taxonomy(asked)?;
+        let taxonomy = listed_taxonomy(asked, acting)?;
         let fields = Fields::read(asked)?;
-        let added = wp_insert_term(write, taxonomy, fields.new_name(), &fields.args()).await;
-        let notice: &[(&[u8], Option<&[u8]>)] = match kept(added, taxonomy)? {
+        let added = wp_insert_term(
+            write,
+            taxonomy.reference(),
+            fields.new_name(),
+            &fields.args(),
+        )
+        .await;
+        let notice: &[(&[u8], Option<&[u8]>)] = match kept(added, taxonomy.hierarchical())? {
             Ok(_) => &[(b"message", Some(b"1"))],
             Err(_) => &[(b"error", Some(b"1")), (b"message", Some(b"4"))],
         };
@@ -171,16 +222,16 @@ pub(super) fn add_tag<'a>(
 pub(super) fn delete<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
-        let taxonomy = listed_taxonomy(asked)?;
+        let taxonomy = listed_taxonomy(asked, acting)?;
         // Without a term the list is shown, which is not ported here.
         let id = asked
             .request("tag_ID")
             .ok_or(Error::Unported("the list after a delete of no term"))?;
         // What it returns is not looked at.
-        wp_delete_term(write, taxonomy, id_of(Some(id)))
+        wp_delete_term(write, taxonomy.reference(), id_of(Some(id)))
             .await
             .map_err(Error::from)?;
         let location = noticed(asked, &[(b"message", Some(b"2"))]);
@@ -196,13 +247,13 @@ pub(super) fn delete<'a>(
 pub(super) fn bulk_delete<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
-        let taxonomy = listed_taxonomy(asked)?;
+        let taxonomy = listed_taxonomy(asked, acting)?;
         let tags = asked.request("delete_tags").map(items).unwrap_or_default();
         for tag in tags {
-            wp_delete_term(write, taxonomy, id_of(Some(&tag)))
+            wp_delete_term(write, taxonomy.reference(), id_of(Some(&tag)))
                 .await
                 .map_err(Error::from)?;
         }
@@ -215,10 +266,10 @@ pub(super) fn bulk_delete<'a>(
 pub(super) fn edited_tag<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
-        let taxonomy = listed_taxonomy(asked)?;
+        let taxonomy = listed_taxonomy(asked, acting)?;
         let id = id_of(lookup(asked.post, "tag_ID"));
         if write.term_in(taxonomy.name(), id).await?.is_none() {
             let message =
@@ -226,8 +277,8 @@ pub(super) fn edited_tag<'a>(
             return Err(Stop::Died(Answer::Died(message)));
         }
         let fields = Fields::read(asked)?;
-        let updated = wp_update_term(write, taxonomy, id, &fields.args()).await;
-        let notice: &[(&[u8], Option<&[u8]>)] = match kept(updated, taxonomy)? {
+        let updated = wp_update_term(write, taxonomy.reference(), id, &fields.args()).await;
+        let notice: &[(&[u8], Option<&[u8]>)] = match kept(updated, taxonomy.hierarchical())? {
             Ok(_) => &[(b"message", Some(b"3"))],
             Err(_) => &[(b"error", Some(b"1")), (b"message", Some(b"5"))],
         };
@@ -255,23 +306,36 @@ fn posted_taxonomy(asked: &Asked) -> Result<Vec<u8>, Error> {
     }
 }
 
+/// The post type of the terms table whose row Ajax returns.
+fn row_type<'a>(asked: &'a Asked) -> Option<&'a str> {
+    let name = asked.request("post_type")?.as_bytes()?;
+    std::str::from_utf8(name).ok()
+}
+
 /// `wp_ajax_add_tag()`: the term of the list's form added, answered with
 /// its rows, or the error.
 pub(super) fn ajax_add_tag<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
-        let (taxonomy, listed) = written(&posted_taxonomy(asked)?)?;
+        let own = acting.registered_taxonomies();
+        let (taxonomy, listed) = written(&posted_taxonomy(asked)?, &own, row_type(asked))?;
         // The rows are the list's of the screen posted, its own here.
         let screen = format!("edit-{}", taxonomy.name());
         if lookup(asked.post, "screen").and_then(Value::as_bytes) != Some(screen.as_bytes()) {
             return Err(Error::Unported("the rows of another screen").into());
         }
         let fields = Fields::read(asked)?;
-        let added = wp_insert_term(write, taxonomy, fields.new_name(), &fields.args()).await;
-        let ids = match kept(added, taxonomy)? {
+        let added = wp_insert_term(
+            write,
+            taxonomy.reference(),
+            fields.new_name(),
+            &fields.args(),
+        )
+        .await;
+        let ids = match kept(added, taxonomy.hierarchical())? {
             Ok(ids) => ids,
             Err((code, message)) => return Ok(Ajax::Xml(add_failed(code, &message))),
         };
@@ -292,11 +356,16 @@ pub(super) fn ajax_add_tag<'a>(
 pub(super) fn inline_save_tax<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
+        let own = acting.registered_taxonomies();
         let name = lookup(asked.post, "taxonomy").and_then(Value::as_bytes);
-        let (taxonomy, listed) = written(sanitize_key(name.unwrap_or_default()).as_bytes())?;
+        let (taxonomy, listed) = written(
+            sanitize_key(name.unwrap_or_default()).as_bytes(),
+            &own,
+            row_type(asked),
+        )?;
         let id = id_of(lookup(asked.post, "tax_ID"));
         let mut fields = Fields::read(asked)?;
         // `$_POST['description'] = $tag->description`, unslashed.
@@ -304,8 +373,8 @@ pub(super) fn inline_save_tax<'a>(
             .term_in(taxonomy.name(), id)
             .await?
             .map(|term| term.description);
-        let updated = wp_update_term(write, taxonomy, id, &fields.args()).await;
-        if let Err((_, message)) = kept(updated, taxonomy)? {
+        let updated = wp_update_term(write, taxonomy.reference(), id, &fields.args()).await;
+        if let Err((_, message)) = kept(updated, taxonomy.hierarchical())? {
             return Ok(Ajax::Text(message));
         }
         let row = write.term_in(taxonomy.name(), id).await?;
@@ -318,26 +387,27 @@ pub(super) fn inline_save_tax<'a>(
 pub(super) fn ajax_delete_tag<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
         let id = id_of(lookup(asked.post, "tag_ID"));
         let name = posted_taxonomy(asked)?;
         let name = String::from_utf8_lossy(&name);
+        let own = acting.registered_taxonomies();
         // `get_term()` fails for a taxonomy not registered, or a term not in it.
-        let registered = taxonomy_cap(&name, "delete_terms").is_some();
+        let registered = taxonomy_cap_of(acting, &name, "delete_terms").is_some();
         let taxonomy = match registered {
-            true => Some(written(name.as_bytes())?.0),
+            true => Some(written(name.as_bytes(), &own, None)?.0),
             false => None,
         };
-        let term = match taxonomy {
+        let term = match &taxonomy {
             Some(taxonomy) => write.term_in(taxonomy.name(), id).await?,
             None => None,
         };
-        let (Some(taxonomy), Some(_)) = (taxonomy, term) else {
+        let (Some(taxonomy), Some(_)) = (taxonomy.as_ref(), term) else {
             return Err(Stop::Died(Ajax::Text("1".into())));
         };
-        let deleted = wp_delete_term(write, taxonomy, id)
+        let deleted = wp_delete_term(write, taxonomy.reference(), id)
             .await
             .map_err(Error::from)?;
         // `wp_die( 1 )` once deleted, else `wp_die( 0 )`.

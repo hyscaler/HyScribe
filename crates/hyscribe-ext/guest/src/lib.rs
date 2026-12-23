@@ -1739,7 +1739,10 @@ fn cell(args: &[Value]) -> Option<(&str, u64)> {
 
 /// The first value of a post's meta, as text.
 fn post_meta(id: u64, key: &str) -> String {
-    match meta::get(ObjectKind::Post, id, key).ok().and_then(|values| values.into_iter().next()) {
+    match meta::get(ObjectKind::Post, id, key)
+        .ok()
+        .and_then(|values| values.into_iter().next())
+    {
         Some(Value::Text(value)) => value,
         _ => String::new(),
     }
@@ -1748,7 +1751,9 @@ fn post_meta(id: u64, key: &str) -> String {
 /// The title of post `id` linked to its edit screen, as a store's primary
 /// column shows it.
 fn edit_title(id: u64) -> Result<String, String> {
-    let title = query::get_post(id).map_err(why)?.map_or_else(String::new, |post| post.title);
+    let title = query::get_post(id)
+        .map_err(why)?
+        .map_or_else(String::new, |post| post.title);
     let url = urls::admin_url(&format!("post.php?post={id}&action=edit"), None).map_err(why)?;
     Ok(format!(
         "<strong><a class=\"row-title\" href=\"{}\">{}</a></strong>",
@@ -1765,7 +1770,10 @@ fn product_cell(args: Vec<Value>) -> Answer {
     let printed = match column {
         "name" => edit_title(id)?,
         "sku" => format::esc_html(&post_meta(id, "_ext_sku")),
-        "price" => format!("<span class=\"price\">{}</span>", format::esc_html(&post_meta(id, "_ext_price"))),
+        "price" => format!(
+            "<span class=\"price\">{}</span>",
+            format::esc_html(&post_meta(id, "_ext_price"))
+        ),
         _ => return Ok(Value::Null),
     };
     Ok(Value::Text(printed))
@@ -1843,7 +1851,9 @@ fn bulk_actions(args: Vec<Value>) -> Answer {
     };
     let head = actions.strip_suffix('}').unwrap_or("{");
     let comma = if head == "{" { "" } else { "," };
-    Ok(Value::Json(format!("{head}{comma}\"ext_mark\":\"Mark featured\"}}")))
+    Ok(Value::Json(format!(
+        "{head}{comma}\"ext_mark\":\"Mark featured\"}}"
+    )))
 }
 
 /// `views_edit-ext_product`: a view of its own last.
@@ -1873,7 +1883,9 @@ fn restrict_posts(args: Vec<Value>) -> Answer {
 /// `disable_months_dropdown`: none over products.
 fn no_months(args: Vec<Value>) -> Answer {
     match args.get(1) {
-        Some(Value::Text(post_type)) if lists_on() && post_type == "ext_product" => Ok(Value::Bool(true)),
+        Some(Value::Text(post_type)) if lists_on() && post_type == "ext_product" => {
+            Ok(Value::Bool(true))
+        }
         _ => unchanged(args),
     }
 }
@@ -5377,18 +5389,48 @@ fn endpoints() -> Result<(), SdkError> {
     Ok(())
 }
 
-/// A shop's post types and taxonomies, taxonomies first, as WooCommerce
-/// registers its own.
-fn shop() -> Result<(), SdkError> {
-    let product = ["ext_product".to_string()];
+/// The taxonomies the term screens are shown for: labels, capabilities,
+/// hierarchy and the menus they are under.
+fn term_screens() -> Result<(), SdkError> {
+    let products = ["ext_product".to_string(), "ext_gadget".to_string()];
     content::register_taxonomy(
-        "ext_product_cat",
-        &product,
-        r#"{"hierarchical":true,"labels":{"name":"Product categories","singular_name":"Category"},"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
+        "ext_brand",
+        &products,
+        r#"{"labels":{"name":"Brands","singular_name":"Brand","search_items":"Search brands","add_new_item":"Add new brand","edit_item":"Edit brand","view_item":"View brand","update_item":"Update brand","not_found":"No brands here.","back_to_items":"&larr; Back to brands","name_field_description":"The brand as shoppers read it."},"capabilities":{"manage_terms":"edit_posts","edit_terms":"edit_others_posts","delete_terms":"manage_options"},"query_var":false,"rewrite":false}"#,
     )?;
     content::register_taxonomy(
-        "ext_product_tag",
+        "ext_label",
+        &["post".to_string()],
+        r#"{"hierarchical":true,"rewrite":false}"#,
+    )?;
+    let product = ["ext_product".to_string()];
+    content::register_taxonomy(
+        "ext_private",
         &product,
+        r#"{"public":false,"show_ui":true}"#,
+    )?;
+    content::register_taxonomy(
+        "ext_hidden",
+        &product,
+        r#"{"show_ui":false,"rewrite":false}"#,
+    )
+}
+
+/// A shop's post types and taxonomies, taxonomies first, as WooCommerce
+/// registers its own.
+fn shop(screens: bool) -> Result<(), SdkError> {
+    let product = ["ext_product".to_string()];
+    // The lists fixture omits the taxonomy submenus, as hyscribe-look.php does.
+    let register = |name: &str, args: &str| {
+        let args = args.replacen('{', &format!(r#"{{"show_in_menu":{screens},"#), 1);
+        content::register_taxonomy(name, &product, &args)
+    };
+    register(
+        "ext_product_cat",
+        r#"{"hierarchical":true,"labels":{"name":"Product categories","singular_name":"Category"},"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
+    )?;
+    register(
+        "ext_product_tag",
         r#"{"labels":{"name":"Product tags","singular_name":"Tag"},"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
     )?;
     for (name, args) in [
@@ -5402,7 +5444,7 @@ fn shop() -> Result<(), SdkError> {
             r#"{"rewrite":{"slug":"ext-flat-path","hierarchical":true}}"#,
         ),
     ] {
-        content::register_taxonomy(name, &product, args)?;
+        register(name, args)?;
     }
     content::register_post_type(
         "ext_product",
@@ -7762,8 +7804,9 @@ impl Plugin for Guest {
         if constants::get("EXT_LIMIT").map_err(why)? == Some(Value::Int(42)) {
             content::register_post_type("ext_limited", "{}").map_err(why)?;
         }
+        let screens = matches!(options::get("ext_term_screens"), Ok(Some(_)));
         if catalog {
-            shop().map_err(why)?;
+            shop(screens).map_err(why)?;
         } else {
             content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
             // A store's own categories, which its term writes reach.
@@ -7773,6 +7816,9 @@ impl Plugin for Guest {
             // One whose term writes are not ported, for its `tax_input`.
             let odd = r#"{"default_term":"none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
+        }
+        if screens {
+            term_screens().map_err(why)?;
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;

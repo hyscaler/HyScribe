@@ -26,6 +26,9 @@ struct Fake {
 }
 
 impl MenuUser for Fake {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     fn own_types(&self) -> Vec<crate::own_types::OwnType> {
         Vec::new()
     }

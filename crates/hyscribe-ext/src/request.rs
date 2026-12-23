@@ -525,9 +525,7 @@ impl Request {
     /// one's.
     pub fn taxonomies(&self) -> Vec<Taxonomy> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running
-            .flat_map(|e| e.taxonomies().iter().cloned())
-            .collect()
+        replacing(running.flat_map(|e| e.taxonomies().iter().cloned()))
     }
 
     /// The image sizes the request's extensions added, but a disabled
@@ -1763,6 +1761,19 @@ fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
         match kept.iter_mut().find(|(name, _)| *name == next.0) {
             Some(old) => *old = next,
             None => kept.push(next),
+        }
+    }
+    kept
+}
+
+/// `taxonomies` with a later registration of a name replacing the earlier
+/// one in its place, as `$wp_taxonomies[ $taxonomy ] = ...` does.
+fn replacing(taxonomies: impl Iterator<Item = Taxonomy>) -> Vec<Taxonomy> {
+    let mut kept: Vec<Taxonomy> = Vec::new();
+    for taxonomy in taxonomies {
+        match kept.iter_mut().find(|k| k.name == taxonomy.name) {
+            Some(earlier) => *earlier = taxonomy,
+            None => kept.push(taxonomy),
         }
     }
     kept

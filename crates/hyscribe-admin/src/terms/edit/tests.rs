@@ -53,7 +53,7 @@ fn pages_are_php_s() {
         let canonical =
             remove_query_arg(&[b"message", b"error"], format!("{SITE}{path}").as_bytes());
         let canonical = String::from_utf8(canonical).unwrap();
-        let args = TermEditArgs::parse(&query, None).unwrap();
+        let args = TermEditArgs::parse(&query, None, &[]).unwrap();
         let ours = kept(term_edit(
             &Role(role),
             &args,
@@ -79,10 +79,10 @@ fn arguments_are_parsed() {
         "taxonomy=category&x=1",
         "taxonomy[]=category",
     ] {
-        assert!(TermEditArgs::parse(query, None).is_none(), "{query}");
+        assert!(TermEditArgs::parse(query, None, &[]).is_none(), "{query}");
     }
     let referer = Some(format!("{SITE}/hs-admin/edit-tags?taxonomy=category"));
-    let args = TermEditArgs::parse("taxonomy=category&tag_ID=1", referer).unwrap();
+    let args = TermEditArgs::parse("taxonomy=category&tag_ID=1", referer, &[]).unwrap();
     let path = "/hs-admin/term?taxonomy=category&tag_ID=1";
     let Answer::Page(page) = term_edit(
         &Role("administrator"),
@@ -95,7 +95,7 @@ fn arguments_are_parsed() {
     assert!(page.contains(field), "{page}");
     // A page that is its own referer has none.
     for referer in [path.to_string(), format!("{SITE}{path}")] {
-        let args = TermEditArgs::parse("taxonomy=category&tag_ID=1", Some(referer)).unwrap();
+        let args = TermEditArgs::parse("taxonomy=category&tag_ID=1", Some(referer), &[]).unwrap();
         let request = crate::tests::request(path, path, &BROWSER);
         let Answer::Page(page) = term_edit(&Role("administrator"), &args, &request) else {
             panic!("no page");

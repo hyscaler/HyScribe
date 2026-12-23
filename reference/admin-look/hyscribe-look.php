@@ -120,7 +120,7 @@ add_action(
 );
 // No links to the screens hs-admin answers 501 for (Add Theme, the Customizer,
 // a classic theme's site editor, its block widgets editor, menus, background
-// and header, and the term screens of a plugin's taxonomies): the toolbar's nodes and the Appearance submenu's items, which
+// and header): the toolbar's nodes and the Appearance submenu's items, which
 // the Themes screen's buttons are made from. The welcome panel's Customizer
 // link is printed whatever the filters say; its goldens leave it out in Rust.
 add_action(
@@ -145,7 +145,10 @@ add_action(
 				unset( $submenu['themes.php'][ $at ] );
 			}
 		}
-		// Nor to the term screens of a plugin's taxonomies.
+		// Only the term screens fixture includes the taxonomy submenus.
+		if ( get_option( 'ext_term_screens' ) ) {
+			return;
+		}
 		foreach ( $submenu as $parent => $items ) {
 			foreach ( $items as $at => $item ) {
 				if ( str_starts_with( $item[2], 'edit-tags.php?taxonomy=' ) && str_contains( $item[2], '&amp;post_type=' ) ) {

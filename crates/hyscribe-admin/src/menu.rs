@@ -11,6 +11,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url, sanitize_html_class};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped};
 
 use crate::icons::{admin_icon_name_for_dashicon, is_valid_icon_name, wp_get_icon};
+use crate::own_taxonomies::TaxonomyScreen;
 use crate::own_types::OwnType;
 use crate::text;
 use hyscribe_phpser::{Value, add_query_arg, md5};
@@ -34,6 +35,9 @@ pub trait MenuUser {
     }
     /// The post types and taxonomies the active extensions registered.
     fn own_types(&self) -> Vec<OwnType>;
+    /// The taxonomies the active extensions registered, with the screens
+    /// of their terms.
+    fn own_taxonomies(&self) -> Vec<TaxonomyScreen>;
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
@@ -470,7 +474,8 @@ impl Registry {
     }
 
     /// The built in post types' menus, at their own positions.
-    fn post_types(&mut self) {
+    fn post_types(&mut self, user: &dyn MenuUser) {
+        let taxonomies = user.own_taxonomies();
         self.items.push((
             5,
             item(
@@ -502,6 +507,7 @@ impl Registry {
                 "edit-tags.php?taxonomy=post_tag",
             ),
         );
+        self.own_taxonomy_items(&taxonomies, "post", "edit.php");
         self.items.push((
             20,
             item(
@@ -521,12 +527,14 @@ impl Registry {
             "edit.php?post_type=page",
             sub("Add Page", "edit_pages", "post-new.php?post_type=page"),
         );
+        self.own_taxonomy_items(&taxonomies, "page", "edit.php?post_type=page");
     }
 
     /// The menus of the extensions' post types with a menu of their own,
     /// at their positions, else after Comments, as `wp-admin/menu.php`
-    /// adds them; their taxonomies' screens are not served.
+    /// adds them, with the submenus of their taxonomies.
     fn own_post_types(&mut self, user: &dyn MenuUser) {
+        let taxonomies = user.own_taxonomies();
         let mut last = 25;
         for kind in user.own_types() {
             if !kind.own_menu {
@@ -580,6 +588,17 @@ impl Registry {
                     &format!("post-new.php?post_type={}", kind.name),
                 ),
             );
+            self.own_taxonomy_items(&taxonomies, &kind.name, &file);
+        }
+    }
+
+    /// The items of the taxonomies of `post_type` under its menu `file`.
+    fn own_taxonomy_items(&mut self, taxonomies: &[TaxonomyScreen], post_type: &str, file: &str) {
+        for (title, cap, slug) in taxonomies
+            .iter()
+            .filter_map(|taxonomy| taxonomy.menu_item(post_type))
+        {
+            self.submenu.add(file, sub(&title, &cap, &slug));
         }
     }
 
@@ -774,7 +793,7 @@ fn build(user: &dyn MenuUser, look: Look) -> Menu {
     registry.media();
     registry.links();
     registry.comments(user);
-    registry.post_types();
+    registry.post_types(user);
     registry.own_post_types(user);
     registry.items.push((59, separator("separator2")));
     registry.appearance(user, look);

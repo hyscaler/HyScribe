@@ -433,6 +433,17 @@ fn a_name_registered_by_two_extensions_keeps_the_last() {
     );
 }
 
+#[test]
+fn a_later_registration_of_a_taxonomy_replaces_the_earlier_in_its_place() {
+    let own = |name: &str, args: i64| Taxonomy {
+        name: name.into(),
+        object_types: Vec::new(),
+        args: Value::Int(args),
+    };
+    let kept = replacing([own("a", 1), own("b", 2), own("a", 3)].into_iter());
+    assert_eq!(kept, vec![own("a", 3), own("b", 2)]);
+}
+
 /// What the test extension is told of `args` on `hook`, loaded with `grants`:
 /// its `ext_echo` callback answers its first argument, none when not called.
 fn told(grants: crate::Grants, hook: &str, first: Value, rest: &[Value]) -> Option<Value> {

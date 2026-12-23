@@ -212,6 +212,9 @@ fn the_admin_menu_is_php_s() {
 struct Caps(&'static [&'static str], u64, Option<&'static str>);
 
 impl MenuUser for Caps {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     fn own_types(&self) -> Vec<OwnType> {
         Vec::new()
     }
@@ -508,6 +511,9 @@ fn links_name_screens_without_php() {
 struct Paged(&'static [&'static str], Vec<crate::menu::PluginPage>);
 
 impl MenuUser for Paged {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     fn own_types(&self) -> Vec<OwnType> {
         Vec::new()
     }
@@ -709,6 +715,9 @@ fn appearance_leaves_out_the_screens_answered_501() {
 struct Shop(Vec<OwnType>);
 
 impl MenuUser for Shop {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     fn can(&self, _: &str) -> bool {
         true
     }
@@ -777,6 +786,99 @@ fn the_extensions_types_take_php_s_places() {
             (i32::MAX, "menu-posts-ext_e", "dashicons-admin-post"),
         ]
     );
+}
+
+/// A user with these post types and taxonomies of the extensions.
+struct Taxed(Vec<OwnType>, Vec<crate::own_taxonomies::TaxonomyScreen>);
+
+impl MenuUser for Taxed {
+    fn can(&self, _: &str) -> bool {
+        true
+    }
+    fn own_types(&self) -> Vec<OwnType> {
+        self.0.clone()
+    }
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        self.1.clone()
+    }
+    fn moderated_comments(&self) -> u64 {
+        0
+    }
+    fn transient(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        Vec::new()
+    }
+}
+
+/// `wp-admin/menu.php` adds an item for each taxonomy that shows in the menu
+/// under each post type it is registered for, after the post type's own
+/// items: `edit-tags.php?taxonomy=<name>`, with `&amp;post_type=` for any
+/// type but posts, behind the taxonomy's `manage_terms` capability.
+#[test]
+fn a_taxonomy_has_an_item_under_each_post_type_it_is_registered_for() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let taxonomy = |name: &str, types: &[&str], args: &str| {
+        let types: Vec<String> = types.iter().map(ToString::to_string).collect();
+        crate::own_taxonomies::TaxonomyScreen::registered(name, &types, &json(args))
+    };
+    let kind = OwnType::registered("ext_a", &json(r#"{"public":true}"#), Vec::new());
+    let user = Taxed(
+        vec![kind],
+        vec![
+            taxonomy(
+                "ext_brand",
+                &["post", "page", "ext_a"],
+                r#"{"labels":{"menu_name":"Brands"},"capabilities":{"manage_terms":"manage_brands"}}"#,
+            ),
+            taxonomy("ext_hidden", &["post"], r#"{"show_in_menu":false}"#),
+            taxonomy("ext_other", &["ext_b"], "{}"),
+        ],
+    );
+    let mut menu = Registry::default();
+    menu.post_types(&user);
+    menu.own_post_types(&user);
+    let items = |parent: &str| -> Vec<(String, String, String)> {
+        let entries = menu.submenu.get(parent).iter();
+        let entries = entries.map(|s| (s.title.clone(), s.cap.clone(), s.slug.clone()));
+        entries.collect()
+    };
+    let brand = |slug: &str| {
+        (
+            "Brands".to_string(),
+            "manage_brands".to_string(),
+            slug.to_string(),
+        )
+    };
+    assert_eq!(
+        items("edit.php").last(),
+        Some(&brand("edit-tags.php?taxonomy=ext_brand"))
+    );
+    assert_eq!(
+        items("edit.php?post_type=page").last(),
+        Some(&brand(
+            "edit-tags.php?taxonomy=ext_brand&amp;post_type=page"
+        ))
+    );
+    assert_eq!(
+        items("edit.php?post_type=ext_a").last(),
+        Some(&brand(
+            "edit-tags.php?taxonomy=ext_brand&amp;post_type=ext_a"
+        ))
+    );
+    for parent in [
+        "edit.php",
+        "edit.php?post_type=page",
+        "edit.php?post_type=ext_a",
+    ] {
+        let slugs: Vec<String> = items(parent).into_iter().map(|(_, _, slug)| slug).collect();
+        assert!(
+            !slugs
+                .iter()
+                .any(|slug| slug.contains("ext_hidden") || slug.contains("ext_other"))
+        );
+    }
 }
 
 /// The top level items of a menu, by their ids, with their classes.

@@ -1008,6 +1008,9 @@ impl crate::terms::TermsSite for Role {
 }
 
 impl MenuUser for Role {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     /// The `own` variant's post types: public, private and off the toolbar.
     fn own_types(&self) -> Vec<crate::own_types::OwnType> {
         if self.variant() == "records" {

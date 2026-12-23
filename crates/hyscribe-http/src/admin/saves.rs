@@ -121,6 +121,10 @@ pub(crate) trait Acting: ActionSite {
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
     }
+    /// The taxonomies the extensions registered.
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        Vec::new()
+    }
     /// The names of the post types the extensions registered.
     fn own_post_types(&self) -> Vec<String>;
     /// The form of a widget of the class `base` with its number and
@@ -155,6 +159,9 @@ impl Acting for Admin<'_> {
         running
             .map(|running| running.theme.registered().1)
             .unwrap_or_default()
+    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+        hyscribe_admin::menu::MenuUser::own_taxonomies(self)
     }
     fn own_post_types(&self) -> Vec<String> {
         let own = hyscribe_admin::menu::MenuUser::own_types(self);
@@ -366,8 +373,8 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::Text(text) => (HTML, text),
         Ajax::Json(json) => (JSON, json),
         Ajax::Xml(xml) => (XML, xml),
-        Ajax::TermRow(taxonomy, term) => (HTML, saved_row(admin, taxonomy, &term, &referer())),
-        Ajax::TermAdded(taxonomy, added) => (XML, term_added(admin, taxonomy, &added, &referer())),
+        Ajax::TermRow(taxonomy, term) => (HTML, saved_row(admin, &taxonomy, &term, &referer())),
+        Ajax::TermAdded(taxonomy, added) => (XML, term_added(admin, &taxonomy, &added, &referer())),
         Ajax::CommentRow(row) => (XML, row.sent(admin, asked)),
         Ajax::PostRow(id) => (HTML, post_row(admin, asked, id)),
         Ajax::ImageEditor(id, message) => return image_editor_served(admin, id, message),

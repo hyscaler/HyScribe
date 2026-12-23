@@ -103,6 +103,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The last widget registered for an `id_base` supplies its display callback, between extensions and against core's earlier registration, as PHP's factory and global widget registry do. The earlier first-registration decision and its documentation are superseded
 - Kept the REST template response's `plugin` lookup by slug: PHP 7.2's controller uses `WP_Block_Templates_Registry::get_by_slug()` for registered objects too, so two registrations of a slug name the first in that field
 - A request builds its registered block template list once and shares it through `Arc`, rather than cloning every template's content for each theme file, saved post and response field. Answers are unchanged
+## 2026-12-22: The term screens of a plugin's taxonomies
+
+- hs-admin now serves `edit-tags.php?taxonomy=<name>` and `term.php` for a taxonomy a plugin registers with a screen of its own (`show_ui`), under the menu of each post type it is registered for (`show_in_menu` and the menu's label), with its labels, capabilities (`manage_terms`, `edit_terms`, `delete_terms`, `assign_terms`), hierarchy, `query_var` and `publicly_queryable` as `register_taxonomy()` gave them: the list, its search and ordering, the add form and its Ajax twin, edit, delete, bulk delete and Quick Edit, with the notices PHP prints for a plugin's taxonomy
+- A user without the capability to edit its terms sees the list without the add form and Quick Edit, as PHP shows it; the add, edit, delete and bulk delete saves check core's nonce and then the taxonomy's own capability, and a taxonomy without a screen, or an unknown one, is refused as before
+- Capabilities of the terms of a plugin's taxonomy (`edit_term`, `delete_term`, `assign_term`) now follow its registered capabilities, where they were denied to everyone
+- The screens of category and tag under another post type than posts are not served yet
+- Tests: the screens and menus of the test extension's taxonomies for each role against PHP (`reference/admin-terms/golden.sh`)
 
 ## 2026-12-22: Permissions on plugin post lists
 

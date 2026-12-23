@@ -6,7 +6,9 @@
 //! to its write's handler in the HTTP route ([`action`] names it), or is
 //! answered `501` when it has none, as is one whose next step is not ported.
 
-use hyscribe_auth::caps::{CapPost, CapabilityData, post_type_exists, taxonomy_cap};
+use hyscribe_auth::caps::{
+    CapPost, CapabilityData, post_type_exists, taxonomy_cap, taxonomy_cap_of,
+};
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, sanitize_key};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, absint, addslashes, lookup, php_trim, remove_query_arg};
@@ -654,21 +656,35 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let doaction = terms_action(asked)?;
     // Without a taxonomy the screen is not ported.
     let taxonomy = asked.request("taxonomy").and_then(Value::as_bytes);
-    let taxonomy = match taxonomy {
-        Some(b"category") => "category",
-        Some(b"post_tag") => "post_tag",
-        _ => return Some(Ok(())),
+    let taxonomy = taxonomy.map(|name| String::from_utf8_lossy(name).into_owned());
+    // A taxonomy that is neither core's two nor an extension's has no screen.
+    let manage = match taxonomy.as_deref() {
+        Some(name @ ("category" | "post_tag")) => taxonomy_cap(name, "manage_terms"),
+        Some(name) => site.own_taxonomy_caps(name).map(|own| own.manage_terms),
+        None => None,
     };
-    let manage = taxonomy_cap(taxonomy, "manage_terms").unwrap_or_default();
+    let Some(manage) = manage else {
+        return Some(Ok(()));
+    };
     if !site.current_user_can(&manage, &[]) {
         return Some(Err(higher(
             "Sorry, you are not allowed to manage terms in this taxonomy.",
         )));
     }
     let checked = match doaction.as_slice() {
-        // `edit_terms` and `delete_terms` map to `manage_terms`, checked above,
-        // for both taxonomies: adding and bulk deleting check only the nonce.
-        b"add-tag" => admin_referer(site, asked, "add-tag", "_wpnonce_add-tag"),
+        // Adding and bulk deleting check the taxonomy's own capabilities, which
+        // core's two map to `manage_terms`, checked above.
+        b"add-tag" => admin_referer(site, asked, "add-tag", "_wpnonce_add-tag").and_then(|()| {
+            let may = taxonomy_cap_of(site, taxonomy.as_deref().unwrap_or_default(), "edit_terms")
+                .is_some_and(|cap| site.current_user_can(&cap, &[]));
+            if may {
+                Ok(())
+            } else {
+                Err(higher(
+                    "Sorry, you are not allowed to create terms in this taxonomy.",
+                ))
+            }
+        }),
         b"delete" if asked.request("tag_ID").is_some() => {
             let id = asked.int("tag_ID");
             referer(site, asked, &format!("delete-tag_{id}")).and_then(|()| {
@@ -679,7 +695,16 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
                 }
             })
         }
-        b"bulk-delete" => referer(site, asked, "bulk-tags"),
+        b"bulk-delete" => referer(site, asked, "bulk-tags").and_then(|()| {
+            let name = taxonomy.as_deref().unwrap_or_default();
+            let may = taxonomy_cap_of(site, name, "delete_terms")
+                .is_some_and(|cap| site.current_user_can(&cap, &[]));
+            if may {
+                Ok(())
+            } else {
+                Err(higher("Sorry, you are not allowed to delete these items."))
+            }
+        }),
         b"editedtag" => {
             let id = asked.post("tag_ID").map_or(0, Value::to_int);
             referer(site, asked, &format!("update-tag_{id}")).and_then(|()| {
@@ -1329,7 +1354,7 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             let taxonomy = asked.post("taxonomy").filter(|t| !t.is_empty());
             let taxonomy = taxonomy.map_or(b"post_tag".to_vec(), Value::to_php_string);
             // An unknown taxonomy is a fatal error in PHP.
-            let cap = taxonomy_cap(&String::from_utf8_lossy(&taxonomy), "edit_terms");
+            let cap = taxonomy_cap_of(site, &String::from_utf8_lossy(&taxonomy), "edit_terms");
             cap.map_or(Ok(()), |cap| allowed(site.current_user_can(&cap, &[])))
         }
         "inline-save-tax" => {
@@ -1338,7 +1363,7 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 .post("taxonomy")
                 .and_then(Value::as_bytes)
                 .map(sanitize_key);
-            if taxonomy_cap(&taxonomy.unwrap_or_default(), "edit_terms").is_none() {
+            if taxonomy_cap_of(site, &taxonomy.unwrap_or_default(), "edit_terms").is_none() {
                 return Err(ajax(200, "0"));
             }
             let id = post_int(asked, "tax_ID");

@@ -17,6 +17,31 @@ fn names_within_wordpress_limits() {
 }
 
 #[test]
+fn taxonomy_names_are_lower_case_and_not_cores() {
+    assert_eq!(own_name("ext_brand", "Taxonomy", &CORE_TAXONOMIES), Ok(()));
+    for name in [
+        "Category",
+        "CATEGORY",
+        "category",
+        "Post_Tag",
+        "nav_menu",
+        "Ext_Brand",
+    ] {
+        assert!(
+            own_name(name, "Taxonomy", &CORE_TAXONOMIES).is_err(),
+            "{name}"
+        );
+    }
+    let names = ["Category".to_string()];
+    let mut store = granting(&names);
+    let refused = register_taxonomy(
+        store.data_mut(),
+        ("Category".into(), Vec::new(), "{}".into()),
+    );
+    assert!(refused.is_err());
+}
+
+#[test]
 fn records_read_from_vals_with_their_shape_checked() {
     assert!(fields(None).is_empty());
     assert!(fields(Some(&Val::Bool(true))).is_empty());

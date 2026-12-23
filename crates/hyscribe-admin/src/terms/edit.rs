@@ -5,10 +5,11 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw};
 use hyscribe_phpser::{Value, absint, add_query_arg, remove_query_arg, urldecode};
 
-use super::{CATEGORY, Taxonomy, TermsSite, term_message};
+use super::{Taxonomy, TermsSite, term_message};
 use crate::admin_bar::{BarSite, BarView};
 use crate::list_table::{fill, wp_nonce_field};
 use crate::menu::Screen;
+use crate::own_taxonomies::TaxonomyScreen;
 use crate::page::{Page, Request, admin_page, query_strings, wp_admin_notice};
 use crate::posts::{Answer, term_options};
 use crate::profile::{ProfileSite, wp_get_referer};
@@ -38,14 +39,19 @@ pub struct TermEditArgs {
 impl TermEditArgs {
     /// The arguments of the query string `query` and the `Referer` sent;
     /// `None` without a taxonomy listed or with an argument not ported.
-    pub fn parse(query: &str, referer: Option<String>) -> Option<TermEditArgs> {
+    pub fn parse(
+        query: &str,
+        referer: Option<String>,
+        own: &[TaxonomyScreen],
+    ) -> Option<TermEditArgs> {
         let (mut taxonomy, mut tag_id, mut back, mut message) = (None, None, None, None);
+        let mut post_type = None;
         let mut error = false;
         for (key, value) in query_strings(query)? {
             match key.as_str() {
-                "taxonomy" => taxonomy = Some(Taxonomy::named(value.as_bytes())?),
+                "taxonomy" => taxonomy = Some(value),
                 "tag_ID" => tag_id = Some(value),
-                "post_type" if value == "post" => {}
+                "post_type" => post_type = Some(value),
                 "wp_http_referer" => back = Some(value),
                 "message" => message = Some(value),
                 "error" => error = true,
@@ -53,7 +59,7 @@ impl TermEditArgs {
             }
         }
         Some(TermEditArgs {
-            taxonomy: taxonomy?,
+            taxonomy: Taxonomy::for_screen(taxonomy?.as_bytes(), own, post_type.as_deref())?,
             tag_id,
             back,
             message,
@@ -66,8 +72,8 @@ impl TermEditArgs {
 const PAGE: &str = include_str!("edit.html");
 
 /// The parent field of a category: every other category but those under it.
-fn parent_field(site: &dyn TermEditSite, id: u64, parent: u64) -> String {
-    let mut terms = site.terms(CATEGORY.name);
+fn parent_field(site: &dyn TermEditSite, taxonomy: &Taxonomy, id: u64, parent: u64) -> String {
+    let mut terms = site.terms(&taxonomy.name);
     // `exclude_tree`: the term and every term under it.
     let mut excluded = vec![id];
     while let Some(at) = terms
@@ -82,14 +88,21 @@ fn parent_field(site: &dyn TermEditSite, id: u64, parent: u64) -> String {
         let none = "\t<option value='-1'>None</option>\n";
         format!("{none}{}", term_options(&terms, &parent.to_string()))
     };
+    let description = if taxonomy.is_category() {
+        "Categories, unlike tags, can have a hierarchy. You might have a Jazz category, and under that have children categories for Bebop and Big Band. Totally optional."
+    } else {
+        &taxonomy.labels.parent_field_description
+    };
+    let description = esc_html(description.as_bytes());
     format!(
-        "\t\t<tr class=\"form-field term-parent-wrap\">\n\t\t\t<th scope=\"row\"><label for=\"parent\">Parent Category</label></th>\n\t\t\t<td>\n\t\t\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n{options}</select>\n\t\t\t\t\t\t\t\t\t<p class=\"description\" id=\"parent-description\">Categories, unlike tags, can have a hierarchy. You might have a Jazz category, and under that have children categories for Bebop and Big Band. Totally optional.</p>\n\t\t\t\t\t\t\t</td>\n\t\t</tr>\n"
+        "\t\t<tr class=\"form-field term-parent-wrap\">\n\t\t\t<th scope=\"row\"><label for=\"parent\">{}</label></th>\n\t\t\t<td>\n\t\t\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n{options}</select>\n\t\t\t\t\t\t\t\t\t<p class=\"description\" id=\"parent-description\">{description}</p>\n\t\t\t\t\t\t\t</td>\n\t\t</tr>\n",
+        esc_html(taxonomy.labels.parent_item.as_bytes())
     )
 }
 
 /// The notice of `args`' message, with a link back to the list it came from.
 fn notice(site: &dyn TermEditSite, args: &TermEditArgs) -> String {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     let Some(message) = term_message(taxonomy, args.message.as_deref()) else {
         return String::new();
     };
@@ -102,7 +115,7 @@ fn notice(site: &dyn TermEditSite, args: &TermEditArgs) -> String {
         html.push_str(&format!(
             "<p><a href=\"{}\">{}</a></p>",
             text(&esc_url(&valid)),
-            esc_html(format!("&larr; Go to {}", taxonomy.plural).as_bytes())
+            esc_html(taxonomy.labels.back_to_items.as_bytes())
         ));
     }
     let kind = if args.error { "error" } else { "success" };
@@ -112,7 +125,7 @@ fn notice(site: &dyn TermEditSite, args: &TermEditArgs) -> String {
 /// `term.php` for `args`: the form to edit a term, refused to a user who
 /// may not edit it.
 pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request) -> Answer {
-    let taxonomy = args.taxonomy;
+    let taxonomy = &args.taxonomy;
     let given = args.tag_id.as_deref().unwrap_or_default();
     if Value::String(given.into()).is_empty() {
         let list = BarSite::admin_url(site, "edit-tags.php");
@@ -120,10 +133,16 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             &[(b"taxonomy", Some(taxonomy.name.as_bytes()))],
             list.as_bytes(),
         );
+        // A screen of another post type than posts says which.
+        let to = if taxonomy.typenow == "post" {
+            to
+        } else {
+            add_query_arg(&[(b"post_type", Some(taxonomy.typenow.as_bytes()))], &to)
+        };
         return Answer::Redirect(text(&to));
     }
     let id = absint(&Value::String(given.into()));
-    let terms = site.terms(taxonomy.name);
+    let terms = site.terms(&taxonomy.name);
     let Some(term) = terms.iter().find(|term| term.id == id) else {
         return Answer::Died(
             "You attempted to edit an item that does not exist. Perhaps it was deleted?",
@@ -134,8 +153,8 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this item.</p>",
         );
     }
-    let parent = if taxonomy == CATEGORY {
-        parent_field(site, id, term.parent)
+    let parent = if taxonomy.hierarchical() {
+        parent_field(site, taxonomy, id, term.parent)
     } else {
         String::new()
     };
@@ -156,14 +175,14 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
         String::new()
     };
     let original = wp_get_referer(site, args.referer.as_deref(), request.uri);
-    let title = format!("Edit {}", taxonomy.singular);
+    let title = taxonomy.labels.edit_item.clone();
     let content = fill(
         PAGE,
         &[
-            ("title", title.clone()),
+            ("title", esc_html(title.as_bytes())),
             ("notice", notice(site, args)),
             ("id", id.to_string()),
-            ("taxonomy", taxonomy.name.into()),
+            ("taxonomy", esc_attr(taxonomy.name.as_bytes())),
             (
                 "original",
                 esc_attr(original.unwrap_or_default().as_bytes()),
@@ -171,6 +190,18 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             (
                 "nonce_field",
                 wp_nonce_field(site, &format!("update-tag_{id}"), "_wpnonce", request.uri),
+            ),
+            (
+                "name_description",
+                esc_html(taxonomy.labels.name_field_description.as_bytes()),
+            ),
+            (
+                "slug_description",
+                esc_html(taxonomy.labels.slug_field_description.as_bytes()),
+            ),
+            (
+                "description_description",
+                esc_html(taxonomy.labels.desc_field_description.as_bytes()),
             ),
             ("name", esc_attr(&term.name)),
             ("slug", esc_attr(&urldecode(&term.slug))),
@@ -190,16 +221,16 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
     );
     let screen_id = format!("edit-{}", taxonomy.name);
     let (view, link) = (
-        format!("View {}", taxonomy.singular),
-        site.term_link(term, taxonomy.name),
+        esc_html(taxonomy.labels.view_item.as_bytes()),
+        site.term_link(term, &taxonomy.name),
     );
-    let submenu = format!("edit-tags.php?taxonomy={}", taxonomy.name);
+    let (parent_file, submenu) = taxonomy.files(taxonomy.link_post_type());
     let page = Page {
         screen: Screen {
             pagenow: "term.php",
-            typenow: "post",
-            taxonomy: taxonomy.name,
-            parent_file: Some("edit.php"),
+            typenow: &taxonomy.typenow,
+            taxonomy: &taxonomy.name,
+            parent_file: Some(&parent_file),
             submenu_file: Some(&submenu),
             plugin_page: None,
         },
@@ -220,7 +251,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: Some(BarView::view(&view, &link)),
+        view: taxonomy.viewable.then(|| BarView::view(&view, &link)),
     };
     Answer::from_page(admin_page(site, &page, request.browser))
 }

@@ -464,8 +464,15 @@ async fn delete(
         return Deletion::Missing;
     };
     let mut default = None;
-    if taxonomy == TaxonomyRef::Core(Taxonomy::Category) {
-        let option = step!(steps, option_value("default_category"));
+    let option = match taxonomy {
+        TaxonomyRef::Core(Taxonomy::Category) => Some("default_category".to_string()),
+        TaxonomyRef::Registered(own) if own.default_term => {
+            Some(format!("default_term_{}", own.name))
+        }
+        _ => None,
+    };
+    if let Some(option) = option {
+        let option = step!(steps, option_value(&option));
         let id = Value::String(option.unwrap_or_default()).to_int();
         if id == term as i64 {
             return Deletion::Default;

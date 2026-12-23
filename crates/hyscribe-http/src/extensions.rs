@@ -782,6 +782,7 @@ fn registered(own: &OwnTaxonomy) -> Registered {
         name: own.name.clone(),
         hierarchical: own.hierarchical,
         object_types: own.object_types.clone(),
+        default_term: false,
     }
 }
 

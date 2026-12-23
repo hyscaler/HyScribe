@@ -98,6 +98,8 @@ pub struct Registered {
     /// `$object_type`: post types the extension registered, whose published
     /// posts `_update_post_term_count()` counts.
     pub object_types: Vec<String>,
+    /// Whether it has a `default_term`, kept in `default_term_<name>`.
+    pub default_term: bool,
 }
 
 /// The taxonomy a term write is of: a core one, or one an extension

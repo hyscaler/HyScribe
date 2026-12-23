@@ -2479,3 +2479,12 @@ fn a_back_link_follows_the_message() {
     assert!(page.contains(back), "{page}");
     assert!(page.contains("<title>T</title>"));
 }
+
+/// A page site that registers no extension has no script modules: the
+/// default answers neither modules nor a queue.
+#[test]
+fn a_site_without_extensions_has_no_script_modules() {
+    let (modules, queue) = PageSite::extension_modules(&Role("administrator"));
+    assert!(modules.is_empty());
+    assert!(queue.is_empty());
+}

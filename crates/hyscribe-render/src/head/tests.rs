@@ -747,6 +747,34 @@ fn script_module_data_needs_the_interactivity_api() {
     assert_ne!(data(&["@wordpress/interactivity"]), [] as [u8; 0]);
 }
 
+/// With no state and no configuration there is nothing of core's to print,
+/// a page that loads the router too; and a page without the router prints
+/// its state alone, with no messages.
+#[test]
+fn core_module_data_follows_the_state_and_the_router() {
+    let registry = registered_modules("http://s.test");
+    let state = [(
+        hyscribe_phpser::Key::String(b"ns".to_vec()),
+        Value::Array(vec![(hyscribe_phpser::Key::Int(0), Value::Int(1))]),
+    )];
+    let data = |queue: &[&str], state: &[(Key, Value)]| {
+        let queue: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
+        let modules = Modules {
+            registry: &registry,
+            queue: &queue,
+            imports: &[],
+        };
+        String::from_utf8(modules.data(&[], state)).unwrap()
+    };
+    let router = ["@wordpress/block-library/query/view"];
+    assert_eq!(data(&router, &[]), "");
+    assert_eq!(data(&["@wordpress/interactivity"], &[]), "");
+    let plain = data(&["@wordpress/interactivity"], &state);
+    assert_eq!(plain.matches("<script").count(), 1, "{plain}");
+    assert!(!plain.contains("Loading page"), "{plain}");
+    assert!(data(&router, &state).contains("Loading page"));
+}
+
 /// A page that loads the router (the query block's view imports it) prints
 /// its messages after the state, and the `@wordpress/a11y` module it imports
 /// brings its live regions into the footer; a page without them prints
@@ -1241,6 +1269,33 @@ fn the_admin_registers_a_screen_s_own_modules() {
         "{printed}"
     );
     assert!(printed.contains("<script id=\"wp-script-module-data-page\" type=\"application/json\">\n{\"a\":true}\n</script>"), "{printed}");
+}
+
+/// A screen's own module with an empty version has no `ver` argument, as
+/// `wp_register_script_module()` gives it for `null`; one with none gets
+/// WordPress's.
+#[test]
+fn an_own_module_with_an_empty_version_has_no_ver_argument() {
+    let module = |id: &str, version: Option<&str>| PageModule {
+        id: id.into(),
+        src: format!("/build/{id}.js"),
+        version: version.map(Into::into),
+        dependencies: Vec::new(),
+        data: None,
+        fetchpriority: "auto".into(),
+    };
+    let own = [module("free", Some("")), module("pinned", None)];
+    let queue = ["free".to_string(), "pinned".to_string()];
+    let (printed, _) = admin_script_modules("http://h", &[], &queue, &own);
+    let printed = String::from_utf8(printed).unwrap();
+    assert!(
+        printed.contains("src=\"http://h/build/free.js\""),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("src=\"http://h/build/pinned.js?ver=7.2\""),
+        "{printed}"
+    );
 }
 
 /// The embed card's `post_class( 'wp-embed' )` is escaped after the filter.

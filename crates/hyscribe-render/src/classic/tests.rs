@@ -1070,6 +1070,16 @@ fn the_conditional_tags_name_a_post_or_a_term() {
     assert_eq!(is(&single, "is_single", &[text("a/b")]), Ok(true));
     assert_eq!(is(&single, "is_single", &[text("c/d")]), Ok(false));
     assert_eq!(is(&single, "is_single", &[text("x/y")]), Ok(false));
+    // A value with no slash after its first byte is no path, even where a
+    // page sits at it.
+    let site = Fixture {
+        paths: &[("plain", "page", 2), ("plain", "post", 1)],
+        ..Fixture::default()
+    };
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    assert_eq!(is(&page, "is_page", &[text("plain")]), Ok(false));
+    assert_eq!(is(&single, "is_single", &[text("plain")]), Ok(false));
     assert_eq!(is(&page, "is_page", &[list(&["2", "a/b"])]), Ok(true));
     assert_eq!(is(&page, "is_page", &[text("/child")]), Ok(false));
     assert_eq!(is(&Request::default(), "is_page", &[text("2")]), Ok(false));

@@ -4185,3 +4185,61 @@ async fn export_holds_an_extension_s_post_types() {
     let every = export_file(&site, &cookies, "content=all").await;
     assert!(export_ids(&every).split(',').any(|id| id == "9903"));
 }
+
+/// The script modules an extension registered are what the admin's footer
+/// is given, and none without a running extension.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_takes_the_modules_of_the_running_extension() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, TEST_PLUGIN_ACTIVE.to_string())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (bare, _) = logged_in(&db.name, dir.path()).await;
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let module = hyscribe_ext::ScriptModule {
+        id: "ext/admin".into(),
+        src: "a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        in_footer: true,
+        fetchpriority: "auto".into(),
+    };
+    let handle = Handle::current();
+    let seen = tokio::task::spawn_blocking(move || {
+        let running = site.running.as_ref().unwrap();
+        running
+            .theme
+            .register_module("hyscribe-test", &module)
+            .unwrap();
+        let reads = LoginReads::new(&site, handle.clone(), now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let (own, queue) = PageSite::extension_modules(&admin);
+        let reads = LoginReads::new(&bare, handle, now());
+        let admin = Admin::new(&reads, &bare, hyscribe_model::User::default());
+        let none = PageSite::extension_modules(&admin);
+        (
+            own.len(),
+            own.first().map(|own| own.id.clone()),
+            queue,
+            none,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen.0, 1);
+    assert_eq!(seen.1.as_deref(), Some("ext/admin"));
+    assert!(seen.2.is_empty());
+    assert_eq!((seen.3.0.len(), seen.3.1.len()), (0, 0));
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}

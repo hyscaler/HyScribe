@@ -1141,6 +1141,30 @@ async fn interactivity_is_seeded_while_a_page_renders() {
     .unwrap();
 }
 
+/// The bound of the seeded state and configuration is met at its edge: a
+/// store of exactly [`STORE_BYTES`] with the other one empty (`[]`) is
+/// kept, and one byte more is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn interactivity_seeds_up_to_the_byte_of_its_bound() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let big = |bytes: usize| {
+            let json = format!("[\"{}\"]", "a".repeat(bytes));
+            hyscribe_phpser::json_decode(json.as_bytes()).unwrap()
+        };
+        // `{"x\/c":["` (the slash escaped) and `"]}` around the text, `[]` for
+        // the other store.
+        let room = STORE_BYTES - "{\"x\\/c\":[\"".len() - "\"]}".len() - "[]".len();
+        let over = theme.seed(Store::State, "x/c", Some(big(room + 1)));
+        assert!(over.is_err());
+        assert!(theme.seed(Store::State, "x/c", Some(big(room))).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// `get_header()` and the other part functions find `{slug}-{name}.php`,
 /// then `{slug}.php`, among the theme's files, as `locate_template()` does.
 #[tokio::test(flavor = "multi_thread")]
@@ -3969,6 +3993,44 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     assert_eq!(scripts.is(true, "foot", "registered"), Some(true));
     assert_eq!(scripts.is(true, "foot", "enqueued"), Some(true));
     assert_eq!(scripts.is(true, "head", "enqueued"), Some(false));
+}
+
+/// A script's data other than its `module_dependencies` is kept on the
+/// admin's screen as `add_data()` keeps it: a deferred script prints
+/// `defer`.
+#[test]
+fn admin_script_data_is_replayed_apart_from_the_module_dependencies() {
+    struct Plain;
+    impl hyscribe_admin::assets::Urls for Plain {
+        fn site_url(&self) -> String {
+            "http://wp.test".into()
+        }
+        fn admin_url(&self, path: &str) -> String {
+            format!("http://wp.test/hs-admin/{path}")
+        }
+        fn fill(&self, text: &str) -> String {
+            text.into()
+        }
+    }
+    let theme = Theme::new(true);
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "late".into(),
+        src: "l.js".into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: "true".into(),
+    };
+    theme.register_asset("plug", &script).unwrap();
+    theme.enqueue(AssetKind::Script, "late").unwrap();
+    assert_eq!(
+        theme.add_data(AssetKind::Script, "late", ("strategy", "defer")),
+        Ok(true)
+    );
+    let mut assets = Assets::new();
+    theme.admin_assets(&mut assets, false);
+    let printed = String::from_utf8(assets.print_footer_scripts(&Plain)).unwrap();
+    assert!(printed.contains(" defer"), "{printed}");
 }
 
 /// A page's style helpers answer as PHP does: a style of an extension is

@@ -314,9 +314,8 @@ impl ClassicPage<'_> {
     fn capture(&self) {
         let mut enqueued = held(self.enqueued);
         for handle in self.content_styles {
-            if !enqueued.blocks.contains(handle) {
-                enqueued.blocks.push(handle.clone());
-            }
+            let new = !enqueued.blocks.contains(handle);
+            enqueued.blocks.extend(new.then(|| handle.clone()));
         }
         let on_page = |block: &str| {
             let handle = format!("wp-block-{}", block.trim_start_matches("core/"));

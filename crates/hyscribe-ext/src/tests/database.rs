@@ -481,6 +481,18 @@ fn tables_answer_their_shape_when_granted() -> Result<(), Fault> {
         shape("terms", "term_id"),
         format!("{refused}\t{refused}\t{refused}")
     );
+    // The site failing to answer, or to list columns of a table it has.
+    let dropped = "error:the connection dropped";
+    let missing = "error:Table 'wordpress.wp_posts' doesn't exist";
+    assert_eq!(
+        shape("posts", "ID"),
+        format!("{dropped}\t{dropped}\t{missing}")
+    );
+    let absent = "error:Table 'wordpress.wp_postmeta' doesn't exist";
+    assert_eq!(
+        shape("postmeta", "meta_id"),
+        format!("1\t{absent}\t{absent}")
+    );
     assert_eq!(statements(&site), Vec::<String>::new());
     Ok(())
 }

@@ -1545,6 +1545,10 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(login(&live, "robert").await, Ok(Ok(1)));
     assert_eq!(sessions.count(1, crate::now()), 0);
     assert_eq!(read().await.0, b"robert");
+    // Sessions that cannot be ended fail the call, the login changed.
+    std::fs::create_dir(dir.path().join("1")).unwrap();
+    assert!(login(&live, "robert2").await.is_err());
+    assert_eq!(read().await.0, b"robert2");
 }
 
 /// Who may write a user through an extension: on a page, in a REST route and
@@ -2687,4 +2691,15 @@ async fn checking_init_reads_leaves_expired_transients_for_the_php_getter() {
     ] {
         assert_eq!(write.option_value(name).await.unwrap(), None);
     }
+}
+
+/// The media modal is enqueued on an hs-admin screen only.
+#[test]
+fn a_page_of_the_site_enqueues_no_media_modal() {
+    let refused = Theme::new(false).enqueue_media(None).unwrap_err();
+    assert_eq!(
+        refused,
+        "the media modal is enqueued on an hs-admin screen only"
+    );
+    assert_eq!(Theme::new(true).enqueue_media(None), Ok(()));
 }

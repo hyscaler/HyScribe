@@ -422,9 +422,9 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
             }
             if let Some(registered) = by_slug(&registered(context), &template.slug) {
                 take_registered(&mut template, registered);
-                if template.origin.as_deref() != Some(b"theme") {
-                    template.origin = Some(b"plugin".to_vec());
-                }
+                // A theme's own origin stays; any other is the plugin's.
+                let theme = template.origin.take().filter(|origin| origin == b"theme");
+                template.origin = theme.or_else(|| Some(b"plugin".to_vec()));
             }
         }
         Kind::Part => {

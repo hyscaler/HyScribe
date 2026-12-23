@@ -718,6 +718,20 @@ impl Request {
         self.0.render_template(included)
     }
 
+    /// Runs `then` with the instance for rendering of extension `ext` held,
+    /// as a template in the middle of printing holds it.
+    #[cfg(test)]
+    pub(crate) fn while_rendering<R>(&self, ext: usize, then: impl FnOnce() -> R) -> R {
+        let held = self
+            .0
+            .renders
+            .get(ext)
+            .and_then(|slot| slot.try_lock().ok());
+        let answered = then();
+        drop(held);
+        answered
+    }
+
     /// The active theme's `render` of one of its template files, in its
     /// instance for rendering (ADR 0023). A fault stops the theme for the
     /// rest of the request, as in a callback.
@@ -868,11 +882,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
         let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
-        let extension = self.0.extensions.list.get(ext)?;
-        let widget = extension.registered.widgets.get(n)?;
-        let printed = self
-            .0
-            .call(ext, widget.render, id_base, &args, Registered::Other)?;
+        let widget = self.0.extensions.list.get(ext);
+        let widget = widget.and_then(|extension| extension.registered.widgets.get(n));
+        let printed = widget.and_then(|widget| {
+            self.0
+                .call(ext, widget.render, id_base, &args, Registered::Other)
+        })?;
         printed.as_bytes().map(<[u8]>::to_vec)
     }
 
@@ -973,13 +988,15 @@ impl Shared {
         args: &[Value],
         answer: Option<&Value>,
     ) -> bool {
-        let (Some(extension), Some(answer)) = (self.extensions.list.get(ext), answer) else {
-            return false;
-        };
-        let grants = &extension.grants;
-        match (hook, args) {
-            (UPLOAD_DIR, [given, ..]) => grants.upload_dir(given, answer),
-            (_, [_, ext, dir, ..]) => grants.unique_filename(ext, dir, answer),
+        let extension = self.extensions.list.get(ext);
+        let grants = extension.map(|extension| &extension.grants);
+        match (grants, answer, hook, args) {
+            (Some(grants), Some(answer), UPLOAD_DIR, [given, ..]) => {
+                grants.upload_dir(given, answer)
+            }
+            (Some(grants), Some(answer), _, [_, ext, dir, ..]) => {
+                grants.unique_filename(ext, dir, answer)
+            }
             _ => false,
         }
     }
@@ -1282,7 +1299,8 @@ impl Shared {
             return Err(Fault::Refused("stopped in this request".into()));
         }
         let args = [Value::String(file.clone().into_bytes())];
-        let crossing = lower_all(&args).ok_or(Fault::Value("a file name does not cross".into()))?;
+        // A text always crosses.
+        let crossing = lower_all(&args).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = Shared::budget(extension, ledger);
         let export = extension.invoke();

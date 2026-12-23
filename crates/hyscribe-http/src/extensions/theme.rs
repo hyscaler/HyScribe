@@ -853,9 +853,10 @@ impl Theme {
         } else {
             classic.wp_footer()
         };
-        if let Err(failed) = reads.finish() {
-            lock(&page.progress).error.get_or_insert(failed);
-        }
+        let failed = reads.finish().err();
+        let mut progress = lock(&page.progress);
+        progress.error = progress.error.take().or(failed);
+        drop(progress);
         Ok(Value::String(printed))
     }
 

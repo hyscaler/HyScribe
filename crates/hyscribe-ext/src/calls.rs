@@ -1460,8 +1460,8 @@ fn theme_part(
     state: &State,
     (kind, name): (ThemePart, Option<String>),
 ) -> Result<Vec<u8>, SdkError> {
-    state.grants.theme_part().map_err(denied)?;
     let (_, shared, _) = state.live()?;
+    state.grants.theme_part().map_err(denied)?;
     let (kind, slug) = match kind {
         ThemePart::Header => (Part::Header, "header"),
         ThemePart::Footer => (Part::Footer, "footer"),
@@ -1976,8 +1976,8 @@ fn update_user(
 /// login_write` (SDK 0.9), for a person who may edit the user, and never
 /// where nobody acts.
 fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer, SdkError> {
-    state.grants.login_write().map_err(denied)?;
     let site = state.site()?;
+    state.grants.login_write().map_err(denied)?;
     may_edit_user(site.as_ref(), id, false)?;
     wrote(state);
     site.update_login(id, &login).map_err(failed)
@@ -2630,14 +2630,18 @@ fn room<'a>(
     if !new(registered) || count(registered) < max {
         return Ok(registered);
     }
-    if first_refusal(&mut registered.capped) {
+    Err(full(&slug, &mut registered.capped, max, what))
+}
+
+/// The refusal of a registration to a full list, its reason logged at the
+/// extension's first.
+fn full(slug: &str, capped: &mut bool, max: usize, what: &str) -> SdkError {
+    if first_refusal(capped) {
         eprintln!(
             "extension {slug}: it registers more than {max} {what}, and the rest are refused"
         );
     }
-    Err(SdkError::Invalid(format!(
-        "an extension registers at most {max} {what}"
-    )))
+    SdkError::Invalid(format!("an extension registers at most {max} {what}"))
 }
 
 /// The REST routes an extension may register, each tried against a
@@ -2772,14 +2776,39 @@ fn add_image_size(
 }
 
 /// `block-templates.template-args`.
-#[derive(ComponentType, Lift)]
-#[component(record)]
 struct TemplateArgs {
     title: Option<String>,
     description: Option<String>,
     content: Vec<u8>,
-    #[component(name = "post-types")]
     post_types: Vec<String>,
+}
+
+/// The text of an `option<string>` field, when it has one.
+fn optional_text(value: Option<&Val>) -> Option<String> {
+    match value {
+        Some(Val::Option(Some(inner))) => Some(text(Some(&**inner))),
+        _ => None,
+    }
+}
+
+/// The bytes of a `list<u8>` field.
+fn bytes(value: Option<&Val>) -> Vec<u8> {
+    let byte = |item: &Val| match item {
+        Val::U8(byte) => *byte,
+        _ => 0,
+    };
+    items(value).iter().map(byte).collect()
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn template_args(value: Option<&Val>) -> TemplateArgs {
+    let fields = fields(value);
+    TemplateArgs {
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        content: bytes(field(fields, 2)),
+        post_types: texts(field(fields, 3)),
+    }
 }
 
 /// The namespace and slug of `name`, as PHP's registry checks it, in a
@@ -2826,13 +2855,22 @@ fn register_block_template(
 }
 
 /// `block-templates.part-args`.
-#[derive(ComponentType, Lift)]
-#[component(record)]
 struct PartArgs {
     title: Option<String>,
     description: Option<String>,
     area: Option<String>,
     content: Vec<u8>,
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn part_args(value: Option<&Val>) -> PartArgs {
+    let fields = fields(value);
+    PartArgs {
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        area: optional_text(field(fields, 2)),
+        content: bytes(field(fields, 3)),
+    }
 }
 
 /// A template part of `namespace//slug` in `init`: a name of its own
@@ -2991,7 +3029,8 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
 /// `admin_enqueue_scripts` or a page's `load-{$page_hook}`.
 fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
     answering(state, &[ENQUEUE, LOAD])?;
-    state.site()?.enqueue_media(post).map_err(failed)
+    let site = state.site();
+    site.and_then(|site| site.enqueue_media(post).map_err(failed))
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
@@ -4605,9 +4644,15 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
         }),
         interface!(linker, "block-templates", 8, {
-            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block_template(cx.data_mut(), args)),
+            func_new "register" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template(state, (name, template_args(params.get(1)))).map(|()| None))
+            }),
             func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
-            func_wrap "register-part" => |mut cx: Cx<'_>, args| answer(register_block_template_part(cx.data_mut(), args)),
+            func_new "register-part" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template_part(state, (name, part_args(params.get(1)))).map(|()| None))
+            }),
         }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),

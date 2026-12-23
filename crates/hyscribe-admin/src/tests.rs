@@ -491,6 +491,7 @@ impl Role {
             ("h9iconpdf", "site_icon") => b"953",
             ("h9iconnone", "site_icon") => b"954",
             ("h9iconbig", "site_icon") => b"955",
+            ("h9iconpage", "site_icon") => b"956",
             ("c1on", "active_plugins") => b"a:1:{i:0;s:19:\"akismet/akismet.php\";}",
             ("c1on", "wordpress_api_key") => b"abc123",
             ("o36bad", "active_plugins") => b"s:3:\"abc\";",
@@ -2316,6 +2317,13 @@ impl crate::posts::PostsSite for Role {
                     "application/pdf"
                 }
                 .into(),
+                ..hyscribe_model::Post::default()
+            });
+        }
+        if self.variant() == "h9iconpage" && id == 956 {
+            return Some(hyscribe_model::Post {
+                id,
+                post_type: "page".into(),
                 ..hyscribe_model::Post::default()
             });
         }

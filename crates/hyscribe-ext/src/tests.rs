@@ -1017,8 +1017,13 @@ impl Site for TestSite {
         }
     }
 
+    /// `wp_posts` fails, and `wp_postmeta` is there without columns to list.
     fn has_table(&self, table: &str) -> Result<bool, String> {
-        Ok(self.columns(table).is_ok())
+        match table {
+            "wp_posts" => Err("the connection dropped".into()),
+            "wp_postmeta" => Ok(true),
+            _ => Ok(self.columns(table).is_ok()),
+        }
     }
 
     fn indexes(&self, table: &str) -> Result<Vec<Index>, String> {
@@ -1436,7 +1441,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 11].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 14].join(" ")
     );
     Ok(())
 }
@@ -2532,6 +2537,10 @@ fn upload_filters_keep_to_the_extension_s_folders() -> Result<(), Fault> {
         text("a.pdf")
     );
     assert_eq!(named("off", "a.pdf", folder), text("a.pdf"));
+    // Asked without the folder, the name stays too.
+    site.set_option("ext_hooks", "downloads");
+    let unplaced = request.filter("wp_unique_filename", text("a.pdf"), &[text(".pdf")]);
+    assert_eq!(unplaced, text("a.pdf"));
     assert_eq!(request.reports(), []);
     Ok(())
 }

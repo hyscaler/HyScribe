@@ -769,6 +769,11 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
     Ok(post_type.with_taxonomies(own.taxonomies.clone()))
 }
 
+/// A database error as the text the host's calls answer with.
+fn shown(error: hyscribe_db::DbError) -> String {
+    error.to_string()
+}
+
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
 }
@@ -2004,8 +2009,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
@@ -2018,8 +2022,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let found = reader.has_table(&table);
-            return tokio::task::block_in_place(|| handle.block_on(found))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(found)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().has_table(&table).await })
@@ -2030,8 +2033,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.indexes(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().indexes(&table).await })

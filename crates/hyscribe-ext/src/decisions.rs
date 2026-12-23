@@ -268,7 +268,7 @@ pub fn bound(installed: &Installed) -> BTreeMap<String, u64> {
         .unwrap_or_default();
     pages
         .into_iter()
-        .filter_map(|(item, page)| Some((item.strip_prefix(PAGES)?.to_owned(), page)))
+        .map(|(item, page)| (item.replacen(PAGES, "", 1), page))
         .collect()
 }
 
@@ -371,8 +371,7 @@ pub fn decide_pages(
     let installed = installed::read(plugins, id, Kind::Plugin)
         .filter(|_| !link(&plugins.join(id)))
         .ok_or_else(|| format!("{id} is not an installed plugin"))?;
-    let sha256 = manifest_sha256(&installed)?;
-    record(&installed, asked, pages, sha256)
+    manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, pages, sha256))
 }
 
 /// [`decide`] of `installed`, whose manifest's SHA-256 is `sha256`.

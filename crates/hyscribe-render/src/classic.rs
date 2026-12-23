@@ -166,14 +166,14 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
-            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
+            "is_single" => {
+                let single = queried.filter(|_| kind != Some(b"page"));
+                return single.map_or(Ok(false), |post| names_post(post, given));
+            }
+            "is_page" => {
+                let page = queried.filter(|_| kind == Some(b"page"));
+                return page.map_or(Ok(false), |post| names_post(post, given));
+            }
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
             "is_category" => names_archive_term(request, Taxonomy::Category, given),
@@ -422,10 +422,10 @@ fn named(post_types: Option<&Value>, kind: &[u8]) -> bool {
     types.is_empty() || types.iter().any(|t| t == kind)
 }
 
-/// `(array) $arg`, each value as `strval()` gives it.
+/// `(array) $arg`, each value as `strval()` gives it; no caller passes null,
+/// as an empty argument names nothing.
 fn strings(arg: &Value) -> Vec<Vec<u8>> {
     match arg {
-        Value::Null => Vec::new(),
         Value::Array(values) => values.iter().map(|(_, v)| v.to_php_string()).collect(),
         one => vec![one.to_php_string()],
     }

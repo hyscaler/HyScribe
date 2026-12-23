@@ -864,16 +864,15 @@ impl Theme {
                 false => Vec::new(),
             };
             let stylesheet = reads.option("stylesheet").unwrap_or_default();
-            Ok(Some((entries, name, stylesheet)))
+            Ok(Some((mods.clone(), entries, name, stylesheet)))
         })?;
-        let Some((entries, name, stylesheet)) = changed else {
+        let Some((mut mods, entries, name, stylesheet)) = changed else {
             return Ok(Value::Bool(false));
         };
         let (stylesheet, name) = (lossy(&stylesheet), lossy(&name));
         let written = write(&stylesheet, &name, &entries)?;
-        if let Some(mods) = &mut lock(&self.0).mods {
-            mods.written(entries);
-        }
+        mods.written(entries);
+        lock(&self.0).mods = Some(mods);
         Ok(Value::Bool(
             written || matches!(call, ThemeCall::RemoveMod(_)),
         ))

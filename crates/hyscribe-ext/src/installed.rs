@@ -448,6 +448,13 @@ fn theme_packages(packages: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// A load fault as one line: its debug form escapes control characters, and
+/// the text from a component is cut to a bounded length.
+fn load_error(fault: crate::Fault) -> String {
+    let text = format!("the component does not load: {fault:?}");
+    text.chars().take(300).collect()
+}
+
 /// The install of one kind of package, shared by [`install`] and [`install_theme`]:
 /// the signature and the manifest, `beside` for what the new one may not
 /// stand next to, then one load of the component and the swap.

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-23: Extensions in shadow mode, localized objects and newer components
+
+- In shadow mode (no writer) an extension's reads of options, transients, metadata, terms, posts and users are answered from the read connection, so a theme that reads its settings renders; writes are still refused. Grants and the redaction of secret options are unchanged
+- `assets::localize` keeps a JSON object an object when it prints, whatever its keys and nesting, `{}` included, as `wp_json_encode()` does
+- A component built with a newer SDK than this HyScribe has, or than its manifest names, is refused with a message naming the SDK it was built for, at install and at activation, instead of the linker's error
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

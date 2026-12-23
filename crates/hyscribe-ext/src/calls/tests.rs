@@ -2591,7 +2591,7 @@ fn dashboard_widgets_are_registered_within_bounds() {
     );
     let added: Vec<_> = state
         .registered
-        .widgets
+        .dashboard_widgets
         .iter()
         .map(|w| (w.id.as_str(), w.context.as_str(), w.priority.as_str()))
         .collect();

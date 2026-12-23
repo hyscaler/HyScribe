@@ -21,19 +21,31 @@ use crate::{Site, Uploads};
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
-/// `write` begun, its statements counted against the site's budget.
-pub(super) fn limited<'w>(
+/// The budget that has a write fail where it begins.
+const BEGIN_FAILS: usize = usize::MAX - 1;
+
+/// `write` begun, after the writes the site lets run whole: failing where
+/// it begins, or counting its statements against the site's budget.
+pub(super) async fn limited<'w>(
     (budget, skip): &(AtomicUsize, AtomicUsize),
     write: Result<Write<'w>, hyscribe_db::DbError>,
 ) -> Result<Write<'w>, hyscribe_db::DbError> {
-    write.map(|mut write| {
-        let left = budget.load(Ordering::Relaxed);
-        let whole = skip.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
-        if left != usize::MAX && whole.is_err() {
-            write.fail_after(left);
-        }
-        write
-    })
+    let mut write = write.expect("a write begins");
+    let left = budget.load(Ordering::Relaxed);
+    if skip
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        return Ok(write);
+    }
+    if left == BEGIN_FAILS {
+        write.fail_after(0);
+        return Err(write.option_value("home").await.unwrap_err());
+    }
+    if left != usize::MAX {
+        write.fail_after(left);
+    }
+    Ok(write)
 }
 
 /// The scratch database the test holds, as the golden script leaves the oracle's database.
@@ -568,6 +580,19 @@ async fn carried_out_after_each_failure(
     site.write_budget.0.store(usize::MAX, Ordering::Relaxed);
 }
 
+/// A request whose write, after `whole` that run, cannot begin: an error
+/// page, with the writes before it kept.
+async fn refused_at_begin(site: &Arc<Site>, cookie: &str, body: &str, (now, whole): (i64, usize)) {
+    site.write_budget.0.store(BEGIN_FAILS, Ordering::Relaxed);
+    site.write_budget.1.store(whole, Ordering::Relaxed);
+    let (_, page) = asked(site, cookie, body, now).await;
+    assert!(
+        page.contains("Error establishing a database connection"),
+        "{page}"
+    );
+    site.write_budget.0.store(usize::MAX, Ordering::Relaxed);
+}
+
 /// A write that fails stops the page it is on, at each of its statements:
 /// an export's last page with its mail, and an erasure with its notice.
 #[tokio::test(flavor = "multi_thread")]
@@ -590,11 +615,18 @@ async fn a_failed_write_stops_the_page() {
     }
     let now = crate::now() + 3600;
     let last = format!("{pages}&exporter=3&page=1");
+    for whole in [0, 1] {
+        refused_at_begin(&site, &admin, &last, (now, whole)).await;
+    }
     carried_out_after_each_failure(&site, &admin, &last, (now, 0)).await;
     let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
+    for whole in [0, 1] {
+        refused_at_begin(&site, &admin, erase, (now, whole)).await;
+    }
     carried_out_after_each_failure(&site, &admin, erase, (now, 0)).await;
     // The person's notice alone, after the comments and the completion.
     let told = "action=wp-privacy-erase-personal-data&id=7713&eraser=1&page=1&security=%nonce%";
+    refused_at_begin(&site, &admin, told, (now, 2)).await;
     carried_out_after_each_failure(&site, &admin, told, (now, 2)).await;
     let completed = "SELECT CONCAT(post_id, post_status) FROM wp_postmeta m \
                      JOIN wp_posts p ON p.ID = m.post_id \
@@ -606,23 +638,6 @@ async fn a_failed_write_stops_the_page() {
     let stamped = [7701, 7711, 7713].map(|id| format!("{id}:{now}"));
     assert_eq!(rows(&db, at).await, stamped);
     assert!(mails.taken().len() >= 2);
-}
-
-/// A write that cannot begin fails as one that fails after.
-#[tokio::test]
-async fn a_write_that_cannot_begin_fails() {
-    let _saves = SAVES.lock().await;
-    let db = database().await;
-    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
-    let writer = writer.unwrap().unwrap();
-    let mut write = writer.begin().await.unwrap();
-    write.fail_after(0);
-    let spent = write.option_value("home").await.unwrap_err();
-    let done = committed(Err(spent), async |_| Ok(())).await;
-    assert!(
-        matches!(done, Err(hyscribe_write::Error::Db(_))),
-        "{done:?}"
-    );
 }
 
 /// What cannot be put in the export's file stops it: an address that is no

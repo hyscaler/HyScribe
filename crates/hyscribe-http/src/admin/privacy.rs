@@ -230,7 +230,7 @@ fn written<T>(
     let done = admin.reads.reads.block_on(async {
         let write = writer.begin().await;
         #[cfg(test)]
-        let write = tests::limited(&admin.site.write_budget, write);
+        let write = tests::limited(&admin.site.write_budget, write).await;
         committed(write, act).await
     });
     done.map_err(Stop::Failed)

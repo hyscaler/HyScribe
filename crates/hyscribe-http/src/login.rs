@@ -23,9 +23,7 @@ use hyscribe_auth::{create_nonce, nonce_tick};
 use hyscribe_model::{Credentials, UserField, hooks};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
-use hyscribe_write::users::{
-    UserData, clear_activation_key, wp_set_password, wp_update_user, wp_user,
-};
+use hyscribe_write::users::{clear_activation_key, wp_set_password, wp_user};
 use tokio::runtime::Handle;
 
 use crate::comment_post::Unnamed;

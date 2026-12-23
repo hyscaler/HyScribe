@@ -20,6 +20,7 @@ fn taxonomy(name: &str) -> Registered {
         hierarchical: false,
         object_types: Vec::new(),
         counter: None,
+        default_term: false,
     }
 }
 

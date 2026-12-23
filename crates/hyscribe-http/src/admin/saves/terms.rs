@@ -66,6 +66,7 @@ fn written(
                 hierarchical: screen.hierarchical,
                 object_types: screen.object_types.clone(),
                 default_term: screen.default_term,
+                counter: None,
             })
         }
     };

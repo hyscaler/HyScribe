@@ -7,7 +7,7 @@ use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Key, Value};
 
 use super::{
-    Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, registered_modules,
+    Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
     script_source, tag,
 };
 use crate::site::Site;
@@ -23,9 +23,9 @@ const COMMENT_REPLY: &str = "/wp-includes/js/comment-reply.min.js";
 pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let siteurl = siteurl(site);
     let mut out = playlist_templates(assets);
-    out.extend(footer_actions(site, &siteurl, assets));
+    out.extend(footer_actions(site, &siteurl, assets, false));
     out.extend(footer_scripts(site, assets));
-    out.extend(a11y_container(&siteurl, assets));
+    out.extend(a11y_container(site, &siteurl, assets));
     out
 }
 
@@ -46,14 +46,15 @@ pub const A11Y_REGIONS: &str = r#"<div style="position:absolute;margin:-1px;padd
 /// `print_a11y_script_module_html()`, at priority 20 after the footer
 /// scripts: the live regions the `@wordpress/a11y` module speaks into, for
 /// a page that loads it.
-pub(super) fn a11y_container(siteurl: &str, assets: &Assets) -> Vec<u8> {
-    let registry = registered_modules(siteurl);
+pub(super) fn a11y_container(site: &dyn Site, siteurl: &str, assets: &Assets) -> Vec<u8> {
+    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
     let modules = Modules {
         registry: &registry,
-        queue: &assets.modules,
+        queue: &queue,
+        imports: &imports,
     };
     let available = modules
-        .dependencies(&assets.modules, false)
+        .dependencies(&queue, false)
         .iter()
         .any(|id| id == "@wordpress/a11y");
     if !available {
@@ -67,16 +68,27 @@ pub(crate) fn siteurl(site: &dyn Site) -> String {
 }
 
 /// What `wp_footer()`'s callbacks at priority 10 print: the speculation
-/// rules, the blocks' footer markup and the script modules.
-pub(crate) fn footer_actions(site: &dyn Site, siteurl: &str, assets: &Assets) -> Vec<u8> {
-    let registry = registered_modules(siteurl);
+/// rules, the blocks' footer markup and the script modules, a classic
+/// theme's with the import map and every module, which its head cannot know.
+pub(crate) fn footer_actions(
+    site: &dyn Site,
+    siteurl: &str,
+    assets: &Assets,
+    classic: bool,
+) -> Vec<u8> {
+    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
     let mut out = speculation_rules(site, siteurl);
     out.extend_from_slice(&assets.footer);
     let modules = Modules {
         registry: &registry,
-        queue: &assets.modules,
+        queue: &queue,
+        imports: &imports,
     };
-    out.extend(modules.footer());
+    out.extend(if classic {
+        modules.all()
+    } else {
+        modules.footer()
+    });
     out.extend(modules.data(&assets.config, &assets.state));
     let overlay = assets.overlay.as_deref().unwrap_or_default();
     if assets.overlay_first {

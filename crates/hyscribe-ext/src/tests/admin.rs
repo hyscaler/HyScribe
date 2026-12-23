@@ -11,7 +11,7 @@ fn page(
     titles: (&str, &str),
     cap: &str,
     slug: &str,
-    callback: u32,
+    number: u32,
 ) -> AdminPage {
     AdminPage {
         parent: parent.map(String::from),
@@ -19,7 +19,7 @@ fn page(
         menu_title: titles.1.into(),
         capability: cap.into(),
         slug: slug.into(),
-        callback,
+        callback: number,
         icon: String::new(),
         position: None,
     }
@@ -31,27 +31,33 @@ fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     let top = "hyscribe-test-top";
     let pages = [
-        page(None, ("HyScribe Test", "HyScribe Test"), "read", top, 36),
+        page(
+            None,
+            ("HyScribe Test", "HyScribe Test"),
+            "read",
+            top,
+            callback("TopPage"),
+        ),
         page(
             Some(top),
             ("HyScribe Test Tools", "Tools"),
             "manage_options",
             "hyscribe-test-sub",
-            37,
+            callback("SubPage"),
         ),
         page(
             Some("options-general.php"),
             ("HyScribe Test Settings", "HyScribe Test"),
             "manage_options",
             "hyscribe-test",
-            38,
+            callback("SettingsPage"),
         ),
         page(
             None,
             ("HyScribe Test Admin", "HyScribe Test Admin"),
             "manage_options",
             "hyscribe-test-admin",
-            43,
+            callback("AdminPage"),
         ),
     ];
     assert_eq!(request.pages(), pages.map(|page| (0, page)).to_vec());

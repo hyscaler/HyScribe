@@ -1583,6 +1583,67 @@ async fn list_filters_narrow_the_query() {
     );
 }
 
+/// A feed of the PHP oracle with HyScribe as the generator.
+fn with_hyscribe(feed: &str) -> String {
+    let (repository, version) = (env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"));
+    feed.replace(
+        "https://wordpress.org/?v=7.2",
+        &format!("{repository}?v={version}"),
+    )
+    .replace(
+        "<generator uri=\"https://wordpress.org/\" version=\"7.2\">WordPress</generator>",
+        &format!("<generator uri=\"{repository}\" version=\"{version}\">HyScribe</generator>"),
+    )
+    .replace(
+        "<!-- generator=\"WordPress/7.2\" -->",
+        &format!("<!-- generator=\"HyScribe/{version}\" -->"),
+    )
+}
+
+/// The feeds with each site icon of `reference/site-icon/content.sql` set
+/// against PHP's, from `reference/feed/icon-golden.sh`: only the posts
+/// feed of the site prints the icon's `<image>`.
+#[tokio::test]
+async fn feeds_with_a_site_icon_match_php() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let content = format!(
+        "{}/../../reference/site-icon/content.sql",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    hyscribe_testkit::writes::run_sql(&db, std::fs::read_to_string(content).unwrap())
+        .await
+        .unwrap();
+    let golden = include_str!("../../hyscribe-render/tests/golden/feed-icon.tsv");
+    let mut icon = "";
+    let mut site = None;
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] != icon {
+            icon = fields[0];
+            let value = if icon == "-" { "0" } else { icon };
+            let set = format!(
+                "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('site_icon', '{value}', 'yes') \
+                 ON DUPLICATE KEY UPDATE option_value = '{value}';"
+            );
+            hyscribe_testkit::writes::run_sql(&db, set).await.unwrap();
+            let oracle = Some("http://127.0.0.1:8081".to_string());
+            let loaded = Site::load(Db::connect(&db).await.unwrap(), oracle.clone(), oracle);
+            site = Some(Arc::new(loaded.await.unwrap()));
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
+        let ours = request(site.as_ref().unwrap(), "GET", fields[1]).await;
+        assert_eq!(ours.body, with_hyscribe(&php), "{icon} {}", fields[1]);
+    }
+    assert_eq!(golden.lines().count(), 55);
+}
+
 /// The posts feeds and their caching headers against PHP's, from
 /// `reference/feed/golden.sh`, with HyScribe as the generator.
 #[tokio::test]
@@ -1622,22 +1683,7 @@ async fn feeds_match_php() {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        let (repository, version) = (env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"));
-        let php = body
-            .replace(
-                "https://wordpress.org/?v=7.2",
-                &format!("{repository}?v={version}"),
-            )
-            .replace(
-                "<generator uri=\"https://wordpress.org/\" version=\"7.2\">WordPress</generator>",
-                &format!(
-                    "<generator uri=\"{repository}\" version=\"{version}\">HyScribe</generator>"
-                ),
-            )
-            .replace(
-                "<!-- generator=\"WordPress/7.2\" -->",
-                &format!("<!-- generator=\"HyScribe/{version}\" -->"),
-            );
+        let php = with_hyscribe(body);
         assert_eq!(&ours, kept, "{path} {sent:?}");
         assert_eq!(
             String::from_utf8(bytes.to_vec()).unwrap(),
@@ -4300,13 +4346,21 @@ async fn assert_listed_pages(
             } else {
                 php(fields[4])
             };
+            // A page kept by hash has no PHP page to compare with, so the
+            // first failures give the page itself, for a failure that a
+            // rerun does not repeat.
+            let shown = if hashed.is_some() && failures.len() < 3 {
+                let hash = admin::tests::sha256(&as_wordpress(reply.body.clone()));
+                format!("sha256 {hash}, recorded {}\n{}", fields[4], reply.body)
+            } else {
+                first_difference(&page, &reply.body)
+            };
             failures.push(format!(
-                "{} {path} {}/{} {:?}/{location:?} {}",
+                "{} {path} {}/{} {:?}/{location:?} {shown}",
                 fields[0],
                 fields[2],
                 reply.status.as_str(),
                 fields[3],
-                first_difference(&page, &reply.body)
             ));
         }
     }
@@ -5930,4 +5984,97 @@ fn a_day_the_month_does_not_have_is_an_invalid_date() {
     assert!(!invalid("year=2024&monthnum=2&day=29"));
     assert!(!invalid("year=2026&monthnum=12&day=31"));
     assert!(!invalid("year=2026&day=31"));
+}
+
+/// What an extension's page template is offered for: the post type of a
+/// single post or of a post type's archive, the taxonomy of a term archive
+/// of an extension's, and nothing for any other page.
+#[test]
+fn the_template_loader_s_request_names_its_type_or_taxonomy() {
+    use hyscribe_render::site::{Archive, PostTypeObject, Request as Page};
+    let of = |page: &Page| {
+        let queried = queried(page);
+        (queried.post_type, queried.taxonomy)
+    };
+    let post = hyscribe_model::Post {
+        post_type: "ext_product".into(),
+        ..Default::default()
+    };
+    let single = Page {
+        singular: true,
+        posts: vec![post.clone()],
+        ..Default::default()
+    };
+    assert_eq!(of(&single), (Some("ext_product".into()), None));
+    // A list of posts is no single post.
+    let list = Page {
+        posts: vec![post],
+        ..Default::default()
+    };
+    assert_eq!(of(&list), (None, None));
+    let empty = Page {
+        singular: true,
+        ..Default::default()
+    };
+    assert_eq!(of(&empty), (None, None));
+    let archive = Page {
+        archive: Some(Archive::PostType(
+            "ext_product".into(),
+            PostTypeObject {
+                label: Vec::new(),
+                has_archive: Vec::new(),
+                hierarchical: false,
+                public: true,
+            },
+        )),
+        ..Default::default()
+    };
+    assert_eq!(of(&archive), (Some("ext_product".into()), None));
+    let custom = Page {
+        archive: Some(Archive::Custom("ext_product_cat".into(), Vec::new(), None)),
+        ..Default::default()
+    };
+    assert_eq!(of(&custom), (None, Some("ext_product_cat".into())));
+    let year = Page {
+        archive: Some(Archive::Year),
+        ..Default::default()
+    };
+    assert_eq!(of(&year), (None, None));
+}
+
+/// A template is offered for a page only when the request is of a
+/// published page: not a draft or private one, not a post, not a list.
+#[test]
+fn the_template_loader_s_page_is_a_published_one() {
+    use hyscribe_render::site::Request as Page;
+    let of = |post_type: &str, status: &str, singular: bool| {
+        let post = hyscribe_model::Post {
+            id: 7502,
+            post_type: post_type.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let page = Page {
+            singular,
+            posts: vec![post],
+            ..Default::default()
+        };
+        queried(&page).page
+    };
+    assert_eq!(of("page", "publish", true), Some(7502));
+    for (post_type, status, singular) in [
+        ("page", "draft", true),
+        ("page", "private", true),
+        ("page", "future", true),
+        ("post", "publish", true),
+        ("ext_product", "publish", true),
+        ("page", "publish", false),
+    ] {
+        assert_eq!(
+            of(post_type, status, singular),
+            None,
+            "{post_type} {status}"
+        );
+    }
+    assert_eq!(queried(&Page::default()).page, None);
 }

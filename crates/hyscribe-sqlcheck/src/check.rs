@@ -35,7 +35,7 @@ use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CO
 pub(crate) const PARAM: char = '\u{E001}';
 
 /// Functions an extension may call, the constant ADR 0025 reviews.
-const FUNCTIONS: [&str; 71] = [
+const FUNCTIONS: [&str; 73] = [
     "IF",
     "IFNULL",
     "NULLIF",
@@ -78,6 +78,8 @@ const FUNCTIONS: [&str; 71] = [
     "TIMESTAMPDIFF",
     "UNIX_TIMESTAMP",
     "FROM_UNIXTIME",
+    "STR_TO_DATE",
+    "CONVERT_TZ",
     "YEAR",
     "MONTH",
     "DAY",

@@ -213,6 +213,7 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
         list: loaded.extensions.list.clone(),
         chains: std::collections::BTreeMap::new(),
         block_names: std::collections::BTreeMap::new(),
+        widget_names: std::collections::BTreeMap::new(),
         block_hooks: Vec::new(),
         others: Vec::new(),
     });
@@ -416,4 +417,88 @@ fn a_name_registered_by_two_extensions_keeps_the_last() {
         types,
         vec![("ext_a".into(), args(true)), ("ext_b".into(), args(false))]
     );
+}
+
+/// What the test extension is told of `args` on `hook`, loaded with `grants`:
+/// its `ext_echo` callback answers its first argument, none when not called.
+fn told(grants: crate::Grants, hook: &str, first: Value, rest: &[Value]) -> Option<Value> {
+    let host = crate::Host::new().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let extension = host.load(crate::Package {
+        kind: crate::manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: crate::tests::component(),
+        grants,
+        limits: Limits::default(),
+        folder: folder.path(),
+    });
+    let extensions = Arc::new(crate::Extensions::new(vec![Arc::new(extension.unwrap())]));
+    let request = Request::new(&host, &extensions, TestSite::new());
+    let mut args = vec![first];
+    args.extend_from_slice(rest);
+    let entries = request.0.chain("ext_echo").to_vec();
+    // Printed, a call answers nothing when it is not made.
+    if hook.ends_with("_user_meta") {
+        let printed = request.0.fire(hook, &entries, &mut args, Fired::Print);
+        return (!printed.is_empty()).then_some(Value::String(printed));
+    }
+    request.0.fire(hook, &entries, &mut args, Fired::Filter);
+    args.into_iter().next()
+}
+
+/// An action about a user tells an extension only what its grants read: the
+/// login under `[users] logins`, the profile under `profiles`, user meta as
+/// `[users] meta` names it.
+#[test]
+fn user_actions_tell_what_the_grants_read() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let grants = || crate::Grants {
+        user_meta: BTreeSet::from(["ext_title".to_string()]),
+        ..crate::tests::grants()
+    };
+    let bare = || crate::Grants {
+        profiles: false,
+        logins: false,
+        user_meta: BTreeSet::new(),
+        database: crate::Tables::default(),
+        ..grants()
+    };
+    let user = hyscribe_phpser::json_decode(
+        br#"{"ID":1,"data":{"ID":"1","user_login":"ann","user_url":"u"},"user_login":"ann","first_name":"Ann"}"#,
+    )
+    .unwrap();
+    let json = |value: Option<Value>| {
+        String::from_utf8(hyscribe_phpser::json_encode(&value.unwrap()).unwrap()).unwrap()
+    };
+    assert_eq!(
+        json(told(grants(), "profile_update", user.clone(), &[])),
+        r#"{"ID":1,"data":{"ID":"1","user_login":"ann","user_url":"u"},"user_login":"ann"}"#
+    );
+    assert_eq!(
+        json(told(bare(), "profile_update", user.clone(), &[])),
+        r#"{"ID":1,"data":{"ID":"1"}}"#
+    );
+    // Another action's arguments are its own.
+    assert_eq!(told(bare(), "ext_echo", user.clone(), &[]), Some(user));
+    assert_eq!(
+        told(grants(), "retrieve_password", text("ann"), &[]),
+        Some(text("ann"))
+    );
+    assert_eq!(
+        told(bare(), "retrieve_password", text("ann"), &[]),
+        Some(text(""))
+    );
+    let meta = |key: &str| [Value::Int(1), text(key), text("v")];
+    assert_eq!(
+        told(grants(), "updated_user_meta", text("9"), &meta("ext_title")),
+        Some(text("9"))
+    );
+    let other = told(
+        grants(),
+        "updated_user_meta",
+        text("9"),
+        &meta("first_name"),
+    );
+    assert_eq!(other, None);
 }

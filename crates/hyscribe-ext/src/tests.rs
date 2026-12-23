@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use crate::host::State;
 
 #[path = "../tests/guest/mod.rs"]
 mod guest;
+use guest::callback;
 pub(crate) use guest::{component, grants, theme as theme_component};
 
 /// A site in memory, failing where a name asks it to, and logging what
@@ -29,6 +30,8 @@ pub(crate) struct TestSite {
     events: Mutex<Vec<(i64, String, Vec<Value>)>>,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
+    /// What `writes` counts, the tests' own to move.
+    pub(crate) writes: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
@@ -50,6 +53,16 @@ fn post(id: u64, post_type: &str) -> Post {
 
 const FAIL: &str = "the database went away";
 
+/// The columns of the test extension's lookup table.
+const LOOKUP_COLUMNS: [&str; 6] = [
+    "product_id",
+    "min_price",
+    "max_price",
+    "total_sales",
+    "average_rating",
+    "rating_count",
+];
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -60,6 +73,12 @@ fn fails(name: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// Whether each of `names` is among `only`, when given, as the site checks a
+/// role copy limited to some capabilities.
+fn within<'a>(mut names: impl Iterator<Item = &'a String>, only: Option<&[String]>) -> bool {
+    only.is_none_or(|only| names.all(|name| only.contains(name)))
 }
 
 impl TestSite {
@@ -196,18 +215,31 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
-        let copied = self.role(from)?;
-        match copied {
-            Some(caps) => self.add_role(role, display_name, &caps),
-            None => Ok(false),
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
+        match self.role(from)? {
+            Some(caps) if within(caps.iter().map(|(cap, _)| cap), only) => {
+                self.add_role(role, display_name, &caps)
+            }
+            _ => Ok(false),
         }
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (Some(caps), Some(source)) = (self.role(role)?, self.role(from)?) else {
             return Ok(false);
         };
+        let changed = caps
+            .iter()
+            .filter(|(cap, grant)| source.iter().any(|held| held.0 == *cap && held.1 != *grant));
+        if !within(changed.map(|(cap, _)| cap), only) {
+            return Ok(false);
+        }
         for (cap, _) in caps {
             if let Some((_, grant)) = source.iter().find(|(held, _)| *held == cap) {
                 self.role_cap(role, &cap, Some(*grant))?;
@@ -396,7 +428,8 @@ impl Site for TestSite {
     /// Only `edit_posts`, and nothing while the option `ext_hooks` is
     /// `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
-        capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
+        let manages = capability == "manage_options" && self.option("ext_manage").is_some();
+        manages || capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
     }
 
     fn create_nonce(&self, action: &str) -> String {
@@ -429,6 +462,18 @@ impl Site for TestSite {
     fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         fails(&asset.handle)?;
         self.note(format!("asset {slug} {asset:?}"));
+        Ok(())
+    }
+
+    fn script_module(&self, slug: &str, module: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        fails(&module.id)?;
+        self.note(format!("module {slug} {module:?}"));
+        Ok(())
+    }
+
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String> {
+        fails(id)?;
+        self.note(format!("enqueue module {id}"));
         Ok(())
     }
 
@@ -485,6 +530,18 @@ impl Site for TestSite {
         }
     }
 
+    /// Once a request, as the host's: a second call is refused.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        if held(&self.log)
+            .iter()
+            .any(|line| line.starts_with("media "))
+        {
+            return Err("the media modal is enqueued already".into());
+        }
+        self.note(format!("media {post:?}"));
+        Ok(())
+    }
+
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
         self.note(format!("theme {stylesheet} {call:?}"));
         let bytes = Value::String(vec![0xff]);
@@ -530,6 +587,7 @@ impl Site for TestSite {
             ThemeCall::Part(_, slug, name, _) => match name.as_deref() {
                 None => Value::Null,
                 Some("bytes") => bytes,
+                Some("fail") => return Err(FAIL.into()),
                 Some(name) => text(&format!("{slug}-{name}.php")),
             },
             ThemeCall::Sidebar(_) => text("sidebar-1"),
@@ -597,6 +655,16 @@ impl Site for TestSite {
         Ok(format!("<fields {group}>").into_bytes())
     }
 
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8> {
+        let notices: Vec<String> = errors
+            .iter()
+            .map(|(setting, code, message, kind)| {
+                format!("<notice {setting} {code} {kind}>{message}")
+            })
+            .collect();
+        notices.concat().into_bytes()
+    }
+
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
@@ -635,6 +703,30 @@ impl Site for TestSite {
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
         self.note(format!("user option {name} global {global}"));
         self.update_option(&format!("user:{name}"), value, None)
+    }
+
+    /// Anyone, but no one while the option `ext_person` is `other`, and
+    /// nobody acts while it is `nobody`.
+    fn edits_user(&self, id: u64) -> Option<bool> {
+        assert_eq!(id, 4);
+        let person = self.option("ext_person");
+        (person != Some(text("nobody"))).then(|| person != Some(text("other")))
+    }
+
+    /// A user write is noted; a login ending in `fail` fails.
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String> {
+        self.note(format!("update user {id} {fields:?}"));
+        Ok(Ok(id))
+    }
+
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
+        fails(login)?;
+        self.note(format!("login {id} {login}"));
+        Ok(Ok(id))
     }
 
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
@@ -748,6 +840,10 @@ impl Site for TestSite {
             TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
         }
+    }
+
+    fn writes(&self, _: &str) -> u64 {
+        self.writes.load(Ordering::Relaxed)
     }
 
     /// Keeps each call in the log; `ext_sql` names what fails (`begin`,
@@ -904,7 +1000,52 @@ impl Site for TestSite {
                 text("level", "varchar(20)"),
                 text("message", "longtext"),
             ]),
+            "wp_ext_lookup" => Ok(LOOKUP_COLUMNS
+                .iter()
+                .map(|name| ((*name).into(), "bigint(20)".into(), None))
+                .collect()),
+            "wp_comments" => Ok(vec![
+                ("comment_post_ID".into(), "bigint(20) unsigned".into(), None),
+                text("comment_author_email", "varchar(100)"),
+            ]),
             _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
+
+    /// `wp_posts` fails, and `wp_postmeta` is there without columns to list.
+    fn has_table(&self, table: &str) -> Result<bool, String> {
+        match table {
+            "wp_posts" => Err("the connection dropped".into()),
+            "wp_postmeta" => Ok(true),
+            _ => Ok(self.columns(table).is_ok()),
+        }
+    }
+
+    fn indexes(&self, table: &str) -> Result<Vec<Index>, String> {
+        match table {
+            "wp_ext_log" => Ok(vec![
+                ("PRIMARY".into(), vec!["id".into()], true),
+                (
+                    "level".into(),
+                    vec!["level".into(), "created".into()],
+                    false,
+                ),
+            ]),
+            _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
+
+    /// Any var but `refused`, noted.
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        self.note(format!("main_query_var {name} {value:?}"));
+        match name {
+            "refused" => Err("not served".into()),
+            _ => Ok(()),
         }
     }
 }
@@ -1009,7 +1150,11 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
             sdk: "0.9",
             slug,
             wasm: guest::component(),
-            grants: grants(),
+            // The page the administrator approved for `ext_shop_page`.
+            grants: Grants {
+                page_ids: [("ext_shop_page".to_string(), 7502)].into(),
+                ..grants()
+            },
             limits,
             folder: folder.path(),
         })?));
@@ -1028,6 +1173,18 @@ fn round(request: &Request, hook: &str) -> String {
         Value::String(text) => String::from_utf8_lossy(&text).into_owned(),
         other => format!("{other:?}"),
     }
+}
+
+/// What the callback `named` answers on the test extension's route `at`, a
+/// method and its path in `ext/v1`.
+fn route(request: &Request, at: &str, named: &str, args: &[Value]) -> Option<Value> {
+    let (method, path) = at.split_once(' ')?;
+    let routes = request.routes();
+    let found = routes.iter().find(|(_, route)| {
+        route.full() == format!("/ext/v1{path}") && route.methods.iter().any(|m| m == method)
+    });
+    let (at, _) = found.unwrap_or_else(|| panic!("no route {at}"));
+    request.route(*at, callback(named), args)
 }
 
 #[test]
@@ -1070,21 +1227,87 @@ fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension holding as many hooks as the cap allows still runs them:
+/// its registrations filled to the cap with copies of one filter, which
+/// every request then walks.
+#[test]
+fn an_extension_at_its_hook_cap_runs_its_hooks() -> Result<(), Fault> {
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let mut list = Arc::try_unwrap(loaded.extensions)
+        .map_err(|_| Fault::Disabled)?
+        .list;
+    let extension = list
+        .first_mut()
+        .and_then(Arc::get_mut)
+        .ok_or(Fault::Disabled)?;
+    let count = extension
+        .registered
+        .hooks
+        .iter()
+        .find(|hook| hook.hook == "ext_count")
+        .cloned()
+        .ok_or(Fault::Disabled)?;
+    let hooks = &mut extension.registered.hooks;
+    hooks.resize(crate::calls::MAX_HOOKS, count);
+    loaded.extensions = Arc::new(Extensions::new(list));
+    let request = loaded.request(&TestSite::new());
+    let given = [text("a"), text("b"), text("c")];
+    assert_eq!(
+        request.filter("ext_count", Value::Null, &given),
+        Value::Int(2)
+    );
+    assert_eq!(
+        request.filter("the_content", text("<p>Hi</p>"), &[]),
+        text("<p>Hi</p><!-- ext -->")
+    );
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
 #[test]
 fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 153);
+    // Every hook of the manifest but those a request's state attaches, and
+    // none it does not name.
+    let Grants {
+        actions,
+        filters,
+        sensitive,
+        ..
+    } = grants();
+    let named: BTreeSet<String> = actions
+        .into_iter()
+        .chain(filters)
+        .chain(sensitive)
+        .collect();
+    let attached: BTreeSet<String> = extension.hooks().iter().map(|h| h.hook.clone()).collect();
+    let left: Vec<&String> = named.symmetric_difference(&attached).collect();
+    // Taken off again in `init`, or attached only in a state of the site.
     assert_eq!(
-        extension.hooks().get(83),
-        Some(&Hook {
+        left,
+        [
+            "block_type_metadata",
+            "block_type_metadata_settings",
+            "ext_gone",
+            "sanitize_option_ext_title"
+        ]
+    );
+    let seen: Vec<&Hook> = extension
+        .hooks()
+        .iter()
+        .filter(|hook| hook.hook == "ext_action")
+        .collect();
+    assert_eq!(
+        seen,
+        [&Hook {
             hook: "ext_action".into(),
             action: true,
-            callback: 24,
+            callback: callback("Seen"),
             priority: 10,
             accepted_args: 2,
-        })
+        }]
     );
     let public = Value::Array(vec![
         (Key::String("public".into()), Value::Bool(true)),
@@ -1168,19 +1391,32 @@ fn registers_in_init_only() -> Result<(), Fault> {
             routes[0].callback,
             routes[0].permission
         ),
-        (vec!["GET".into(), "POST".into()], 20, 21)
+        (
+            vec!["GET".into(), "POST".into()],
+            callback("Route"),
+            callback("Permission")
+        )
     );
     // Its own callbacks, and its arguments': none other.
-    let need = &routes[3];
-    let owned: Vec<u32> = (0..60).filter(|n| need.owns(*n)).collect();
-    assert_eq!(owned, [20, 21, 49, 50]);
-    assert_eq!(extension.shortcodes(), [("ext".to_string(), 19)]);
+    let need = routes
+        .iter()
+        .find(|route| route.full() == "/ext/v1/need")
+        .ok_or(Fault::Disabled)?;
+    let owned: Vec<&str> = guest::callbacks()
+        .into_iter()
+        .filter(|name| need.owns(callback(name)))
+        .collect();
+    assert_eq!(owned, ["Route", "Permission", "Upper", "Valid"]);
+    assert_eq!(
+        extension.shortcodes(),
+        [("ext".to_string(), callback("Shortcode"))]
+    );
     assert_eq!(
         extension.blocks(),
         [
             Block {
                 path: "blocks/card".into(),
-                render: Some(22)
+                render: Some(callback("Render"))
             },
             Block {
                 path: "blocks/static".into(),
@@ -1188,22 +1424,22 @@ fn registers_in_init_only() -> Result<(), Fault> {
             },
             Block {
                 path: "blocks/ctx".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
             Block {
                 path: "blocks/hooked".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
             Block {
                 path: "blocks/single".into(),
-                render: Some(80)
+                render: Some(callback("CardRender"))
             },
         ]
     );
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_late"),
-        [r#"Err(SdkError::Denied("registered in init only"))"#; 11].join(" ")
+        [r#"Err(SdkError::Denied("registered in init only"))"#; 14].join(" ")
     );
     Ok(())
 }
@@ -1456,6 +1692,16 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("$l10n is a JSON object or array"))"#,
         "Ok(()) Ok(()) Ok(true)",
         failed,
+        "Ok(())",
+        "Ok(()) Ok(()) Ok(())",
+        r#"Err(SdkError::Invalid(" is not an id an extension registers a script module under"))"#,
+        r#"Err(SdkError::Invalid("@wordpress/a is not an id an extension registers a script module under"))"#,
+        r#"Err(SdkError::Invalid("../a.js is not a file inside public/"))"#,
+        r#"Err(SdkError::Invalid("a dependency names a script module"))"#,
+        r#"Err(SdkError::Invalid("a dependency names a script module"))"#,
+        failed,
+        "Ok(())",
+        failed,
     ];
     assert_eq!(round(&request, "ext_assets"), assets.join(" "));
     let logged = site.logged();
@@ -1469,6 +1715,19 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     ];
     for asset in assets {
         assert!(logged.contains(&asset.to_string()), "{logged:?}");
+    }
+    let module = r#"module ext ScriptModule { id: "ext/a", src: "js/a.js", deps: [("ext/base", false)], version: Some("1.0"), in_footer: true, fetchpriority: "auto" }"#;
+    assert!(logged.contains(&module.to_string()), "{logged:?}");
+    assert!(logged.contains(&"enqueue module ext/a".to_string()));
+    for priority in ["low", "high"] {
+        let wanted = format!(r#"fetchpriority: "{priority}" }}"#);
+        let id = format!("id: \"ext/{priority}\"");
+        assert!(
+            logged
+                .iter()
+                .any(|l| l.contains(&id) && l.ends_with(&wanted)),
+            "{logged:?}"
+        );
     }
     assert!(logged.contains(&"enqueue Script ext-app".to_string()));
     assert!(logged.contains(&"inline Script ext-app var x = 1; true".to_string()));
@@ -1656,25 +1915,34 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         request.block(1, 0, [Value::Null, Value::Null, Value::Null]),
         None
     );
-    // Its REST routes, each callback by number within its own route.
-    let routes = request.routes();
-    assert_eq!(routes.len(), 16);
-    assert_eq!(routes[3].0, (0, 3));
+    // Its REST routes, each callback within its own route.
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
     let ask = std::slice::from_ref(&asking);
-    assert_eq!(request.route((0, 0), 20, ask), Some(got));
-    assert_eq!(request.route((0, 0), 21, ask), Some(Value::Bool(true)));
-    assert_eq!(request.route((0, 2), 45, ask), Some(Value::Bool(true)));
-    assert_eq!(request.route((0, 4), 46, ask), Some(Value::Bool(false)));
-    let named = [text("hi"), asking.clone(), text("title")];
-    assert_eq!(request.route((0, 3), 49, &named), Some(text("HI")));
-    let code = |given: &str| [text(given), asking.clone(), text("code")];
+    assert_eq!(route(&request, "GET /items", "Route", ask), Some(got));
     assert_eq!(
-        request.route((0, 3), 50, &code("no")),
+        route(&request, "GET /items", "Permission", ask),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        route(&request, "DELETE /items/(?P<id>\\d+)", "Editor", ask),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(
+        route(&request, "GET /closed", "Closed", ask),
         Some(Value::Bool(false))
     );
-    let error = request.route((0, 3), 50, &code("x"));
+    let named = [text("hi"), asking.clone(), text("title")];
+    assert_eq!(
+        route(&request, "POST /need", "Upper", &named),
+        Some(text("HI"))
+    );
+    let code = |given: &str| [text(given), asking.clone(), text("code")];
+    assert_eq!(
+        route(&request, "POST /need", "Valid", &code("no")),
+        Some(Value::Bool(false))
+    );
+    let error = route(&request, "POST /need", "Valid", &code("x"));
     assert_eq!(
         error.as_ref().and_then(|e| e.get_str("code")),
         Some(&text("ext_code"))
@@ -1682,24 +1950,29 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     let status =
         |error: Option<Value>| error.and_then(|e| e.get_path(&["data", "status"]).cloned());
     assert_eq!(
-        status(request.route((0, 5), 47, ask)),
+        status(route(&request, "GET /denied", "Denied", ask)),
         Some(Value::Int(403))
     );
     assert_eq!(
-        status(request.route((0, 6), 48, ask)),
+        status(route(&request, "GET /fail", "Fail", ask)),
         Some(Value::Int(409))
     );
     // Another route's callback, a route or an extension it does not have.
-    assert_eq!(request.route((0, 0), 49, &named), None);
-    assert_eq!(request.route((0, 10), 20, ask), None);
-    assert_eq!(request.route((1, 0), 20, ask), None);
+    assert_eq!(route(&request, "GET /items", "Upper", &named), None);
+    assert_eq!(
+        route(&request, "GET /post/(?P<id>\\d+)", "Route", ask),
+        None
+    );
+    let past = request.routes().len();
+    assert_eq!(request.route((0, past), callback("Route"), ask), None);
+    assert_eq!(request.route((1, 0), callback("Route"), ask), None);
     assert_eq!(request.reports(), []);
     // A trap stops the extension for the request.
-    assert_eq!(request.route((0, 8), 1, ask), None);
-    assert_eq!(request.route((0, 0), 21, ask), None);
+    assert_eq!(route(&request, "GET /trap", "Trap", ask), None);
+    assert_eq!(request.route((0, 0), callback("Permission"), ask), None);
     let reports = request.reports();
     assert!(
-        matches!(reports.as_slice(), [Report { hook, callback: Some(1), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap"),
+        matches!(reports.as_slice(), [Report { hook, callback: Some(trapped), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap" && *trapped == callback("Trap")),
         "{reports:?}"
     );
     Ok(())
@@ -1722,10 +1995,10 @@ fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
         request.filter("ext_echo", Value::String(vec![0xff]), &[]),
         Value::String(vec![0xff])
     );
-    let report = |hook: &str, callback, fault| Report {
+    let report = |hook: &str, named: &str, fault| Report {
         extension: "ext".into(),
         hook: hook.into(),
-        callback: Some(callback),
+        callback: Some(callback(named)),
         fault,
     };
     assert_eq!(
@@ -1733,18 +2006,18 @@ fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
         [
             report(
                 "the_content",
-                0,
+                "Content",
                 Fault::Guest("no such callback, or not its argument".into())
             ),
             report(
                 "ext_bad_json",
-                25,
+                "BadJson",
                 Fault::Value("its answer does not decode".into())
             ),
-            report("ext_error", 26, Fault::Guest("guest says no".into())),
+            report("ext_error", "Refuse", Fault::Guest("guest says no".into())),
             report(
                 "ext_echo",
-                9,
+                "Echo",
                 Fault::Value("an argument does not cross".into())
             ),
         ]
@@ -1904,6 +2177,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         &denied("template_redirect"),
         &denied("load-*"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
+        &denied("admin_enqueue_scripts or load-*"),
         init,
         r#"Err(SdkError::Denied("edit_posts is not its own capability in [roles] capabilities"))"#,
         r#"Err(SdkError::Denied("ext_cap is not one of WordPress's capabilities"))"#,
@@ -2041,6 +2315,46 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     Ok(())
 }
 
+/// A cookie, `nocache_headers()` and a header go with the answer from
+/// `wp_loaded` and `wp`, under the grants the manifest names, and with a
+/// redirect made there; WordPress's own cookie names stay refused.
+#[test]
+fn the_answer_gains_cookies_and_headers_from_wp_loaded_and_wp() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    for (hook, name) in [("wp_loaded", "loaded"), ("wp", "wp")] {
+        let request = loaded.request(&site);
+        let mode = format!("send-{name}-redirect");
+        request.set_query_vars([("ext_life".to_string(), mode)].into());
+        request.action(hook, &[]);
+        let sending = request.sending();
+        let cookie = Cookie {
+            name: "ext_pref".into(),
+            value: name.as_bytes().to_vec(),
+            expires: 0,
+            scripts: false,
+        };
+        assert_eq!(sending.cookies, [cookie], "{hook}");
+        let header = Header::Named("X-Ext-Sent".into(), name.into());
+        assert_eq!(sending.headers, [Header::Nocache, header], "{hook}");
+        assert!(sending.personal, "{hook}");
+        let away = Answer::Redirect("/ext-life-moved".into(), 302, "HyScribe Test".into());
+        assert_eq!(request.answer(), Some(away), "{hook}");
+        // Its own names only: WordPress's are refused.
+        let request = loaded.request(&site);
+        let mode = format!("send-{name}-core");
+        request.set_query_vars([("ext_life".to_string(), mode)].into());
+        request.action(hook, &[]);
+        let kept = request.sending().cookies;
+        assert_eq!(kept.len(), 1, "{hook}");
+        assert!(
+            kept.iter().all(|cookie| cookie.name == "ext_pref"),
+            "{hook}"
+        );
+    }
+    Ok(())
+}
+
 /// An admin page's load action (SDK 0.8) answers with `wp_die()` or
 /// `wp_safe_redirect()`, or lets the page print.
 #[test]
@@ -2066,6 +2380,192 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
     site.set_option("ext_hooks", "off");
     request.action(load, &[]);
     assert_eq!(request.answer(), None);
+    Ok(())
+}
+
+/// A form posted to a page (SDK 0.9) is read in its load action: its own
+/// nonce and the user's capability checked, a note saved with a settings
+/// error the page prints, and a redirect back unless the form stays.
+#[test]
+fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "forms");
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    let post = |fields: &[(&str, &str)]| {
+        let fields = fields.iter().map(|(name, value)| {
+            let name = Key::String(name.as_bytes().to_vec());
+            (name, text(value))
+        });
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(fields.collect()),
+            files: Value::Array(Vec::new()),
+            ..Superglobals::default()
+        });
+    };
+    let died = |message: &str, title: &str| Some(Answer::Died(message.into(), title.into(), 403));
+    request.action(load, &[]);
+    assert_eq!(request.answer(), None);
+    post(&[("ext_form", "1"), ("_wpnonce", "0123456789")]);
+    request.action(load, &[]);
+    let expired = died("<p>The link you followed has expired.</p>", "Link Expired");
+    assert_eq!(request.answer(), expired);
+    let form = [("ext_form", "1"), ("_wpnonce", "nonce-ext-form")];
+    post(&form);
+    request.action(load, &[]);
+    let refused = died("<p>Sorry, you are not allowed to do that.</p>", "");
+    assert_eq!(request.answer(), refused);
+    assert_eq!(site.option("ext_form_note"), None);
+    site.set_option("ext_manage", "1");
+    let stay = [
+        form[0],
+        form[1],
+        ("ext_note", "Hello /you"),
+        ("ext_stay", "1"),
+    ];
+    post(&stay);
+    request.action(load, &[]);
+    assert_eq!(request.answer(), None);
+    assert_eq!(site.option("ext_form_note"), Some(text("Hello /you")));
+    let printed = String::from_utf8(request.page(0, "hyscribe-test-top")).unwrap_or_default();
+    assert!(
+        printed.contains("<notice ext_form_note ext_saved success>Note saved."),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("<p id=\"ext-note\">Hello /you</p>"),
+        "{printed}"
+    );
+    post(&form);
+    request.action(load, &[]);
+    let sent = request.answer();
+    let to = |answer: &Option<Answer>| match answer {
+        Some(Answer::Redirect(to, 302, by)) if by == "WordPress" => to.clone(),
+        other => format!("{other:?}"),
+    };
+    assert!(
+        to(&sent).contains("admin.php?page=hyscribe-test-top&saved=1"),
+        "{sent:?}"
+    );
+    Ok(())
+}
+
+/// `add_settings_error()` (SDK 0.9) takes a settings group the extension
+/// registered or an option it holds, refuses another, and keeps 32 entries
+/// of 4096 bytes of message to a request; `get_settings_errors()` and
+/// `settings_errors()` read the extension's own.
+#[test]
+fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "settings-errors");
+    let request = loaded.request(&site);
+    request.action("load-toplevel_page_hyscribe-test-top", &[]);
+    let denied = r#"Err(SdkError::Denied("option ext_nope is not in the manifest"))"#;
+    let bound = r#"Err(SdkError::Invalid("at most 32 settings errors a request, of 4096 bytes of message"))"#;
+    let own = r#"[("hyscribe_test", "g", "<b>m</b>", "info")]"#;
+    let printed = r#""<notice hyscribe_test g info><b>m</b>""#;
+    let ran = [
+        "Ok(())", denied, "Ok(())", bound, bound, own, "32", printed, "0",
+    ]
+    .join(" ");
+    assert_eq!(site.option("ext_ran"), Some(text(&ran)));
+    Ok(())
+}
+
+/// `upload_dir` and `wp_unique_filename` (the manifest's `[uploads] folders`):
+/// a downloadable file is moved into the extension's folder and renamed as
+/// WooCommerce's filters do, and what leaves its folders, the base or a name
+/// the extension may not give is left as it was.
+#[test]
+fn upload_filters_keep_to_the_extension_s_folders() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let entry = |name: &str, value: Value| (Key::String(name.into()), value);
+    let dir = |subdir: &str| {
+        let path = |base: &str| text(&format!("{base}{subdir}"));
+        Value::Array(vec![
+            entry("path", path("/up")),
+            entry("url", path("http://x.test/up")),
+            entry("subdir", text(subdir)),
+            entry("basedir", text("/up")),
+            entry("baseurl", text("http://x.test/up")),
+            entry("error", Value::Bool(false)),
+        ])
+    };
+    let moved = |folder: &str, subdir: &str| dir(&format!("/{folder}{subdir}"));
+    let post = |kind: &str| {
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(vec![entry("type", text(kind))]),
+            ..Superglobals::default()
+        });
+    };
+    let filter = |hooks: &str, value: Value| {
+        site.set_option("ext_hooks", hooks);
+        request.filter("upload_dir", value, &[])
+    };
+    post("downloadable_product");
+    for subdir in ["", "/2026/12"] {
+        let moved_in = filter("downloads", dir(subdir));
+        assert_eq!(moved_in, moved("ext_uploads", subdir), "{subdir}");
+    }
+    // Another folder than the manifest's, and a form that is not a download.
+    assert_eq!(filter("downloads-bad", dir("")), dir(""));
+    assert_eq!(filter("off", dir("")), dir(""));
+    post("other");
+    assert_eq!(filter("downloads", dir("")), dir(""));
+    post("downloadable_product");
+    let named = |hooks: &str, name: &str, folder: &str| {
+        site.set_option("ext_hooks", hooks);
+        let args = [text(".pdf"), text(folder)];
+        request.filter("wp_unique_filename", text(name), &args)
+    };
+    let folder = "/up/ext_uploads/2026/12";
+    assert_eq!(named("downloads", "a.pdf", folder), text("a-ext123.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads"),
+        text("a-ext123.pdf")
+    );
+    // A file outside its folders keeps its name.
+    assert_eq!(named("downloads", "a.pdf", "/up/2026/12"), text("a.pdf"));
+    assert_eq!(
+        named("downloads", "a.pdf", "/up/ext_uploads2"),
+        text("a.pdf")
+    );
+    assert_eq!(named("off", "a.pdf", folder), text("a.pdf"));
+    // Asked without the folder, the name stays too.
+    site.set_option("ext_hooks", "downloads");
+    let unplaced = request.filter("wp_unique_filename", text("a.pdf"), &[text(".pdf")]);
+    assert_eq!(unplaced, text("a.pdf"));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// An admin screen's `admin_enqueue_scripts` enqueues the media modal
+/// (SDK 0.9), once a request, with the post the extension names or none.
+#[test]
+fn an_admin_screen_enqueues_the_media_modal_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    for (hooks, enqueued) in [
+        ("media", Some("media None")),
+        ("media-post", Some("media Some(1)")),
+        ("off", None),
+    ] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", hooks);
+        let request = loaded.request(&site);
+        request.action("admin_enqueue_scripts", &[text("toplevel_page_x")]);
+        let log = held(&site.log).clone();
+        let media: Vec<_> = log
+            .iter()
+            .filter(|line| line.starts_with("media "))
+            .collect();
+        assert_eq!(media, enqueued.iter().collect::<Vec<_>>(), "{hooks}");
+        // The callback's own second call was refused, which it checks.
+        assert!(request.reports().is_empty(), "{hooks}");
+    }
     Ok(())
 }
 
@@ -2315,6 +2815,76 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A user's fields are written as `[users] write` grants each, and a login
+/// changed under `[users] login_write` only.
+#[test]
+fn users_are_written_as_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let expected = [
+        "Ok(Ok(4))".to_string(),
+        denied("user_email is not under [users] write in the manifest"),
+        denied("display_name is not under [users] write in the manifest"),
+        "Ok(Ok(4))".into(),
+        format!("Err(SdkError::Failed({FAIL:?}))"),
+    ];
+    assert_eq!(round(&request, "ext_users"), expected.join(" "));
+    let written = [
+        r#"update user 4 [("nickname", "n"), ("description", "d")]"#,
+        "login 4 bob",
+    ];
+    assert_eq!(site.logged(), written);
+    // Without `login_write`, no login changes.
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            login_write: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site = TestSite::new();
+    let request = Request::new(&host, &extensions, site.clone());
+    let refused = denied("[users] login_write is not in the manifest");
+    assert!(round(&request, "ext_users").contains(&refused));
+    assert_eq!(site.logged().len(), 1);
+    Ok(())
+}
+
+/// A user is written for a person who may edit them; where nobody acts, in
+/// the cron, the fields are and a login is not. The refusal is the same
+/// whichever call asks, and nothing is written.
+#[test]
+fn users_are_written_for_who_may_edit_them() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let refused = r#"Err(SdkError::Denied("the person acting may not edit this user"))"#;
+    let fields = r#"update user 4 [("nickname", "n"), ("description", "d")]"#;
+    for (person, wrote) in [("other", None), ("nobody", Some(fields))] {
+        let site = TestSite::new();
+        site.set_option("ext_person", person);
+        let answered = round(&loaded.request(&site), "ext_users");
+        let first = if wrote.is_some() {
+            "Ok(Ok(4))"
+        } else {
+            refused
+        };
+        assert!(answered.starts_with(first), "{person}: {answered}");
+        let logins = format!("{refused} {refused}");
+        assert!(answered.ends_with(&logins), "{person}: {answered}");
+        assert_eq!(site.logged(), Vec::from_iter(wrote), "{person}");
+    }
+    Ok(())
+}
+
 #[test]
 fn grants_nothing_by_default() -> Result<(), Fault> {
     let host = Host::new()?;
@@ -2423,6 +2993,48 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     assert!(!extension::of_sdk("hyscribe:sdk/hooks@0.20.0", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks", "0.2"));
     assert!(!extension::of_sdk("wasi:cli/stdout@0.2.0", "0.2"));
+    Ok(())
+}
+
+/// A component that imports `name`, a function of no arguments answering
+/// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
+fn importing(version: &str, name: &str) -> Vec<u8> {
+    let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
+    let text = |text: &str| sized(text.as_bytes());
+    let case = |name| [text(name), vec![1, 0x73, 0]].concat();
+    let cases = [case("denied"), case("invalid"), case("failed")].concat();
+    let instance = [
+        // An instance type of five declarations: the variant, its name, the
+        // result, the function's type and the function.
+        &[1, 0x42, 5, 1, 0x71, 3][..],
+        &cases,
+        &[4, 0],
+        &text("sdk-error"),
+        &[3, 0, 0, 1, 0x6a, 0, 1, 1, 1, 0x40, 0, 0, 2, 4, 0],
+        &text(name),
+        &[1, 3],
+    ]
+    .concat();
+    let interface = text(&format!("hyscribe:sdk/rewrite@{version}"));
+    let import = [&[1, 0][..], &interface, &[5, 0]].concat();
+    let header = b"\0asm\x0d\0\x01\0";
+    [header, &[7][..], &sized(&instance), &[10], &sized(&import)].concat()
+}
+
+/// A package built when `rewrite`'s `set-not-found` was `set-404` still
+/// loads.
+#[test]
+fn links_set_not_found_under_its_earlier_name_too() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let links = |version, name| {
+        let component = wasmtime::component::Component::new(&host.engine, importing(version, name));
+        host.linker.instantiate_pre(&component.unwrap()).is_ok()
+    };
+    for version in ["0.6.0", "0.8.0", "0.9.0"] {
+        assert!(links(version, "set-404"), "{version}");
+        assert!(links(version, "set-not-found"), "{version}");
+    }
+    assert!(!links("0.9.0", "set-405"));
     Ok(())
 }
 
@@ -2685,7 +3297,12 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
     let asking = Value::Array(vec![(key("ask"), text("x"))]);
-    let answered = request.route((0, 12), 77, std::slice::from_ref(&asking));
+    let answered = route(
+        &request,
+        "POST /form",
+        "Form",
+        std::slice::from_ref(&asking),
+    );
     let got = Value::Array(vec![(key("got"), asking.clone())]);
     let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
     let mut both = got.as_array().unwrap().to_vec();
@@ -3211,6 +3828,8 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 
 mod admin;
 mod database;
+mod main_query;
+mod pages;
 mod theme;
 
 /// The random values and the clock through the extension: the shapes PHP
@@ -3462,5 +4081,129 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(request.block_type("hyscribe-test/card").is_none());
     assert!(request.block_hooks().is_empty());
+    Ok(())
+}
+
+/// The test extension's block templates, registered in `init` while the
+/// option it reads is set, shown by its plugin's name; the request's list
+/// holds a name registered by two loaded extensions once.
+#[test]
+fn block_templates_are_registered_in_init() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let package = || Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    };
+    let site = TestSite::new();
+    let without = host
+        .prepare(package())?
+        .start(Some(&(site.clone() as Arc<dyn Site>)))?;
+    assert!(without.block_templates().is_empty());
+    site.set_option("ext_templates", "1");
+    let site: Arc<dyn Site> = site;
+    let mut prepared = host.prepare(package())?;
+    prepared.name = "HyScribe Test".into();
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let templates = one.block_templates();
+    let slugs: Vec<&str> = templates.iter().map(|t| t.slug.as_str()).collect();
+    assert_eq!(
+        slugs,
+        [
+            "single-ext_product",
+            "archive-ext_product",
+            "taxonomy-ext_product_cat",
+            "page-ext-cart",
+            "404",
+            "ext-landing"
+        ]
+    );
+    assert!(
+        templates
+            .iter()
+            .all(|t| t.plugin == "hyscribe-test" && t.author == b"HyScribe Test")
+    );
+    assert_eq!(templates[3].title, b"Page: Cart");
+    assert_eq!(templates[3].post_types, ["page"]);
+    let two = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert_eq!(request.block_templates(), templates);
+    // A disabled extension's are left out.
+    one.disabled.store(true, Ordering::Relaxed);
+    let only = Arc::new(Extensions::new(vec![one]));
+    assert!(
+        Request::new(&host, &only, site)
+            .block_templates()
+            .is_empty()
+    );
+    Ok(())
+}
+
+/// The test extension's template parts, registered in `init` while the
+/// option it reads is set, shown by its plugin's name; the request's list
+/// holds a name registered by two loaded extensions once, and none of a
+/// disabled one's.
+#[test]
+fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let package = || Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.9",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    };
+    let site = TestSite::new();
+    let without = host
+        .prepare(package())?
+        .start(Some(&(site.clone() as Arc<dyn Site>)))?;
+    assert!(without.block_template_parts().is_empty());
+    site.set_option("ext_parts", "1");
+    let site: Arc<dyn Site> = site;
+    let mut prepared = host.prepare(package())?;
+    prepared.name = "HyScribe Test".into();
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let parts = one.block_template_parts();
+    let slugs: Vec<&str> = parts.iter().map(|p| p.slug.as_str()).collect();
+    assert_eq!(
+        slugs,
+        [
+            "checkout-header",
+            "mini-cart",
+            "footer-note",
+            "nested-part",
+            "loop-part",
+            "site-part"
+        ]
+    );
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.plugin == "hyscribe-test" && p.author == b"HyScribe Test")
+    );
+    assert_eq!(parts[0].theme(), "hyscribe-test/hyscribe-test");
+    assert_eq!(parts[0].area, "header");
+    assert_eq!(parts[2].area, "footer");
+    assert_eq!(parts[1].title, b"Mini Cart");
+    let two = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert_eq!(request.block_template_parts(), parts);
+    one.disabled.store(true, Ordering::Relaxed);
+    let only = Arc::new(Extensions::new(vec![one]));
+    assert!(
+        Request::new(&host, &only, site)
+            .block_template_parts()
+            .is_empty()
+    );
     Ok(())
 }

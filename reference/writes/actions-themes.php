@@ -448,4 +448,29 @@ return array(
 		},
 		fn() => wp_custom_css_cb()
 	),
+	// A visitor's first page view after a switch to a block theme, whose
+	// mods the switch wrote (the menu locations and widgets it carried
+	// over, and two more): `wp_custom_css_cb()` of the head keeps -1 among
+	// them, as it does for a classic theme.
+	'theme-block-page-view'                   => $themes_case(
+		function () {
+			update_option( 'template', 'twentytwentyfour' );
+			update_option( 'stylesheet', 'twentytwentyfour' );
+			update_option( 'current_theme', 'Twenty Twenty-Four' );
+			update_option(
+				'theme_mods_twentytwentyfour',
+				array(
+					'nav_menu_locations' => array( 'primary' => 2 ),
+					'sidebars_widgets'   => array(
+						'time' => 1700000000,
+						'data' => array( 'wp_inactive_widgets' => array() ),
+					),
+					'header_textcolor'   => 'blank',
+					'custom_logo'        => 0,
+				)
+			);
+			wp_set_current_user( 0 );
+		},
+		fn() => wp_custom_css_cb()
+	),
 );

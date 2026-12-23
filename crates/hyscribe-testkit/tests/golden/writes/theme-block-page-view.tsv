@@ -1,0 +1,6 @@
+# The rows PHP WordPress writes for the action theme-block-page-view (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 01:00:42 to 2026-12-22 01:00:42 UTC.
+# %wp_options:1% is 135.
+# %wp_options:2% is 136.
+# %wp_options:3% is 137.
+wp_options	theme_mods_twentytwentyfour	~	option_value	a:4:{s:18:"nav_menu_locations";a:1:{s:7:"primary";i:2;}s:16:"sidebars_widgets";a:2:{s:4:"time";i:1700000000;s:4:"data";a:1:{s:19:"wp_inactive_widgets";a:0:{}}}s:16:"header_textcolor";s:5:"blank";s:11:"custom_logo";i:0;}	a:5:{s:18:"nav_menu_locations";a:1:{s:7:"primary";i:2;}s:16:"sidebars_widgets";a:2:{s:4:"time";i:1700000000;s:4:"data";a:1:{s:19:"wp_inactive_widgets";a:0:{}}}s:16:"header_textcolor";s:5:"blank";s:11:"custom_logo";i:0;s:18:"custom_css_post_id";i:-1;}

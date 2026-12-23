@@ -50,6 +50,31 @@ pub fn theme() -> &'static [u8] {
     built("theme", &WASM)
 }
 
+/// The test extension's callbacks by name, each at its number: the variants
+/// of the one list `guest/src/lib.rs` numbers them by.
+#[allow(dead_code, reason = "not every crate's tests call one")]
+pub fn callbacks() -> Vec<&'static str> {
+    let source = include_str!("../../guest/src/lib.rs");
+    let listed = source
+        .split_once("enum Cb {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .expect("the guest lists its callbacks")
+        .0;
+    listed
+        .lines()
+        .filter_map(|line| line.split_once(" => "))
+        .map(|(name, _)| name.trim())
+        .collect()
+}
+
+/// The number of the test extension's callback `name`.
+#[allow(dead_code, reason = "not every crate's tests call one")]
+pub fn callback(name: &str) -> u32 {
+    let at = callbacks().iter().position(|listed| *listed == name);
+    at.and_then(|at| u32::try_from(at).ok())
+        .unwrap_or_else(|| panic!("the guest has no callback {name}"))
+}
+
 /// A site that does nothing and holds nothing, for a test that never
 /// reaches it.
 #[allow(dead_code, reason = "only the cost harness builds one")]
@@ -89,10 +114,16 @@ impl Site for Quiet {
     fn add_role(&self, _: &str, _: &str, _: &[(String, bool)]) -> Result<bool, String> {
         Ok(false)
     }
-    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> Result<bool, String> {
         Ok(false)
     }
-    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+    fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Ok(false)
     }
     fn remove_role(&self, _: &str) -> Result<bool, String> {
@@ -193,6 +224,12 @@ impl Site for Quiet {
     fn add_inline(&self, _: AssetKind, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn script_module(&self, _: &str, _: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        Ok(())
+    }
+    fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Ok(true)
     }
@@ -202,6 +239,9 @@ impl Site for Quiet {
     fn asset_call(&self, _: &hyscribe_ext::AssetCall) -> Result<Value, String> {
         Ok(Value::Bool(true))
     }
+    fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -210,6 +250,9 @@ impl Site for Quiet {
     }
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
+    }
+    fn settings_notices(&self, _: &[(String, String, String, String)]) -> Vec<u8> {
+        Vec::new()
     }
     fn insert_post(&self, _: &Value, _: &hyscribe_ext::NewPost) -> Result<u64, String> {
         Ok(0)
@@ -225,6 +268,15 @@ impl Site for Quiet {
     }
     fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
         Ok(0)
+    }
+    fn edits_user(&self, _: u64) -> Option<bool> {
+        None
+    }
+    fn update_user(&self, _: u64, _: &[(String, String)]) -> Result<Result<u64, String>, String> {
+        Ok(Ok(0))
+    }
+    fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, String> {
+        Ok(Ok(0))
     }
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Ok(false)
@@ -263,6 +315,9 @@ impl Site for Quiet {
     fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
         Err(String::new())
     }
+    fn writes(&self, _: &str) -> u64 {
+        0
+    }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())
     }
@@ -282,6 +337,12 @@ impl Site for Quiet {
         Err(hyscribe_ext::sql::Unanswered::Failed(String::new()))
     }
     fn columns(&self, _: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
+        Err(String::new())
+    }
+    fn has_table(&self, _: &str) -> Result<bool, String> {
+        Err(String::new())
+    }
+    fn indexes(&self, _: &str) -> Result<Vec<hyscribe_ext::Index>, String> {
         Err(String::new())
     }
     fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
@@ -305,6 +366,15 @@ impl Site for Quiet {
     fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
+
+    fn main_query_var(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -324,17 +394,17 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db ext_sql ext_fields \
+             document_title_parts document_title wp_robots ext_posts ext_users ext_superglobals ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects wp_nav_menu \
-             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link ext_headers wp_headers rest_exposed_cors_headers rest_allowed_cors_headers \
+             cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
@@ -349,14 +419,14 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers \
+             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers restrict_manage_users pre_get_posts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -385,6 +455,7 @@ pub fn grants() -> Grants {
         copy_from: names("author administrator"),
         hosts: names("api.test redirect.test"),
         client: true,
+        init_reads: true,
         cookies: names("ext_pref ext_c_*"),
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         upload_files: names("ext-placeholder.png"),
@@ -399,10 +470,25 @@ pub fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
+        user_writes: names("user_nicename user_url first_name last_name nickname description"),
+        login_write: true,
         hash_schemes: names("ext_scheme"),
         image_sizes: names("ext_wide ext_crop ext_corner"),
+        widgets: names(
+            "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
+        ),
+        templates: names("templates/ext-archive.php"),
+        template_pages: names("ext_shop_page"),
+        page_ids: std::collections::BTreeMap::new(),
+        theme_part: true,
+        block_templates: names(
+            "single-ext_product archive-ext_product taxonomy-ext_product_cat page-ext-cart 404 ext-landing",
+        ),
+        block_template_parts: names(
+            "checkout-header mini-cart footer-note nested-part loop-part site-part",
+        ),
         database: hyscribe_ext::Tables {
-            own: names("ext_log"),
+            own: names("ext_log ext_lookup"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
             indexes: names("comments.ext_idx_type(comment_type,comment_post_ID)"),

@@ -765,6 +765,18 @@ fn templates_naming_foreign_patterns_are_not_ported() {
     assert!(plan.is_some());
 }
 
+/// Saving a theme's file template as the site's own is planned: only an
+/// extension's template is refused as not ported.
+#[test]
+fn theme_templates_are_saved() {
+    let site = oracle("administrator", &[]);
+    let body = r#"{"content":"Plain"}"#;
+    let target = "/wp/v2/templates/twentytwentyfive//single";
+    let asked = Asked::new("administrator", "POST", target, body);
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert!(plan.is_some(), "{served:?}");
+}
+
 /// A template the theme's custom templates cannot be listed past answers
 /// 501 before the other checks.
 #[test]
@@ -772,9 +784,8 @@ fn templates_not_listed_are_not_ported() {
     let content = super::content::default_install_with(concat!(
         "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n",
         "INSERT INTO `wp_term_taxonomy` VALUES (761,761,'wp_theme','',0,1);\n",
-        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','Plugged','','publish','closed','closed','','plugged','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
+        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','','','publish','closed','closed','','single-book','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
         "INSERT INTO `wp_term_relationships` VALUES (762,761,0);\n",
-        "INSERT INTO `wp_postmeta` VALUES (761,762,'origin','plugin');\n",
     ));
     let site = Oracle {
         role: "administrator",
@@ -1510,8 +1521,12 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
         let asked = Asked::new(who, "POST", "/wp/v2/media/9131", body);
         on(&media(who), &asked, Outcome::Written(9131))
     };
-    // `featured_media`, and a negative parent.
-    for body in [r#"{"featured_media":1}"#, r#"{"post":-5}"#] {
+    // `featured_media`, and a negative parent (even the negative of an attachment ID).
+    for body in [
+        r#"{"featured_media":1}"#,
+        r#"{"post":-5}"#,
+        r#"{"post":-9132}"#,
+    ] {
         let (plan, served) = sent(body);
         assert!(
             plan.is_none() && served.status == 501 && served.body.is_empty(),
@@ -2431,6 +2446,36 @@ fn an_edit_plans_its_modifiers_in_order() {
     );
     let (edit, _, _) = edit_of(&rooted, 9131, modifiers);
     assert_eq!(edit.unwrap().root, 9133);
+    // A negative `post` keeps its sign, as `(int) $request['post']` does in PHP.
+    let (edit, status, text) = edit_of(&site, 9131, &format!(r#"{modifiers},"post":-5"#));
+    let edit = edit.unwrap_or_else(|| panic!("{status} {text}"));
+    assert_eq!(edit.post, Some(-5));
+}
+
+/// An unknown or missing modifier `type` is ignored, as PHP's `switch`
+/// ignores it, rather than falling into a zeroed crop.
+#[test]
+fn unknown_edit_modifiers_are_ignored() {
+    use crate::posts::write::new_modifiers;
+    let raw = concat!(
+        r#"[{"type":"blur","args":{}},"#,
+        r#"{"args":{}},"#,
+        r#"{"type":"rotate","args":{"angle":90}},"#,
+        r#"{"type":"crop","args":{"left":1,"top":2,"width":3,"height":4}}]"#,
+    );
+    let given = hyscribe_phpser::json_decode(raw.as_bytes()).unwrap();
+    assert_eq!(
+        new_modifiers(&given),
+        [
+            Modifier::Rotate { angle: 90.0 },
+            Modifier::Crop {
+                left: 1.0,
+                top: 2.0,
+                width: 3.0,
+                height: 4.0,
+            },
+        ]
+    );
 }
 
 /// The older fields give modifiers in PHP's order, `flip` first and `rotation`
@@ -2720,4 +2765,80 @@ fn an_edit_answers_with_the_new_attachment() {
     let (_, served) = on(&site, &asked, failed);
     assert_eq!(served.status, 500);
     assert!(text_of(&served).contains("image_save_error"));
+}
+
+/// A username `illegal_user_logins` lists is refused as
+/// `check_username()` refuses it, in any case; the filter is asked with an
+/// empty list, and a username it does not list is planned.
+#[test]
+fn a_listed_username_is_refused() {
+    let body =
+        |name: &str| format!(r#"{{"username":"{name}","email":"b@example.test","password":"pw"}}"#);
+    let list = Value::Array(vec![(Key::Int(0), Value::String(b"blocked".to_vec()))]);
+    let run = |name: &str| {
+        let asked = Asked::new("administrator", "POST", "/wp/v2/users", &body(name));
+        on(&oracle("administrator", &[]), &asked, Outcome::Written(9))
+    };
+    let answers = [("illegal_user_logins", list)];
+    let ((plan, served), fired) = hyscribe_testkit::hooks::recorded(&answers, || run("Blocked"));
+    let text = String::from_utf8_lossy(&served.body).into_owned();
+    assert!(plan.is_none() && served.status == 400, "{text}");
+    assert!(
+        text.contains("Sorry, that username is not allowed."),
+        "{text}"
+    );
+    assert!(text.contains("username"), "{text}");
+    let asked = fired
+        .iter()
+        .find(|(hook, ..)| hook == "illegal_user_logins");
+    assert_eq!(asked.map(|asked| &asked.1), Some(&Value::Array(vec![])));
+    let ((plan, served), _) = hyscribe_testkit::hooks::recorded(&answers, || run("allowed"));
+    assert!(plan.is_some() && served.status == 201);
+}
+
+/// A write `wp_insert_user()` refuses for a listed login answers its
+/// `invalid_username` as PHP's error reads.
+#[test]
+fn a_login_refused_at_the_write_reads_as_php_s() {
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/users",
+        r#"{"username":"fine","email":"b@example.test","password":"pw"}"#,
+    );
+    let outcome = Outcome::Refused("invalid_username");
+    let (_, served) = on(&oracle("administrator", &[]), &asked, outcome);
+    let text = String::from_utf8_lossy(&served.body).into_owned();
+    assert!(text.contains(r#""code":"invalid_username""#), "{text}");
+    assert!(
+        text.contains("Sorry, that username is not allowed."),
+        "{text}"
+    );
+}
+
+/// A username with characters `validate_username()` refuses, an empty one
+/// and `0` are refused with the message PHP gives, before any list of
+/// illegal logins is asked.
+#[test]
+fn an_invalid_username_is_refused() {
+    let message = "This username is invalid because it uses illegal characters. Please enter a valid username.";
+    for name in ["bad<name>", "0", ""] {
+        let body = format!(r#"{{"username":"{name}","email":"b@example.test","password":"pw"}}"#);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/users", &body);
+        let (answer, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            on(&oracle("administrator", &[]), &asked, Outcome::Written(9))
+        });
+        let (plan, served) = answer;
+        let text = String::from_utf8_lossy(&served.body).into_owned();
+        assert!(plan.is_none() && served.status == 400, "{name}: {text}");
+        assert!(text.contains(message), "{name}: {text}");
+        assert!(
+            text.contains("rest_user_invalid_username"),
+            "{name}: {text}"
+        );
+        assert!(
+            fired.iter().all(|(hook, ..)| hook != "illegal_user_logins"),
+            "{name}"
+        );
+    }
 }

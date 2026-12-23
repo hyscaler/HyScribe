@@ -18,11 +18,11 @@ use hyscribe_theme_json::GlobalStyles;
 use super::footer::{footer_actions, footer_scripts, siteurl};
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
-    normalize_relative_css_links, style_text, toolbar_styles,
+    block_style, inline_styles, normalize_relative_css_links, style_text, toolbar_styles,
 };
 use crate::site::{ClassicBar, Request, Site};
 use crate::template::Renderer;
-use crate::theme::Theme;
+use crate::theme::{Theme, core_style_handles};
 
 /// Where `classic-theme-styles` is served from, and its CSS, inlined.
 const CLASSIC_SRC: &str = "/wp-includes/css/classic-themes.min.css";
@@ -66,6 +66,10 @@ impl Queued {
 pub struct Enqueued {
     styles: Vec<Queued>,
     printed: usize,
+    /// The core blocks' styles the content enqueued, once the footer has
+    /// them: their handles, and as printed.
+    blocks: Vec<String>,
+    core_blocks: Vec<u8>,
     global: Vec<u8>,
     late: Vec<u8>,
 }
@@ -100,7 +104,8 @@ impl Enqueued {
 
     /// Whether the style `handle` is in the queue, printed or not.
     pub fn is_enqueued(&self, handle: &str) -> bool {
-        self.styles.iter().any(|queued| queued.handle() == handle)
+        self.blocks.iter().any(|block| block == handle)
+            || self.styles.iter().any(|queued| queued.handle() == handle)
     }
 
     /// The extensions' stylesheets enqueued, in order.
@@ -146,6 +151,8 @@ pub struct ClassicPage<'a> {
     /// Whether the template has called `wp_body_open()`, where the toolbar
     /// rendered if the user shows it.
     pub body_opened: bool,
+    /// The core blocks' styles the posts' content enqueued, in order.
+    pub content_styles: &'a [String],
 }
 
 impl ClassicPage<'_> {
@@ -285,7 +292,7 @@ impl ClassicPage<'_> {
         let siteurl = siteurl(self.site);
         let assets = Assets::default();
         let mut core = vec![
-            Core::at(10, || footer_actions(self.site, &siteurl, &assets)),
+            Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
             Core::at(20, || {
                 self.capture();
                 footer_scripts(self.site, &assets)
@@ -306,18 +313,30 @@ impl ClassicPage<'_> {
     /// then the styles enqueued since the head.
     fn capture(&self) {
         let mut enqueued = held(self.enqueued);
+        for handle in self.content_styles {
+            let new = !enqueued.blocks.contains(handle);
+            enqueued.blocks.extend(new.then(|| handle.clone()));
+        }
         let on_page = |block: &str| {
             let handle = format!("wp-block-{}", block.trim_start_matches("core/"));
-            enqueued
-                .styles
-                .iter()
-                .any(|queued| queued.handle() == handle)
+            enqueued.is_enqueued(&handle)
         };
         let css = self.global.inline_css(&on_page);
         let global = Style::inline("global-styles", &css).print("");
         let late = enqueued.styles.get(enqueued.printed..).unwrap_or_default();
         let late = late.iter().flat_map(|q| self.print_style(q)).collect();
+        // The core blocks' styles, in the registry's order, inlined as
+        // `wp_maybe_inline_styles()` does on `wp_footer`, on their own.
+        let siteurl = siteurl(self.site);
+        let order = core_style_handles().iter();
+        let mut styles: Vec<Style> = order
+            .filter(|handle| enqueued.blocks.contains(handle))
+            .map(|handle| block_style(handle, &siteurl))
+            .collect();
+        inline_styles(&mut styles);
+        let core_blocks = styles.iter().flat_map(|style| style.print("")).collect();
         (enqueued.global, enqueued.late) = (global, late);
+        enqueued.core_blocks = core_blocks;
     }
 }
 
@@ -342,21 +361,37 @@ pub fn hoist(page: &[u8], enqueued: &Mutex<Enqueued>, hole: &str) -> Vec<u8> {
         return page.to_vec();
     };
     let mut out = page.get(..at).unwrap_or_default().to_vec();
+    // The core blocks' styles follow the block library's, else the late ones.
+    let mut late = Vec::new();
+    match library_end(&out).filter(|_| !enqueued.core_blocks.is_empty()) {
+        Some(end) => {
+            let blocks = [&b"\n"[..], &enqueued.core_blocks].concat();
+            out.splice(end..end, blocks);
+        }
+        None => late.extend_from_slice(&enqueued.core_blocks),
+    }
+    late.extend_from_slice(&enqueued.late);
     out.extend_from_slice(&enqueued.global);
     let rest = page.get(at + hole.len()..).unwrap_or_default();
-    let head_end = (!enqueued.late.is_empty())
-        .then(|| head_end(rest))
-        .flatten();
+    let head_end = (!late.is_empty()).then(|| head_end(rest)).flatten();
     match head_end {
         Some(end) => {
             out.extend_from_slice(rest.get(..end).unwrap_or_default());
-            out.extend_from_slice(&enqueued.late);
+            out.extend_from_slice(&late);
             out.push(b'\n');
             out.extend_from_slice(rest.get(end..).unwrap_or_default());
         }
         None => out.extend_from_slice(rest),
     }
     out
+}
+
+/// Where the block library's inline style ends in `head`.
+fn library_end(head: &[u8]) -> Option<usize> {
+    let tag = b"<style id=\"wp-block-library-inline-css\">";
+    let start = crate::formatting::find(head, 0, tag)?;
+    let close = b"</style>";
+    Some(crate::formatting::find(head, start, close)? + close.len())
 }
 
 /// Where the first `</head>` closer starts, its name in any case.

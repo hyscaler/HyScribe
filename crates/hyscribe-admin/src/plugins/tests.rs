@@ -169,6 +169,43 @@ fn installed_plugins_are_listed_as_php_lists_them() {
     assert_eq!(count, 18);
 }
 
+/// An activation error's notice gives the reason its redirect carried
+/// only where the nonce vouches for that reason, escaped.
+#[test]
+fn an_activation_error_gives_a_vouched_reason() {
+    let notice = |query: &str| {
+        let args = Args::parse(query).unwrap();
+        let args = args.vouched(|nonce, action| nonce == format!("%nonce:{action}%").as_bytes());
+        let uri = format!("/hs-admin/plugins?{query}");
+        let canonical = format!("{SITE}{uri}");
+        let request = request(&canonical, &uri, &BROWSER);
+        let Some(Answer::Page(page)) = plugins(
+            &Role("x:administrator"),
+            &request,
+            (&[installed()], false),
+            &args,
+        ) else {
+            panic!("{query}");
+        };
+        let (_, notice) = page.split_once("id=\"message\"").unwrap();
+        notice.split_once("</div>").unwrap().0.to_string()
+    };
+    let vouched = "error=true&plugin=a%2Fb.php&_error_nonce=x&reason=it%20%3Cb%3Eran%20out&_reason_nonce=%25nonce%3Aplugin-activation-reason_a%2Fb.php_it%20%3Cb%3Eran%20out%25";
+    let said = notice(vouched);
+    assert!(
+        said.contains("fatal error</strong>. Reason: it &lt;b&gt;ran out"),
+        "{said}"
+    );
+    let forged = vouched.replace("%3Cb%3Eran%20out&", "%3Cb%3Eran%20in&");
+    assert!(!notice(&forged).contains("Reason"));
+    assert!(!notice("error=true&plugin=a%2Fb.php&_error_nonce=x").contains("Reason"));
+    assert!(!notice("activate=true&plugin=a&reason=r&_reason_nonce=n").contains("Reason"));
+    assert_eq!(
+        reason_action("a/b.php", "why"),
+        "plugin-activation-reason_a/b.php_why"
+    );
+}
+
 #[test]
 fn args_are_those_the_port_takes() {
     let parsed = |query| Args::parse(query);
@@ -176,7 +213,8 @@ fn args_are_those_the_port_takes() {
         parsed("plugin_status=Active&paged=1&s="),
         Some(Args {
             status: "active".into(),
-            notice: None
+            notice: None,
+            failure: None
         })
     );
     let notice = |query| parsed(query).unwrap().notice.map(|(notice, _)| notice);

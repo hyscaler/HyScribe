@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `WP_Block_Template` objects from the active theme's files and from the
-//! site's `wp_template` and `wp_template_part` posts, found as
+//! `WP_Block_Template` objects from the active theme's files, from the
+//! site's `wp_template` and `wp_template_part` posts and from the templates
+//! extensions registered, found as
 //! `get_block_templates()`, `get_block_template()` and
 //! `resolve_block_template()` find them.
 
 use hyscribe_model::Post;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate, by_slug, part_of};
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::site_templates::names_term;
@@ -80,7 +82,7 @@ pub(crate) struct Template {
     pub(crate) theme: Vec<u8>,
     pub(crate) content: Vec<u8>,
     pub(crate) slug: Vec<u8>,
-    /// `theme` or `custom`.
+    /// `theme`, `custom` or `plugin`.
     pub(crate) source: &'static str,
     pub(crate) origin: Option<Vec<u8>>,
     pub(crate) kind: Kind,
@@ -95,6 +97,8 @@ pub(crate) struct Template {
     pub(crate) area: Option<Vec<u8>>,
     pub(crate) modified: Option<String>,
     pub(crate) date: Option<String>,
+    /// The namespace of the extension's template of its slug, if any.
+    pub(crate) plugin: Option<Vec<u8>>,
 }
 
 impl Template {
@@ -225,8 +229,12 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
         area: file.area,
         modified: None,
         date: None,
+        plugin: None,
     };
     if kind == Kind::Template {
+        if let Some(registered) = by_slug(&registered(context), &template.slug) {
+            take_registered(&mut template, registered);
+        }
         if let Some((title, description)) = theme_default_type(context.site.theme(), &template.slug)
         {
             template.title = title;
@@ -239,6 +247,99 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
     // of the theme's (`tests::theme_parts_need_no_wrapper`).
     template.content = extension_hooked(&template, &stylesheet(context), None)
         .unwrap_or_else(|| hooked(&template.content, false, &template.theme));
+    template
+}
+
+/// The templates the active extensions registered.
+fn registered(context: &Context) -> Vec<RegisteredTemplate> {
+    context.site.reads().registered_templates()
+}
+
+/// What a theme file's or a saved template's `WP_Block_Template` takes
+/// from the extension's template of its slug: its namespace, its title
+/// when it has none but its slug, its description when it has none.
+fn take_registered(template: &mut Template, registered: &RegisteredTemplate) {
+    template.plugin = Some(registered.plugin.clone().into_bytes());
+    if is_empty_string(&template.title) || template.title == template.slug {
+        template.title.clone_from(&registered.title);
+    }
+    if is_empty_string(&template.description) {
+        template.description.clone_from(&registered.description);
+    }
+}
+
+/// The `WP_Block_Template` `WP_Block_Templates_Registry::register()` made
+/// of `registered`, its blocks hooked as `get_block_templates()` and
+/// `get_block_file_template()` hook them.
+fn from_registry(context: &Context, registered: &RegisteredTemplate) -> Template {
+    let theme = stylesheet(context);
+    let slug = registered.slug.clone().into_bytes();
+    let post_types = registered.post_types.iter();
+    let post_types = post_types.map(|name| Value::String(name.clone().into_bytes()));
+    let mut template = Template {
+        id: [&theme[..], b"//", &slug].concat(),
+        theme: theme.clone(),
+        content: registered.content.clone(),
+        slug,
+        source: "plugin",
+        origin: Some(b"plugin".to_vec()),
+        kind: Kind::Template,
+        description: registered.description.clone(),
+        title: registered.title.clone(),
+        status: "publish".into(),
+        wp_id: 0,
+        has_theme_file: false,
+        // `get_default_block_template_types()` is keyed by slug, never by
+        // the `namespace//slug` PHP looks up.
+        is_custom: true,
+        author: 0,
+        post_types: Some(post_types.collect()),
+        area: None,
+        modified: None,
+        date: None,
+        plugin: Some(registered.plugin.clone().into_bytes()),
+    };
+    template.content = extension_hooked(&template, &theme, None)
+        .unwrap_or_else(|| hooked(&template.content, false, &theme));
+    template
+}
+
+/// The template parts the active extensions registered.
+fn registered_parts(context: &Context) -> Vec<RegisteredPart> {
+    context.site.reads().registered_parts()
+}
+
+/// The `WP_Block_Template` a plugin's filters build of `registered`, as a
+/// store plugin builds one from its own file: of the plugin's theme,
+/// `namespace/namespace`, sourced and originated `plugin`, with a theme
+/// file of its own, its blocks hooked as for a template.
+fn from_registered_part(context: &Context, registered: &RegisteredPart) -> Template {
+    let theme = registered.theme().into_bytes();
+    let slug = registered.slug.clone().into_bytes();
+    let mut template = Template {
+        id: [&theme[..], b"//", &slug].concat(),
+        content: registered.content.clone(),
+        theme,
+        slug,
+        source: "plugin",
+        origin: Some(b"plugin".to_vec()),
+        kind: Kind::Part,
+        description: registered.description.clone(),
+        title: registered.title.clone(),
+        status: "publish".into(),
+        wp_id: 0,
+        has_theme_file: true,
+        is_custom: false,
+        author: 0,
+        post_types: None,
+        area: Some(registered.area.clone().into_bytes()),
+        modified: None,
+        date: None,
+        plugin: None,
+    };
+    let stylesheet = stylesheet(context);
+    template.content = extension_hooked(&template, &stylesheet, None)
+        .unwrap_or_else(|| hooked(&template.content, false, &stylesheet));
     template
 }
 
@@ -304,6 +405,7 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
         area: None,
         modified: Some(post.modified.clone()),
         date: Some(post.date.clone()),
+        plugin: None,
     };
     match kind {
         Kind::Template => {
@@ -315,8 +417,14 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
             let titled_by_slug = is_empty_string(&template.description)
                 && untitled
                 && names_an_entity(&template.slug);
-            if titled_by_slug || template.origin.as_deref() == Some(b"plugin") {
+            if titled_by_slug {
                 return Err(RestError::not_ported());
+            }
+            if let Some(registered) = by_slug(&registered(context), &template.slug) {
+                take_registered(&mut template, registered);
+                // A theme's own origin stays; any other is the plugin's.
+                let theme = template.origin.take().filter(|origin| origin == b"theme");
+                template.origin = theme.or_else(|| Some(b"plugin".to_vec()));
             }
         }
         Kind::Part => {
@@ -402,7 +510,8 @@ pub(crate) fn templates(
 }
 
 /// The templates of posts `built` for a post type if asked, and the theme
-/// files they do not replace unless one post was asked for.
+/// files they do not replace unless one post was asked for, then the
+/// templates extensions registered that neither replaces.
 fn files_after(
     context: &Context,
     query: &Query,
@@ -417,13 +526,51 @@ fn files_after(
         return found;
     }
     let skipped: Vec<Vec<u8>> = found.iter().map(|template| template.slug.clone()).collect();
-    let files = file_slugs(context.site.theme(), kind)
-        .filter(|name| {
-            query.slug_in.is_empty() || query.slug_in.iter().any(|slug| slug == name.as_bytes())
-        })
-        .filter(|name| !skipped.iter().any(|slug| slug == name.as_bytes()))
+    let asked = |slug: &[u8]| {
+        let listed = query.slug_in.is_empty() || query.slug_in.iter().any(|name| name == slug);
+        listed && !skipped.iter().any(|name| name == slug)
+    };
+    let files: Vec<File> = file_slugs(context.site.theme(), kind)
+        .filter(|name| asked(name.as_bytes()))
         .filter_map(|name| file(context, kind, name.as_bytes()))
-        .filter(|file| query.area.is_none() || kind == Kind::Template || file.area == query.area);
+        .filter(|file| query.area.is_none() || kind == Kind::Template || file.area == query.area)
+        .collect();
+    // `get_by_query()`, less the slugs of the theme's files.
+    let plugins: Vec<Template> = match kind {
+        Kind::Template => registered(context)
+            .iter()
+            .filter(|registered| asked(registered.slug.as_bytes()))
+            .filter(|registered| {
+                query.post_type.as_ref().is_none_or(|post_type| {
+                    is_empty_string(post_type)
+                        || registered
+                            .post_types
+                            .iter()
+                            .any(|t| t.as_bytes() == post_type.as_slice())
+                })
+            })
+            .filter(|registered| !files.iter().any(|file| file.slug == registered.slug))
+            .map(|registered| from_registry(context, registered))
+            .collect(),
+        Kind::Part => Vec::new(),
+    };
+    // A part a plugin registered is added unless the theme's file or the
+    // site's saved part of its slug is there, of the asked area.
+    let parts: Vec<Template> = match kind {
+        Kind::Part => registered_parts(context)
+            .iter()
+            .filter(|registered| asked(registered.slug.as_bytes()))
+            .filter(|registered| {
+                query
+                    .area
+                    .as_ref()
+                    .is_none_or(|area| area == registered.area.as_bytes())
+            })
+            .filter(|registered| !files.iter().any(|file| file.slug == registered.slug))
+            .map(|registered| from_registered_part(context, registered))
+            .collect(),
+        Kind::Template => Vec::new(),
+    };
     for file in files {
         let listed = match (&query.post_type, &file.post_types) {
             (None, _) => true,
@@ -438,6 +585,8 @@ fn files_after(
             found.push(from_file(context, file, kind));
         }
     }
+    found.extend(plugins);
+    found.extend(parts);
     found
 }
 
@@ -477,13 +626,27 @@ pub(crate) fn file_template(
     let Some((theme, slug)) = split_id(id) else {
         return Ok(None);
     };
-    if theme != stylesheet(context) {
-        return Ok(None);
+    if theme == stylesheet(context) {
+        if slug.iter().any(|b| matches!(b, b'/' | b'.' | b'\\' | 0)) {
+            return Err(RestError::not_ported());
+        }
+        if let Some(file) = file(context, kind, slug) {
+            return Ok(Some(from_file(context, file, kind)));
+        }
     }
-    if slug.iter().any(|b| matches!(b, b'/' | b'.' | b'\\' | 0)) {
-        return Err(RestError::not_ported());
+    // A part of the plugin's theme the ID names, as a plugin's filter
+    // short-circuits `get_block_file_template()`.
+    if kind == Kind::Part {
+        let parts = registered_parts(context);
+        if let Some(part) = part_of(&parts, theme, slug) {
+            return Ok(Some(from_registered_part(context, part)));
+        }
     }
-    Ok(file(context, kind, slug).map(|file| from_file(context, file, kind)))
+    // The registry's template of the slug, whatever theme the ID names and
+    // for either type, as PHP looks it up: the template-parts route answers
+    // a template of the slug.
+    let registered = registered(context);
+    Ok(by_slug(&registered, slug).map(|registered| from_registry(context, registered)))
 }
 
 /// `get_template_hierarchy( $slug, $is_custom, $template_prefix )`.

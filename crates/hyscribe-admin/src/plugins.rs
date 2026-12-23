@@ -46,7 +46,7 @@ const WEEK: i64 = 604_800;
 
 /// The arguments `plugins.php` takes out of the request URI before it
 /// shows it.
-const TEMPORARY: [&[u8]; 11] = [
+const TEMPORARY: [&[u8]; 13] = [
     b"error",
     b"deleted",
     b"activate",
@@ -58,6 +58,8 @@ const TEMPORARY: [&[u8]; 11] = [
     b"enabled-auto-update-multi",
     b"disabled-auto-update-multi",
     b"_error_nonce",
+    b"reason",
+    b"_reason_nonce",
 ];
 
 /// Where an extension's package came from, as its row tells it (ADR 0024):
@@ -138,6 +140,37 @@ const FATAL: &str =
 pub struct Args {
     status: String,
     notice: Option<(&'static str, &'static str)>,
+    /// The plugin an activation error names, and the reason its redirect
+    /// gave with the nonce that vouches for it.
+    failure: Option<Failure>,
+}
+
+/// What an activation error's redirect says of the plugin and why it failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Failure {
+    plugin: String,
+    reason: String,
+    nonce: String,
+}
+
+impl Args {
+    /// These arguments with the reason of an activation error kept only when
+    /// `verify` (`wp_verify_nonce()`) vouches for it.
+    #[must_use]
+    pub fn vouched(mut self, verify: impl Fn(&[u8], &str) -> bool) -> Args {
+        self.failure = self.failure.filter(|failure| {
+            let action = reason_action(&failure.plugin, &failure.reason);
+            verify(failure.nonce.as_bytes(), &action)
+        });
+        self
+    }
+}
+
+/// The nonce action that vouches for `reason` as the reason `file` could
+/// not be activated, so that no link a visitor is handed can put words in
+/// the notice.
+pub fn reason_action(file: &str, reason: &str) -> String {
+    format!("plugin-activation-reason_{file}_{reason}")
 }
 
 impl Args {
@@ -146,10 +179,14 @@ impl Args {
     pub fn parse(query: &str) -> Option<Args> {
         let (mut status, mut activate, mut deactivate) = ("all".to_string(), false, false);
         let mut error = false;
+        let mut failure = Failure::default();
         for (name, value) in query_strings(query)? {
             match (name.as_str(), value.as_str()) {
                 ("plugin_status", given) => status = sanitize_key(given.as_bytes()),
-                ("paged", "" | "1") | ("s", "") | ("plugin" | "_error_nonce", _) => {}
+                ("paged", "" | "1") | ("s", "") | ("_error_nonce", _) => {}
+                ("plugin", given) => failure.plugin = given.into(),
+                ("reason", given) => failure.reason = given.into(),
+                ("_reason_nonce", given) => failure.nonce = given.into(),
                 ("activate", _) => activate = true,
                 ("deactivate", _) => deactivate = true,
                 ("error", given) if given != "resuming" => error = true,
@@ -165,7 +202,12 @@ impl Args {
         } else {
             deactivate.then_some(done("Plugin deactivated."))
         };
-        Some(Args { status, notice })
+        let failure = (error && !failure.reason.is_empty()).then_some(failure);
+        Some(Args {
+            status,
+            notice,
+            failure,
+        })
     }
 }
 
@@ -529,7 +571,15 @@ pub fn plugins(
         canonical: &canonical,
     };
     let notice = args.notice.map_or_else(String::new, |(notice, classes)| {
-        wp_admin_notice(notice, "message", classes, true, "")
+        // The reason the redirect gave, once `Args::vouched` kept it.
+        let message = args.failure.as_ref().map_or_else(
+            || notice.to_string(),
+            |failure| {
+                let reason = esc_html(failure.reason.as_bytes());
+                format!("{notice} Reason: {reason}")
+            },
+        );
+        wp_admin_notice(&message, "message", classes, true, "")
     });
     let stale = if stale {
         wp_admin_notice(STALE, "", "notice-warning", true, "")

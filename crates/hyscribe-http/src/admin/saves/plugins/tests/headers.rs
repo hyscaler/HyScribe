@@ -191,7 +191,7 @@ async fn the_cookies_and_headers_are_php_s() {
         assert!(!cookies.iter().any(core), "{line}");
         seen += 1;
     }
-    assert_eq!(seen, 69);
+    assert_eq!(seen, 76);
 }
 
 /// Whether `headers` let a shared cache keep the answer.
@@ -471,5 +471,120 @@ async fn a_feed_the_client_has_ends_before_template_redirect() {
         let (status, _, body) = asked_with(&site, "GET", &uri, &sent).await;
         assert_eq!(status, 304, "{late}");
         assert_eq!(body, "", "{late}");
+    }
+}
+
+/// The permalink structure `/%postname%/`, as the oracle's pretty state.
+async fn pretty(config: &Database) {
+    let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let structure = Value::String(b"/%postname%/".to_vec());
+    update_option(&mut write, "permalink_structure", &structure, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+}
+
+/// What the extension sends from `wp_loaded` and `wp` goes out as PHP sends
+/// it, on pages of each kind and with a redirect made there, the cookie
+/// going with the redirect (`reference/lifecycle/send-golden.sh`), and an
+/// answer made so is never kept by the page cache nor given to another
+/// visitor. From `shutdown` PHP sends it on a redirect, which has no body,
+/// and, at priority 0, on a page small enough to sit in `output_buffering`;
+/// the host answers from the response it built, so nothing is sent there.
+#[tokio::test(flavor = "multi_thread")]
+async fn cookies_and_headers_from_wp_loaded_and_wp_are_php_s() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, config) = active(dir.path(), true).await;
+    let cache = site.page_cache().unwrap();
+    let golden = include_str!("../../../../../tests/golden/extension-lifecycle-send.tsv");
+    let (mut sent, mut php_sent_late) = (0, 0);
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
+            pretty(&config).await;
+        }
+        let rows = golden.lines().map(|line| line.split('\t'));
+        for mut row in rows.filter(|row| row.clone().next() == Some(state)) {
+            let (path, status, php) = (
+                row.nth(1).unwrap(),
+                row.next().unwrap(),
+                row.next().unwrap(),
+            );
+            let hook = path.split("ext_life=send-").nth(1).unwrap();
+            let hook = hook.split(['-', '&']).next().unwrap();
+            let held = cache.held().0;
+            let (ours, headers, _) = asked_with(&site, "GET", path, &[]).await;
+            let ours_shown = shown(&headers);
+            if hook.starts_with("shutdown") {
+                // Left as the response was built.
+                let mine = ours_shown.iter();
+                assert!(
+                    !mine.clone().any(|line| line.contains("ext_pref=")),
+                    "{path}"
+                );
+                assert!(
+                    !mine.clone().any(|line| line.starts_with("x-ext-sent")),
+                    "{path}"
+                );
+                php_sent_late += php.contains("ext_pref=shutdown") as usize;
+                continue;
+            }
+            assert_eq!(ours.as_str(), status, "{path}");
+            let mut php: Vec<String> = php.split(" | ").map(String::from).collect();
+            // Where the extension left the answer to be cached, HyScribe
+            // keeps a visitor's own out of every cache: PHP leaves it to
+            // the plugin.
+            let personal = php.iter().any(|line| line.starts_with("set-cookie"));
+            if personal && !php.iter().any(|line| line.starts_with("cache-control")) {
+                php.extend(NOCACHE.map(String::from));
+            }
+            php.retain(|line| !line.is_empty());
+            let mut ours_shown = ours_shown;
+            // A canonical redirect's address is the site's, not the test's.
+            if !path.contains("redirect") && status == "301" {
+                php.retain(|line| !line.starts_with("location"));
+                ours_shown.retain(|line| !line.starts_with("location"));
+            }
+            assert_eq!(ours_shown, settled(php), "{state} {path}");
+            assert!(!public(&headers), "{path}");
+            assert_eq!(cache.held().0, held, "{path} was kept");
+            // The next visitor, with a cookie of their own, is answered
+            // afresh, not from what the first was.
+            let again = [("cookie", "ext_pref=other")];
+            let (_, second, _) = asked_with(&site, "GET", path, &again).await;
+            assert_eq!(shown(&second), shown(&headers), "{path}");
+            assert_eq!(cache.held().0, held, "{path} was kept for another");
+            sent += 1;
+        }
+    }
+    // Two canonical redirects, where PHP sends from `shutdown` too.
+    assert_eq!((sent, php_sent_late), (20, 2), "the golden's rows");
+}
+
+/// An extension's cookie from `wp_loaded` or `wp` never carries a name of
+/// WordPress's, and a `Cache-Control` of its own that would open the answer
+/// to every cache does not: the answer stays private and out of the page
+/// cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn wordpress_cookie_names_and_public_caching_stay_refused_on_wp_loaded_and_wp() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _config) = active(dir.path(), true).await;
+    let cache = site.page_cache().unwrap();
+    for hook in ["loaded", "wp"] {
+        for rest in ["core", "public", "cookie-core-public"] {
+            let path = format!("/?ext_life=send-{hook}-{rest}");
+            let (_, headers, _) = asked_with(&site, "GET", &path, &[]).await;
+            let cookies = headers.get_all(header::SET_COOKIE).iter();
+            let cookies: Vec<&str> = cookies.map(|value| value.to_str().unwrap()).collect();
+            let own = cookies
+                .iter()
+                .filter(|cookie| cookie.starts_with("ext_pref="))
+                .count();
+            assert_eq!((own, cookies.len()), (1, 1), "{path}");
+            assert!(!public(&headers), "{path}");
+            assert_eq!(cache.held().0, 0, "{path}");
+        }
     }
 }

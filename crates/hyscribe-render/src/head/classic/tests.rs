@@ -159,6 +159,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
             enqueued: &queue,
             hole: "<!-- hole -->",
             body_opened,
+            content_styles: &[],
         };
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (text(page.wp_head()), text(page.wp_footer()))
@@ -207,4 +208,96 @@ fn a_dequeued_style_leaves_the_queue_unless_printed() {
     assert!(enqueued.is_enqueued("a"));
     assert!(enqueued.is_enqueued("core"));
     assert!(!enqueued.is_enqueued("b"));
+}
+
+#[test]
+fn the_core_block_styles_follow_the_block_library_or_come_late() {
+    let kept = |late: &[u8]| {
+        let kept = enqueued(late);
+        kept.lock().unwrap().core_blocks = b"<blocks>\n".to_vec();
+        kept
+    };
+    let library = b"<head><style id=\"wp-block-library-inline-css\">a</style>\n<!-- h -->\n</head>";
+    let hoisted = hoist(library, &kept(b""), "<!-- h -->");
+    let expected =
+        b"<head><style id=\"wp-block-library-inline-css\">a</style>\n<blocks>\n\n<global>\n</head>";
+    assert_eq!(
+        String::from_utf8_lossy(&hoisted),
+        String::from_utf8_lossy(expected)
+    );
+    // No block library to follow, or its style never ends: before the late ones.
+    for page in [
+        &b"<head><!-- h --></head>"[..],
+        b"<head><style id=\"wp-block-library-inline-css\"><!-- h --></head>",
+    ] {
+        let hoisted = hoist(page, &kept(b"<late>"), "<!-- h -->");
+        let tail = String::from_utf8(hoisted).unwrap();
+        assert!(
+            tail.ends_with("<global><blocks>\n<late>\n</head>"),
+            "{tail}"
+        );
+    }
+}
+
+#[test]
+fn the_content_s_block_styles_are_on_the_page() {
+    let mut queue = Enqueued::default();
+    assert!(!queue.is_enqueued("wp-block-quote"));
+    queue.blocks.push("wp-block-quote".into());
+    assert!(queue.is_enqueued("wp-block-quote"));
+    assert!(!queue.is_enqueued("wp-block-heading"));
+    queue.style(Queued::Core("wp-emoji-styles"));
+    assert!(queue.is_enqueued("wp-emoji-styles"));
+    assert!(!queue.is_enqueued("wp-block-library"));
+}
+
+/// The footer prints the content's core block styles, in the registry's
+/// order, inlined, after the block library's, which the buffer moves up.
+#[test]
+fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let queue = Mutex::new(Enqueued::default());
+    let styles = ["wp-block-quote".to_string(), "wp-block-heading".to_string()];
+    let page = ClassicPage {
+        theme: &theme,
+        global: theme.global_styles(),
+        site: &Bar(false),
+        request: &request,
+        title: &title,
+        supports: &|_| false,
+        stylesheet: "t",
+        enqueued: &queue,
+        hole: "<!-- hole -->",
+        body_opened: false,
+        content_styles: &styles,
+    };
+    let head = page.wp_head();
+    let footer = page.wp_footer();
+    let text = [
+        &b"<head>\n"[..],
+        &head,
+        b"</head>\n<body>\n",
+        &footer,
+        b"</body>",
+    ]
+    .concat();
+    let text = String::from_utf8(hoist(&text, &queue, "<!-- hole -->")).unwrap();
+    let at = |id: &str| {
+        text.find(&format!("<style id=\"{id}-inline-css\">"))
+            .unwrap()
+    };
+    let (library, heading, quote) = (
+        at("wp-block-library"),
+        at("wp-block-heading"),
+        at("wp-block-quote"),
+    );
+    assert!(library < heading && heading < quote, "{text}");
+    assert!(quote < at("global-styles"));
+    assert_eq!(text.matches("wp-block-quote-inline-css").count(), 1);
 }

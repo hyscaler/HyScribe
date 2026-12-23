@@ -17,7 +17,7 @@ fn view(settings: bool, rules: bool) -> View {
         draft: false,
         settings,
         rules,
-        recent: false,
+        plugins: None,
         editor: None,
         site_editor: false,
         lock: None,
@@ -31,7 +31,7 @@ fn view(settings: bool, rules: bool) -> View {
 async fn a_settings_view_fails_with_its_statement() {
     let writer = writer().await;
     let view = View {
-        recent: true,
+        plugins: Some(vec!["a/a.php".into()]),
         ..view(true, true)
     };
     let ctx = context(1, SITE, SITE, Default::default());

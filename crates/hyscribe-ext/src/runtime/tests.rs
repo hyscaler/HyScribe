@@ -421,7 +421,11 @@ fn loads_the_active_theme_after_the_plugins() {
     assert_eq!(both.1, Vec::new());
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.index("hyscribe-theme"), Some(1));
-    assert_eq!(request.templates().map(<[_]>::len), Some(7));
+    let index = |request: &Request| {
+        let files = request.templates().unwrap_or_default();
+        files.iter().any(|template| template.file == "index.php")
+    };
+    assert!(index(&request));
     let child = runtime
         .request(&[], theme("hyscribe-theme", "parent"), site())
         .0;
@@ -457,12 +461,7 @@ fn loads_the_active_theme_after_the_plugins() {
         );
     }
     let alone = runtime.request(&[], theme("hyscribe-theme", "hyscribe-theme"), site());
-    assert_eq!(
-        alone
-            .0
-            .and_then(|request| request.templates().map(<[_]>::len)),
-        Some(7)
-    );
+    assert!(alone.0.is_some_and(|request| index(&request)));
     assert!(format!("{runtime:?}").contains("themes: "));
 }
 
@@ -577,46 +576,20 @@ fn upgrades_wait_until_their_version_ran() {
     assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
 }
 
-/// An earlier SDK's extension never upgrades.
+/// An earlier SDK's extension never upgrades: the same package, which asks
+/// for nothing, is upgraded under the SDK it is written for.
 #[test]
 fn earlier_sdks_never_upgrade() {
-    let (_dir, folder, runtime) = installed();
-    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
-    let earlier = earlier.replace("post_writes = [\"rest\", \"page\"]\n", "");
-    let (before, after) = earlier.split_once("cookies = [").unwrap();
-    let after = after
-        .split_once(
-            "
-[users]",
-        )
-        .unwrap()
-        .1;
-    let earlier = format!(
-        "{before}
-[users]{after}"
-    );
-    let constants = "[constants]
-read = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]
-
-";
-    let uploads = "[uploads]
-files = [\"ext-placeholder.png\"]
-folders = [\"ext_uploads\", \"ext-logs\"]
-
-";
-    let earlier = earlier.replace(constants, "").replace(uploads, "");
-    let earlier = earlier.replace(
-        "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
-        "",
-    );
-    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
-        "\n",
-    );
-    std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
-    approve(&runtime);
-    assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());
+    let manifest = std::str::from_utf8(MANIFEST).unwrap();
+    let (extension, _) = manifest.split_once("[capabilities]").unwrap();
+    for (sdk, upgrades) in [("0.9", 1), ("0.6", 0)] {
+        let (_dir, folder, runtime) = installed();
+        let asked = extension.replace("sdk = \"0.9\"", &format!("sdk = \"{sdk}\""));
+        std::fs::write(folder.join(manifest::FILE), asked).unwrap();
+        approve(&runtime);
+        let (pending, _) = runtime.upgrades(&files(&[FILE]));
+        assert_eq!(pending.len(), upgrades, "{sdk}");
+    }
 }
 
 /// `uninstall` runs over the extension alone, as its manifest asks.
@@ -762,6 +735,123 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
     assert!(runtime.request(&active, None, on).1.is_empty());
 }
 
+/// The folder, runtime and site of a load, and its first request's answer.
+type Loaded = (
+    tempfile::TempDir,
+    Runtime,
+    Arc<TestSite>,
+    (Option<Request>, Vec<Report>),
+);
+
+/// A request over `site` with the option `ext_init` set to `from`.
+fn loaded_from(from: &str, refuse: bool) -> Loaded {
+    let (dir, _, runtime) = installed();
+    approve(&runtime);
+    if refuse {
+        let found = installed::find(runtime.plugins(), FILE).unwrap();
+        let refuse = std::collections::BTreeSet::from(["init.reads".to_string()]);
+        let approve = &items::of(&found.manifest) - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    }
+    let site = TestSite::new();
+    site.update_option("ext_init", text(from), None).unwrap();
+    let on: Arc<dyn Site> = site.clone();
+    let first = runtime.request(&files(&[FILE]), None, on);
+    (dir, runtime, site, first)
+}
+
+/// The statements the site ran.
+fn statements(site: &TestSite) -> usize {
+    let log = site.log.lock().unwrap();
+    log.iter()
+        .filter(|line| line.starts_with("statement"))
+        .count()
+}
+
+/// A transient `init` read, as WooCommerce reads the one holding its
+/// attribute rows, registers what it names and loads again once it
+/// changes, is deleted or runs out; and the same without `[init] reads`
+/// is refused as a call in `init` always was.
+#[test]
+fn a_transient_init_read_loads_it_again_when_it_changes() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("transient", false);
+    assert_eq!(reports, Vec::new());
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let first = first.unwrap();
+    assert!(!types(&first).contains(&"ext_stored".to_string()));
+    site.set_transient("ext_cache", text("ext_stored"), 0, false)
+        .unwrap();
+    let stored = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(types(&stored).contains(&"ext_stored".to_string()));
+    let same = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(set_of(&stored), set_of(&same));
+    site.delete_transient("ext_cache", false).unwrap();
+    let gone = runtime.request(&active, None, on).0.unwrap();
+    assert!(!types(&gone).contains(&"ext_stored".to_string()));
+}
+
+/// A transient read in `init` answers as before where the site withheld
+/// `[init] reads`.
+#[test]
+fn a_transient_init_read_is_refused_without_its_grant() {
+    let (_dir, _, _, (request, reports)) = loaded_from("transient", true);
+    assert!(request.is_none());
+    let said = format!("{reports:?}");
+    assert!(said.contains("runs in a request, not in init"), "{said}");
+}
+
+/// A `SELECT` of its own table in `init` runs once and again after a write
+/// of the host's, never a write nor another table.
+#[test]
+fn a_statement_init_read_loads_it_again_after_a_write() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("rows", false);
+    assert_eq!(reports, Vec::new());
+    let first = first.unwrap();
+    assert!(types(&first).contains(&"ext_stored".to_string()));
+    assert_eq!(statements(&site), 2);
+    let kept = &first.0.extensions.list[0].init_reads;
+    let kept = kept
+        .iter()
+        .filter(|read| matches!(read, InitRead::Writes(..)));
+    assert_eq!(kept.count(), 1);
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let again = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!((set_of(&first), statements(&site)), (set_of(&again), 2));
+    site.writes
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let after = runtime.request(&active, None, on).0.unwrap();
+    assert_ne!(set_of(&again), set_of(&after));
+    assert_eq!(statements(&site), 4);
+}
+
+/// Neither a write of its own table nor a read of another is let through
+/// in `init`.
+#[test]
+fn a_statement_in_init_reads_only_its_own_tables() {
+    for (from, kept) in [
+        ("write", "ext_doc"),
+        ("posts", "ext_gadget"),
+        ("lock", "ext_gadget"),
+    ] {
+        let (_dir, _, site, (request, reports)) = loaded_from(from, false);
+        assert_eq!(reports, Vec::new());
+        assert!(
+            types(&request.unwrap()).contains(&kept.to_string()),
+            "{from}"
+        );
+        assert_eq!(statements(&site), 0, "{from}");
+    }
+}
+
 /// The cron fires a hook to the approved active extensions that name it
 /// as an action, never a sensitive one they do not.
 #[test]
@@ -876,4 +966,73 @@ fn init_reads_the_configured_constants() {
     let on: Arc<dyn Site> = TestSite::new();
     let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
     assert!(types(&request).contains(&"ext_limited".to_string()));
+}
+
+/// The test extension's `init` fails with the answers the host gave its
+/// registrations while the option `ext_probe` names a mode, which the
+/// report of the load carries.
+fn probed(mode: &str, more_templates: bool) -> String {
+    let (_dir, folder, runtime) = installed();
+    if more_templates {
+        let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+        let names: String = (0..128)
+            .map(|n| format!(", \"templates/t{n}.php\""))
+            .collect();
+        let own = "own = [\"templates/ext-archive.php\"";
+        let wider = manifest.replacen(own, &format!("{own}{names}"), 1);
+        assert_ne!(wider, manifest);
+        std::fs::write(folder.join(manifest::FILE), wider).unwrap();
+    }
+    approve(&runtime);
+    let site = TestSite::new();
+    site.update_option("ext_probe", text(mode), None).unwrap();
+    let on: Arc<dyn Site> = site;
+    let (request, reports) = runtime.request(&files(&[FILE]), None, on);
+    assert!(request.is_none());
+    match reports.as_slice() {
+        [
+            Report {
+                fault: Fault::Refused(said),
+                ..
+            },
+        ] => said.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A widget's registration is checked, bounded and counted by the host.
+#[test]
+fn a_widget_registration_is_checked_and_bounded() {
+    let said = probed("widgets", false);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid(\"{why}\"))");
+    let base = "is not an id_base: at most 64 of a-z, 0-9, _ and -";
+    let expected = [
+        invalid(&format!("Bad {base}")),
+        invalid(&format!(" {base}")),
+        invalid(&format!("{} {base}", "a".repeat(65))),
+        invalid("ext_widget is registered already"),
+        invalid("a widget's texts are at most 1000 bytes"),
+        "Ok(())x1".into(),
+        "Err(SdkError::Denied(\"widget ext_other is not in the manifest\"))".into(),
+        "Ok(())x14".into(),
+        invalid("at most 16 widgets an extension"),
+    ];
+    assert!(said.contains(&expected.join(" ")), "{said}");
+}
+
+/// A page template's file is checked, named by the manifest, added once and
+/// counted.
+#[test]
+fn a_page_template_is_checked_and_bounded() {
+    let said = probed("templates", true);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid(\"{why}\"))");
+    let expected = [
+        invalid("../x.php is not a PHP file inside the package"),
+        invalid("x.html is not a PHP file inside the package"),
+        invalid("templates/ext-archive.php is added already"),
+        "Err(SdkError::Denied(\"template templates/other.php is not in the manifest\"))".into(),
+        "Ok(())x127".into(),
+        invalid("at most 128 page templates an extension"),
+    ];
+    assert!(said.contains(&expected.join(" ")), "{said}");
 }

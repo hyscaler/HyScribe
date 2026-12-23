@@ -50,8 +50,24 @@ INSERT INTO `wp_term_taxonomy` VALUES (9701,9701,'wp_pattern_category','',0,0),(
     );
 }
 
+/// A template that cannot be listed, one titled by its slug, fails the view
+/// list of the templates as the template list is, 501.
+#[test]
+fn templates_not_listed_fail_their_view_list() {
+    let state = concat!(
+        "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n",
+        "INSERT INTO `wp_term_taxonomy` VALUES (761,761,'wp_theme','',0,1);\n",
+        "INSERT INTO `wp_posts` VALUES (762,1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','','','publish','closed','closed','','single-book','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n",
+        "INSERT INTO `wp_term_relationships` VALUES (762,761,0);\n",
+    );
+    let content = Box::leak(Box::new(super::content::default_install_with(state)));
+    let (status, text) = view_list(content, "wp_template");
+    assert_eq!(status, 501, "{text}");
+}
+
 /// The views of the templates: one for each author, those the site's own
-/// users made after the registered ones; a plugin's template is not ported.
+/// users made after the registered ones; a template saved from a plugin
+/// that is gone is shown by the theme's slug, as PHP falls back to it.
 #[test]
 fn template_authors_are_views() {
     let custom = include_str!("../../../../reference/rest/templates-custom.sql");
@@ -68,5 +84,10 @@ fn template_authors_are_views() {
     let plugin =
         format!("{state}\nINSERT INTO `wp_postmeta` VALUES (9999,712,'origin','plugin');\n");
     let content = Box::leak(Box::new(super::content::default_install_with(&plugin)));
-    assert_eq!(view_list(content, "wp_template").0, 501);
+    let (status, text) = view_list(content, "wp_template");
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(r#""title":"twentytwentyfive","slug":"twentytwentyfive""#),
+        "{text}"
+    );
 }

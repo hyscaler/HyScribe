@@ -63,7 +63,22 @@ async fn body(
             )
         })
         .collect();
-    format!("_wpnonce={nonce}&package={sha256}&pwd={password}{checked}")
+    // The page each page item was shown holding: none, over the default
+    // install.
+    let pages: String = approve
+        .iter()
+        .filter(|item| item.starts_with(decisions::PAGES))
+        .map(|item| format!("&{}=0", page_field(item)))
+        .collect();
+    format!("_wpnonce={nonce}&package={sha256}&pwd={password}{checked}{pages}")
+}
+
+/// The name of the field that posts the page `item` was shown holding.
+fn page_field(item: &str) -> String {
+    format!(
+        "page%5B{}%5D",
+        String::from_utf8_lossy(&urlencode(item.as_bytes()))
+    )
 }
 
 /// An activation with nothing decided goes to the screen, whose save with
@@ -315,5 +330,156 @@ fn a_save_is_logged() {
     assert_eq!(
         logged("x", 3, (&approve, &BTreeSet::new())),
         "plugin x: permissions decided by user 3: approved hooks, limits; refused none"
+    );
+}
+
+const PAGE_ITEM: &str = "templates.pages:ext_shop_page";
+
+/// Runs `sql` on the scratch database and reloads the site over it.
+async fn changed(site: &Arc<crate::Site>, sql: &str) -> Arc<crate::Site> {
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::run_sql(&config, sql.to_string())
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    Arc::new(site.reloaded().await.unwrap())
+}
+
+/// A page's permission names the page its option holds, by title, or says
+/// none is chosen; approving binds the page the form showed, a page that
+/// changed since is a new approval that asks for the password, a form that
+/// showed another page is refused, and what was approved stays bound to its
+/// page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_approved_as_the_form_shows_it() {
+    let _saves = SAVES.lock().await;
+    let (site, cookies, plugins, _dir) = served().await;
+    let shop = include_str!("../../../../../reference/plugins/templates.sql");
+    let option = |value: &str| {
+        format!(
+            "DELETE FROM wp_options WHERE option_name = 'ext_shop_page'; \
+             INSERT INTO wp_options (option_name, option_value, autoload) \
+             VALUES ('ext_shop_page', '{value}', 'auto')"
+        )
+    };
+    let site = changed(&site, &format!("{shop}\n{}", option("7502"))).await;
+    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let all = items::of(&found(&plugins).manifest);
+    let approve: Vec<&str> = all.iter().map(String::as_str).collect();
+    let field = page_field(PAGE_ITEM);
+    // Shown holding the shop, unchecked, with the page it will bind.
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains(&format!(
+            "value=\"{PAGE_ITEM}\" {} Shop (page 7502), the page the option ext_shop_page holds now</label><input type=\"hidden\" name=\"page[{PAGE_ITEM}]\" value=\"7502\" />",
+            "/>"
+        )),
+        "{page}"
+    );
+    // A form that showed no page, or another, is refused.
+    let showed_none = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let page =
+        page_of(send(&site, "POST", SCREEN, &cookies, Some((FORM, &showed_none))).await).await;
+    assert!(
+        page.contains("holds another page than the form showed"),
+        "{page}"
+    );
+    assert!(decisions::bound(&found(&plugins)).is_empty());
+    // Approved as shown, it binds the shop.
+    let shown = showed_none.replace(&format!("{field}=0"), &format!("{field}=7502"));
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &shown))).await;
+    assert_eq!(response.status(), 302);
+    let bound = decisions::bound(&found(&plugins));
+    assert_eq!(
+        bound,
+        std::collections::BTreeMap::from([("ext_shop_page".to_string(), 7502)])
+    );
+    // As long as the option holds it, the approval stands, checked.
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains(&format!(
+            "value=\"{PAGE_ITEM}\" checked='checked' /> Shop (page 7502)"
+        )),
+        "{page}"
+    );
+    assert!(
+        !page.contains("The page changed since you approved it"),
+        "{page}"
+    );
+    // The extension moves its option to the cart: the screen shows the
+    // approval as changed and unchecked.
+    let site = changed(&site, &option("7503")).await;
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains("Cart (page 7503), the page the option ext_shop_page holds now"),
+        "{page}"
+    );
+    assert!(
+        page.contains("The page changed since you approved it: approve it again"),
+        "{page}"
+    );
+    assert!(
+        !page.contains(&format!("value=\"{PAGE_ITEM}\" checked")),
+        "{page}"
+    );
+    // Saving the form as it was shown before keeps nothing for the cart.
+    let old = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let old = old.replace(&format!("{field}=0"), &format!("{field}=7502"));
+    let page = page_of(send(&site, "POST", SCREEN, &cookies, Some((FORM, &old))).await).await;
+    assert!(
+        page.contains("holds another page than the form showed"),
+        "{page}"
+    );
+    assert_eq!(decisions::bound(&found(&plugins))["ext_shop_page"], 7502);
+    // Approving the cart needs the password, then binds it.
+    let cart = old.replace(&format!("{field}=7502"), &format!("{field}=7503"));
+    let wrong = cart.replace(&format!("pwd={PASSWORD}"), "pwd=wrong");
+    let page = page_of(send(&site, "POST", SCREEN, &cookies, Some((FORM, &wrong))).await).await;
+    assert!(page.contains("the password is not yours"), "{page}");
+    assert_eq!(decisions::bound(&found(&plugins))["ext_shop_page"], 7502);
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &cart))).await;
+    assert_eq!(response.status(), 302);
+    assert_eq!(decisions::bound(&found(&plugins))["ext_shop_page"], 7503);
+    // Saving what is bound again, with the page unchanged, needs no password.
+    let again = cart.replace(&format!("pwd={PASSWORD}"), "pwd=");
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &again))).await;
+    assert_eq!(response.status(), 302);
+    // No page chosen, or a value that is no published page, is said so.
+    let none = changed(
+        &site,
+        "DELETE FROM wp_options WHERE option_name = 'ext_shop_page'",
+    )
+    .await;
+    let page = page_of(send(&none, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains("no page is chosen: the option ext_shop_page holds none"),
+        "{page}"
+    );
+    assert!(
+        page.contains("The page changed since you approved it: approve it again"),
+        "{page}"
+    );
+    let gone = changed(&site, &option("7504")).await;
+    let page = page_of(send(&gone, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains("the option ext_shop_page holds 7504, which is not a published page"),
+        "{page}"
+    );
+    // A draft is no published page.
+    let draft = changed(
+        &site,
+        &format!(
+            "{}; UPDATE wp_posts SET post_status = 'draft' WHERE ID = 7503",
+            option("7503")
+        ),
+    )
+    .await;
+    let page = page_of(send(&draft, "GET", SCREEN, &cookies, None).await).await;
+    assert!(
+        page.contains("the option ext_shop_page holds 7503, which is not a published page"),
+        "{page}"
     );
 }

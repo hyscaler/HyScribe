@@ -32,6 +32,12 @@ fn every_grant_is_an_item() {
         "capabilities.filesystem:uploads/ext",
         "capabilities.hash_schemes:ext_scheme",
         "capabilities.image_sizes:ext_wide",
+        "widgets.registers:ext_widget",
+        "templates.own:templates/ext-archive.php",
+        "templates.pages:ext_shop_page",
+        "templates.theme_part",
+        "capabilities.block_templates:404",
+        "capabilities.block_template_parts:checkout-header",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -50,6 +56,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
         "request.client",
+        "init.reads",
         "request.cookies:ext_pref",
         "request.set_cookies:ext_pref",
         "request.script_cookies:ext_c_*",
@@ -59,6 +66,8 @@ fn every_grant_is_an_item() {
         "users.profiles",
         "users.logins",
         "users.meta:ext_title",
+        "users.write:nickname",
+        "users.login_write",
         "constants.read:WC_REMOVE_ALL_DATA",
         "uploads.files:ext-placeholder.png",
         "uploads.folders:ext_uploads",
@@ -197,11 +206,21 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         client: true,
+        init_reads: true,
         profiles: true,
         logins: true,
         user_meta: one(),
+        user_writes: one(),
+        login_write: true,
         hash_schemes: one(),
         image_sizes: one(),
+        widgets: one(),
+        templates: one(),
+        template_pages: one(),
+        page_ids: std::collections::BTreeMap::new(),
+        theme_part: true,
+        block_templates: one(),
+        block_template_parts: one(),
         database: Tables {
             own: one(),
             read: one(),
@@ -240,7 +259,7 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
             list(g).insert("x".to_owned());
         });
     }
-    for (_, flag) in FLAGS {
+    for &(_, flag) in FLAGS {
         touch(&|g| *flag(g) = true);
     }
     assert_eq!(all, marked());
@@ -418,10 +437,35 @@ fn every_item_is_described() {
             "the client's address, user agent and referer".into()
         )
     );
+    assert_eq!(
+        said("init.reads"),
+        (
+            "Reads at load",
+            "its own transients and tables, as it loads".into()
+        )
+    );
     assert!(said("users.profiles").1.starts_with("display names"));
+    assert_eq!(
+        said("templates.pages:ext_shop_page"),
+        (
+            "Pages whose template it may take over",
+            "the page the option ext_shop_page holds, once you approve it".into()
+        )
+    );
     assert_eq!(
         said("users.logins"),
         ("Reads of users", "sign in names".into())
+    );
+    assert_eq!(
+        said("users.write:nickname"),
+        ("User fields it writes", "nickname of any user".into())
+    );
+    assert_eq!(
+        said("users.login_write"),
+        (
+            "Sign in names it changes",
+            "changes the names users sign in with, which signs them out everywhere".into()
+        )
     );
     assert!(said("database.personal").1.starts_with("commenters' email"));
     assert_eq!(
@@ -464,7 +508,10 @@ fn the_cautious_items() {
         "capabilities.mail",
         "request.client",
         "users.logins",
+        "users.write:nickname",
+        "users.login_write",
         "database.personal",
+        "templates.pages:ext_shop_page",
         "database.write:postmeta",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
@@ -507,4 +554,22 @@ fn named_items_are_those_of_names() {
     assert!(named(LIMITS));
     assert!(!named("capabilities.options"));
     assert!(!named("nothing"));
+}
+
+/// A page's option goes with the option: withholding the option the
+/// extension owns takes the page's template with it, never the extension.
+#[test]
+fn a_page_goes_with_its_option() {
+    let manifest = full(false);
+    let mut approved = of(&manifest);
+    let grants = effective(&manifest, &approved);
+    assert!(grants.template_pages.contains("ext_shop_page"));
+    approved.remove("capabilities.options:ext_shop_page");
+    let grants = effective(&manifest, &approved);
+    assert!(grants.template_pages.is_empty());
+    assert!(!grants.options.contains("ext_shop_page"));
+    assert!(grants.check().is_ok());
+    // The page item alone, with no option, grants nothing.
+    let alone = set(&["templates.pages:ext_shop_page"]);
+    assert!(effective(&manifest, &alone).template_pages.is_empty());
 }

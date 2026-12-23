@@ -10,6 +10,7 @@ use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
 use crate::site::PostTypeObject;
+use crate::template::Renderer;
 
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
@@ -158,6 +159,23 @@ fn conditionals_take_their_arguments() {
     assert!(is(&site, &page, "is_singular", &[list(&["post", "page"])]));
     assert!(!is(&site, &page, "is_singular", &[list(&["post"])]));
     assert!(!is(&site, &page, "is_singular", &[text("post")]));
+    // A singular query that found no post (a feed of a missing one) is
+    // singular, for no post type.
+    let missing = Request {
+        singular: true,
+        ..Request::default()
+    };
+    assert!(is(&site, &missing, "is_singular", &[]));
+    assert!(is(&site, &missing, "is_singular", &[text("")]));
+    assert!(is(&site, &missing, "is_singular", &[list(&[])]));
+    assert!(!is(&site, &missing, "is_singular", &[list(&["post"])]));
+    assert!(!is(&site, &Request::default(), "is_singular", &[]));
+    let front = Request {
+        front_page: true,
+        ..Request::default()
+    };
+    assert!(is(&site, &front, "is_front_page", &[]));
+    assert!(!is(&site, &page, "is_front_page", &[]));
     assert!(is(&site, &page, "is_privacy_policy", &[]));
     assert!(!is(&site, &Request::default(), "is_privacy_policy", &[]));
     assert!(!is(&Fixture::default(), &page, "is_privacy_policy", &[]));
@@ -405,13 +423,13 @@ fn the_page_context_answers_its_values() {
     let is =
         |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
     for name in ["is_single", "is_page", "is_category", "is_tag"] {
-        assert_eq!(is(&single, name, &[text("about")]), Err(Unserved), "{name}");
         assert_eq!(
             is(&single, name, &[text("")]),
             Ok(name == "is_page"),
             "{name}"
         );
     }
+    assert_eq!(is(&single, "is_page", &[text("a/b")]), Err(Unserved));
     assert_eq!(is(&single, "is_singular", &[text("page")]), Ok(true));
     // Away from a term archive, `is_tax()` of any taxonomy is false.
     assert_eq!(is(&single, "is_tax", &[text("about")]), Ok(false));
@@ -816,6 +834,16 @@ fn a_sidebar_keeps_its_arguments_as_php() {
     assert_eq!(Sidebar::registered(&text("x"), 1), None);
 }
 
+/// A list value, `array( 'a', 'b' )`.
+fn list(names: &[&str]) -> Value {
+    let items = names.iter().enumerate();
+    Value::Array(
+        items
+            .map(|(at, name)| (Key::Int(at as i64), text(name)))
+            .collect(),
+    )
+}
+
 /// `is_tax()`, `is_post_type_archive()` and the queried object of an
 /// extension's archives.
 #[test]
@@ -849,9 +877,29 @@ fn an_extension_s_archives_answer_their_tags() {
     assert_eq!(is(&custom, "is_tax", &[]), Ok(true));
     assert_eq!(is(&custom, "is_tax", &[text("ext_cat")]), Ok(true));
     assert_eq!(is(&custom, "is_tax", &[text("other")]), Ok(false));
+    // A term named matches by ID, name or slug, as `array_intersect()` does.
+    let custom_term = Term {
+        id: 3,
+        name: b"Red".to_vec(),
+        slug: b"red".to_vec(),
+        ..Term::default()
+    };
+    let colour = archive(Archive::Custom(
+        "ext_cat".into(),
+        b"Cat".to_vec(),
+        Some(custom_term),
+    ));
+    let tax = |taxonomy: &str, term: Value| is(&colour, "is_tax", &[text(taxonomy), term]);
+    for wanted in [text("red"), text("Red"), text("3"), Value::Int(3)] {
+        assert_eq!(tax("ext_cat", wanted), Ok(true));
+    }
+    assert_eq!(tax("ext_cat", list(&["blue", "red"])), Ok(true));
+    assert_eq!(tax("ext_cat", text("blue")), Ok(false));
+    assert_eq!(tax("ext_cat", text("0")), Ok(true));
+    assert_eq!(tax("other", text("red")), Ok(false));
     assert_eq!(
         is(&custom, "is_tax", &[text("ext_cat"), text("red")]),
-        Err(Unserved)
+        Ok(false)
     );
     assert_eq!(is(&format, "is_tax", &[]), Ok(true));
     // As PHP answers on `?post_format=post-format-aside` (catalog golden).
@@ -961,4 +1009,130 @@ fn post_class_is_escaped_after_its_filter() {
         "{printed}"
     );
     assert_eq!(printed.matches('"').count(), 2, "{printed}");
+}
+
+/// The core blocks' styles the content enqueued are kept once and in order;
+/// a theme's handle, and the other blocks', are not a classic page's.
+#[test]
+fn the_content_s_core_block_styles_are_kept_once() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Fixture::default();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let enqueued = [
+        "wp-block-quote",
+        "wp-block-quote-theme",
+        "mediaelement",
+        "wp-block-paragraph",
+        "wp-block-quote",
+    ];
+    for handle in enqueued {
+        renderer.assets.enqueue_style(handle);
+    }
+    let mut classic = Classic::new(("t", "t"));
+    assert!(classic.block_styles().is_empty());
+    classic.kept(&renderer);
+    classic.kept(&renderer);
+    assert_eq!(
+        classic.block_styles(),
+        ["wp-block-quote", "wp-block-paragraph"]
+    );
+}
+
+/// `is_single()`, `is_page()`, `is_category()` and `is_tag()` naming a post
+/// or a term, as `WP_Query` matches the queried object.
+#[test]
+fn the_conditional_tags_name_a_post_or_a_term() {
+    let site = Fixture::default();
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    let titled = |id, kind: &str| Post {
+        title: b"Hello World".to_vec(),
+        name: b"hello-world".to_vec(),
+        ..post(id, kind)
+    };
+    let singular = |post| Request {
+        singular: true,
+        posts: vec![post],
+        ..Request::default()
+    };
+    let (single, page) = (singular(titled(1, "post")), singular(titled(2, "page")));
+    for wanted in [
+        text("1"),
+        Value::Int(1),
+        text("Hello World"),
+        text("hello-world"),
+    ] {
+        assert_eq!(
+            is(&single, "is_single", std::slice::from_ref(&wanted)),
+            Ok(true)
+        );
+        assert_eq!(is(&page, "is_single", &[wanted]), Ok(false));
+    }
+    assert_eq!(
+        is(&single, "is_single", &[list(&["x", "hello-world"])]),
+        Ok(true)
+    );
+    assert_eq!(is(&single, "is_single", &[text("2")]), Ok(false));
+    assert_eq!(is(&single, "is_single", &[list(&[])]), Ok(true));
+    assert_eq!(is(&single, "is_single", &[]), Ok(true));
+    assert_eq!(is(&single, "is_single", &[text("0")]), Ok(true));
+    assert_eq!(is(&single, "is_page", &[text("1")]), Ok(false));
+    assert_eq!(is(&page, "is_page", &[text("2")]), Ok(true));
+    assert_eq!(is(&page, "is_page", &[text("hello-world")]), Ok(true));
+    assert_eq!(is(&page, "is_page", &[text("about")]), Ok(false));
+    assert_eq!(
+        is(&page, "is_page", &[list(&["about", "Hello World"])]),
+        Ok(true)
+    );
+    // A path is read by `get_page_by_path()`, which is not ported, unless a
+    // value matched; a leading slash is no path.
+    assert_eq!(is(&page, "is_page", &[text("parent/child")]), Err(Unserved));
+    assert_eq!(is(&single, "is_single", &[text("a/b")]), Err(Unserved));
+    assert_eq!(is(&page, "is_page", &[list(&["2", "a/b"])]), Ok(true));
+    assert_eq!(is(&page, "is_page", &[text("/child")]), Ok(false));
+    assert_eq!(is(&Request::default(), "is_page", &[text("2")]), Ok(false));
+    assert_eq!(
+        is(&Request::default(), "is_single", &[text("1")]),
+        Ok(false)
+    );
+    let term = Term {
+        id: 5,
+        name: b"News Room".to_vec(),
+        slug: b"news".to_vec(),
+        ..Term::default()
+    };
+    let archive = |taxonomy, term| Request {
+        archive: Some(Archive::Term(taxonomy, term)),
+        ..Request::default()
+    };
+    let category = archive(Taxonomy::Category, Some(term.clone()));
+    let tag = archive(Taxonomy::Tag, Some(term));
+    assert_eq!(is(&category, "is_archive", &[]), Ok(true));
+    assert_eq!(is(&Request::default(), "is_archive", &[]), Ok(false));
+    for wanted in [text("5"), Value::Int(5), text("News Room"), text("news")] {
+        assert_eq!(
+            is(&category, "is_category", std::slice::from_ref(&wanted)),
+            Ok(true)
+        );
+        assert_eq!(is(&tag, "is_tag", std::slice::from_ref(&wanted)), Ok(true));
+        assert_eq!(
+            is(&category, "is_tag", std::slice::from_ref(&wanted)),
+            Ok(false)
+        );
+        assert_eq!(is(&tag, "is_category", &[wanted]), Ok(false));
+    }
+    assert_eq!(
+        is(&category, "is_category", &[list(&["a", "news"])]),
+        Ok(true)
+    );
+    assert_eq!(is(&category, "is_category", &[text("other")]), Ok(false));
+    assert_eq!(is(&category, "is_category", &[]), Ok(true));
+    let missing = archive(Taxonomy::Category, None);
+    assert_eq!(is(&missing, "is_category", &[]), Ok(true));
+    assert_eq!(is(&missing, "is_category", &[text("news")]), Ok(false));
+    assert_eq!(
+        is(&Request::default(), "is_category", &[text("news")]),
+        Ok(false)
+    );
 }

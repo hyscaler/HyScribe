@@ -174,6 +174,12 @@ fn refuses_what_the_format_does_not_allow() {
             "filesystem ../x is not a folder",
         ),
         ("[constants]\nwrite = []\n", "[constants] has no key write"),
+        ("[widgets]\nother = []\n", "[widgets] has no key other"),
+        ("[templates]\nother = []\n", "[templates] has no key other"),
+        (
+            "[widgets]\nregisters = ['Bad Name']\n",
+            "[widgets] registers must be a list of names without spaces",
+        ),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
             "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
@@ -479,6 +485,26 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.7", "0.8"),
         ),
         (
+            "[widgets]\nregisters = ['woocommerce_widget']\n",
+            "[widgets] registers",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\nown = ['templates/shop.php']\n",
+            "[templates] own",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[templates]\ntheme_part = true\n",
+            "[templates] theme_part",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\noptions = ['shop_page']\n[templates]\npages = ['shop_page']\n",
+            "[templates] pages",
+            ("0.8", "0.9"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),
@@ -486,6 +512,16 @@ fn the_basics_and_headers_need_their_sdk() {
         (
             "[headers]\nsend = ['Nonce']\n",
             "[headers] send",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nblock_templates = ['single-product']\n",
+            "[capabilities] block_templates",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[capabilities]\nblock_template_parts = ['mini-cart']\n",
+            "[capabilities] block_template_parts",
             ("0.8", "0.9"),
         ),
         (
@@ -503,12 +539,32 @@ fn the_basics_and_headers_need_their_sdk() {
             "[capabilities] post_writes",
             ("0.8", "0.9"),
         ),
+        (
+            "[users]\nwrite = ['nickname']\n",
+            "[users] write",
+            ("0.8", "0.9"),
+        ),
+        (
+            "[users]\nlogin_write = true\n",
+            "[users] login_write",
+            ("0.8", "0.9"),
+        ),
     ] {
         let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
         assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));
         let new = sdk(&plugin(extra), &format!("sdk = \"{since}\""));
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
+    let template = plugin("[templates]\nown = ['../shop.php']\n");
+    assert_eq!(
+        refused(&sdk(&template, "sdk = \"0.9\"")),
+        "[templates] own ../shop.php is not a PHP file inside the package"
+    );
+    let pages = plugin("[templates]\npages = ['shop_page']\n");
+    assert_eq!(
+        refused(&sdk(&pages, "sdk = \"0.9\"")),
+        "[templates] pages shop_page is not an option of its own: name it in [capabilities] options"
+    );
     let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
     let own = sdk(&own, "sdk = \"0.8\"");
     assert_eq!(
@@ -598,4 +654,21 @@ fn requires_names_what_it_asks_for_from_sdk_0_9() {
         assert_eq!(refused(&with(requires)), why, "{requires}");
     }
     assert!(since("0.9", REQUIRES) && !since("0.8", REQUIRES));
+}
+
+/// `[init] reads` is a flag of SDK 0.9, and a key that is not it is refused.
+#[test]
+fn init_reads_are_a_flag_of_sdk_0_9() {
+    let asks = "[init]\nreads = true\n";
+    let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
+    let new = sdk(&plugin(asks), "sdk = \"0.9\"");
+    assert!(Manifest::parse(new.as_bytes()).unwrap().grants.init_reads);
+    let none = sdk(&plugin("[init]\nreads = false\n"), "sdk = \"0.9\"");
+    assert!(!Manifest::parse(none.as_bytes()).unwrap().grants.init_reads);
+    assert_eq!(
+        refused(&plugin(asks)),
+        "[init] reads needs SDK 0.9 or later"
+    );
+    let other = sdk(&plugin("[init]\nwrites = true\n"), "sdk = \"0.9\"");
+    assert!(refused(&other).contains("writes"));
 }

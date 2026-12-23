@@ -26,6 +26,9 @@ pub enum Standing {
     Refused,
     /// Not decided yet.
     Pending,
+    /// Approved for a page, and the option now holds another: withheld
+    /// until it is approved again.
+    Changed,
 }
 
 /// A permission as the screen lists it.
@@ -43,6 +46,10 @@ pub struct Permission {
     pub standing: Standing,
     /// Whether it is shown unchecked while undecided.
     pub cautious: bool,
+    /// The ID of the page the option of a page permission holds now, `0`
+    /// for none: what approving binds, and what the form posts back so a
+    /// change between the screen and the save is refused.
+    pub page: Option<u64>,
 }
 
 /// The plugin the screen decides for.
@@ -221,7 +228,7 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
 fn checkbox(item: &Permission, n: usize) -> String {
     let checked = match item.standing {
         Standing::Approved => true,
-        Standing::Refused => false,
+        Standing::Refused | Standing::Changed => false,
         Standing::Pending => !item.cautious,
     };
     let checked = if checked || item.required {
@@ -237,10 +244,19 @@ fn checkbox(item: &Permission, n: usize) -> String {
     let note = match (item.required, item.standing) {
         (true, _) => " <span class=\"description\">Required by this plugin</span>",
         (false, Standing::Pending) => " <span class=\"description\">Not yet decided</span>",
+        (false, Standing::Changed) => {
+            " <span class=\"description\">The page changed since you approved it: approve it again</span>"
+        }
         (false, _) => "",
     };
+    let page = item.page.map_or_else(String::new, |page| {
+        format!(
+            "<input type=\"hidden\" name=\"page[{}]\" value=\"{page}\" />",
+            esc_attr(item.item.as_bytes())
+        )
+    });
     format!(
-        "<label for=\"permission-{n}\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-{n}\" value=\"{}\"{checked}{disabled} /> {}</label>{note}",
+        "<label for=\"permission-{n}\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-{n}\" value=\"{}\"{checked}{disabled} /> {}</label>{page}{note}",
         esc_attr(item.item.as_bytes()),
         esc_html(item.words.as_bytes()),
     )

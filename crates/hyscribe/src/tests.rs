@@ -1646,6 +1646,98 @@ fn uploads_go_to_their_folder() {
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
 pub(crate) mod guest;
 
+/// A page's permission is approved for the page the operator names, which
+/// the listing shows; without one it is approved for no page, and a page
+/// that is not an ID is refused.
+#[test]
+fn plugin_grants_bind_a_page() {
+    let home = tempfile::tempdir().unwrap();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.path().join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(installed.code, 0, "{}", installed.err);
+    let grants = |args: &[&str]| {
+        let args = [&["plugin", "grants", "hyscribe-test"], args].concat();
+        run_with(&args, &[], home.path())
+    };
+    let item = "templates.pages:ext_shop_page";
+    let words = "Pages whose template it may take over, the page the option ext_shop_page holds, once you approve it";
+    let pending = grants(&[]);
+    assert!(
+        pending
+            .out
+            .contains(&format!("\npending  {item}: {words}\n")),
+        "{}",
+        pending.out
+    );
+    for page in ["x", "0", "012", ""] {
+        let refused = grants(&["--approve", &format!("{item}={page}")]);
+        assert_eq!(refused.code, 1, "{page}");
+        assert_eq!(refused.err, format!("error: {page} is not a page ID\n"));
+    }
+    // Only a page item takes a page: another's `=` is part of its name.
+    let other = grants(&["--approve", "hooks=5"]);
+    assert_eq!(other.code, 1);
+    assert_eq!(
+        other.err,
+        "error: hooks=5 is not a permission hyscribe-test asks for\n"
+    );
+    let bound = grants(&["--approve", &format!("{item}=12")]);
+    assert_eq!(bound.code, 0, "{}", bound.err);
+    assert!(
+        bound
+            .out
+            .contains(&format!("\napproved for page 12 {item}: {words}\n")),
+        "{}",
+        bound.out
+    );
+    // Approving it again with no page approves it for none.
+    let none = grants(&["--approve", item]);
+    assert!(
+        none.out
+            .contains(&format!("\napproved for page 0 {item}: ")),
+        "{}",
+        none.out
+    );
+    // A list approves every page item for none, and another approval keeps it.
+    let rebound = grants(&["--approve", &format!("{item}=13")]);
+    assert!(
+        rebound
+            .out
+            .contains(&format!("\napproved for page 13 {item}: ")),
+        "{}",
+        rebound.out
+    );
+    let other = grants(&["--approve", "hooks"]);
+    assert!(
+        other
+            .out
+            .contains(&format!("\napproved for page 13 {item}: ")),
+        "{}",
+        other.out
+    );
+    let list = grants(&["--approve", "templates.pages:*"]);
+    assert!(
+        list.out
+            .contains(&format!("\napproved for page 0 {item}: ")),
+        "{}",
+        list.out
+    );
+    // Refused, it has no page.
+    let refused = grants(&["--refuse", item]);
+    assert!(
+        refused.out.contains(&format!("\nrefused  {item}: ")),
+        "{}",
+        refused.out
+    );
+}
+
 /// `plugin grants` lists where each permission stands and decides them as
 /// asked: names, every name of a list, every pending one, or the optional
 /// ones refused; what it cannot decide changes nothing.
@@ -1840,7 +1932,7 @@ fn plugin_install() {
     assert_eq!((output.code, output.err.as_str()), (0, ""));
     assert!(
         output.out.starts_with(&format!(
-            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.core_posts:page: WordPress posts it creates on activation and upgrade, page\n"
+            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.block_template_parts:checkout-header: Block template parts it adds, checkout-header\n"
         )),
         "{}",
         output.out

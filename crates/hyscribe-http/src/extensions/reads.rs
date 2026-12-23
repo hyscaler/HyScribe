@@ -25,7 +25,7 @@ use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 16] = [
+pub(super) const NAMES: &[&str] = &[
     "get_permalink",
     "get_post_type_archive_link",
     "the_title_attribute",

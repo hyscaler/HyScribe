@@ -112,7 +112,11 @@ fn downsize(
 /// square of `size`, from 512 its full image; `None` without one.
 pub fn site_icon_url(site: &dyn PostsSite, size: i64) -> Option<Vec<u8>> {
     let id = Value::String(site.option("site_icon").unwrap_or_default()).to_int();
-    let post = u64::try_from(id).ok().and_then(|id| site.post(id))?;
+    // `get_site_icon_url()` reads no post for an unset (0) icon.
+    let post = u64::try_from(id)
+        .ok()
+        .filter(|id| *id != 0)
+        .and_then(|id| site.post(id))?;
     let url = attachment_url(site, &post)?;
     let meta = metadata(site, &post);
     let file = site.meta(&post, "_wp_attached_file").unwrap_or_default();

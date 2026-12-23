@@ -1492,6 +1492,25 @@ async fn the_plugins_screen_is_php_s() {
     assert_eq!(with_values(&php, &page), page);
     assert!(page.contains("<code>hyscribe plugin install</code>"));
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
+    // An activation error's reason shows with the nonce made for it, and
+    // not under another's.
+    let (file, why) = ("a/b.php", "it trapped: <boom>");
+    let action = hyscribe_admin::plugins::reason_action(file, why);
+    let nonce = session_nonce(&site, &cookies, &action).await;
+    let other = session_nonce(&site, &cookies, "another").await;
+    let enc = |text: &str| String::from_utf8(hyscribe_phpser::urlencode(text.as_bytes())).unwrap();
+    let uri = |nonce: &str| {
+        format!(
+            "/hs-admin/plugins?error=true&plugin={}&_error_nonce=x&reason={}&_reason_nonce={nonce}",
+            enc(file),
+            enc(why)
+        )
+    };
+    let shown = page_of(get(&site, &uri(&nonce), "127.0.0.1:8081", &cookies).await).await;
+    assert!(shown.contains("fatal error</strong>. Reason: it trapped: &lt;boom&gt;"));
+    let hidden = page_of(get(&site, &uri(&other), "127.0.0.1:8081", &cookies).await).await;
+    assert!(hidden.contains("fatal error</strong>."));
+    assert!(!hidden.contains("Reason:"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();
     Arc::make_mut(&mut odd.options).insert("active_plugins".into(), b"abc".to_vec());
@@ -3703,6 +3722,47 @@ fn only_settings_pages_take_settings_updated() {
     assert_eq!(page_argument("admin", query), None);
     assert_eq!(page_argument("tools", query), None);
     assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+    // Any other argument is the page's own to read.
+    let query = "page=ext&tab=general&list%5B%5D=1";
+    assert_eq!(page_argument("admin", query).as_deref(), Some("ext"));
+    assert_eq!(
+        page_argument("tools", "tab=general&page=ext").as_deref(),
+        Some("ext")
+    );
+    // No page, one that is a list, or one that is not text, is no page.
+    for query in ["tab=general", "page%5B%5D=ext", "page=%FF"] {
+        assert_eq!(page_argument("admin", query), None, "{query}");
+    }
+}
+
+/// A form is read for an admin screen asked with a page, as an extension's
+/// own page may be; any other asks the screen's own actions.
+#[test]
+fn only_a_screen_asked_with_a_page_takes_a_form() {
+    for (uri, takes) in [
+        ("/hs-admin/admin?page=ext", true),
+        ("/hs-admin/tools?page=ext&tab=a", true),
+        ("/hs-admin/admin?page=", false),
+        ("/hs-admin/admin?page%5B%5D=ext", false),
+        ("/hs-admin/admin", false),
+        ("/hs-admin/admin.php?page=ext", false),
+        ("/elsewhere?page=ext", false),
+    ] {
+        let uri: Uri = uri.parse().unwrap();
+        assert_eq!(takes_page_form(&uri), takes, "{uri}");
+    }
+}
+
+/// The media settings' `featuredImageId`: the thumbnail, `-1` for none.
+#[test]
+fn the_featured_image_of_the_media_settings_is_the_thumbnail_or_minus_one() {
+    assert_eq!(featured_image(None), Value::Int(-1));
+    assert_eq!(featured_image(Some(Vec::new())), Value::Int(-1));
+    assert_eq!(featured_image(Some(b"0".to_vec())), Value::Int(-1));
+    assert_eq!(
+        featured_image(Some(b"5".to_vec())),
+        Value::String(b"5".to_vec())
+    );
 }
 
 /// The export screen's download as the administrator: the headers
@@ -4107,10 +4167,13 @@ fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
         .unwrap()
         .with_extensions(&plugins, &plugins);
     let running = crate::extensions::request(&extended, false).unwrap();
-    Arc::new(Site {
+    // A request builds its rewrite rules with the extensions' own.
+    let mut site = Site {
         running: Some(running),
         ..extended
-    })
+    };
+    site.build_rewriter();
+    Arc::new(site)
 }
 
 /// An export file as `reference/export/golden.php` records it: the
@@ -4181,7 +4244,7 @@ async fn export_files_match_php() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    assert_eq!(seen, 3);
+    assert_eq!(seen, 4);
 }
 
 /// The post types a running extension registers are exported with core's:

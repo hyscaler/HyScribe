@@ -929,8 +929,8 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
-/// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
-/// term named is not ported, so the call is refused.
+/// `is_tax()` of an extension's taxonomy answers for the taxonomy, and a term
+/// named is false while the page names none.
 #[tokio::test(flavor = "multi_thread")]
 async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
     let (site, mut request) = hello_page("/").await;
@@ -946,8 +946,112 @@ async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
             |args: Vec<Value>| theme.answer(&ThemeCall::Conditional("is_tax".into(), args));
         assert_eq!(is_tax(vec![text("ext_cat")]), Ok(Value::Bool(true)));
         assert_eq!(is_tax(vec![text("other")]), Ok(Value::Bool(false)));
-        assert!(is_tax(vec![text("ext_cat"), text("red")]).is_err());
+        assert_eq!(
+            is_tax(vec![text("ext_cat"), text("red")]),
+            Ok(Value::Bool(false))
+        );
         assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
+/// A script module is registered once from the folder of the extension that
+/// registered it (the first registration stays), enqueued once on a page and
+/// never on a screen of the admin or with no page, and a classic script's
+/// `module_dependencies` are kept as PHP sanitizes them.
+#[tokio::test(flavor = "multi_thread")]
+async fn script_modules_are_registered_and_enqueued_per_page() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let module = |id: &str, src: &str| hyscribe_ext::ScriptModule {
+            id: id.into(),
+            src: src.into(),
+            deps: vec![("b".into(), true)],
+            version: None,
+            in_footer: false,
+            fetchpriority: "auto".into(),
+        };
+        let theme = Theme::default();
+        assert_eq!(theme.enqueue_module("a"), Err(NO_PAGE.into()));
+        theme.register_module("x", &module("a", "js/a.js")).unwrap();
+        theme
+            .register_module("y", &module("a", "other.js"))
+            .unwrap();
+        theme.register_module("x", &module("none", "")).unwrap();
+        let before = theme.modules();
+        assert_eq!(before.registered.len(), 2);
+        assert_eq!(before.registered[0].src, "/wp-content/plugins/x/js/a.js");
+        assert_eq!(before.registered[0].version, Value::Bool(false));
+        assert_eq!(
+            before.registered[0].dependencies,
+            [("b".to_string(), "dynamic".to_string())]
+        );
+        assert_eq!(before.registered[1].src, "");
+        let kinds = [(None, Value::Bool(false)), (Some(""), Value::Null)];
+        let text_version = (Some("2.0"), Value::String(b"2.0".to_vec()));
+        for (at, (version, shown)) in kinds.into_iter().chain([text_version]).enumerate() {
+            let id = format!("v{at}");
+            let versioned = hyscribe_ext::ScriptModule {
+                version: version.map(Into::into),
+                ..module(&id, "v.js")
+            };
+            theme.register_module("x", &versioned).unwrap();
+            let known = theme.modules().registered;
+            assert_eq!(known.iter().find(|m| m.id == id).unwrap().version, shown);
+        }
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        theme.enqueue_module("a").unwrap();
+        theme.enqueue_module("a").unwrap();
+        theme.enqueue_module("unknown").unwrap();
+        assert_eq!(theme.modules().queue, ["a", "unknown"]);
+        // A script registered with `module_dependencies`, as an extension
+        // sends them.
+        let script = Asset {
+            kind: AssetKind::Script,
+            handle: "s".into(),
+            src: "s.js".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        theme.register_asset("x", &script).unwrap();
+        let data = |handle: &str, json: &str| {
+            theme.add_data(AssetKind::Script, handle, ("module_dependencies", json))
+        };
+        assert_eq!(data("s", r#"["a",{"id":"b"},7]"#), Ok(true));
+        assert_eq!(data("s", r#""a""#), Ok(false));
+        assert_eq!(data("nobody", r#"["a"]"#), Ok(false));
+        assert_eq!(
+            data("s", "{"),
+            Err("module_dependencies is a JSON list".into())
+        );
+        theme.enqueue(AssetKind::Script, "s").unwrap();
+        assert_eq!(theme.modules().imports, ["a", "b"]);
+        // The admin's screens print no modules.
+        let admin = Theme::new(true);
+        assert_eq!(
+            admin.register_module("x", &module("a", "")),
+            Err(UNSERVED.into())
+        );
+        assert_eq!(admin.enqueue_module("a"), Err(UNSERVED.into()));
+        let data =
+            |handle: &str| admin.add_data(AssetKind::Script, handle, ("module_dependencies", "[]"));
+        assert_eq!(data("s"), Err(UNSERVED.into()));
+        // A request registers and enqueues a bounded number.
+        let many = Theme::default();
+        for at in 0..MODULES {
+            many.register_module("x", &module(&format!("m{at}"), ""))
+                .unwrap();
+        }
+        assert!(many.register_module("x", &module("m", "")).is_err());
+        many.register_module("x", &module("m0", "")).unwrap();
+        many.begin((&site, &request), &[], (&untitled(), None));
+        for at in 0..MODULES {
+            many.enqueue_module(&format!("m{at}")).unwrap();
+        }
+        assert!(many.enqueue_module("m").is_err());
+        many.enqueue_module("m0").unwrap();
     })
     .await
     .unwrap();
@@ -1083,7 +1187,7 @@ async fn a_page_fails_with_its_first_database_error() {
     let (printed, unserved, ended) = tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         let global = hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         );
@@ -1303,6 +1407,211 @@ async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
     let sidebars = crate::admin::tests::page_of(served(&site, "/?ext_reads=sidebars").await).await;
     let php = String::from_utf8(hyscribe_testkit::unhex(&php("sidebars"))).unwrap();
     assert_eq!(sidebars, php);
+}
+
+/// A plugin's widget class prints in the theme's sidebar and its page
+/// template takes the pages of its own post type, around the theme's header
+/// and footer, as `reference/plugins/templates-golden.sh` recorded them
+/// from PHP: the theme's own markup differs, so the template's mark, the
+/// widget's id, name and instance are compared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_widget_and_page_template_print_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+    let content = include_str!("../../../../../reference/plugins/templates.sql");
+    let db = content_db(&format!("{content}\n{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/extension-templates.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let (path, marks) = line.split_once('\t').unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(marks)).unwrap();
+        let page = crate::admin::tests::page_of(served(&site, path).await).await;
+        assert_eq!(kept(&page), kept(&php), "{path}");
+        seen += 1;
+    }
+    assert_eq!(seen, 3);
+}
+
+/// The site over the test extension, approved for `bound` as its shop page
+/// (none when `None`: every permission approved, the page's among them,
+/// for no page), over `reference/plugins/templates.sql` and `state`'s SQL.
+async fn page_site(state: &str, bound: Option<u64>) -> (Arc<Site>, tempfile::TempDir) {
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+    let content = include_str!("../../../../../reference/plugins/templates.sql");
+    let db = content_db(&format!("{content}\n{active};\n{state}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    if let Some(page) = bound {
+        crate::extensions::tests::approve_page(&found.unwrap(), page);
+    }
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    (site, dir)
+}
+
+/// What a state of the golden holds in the database: the option that
+/// names the shop page, and the front page for `front`.
+fn page_state(state: &str) -> String {
+    let option = |value: &str| {
+        format!(
+            "INSERT INTO wp_options (option_name, option_value, autoload) \
+             VALUES ('ext_shop_page', '{value}', 'auto')"
+        )
+    };
+    match state {
+        "shop" => option("7502"),
+        "none" => "DELETE FROM wp_options WHERE option_name = 'ext_shop_page'".into(),
+        "leading" => option("07502"),
+        "padded" => option("7502 "),
+        "other" => option("7503"),
+        "front" => format!(
+            "{}; UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on_front'; \
+             UPDATE wp_options SET option_value = '7502' WHERE option_name = 'page_on_front'",
+            option("7502")
+        ),
+        other => panic!("{other}"),
+    }
+}
+
+/// The template marks of a page.
+fn template_marks(page: &str) -> Vec<String> {
+    let marks = kept(page).into_iter();
+    marks.filter(|mark| !mark.starts_with("widget ")).collect()
+}
+
+/// The page the administrator approved for the option takes the plugin's
+/// template while the option holds exactly its ID, and the front page set
+/// to it does too, as `reference/plugins/templates-golden.sh` recorded PHP's
+/// page template for the option's value; an option holding anything else
+/// takes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/extension-page-templates.tsv");
+    let mut seen = 0;
+    let mut site = None;
+    let mut at = "";
+    for line in golden.lines() {
+        let mut fields = line.split('\t');
+        let (state, path, marks) = (
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+            fields.next(),
+        );
+        if state != at {
+            at = state;
+            site = Some(page_site(&page_state(state), Some(7502)).await);
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(marks.unwrap())).unwrap();
+        let (site, _dir) = site.as_ref().unwrap();
+        let page = crate::admin::tests::page_of(served(site, path).await).await;
+        assert_eq!(
+            template_marks(&page),
+            template_marks(&php),
+            "{state} {path}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 7);
+}
+
+/// A page's template is taken for the page the administrator approved and
+/// no other: not where nothing or another page was approved, not when the
+/// extension moved its option to another page, not when the option or the
+/// page's permission is refused, as PHP has no such approval to refuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_template_is_taken_only_for_the_approved_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let taken = |page: &str| page.contains("class=\"ext-template\"");
+    let shop = page_state("shop");
+    // The approved page, as the control.
+    let (site, _dir) = page_site(&shop, Some(7502)).await;
+    let page = crate::admin::tests::page_of(served(&site, "/?page_id=7502").await).await;
+    assert!(taken(&page));
+    let page = crate::admin::tests::page_of(served(&site, "/?page_id=7503").await).await;
+    assert!(!taken(&page));
+    // Approved for no page, or for another.
+    for bound in [None, Some(7503)] {
+        let (site, _dir) = page_site(&shop, bound).await;
+        for path in ["/?page_id=7502", "/?page_id=7503"] {
+            let page = crate::admin::tests::page_of(served(&site, path).await).await;
+            assert!(!taken(&page), "{bound:?} {path}");
+        }
+    }
+    // The extension moved its option to the cart: nothing is taken, though
+    // PHP would take the cart.
+    let (site, _dir) = page_site(&page_state("other"), Some(7502)).await;
+    for path in ["/?page_id=7502", "/?page_id=7503"] {
+        let page = crate::admin::tests::page_of(served(&site, path).await).await;
+        assert!(!taken(&page), "{path}");
+    }
+    // The option's or the page's permission refused.
+    for refused in [
+        "capabilities.options:ext_shop_page",
+        "templates.pages:ext_shop_page",
+    ] {
+        let (site, dir) = page_site(&shop, Some(7502)).await;
+        let refuse = std::collections::BTreeSet::from([refused.to_string()]);
+        let asked = hyscribe_ext::decisions::Asked {
+            approve: &Default::default(),
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 7,
+        };
+        hyscribe_ext::decisions::decide(&dir.path().join("plugins"), "hyscribe-test", asked)
+            .unwrap();
+        let page = crate::admin::tests::page_of(served(&site, "/?page_id=7502").await).await;
+        assert!(!taken(&page), "{refused}");
+    }
+}
+
+/// The marks of a page, as the golden keeps them, with the sidebar's own
+/// wrappers dropped from the widget's.
+fn kept(page: &str) -> Vec<String> {
+    let marks = [
+        ("<b class=\"ext-widget\">", "</b>"),
+        ("<main class=\"ext-template\">", "</main>"),
+    ];
+    let mut out = Vec::new();
+    let mut rest = page;
+    loop {
+        let next = marks
+            .iter()
+            .filter_map(|(open, close)| Some((rest.find(open)?, *open, *close)))
+            .min();
+        let Some((_, open, close)) = next else {
+            return out;
+        };
+        let (_, tail) = rest.split_once(open).unwrap_or_default();
+        let (found, after) = tail.split_once(close).unwrap_or_default();
+        out.push(match found.rsplit_once("}|") {
+            Some((wrappers, instance)) => {
+                let id = wrappers.split("\"widget_id\":").nth(1).unwrap_or_default();
+                let id = id.split(',').take(2).collect::<Vec<_>>().join(",");
+                format!("widget {id} {instance}")
+            }
+            None => found.to_string(),
+        });
+        rest = after;
+    }
 }
 
 /// The front end's answer to `uri`, over the site as the database has it.
@@ -1542,6 +1851,21 @@ async fn hello_s_head_and_footer_print_as_php() {
     .await;
 }
 
+/// Hello's pages of posts of blocks as PHP prints them, which hoists the
+/// core block styles their content enqueued into the head
+/// (`reference/classic-head/blocks-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_s_pages_of_blocks_print_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-blocks-hello-elementor.tsv");
+    let content = include_str!("../../../../../reference/classic-head/blocks.sql");
+    let supports = HELLO_SUPPORTS.map(|feature| (feature, ""));
+    let port = |theme: Arc<Theme>| -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+        Arc::new(HelloPort(theme))
+    };
+    let own = (Some(HELLO_THEME_JSON), &supports[..]);
+    heads_over(golden, content, own, (Some(port), 5)).await;
+}
+
 /// Core's head and footer for a classic theme without a `theme.json`:
 /// Twenty Twenty-One's without its own callbacks, with its supports.
 #[tokio::test(flavor = "multi_thread")]
@@ -1655,7 +1979,8 @@ async fn toolbars_print_as_php(
                 probe.answer(call).unwrap();
             }
             let support = |feature: &str| probe.theme_support(feature);
-            let global = hyscribe_render::theme::classic_global_styles(json, None, &support);
+            let global =
+                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
             theme.view_as(viewer);
@@ -1763,11 +2088,20 @@ async fn heads_print_as_php(
     port: Option<Port>,
     pages_reached: usize,
 ) {
+    let content = include_str!("../../../../../reference/classic-head/content.sql");
+    heads_over(golden, content, (json, supports), (port, pages_reached)).await;
+}
+
+/// The same over the posts `content` adds, a golden's `_blocks=1` pages
+/// printing the posts' content between the head and the footer.
+async fn heads_over(
+    golden: &str,
+    content: &str,
+    (json, supports): (Option<&'static [u8]>, &[(&'static str, &'static str)]),
+    (port, pages_reached): (Option<Port>, usize),
+) {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let content = content_db(include_str!(
-        "../../../../../reference/classic-head/content.sql"
-    ))
-    .await;
+    let content = content_db(content).await;
     let calls: Vec<ThemeCall> = supports
         .iter()
         .map(|(feature, json)| {
@@ -1783,7 +2117,9 @@ async fn heads_print_as_php(
     }
     let support = |feature: &str| probe.theme_support(feature);
     let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-        json, None, &support,
+        (json, None),
+        None,
+        &support,
     ));
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
     let (mut failures, mut pages) = (Vec::new(), 0);
@@ -1796,7 +2132,10 @@ async fn heads_print_as_php(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if fields[0].starts_with("_head=content") {
+                let config = if ["_head=content", "_blocks=1"]
+                    .iter()
+                    .any(|own| fields[0].starts_with(own))
+                {
                     content.clone()
                 } else {
                     hyscribe_testkit::fixture_database()
@@ -1810,6 +2149,7 @@ async fn heads_print_as_php(
             continue;
         };
         let (calls, global) = (calls.clone(), global.clone());
+        let blocks = fields[0].starts_with("_blocks=1");
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
@@ -1819,10 +2159,18 @@ async fn heads_print_as_php(
             theme.begin((&site, &request), &hello_files(), (&title, Some(global)));
             let page = || {
                 let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
+                let head = tag("wp_head");
+                // The template's loop of `the_content()`, `blocks.php`.
+                let mut content = Vec::new();
+                while blocks && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+                    theme.answer(&ThemeCall::ThePost).unwrap();
+                    content.extend(tag("the_content"));
+                }
                 [
                     &b"<head>\n"[..],
-                    &tag("wp_head"),
+                    &head,
                     b"</head>\n<body>\n",
+                    &content,
                     &tag("wp_footer"),
                     b"</body>\n",
                 ]
@@ -1900,7 +2248,7 @@ async fn styles_are_served_as_far_as_ported() {
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
         let global = hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         );
@@ -1955,7 +2303,7 @@ async fn inline_styles_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -2023,7 +2371,7 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -2085,7 +2433,7 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            Some(HELLO_THEME_JSON),
+            (Some(HELLO_THEME_JSON), None),
             None,
             &no_supports,
         ));
@@ -3128,8 +3476,8 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
             is("is_admin"),
             is("is_feed"),
         ]);
-        // A page named is not ported.
-        let named = ContextCall::Conditional("is_page".into(), vec![text("about")]);
+        // A page named, on a page that is a post: false.
+        let named = ContextCall::Conditional("is_page".into(), vec![text("about/team")]);
         answers.push(shown(theme.context(&named, &readable)));
         let size = |size: Value| array(&[("size", size)]);
         let calls = [
@@ -3192,7 +3540,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         // `is_admin()` answers anywhere (SDK 0.8); `get_bloginfo()` needs the site.
         "false",
         "false",
-        &unserved,
+        "false",
         &no_site,
         "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
         &unserved,
@@ -3534,6 +3882,20 @@ async fn the_embedded_theme_answers_when_it_is_active() {
     assert_eq!(supports(&theme, &["html5"]), Err(UNSERVED.into()));
 }
 
+/// The request keeps the site's stored `posts_per_page`, which a main
+/// query's page size is read against.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_request_keeps_the_stored_page_size() {
+    let config = hyscribe_testkit::fixture_database();
+    let site = site_on(&config, "").await;
+    let mut other = Arc::try_unwrap(site).ok().unwrap();
+    Arc::make_mut(&mut other.options).insert("posts_per_page".into(), b"7".to_vec());
+    let theme = Theme::new(false);
+    assert_eq!(theme.posts_per_page(), Vec::<u8>::new());
+    theme.for_site(&other);
+    assert_eq!(theme.posts_per_page(), b"7".to_vec());
+}
+
 /// The request keeps whether its query asks for the user's locale. A hash
 /// is never the theme's to sign.
 #[test]
@@ -3743,4 +4105,97 @@ async fn context_helpers_need_a_site() {
     })
     .await
     .unwrap();
+}
+
+/// A child theme's component holds its parent's code: the files the child's
+/// package has are linked under the child, the others under its parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let public = folder.path().join("hello-child/public/css");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("child.css"), "a{}").unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folder(folder.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let style = |handle: &str, src: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        for (slug, handle, src) in [
+            ("hello-child", "parent", "assets/css/reset.css"),
+            ("hello-child", "own", "css/child.css"),
+            ("hello-elementor", "its", "assets/css/theme.css"),
+            ("a-plugin", "plugin", "css/child.css"),
+        ] {
+            theme.register_asset(slug, &style(handle, src)).unwrap();
+            theme.enqueue(AssetKind::Style, handle).unwrap();
+        }
+        let hrefs: Vec<String> = theme.styles().into_iter().map(|link| link.href).collect();
+        let base = "http://127.0.0.1:8081/wp-content";
+        assert_eq!(
+            hrefs,
+            [
+                format!("{base}/themes/hello-elementor/assets/css/reset.css"),
+                format!("{base}/themes/hello-child/css/child.css"),
+                format!("{base}/themes/hello-elementor/assets/css/theme.css"),
+                format!("{base}/plugins/a-plugin/css/child.css"),
+            ]
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// A block theme's first page view keeps `custom_css_post_id` -1 among the
+/// theme's mods, once, as PHP's head does (`theme-block-page-view`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_theme_s_first_view_keeps_the_custom_css_lookup() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db("DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive'")
+        .await;
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let site = Arc::new(site.with_writer(writer.unwrap()));
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let mods =
+        "SELECT option_value FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive'";
+    let kept = "a:1:{s:18:\"custom_css_post_id\";i:-1;}";
+    for visit in 0..2 {
+        assert_eq!(served(&site, "/").await.status(), 200);
+        let written: Vec<String> = sqlx::query_scalar(mods).fetch_all(&mut conn).await.unwrap();
+        assert_eq!(written, [kept], "{visit}");
+    }
+}
+
+/// A file's address is under its package's folder, none without a file.
+#[test]
+fn an_asset_without_a_file_has_no_address() {
+    let theme = Theme::default();
+    lock(&theme.0).themes = ["child".into(), "child".into()];
+    let state = lock(&theme.0);
+    assert_eq!(asset_url(&state, "child", ""), "");
+    assert_eq!(
+        asset_url(&state, "child", "a.js"),
+        "/wp-content/themes/child/a.js"
+    );
+    assert_eq!(
+        asset_url(&state, "plug", "a.js"),
+        "/wp-content/plugins/plug/a.js"
+    );
 }

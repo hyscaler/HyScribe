@@ -232,3 +232,9 @@ fn a_large_site_icon_is_the_full_image() {
     assert!(url(512).ends_with("/2026/11/big.png"));
     assert!(url(511).ends_with("/2026/11/big-512x512.png"));
 }
+
+/// A `site_icon` option naming a post that is not an attachment gives no icon.
+#[test]
+fn a_site_icon_that_is_not_an_attachment_is_none() {
+    assert_eq!(site_icon_url(&Role("h9iconpage:administrator"), 32), None);
+}

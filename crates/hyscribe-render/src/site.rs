@@ -298,6 +298,19 @@ pub trait Site {
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
+    /// The block templates the extensions registered with
+    /// `register_block_template()`, in the order registered; none by
+    /// default.
+    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
+        vec![]
+    }
+
+    /// The block template parts the extensions registered, in the order
+    /// registered; none by default.
+    fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
+        vec![]
+    }
+
     /// The sizes the active theme and the extensions add with
     /// `add_image_size()`, in the order added; none by default.
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
@@ -311,6 +324,12 @@ pub trait Site {
         Vec::new()
     }
 
+    /// The script modules the extensions registered and enqueued on the
+    /// page, and the modules their scripts import; none by default.
+    fn extension_modules(&self) -> ExtensionModules {
+        Default::default()
+    }
+
     /// The stylesheets the extensions enqueued on a block theme's page, in
     /// order; none by default.
     fn extension_styles(&self) -> Vec<Link> {
@@ -322,6 +341,34 @@ pub trait Site {
     fn hooks(&self) -> &dyn Hooks {
         &()
     }
+}
+
+/// A script module an extension registered (`wp_register_script_module()`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptModule {
+    /// `$id`.
+    pub id: String,
+    /// The path below the site URL, empty for a module with no file.
+    pub src: String,
+    /// `$version`: `false` for WordPress's, `null` for none, or text.
+    pub version: Value,
+    /// Each dependency's id and import type, `static` or `dynamic`.
+    pub dependencies: Vec<(String, String)>,
+    /// `in_footer`.
+    pub in_footer: bool,
+    /// `fetchpriority`.
+    pub fetchpriority: String,
+}
+
+/// What the extensions did with script modules on the page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExtensionModules {
+    /// The modules registered, in order.
+    pub registered: Vec<ScriptModule>,
+    /// The modules enqueued, in order.
+    pub queue: Vec<String>,
+    /// The modules the enqueued scripts name in `module_dependencies`.
+    pub imports: Vec<String>,
 }
 
 /// The main query's conditionals that blocks check.

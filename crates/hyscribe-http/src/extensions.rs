@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
+use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::sql::{
@@ -46,6 +47,7 @@ use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_term,
 };
+use hyscribe_write::users::{UserData, update_login, wp_update_user};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -55,6 +57,7 @@ use crate::uploads::attach::save;
 mod attachments;
 mod dates;
 mod helpers;
+pub(crate) mod main_query;
 mod query;
 mod reads;
 mod site_info;
@@ -62,6 +65,10 @@ mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use theme::{Failed, Theme};
+
+/// What a sign in name's change answers where no login sessions are kept
+/// to end with it.
+const NO_SESSIONS: &str = "a sign in name changes only where its sessions can end";
 
 /// What a host call answers that this host does not serve yet.
 const UNSERVED: &str = "not served by this host yet";
@@ -82,6 +89,32 @@ const NO_FETCHES: &str = "outbound requests are off";
 
 /// Database work of an extension's host call, run in an action's `Write`.
 use hyscribe_write::actions::Job;
+
+/// The writes extensions made to their tables in this process, by slug, and
+/// the table changes (`dbDelta()`, `DROP`, `TRUNCATE`) of any of them: what
+/// an `init` that read its own tables is loaded again by.
+static WRITES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts a write of the extension `slug`, or a table change for none.
+fn written(slug: Option<&str>) {
+    match slug {
+        Some(slug) => *lock(&WRITES).entry(slug.to_string()).or_default() += 1,
+        None => {
+            CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// A write of an extension's, counted by [`written`] when dropped.
+struct Counted(String);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        written(Some(&self.0));
+    }
+}
 
 /// Where an extension's database calls run.
 enum Through {
@@ -340,6 +373,8 @@ pub(crate) struct Posting {
     pub(crate) shown: Shown,
     /// The uploads folder, where its files are placed.
     pub(crate) uploads: Option<Arc<crate::Uploads>>,
+    /// The login sessions, which a sign in name's change ends.
+    pub(crate) sessions: Option<Arc<Sessions>>,
 }
 
 impl Posting {
@@ -372,12 +407,18 @@ pub(crate) struct Held(
     std::sync::atomic::AtomicBool,
     /// The post writes the request's extensions made.
     std::sync::atomic::AtomicU32,
+    /// The user writes they made.
+    std::sync::atomic::AtomicU32,
 );
 
 /// The most post writes (inserts, updates, trashes, deletes and term writes)
 /// the extensions of one request make, so a hook looping over them cannot
 /// write without end inside the request's time.
 const MAX_POST_WRITES: u32 = 500;
+
+/// The most user writes (profile fields and sign in names) the extensions
+/// of one request make.
+const MAX_USER_WRITES: u32 = 20;
 
 /// The files of a request that arrived, by their `tmp_name`: slices of its
 /// body, as no file is written.
@@ -411,24 +452,32 @@ pub(crate) fn superglobals(
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
     (uri, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
-    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
-    let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
-    let form = boundary.and_then(|boundary| crate::multipart::read(body, boundary));
     let empty = || Value::Array(Vec::new());
-    let (post, files, uploads) = match form {
-        Some(form) => {
-            let (files, arrived) = form.files(site.upload_max());
-            let named = arrived.iter().enumerate();
-            let uploads =
-                named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
-            (form.post(), files, uploads.collect())
-        }
+    let (post, files, uploads) = match post.then(|| form(site, headers, body)).flatten() {
+        Some(form) => form,
         None if post => (crate::trackback::form(headers, body), empty(), Vec::new()),
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
     let superglobals = globals(site, (headers, remote), (uri, post), files);
     (superglobals, uploads)
+}
+
+/// `$_POST`, `$_FILES` and the files that arrived, by their `tmp_name`, of
+/// a `multipart/form-data` body as PHP reads it with `UPLOAD_MAX_SIZE` as
+/// `upload_max_filesize`; `None` for another body, or one it cannot read.
+pub(crate) fn form(
+    site: &Site,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Option<(Value, Value, Uploads)> {
+    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
+    let form = crate::multipart::read(body, kind.and_then(crate::multipart::boundary)?)?;
+    let (files, arrived) = form.files(site.upload_max());
+    let named = arrived.iter().enumerate();
+    let uploads =
+        named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
+    Some((form.post(), files, uploads.collect()))
 }
 
 /// The superglobals of a request from `remote` to `uri`, its path and
@@ -522,7 +571,8 @@ fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool),
 /// active theme's calls answer from, the admin page's settings fields,
 /// who asks, how they mail, who an action's posts are written as, the
 /// request's superglobals and the configured `SECRET_KEY` where
-/// `wp_salt()` takes it, and the transaction an extension holds open.
+/// `wp_salt()` takes it, the transaction an extension holds open, and the
+/// login sessions a sign in name's change ends.
 struct Live(
     Through,
     Option<Outbound>,
@@ -534,7 +584,42 @@ struct Live(
     Arc<Held>,
     Option<Secret>,
     Arc<std::sync::Mutex<Opened>>,
+    Option<Arc<Sessions>>,
 );
+
+/// A user write's answer: PHP's `WP_Error` code where `hyscribe-write`
+/// refused it.
+fn refused<T>(
+    result: Result<T, hyscribe_write::Error>,
+) -> Result<Result<T, String>, hyscribe_write::Error> {
+    match result {
+        Err(hyscribe_write::Error::Refused(code)) => Ok(Err(code.to_string())),
+        other => other.map(Ok),
+    }
+}
+
+/// `wp_update_user()`'s `$userdata` of the user `id` with `fields`, each a
+/// profile field of `[users] write`.
+fn user_data(id: u64, fields: &[(String, String)]) -> Result<UserData, String> {
+    let mut data = UserData {
+        id,
+        ..UserData::default()
+    };
+    for (field, value) in fields {
+        let slot = match field.as_str() {
+            "display_name" => &mut data.display_name,
+            "user_nicename" => &mut data.user_nicename,
+            "user_url" => &mut data.user_url,
+            "first_name" => &mut data.first_name,
+            "last_name" => &mut data.last_name,
+            "nickname" => &mut data.nickname,
+            "description" => &mut data.description,
+            _ => return Err(format!("{field} is not a profile field")),
+        };
+        *slot = Some(value.clone().into_bytes());
+    }
+    Ok(data)
+}
 
 /// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
 /// takes them over the post's own on an update.
@@ -682,6 +767,11 @@ fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
 fn own_type(own: &OwnType) -> Result<PostType, String> {
     let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
     Ok(post_type.with_taxonomies(own.taxonomies.clone()))
+}
+
+/// A database error as the text the host's calls answer with.
+fn shown(error: hyscribe_db::DbError) -> String {
+    error.to_string()
 }
 
 fn failed(err: impl std::fmt::Debug) -> String {
@@ -1120,17 +1210,27 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
         let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+            Box::pin(
+                async move { add_role_from(write, &role, &name, &from, only.as_deref()).await },
+            )
         }))
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (role, from) = (role.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { sync_role(write, &role, &from).await })
+            Box::pin(async move { sync_role(write, &role, &from, only.as_deref()).await })
         }))
     }
 
@@ -1413,6 +1513,14 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue(kind, handle)
     }
 
+    fn script_module(&self, slug: &str, module: &hyscribe_ext::ScriptModule) -> Result<(), String> {
+        self.2.register_module(slug, module)
+    }
+
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String> {
+        self.2.enqueue_module(id)
+    }
+
     /// `wp_add_inline_script()` or `wp_add_inline_style()`; a style has no
     /// position, so `before` is a script's only.
     fn add_inline(
@@ -1447,6 +1555,10 @@ impl hyscribe_ext::Site for Live {
 
     fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
         self.2.asset_call(call)
+    }
+
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        self.2.enqueue_media(post)
     }
 
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
@@ -1506,6 +1618,10 @@ impl hyscribe_ext::Site for Live {
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
         let fields = lock(&self.3.0).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))
+    }
+
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8> {
+        hyscribe_admin::settings::extension_notices(errors).into_bytes()
     }
 
     /// Served in an action as the user acting; `wp_insert_post_data` fires on
@@ -1603,6 +1719,41 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    fn edits_user(&self, id: u64) -> Option<bool> {
+        if self.6.as_ref().is_some_and(|posting| posting.user == 0) {
+            return None;
+        }
+        let may = |id| self.user_can("edit_user", &[Value::Int(id)]);
+        Some(self.current() != 0 && i64::try_from(id).is_ok_and(may))
+    }
+
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String> {
+        self.writes_user()?;
+        let data = user_data(id, fields)?;
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { refused(wp_update_user(write, &data).await.map(|done| done.id)) })
+        }))
+    }
+
+    /// The login's change, then every session of the user it changed ends;
+    /// refused where there are no sessions to end, in cron and `uninstall`.
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
+        self.writes_user()?;
+        let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
+        let login = login.as_bytes().to_vec();
+        let changed = self.ask(Box::new(move |write| {
+            Box::pin(async move { refused(update_login(write, id, &login).await) })
+        }))?;
+        if changed == Ok(true) {
+            sessions.destroy_all(id).map_err(failed)?;
+        }
+        Ok(changed.map(|_| id))
+    }
+
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
         let zone = if gmt { Zone::Utc } else { self.timezone()? };
         let now = crate::now();
@@ -1666,6 +1817,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
+        written(None);
         let queries = queries.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let delta = self.ask(Box::new(move |write| {
@@ -1681,6 +1833,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn drop_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().drop_own(&name).await })
@@ -1688,6 +1841,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn truncate_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
@@ -1709,6 +1863,9 @@ impl hyscribe_ext::Site for Live {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
+        // Counted when the call ends, whichever way it does.
+        let _counted = (statement.kind() != Kind::Select || statement.locking())
+            .then(|| Counted(slug.to_string()));
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -1738,6 +1895,15 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
+
+    fn writes(&self, slug: &str) -> u64 {
+        let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
+        let outside = match &self.0 {
+            Through::Own(_, db, ..) => db.outside_writes(),
+            Through::Action(_) => 0,
+        };
+        own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A transaction on a connection of the writer's in a page view, none
@@ -1824,16 +1990,48 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
         }))
     }
 
+    /// On the read session in a page view, on the writer in an action, as
+    /// [`Self::columns`].
+    fn has_table(&self, table: &str) -> Result<bool, String> {
+        let table = table.to_string();
+        if let Some((reader, _, handle)) = self.read_session() {
+            let found = reader.has_table(&table);
+            return tokio::task::block_in_place(|| handle.block_on(found)).map_err(shown);
+        }
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().has_table(&table).await })
+        }))
+    }
+
+    fn indexes(&self, table: &str) -> Result<Vec<hyscribe_ext::Index>, String> {
+        let table = table.to_string();
+        if let Some((reader, _, handle)) = self.read_session() {
+            let listed = reader.indexes(&table);
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
+        }
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().indexes(&table).await })
+        }))
+    }
+
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
         self.2.the_content(id)
+    }
+
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        main_query::served(name, value, vars, &self.2.posts_per_page())
     }
 
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {
@@ -1895,6 +2093,22 @@ impl hyscribe_ext::Site for Live {
 }
 
 impl Live {
+    /// Counts a user write of a request, which stays out of the page cache
+    /// and may make [`MAX_USER_WRITES`] at most; an action's are not counted.
+    fn writes_user(&self) -> Result<(), String> {
+        if self.6.is_some() {
+            return Ok(());
+        }
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        let written = self.7.3.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match written < MAX_USER_WRITES {
+            true => Ok(()),
+            false => Err(format!(
+                "a request makes at most {MAX_USER_WRITES} user writes"
+            )),
+        }
+    }
+
     /// Who a post write is made as: an action's acting user, else the
     /// request's, which stays out of the page cache and may write
     /// [`MAX_POST_WRITES`] times at most.
@@ -1919,6 +2133,7 @@ impl Live {
             secret: site.secret_key(),
             shown: site.shown(),
             uploads: site.uploads.clone(),
+            sessions: site.sessions.clone(),
         })
     }
 
@@ -2051,6 +2266,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
         let theme = Arc::new(Theme::new(admin));
         theme.for_site(site);
+        theme.in_folder(runtime.themes());
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
@@ -2070,6 +2286,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             superglobals.clone(),
             site.secret_key(),
             Arc::default(),
+            site.sessions.clone(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -2187,6 +2404,7 @@ async fn upgrading(
         secret: site.secret_key(),
         shown: site.shown(),
         uploads: site.uploads.clone(),
+        sessions: site.sessions.clone(),
     };
     let made = Acted::new(
         &mut write,
@@ -2241,6 +2459,7 @@ pub async fn uninstall(
         secret: None,
         shown: Shown::default(),
         uploads: None,
+        sessions: None,
     };
     let made = Acted::new(
         &mut write,
@@ -2295,6 +2514,7 @@ pub async fn cron_extensions(
         secret,
         shown: Shown::default(),
         uploads: None,
+        sessions: None,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),
@@ -2416,7 +2636,7 @@ impl Acted {
         posting: Posting,
     ) -> Result<Acted, E> {
         let (sender, mut jobs) = mpsc::channel(1);
-        let secret = posting.secret.clone();
+        let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
         let live = Live(
             Through::Action(sender.clone()),
             None,
@@ -2428,6 +2648,7 @@ impl Acted {
             Arc::default(),
             secret,
             Arc::default(),
+            sessions,
         );
         let done = Done(sender.clone());
         let handle = Handle::current();
@@ -2472,6 +2693,14 @@ impl Acted {
     /// What went wrong in the extensions so far.
     pub(crate) fn reports(&self) -> Vec<Report> {
         self.request.reports()
+    }
+}
+
+/// An action's writes land when it ends, which counts as a write of every
+/// extension, so one that read its own tables in `init` loads again.
+impl Drop for Acted {
+    fn drop(&mut self) {
+        written(None);
     }
 }
 

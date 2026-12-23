@@ -44,9 +44,10 @@ pub(super) struct View {
     settings: bool,
     /// Whether the view is the Permalinks screen's, which refreshes the rules.
     rules: bool,
-    /// Whether the view is the Plugins screen's, which keeps the plugins
-    /// recently active.
-    recent: bool,
+    /// The plugin files installed, where the view is the Plugins screen's,
+    /// which keeps the plugins recently active and deactivates the active
+    /// ones no plugin stands in for.
+    plugins: Option<Vec<String>>,
     /// The block editor's post, for a page whose preloads are all answered.
     editor: Option<Target>,
     /// Whether the view is the site editor's page, its preloads answered.
@@ -125,7 +126,10 @@ pub(super) fn plan(
         draft: dashboard && needs_draft(admin),
         settings: updated && SETTINGS.contains(&path),
         rules: path == "/hs-admin/options-permalink",
-        recent: path == "/hs-admin/plugins",
+        plugins: (path == "/hs-admin/plugins").then(|| {
+            let (installed, _) = admin.site.installed_plugins(admin.reads.now);
+            installed.into_iter().map(|plugin| plugin.file).collect()
+        }),
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
         lock: (path == "/hs-admin/post")
@@ -212,7 +216,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         draft: needs_draft(admin),
         settings: false,
         rules: false,
-        recent: false,
+        plugins: None,
         editor: None,
         site_editor: false,
         lock: None,
@@ -234,7 +238,7 @@ pub(super) async fn written<'w>(
         flush_rewrite_rules(&mut write).await?;
     }
     // `prepare_items()` runs before the header.
-    if view.recent && page {
+    if view.plugins.is_some() && page {
         super::saves::plugins::keep_recent(&mut write, ctx.now).await?;
     }
     // `post.php` takes the lock before its screen's header syncs the settings.
@@ -243,6 +247,10 @@ pub(super) async fn written<'w>(
         update_post_meta(&mut write, id, "_edit_lock", lock).await?;
     }
     save_settings(&mut write, ctx.user, &view.synced, (ctx.now, page)).await?;
+    // `plugins.php` validates once its header is printed.
+    if let Some(present) = view.plugins.as_deref().filter(|_| page) {
+        super::saves::plugins::validate_active(&mut write, present).await?;
+    }
     if let Some(shown) = view.welcome.filter(|_| page) {
         welcome(&mut write, ctx.user, shown).await?;
     }
@@ -376,7 +384,7 @@ pub(super) fn viewed(
         || view.welcome.is_some()
         || view.settings
         || view.rules
-        || view.recent
+        || view.plugins.is_some()
         || view.lock.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.

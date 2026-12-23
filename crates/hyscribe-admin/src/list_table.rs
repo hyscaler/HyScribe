@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_phpser::{
-    Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
+    Key, Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
 };
 use hyscribe_render::date::MONTHS;
 use hyscribe_render::number_format;
@@ -85,6 +85,52 @@ fn view_ul(links: &[(String, String)]) -> String {
         "<ul class='subsubsub'>\n{}</li>\n</ul>",
         items.join(" |</li>\n")
     )
+}
+
+/// The string entries of a filter's answer that is a list, each key as the
+/// text PHP prints for it; none when the answer is no list, which leaves
+/// what core made as it was. A key goes into an attribute as an extension
+/// gave it, so it is escaped.
+pub(crate) fn listed_strings(answer: Value) -> Option<Vec<(String, String)>> {
+    let Value::Array(entries) = answer else {
+        return None;
+    };
+    Some(
+        entries
+            .into_iter()
+            .filter_map(|(key, value)| match value {
+                Value::String(link) => Some((
+                    esc_attr(&key.to_php_string()),
+                    String::from_utf8_lossy(&link).into_owned(),
+                )),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// `views()` of the screen `screen`, its links passed through
+/// `views_{$screen}` as markup keyed by class, as `get_views_links()` gives
+/// them: nothing when the filter leaves none.
+pub fn filtered_views(screen: &str, heading: &str, views: &[View]) -> String {
+    let links = Value::Array(
+        view_links(views)
+            .into_iter()
+            .map(|(class, link)| {
+                let class = Key::String(class.into_bytes());
+                (class, Value::String(link.into_bytes()))
+            })
+            .collect(),
+    );
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(
+        &format!("views_{screen}"),
+        links,
+        Vec::new,
+    );
+    match listed_strings(answer) {
+        None => self::views(heading, views),
+        Some(links) => view_items(heading, &links),
+    }
 }
 
 /// `addslashes()` of a request argument, empty when it is missing.

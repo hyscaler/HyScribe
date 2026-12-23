@@ -17,10 +17,14 @@ set_error_handler(
 );
 // HyScribe gave its REST answers and wrote its rewrite rules before it
 // activated the test extension, whose plugin flushes no rules on activation:
-// these checks run without that plugin, run.sh's pages with it.
+// these checks run without that plugin, run.sh's pages with it. With an
+// extension of its own (HYSCRIBE_SB_EXT, set by run.sh's HYSCRIBE_SWITCH_BACK_EXT) the
+// plugins it stands for, HYSCRIBE_SB_PLUGINS (comma separated), take its place.
+$ext_mode    = '' !== (string) getenv( 'HYSCRIBE_SB_EXT' );
+$ext_plugins = $ext_mode ? array_filter( explode( ',', (string) getenv( 'HYSCRIBE_SB_PLUGINS' ) ) ) : array( 'hyscribe-test/hyscribe-test.php' );
 $GLOBALS['wp_filter']['option_active_plugins'][10][] = array(
-	'function'      => function ( $plugins ) {
-		return array_values( array_diff( (array) $plugins, array( 'hyscribe-test/hyscribe-test.php' ) ) );
+	'function'      => function ( $plugins ) use ( $ext_plugins ) {
+		return array_values( array_diff( (array) $plugins, $ext_plugins ) );
 	},
 	'accepted_args' => 1,
 );
@@ -239,7 +243,8 @@ foreach ( array( 'wp_template', 'wp_template_part' ) as $type ) {
 		}
 	}
 }
-foreach ( array( 'single' => 'Single template saved from HyScribe.', 'switch-back-template' => 'Custom template saved from HyScribe.' ) as $slug => $text ) {
+// What the core actions saved, which an extension's own list does not make.
+foreach ( $ext_mode ? array() : array( 'single' => 'Single template saved from HyScribe.', 'switch-back-template' => 'Custom template saved from HyScribe.' ) as $slug => $text ) {
 	$template = get_block_template( "twentytwentyfive//$slug", 'wp_template' );
 	if ( $template && ! str_contains( $template->content, $text ) ) {
 		$failures[] = "the template $slug does not hold its saved content";
@@ -268,7 +273,9 @@ if ( $styles ) {
 if ( $default_install ) {
 	// As stored, without the filter that left the test plugin unloaded.
 	remove_all_filters( 'option_active_plugins' );
-	$active = array( 'hello.php', 'hyscribe-test/hyscribe-test.php' );
+	// activate_plugin() keeps the option sorted.
+	$active = array_merge( array( 'hello.php' ), $ext_plugins );
+	sort( $active );
 	if ( get_option( 'active_plugins' ) !== $active ) {
 		$failures[] = 'active_plugins is not ' . implode( ', ', $active );
 	}
@@ -277,7 +284,7 @@ if ( $default_install ) {
 		$failures[] = 'PHP loads the plugins ' . implode( ', ', $loaded );
 	}
 	// What the extension's activate export wrote, as the plugin's activation hook writes it.
-	if ( '1' !== get_option( 'ext_active' ) ) {
+	if ( ! $ext_mode && '1' !== get_option( 'ext_active' ) ) {
 		$failures[] = 'ext_active is ' . var_export( get_option( 'ext_active' ), true ) . ', not the activation hook\'s 1';
 	}
 }
@@ -367,7 +374,7 @@ foreach ( $answers as $route => $answer ) {
 
 // The test extension's own table (ADR 0025), which the plugin's own
 // dbDelta() finds as it makes it; last, as loading the plugin adds its filters.
-if ( $default_install ) {
+if ( $default_install && ! $ext_mode ) {
 	include_once WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php';
 	$delta = hyscribe_test_log_table();
 	if ( array() !== $delta ) {
@@ -387,6 +394,18 @@ if ( $default_install ) {
 	$meta = get_post_meta( 1, '_ext_sql' );
 	if ( array( 'from sql' ) !== $meta ) {
 		$failures[] = 'post 1 holds _ext_sql ' . wp_json_encode( $meta );
+	}
+}
+
+// An extension's own checks, with its plugins loaded as PHP loads them: the
+// check.php of the extension's folder, which run.sh puts in /tmp, adds to
+// $failures, with $wpdb at hand.
+if ( $ext_mode ) {
+	foreach ( $ext_plugins as $basename ) {
+		include_once WP_PLUGIN_DIR . '/' . $basename;
+	}
+	if ( is_file( '/tmp/hyscribe-ext-check.php' ) ) {
+		include '/tmp/hyscribe-ext-check.php';
 	}
 }
 

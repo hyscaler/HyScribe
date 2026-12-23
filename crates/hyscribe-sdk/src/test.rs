@@ -74,6 +74,23 @@ struct Entry {
     added: Added,
 }
 
+/// `wp_register_script_module()`'s arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredModule {
+    /// `$id`.
+    pub id: String,
+    /// `$src`, a path inside `public/`.
+    pub src: String,
+    /// `$deps`: each module's id and whether it is a dynamic import.
+    pub deps: Vec<(String, bool)>,
+    /// `$version`: none for WordPress's, empty for none.
+    pub version: Option<String>,
+    /// `in_footer`.
+    pub in_footer: bool,
+    /// `fetchpriority`.
+    pub fetchpriority: String,
+}
+
 /// `wp_schedule_event()`'s event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -185,6 +202,12 @@ pub struct State {
     pub assets: Vec<Asset>,
     /// Enqueued handles.
     pub enqueued: Vec<(AssetKind, String)>,
+    /// Registered script modules.
+    pub modules: Vec<RegisteredModule>,
+    /// Enqueued script modules.
+    pub module_queue: Vec<String>,
+    /// `admin.enqueue-media`'s post, once it was called.
+    pub media: Option<Option<u64>>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.
@@ -257,8 +280,17 @@ pub struct State {
     pub nav_menus: Vec<(String, String)>,
     /// Each `register_sidebar()`'s arguments.
     pub sidebars: Vec<String>,
+    /// `register_widget()`s: `id_base`, name, class name, description and
+    /// render callback.
+    pub widgets: Vec<(String, String, String, String, u32)>,
+    /// Page templates a plugin added: file and render callback.
+    pub page_templates: Vec<(String, u32)>,
     /// Image sizes: name, width, height and crop.
     pub image_sizes: Vec<(String, u32, u32, Value)>,
+    /// Block templates registered: name and arguments.
+    pub block_templates: Vec<(String, crate::block_templates::TemplateArgs)>,
+    /// Block template parts registered: name and arguments.
+    pub block_template_parts: Vec<(String, crate::block_templates::PartArgs)>,
     /// `set_post_thumbnail_size()`.
     pub thumbnail: Option<(u32, u32, Value)>,
     /// Editor styles.
@@ -316,6 +348,10 @@ pub struct State {
     pub vars: BTreeMap<String, String>,
     /// What the plugin answered the request with, the last answer kept.
     pub answer: Option<Answer>,
+    /// `add_settings_error()`: the setting, code, message and type of each.
+    pub settings_errors: Vec<(String, String, String, String)>,
+    /// What `settings_errors()` prints: the host's markup for each entry.
+    pub settings_notice: String,
     /// `$wpdb->prefix` (SDK 0.7).
     pub prefix: String,
     /// `$wpdb->get_charset_collate()`.
@@ -330,6 +366,10 @@ pub struct State {
     pub truncated: Vec<String>,
     /// Each term write, as text (SDK 0.8): an insert's IDs are its place.
     pub terms: Vec<String>,
+    /// Each user write, as text (SDK 0.9).
+    pub user_writes: Vec<String>,
+    /// The `WP_Error` code the user writes answer instead of the ID.
+    pub user_refused: Option<String>,
     /// Each statement `$wpdb` ran: its pieces, each a query and its
     /// `prepare()` arguments, or text given as it is.
     pub statements: Vec<Vec<crate::sys::db::Piece>>,
@@ -344,6 +384,9 @@ pub struct State {
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
+    /// Each table's indexes as `SHOW INDEX` lists them: name, columns in
+    /// order and whether unique.
+    pub table_indexes: BTreeMap<String, Vec<crate::sys::db::Index>>,
     /// What `the_content` answers for each post; none for another.
     pub contents: BTreeMap<u64, Vec<u8>>,
     /// What `url_to_postid` answers for each URL; 0 for another.
@@ -352,6 +395,23 @@ pub struct State {
     pub attachments: BTreeMap<u64, Attachment>,
     /// Each post's thumbnail.
     pub thumbnails: BTreeMap<u64, u64>,
+    /// The main query `main-query` reads and changes.
+    pub main_query: MainQuery,
+}
+
+/// The main query as the `main-query` calls leave it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MainQuery {
+    /// The vars, as `set` leaves them.
+    pub vars: BTreeMap<String, Value>,
+    /// The conditional tags that hold.
+    pub flags: BTreeSet<String>,
+    /// Each join: table, alias, key column, columns and whether `LEFT`.
+    pub joins: Vec<(String, String, String, Vec<String>, bool)>,
+    /// Each condition: column, comparison and value.
+    pub wheres: Vec<(String, String, Value)>,
+    /// The order set, if any.
+    pub orderby: Option<Vec<(String, bool)>>,
 }
 
 /// An attachment as the `attachments` calls read it.
@@ -375,7 +435,7 @@ pub enum Answer {
     Sent(u16, Vec<(String, String)>, Vec<u8>),
     /// `redirect`: location, status and `X-Redirect-By`.
     Redirect(String, u16, String),
-    /// `set-404`.
+    /// `set-not-found`.
     NotFound,
     /// `admin.wp-die`: message, title and status.
     Died(String, String, u16),

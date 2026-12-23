@@ -18,9 +18,11 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
+block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
+block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon"]
 core_posts = ["page"]
 post_writes = ["rest", "page"]
@@ -43,6 +45,7 @@ actions = [
   "comment_form_logged_in_after",
   "manage_ext_product_posts_custom_column", "manage_ext_coupon_posts_custom_column",
   "restrict_manage_posts", "quick_edit_custom_box", "bulk_edit_custom_box",
+  "restrict_manage_users", "pre_get_posts",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -53,24 +56,36 @@ filters = [
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
-  "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
+  "ext_posts", "ext_users", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
   "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items", "wp_nav_menu_objects",
-  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "ext_lookups", "ext_random", "ext_constants",
+  "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "views_users", "user_row_actions", "illegal_user_logins", "ext_lookups", "ext_random", "ext_constants",
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
-  "comment_id_fields", "cancel_comment_reply_link",
-  "ext_headers", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
+  "comment_id_fields", "cancel_comment_reply_link", "posts_where", "posts_join", "posts_orderby", "posts_clauses",
+  "ext_headers", "ext_part", "template_include", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
+  "upload_dir", "wp_unique_filename",
   "manage_ext_product_posts_columns", "manage_ext_coupon_posts_columns",
   "manage_edit-ext_product_sortable_columns", "list_table_primary_column", "post_row_actions",
   "bulk_actions-edit-ext_product", "views_edit-ext_product", "disable_months_dropdown",
 ]
 shortcodes = ["ext", "ext_gone"]
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
+
+[widgets]
+registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]
+
+[templates]
+own = ["templates/ext-archive.php"]
+pages = ["ext_shop_page"]
+theme_part = true
+
+[init]
+reads = true
 
 [options]
 read = ["users_can_register"]
@@ -132,9 +147,11 @@ send = [
 profiles = true
 logins = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
+write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
+login_write = true
 
 [database]
-own = ["ext_log"]
+own = ["ext_log", "ext_lookup"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]
 indexes = ["comments.ext_idx_type(comment_type,comment_post_ID)"]

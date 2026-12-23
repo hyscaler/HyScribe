@@ -31,6 +31,7 @@ Mutants that no input tells apart from the code, each searched for one that does
 | `crates/hyscribe-render/src/text_diff.rs` | `up` | Only its first row's count is ever reached: 800,000 random pairs gave no other table |
 | `crates/hyscribe-render/src/site.rs` | `Site::viewer` | The default, a site without users, is a visitor, which is what `Viewer::default()` gives: the mutant returns the same value |
 | `crates/hyscribe-render/src/site.rs` | `Site::extension_scripts` | The default, a site without extensions, prints no script, which is what `vec![]` gives: the mutant returns the same value |
+| `crates/hyscribe-render/src/site.rs` | `Site::registered_templates` | Both `Arc::default()` and `Arc::new(vec![])` return a fresh shared empty vector, as asserted by `registered_templates_come_after_saved_ones_and_files` |
 | `crates/hyscribe-render/src/site.rs` | `Site::post_types`, `Site::taxonomies` | The defaults, a site without extensions, register none, which is what an empty leaked list gives: the mutant returns the same value |
 | `crates/hyscribe-admin/src/dashboard.rs`, `crates/hyscribe-admin/src/admin_bar.rs` | `DashboardSite::extension_widgets`, `BarSite::extension_nodes` | The defaults return empty vectors for a site without extensions, exactly as `vec![]` does |
 | `crates/hyscribe-model/src/hooks.rs` | `Dispatch::shortcode_tags` | The default, a dispatcher whose extensions add no shortcode, lists none, which is what `vec![]` gives: the mutant returns the same value |

@@ -2369,6 +2369,7 @@ fn salt_hmacs_cross_as_hex() {
         ("hmac_sha256_salt[Text(\"b\")]", text("0g")),
         ("hmac_sha256_salt[Text(\"c\")]", text("abc")),
         ("hmac_sha256_salt[Text(\"d\")]", Value::Int(1)),
+        ("hmac_sha256_salt[Text(\"e\")]", text("g0")),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2378,6 +2379,7 @@ fn salt_hmacs_cross_as_hex() {
     let not_hex = |hex: &str| Err(SdkError::Failed(format!("{hex} is not hex")));
     assert_eq!(format::hmac_sha256_salt("b"), not_hex("0g"));
     assert_eq!(format::hmac_sha256_salt("c"), not_hex("abc"));
+    assert_eq!(format::hmac_sha256_salt("e"), not_hex("g0"));
     let not_text = SdkError::Failed("Int(1) is not text".into());
     assert_eq!(format::hmac_sha256_salt("d"), Err(not_text));
 }

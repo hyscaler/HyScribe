@@ -114,9 +114,7 @@ pub trait DashboardSite: PostsSite {
     fn drafts(&self) -> Vec<Post>;
     /// The widgets the active extensions add (SDK 0.9) that the user may
     /// see, in the order added, each with what its callback printed.
-    fn extension_widgets(&self) -> Vec<ExtWidget> {
-        Vec::new()
-    }
+    fn extension_widgets(&self) -> Vec<ExtWidget>;
 }
 
 /// An extension's dashboard widget, as `wp_add_dashboard_widget()` takes it.

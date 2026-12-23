@@ -2481,6 +2481,22 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A callback of a settings page that answers no text prints nothing, and
+/// what stands around it is printed.
+#[test]
+fn a_settings_piece_without_an_answer_prints_nothing() -> Result<(), Fault> {
+    use crate::calls::Piece;
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let pieces = vec![
+        Piece::Markup(b"a".to_vec()),
+        Piece::Call((u32::MAX, "{}".into())),
+        Piece::Markup(b"b".to_vec()),
+    ];
+    assert_eq!(request.pieces(0, "permalink", pieces), b"ab");
+    Ok(())
+}
+
 /// `upload_dir` and `wp_unique_filename` (the manifest's `[uploads] folders`):
 /// a downloadable file is moved into the extension's folder and renamed as
 /// WooCommerce's filters do, and what leaves its folders, the base or a name

@@ -876,7 +876,7 @@ impl Request {
 
     /// What `pieces` print for extension `ext`: the markup, and what each
     /// callback answers within [`MAX_OUTPUT`] bytes.
-    fn pieces(&self, ext: usize, page: &str, pieces: Vec<calls::Piece>) -> Vec<u8> {
+    pub(crate) fn pieces(&self, ext: usize, page: &str, pieces: Vec<calls::Piece>) -> Vec<u8> {
         let mut printed = Vec::new();
         for piece in pieces {
             match piece {

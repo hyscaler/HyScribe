@@ -2636,6 +2636,32 @@ fn dashboard_widgets_are_registered_within_bounds() {
     );
 }
 
+/// Widgets and admin bar items are added in `init` only.
+#[test]
+fn widgets_and_items_are_refused_after_init() {
+    let grants = crate::Grants {
+        dashboard_widgets: ["w".to_string()].into(),
+        bar_nodes: ["n".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied(IN_INIT.into()));
+    let text = |text: &str| text.to_string();
+    let widget = (text("w"), text("T"), 1, text("read"), text(""), text(""));
+    assert_eq!(add_dashboard_widget(state, widget), denied);
+    let node = (
+        text("n"),
+        text(""),
+        text("T"),
+        text("/"),
+        text(""),
+        text("both"),
+        10,
+    );
+    assert_eq!(add_bar_node(state, node), denied);
+}
+
 /// An extension adds at most 16 widgets and 32 admin bar items.
 #[test]
 fn widgets_and_items_are_counted() {

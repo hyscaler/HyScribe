@@ -1121,12 +1121,10 @@ fn a_clock_set_back_holds_no_longer() {
 /// order.
 fn marks(dir: &Path) -> Vec<(u32, u64)> {
     let bytes = std::fs::read(dir.join("stamp")).unwrap();
-    bytes
-        .chunks_exact(12)
-        .map(|mark| {
-            let mark: &[u8; 12] = mark.try_into().unwrap();
-            (count_of(mark), end_of(mark))
-        })
+    let (marks, _) = bytes.as_chunks::<12>();
+    marks
+        .iter()
+        .map(|mark| (count_of(mark), end_of(mark)))
         .collect()
 }
 
@@ -1168,10 +1166,11 @@ wall!(healing);
 fn an_unknown_stamp_holds_the_other_tables_for_the_hold() {
     let dir = tempfile::tempdir().unwrap();
     let (_, writer) = pair(dir.path(), healing::now);
+    let start = 2_000_000_000;
+    healing::set(start);
     std::fs::write(dir.path().join("stamp"), "short").unwrap();
     let changes = posts_changes();
     writer.sending(&changes).unwrap();
-    let start = 1_000_000_000;
     let marks = marks(dir.path());
     assert_eq!(marks.len(), Table::ALL.len());
     for (table, mark) in Table::ALL.into_iter().zip(marks) {

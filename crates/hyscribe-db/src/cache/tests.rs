@@ -612,6 +612,36 @@ fn answers_wait_while_a_commit_may_land() {
     assert_eq!(keep(4), 1);
 }
 
+/// A stamp whose folder is a file cannot be read, which is not idle.
+#[test]
+fn only_a_missing_stamp_is_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(stamp_of(&dir.path().join("stamp")), Ok(None));
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    assert!(stamp_of(&file.join("stamp")).is_err());
+}
+
+/// The mark before a commit forgets nothing of this process's; the answer
+/// to the commit, and an announcement, forget what changed.
+#[test]
+fn only_a_settled_change_is_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = Site::new(Settings {
+        stamp: Some(dir.path().join("stamp")),
+        ..settings(true)
+    });
+    let posts = Tables::NONE.with(Table::Posts);
+    let mut changes = Changes::default();
+    changes.unnamed(Table::Posts);
+    let path = site.sending(&changes).unwrap().unwrap();
+    assert_eq!(site.generation(posts), 0);
+    site.answered(&changes, &path);
+    assert_eq!(site.generation(posts), 1);
+    site.changed(&changes);
+    assert_eq!(site.generation(posts), 2);
+}
+
 /// Each stamp is dated past the last, to the nanosecond, even when the
 /// last is dated ahead of the clock.
 #[test]

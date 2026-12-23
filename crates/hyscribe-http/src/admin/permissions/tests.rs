@@ -571,7 +571,20 @@ async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
         page.contains("value=\"http.hosts:hooks.example\" /> hooks.example</label>"),
         "{page}"
     );
-    // The most hosts.
+    // The most hosts, counting those named already: two are, so sixty-two
+    // more make exactly the most, and one more past them is refused.
+    let named_already = decisions::named_hosts(&found(&plugins)).len();
+    assert_eq!(named_already, 2);
+    let fits: Vec<String> = (0..62).map(|n| format!("g{n}.example")).collect();
+    let (status, to) = with(&fits.join("%0A"), PASSWORD, &approve).await;
+    assert_eq!(status, 302, "{to}");
+    assert_eq!(decisions::named_hosts(&found(&plugins)).len(), 64);
+    let (_, said) = with("one-more.example", PASSWORD, &approve).await;
+    assert!(
+        said.contains("no more than 64 hosts may be named"),
+        "{said}"
+    );
+    assert_eq!(decisions::named_hosts(&found(&plugins)).len(), 64);
     let many: Vec<String> = (0..65).map(|n| format!("h{n}.example")).collect();
     let (_, said) = with(&many.join("%0A"), PASSWORD, &approve).await;
     assert!(

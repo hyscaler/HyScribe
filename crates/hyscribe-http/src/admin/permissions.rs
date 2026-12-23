@@ -356,6 +356,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
                 Decision::Refuse => Standing::Refused,
             },
             cautious: true,
+            page: None,
         });
     }
     let order = |heading: &str| {

@@ -149,6 +149,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             None,
             Arc::default(),
             None,
+            None,
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -342,6 +343,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             None,
             Arc::default(),
             None,
+            None,
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
@@ -530,6 +532,7 @@ async fn a_request_writes_its_posts_as_its_user() {
             None,
             Arc::default(),
             None,
+            None,
         );
         (Arc::new(live), viewer, held)
     };
@@ -701,6 +704,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -798,6 +802,7 @@ async fn requests_go_through_the_site_s_client() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -821,6 +826,7 @@ async fn requests_go_through_the_site_s_client() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
             None,
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
@@ -852,6 +858,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     assert_eq!(
@@ -890,6 +897,7 @@ async fn auth_answers_for_the_logged_in_user() {
         None,
         Arc::default(),
         None,
+        None,
     ));
     let can = async |capability: &'static str| {
         asked(&live, move |live| live.user_can(capability, &[])).await
@@ -919,6 +927,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -943,6 +952,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
@@ -970,6 +980,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -986,6 +997,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
@@ -1010,6 +1022,7 @@ fn user_options_are_the_current_user_s() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
             None,
         )
     };
@@ -1038,6 +1051,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let unserved = Err(UNSERVED.to_string());
@@ -1310,6 +1324,36 @@ async fn an_event_of_an_extension_that_does_not_load_runs_nothing() {
     assert_eq!(write.option_value("ext_ran").await.unwrap(), None);
 }
 
+/// The cron's extensions give `wp_get_schedules()` the recurrences the test
+/// extension's manifest adds, and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cron_gets_the_recurrences_the_extension_adds() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let active = listed(&[text(FILE)]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    let given = (hyscribe_config::Constants::default(), None, None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    let mut found = cron.schedules();
+    found.sort();
+    let wanted = [
+        ("ext_minute".to_string(), 60),
+        ("ext_week".to_string(), 604_800),
+    ];
+    assert_eq!(found, wanted);
+}
+
 /// `is_admin()` is true for hs-admin's requests and wp-admin's PHP files,
 /// not for the front end or wp-admin's static files.
 #[test]
@@ -1406,6 +1450,7 @@ async fn a_query_fails_with_its_statement() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
             None,
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
@@ -1751,6 +1796,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
@@ -1767,6 +1813,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         Some(Secret::new("sk")),
         Arc::default(),
+        None,
         None,
     );
     assert_eq!(
@@ -1795,6 +1842,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let acting = Arc::new(acting);
@@ -1886,6 +1934,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
@@ -1919,6 +1968,7 @@ async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Wr
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     )
 }
@@ -2029,6 +2079,7 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     ));
     let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
@@ -2193,6 +2244,7 @@ async fn a_page_view_reads_on_the_read_session() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let own = BTreeSet::new();
     let read = BTreeSet::from(["options".to_string()]);
@@ -2248,6 +2300,7 @@ async fn an_extension_s_writes_are_counted() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let own = BTreeSet::from(["ext_count".to_string()]);
@@ -2331,6 +2384,7 @@ async fn the_writes_of_another_process_are_counted() {
         None,
         Arc::default(),
         None,
+        None,
     );
     let counted = || live.writes("outside-write");
     let before = counted();
@@ -2354,6 +2408,7 @@ async fn the_writes_of_another_process_are_counted() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     // What the action's call lacks is what the stamp file told.
@@ -2467,6 +2522,7 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
@@ -3075,6 +3131,7 @@ async fn editable_roles_follow_the_site_and_acting_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     ));
     let denied = concat!(

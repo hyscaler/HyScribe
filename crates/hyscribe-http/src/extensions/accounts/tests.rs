@@ -67,6 +67,7 @@ async fn shop(change: impl FnOnce(Site) -> Site) -> Shop {
         None,
         Arc::default(),
         site.sessions.clone(),
+        None,
     );
     Shop {
         site,
@@ -229,7 +230,7 @@ async fn a_role_is_checked_as_it_is_given() {
     asked(&shop.live, |live| {
         live.remove_role("customer").unwrap();
         assert!(
-            live.add_role_from("customer", "C", "administrator")
+            live.add_role_from("customer", "C", "administrator", None)
                 .unwrap()
         );
     })

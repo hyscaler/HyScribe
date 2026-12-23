@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -181,6 +181,8 @@ pub(crate) struct State {
     pub(crate) removed: BTreeSet<(String, u32, i32)>,
     /// Its own shortcodes it removed for this request.
     pub(crate) removed_shortcodes: BTreeSet<String>,
+    /// The registrations the site holds (assets, a theme's setup) it made.
+    pub(crate) sited: AtomicUsize,
     /// What the current call used outside its host calls, which its budget
     /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds them instead.
     pub(crate) meter: Meter,
@@ -210,7 +212,22 @@ pub(crate) struct State {
     /// The extension's installed folder, its package's files.
     pub(crate) folder: PathBuf,
     /// The options `init` read and what each was.
-    pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
+    pub(crate) init_reads: Vec<InitRead>,
+    /// The session a visitor's nonces of its `guest_nonces` actions are
+    /// made for in this request (SDK 0.9).
+    pub(crate) guest: Option<String>,
+}
+
+/// What `init` read, kept to load it again when the answer would differ.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum InitRead {
+    /// An option and what it was.
+    Option(String, Option<hyscribe_phpser::Value>),
+    /// A transient (or a site transient) and what it was.
+    Transient(String, bool, Option<hyscribe_phpser::Value>),
+    /// The extension's `slug` and the count of its writes to tables
+    /// when a statement of its own tables ran.
+    Writes(String, u64),
 }
 
 impl State {
@@ -236,6 +253,7 @@ impl State {
             next_token: 0,
             removed: BTreeSet::new(),
             removed_shortcodes: BTreeSet::new(),
+            sited: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
             prefix: None,
@@ -249,6 +267,7 @@ impl State {
             constants: Arc::default(),
             folder: PathBuf::new(),
             init_reads: Vec::new(),
+            guest: None,
         };
         let mut store = Store::new(engine, state);
         store.limiter(|state| state);

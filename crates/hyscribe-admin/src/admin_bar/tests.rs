@@ -105,6 +105,7 @@ struct Fake {
     names: (&'static str, &'static str),
     moderated: u64,
     avatar: bool,
+    nodes: Vec<ExtNode>,
 }
 
 impl MenuUser for Fake {
@@ -148,6 +149,9 @@ impl BarSite for Fake {
             String::new()
         }
     }
+    fn extension_nodes(&self, _: bool) -> Vec<ExtNode> {
+        self.nodes.clone()
+    }
 }
 
 fn fake() -> Fake {
@@ -158,6 +162,7 @@ fn fake() -> Fake {
         names: ("Ann", "ann"),
         moderated: 1,
         avatar: false,
+        nodes: Vec::new(),
     }
 }
 
@@ -427,4 +432,84 @@ fn classic_front_bars() {
 fn an_unregistered_icon_has_no_span() {
     assert_eq!(admin_bar_icon("core-admin/nothing"), "");
     assert_eq!(admin_bar_icon("Not valid"), "");
+}
+
+/// An extension's items go where their `admin_bar_menu` callbacks run among
+/// core's, by priority, those of one priority after core's, a child under its
+/// parent, and one whose parent is missing is not shown.
+#[test]
+fn extension_items_are_added_by_priority() {
+    let node = |id: &str, parent: &str, priority: i32| ExtNode {
+        id: id.into(),
+        parent: parent.into(),
+        title: format!("T {id}"),
+        href: format!("/{id}/"),
+        priority,
+    };
+    let site = Fake {
+        nodes: vec![
+            node("first", "", 0),
+            node("late", "site-name", 31),
+            node("child", "late", 31),
+            node("orphan", "nowhere", 31),
+            node("middle", "", 60),
+            node("end", "", 10_000),
+        ],
+        ..fake()
+    };
+    let order = |bar: &str, ids: &[&str]| -> Vec<usize> {
+        ids.iter()
+            .map(|id| bar.find(&format!("id='wp-admin-bar-{id}'")).unwrap())
+            .collect()
+    };
+    let bar = admin_bar(&site, &agent(b""), None);
+    let places = order(
+        &bar,
+        &[
+            "my-account",
+            "menu-toggle",
+            "first",
+            "hyscribe",
+            "site-name",
+            "late",
+            "child",
+            "comments",
+            "middle",
+            "new-content",
+        ],
+    );
+    // The account item is in the secondary group, after the rest.
+    let mut sorted = places.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted[0], places[1]);
+    assert!(places[2] > places[1] && places[2] < places[3] && places[3] < places[4]);
+    assert!(places[4] < places[5] && places[5] < places[6] && places[6] < places[7]);
+    // Priority 60 follows Comments (60), as a callback added later does.
+    assert!(places[7] < places[8] && places[8] < places[9]);
+    assert!(bar.contains("<a class='ab-item' role=\"menuitem\" href='/first/'>T first</a>"));
+    assert!(!bar.contains("orphan"));
+    // One of the last priority is the last of the top level items.
+    let last = order(&bar, &["new-content", "end"]);
+    assert!(last[0] < last[1]);
+    let page = FrontPage {
+        theme: PageTheme::Block("theme//index"),
+        edit: None,
+    };
+    let bar = front_bar(&site, &agent(b""), &page);
+    let places = order(
+        &bar,
+        &[
+            "first",
+            "hyscribe",
+            "site-name",
+            "late",
+            "child",
+            "middle",
+            "end",
+            "search",
+        ],
+    );
+    assert!(places[0] < places[1] && places[1] < places[2] && places[2] < places[3]);
+    assert!(places[3] < places[4] && places[4] < places[5] && places[5] < places[7]);
+    assert!(places[6] < places[7]);
 }

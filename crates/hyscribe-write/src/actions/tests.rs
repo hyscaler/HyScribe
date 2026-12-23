@@ -601,7 +601,7 @@ async fn save_actions_fail_at_each_step() {
 async fn writes_fire_php_s_save_actions() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

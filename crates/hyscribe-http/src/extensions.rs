@@ -48,6 +48,8 @@ use hyscribe_write::terms::{
     wp_set_object_terms, wp_update_term,
 };
 use hyscribe_write::users::{UserData, update_login, wp_update_user};
+
+use hyscribe_write::themes::write_theme_mods;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -57,6 +59,7 @@ use crate::uploads::attach::save;
 mod attachments;
 mod dates;
 mod helpers;
+pub(crate) mod main_query;
 mod query;
 mod reads;
 mod site_info;
@@ -88,6 +91,32 @@ const NO_FETCHES: &str = "outbound requests are off";
 
 /// Database work of an extension's host call, run in an action's `Write`.
 use hyscribe_write::actions::Job;
+
+/// The writes extensions made to their tables in this process, by slug, and
+/// the table changes (`dbDelta()`, `DROP`, `TRUNCATE`) of any of them: what
+/// an `init` that read its own tables is loaded again by.
+static WRITES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts a write of the extension `slug`, or a table change for none.
+fn written(slug: Option<&str>) {
+    match slug {
+        Some(slug) => *lock(&WRITES).entry(slug.to_string()).or_default() += 1,
+        None => {
+            CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// A write of an extension's, counted by [`written`] when dropped.
+struct Counted(String);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        written(Some(&self.0));
+    }
+}
 
 /// Where an extension's database calls run.
 enum Through {
@@ -742,6 +771,11 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
     Ok(post_type.with_taxonomies(own.taxonomies.clone()))
 }
 
+/// A database error as the text the host's calls answer with.
+fn shown(error: hyscribe_db::DbError) -> String {
+    error.to_string()
+}
+
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
 }
@@ -1178,17 +1212,27 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String> {
         let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+            Box::pin(
+                async move { add_role_from(write, &role, &name, &from, only.as_deref()).await },
+            )
         }))
     }
 
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String> {
         let (role, from) = (role.to_string(), from.to_string());
+        let only = only.map(<[String]>::to_vec);
         self.ask(Box::new(move |write| {
-            Box::pin(async move { sync_role(write, &role, &from).await })
+            Box::pin(async move { sync_role(write, &role, &from, only.as_deref()).await })
         }))
     }
 
@@ -1436,14 +1480,15 @@ impl hyscribe_ext::Site for Live {
         site.is_some_and(on)
     }
 
-    /// `wp_create_nonce( $action )` for the current user and their session.
-    fn create_nonce(&self, action: &str) -> String {
-        self.nonces(|reads| hyscribe_admin::login::Site::nonce(reads, action))
+    /// `wp_create_nonce( $action )` for the current user and their session,
+    /// a visitor's for `guest` where given.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String {
+        self.nonces(|reads| reads.guest_nonce(action, guest))
             .unwrap_or_default()
     }
 
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8 {
-        let state = self.nonces(|reads| reads.nonce_state(nonce.as_bytes(), action));
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8 {
+        let state = self.nonces(|reads| reads.guest_nonce_state(nonce.as_bytes(), action, guest));
         state.unwrap_or_default()
     }
 
@@ -1515,8 +1560,21 @@ impl hyscribe_ext::Site for Live {
         self.2.asset_call(call)
     }
 
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        self.2.enqueue_media(post)
+    }
+
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        self.2.answer(call)
+        use hyscribe_ext::ThemeCall::{RemoveMod, SetMod};
+        if !matches!(call, SetMod(..) | RemoveMod(_)) {
+            return self.2.answer(call);
+        }
+        self.2.write_mod(call, &|stylesheet, name, mods| {
+            let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
+            self.ask(Box::new(move |write| {
+                Box::pin(async move { write_theme_mods(write, (&theme.0, &theme.1), &mods).await })
+            }))
+        })
     }
 
     fn context(
@@ -1527,6 +1585,14 @@ impl hyscribe_ext::Site for Live {
         use hyscribe_ext::ContextCall::{Conditional, Get, Hash};
         match call {
             Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
+            // Hex, as raw bytes do not cross; never the salt.
+            Get(name, args) if name == "hmac_sha256_salt" => {
+                let data = args.first().map(Value::to_php_string).unwrap_or_default();
+                let signed = self.nonces(|reads| reads.salt_hmac(&data)).flatten();
+                Ok(Value::String(
+                    hyscribe_phpser::bin2hex(&signed.ok_or(UNSERVED)?).into_bytes(),
+                ))
+            }
             Get(name, args) if name == "wp_get_current_user" => {
                 let site = self.2.site().ok_or(UNSERVED)?;
                 let shown = (
@@ -1771,6 +1837,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
+        written(None);
         let queries = queries.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let delta = self.ask(Box::new(move |write| {
@@ -1786,6 +1853,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn drop_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().drop_own(&name).await })
@@ -1793,6 +1861,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn truncate_table(&self, name: &str) -> Result<(), String> {
+        written(None);
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
@@ -1814,6 +1883,9 @@ impl hyscribe_ext::Site for Live {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
+        // Counted when the call ends, whichever way it does.
+        let _counted = (statement.kind() != Kind::Select || statement.locking())
+            .then(|| Counted(slug.to_string()));
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -1843,6 +1915,15 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
+
+    fn writes(&self, slug: &str) -> u64 {
+        let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
+        let outside = match &self.0 {
+            Through::Own(_, db, ..) => db.outside_writes(),
+            Through::Action(_) => 0,
+        };
+        own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A transaction on a connection of the writer's in a page view, none
@@ -1929,8 +2010,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
@@ -1943,8 +2023,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let found = reader.has_table(&table);
-            return tokio::task::block_in_place(|| handle.block_on(found))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(found)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().has_table(&table).await })
@@ -1955,8 +2034,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.indexes(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed))
-                .map_err(|e| e.to_string());
+            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().indexes(&table).await })
@@ -1965,6 +2043,15 @@ impl hyscribe_ext::Site for Live {
 
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
         self.2.the_content(id)
+    }
+
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        main_query::served(name, value, vars, &self.2.posts_per_page())
     }
 
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {
@@ -2626,6 +2713,14 @@ impl Acted {
     /// What went wrong in the extensions so far.
     pub(crate) fn reports(&self) -> Vec<Report> {
         self.request.reports()
+    }
+}
+
+/// An action's writes land when it ends, which counts as a write of every
+/// extension, so one that read its own tables in `init` loads again.
+impl Drop for Acted {
+    fn drop(&mut self) {
+        written(None);
     }
 }
 

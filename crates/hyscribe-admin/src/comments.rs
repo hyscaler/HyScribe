@@ -568,7 +568,7 @@ impl Listing<'_> {
                 .as_ref()
                 .map_or(&comment.author_email, |user| &user.email);
             let avatar = if matches!(&comment.comment_type[..], b"" | b"comment") {
-                comment_avatar(&|name| site.option(name), email, 32)
+                comment_avatar(&|name| site.option(name), (row.user.as_ref(), email), 32)
             } else {
                 Vec::new()
             };

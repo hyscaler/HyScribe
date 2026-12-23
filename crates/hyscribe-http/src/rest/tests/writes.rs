@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 /// The scratch database the writing tests reload.
 pub(super) fn saves() -> Database {
     Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     }
 }
@@ -926,6 +926,7 @@ async fn as_user<T: Send + 'static>(
             cookie_user: user,
             origin: None,
             nonce: Some(nonce.as_bytes()),
+            own_nonce: None,
             host: None,
             now: 0,
             remote_addr: client.0,
@@ -1870,6 +1871,7 @@ async fn refused_writes_are_answered_as_php_answers_them() {
             "user_login_too_long",
             "Username may not be longer than 60 characters.",
         ),
+        ("invalid_username", "Sorry, that username is not allowed."),
         (
             "empty_user_nicename",
             "Cannot create a user with an empty nicename.",
@@ -2782,7 +2784,8 @@ async fn template_writes_past_the_goldens() {
         (771, 1, '<!-- wp:pattern {\"slug\":\"core/x\"} /-->', 'Odd', '', 'publish', 'my-odd', \
         'wp_template', '', '', ''); \
         INSERT INTO wp_term_relationships VALUES (770, 711, 0), (771, 711, 0);\n-- cleanup\n";
-    let _saves = crate::admin::tests::SAVES.lock().await;
+    // Counts hooks fired in the whole process, so no other writing test runs.
+    let _saves = crate::admin::tests::SAVES.alone().await;
     fresh_with(&format!(
         "{}{more}",
         state.split("\n-- cleanup\n").next().unwrap()

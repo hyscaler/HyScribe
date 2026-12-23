@@ -39,6 +39,7 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             callback: 2,
             args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap_or_default(),
             headers: vec!["Nonce".into()],
+            nonce: Some("ext_store".into()),
         };
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
         vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
@@ -62,7 +63,7 @@ impl Site for Fuzzed<'_> {
     fn rest_url(&self, path: &str) -> String {
         format!("http://example.test/index.php?rest_route={path}")
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
+    fn verify_nonce(&self, nonce: &[u8], _: &str) -> bool {
         nonce == b"n"
     }
     fn create_nonce(&self) -> String {
@@ -257,6 +258,7 @@ fuzz_target!(|data: &[u8]| {
         cookie_user: u64::from(header.first().copied().unwrap_or(0) % 3),
         origin: header.get(1..).filter(|origin| !origin.is_empty()),
         nonce: header.get(..1),
+        own_nonce: header.get(1..2),
         remote_addr: header.get(1..).unwrap_or_default(),
         postpass: header.first().is_some_and(|b| b % 2 == 1),
         user_agent: Some(header),

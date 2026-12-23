@@ -11,7 +11,7 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, md5, php_trim, stripslashes};
 use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::formatting::{
-    sanitize_email, sanitize_title, sanitize_user, sanitize_user_strict,
+    lists_login, sanitize_email, sanitize_title, sanitize_user, sanitize_user_strict,
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
@@ -372,6 +372,9 @@ async fn insert(
     if old.is_none() && step!(steps, user_id_by_login(&login)).is_some() {
         return Err(Error::Refused("existing_user_login"));
     }
+    if illegal(steps, &login).await {
+        return Err(Error::Refused("invalid_username"));
+    }
     let nicename = match &data.user_nicename {
         Some(name) if !is_empty_string(name) => sanitize_user_strict(name),
         _ => from_login(&login),
@@ -649,8 +652,8 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
     Ok(true)
 }
 
-/// Whether `login` is in the `illegal_user_logins` filter's list, compared
-/// without case.
+/// Whether the `illegal_user_logins` filter lists `login`, its callbacks
+/// run in the write as every hook of one is.
 async fn illegal(steps: &mut Steps<'_, '_, Error>, login: &[u8]) -> bool {
     const HOOK: &str = "illegal_user_logins";
     if !crate::actions::fired(HOOK) {
@@ -660,14 +663,7 @@ async fn illegal(steps: &mut Steps<'_, '_, Error>, login: &[u8]) -> bool {
         let none = Value::Array(Vec::new());
         Ok::<_, Error>(crate::actions::apply_filters(w, HOOK, none, Vec::new()))
     };
-    // `(array)` of the answer: a list's values, or the answer alone.
-    let listed = match steps.run(listed).await {
-        Value::Array(names) => names.into_iter().map(|(_, name)| name).collect(),
-        name => vec![name],
-    };
-    listed
-        .iter()
-        .any(|name| name.to_php_string().eq_ignore_ascii_case(login))
+    lists_login(&steps.run(listed).await, login)
 }
 
 /// A password reset key kept for a user, for the mail that carries it.

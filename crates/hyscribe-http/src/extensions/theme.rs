@@ -21,7 +21,7 @@ use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::post_status;
-use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
+use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
@@ -30,7 +30,7 @@ use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::site::{ExtensionModules, Request};
 use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
-use hyscribe_render::{avatar_url, the_excerpt, user_name};
+use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
 use super::url_posts::{self, Named};
@@ -115,6 +115,8 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
 const NO_PAGE: &str = "no page is being rendered";
+/// What `wp_enqueue_media()` answers off an hs-admin screen.
+const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
 
 /// The most script modules a request registers, and the most it enqueues.
 const MODULES: usize = 512;
@@ -237,6 +239,18 @@ impl State {
         }
     }
 
+    /// `get_theme_support( 'custom-background', $key )`: the first value
+    /// the theme gave the argument, `''` for one not given, as the defaults
+    /// core adds after the theme's setup leave it.
+    fn background_default(&self, key: &str) -> Value {
+        let added = self
+            .support_args
+            .iter()
+            .filter(|(feature, _)| feature == "custom-background");
+        let mut given = added.filter_map(|(_, args)| args.first()?.get_str(key));
+        given.next().cloned().unwrap_or(Value::String(Vec::new()))
+    }
+
     /// Whether core's own support of `feature` stands: not taken off
     /// since core added it.
     fn core_support(&self, feature: &str) -> bool {
@@ -265,6 +279,9 @@ struct State {
     folder: Option<std::path::PathBuf>,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
+    /// The `posts_per_page` option as stored, which a main query's page
+    /// size is read against.
+    posts_per_page: Vec<u8>,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
     /// The features of [`CORE_SUPPORTS`] `remove_theme_support()` took off.
@@ -291,6 +308,9 @@ struct State {
     /// The site the request's links and reads come from, which holds this
     /// state itself.
     site: Option<(Weak<Site>, Handle)>,
+    /// The theme's mods as `get_theme_mods()` read them, once read, and as
+    /// the request has changed them.
+    mods: Option<Mods>,
     /// The active theme when it is an embedded block theme.
     embedded: Option<Embedded>,
     /// Whether the active theme is an extension, whose setup adds its features.
@@ -301,6 +321,8 @@ struct State {
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
     admin_assets: Vec<AdminAsset>,
+    /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
+    media: Option<Option<u64>>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -327,6 +349,10 @@ impl AdminAsset {
         }
     }
 }
+
+/// Writes a theme's mods: given the stylesheet, the theme's name and the
+/// mods, whether the option changed.
+pub(crate) type ModsWriter<'a> = &'a dyn Fn(&str, &str, &[(Key, Value)]) -> Result<bool, String>;
 
 /// The page a classic theme renders: what its template tags read, and
 /// where its loop is.
@@ -388,6 +414,7 @@ impl Theme {
         let mut state = lock(&self.0);
         state.themes = [site.option("stylesheet"), site.option("template")];
         state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
+        state.posts_per_page = site.raw_option("posts_per_page").to_vec();
         let embedded = state.themes[0] == site.theme.slug();
         state.embedded = embedded.then(|| Embedded::of(&site.theme));
     }
@@ -395,6 +422,11 @@ impl Theme {
     /// The folder the themes' packages are installed in.
     pub(crate) fn in_folder(&self, folder: &std::path::Path) {
         lock(&self.0).folder = Some(folder.to_path_buf());
+    }
+
+    /// The `posts_per_page` option as the request's site stores it.
+    pub(crate) fn posts_per_page(&self) -> Vec<u8> {
+        lock(&self.0).posts_per_page.clone()
     }
 
     /// The active theme is an extension.
@@ -713,6 +745,13 @@ impl Theme {
                 Ok(Value::Null)
             }
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
+            ThemeCall::GetMod(name, default) => self.with_mods(&mut |mods, reads| {
+                let default = default.clone().unwrap_or(Value::Bool(false));
+                mods.get(reads, name, default)
+            }),
+            ThemeCall::Get(name, args) if name == "get_theme_mods" && args.is_empty() => {
+                self.with_mods(&mut |mods, _| Ok(Value::Array(mods.entries().to_vec())))
+            }
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
                 Ok(Value::Bool(self.admin()))
             }
@@ -759,6 +798,86 @@ impl Theme {
         }
     }
 
+    /// The theme's mods over `site`, read once: what the request has
+    /// written holds after. None for mods that cannot be read, as those kept
+    /// under the theme's name.
+    fn held(&self, site: &Site, reads: &Reads<'_>) -> Option<Mods> {
+        if let Some(mods) = lock(&self.0).mods.clone() {
+            return Some(mods);
+        }
+        let theme = (site.option("template"), site.option("stylesheet"));
+        let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
+        Some(lock(&self.0).mods.get_or_insert(read).clone())
+    }
+
+    /// The site the mods are read from: the page's, else the request's.
+    fn mods_site(&self) -> Result<(Arc<Site>, Handle), &'static str> {
+        let page = lock(&self.0).page.clone();
+        match page {
+            Some(page) => Ok((page.site.clone(), page.handle.clone())),
+            None => self.site_handle(),
+        }
+    }
+
+    /// `answer` over the theme's mods, read with the site; no lock is held
+    /// while it runs, as the filters it fires may call back.
+    fn with_mods<T>(
+        &self,
+        answer: &mut dyn FnMut(&Mods, &Reads<'_>) -> Result<T, Unserved>,
+    ) -> Result<T, String> {
+        let (site, handle) = self.mods_site()?;
+        tokio::task::block_in_place(|| {
+            let reads = Reads::new(&site, handle);
+            let answered = match self.held(&site, &reads) {
+                Some(mods) => answer(&mods, &reads),
+                None => Err(Unserved),
+            };
+            reads.finish().map_err(super::failed)?;
+            answered.map_err(|Unserved| UNSERVED.to_string())
+        })
+    }
+
+    /// `set_theme_mod()` or `remove_theme_mod()` of `call`, `write` writing
+    /// the mods PHP writes; the request's mods are what was written.
+    pub(crate) fn write_mod(
+        &self,
+        call: &ThemeCall,
+        write: ModsWriter<'_>,
+    ) -> Result<Value, String> {
+        let logo = lock(&self.0)
+            .supports
+            .iter()
+            .any(|known| known == "custom-logo");
+        let changed = self.with_mods(&mut |mods, reads| {
+            let entries = match call {
+                ThemeCall::SetMod(name, value) => Some(mods.set(name, value.clone())?),
+                ThemeCall::RemoveMod(name) => mods.remove(name, logo)?,
+                _ => return Err(Unserved),
+            };
+            let Some(entries) = entries else {
+                return Ok(None);
+            };
+            // Removing the last, PHP names the theme by `current_theme`,
+            // without it from its headers, which are not read.
+            let name = match entries.is_empty() {
+                true => reads.option("current_theme").ok_or(Unserved)?,
+                false => Vec::new(),
+            };
+            let stylesheet = reads.option("stylesheet").unwrap_or_default();
+            Ok(Some((mods.clone(), entries, name, stylesheet)))
+        })?;
+        let Some((mut mods, entries, name, stylesheet)) = changed else {
+            return Ok(Value::Bool(false));
+        };
+        let (stylesheet, name) = (lossy(&stylesheet), lossy(&name));
+        let written = write(&stylesheet, &name, &entries)?;
+        mods.written(entries);
+        lock(&self.0).mods = Some(mods);
+        Ok(Value::Bool(
+            written || matches!(call, ThemeCall::RemoveMod(_)),
+        ))
+    }
+
     /// `tag` over the page being rendered, its loop's place kept after;
     /// one instance, so the coverage of its paths is counted together.
     fn on_page(
@@ -789,14 +908,24 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let (supports, menus, sidebars) = {
+        let (supports, menus, sidebars, defaults) = {
             let state = lock(&self.0);
             let registered = (state.menus.clone(), state.sidebars.clone());
-            (state.supports.clone(), registered.0, registered.1)
+            let defaults =
+                ["default-color", "default-image"].map(|key| state.background_default(key));
+            (state.supports.clone(), registered.0, registered.1, defaults)
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
             let has_template = |file: &str| shared.files.iter().any(|known| known.file == file);
+            let background = || {
+                if !supported("custom-background") {
+                    return Ok(false);
+                }
+                let mods = self.held(&shared.site, reads).ok_or(Unserved)?;
+                let [color, image] = defaults.clone();
+                mods.custom_background(reads, (color, image))
+            };
             let scope = Scope {
                 theme: &shared.site.theme,
                 site: reads,
@@ -806,6 +935,7 @@ impl Theme {
                 sidebars: &sidebars,
                 theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
                 has_template: &has_template,
+                custom_background: &background,
             };
             tag(classic, &scope)
         })
@@ -840,9 +970,10 @@ impl Theme {
         } else {
             classic.wp_footer()
         };
-        if let Err(failed) = reads.finish() {
-            lock(&page.progress).error.get_or_insert(failed);
-        }
+        let failed = reads.finish().err();
+        let mut progress = lock(&page.progress);
+        progress.error = progress.error.take().or(failed);
+        drop(progress);
         Ok(Value::String(printed))
     }
 
@@ -1108,6 +1239,35 @@ impl Theme {
         }
     }
 
+    /// `wp_enqueue_media()` of an extension on an hs-admin screen (SDK 0.9):
+    /// the styles and scripts it enqueues, in its order among the extension's
+    /// own, and the post it was given for the screen to print the settings;
+    /// once a request, as PHP's `did_action()` guard.
+    pub(crate) fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
+        let mut state = lock(&self.0);
+        if !state.admin {
+            return Err(NO_SCREEN.into());
+        }
+        if state.media.is_some() {
+            return Err("the media modal is enqueued already".into());
+        }
+        state.media = Some(post);
+        let styles = hyscribe_admin::media::MEDIA_STYLES
+            .iter()
+            .map(|handle| AdminAsset::Enqueue(AssetKind::Style, (*handle).into()));
+        let scripts = hyscribe_admin::media::MEDIA_SCRIPTS
+            .iter()
+            .map(|handle| AdminAsset::Enqueue(AssetKind::Script, (*handle).into()));
+        state.admin_assets.extend(styles.chain(scripts));
+        Ok(())
+    }
+
+    /// The post the extensions' `wp_enqueue_media()` was given: none when
+    /// no extension called it.
+    pub(crate) fn media(&self) -> Option<Option<u64>> {
+        lock(&self.0).media
+    }
+
     /// An extension's asset helper (SDK 0.8): on an hs-admin screen kept to
     /// replay, where `wp_*_is()` is not served; on a page, the scripts'
     /// queue and the extensions' own styles.
@@ -1288,7 +1448,7 @@ impl Theme {
                         Value::Int(id) => {
                             let user = u64::try_from(*id).ok().and_then(|id| reads.user(id));
                             let user = user.ok_or(Unserved)?;
-                            avatar_url(&option, &user.email, &user_name(&user), size)
+                            user_avatar_url(&option, &user, size)
                         }
                         Value::String(email) => avatar_url(&option, email, b"", size),
                         _ => return Err(Unserved),

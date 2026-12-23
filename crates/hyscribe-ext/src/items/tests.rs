@@ -34,8 +34,10 @@ fn every_grant_is_an_item() {
         "capabilities.image_sizes:ext_wide",
         "widgets.registers:ext_widget",
         "templates.own:templates/ext-archive.php",
+        "templates.pages:ext_shop_page",
         "templates.theme_part",
         "capabilities.block_templates:404",
+        "capabilities.block_template_parts:checkout-header",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -54,6 +56,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
         "request.client",
+        "init.reads",
         "request.cookies:ext_pref",
         "request.set_cookies:ext_pref",
         "request.script_cookies:ext_c_*",
@@ -203,6 +206,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         client: true,
+        init_reads: true,
         profiles: true,
         logins: true,
         user_meta: one(),
@@ -212,8 +216,11 @@ fn marked() -> Grants {
         image_sizes: one(),
         widgets: one(),
         templates: one(),
+        template_pages: one(),
+        page_ids: std::collections::BTreeMap::new(),
         theme_part: true,
         block_templates: one(),
+        block_template_parts: one(),
         database: Tables {
             own: one(),
             read: one(),
@@ -230,6 +237,13 @@ fn marked() -> Grants {
         script_cookies: one(),
         read_headers: one(),
         send_headers: one(),
+        own_nonce: one(),
+        nonce_action: Some("x".into()),
+        guest_nonces: one(),
+        salt_hmac: true,
+        dashboard_widgets: one(),
+        bar_nodes: one(),
+        core_settings: one(),
         plugin_file: None,
     }
 }
@@ -255,6 +269,8 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
     for &(_, flag) in FLAGS {
         touch(&|g| *flag(g) = true);
     }
+    // The nonce's action is no item: it follows `rest.own_nonce`.
+    all.nonce_action = Some("x".into());
     assert_eq!(all, marked());
     every_field(all.clone(), all.database);
     assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());
@@ -430,7 +446,21 @@ fn every_item_is_described() {
             "the client's address, user agent and referer".into()
         )
     );
+    assert_eq!(
+        said("init.reads"),
+        (
+            "Reads at load",
+            "its own transients and tables, as it loads".into()
+        )
+    );
     assert!(said("users.profiles").1.starts_with("display names"));
+    assert_eq!(
+        said("templates.pages:ext_shop_page"),
+        (
+            "Pages whose template it may take over",
+            "the page the option ext_shop_page holds, once you approve it".into()
+        )
+    );
     assert_eq!(
         said("users.logins"),
         ("Reads of users", "sign in names".into())
@@ -470,6 +500,17 @@ fn every_item_is_described() {
         said("roles.core_capabilities:edit_pages"),
         (heading, "edit_pages".into())
     );
+    assert_eq!(
+        said("rest.own_nonce:ext/store"),
+        (
+            crate::grants::OWN_NONCE,
+            "ext/store: its nonce ext_store in place of X-WP-Nonce".into()
+        )
+    );
+    assert_eq!(
+        said("capabilities.salt_hmac"),
+        ("Signs tokens", crate::grants::SALT_HMAC.into())
+    );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
 }
@@ -490,9 +531,13 @@ fn the_cautious_items() {
         "users.write:nickname",
         "users.login_write",
         "database.personal",
+        "templates.pages:ext_shop_page",
         "database.write:postmeta",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
+        "rest.own_nonce:ext/store",
+        "capabilities.guest_nonces:ext_guest",
+        "capabilities.salt_hmac",
     ] {
         assert!(cautious(item, &holds), "{item}");
     }
@@ -532,4 +577,22 @@ fn named_items_are_those_of_names() {
     assert!(named(LIMITS));
     assert!(!named("capabilities.options"));
     assert!(!named("nothing"));
+}
+
+/// A page's option goes with the option: withholding the option the
+/// extension owns takes the page's template with it, never the extension.
+#[test]
+fn a_page_goes_with_its_option() {
+    let manifest = full(false);
+    let mut approved = of(&manifest);
+    let grants = effective(&manifest, &approved);
+    assert!(grants.template_pages.contains("ext_shop_page"));
+    approved.remove("capabilities.options:ext_shop_page");
+    let grants = effective(&manifest, &approved);
+    assert!(grants.template_pages.is_empty());
+    assert!(!grants.options.contains("ext_shop_page"));
+    assert!(grants.check().is_ok());
+    // The page item alone, with no option, grants nothing.
+    let alone = set(&["templates.pages:ext_shop_page"]);
+    assert!(effective(&manifest, &alone).template_pages.is_empty());
 }

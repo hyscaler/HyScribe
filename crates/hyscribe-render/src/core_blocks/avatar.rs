@@ -8,6 +8,7 @@ use hyscribe_model::{Comment, User};
 use hyscribe_phpser::{Key, Value, bin2hex, is_empty_string, isset, php_trim, rawurlencode};
 use sha2::{Digest, Sha256};
 
+use super::avatar_hooks::{self, Spec, who_email, who_user};
 use super::{Block, Context};
 use crate::style::get_styles;
 
@@ -180,6 +181,9 @@ pub(super) fn get_avatar(
 ) -> Vec<u8> {
     let site = context.site;
     let optimization = context.loading.img(size, size);
+    if avatar_hooks::attached() {
+        return filtered(context, subject, (size, alt, class, extra), &optimization);
+    }
     if !shows_avatars(&|name| site.option(name)) {
         return Vec::new();
     }
@@ -205,6 +209,81 @@ pub(super) fn get_avatar(
         }
     }
     img(alt, (&url, &url2x, found), size, class, &extra)
+}
+
+/// [`get_avatar`] while an extension has a callback on one of the avatar
+/// filters.
+fn filtered(
+    context: &Context<'_>,
+    subject: &Subject<'_>,
+    (size, alt, class, extra): (i64, &[u8], &str, &str),
+    optimization: &crate::media::Optimization,
+) -> Vec<u8> {
+    let site = context.site;
+    let (user, has_avatars) = match subject {
+        Subject::User(user) => (user.clone(), true),
+        Subject::Comment(comment) => (
+            (comment.user_id != 0)
+                .then(|| site.user(comment.user_id))
+                .flatten(),
+            matches!(
+                &comment.comment_type[..],
+                b"" | b"comment" | b"note" | b"reaction"
+            ),
+        ),
+    };
+    let (who, email, name) = match (&user, subject) {
+        (Some(user), _) => (who_user(user.id), user.email.clone(), user_name(user)),
+        (None, Subject::Comment(comment)) => (
+            who_email(&comment.author_email),
+            comment.author_email.clone(),
+            comment.author.clone(),
+        ),
+        (None, Subject::User(_)) => (who_user(0), Vec::new(), Vec::new()),
+    };
+    avatar_hooks::get_avatar(&Spec {
+        option: &|name| site.option(name),
+        who,
+        email: &email,
+        name: &name,
+        has_avatars,
+        size,
+        default: "",
+        alt,
+        class,
+        extra,
+        loading: [
+            optimization.loading,
+            optimization.fetchpriority,
+            optimization.decoding,
+        ],
+        force_default: false,
+        force_display: false,
+    })
+}
+
+/// A spec for the admin's avatars: lazy, with no alternative text or class.
+fn admin_spec<'a>(
+    option: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    who: (Value, &'a [u8], &'a [u8]),
+    size: i64,
+    default: &'a str,
+) -> Spec<'a> {
+    Spec {
+        option,
+        who: who.0,
+        email: who.1,
+        name: who.2,
+        has_avatars: true,
+        size,
+        default,
+        alt: b"",
+        class: "",
+        extra: "",
+        loading: [Some("lazy"), None, Some("async")],
+        force_default: false,
+        force_display: false,
+    }
 }
 
 /// `get_option( 'show_avatars' )`.
@@ -245,10 +324,14 @@ fn img(
 /// `get_avatar( $user_id, $size )` in the admin, where avatars load lazily:
 /// empty when the site shows none.
 pub fn user_avatar(option: &dyn Fn(&str) -> Option<Vec<u8>>, user: &User, size: i64) -> Vec<u8> {
+    let name = user_name(user);
+    if avatar_hooks::attached() {
+        let who = (who_user(user.id), &user.email[..], &name[..]);
+        return avatar_hooks::get_avatar(&admin_spec(option, who, size, ""));
+    }
     if !shows_avatars(option) {
         return Vec::new();
     }
-    let name = user_name(user);
     let (url, found) = gravatar(option, &user.email, &name, size, false);
     let (url2x, _) = gravatar(option, &user.email, &name, size.saturating_mul(2), false);
     img(
@@ -261,12 +344,17 @@ pub fn user_avatar(option: &dyn Fn(&str) -> Option<Vec<u8>>, user: &User, size: 
 }
 
 /// `get_avatar( $comment, $size, 'mystery' )` in the admin, for the
-/// commenter's `email`: empty when the site shows none.
+/// commenter's `user` and `email`: empty when the site shows none.
 pub fn comment_avatar(
     option: &dyn Fn(&str) -> Option<Vec<u8>>,
-    email: &[u8],
+    (user, email): (Option<&User>, &[u8]),
     size: i64,
 ) -> Vec<u8> {
+    if avatar_hooks::attached() {
+        let who = user.map_or_else(|| who_email(email), |user| who_user(user.id));
+        let spec = admin_spec(option, (who, email, b""), size, "mystery");
+        return avatar_hooks::get_avatar(&spec);
+    }
     if !shows_avatars(option) {
         return Vec::new();
     }
@@ -313,6 +401,15 @@ pub fn default_avatar(
             }
         })
         .collect();
+    if avatar_hooks::attached() {
+        let who = (who_email(email), email, &name[..]);
+        let spec = Spec {
+            force_default: true,
+            force_display: true,
+            ..admin_spec(option, who, size, default)
+        };
+        return avatar_hooks::get_avatar(&spec);
+    }
     let (url, _) = gravatar(&chosen, email, &name, size, true);
     let (url2x, _) = gravatar(&chosen, email, &name, size.saturating_mul(2), true);
     img(
@@ -331,12 +428,39 @@ pub fn avatar_url(
     name: &[u8],
     size: i64,
 ) -> Vec<u8> {
-    gravatar(option, email, name, size, false).0
+    url_of(option, (who_email(email), email, name), size, false)
+}
+
+/// `get_avatar_url( $user_id, array( 'size' => $size ) )`.
+pub fn user_avatar_url(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+    user: &User,
+    size: i64,
+) -> Vec<u8> {
+    let name = user_name(user);
+    url_of(option, (who_user(user.id), &user.email, &name), size, false)
 }
 
 /// `get_avatar_url( '', array( 'size' => $size, 'force_default' => true ) )`.
 pub fn forced_avatar_url(option: &dyn Fn(&str) -> Option<Vec<u8>>, size: i64) -> Vec<u8> {
-    gravatar(option, b"", b"", size, true).0
+    url_of(option, (who_email(b""), b"", b""), size, true)
+}
+
+/// The URL of one avatar, through the filters while an extension has one.
+fn url_of(
+    option: &dyn Fn(&str) -> Option<Vec<u8>>,
+    (who, email, name): (Value, &[u8], &[u8]),
+    size: i64,
+    force: bool,
+) -> Vec<u8> {
+    if avatar_hooks::attached() {
+        let spec = Spec {
+            force_default: force,
+            ..admin_spec(option, (who, email, name), size, "")
+        };
+        return avatar_hooks::get_avatar_url(&spec);
+    }
+    gravatar(option, email, name, size, force).0
 }
 
 /// The name a user's avatar initials come from.
@@ -366,7 +490,10 @@ fn avatar_data(context: &Context<'_>, subject: &Subject<'_>, size: i64) -> Optio
         Subject::User(user) => user.clone(),
         Subject::Comment(comment) => {
             // is_avatar_comment_type( get_comment_type( $comment ) )
-            if !matches!(&comment.comment_type[..], b"" | b"comment" | b"note") {
+            if !matches!(
+                &comment.comment_type[..],
+                b"" | b"comment" | b"note" | b"reaction"
+            ) {
                 return None;
             }
             (comment.user_id != 0)
@@ -404,14 +531,32 @@ fn gravatar(
         b"gravatar_default" => default.clear(),
         _ => {}
     }
-    let rating = option("avatar_rating")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let hash = if is_empty_string(email) {
+    let rating = option("avatar_rating").unwrap_or_default();
+    let hash = email_hash(email);
+    let url = gravatar_url(&hash, name, size, &default, force, &rating);
+    (url, !hash.is_empty())
+}
+
+/// The SHA-256 of an address as `get_avatar_data()` hashes it, nothing for none.
+pub(super) fn email_hash(email: &[u8]) -> String {
+    if is_empty_string(email) {
         String::new()
     } else {
         bin2hex(&Sha256::digest(php_trim(email).to_ascii_lowercase()))
-    };
+    }
+}
+
+/// The URL `get_avatar_data()` builds from the hash of an address, the
+/// size, the (normalised) default, whether to force it and the rating.
+pub(super) fn gravatar_url(
+    hash: &str,
+    name: &[u8],
+    size: i64,
+    default: &[u8],
+    force: bool,
+    rating: &[u8],
+) -> Vec<u8> {
+    let rating = rating.to_ascii_lowercase();
     let mut url = format!(
         "https://secure.gravatar.com/avatar/{hash}?s={}",
         data_size(size)
@@ -423,7 +568,7 @@ fn gravatar(
             url.extend(rawurlencode(value));
         }
     };
-    arg("d", &default);
+    arg("d", default);
     if force {
         arg("f", b"y");
     }
@@ -431,7 +576,7 @@ fn gravatar(
     if default == b"initials" && !name.is_empty() {
         arg("initials", &initials(name));
     }
-    (url, !hash.is_empty())
+    url
 }
 
 /// The initials `get_avatar_data()` sends: the first two characters of a

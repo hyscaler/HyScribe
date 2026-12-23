@@ -161,7 +161,7 @@ fn salts_and_nonces_match_php() {
         }
         let owned = constants(f[1]);
         let salt = wp_salt("nonce", &borrowed(&owned), |_| None).unwrap();
-        let (user, token) = (f[2].parse().unwrap(), unhex(f[3]));
+        let (user, token) = (f[2].parse::<u64>().unwrap(), unhex(f[3]));
         let action = String::from_utf8(unhex(f[4])).unwrap();
         let tick: i64 = f[5].parse().unwrap();
         assert_eq!(
@@ -177,6 +177,69 @@ fn salts_and_nonces_match_php() {
         assert_eq!(verify(b"0", tick), 0);
     }
     assert_eq!(golden.lines().count(), 148);
+}
+
+/// Every case of `reference/auth/plugin-tokens-golden.php`: a token's HMAC
+/// under `'@' . wp_salt()`, and a visitor's nonces made for the subject
+/// `nonce_user_logged_out` answers for the actions of its prefix, the
+/// user's ID for any other action and for a logged in user.
+#[test]
+fn plugin_tokens_match_php() {
+    use hyscribe_phpser::json_decode;
+    let golden = include_str!("../tests/golden/plugin-tokens.tsv");
+    let entries = |hex: &str| -> Vec<(String, Vec<u8>)> {
+        let decoded = json_decode(&unhex(hex)).unwrap();
+        let entries = decoded.as_array().unwrap_or_default();
+        let entry = |(k, v): &(hyscribe_phpser::Key, hyscribe_phpser::Value)| {
+            (
+                String::from_utf8(k.to_php_string()).unwrap(),
+                v.to_php_string(),
+            )
+        };
+        entries.iter().map(entry).collect()
+    };
+    let (mut hmacs, mut guests) = (0, 0);
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let owned = entries(f[1]);
+        let constants: Vec<(&str, &[u8])> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        if f[0] == "hmac" {
+            let options = entries(f[2]);
+            let option = |name: &str| {
+                let found = options.iter().find(|(key, _)| key == name);
+                found.map(|(_, value)| value.clone())
+            };
+            let ours =
+                wp_salt("auth", &constants, option).map(|salt| salt_hmac(&unhex(f[3]), &salt));
+            let php = (f[4] != "~").then(|| unhex(f[4]));
+            assert_eq!(ours, php, "{line}");
+            hmacs += 1;
+            continue;
+        }
+        let salt = wp_salt("nonce", &constants, |_| None).unwrap();
+        let subject = String::from_utf8(unhex(f[2])).unwrap();
+        let (user, token): (u64, _) = (f[3].parse().unwrap(), unhex(f[4]));
+        let action = String::from_utf8(unhex(f[5])).unwrap();
+        let tick: i64 = f[6].parse().unwrap();
+        let ours = if user == 0 && action.starts_with("ext_guest") {
+            create_nonce(&salt, tick, &action, &subject, &token)
+        } else {
+            create_nonce(&salt, tick, &action, user, &token)
+        };
+        assert_eq!(ours, f[7], "{line}");
+        let verify =
+            |nonce: &[u8]| verify_nonce(nonce, &salt, tick, &action, subject.as_str(), &token);
+        assert_eq!(
+            verify(f[7].as_bytes()) == 1,
+            user == 0 && action.starts_with("ext_guest"),
+            "{line}"
+        );
+        guests += 1;
+    }
+    assert_eq!((hmacs, guests), (25, 15));
 }
 
 /// A plugin's scheme never gives a salt of the login cookies or the nonces.

@@ -15,7 +15,7 @@ use hyscribe_phpser::{
     maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::formatting::{
-    is_email, sanitize_text_field, sanitize_user, sanitize_user_strict,
+    illegal_user_login, is_email, sanitize_text_field, sanitize_user, sanitize_user_strict,
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -189,6 +189,8 @@ async fn edit_user(
         let login = php_trim(user.user_login.as_deref().unwrap_or_default());
         let taken = write.user_id_by_login(&sanitize_user(login)).await?;
         wrong |= taken.is_some();
+        // The login `illegal_user_logins` lists.
+        wrong |= illegal_user_login(user.user_login.as_deref().unwrap_or_default());
     }
     let email = user.user_email.as_deref().unwrap_or_default();
     wrong |= is_empty_string(email);

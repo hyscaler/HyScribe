@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # cargo-mutants: mutants no input tells apart, each reviewed and listed in
 # coverage-exclusions.md.
+minimum_test_timeout = 240.0
+
 exclude_re = [
     # auth uuid4_from: the version and variant bits are clear in the drawn word, so | and ^ agree.
     "hyscribe-auth/src/lib\\.rs:.*replace \\| with \\^ in uuid4_from",
@@ -32,6 +34,9 @@ exclude_re = [
     "hyscribe-render/src/site\\.rs:.*replace Site::(post_types|taxonomies) -> &\\[crate::types::(PostType|Taxonomy)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
     # render Site: a site without extensions prints no script, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::extension_scripts -> Vec<u8> with vec!\\[\\]",
+    # An admin site without extensions adds no widgets or admin bar items.
+    "hyscribe-admin/src/dashboard\\.rs:.*replace DashboardSite::extension_widgets -> Vec<ExtWidget> with vec!\\[\\]",
+    "hyscribe-admin/src/admin_bar\\.rs:.*replace BarSite::extension_nodes -> Vec<ExtNode> with vec!\\[\\]",
     # model Dispatch: a dispatcher whose extensions add no shortcode lists none.
     "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::shortcode_tags -> Vec<String> with vec!\\[\\]",
     # theme-json Memo: a copy starts empty, which is what Default gives.

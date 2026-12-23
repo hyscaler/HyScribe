@@ -139,8 +139,13 @@ impl Site for Oracle {
             format!("{SITE}/index.php?rest_route={path}")
         }
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
-        nonce == b"%nonce%"
+    /// The user's `wp_rest` nonce, and an extension's own nonce of any
+    /// other action.
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
+        match action {
+            "wp_rest" => nonce == b"%nonce%",
+            _ => nonce == b"%ownnonce%",
+        }
     }
     fn create_nonce(&self) -> String {
         "%nonce%".into()
@@ -379,6 +384,11 @@ pub(super) fn serve_with(site: &dyn Site, case: &RestCase) -> Served {
             None
         },
         nonce: (user != 0 && !flag("nononce")).then_some(b"%nonce%"),
+        own_nonce: if flag("ownnonce") {
+            Some(b"%ownnonce%")
+        } else {
+            flag("badnonce").then_some(b"0000000000")
+        },
         remote_addr: b"",
         postpass: false,
         user_agent: None,

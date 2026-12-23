@@ -607,11 +607,17 @@ fn the_parent_selector_is_bounded_and_needs_page_attributes() {
     );
     for (args, offered) in [
         (
-            r#"{"hierarchical":true,"supports":["title","page-attributes"]}"#,
+            r#"{"show_ui":true,"hierarchical":true,"supports":["title","page-attributes"]}"#,
             true,
         ),
-        (r#"{"hierarchical":true,"supports":["title"]}"#, false),
-        (r#"{"supports":["title","page-attributes"]}"#, false),
+        (
+            r#"{"show_ui":true,"hierarchical":true,"supports":["title"]}"#,
+            false,
+        ),
+        (
+            r#"{"show_ui":true,"supports":["title","page-attributes"]}"#,
+            false,
+        ),
     ] {
         assert_eq!(
             has_parent_selector(&kind(args, Vec::new())),

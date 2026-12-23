@@ -106,6 +106,14 @@ async fn the_extension_s_lists_are_php_s() {
         ("taxonomy=ext_product_cat&term=shirts", true),
         ("ext_product_cat=summer", false),
         ("taxonomy=ext_product_cat&term=nothing", false),
+        (
+            "ext_product_cat=shirts&taxonomy=ext_product_tag&term=summer",
+            true,
+        ),
+        (
+            "ext_product_cat=shirts&taxonomy=ext_product_tag&term=shirts",
+            false,
+        ),
     ] {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         let response = live(&site, &uri, &cookies).await;
@@ -114,12 +122,7 @@ async fn the_extension_s_lists_are_php_s() {
         assert_eq!(page.contains("Blue Shirt"), shown, "{query}");
         assert!(!page.contains("Red Hat"), "{query}");
     }
-    for query in [
-        "ext_product_cat=shirts,summer",
-        "ext_product_cat=a%2Fb",
-        "ext_product_cat=shirts&taxonomy=ext_product_tag&term=summer",
-        "taxonomy=ext_product_tag&term=summer&ext_product_cat=shirts",
-    ] {
+    for query in ["ext_product_cat=shirts,summer", "ext_product_cat=a%2Fb"] {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
     }

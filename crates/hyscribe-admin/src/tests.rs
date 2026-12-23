@@ -355,6 +355,11 @@ impl Role {
         self.variant().starts_with("pssl") || self.variant().starts_with("u3ssl")
     }
 
+    /// A variant of `reference/menus/golden.sh`.
+    pub(crate) fn menus(&self) -> Option<crate::nav_menus::tests::Menus> {
+        crate::nav_menus::tests::Menus::of(self.variant())
+    }
+
     /// A variant of `reference/media/golden.sh` or
     /// `reference/attachment-edit/golden.sh` over the Theme Test Data.
     fn ttd(&self) -> bool {
@@ -759,6 +764,9 @@ impl Role {
 
     /// The posts and pages of the variant.
     fn posts(&self) -> Vec<hyscribe_model::Post> {
+        if let Some(menus) = self.menus() {
+            return menus.posts();
+        }
         if self.ttd() {
             return crate::media::content::posts();
         }
@@ -934,10 +942,16 @@ impl CapabilityData for Role {
 
 impl crate::terms::TermsSite for Role {
     fn list_terms(&self, query: &hyscribe_model::TermQuery) -> Vec<hyscribe_model::Term> {
+        if let Some(menus) = self.menus() {
+            return menus.list_terms(query);
+        }
         TERM_QUERIES.with_borrow_mut(|queries| queries.push(query.clone()));
         crate::terms::content::query(self.all_terms(&query.taxonomy), query)
     }
     fn count_terms(&self, taxonomy: &str, search: Option<&str>) -> u64 {
+        if let Some(menus) = self.menus() {
+            return menus.count_terms(taxonomy, search);
+        }
         let query = hyscribe_model::TermQuery {
             taxonomy: taxonomy.into(),
             search: search.map(String::from),
@@ -947,6 +961,11 @@ impl crate::terms::TermsSite for Role {
     }
     fn term_link(&self, term: &hyscribe_model::Term, taxonomy: &str) -> String {
         match taxonomy {
+            "post_format" => format!(
+                "{}/?post_format={}",
+                self.site(),
+                String::from_utf8_lossy(&term.slug).replace("post-format-", "")
+            ),
             "category" => format!("{}/?cat={}", self.site(), term.id),
             _ => format!(
                 "{}/?tag={}",
@@ -965,7 +984,7 @@ impl MenuUser for Role {
         crate::widgets::classic_screen(self)
     }
     fn classic_menus(&self) -> bool {
-        crate::widgets::WidgetsSite::supports(self, "widgets")
+        crate::nav_menus::supported(self)
     }
     fn moderated_comments(&self) -> u64 {
         match self.variant() {
@@ -1113,6 +1132,9 @@ impl PageSite for Role {
         actions.chain(fields).collect()
     }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(value) = self.menus().and_then(|menus| menus.user_option(name)) {
+            return Some(value);
+        }
         if let Some(set) = crate::widgets::tests::user_option(self.variant(), name) {
             return Some(set.to_vec());
         }
@@ -2039,6 +2061,9 @@ impl crate::posts::PostsSite for Role {
         Capabilities::load(self, "wp_", 1).has_cap(&known, cap, &[id])
     }
     fn permalink(&self, post: &hyscribe_model::Post) -> String {
+        if self.menus().is_some_and(|menus| menus.front(post)) {
+            return format!("{SITE}/");
+        }
         if self.variant() == "front" && post.id == 316 {
             return format!("{SITE}/");
         }
@@ -2076,6 +2101,9 @@ impl crate::posts::PostsSite for Role {
         2 << 20
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(value) = self.menus().and_then(|menus| menus.option(name)) {
+            return Some(value);
+        }
         if name == "sticky_posts" && (self.listing() || self.variant() == "empty") {
             return Some(b"a:2:{i:0;i:304;i:1;i:306;}".to_vec());
         }
@@ -2148,6 +2176,9 @@ impl crate::posts::PostsSite for Role {
     }
     /// The fixture's Uncategorized for posts 1 to 99.
     fn post_terms(&self, post: &hyscribe_model::Post, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        if let Some(menus) = self.menus() {
+            return menus.post_terms(post, taxonomy);
+        }
         if self.listing() {
             return crate::posts::content::post_terms(post, taxonomy);
         }
@@ -2163,6 +2194,9 @@ impl crate::posts::PostsSite for Role {
         }]
     }
     fn meta(&self, post: &hyscribe_model::Post, key: &str) -> Option<Vec<u8>> {
+        if let Some(menus) = self.menus() {
+            return menus.meta(post, key);
+        }
         if self.variant().starts_with("h9icon") {
             return icon_meta(post.id, key);
         }
@@ -2254,6 +2288,9 @@ impl crate::posts::PostsSite for Role {
         authors
     }
     fn list_posts(&self, query: &hyscribe_model::PostQuery) -> (Vec<hyscribe_model::Post>, u64) {
+        if let Some(menus) = self.menus() {
+            return menus.list_posts(query);
+        }
         if self.variant() == "s2nopages" && query.post_types == ["page"] {
             return (Vec::new(), 0);
         }
@@ -2481,4 +2518,12 @@ fn a_back_link_follows_the_message() {
     let back = "<div class=\"wp-die-message\"><p>m</p></div>\n<p><a href='javascript:history.back()'>&laquo; Back</a></p></body>";
     assert!(page.contains(back), "{page}");
     assert!(page.contains("<title>T</title>"));
+}
+
+impl crate::nav_menus::MenusSite for Role {
+    fn registered_menus(&self) -> Vec<(String, String)> {
+        self.menus()
+            .map(|menus| menus.registered())
+            .unwrap_or_default()
+    }
 }

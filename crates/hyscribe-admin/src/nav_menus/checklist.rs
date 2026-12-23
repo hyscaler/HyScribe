@@ -631,3 +631,102 @@ pub fn quick_search(site: &dyn MenusSite, asked: &Asked) -> String {
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes<'a>(asked: &'a Asked<'a>) -> Boxes<'a> {
+        Boxes {
+            asked,
+            uri: "/hs-admin/nav-menus?menu=1",
+            selected: Some(1),
+            off: "",
+        }
+    }
+
+    fn asked() -> Asked<'static> {
+        Asked {
+            get: &[],
+            post: &[],
+            referer: None,
+            uri: b"/hs-admin/nav-menus",
+            home: "http://127.0.0.1:8081",
+            user: 1,
+            now: 0,
+            ip: b"",
+            agent: b"",
+        }
+    }
+
+    /// `paginate_links()`: nothing below two pages, the current page a span,
+    /// the first, last and the two either side of it links, a gap one
+    /// ellipsis, and the neighbouring pages' arrows.
+    #[test]
+    fn pages_are_linked_as_php_links_them() {
+        let asked = asked();
+        let boxes = boxes(&asked);
+        let links = |pages, current| boxes.page_links(("taxonomy", "post_tag"), pages, current);
+        assert_eq!(links(0, 1), "");
+        assert_eq!(links(1, 1), "");
+        let marks = |pages, current| -> Vec<String> {
+            let html = links(pages, current);
+            let html = html.replace("<span class=\"screen-reader-text\">Page</span> ", "");
+            let mut marks = Vec::new();
+            for part in html.split('\n') {
+                let text = part.rsplit_once("</").map_or(part, |(text, _)| text);
+                let text = text.rsplit('>').next().unwrap_or_default();
+                let kind = if part.contains("current") {
+                    format!("[{text}]")
+                } else if part.contains("dots") {
+                    "...".into()
+                } else if part.contains("prev") {
+                    "<".into()
+                } else if part.contains("next") {
+                    ">".into()
+                } else {
+                    text.into()
+                };
+                marks.push(kind);
+            }
+            marks
+        };
+        assert_eq!(marks(2, 1), ["[1]", "2", ">"]);
+        assert_eq!(marks(2, 2), ["<", "1", "[2]"]);
+        assert_eq!(marks(7, 1), ["[1]", "2", "3", "...", "7", ">"]);
+        assert_eq!(marks(7, 4), ["<", "1", "2", "3", "[4]", "5", "6", "7", ">"]);
+        assert_eq!(
+            marks(9, 5),
+            ["<", "1", "...", "3", "4", "[5]", "6", "7", "...", "9", ">"]
+        );
+        assert_eq!(marks(3, 0), ["1", "...", "3"]);
+    }
+
+    /// An item of a menu is its own, saved when its object is, and what is
+    /// listed to add is never saved: its ID is 0, as is that of an object 0.
+    #[test]
+    fn an_item_is_saved_only_with_an_object() {
+        let asked = asked();
+        let boxes = boxes(&asked);
+        let db_id = |item: &Item, placeholder| {
+            let html = boxes.check(item, placeholder);
+            let from = html.find("menu-item-db-id\" name=\"").unwrap();
+            let value = html.get(from..).unwrap().split("value=\"").nth(1).unwrap();
+            value.split('"').next().unwrap().to_string()
+        };
+        let item = |object: &[u8]| Item {
+            id: 5,
+            own: true,
+            object_id: object.to_vec(),
+            ..Item::default()
+        };
+        assert_eq!(db_id(&item(b"3"), -1), "5");
+        assert_eq!(db_id(&item(b"0"), -1), "0");
+        assert_eq!(db_id(&item(b"-9"), -1), "0");
+        let listed = Item {
+            id: 5,
+            ..Item::default()
+        };
+        assert_eq!(db_id(&listed, -1), "0");
+    }
+}

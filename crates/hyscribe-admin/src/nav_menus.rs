@@ -241,10 +241,9 @@ pub enum Shown {
 
 /// Whether the site has a published page.
 fn published_page(site: &dyn MenusSite) -> bool {
+    // A status is counted only for pages that have it.
     let counts = site.status_counts("page", None);
-    counts
-        .iter()
-        .any(|(status, count)| status == "publish" && *count > 0)
+    counts.iter().any(|(status, _)| status == "publish")
 }
 
 /// The view of the request `asked`, after its action left `done`.
@@ -1189,3 +1188,6 @@ pub fn added_items(site: &dyn MenusSite, ids: &[u64]) -> String {
         .collect();
     edit_items(site, &items, None).0
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -171,6 +171,14 @@ impl Dispatch for Recorder {
             .unwrap_or_else(PoisonError::into_inner)
             .push(line);
     }
+
+    /// PHP's `all` hook runs before the callbacks of any priority, so the
+    /// action is noted by the part that starts the range.
+    fn action_between(&self, hook: &str, args: &[Value], (from, _): (i32, i32)) {
+        if from == i32::MIN && self.attached(hook) {
+            self.action(hook, args);
+        }
+    }
 }
 
 fn text_value(text: &str) -> Value {

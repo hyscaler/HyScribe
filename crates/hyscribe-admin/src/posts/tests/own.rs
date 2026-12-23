@@ -839,7 +839,7 @@ fn the_title_without_the_primary_column_has_no_row_actions() {
     });
     assert!(printed.contains("title column-title"), "{printed}");
     assert!(printed.contains("column-primary"), "{printed}");
-    let title = &printed[printed.find("column-title").unwrap()..];
-    let title = &title[..title.find("</th>").unwrap()];
+    let (_, title) = printed.split_once("column-title").unwrap();
+    let (title, _) = title.split_once("</th>").unwrap();
     assert!(!title.contains("row-actions"), "{title}");
 }

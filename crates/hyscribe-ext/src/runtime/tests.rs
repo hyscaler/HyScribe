@@ -1078,7 +1078,7 @@ fn the_admin_surfaces_follow_ext_admin() {
     approve(&runtime);
     let active = files(&[FILE]);
     let bare = runtime.request(&active, None, site()).0.unwrap();
-    assert!(bare.widgets().is_empty() && bare.bar_nodes().is_empty());
+    assert!(bare.dashboard_widgets().is_empty() && bare.bar_nodes().is_empty());
     assert!(bare.settings_sections("permalink").is_empty());
     assert!(bare.settings_fields("permalink", "optional").is_empty());
     let on = TestSite::new();
@@ -1086,7 +1086,7 @@ fn the_admin_surfaces_follow_ext_admin() {
     let site: Arc<dyn Site> = on.clone();
     let request = runtime.request(&active, None, site).0.unwrap();
     let widgets: Vec<_> = request
-        .widgets()
+        .dashboard_widgets()
         .into_iter()
         .map(|(ext, w)| (ext, w.id, w.title, w.capability, w.context, w.priority))
         .collect();
@@ -1191,7 +1191,7 @@ fn a_withheld_admin_surface_is_left_out() {
         let (request, reports) = runtime.request(&files(&[FILE]), None, site);
         assert!(reports.is_empty(), "{item}: {reports:?}");
         let request = request.unwrap();
-        let widgets = request.widgets().len();
+        let widgets = request.dashboard_widgets().len();
         let nodes = request.bar_nodes().len();
         let printed = request.settings_sections("permalink").len()
             + request.settings_fields("permalink", "optional").len();

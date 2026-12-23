@@ -3873,7 +3873,7 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
 }
 
 /// The most dashboard widgets and admin bar items an extension adds.
-const MAX_WIDGETS: usize = 16;
+const MAX_DASHBOARD_WIDGETS: usize = 16;
 const MAX_BAR_NODES: usize = 32;
 
 /// The longest title, in bytes of markup, a widget or an item has, and the
@@ -3925,13 +3925,17 @@ fn add_dashboard_widget(
         return invalid("a widget's priority is high, core, default or low");
     }
     let registered = state.registering()?;
-    if registered.widgets.iter().any(|added| added.id == id) {
+    if registered
+        .dashboard_widgets
+        .iter()
+        .any(|added| added.id == id)
+    {
         return Err(SdkError::Invalid(format!("widget {id} is added")));
     }
-    if registered.widgets.len() >= MAX_WIDGETS {
+    if registered.dashboard_widgets.len() >= MAX_DASHBOARD_WIDGETS {
         return invalid("an extension adds at most 16 dashboard widgets");
     }
-    registered.widgets.push(DashboardWidget {
+    registered.dashboard_widgets.push(DashboardWidget {
         id,
         title,
         callback,

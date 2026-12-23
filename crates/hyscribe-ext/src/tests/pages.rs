@@ -22,8 +22,8 @@ fn arguments() -> [Value; 2] {
 fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
-    let [widget] = extension.widgets() else {
-        panic!("{:?}", extension.widgets());
+    let [widget] = extension.dashboard_widgets() else {
+        panic!("{:?}", extension.dashboard_widgets());
     };
     assert_eq!(
         (

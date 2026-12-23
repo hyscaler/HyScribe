@@ -380,7 +380,7 @@ pub(crate) struct Field {
 #[derive(Debug, Default)]
 pub(crate) struct Registrations {
     pub(crate) pages: Vec<AdminPage>,
-    pub(crate) widgets: Vec<DashboardWidget>,
+    pub(crate) dashboard_widgets: Vec<DashboardWidget>,
     pub(crate) bar_nodes: Vec<BarNode>,
     pub(crate) settings: Vec<Setting>,
     pub(crate) sections: Vec<Section>,
@@ -798,8 +798,8 @@ impl Extension {
     }
 
     /// Its dashboard widgets, in the order added.
-    pub fn widgets(&self) -> &[DashboardWidget] {
-        &self.registered.widgets
+    pub fn dashboard_widgets(&self) -> &[DashboardWidget] {
+        &self.registered.dashboard_widgets
     }
 
     /// Its admin bar items, in the order added.

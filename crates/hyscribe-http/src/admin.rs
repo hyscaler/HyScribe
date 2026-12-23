@@ -815,7 +815,7 @@ impl DashboardSite for Admin<'_> {
         let Some(running) = self.site.running.as_ref() else {
             return Vec::new();
         };
-        let widgets = running.request.widgets();
+        let widgets = running.request.dashboard_widgets();
         let shown = widgets.into_iter().filter(|(_, w)| self.may(&w.capability));
         shown
             .map(|(ext, widget)| ExtWidget {

@@ -802,10 +802,10 @@ impl Request {
     /// The active extensions' dashboard widgets (SDK 0.9): each with its
     /// extension's place, in load order, then in the order added. A widget
     /// whose id an extension before it took is left out.
-    pub fn widgets(&self) -> Vec<(usize, DashboardWidget)> {
+    pub fn dashboard_widgets(&self) -> Vec<(usize, DashboardWidget)> {
         let list = self.0.extensions.list.iter().enumerate();
         let widgets = list.flat_map(|(ext, extension)| {
-            let widgets = extension.widgets().iter();
+            let widgets = extension.dashboard_widgets().iter();
             widgets.map(move |widget| (ext, widget.clone()))
         });
         let mut seen = BTreeSet::new();
@@ -818,8 +818,8 @@ impl Request {
     /// callback's answer, nothing on a fault or past [`MAX_OUTPUT`] bytes.
     pub fn widget(&self, ext: usize, id: &str) -> Vec<u8> {
         let extension = self.0.extensions.list.get(ext);
-        let widget =
-            extension.and_then(|extension| extension.widgets().iter().find(|w| w.id == id));
+        let widget = extension
+            .and_then(|extension| extension.dashboard_widgets().iter().find(|w| w.id == id));
         let Some(widget) = widget else {
             return Vec::new();
         };

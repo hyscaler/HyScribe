@@ -3082,10 +3082,16 @@ async fn an_outside_write_reloads_init_once_across_actions_and_views() {
         let acted = Acted::new(&mut write, |live| Ok::<_, ()>(make(live)), posting());
         stored(&acted.await.unwrap().request)
     };
+    // Another process replaces the stamp file, as a commit of its own does.
+    let outside = || {
+        let replaced = dir.path().join("replacing");
+        std::fs::write(&replaced, "").unwrap();
+        std::fs::rename(&replaced, &stamp).unwrap();
+    };
     let row = "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')";
     assert!(!page().await);
     execute(&config, row).await;
-    std::fs::write(&stamp, "outside").unwrap();
+    outside();
     assert!(page().await);
     execute(&config, "DELETE FROM wp_ext_log").await;
     assert!(page().await);
@@ -3094,7 +3100,7 @@ async fn an_outside_write_reloads_init_once_across_actions_and_views() {
     assert!(!page().await);
     execute(&config, row).await;
     assert!(!page().await);
-    std::fs::write(&stamp, "outside again").unwrap();
+    outside();
     assert!(action().await);
     db.configure_cache(None);
 }

@@ -7,8 +7,6 @@
 //! Conditions and orders name the posts columns or the columns of the
 //! extension's own joins, and their values are bound.
 
-use std::sync::Arc;
-
 use hyscribe_phpser::{Key, Value};
 use hyscribe_sqlcheck::clauses::{
     Column, Compare, Condition, Join, JoinKind, Operand, clause_count,

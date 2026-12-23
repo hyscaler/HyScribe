@@ -901,6 +901,7 @@ struct Held {
     route: String,
     namespace: String,
     endpoints: Vec<PluginRoute>,
+    schema: Option<String>,
 }
 
 impl Held {
@@ -909,6 +910,7 @@ impl Held {
             route: group.route.to_string(),
             namespace: group.namespace.to_string(),
             endpoints: group.endpoints.iter().copied().cloned().collect(),
+            schema: group.schema.map(str::to_string),
         }
     }
 
@@ -917,6 +919,7 @@ impl Held {
             route: &self.route,
             namespace: &self.namespace,
             endpoints: self.endpoints.iter().collect(),
+            schema: self.schema.as_deref(),
         })
     }
 }

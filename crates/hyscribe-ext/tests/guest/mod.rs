@@ -259,6 +259,9 @@ impl Site for Quiet {
     fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
         Ok(Value::Null)
     }
+    fn list_users(&self, _: &hyscribe_ext::lists::UserList) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
@@ -492,6 +495,7 @@ pub fn grants() -> Grants {
         core_settings: names("permalink"),
         profiles: true,
         logins: true,
+        user_queries: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         user_writes: names("user_nicename user_url first_name last_name nickname description"),
         login_write: true,

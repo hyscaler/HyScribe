@@ -13,8 +13,6 @@ mod gallery;
 mod media;
 mod playlist;
 
-pub(crate) use gallery::wp_parse_id_list;
-
 use hyscribe_kses::{esc_attr, sanitize_html_class};
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, is_empty_string};

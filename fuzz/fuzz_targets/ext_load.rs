@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hyscribe_ext::lists::UserList;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
@@ -188,6 +189,9 @@ impl Site for Empty {
         Err("read only".into())
     }
     fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn list_users(&self, _: &UserList) -> Result<Option<Value>, String> {
         Err("read only".into())
     }
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {

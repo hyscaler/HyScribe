@@ -4762,6 +4762,8 @@ mod headers;
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test
 /// extension, against PHP's (`reference/plugins/users-golden.sh`).
 mod users;
+
+mod user_lists;
 /// The test extension's post types and taxonomies are served as PHP serves
 /// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]

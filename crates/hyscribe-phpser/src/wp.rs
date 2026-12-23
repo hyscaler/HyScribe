@@ -2,6 +2,7 @@
 
 //! WordPress's `is_serialized()` and `maybe_unserialize()`.
 
+use crate::cast::absint;
 use crate::{Error, Value, decode};
 
 /// The result of [`maybe_unserialize`].
@@ -82,6 +83,37 @@ pub fn maybe_unserialize(data: &[u8]) -> Maybe<'_> {
 fn digits_then_colon(bytes: &[u8]) -> bool {
     let len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
     len > 0 && bytes.get(len) == Some(&b':')
+}
+
+/// `wp_parse_id_list()`: an array's scalars, or the parts of anything else
+/// read as a string between commas and PCRE white space, through
+/// `absint()`, each once.
+pub fn wp_parse_id_list(list: &Value) -> Vec<u64> {
+    let items: Vec<Value> = match list {
+        Value::Array(items) => items
+            .iter()
+            .filter(|(_, item)| {
+                matches!(
+                    item,
+                    Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_)
+                )
+            })
+            .map(|(_, item)| item.clone())
+            .collect(),
+        other => other
+            .to_php_string()
+            .split(|&b| matches!(b, b',' | b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
+            .filter(|part| !part.is_empty())
+            .map(|part| Value::String(part.to_vec()))
+            .collect(),
+    };
+    let mut ids = Vec::new();
+    for id in items.iter().map(absint) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 /// PHP `trim()` with its default character set.
@@ -252,6 +284,22 @@ mod tests {
         ] {
             assert_eq!(wp_basename(path), name);
         }
+    }
+
+    #[test]
+    fn id_lists_read_as_php_reads_them() {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        for (list, ids) in [
+            (text("3,1 2\t3\n\r\x0b\x0c,x5,-4"), vec![3, 1, 2, 0, 4]),
+            (text(" , "), vec![]),
+            (Value::Int(7), vec![7]),
+            (Value::Null, vec![]),
+        ] {
+            assert_eq!(wp_parse_id_list(&list), ids, "{list:?}");
+        }
+        let items = [text("2 3"), Value::Null, Value::Int(-9), Value::Bool(true)];
+        let items = items.into_iter().map(|item| (Key::Int(0), item));
+        assert_eq!(wp_parse_id_list(&Value::Array(items.collect())), [2, 9, 1]);
     }
 
     #[test]

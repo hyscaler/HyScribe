@@ -366,6 +366,34 @@ async fn statements_are_cut_at_their_time() {
     drop_log_table(&writer).await;
 }
 
+/// HyScribe's own selections run in one time: past it they are stopped, and
+/// the connection answers the next.
+#[tokio::test]
+async fn selections_past_their_time_are_stopped() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let short = Duration::from_millis(50);
+    let started = std::time::Instant::now();
+    let slow = || Sql::new("SELECT SLEEP(5) AS found");
+    let cut = db.timed(vec![slow(), slow()], short).await;
+    // MySQL's killed `SLEEP()` answers 1, the watchdog's time is what cuts.
+    assert_eq!(cut.unwrap_err().0, "TimedOut");
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let cut = db.timed(vec![slow()], Duration::from_millis(20)).await;
+    assert_eq!(cut.unwrap_err().0, "TimedOut");
+    let one = || Sql::new("SELECT 1 AS found");
+    let ran = db.timed(vec![one(), one()], Duration::from_secs(2)).await;
+    let ran = ran.unwrap();
+    let ran: Vec<u64> = ran
+        .iter()
+        .flatten()
+        .map(|row| crate::integer(row, "found").unwrap())
+        .collect();
+    assert_eq!(ran, [1, 1]);
+    let wrong = db.timed(vec![Sql::new("SELECT x")], short).await;
+    assert!(wrong.unwrap_err().0.starts_with("Server("));
+}
+
 /// A deadlock fails the whole action, as the server rolled it back; the
 /// other action goes on.
 #[tokio::test]

@@ -11,11 +11,10 @@
 
 use hyscribe_kses::sanitize_html_class;
 use hyscribe_model::{Post, PostQuery, StatusFilter};
-use hyscribe_phpser::{Key, Value, absint, is_empty_string, isset, php_trim};
+use hyscribe_phpser::{Key, Value, is_empty_string, isset, php_trim, wp_parse_id_list};
 
 use super::{att, given, set_att};
 use crate::attachment::{ImageOptions, Size, attachment_image, metadata};
-use crate::blocks::is_pcre_space;
 use crate::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use crate::kses::post_allows;
 use crate::query_loop::{order_by, query_limit};
@@ -304,35 +303,4 @@ impl Renderer<'_> {
         }
         output
     }
-}
-
-/// `wp_parse_id_list()`: an array's scalars, or the parts of anything else
-/// read as a string between commas and PCRE white space, through
-/// `absint()`, each once.
-pub(crate) fn wp_parse_id_list(list: &Value) -> Vec<u64> {
-    let items: Vec<Value> = match list {
-        Value::Array(items) => items
-            .iter()
-            .filter(|(_, item)| {
-                matches!(
-                    item,
-                    Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_)
-                )
-            })
-            .map(|(_, item)| item.clone())
-            .collect(),
-        other => other
-            .to_php_string()
-            .split(|&b| b == b',' || is_pcre_space(b))
-            .filter(|part| !part.is_empty())
-            .map(|part| Value::String(part.to_vec()))
-            .collect(),
-    };
-    let mut ids = Vec::new();
-    for id in items.iter().map(absint) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
 }

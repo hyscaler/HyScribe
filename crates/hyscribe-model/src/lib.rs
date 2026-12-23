@@ -622,6 +622,11 @@ pub struct UserQuery {
     pub caps_key: String,
     /// `role__in`: users whose capabilities meta names any of these.
     pub roles: Vec<String>,
+    /// `role`: users whose capabilities meta names each of these.
+    pub every_role: Vec<String>,
+    /// `role__not_in`: users whose capabilities meta names none of these; a
+    /// user without that meta is not among them, as in PHP.
+    pub excluded_roles: Vec<String>,
     /// `who=authors`: users whose `{prefix}user_level` is not `0`.
     pub level_key: Option<String>,
     /// `has_published_posts`: authors of published posts of these types.
@@ -634,6 +639,9 @@ pub struct UserQuery {
     /// `USER_SEARCH_COLUMNS`, `ID` equal to the text and the others
     /// containing it.
     pub search: Option<(Vec<String>, String)>,
+    /// Whether what `search` finds starts and ends with its text: a search
+    /// without a `*` at that end.
+    pub anchored: (bool, bool),
     /// `include`, when not empty.
     pub include: Vec<u64>,
     /// `exclude`, without an `include`.
@@ -644,6 +652,27 @@ pub struct UserQuery {
     pub limit: Option<u64>,
     /// `OFFSET n` of a limited query.
     pub offset: u64,
+}
+
+/// A user as a list for who may list users reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListedUser {
+    /// `ID`.
+    pub id: u64,
+    /// `display_name`.
+    pub display_name: Vec<u8>,
+    /// `user_nicename`.
+    pub nicename: Vec<u8>,
+    /// `user_login`.
+    pub login: Vec<u8>,
+    /// `user_email`.
+    pub email: Vec<u8>,
+    /// `user_url`.
+    pub url: Vec<u8>,
+    /// `user_registered`.
+    pub registered: String,
+    /// The `{prefix}capabilities` meta, which names the roles, or empty.
+    pub capabilities: Vec<u8>,
 }
 
 /// What a `WP_User_Query` orders users by.

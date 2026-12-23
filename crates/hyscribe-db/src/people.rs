@@ -2,14 +2,18 @@
 
 //! `WP_Comment_Query` and `WP_User_Query` as the REST API runs them.
 
+use std::time::Duration;
+
 use hyscribe_model::{
-    CommentOrder, CommentQuery, CommentRow, USER_SEARCH_COLUMNS, User, UserOrder, UserQuery,
+    CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
+    UserQuery,
 };
 
 use crate::dialect::Dialect;
 use crate::record::Record;
 use crate::{
-    Bind, Columns, Db, DbError, Engine, Sql, comment, db_error, like, list, select_comments, user,
+    Bind, Columns, Db, DbError, Engine, Sql, comment, db_error, esc_like, like, list,
+    select_comments, user,
 };
 
 /// `values` as text binds.
@@ -175,6 +179,27 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
     if !query.roles.is_empty() {
         sql.push(")");
     }
+    let role = |role: &String| Bind::Text(like(&format!("\"{role}\"")));
+    for name in &query.every_role {
+        sql.push(
+            " AND EXISTS (SELECT 1 FROM {prefix}usermeta r WHERE r.user_id = u.ID \
+             AND r.meta_key = ? AND r.meta_value LIKE ?)",
+        );
+        sql.bind(Bind::Text(query.caps_key.clone()));
+        sql.bind(role(name));
+    }
+    if !query.excluded_roles.is_empty() {
+        sql.push(
+            " AND EXISTS (SELECT 1 FROM {prefix}usermeta r WHERE r.user_id = u.ID \
+             AND r.meta_key = ?",
+        );
+        sql.bind(Bind::Text(query.caps_key.clone()));
+        for name in &query.excluded_roles {
+            sql.push(" AND r.meta_value NOT LIKE ?");
+            sql.bind(role(name));
+        }
+        sql.push(")");
+    }
     if let Some((columns, text)) = &query.search {
         let columns = columns
             .iter()
@@ -187,13 +212,55 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
                 sql.bind(Bind::Text(text.clone()));
             } else {
                 sql.push(" LIKE ?");
-                sql.bind(Bind::Text(like(text)));
+                let wild = |anchored| if anchored { "" } else { "%" };
+                let (start, end) = (wild(query.anchored.0), wild(query.anchored.1));
+                sql.bind(Bind::Text(format!("{start}{}{end}", esc_like(text))));
             }
         }
         sql.push(")");
     }
     within(sql, "u.ID", false, ints(&query.include).collect());
     within(sql, "u.ID", true, ints(&query.exclude).collect());
+}
+
+/// The `ORDER BY` of a user query.
+fn user_order(sql: &mut Sql, query: &UserQuery) {
+    let (order, descending) = query.order;
+    sql.push(" ORDER BY ");
+    match (user_column(order), order) {
+        (Some(column), _) => sql.push(column),
+        (None, UserOrder::Include) => {
+            let ids = ints(&query.include).chain(std::iter::once(Bind::Int(0)));
+            Engine::list_order(sql, "u.ID", ids);
+        }
+        (None, _) => {
+            // PHP writes `FIELD( user_nicename, '' )` for no names.
+            let names = query.nicenames.iter();
+            let names = names.map(|name| String::from_utf8_lossy(name).into_owned());
+            let mut names: Vec<String> = names.collect();
+            if names.is_empty() {
+                names.push(String::new());
+            }
+            Engine::list_order(sql, "user_nicename", names.into_iter().map(Bind::Text));
+        }
+    }
+    sql.push(if descending { " DESC" } else { " ASC" });
+}
+
+/// A row of [`Db::listed_users`].
+fn listed_user(row: &Record) -> Result<ListedUser, DbError> {
+    let mut c = Columns::new(row);
+    let user = ListedUser {
+        id: c.integer("ID"),
+        display_name: c.bytes("display_name"),
+        nicename: c.bytes("user_nicename"),
+        login: c.bytes("user_login"),
+        email: c.bytes("user_email"),
+        url: c.bytes("user_url"),
+        registered: c.text("registered"),
+        capabilities: c.bytes("capabilities"),
+    };
+    c.finish(user)
 }
 
 impl Db {
@@ -231,29 +298,48 @@ impl Db {
     pub async fn user_query(&self, query: &UserQuery) -> Result<Vec<User>, DbError> {
         let mut sql = Sql::new(concat!(user_columns!(), " FROM {prefix}users u"));
         user_where(&mut sql, query);
-        let (order, descending) = query.order;
-        sql.push(" ORDER BY ");
-        match (user_column(order), order) {
-            (Some(column), _) => sql.push(column),
-            (None, UserOrder::Include) => {
-                let ids = ints(&query.include).chain(std::iter::once(Bind::Int(0)));
-                Engine::list_order(&mut sql, "u.ID", ids);
-            }
-            (None, _) => {
-                // PHP writes `FIELD( user_nicename, '' )` for no names.
-                let names = query.nicenames.iter();
-                let names = names.map(|name| String::from_utf8_lossy(name).into_owned());
-                let mut names: Vec<String> = names.collect();
-                if names.is_empty() {
-                    names.push(String::new());
-                }
-                Engine::list_order(&mut sql, "user_nicename", names.into_iter().map(Bind::Text));
-            }
-        }
-        sql.push(if descending { " DESC" } else { " ASC" });
+        user_order(&mut sql, query);
         limit(&mut sql, query.limit, query.offset);
         let rows = self.all(sql).await?;
         rows.iter().map(user).collect()
+    }
+
+    /// The users `query` selects, in its order and by ID where that leaves
+    /// them equal, and with `counted` how many it selects without its limit:
+    /// `WP_User_Query` for who may list users, in `time` at most, past which
+    /// the server stops the statement.
+    pub async fn listed_users(
+        &self,
+        query: &UserQuery,
+        counted: bool,
+        time: Duration,
+    ) -> Result<(Vec<ListedUser>, u64), DbError> {
+        let mut sql =
+            Sql::new("SELECT ID, display_name, user_nicename, user_login, user_email, user_url, ");
+        Engine::date_text(&mut sql, "user_registered");
+        sql.push(
+            " AS registered, COALESCE((SELECT meta_value FROM {prefix}usermeta WHERE user_id = u.ID \
+             AND meta_key = ? ORDER BY umeta_id LIMIT 1), '') AS capabilities FROM {prefix}users u",
+        );
+        sql.bind(Bind::Text(query.caps_key.clone()));
+        user_where(&mut sql, query);
+        user_order(&mut sql, query);
+        sql.push(", u.ID ASC");
+        limit(&mut sql, query.limit, query.offset);
+        let mut selections = vec![sql];
+        if counted {
+            let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}users u");
+            user_where(&mut sql, query);
+            selections.push(sql);
+        }
+        let mut answers = self.timed(selections, time).await?.into_iter();
+        let rows = answers.next().unwrap_or_default();
+        let users: Result<_, DbError> = rows.iter().map(listed_user).collect();
+        let found = answers
+            .flatten()
+            .map(|row| crate::integer::<u64>(&row, "found"));
+        let found = found.sum::<Result<u64, _>>().map_err(db_error);
+        users.and_then(|users| found.map(|found| (users, found)))
     }
 
     /// How many users `query` selects, without its limit.

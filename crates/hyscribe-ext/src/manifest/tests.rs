@@ -642,6 +642,11 @@ fn the_basics_and_headers_need_their_sdk() {
             "[roles] editable",
             ("0.8", "0.9"),
         ),
+        (
+            "[users]\nqueries = true\n",
+            "[users] queries",
+            ("0.8", "0.9"),
+        ),
     ] {
         let old = sdk(&plugin(extra), &format!("sdk = \"{before}\""));
         assert_eq!(refused(&old), format!("{what} needs SDK {since} or later"));

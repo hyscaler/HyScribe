@@ -157,6 +157,7 @@ core_settings = ["permalink"]
 [users]
 profiles = true
 logins = true
+queries = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
 login_write = true

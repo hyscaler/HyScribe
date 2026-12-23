@@ -94,6 +94,9 @@ pub struct Grants {
     pub profiles: bool,
     /// `[users] logins`: the names users sign in with, beside `profiles`.
     pub logins: bool,
+    /// `[users] queries`: any user listed and searched, beside `profiles`,
+    /// while the person acting may list users (SDK 0.9).
+    pub user_queries: bool,
     /// `[users] meta`: the user meta keys of its own it reads, a name or a
     /// prefix ending in `*`, of the users `profiles` would show.
     pub user_meta: BTreeSet<String>,
@@ -569,6 +572,15 @@ pub(crate) fn template_file(file: &str) -> bool {
     relative(file) && file.ends_with(".php")
 }
 
+/// What `[users] queries` gives, as the screens say it: the addresses too
+/// where the manifest asks for `[database] personal`.
+pub(crate) fn user_queries_words(personal: bool) -> String {
+    let emails = if personal { ", email addresses" } else { "" };
+    format!(
+        "lists and searches every user, customers included, with their roles{emails} and when they registered, while the person acting may list users"
+    )
+}
+
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
@@ -801,6 +813,8 @@ impl Grants {
         });
         let images = self.images.then(|| EDITS_IMAGES.to_string());
         let logins = self.logins.then(|| "sign in names".to_string());
+        let queries = user_queries_words(self.database.personal);
+        let queries = self.user_queries.then_some(queries);
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
         let theme_part = self.theme_part.then(|| {
             "the theme's header.php and footer.php, so its page carries the theme's chrome"
@@ -910,6 +924,7 @@ impl Grants {
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
             ),
+            ("Lists of all users", queries.into_iter().collect()),
             (
                 "User meta it reads",
                 self.user_meta.iter().cloned().collect(),
@@ -1457,6 +1472,14 @@ impl Grants {
         })?;
         allow(!login || self.logins, || {
             "[users] logins is not in the manifest".into()
+        })
+    }
+
+    /// Any user listed, not only those the site shows its visitors.
+    pub(crate) fn user_queries(&self) -> Result<(), String> {
+        self.users(false)?;
+        allow(self.user_queries, || {
+            "[users] queries is not in the manifest".into()
         })
     }
 

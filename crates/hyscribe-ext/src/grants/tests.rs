@@ -37,6 +37,7 @@ fn grants() -> Grants {
         init_reads: false,
         profiles: true,
         logins: true,
+        user_queries: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         user_writes: set(&["nickname", "description"]),
         login_write: true,
@@ -825,6 +826,7 @@ fn lists_what_it_asks_for() {
             "Request headers it reads",
             "Response headers it sends",
             "Reads of users",
+            "Lists of all users",
             "User meta it reads",
             "User fields it writes",
             "Sign in names it changes",
@@ -882,6 +884,10 @@ fn lists_what_it_asks_for() {
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
+    );
+    assert_eq!(
+        named(&listed, "Lists of all users"),
+        [crate::grants::user_queries_words(true)]
     );
     assert_eq!(
         named(&listed, "User meta it reads"),
@@ -989,6 +995,13 @@ fn term_and_user_reads_need_their_grants() {
     assert_eq!(profiles.users(false), Ok(()));
     let no_logins = Err("[users] logins is not in the manifest".into());
     assert_eq!(profiles.users(true), no_logins);
+    assert_eq!(profiles.user_queries(), Ok(()));
+    let unlisted = Grants {
+        user_queries: false,
+        ..grants.clone()
+    };
+    let no_queries = Err("[users] queries is not in the manifest".into());
+    assert_eq!(unlisted.user_queries(), no_queries);
     // The sign in names alone grant nothing.
     let logins = Grants {
         profiles: false,
@@ -996,6 +1009,7 @@ fn term_and_user_reads_need_their_grants() {
     };
     let no_profiles = Err("[users] profiles is not in the manifest".into());
     assert_eq!(logins.users(false), no_profiles.clone());
+    assert_eq!(logins.user_queries(), no_profiles.clone());
     assert_eq!(logins.users(true), no_profiles);
 }
 

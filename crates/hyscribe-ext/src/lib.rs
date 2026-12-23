@@ -32,6 +32,8 @@ pub mod installed;
 pub mod items;
 mod limits;
 mod main_query;
+
+pub mod lists;
 pub mod manifest;
 pub mod origin;
 mod random;

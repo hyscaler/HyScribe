@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20 and 2026-12-22
+- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20 and 2026-12-22 (`users.queries`)
 - Date: 2026-12-15
 
 ## Context
@@ -24,7 +24,7 @@ The owner decided capability assignment by the site's owner, in three parts: app
 A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
 
 - `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
-- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `init.reads`, `users.profiles`, `users.logins`, `users.login_write`, `database.personal`
+- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `init.reads`, `users.profiles`, `users.logins`, `users.queries`, `users.login_write`, `database.personal`
 - `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
 - `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
 
@@ -71,6 +71,7 @@ Each item, refused:
 | `init.reads` | `transients::get` and `db::query` in `init` answer `failed` as they always did there ("runs in a request, not in init") |
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
+| `users.queries` | `get_users()` without `has_published_posts` and `WP_User_Query` answer `denied` and nothing is read; the list of published authors stays (SDK 0.9). Approved, they still answer only while the person acting may list users, and tell or search an address only with `database.personal` approved too and a sign in name only with `users.logins` |
 | `users.write:<field>` | `users::wp_update_user` naming the field answers `denied` and writes nothing (SDK 0.9) |
 | `users.login_write` | `users::update_login` answers `denied`; no login changes and no session ends (SDK 0.9) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
@@ -143,7 +144,7 @@ Following ADR 0008: wp-admin's markup and classes, under `/hs-admin/`, URLs with
 
 - **Plugins screen.** Each extension's row gets the row actions `Permissions` and `Roles` (through `plugin_action_links`, as a PHP plugin adds its `Settings` link). HyScribe's part of the row says how many items are refused and how many are pending, instead of today's whole list, which moves to the permissions screen
 - **Permissions** (`/hs-admin/plugin-permissions?plugin=<file>`): `div.wrap`, `h1` "Permissions for <name>", then one `table.form-table` section per kind, the headings as `Grants::listed` names them ("Options", "Sends requests to", "Tables it writes"). Each row is a `fieldset` of checkboxes, one an item, each with its description and a `p.description` for core tables and personal data in words, as ADR 0025 words them. Mandatory items are checked and `disabled`, with "Required by this plugin". Sensitive hooks are in their own section inside `div.notice.notice-warning.inline` with ADR 0022's warning. Pending items carry `span.update-plugins`' count style beside the section heading. The form ends with `submit_button()`'s markup: "Save Changes", or "Activate with these permissions" when reached from Activate
-- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `users.write`, `users.login_write`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
+- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `users.queries`, `users.write`, `users.login_write`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
 - **Roles** (`/hs-admin/plugin-roles?plugin=<file>`): `div.wrap`, `h1` "Roles for <name>", a short paragraph saying the choice is saved in the site's roles and kept by PHP WordPress, then a `table.wp-list-table.widefat.fixed.striped` with one row per capability and one column per role, as `WP_Roles` names them, with a checkbox in each cell (`th.check-column`'s markup). Each capability row says what it opens: the admin pages added with it, by title, and settings pages. Below, read only, the capabilities its pages need that it cannot assign (see below), each with the reason
 - The two screens share a `nav-tab-wrapper` (`Permissions | Roles`), as Site Health's tabs do
 - Every string the screens print from a manifest, a page title or a role name goes through `esc_html` or `esc_attr`

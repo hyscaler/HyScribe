@@ -2,6 +2,16 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Plugins list and search users for who may list them
+
+- Decided: listing users beyond the published authors a visitor sees is a permission of its own, `[users] queries`, unchecked until approved, and is answered only while the person acting may list users (`list_users`). Email addresses need the personal data permission as well
+- Built: `get_users()` without `has_published_posts` and `WP_User_Query` with its total, by role, IDs, search and order, as a shop's customer list asks (SDK 0.9). A visitor, a front end page, a cron event, an activation, an upgrade and an uninstall are denied, whatever was approved
+- A search or an order by the address or the sign in name needs the permission to read it, also where WordPress searches or sorts by it without being told to, so neither confirms one. Password hashes, keys, sessions, application passwords and capabilities are never told, only the names of roles
+- A list is bounded in rows, arguments and time, the server stopping it at its time, and an answer made from one is kept neither by the page cache nor by a shared cache
+- Deliberate differences from PHP: `number` is required, an argument not served is refused instead of ignored, and users equal in the order asked for come by ID
+- `wp_get_current_user()` now names a role a user's capabilities hold as false, as WordPress 7.2 does
+- Tests: 103 argument lists against PHP's `WP_User_Query` (`reference/user-query/golden.sh`), the same over MariaDB and MySQL, and each refusal
+
 ## 2026-12-22: The REST types and taxonomies routes list extensions' own
 
 - `/wp/v2/types`, `/wp/v2/types/<name>`, `/wp/v2/taxonomies` and `/wp/v2/taxonomies/<name>` now include the post types and taxonomies active extensions register in `init` with `show_in_rest`, read only, in registration order after core's, with PHP's `WP_Post_Type` and `WP_Taxonomy` defaults (labels, capabilities, supports, visibility, `rest_base`, `rest_namespace`) and the same `context`, `_fields`, `_links` and `_embed` handling as core's entries

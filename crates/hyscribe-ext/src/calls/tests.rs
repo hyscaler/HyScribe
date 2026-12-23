@@ -742,6 +742,7 @@ fn query_args_answer_as_php() {
             _ => continue,
         };
         let args = vec![lifted(Kind::Json, args), lifted(Kind::Text, &unhex(input))];
+        let args = lifted_all(args).unwrap();
         let answer = context_get(store.data(), function.into(), args);
         assert_eq!(
             answer,
@@ -753,6 +754,7 @@ fn query_args_answer_as_php() {
     assert_eq!(seen, 6);
     // A numeric key is an integer key to PHP.
     let args = vec![lifted(Kind::Json, r#"{"0":"a"}"#), lifted(Kind::Text, "/x")];
+    let args = lifted_all(args).unwrap();
     let answer = context_get(store.data(), "add_query_arg".into(), args);
     assert_eq!(answer, Ok(Value::String(b"/x?0=a".to_vec())));
 }
@@ -808,7 +810,9 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(update_post(state, "{}"), Err(none()));
     assert_eq!(remove_post(state, 1, Removal::Trash), Err(none()));
     assert_eq!(cookie(state, "k"), Err(none()));
-    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    let get = |name: &str, args: Vec<Lifted>| {
+        lifted_all(args).and_then(|args| context_get(state, name.into(), args))
+    };
     assert_eq!(get("wp_get_current_user", Vec::new()), Err(none()));
     let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
     let json = |json: &str| (Kind::Json, 0, 0.0, json.to_string());
@@ -838,6 +842,23 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(localized, Err(none()));
     let localized = localize(state, "h".into(), "a".into(), "{");
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
+}
+
+/// A list of users is made in a request only, and a value of a `context`
+/// call that does not decode fails before any name is looked at.
+#[test]
+fn a_list_of_users_needs_a_request() {
+    use crate::value::Kind;
+    let mut store = granted_in_init();
+    let mut get = |json: &str| {
+        let args = vec![(Kind::Json, 0, 0.0, json.to_string())];
+        let (answer,) = context_value(store.data_mut(), "get_users".into(), args).unwrap();
+        answer.err()
+    };
+    let none = SdkError::Failed(IN_REQUEST.into());
+    assert_eq!(get(r#"{"number":5}"#), Some(none));
+    let undecoded = SdkError::Invalid("a value that does not decode".into());
+    assert_eq!(get("{"), Some(undecoded));
 }
 
 /// Pages and term writes check their grants and arguments

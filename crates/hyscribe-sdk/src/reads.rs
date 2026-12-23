@@ -125,8 +125,26 @@ pub fn count_user_posts(user: u64, post_types: &[&str]) -> Result<u64, SdkError>
 /// from 1 to 1000 from `offset`, by `orderby` (`login`, `ID` or
 /// `display_name`) and `order`; each user's `ID`, `display_name`,
 /// `user_nicename` and `user_url`.
+///
+/// Without `has_published_posts`, any user, under `[users] queries` and
+/// while the person acting may list users (SDK 0.9): by `role`, `role__in`,
+/// `role__not_in`, `include`, `exclude`, `search` in `search_columns`,
+/// `orderby` (a column of the user, or `include`) and `order`; each user's
+/// `user_registered` and `roles` too, `user_login` under `[users] logins`
+/// and `user_email` under `[database] personal`. A search in one of these
+/// two columns, which `search` reads unless `search_columns` names others,
+/// or an order by one, needs its permission; the order is by login unless
+/// `orderby` names another. A cron event, an activation, an upgrade and an
+/// uninstall have no person acting and are denied.
 pub fn get_users(args: &str) -> Result<Value, SdkError> {
     context::get("get_users", &[Value::Json(args.into())])
+}
+
+/// `new WP_User_Query( $args )` (SDK 0.9), `$args` as [`get_users`] takes
+/// them under `[users] queries`: its `results`, and `total_users`, how many
+/// users it selects without `number` and `offset`.
+pub fn wp_user_query(args: &str) -> Result<Value, SdkError> {
+    context::get("WP_User_Query", &[Value::Json(args.into())])
 }
 
 /// `get_the_terms( $post, $taxonomy )`: the terms, each with its

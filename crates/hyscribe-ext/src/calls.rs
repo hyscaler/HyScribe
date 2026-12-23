@@ -31,6 +31,10 @@ use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::images;
 use crate::manifest::replaced_folder;
+
+use crate::grants::{relative, secret_user_meta};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
+use crate::lists::{self, Unlisted, UserList};
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
@@ -3739,11 +3743,52 @@ fn customize(
     theme_call(state, call).map(drop)
 }
 
+/// `context.get`: users listed beyond those the site shows its visitors
+/// under `[users] queries` (SDK 0.9), any other name as [`context_get`]
+/// answers it.
+fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<Lifted> {
+    let args = match lifted_all(args) {
+        Ok(args) => args,
+        Err(why) => return answer(Err(why)),
+    };
+    let value = match lists::of_users(&name, &args) {
+        Some(asked) => list_users(state, asked)?,
+        None => context_get(state, name, args),
+    };
+    answer(value.and_then(|value| crossed(&value)))
+}
+
+/// What a list of users answers where no one acting may list them.
+const LISTS_NO_USERS: &str = "no person who may list users is acting";
+
+/// The users `asked` for, its time the call's: the answer it is made for is
+/// that person's alone, also when they are refused.
+fn list_users(
+    state: &mut State,
+    asked: (&[(Key, Value)], bool),
+) -> wasmtime::Result<Result<Value, SdkError>> {
+    let (least, most) = STATEMENT_TIME;
+    let time = state.time_left().clamp(least, most);
+    let ready = state.live().and_then(|(site, shared, _)| {
+        let list = UserList::new(&state.grants, asked, time).map_err(|why| match why {
+            Unlisted::Denied(why) => denied(why),
+            Unlisted::Failed(why) => failed(why.into()),
+        })?;
+        shared.personal();
+        Ok((Arc::clone(site), list))
+    });
+    let (site, list) = match ready {
+        Ok(ready) => ready,
+        Err(why) => return Ok(Err(why)),
+    };
+    let listed = charged(state, |_| site.list_users(&list))?.map_err(failed);
+    Ok(listed.and_then(|users| users.ok_or(denied(LISTS_NO_USERS.into()))))
+}
+
 /// `context.get` (SDK 0.6): the escaping functions the host runs itself,
 /// anywhere, and the rest answered by the site, a post read only when the
 /// extension may read its type.
-fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, SdkError> {
-    let args = lifted_all(args)?;
+fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, SdkError> {
     let text = |value: &Value| match value {
         Value::Array(_) => Err(SdkError::Invalid(format!("{name} takes text"))),
         value => Ok(value.to_php_string()),
@@ -4932,9 +4977,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),
-            func_wrap "get" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| {
-                answer(context_get(cx.data(), name, args).and_then(|value| crossed(&value)))
-            },
+            func_wrap "get" => |mut cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| context_value(cx.data_mut(), name, args),
         }),
         interface!(linker, "template", 2, {
             func_wrap "have-posts" => |cx: Cx<'_>, (): ()| Ok((yes(theme_call(cx.data(), ThemeCall::HavePosts)),)),

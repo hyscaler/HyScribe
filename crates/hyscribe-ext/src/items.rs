@@ -83,6 +83,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
+    ("capabilities.images", |g| &mut g.images),
     ("request.client", |g| &mut g.client),
     ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
@@ -170,6 +171,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("init.reads", "Reads at load"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
+    ("capabilities.images", "Images"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
     ("request.set_cookies", "Cookies it sets"),
@@ -225,6 +227,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             )
         }
         "capabilities.mail" => "wp_mail()".into(),
+        "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "users.profiles" => {
@@ -438,6 +441,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read_taxonomies: _,
         rest: _,
         mail: _,
+        images: _,
         filesystem: _,
         transients: _,
         site_transients: _,

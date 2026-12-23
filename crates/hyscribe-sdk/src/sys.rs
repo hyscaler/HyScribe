@@ -2267,6 +2267,86 @@ pub mod uploads {
     }
 }
 
+pub mod images {
+    //! `images`: each call kept in `State::edited`, answered with the
+    //! code `State::edit_error` holds, if any.
+
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, value, values};
+
+    /// `image-call`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ImageCall {
+        /// `resize()`.
+        Resize,
+        /// `crop()`.
+        Crop,
+        /// `rotate()`.
+        Rotate,
+        /// `flip()`.
+        Flip,
+        /// `set_quality()`.
+        SetQuality,
+        /// `maybe_exif_rotate()`.
+        MaybeExifRotate,
+    }
+
+    wire_debug!(ImageCall {
+        Resize,
+        Crop,
+        Rotate,
+        Flip,
+        SetQuality,
+        MaybeExifRotate
+    });
+
+    /// `image-step`.
+    pub type ImageStep = (ImageCall, Vec<Wire>);
+
+    /// What a call keeps: the picture and each step with its arguments.
+    fn asked(source: &Wire, steps: &[ImageStep]) -> String {
+        let steps = steps.iter().map(|(call, args)| (call, values(args)));
+        format!("{:?} {:?}", value(source), steps.collect::<Vec<_>>())
+    }
+
+    /// The array names the file and nothing else.
+    pub fn save(
+        source: &Wire,
+        steps: &[ImageStep],
+        file: &str,
+    ) -> Result<Result<String, String>, SdkError> {
+        let call = format!("save {} {file}", asked(source, steps));
+        live("images.save", |state| {
+            state.edited.push(call);
+            match &state.edit_error {
+                Some(code) => Err(code.clone()),
+                None => Ok(crate::json::object(&[("file", &crate::json::string(file))])),
+            }
+        })
+    }
+
+    /// The attachment's ID is its call's place in `State::edited`.
+    pub fn save_attachment(
+        source: &Wire,
+        steps: &[ImageStep],
+        attachment: &str,
+        name: Option<&str>,
+    ) -> Result<Result<u64, String>, SdkError> {
+        let call = format!("attach {} {attachment} {name:?}", asked(source, steps));
+        live("images.save-attachment", |state| {
+            state.edited.push(call);
+            match &state.edit_error {
+                Some(code) => Err(code.clone()),
+                None => Ok(state.edited.len() as u64),
+            }
+        })
+    }
+}
+
 pub mod headers {
     //! `headers`: what is sent is kept in `set_cookies` and `sent_headers`.
 

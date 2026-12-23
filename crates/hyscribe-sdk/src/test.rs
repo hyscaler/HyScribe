@@ -222,6 +222,10 @@ pub struct State {
     pub inserted: Vec<String>,
     /// Each call of the `uploads` interface, with its arguments.
     pub placed: Vec<String>,
+    /// Each save of the image editor, with its picture and steps.
+    pub edited: Vec<String>,
+    /// The `WP_Error` code every save of the image editor answers.
+    pub edit_error: Option<String>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,

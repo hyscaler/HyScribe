@@ -23,6 +23,7 @@ use crate::clock::Times;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
+use crate::images::Used;
 use crate::limits::bounded;
 use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
@@ -209,6 +210,9 @@ pub(crate) struct Shared {
     /// A theme's instance for `render`.
     renders: Vec<Mutex<Instance>>,
     ledgers: Vec<Mutex<Ledger>>,
+    /// What each extension's image edits used, by its place, across its
+    /// instances.
+    edits: Mutex<BTreeMap<usize, Used>>,
     current: Mutex<Vec<String>>,
     did: Mutex<BTreeMap<String, u32>>,
     reports: Mutex<Vec<Report>>,
@@ -310,6 +314,7 @@ impl Request {
             slots: each(),
             renders: each(),
             ledgers: extensions.list.iter().map(|_| Mutex::default()).collect(),
+            edits: Mutex::default(),
             current: Mutex::default(),
             did: Mutex::default(),
             reports: Mutex::default(),
@@ -1312,6 +1317,11 @@ impl Shared {
     /// `did_action( $hook )`.
     pub(crate) fn did_action(&self, hook: &str) -> u32 {
         lock(&self.did).get(hook).copied().unwrap_or_default()
+    }
+
+    /// `with` over what the extension's image edits used in the request.
+    pub(crate) fn edits<T>(&self, ext: usize, with: impl FnOnce(&mut Used) -> T) -> T {
+        with(lock(&self.edits).entry(ext).or_default())
     }
 
     /// The extension's ledger, as it stands.

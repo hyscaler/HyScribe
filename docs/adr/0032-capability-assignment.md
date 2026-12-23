@@ -76,6 +76,7 @@ Each item, refused:
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
+| `capabilities.images` | Each call of the image editor (SDK 0.9) answers `denied`; nothing is read or written |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `widgets.registers` | `widgets::register` of the `id_base` answers success and drops the registration; every saved `id_base-N` is skipped by `dynamic_sidebar()`, as PHP skips the widgets of a plugin that is not active |
 | `templates.own` | `plugin_templates::add` of the file answers success and drops it, so a `template_include` answer naming it leaves the theme's template, as PHP's loader includes the theme's when the plugin is not active |

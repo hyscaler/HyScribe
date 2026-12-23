@@ -21,6 +21,7 @@ fn grants() -> Grants {
         read_taxonomies: set(&["category"]),
         rest: set(&["contact-form-7/v1"]),
         mail: true,
+        images: true,
         filesystem: set(&["uploads/wpcf7_uploads"]),
         transients: set(&["wpcf7_*"]),
         site_transients: set(&["wpcf7_site"]),
@@ -818,6 +819,7 @@ fn lists_what_it_asks_for() {
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
+            "Images",
             "Folders whose files it sends",
             "Cookies it sets",
             "Cookies it lets scripts read",
@@ -860,6 +862,7 @@ fn lists_what_it_asks_for() {
         ["the client's address, user agent and referer"]
     );
     assert_eq!(named(&listed, "Constants it reads"), ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(named(&listed, "Images"), [crate::grants::EDITS_IMAGES]);
     assert_eq!(
         named(&listed, "Folders whose files it sends"),
         ["wpcf7_downloads"]

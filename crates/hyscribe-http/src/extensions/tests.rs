@@ -74,7 +74,7 @@ pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
-fn text(s: &str) -> Value {
+pub(super) fn text(s: &str) -> Value {
     Value::String(s.as_bytes().to_vec())
 }
 
@@ -89,7 +89,7 @@ pub(crate) async fn content_reads(content: &str) -> Database {
 }
 
 /// The read session of the scratch database.
-async fn reader() -> hyscribe_db::Db {
+pub(super) async fn reader() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&saves()).await.unwrap()
 }
 
@@ -103,7 +103,7 @@ async fn own_site() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&config).await.unwrap()
 }
 
-fn saves() -> Database {
+pub(super) fn saves() -> Database {
     Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -1142,7 +1142,7 @@ fn faults_are_logged() {
 }
 
 /// Posts written as the administrator of the test site.
-fn posting() -> Posting {
+pub(super) fn posting() -> Posting {
     Posting {
         user: 1,
         home: "http://127.0.0.1:8081".into(),
@@ -1437,7 +1437,7 @@ fn no_entropy() -> std::io::Result<String> {
 }
 
 /// A site over the scratch database, its calls as `theme` and `posting` say.
-async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Live>) {
+pub(super) async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Live>) {
     let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
@@ -1466,7 +1466,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
 }
 
 /// `call` on a blocking thread, as an extension's host calls run.
-async fn asked<T: Send + 'static>(
+pub(super) async fn asked<T: Send + 'static>(
     live: &Arc<Live>,
     call: impl FnOnce(&Live) -> T + Send + 'static,
 ) -> T {

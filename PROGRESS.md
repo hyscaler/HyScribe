@@ -53,6 +53,8 @@ Last updated: 2026-12-23
 
 **Trusted proxies on managed platforms (2026-12-14, ADR 0031).** `TRUSTED_PROXIES=private` believes `X-Forwarded-For` from every loopback and private peer (link-local excluded) for a proxy with no fixed address, with a warning in the start log and `config check`; the address is still the believed peer's last entry, and a public peer is always its own address.
 
+**The image editor of extensions (2026-12-22).** An extension resizes, crops, rotates and flips an attachment's image or a file of its own folders with `wp_get_image_editor()`'s calls, made by the host and saved as a new file or a new attachment, behind the `[capabilities] images` permission (docs/EXTENSIONS.md).
+
 **Post writes of extensions in requests (2026-12-22).** An extension writes posts and terms of its own types in its REST routes, page views and hs-admin screens, as the user the request runs for, where its manifest names the kind under `[capabilities] post_writes` and the administrator approved it; a request writes at most 500 and one that wrote is not kept in the page cache. A route writing, changing, trashing, untrashing and deleting posts is checked against PHP as a visitor and each role.
 
 **Cookies and headers of extensions (2026-12-17).** An extension sets and clears cookies, reads request headers in its REST routes and sends response headers, each by a name its manifest lists, with `wp_headers`, `send_headers`, `nocache_headers()` and the REST API's CORS name filters, against PHP over 67 requests. An answer made for one visitor is never kept by the page cache or told to a shared one, tested with two visitors on every route.

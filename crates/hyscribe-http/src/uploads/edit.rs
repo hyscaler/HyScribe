@@ -152,19 +152,17 @@ impl Uploads {
     }
 
     /// `job` run on the image pool with the limits and hooks of the
-    /// uploads; a job the pool drops is an editor that cannot load the image.
-    fn worked<T: Send + 'static>(
+    /// uploads; none for a job the pool drops, an editor that cannot load
+    /// the image.
+    pub(super) fn worked<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&hyscribe_image::codec::Limits, &dyn Hooks) -> Result<T, Stopped>
-        + Send
-        + 'static,
-    ) -> Result<T, Stopped> {
+        job: impl FnOnce(&hyscribe_image::codec::Limits, &dyn Hooks) -> T + Send + 'static,
+    ) -> Option<T> {
         let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
-        let ran = self.pool.run(move || {
+        self.pool.run(move || {
             let hooks: &dyn Hooks = &*hooks;
             job(&limits, hooks)
-        });
-        ran.unwrap_or(Err(Stopped::Load))
+        })
     }
 
     /// `stream_preview_image()`: the image `file` with the `changes` of the
@@ -178,6 +176,7 @@ impl Uploads {
         self.worked(move |limits, hooks| {
             hyscribe_image::history::preview(&original, &changes, limits, hooks)
         })
+        .unwrap_or(Err(Stopped::Load))
     }
 
     /// `edit_media_item()` up to the insert: the original read, edited and
@@ -195,9 +194,11 @@ impl Uploads {
             .worked(move |limits, hooks| {
                 hyscribe_image::edit::edit(&original, &modifiers, limits, hooks)
             })
+            .unwrap_or(Err(Stopped::Load))
             .map_err(refused_by)?;
         let name = edited_name(&edit.file);
-        let written = self.write_file(site, time, name.as_bytes(), &edited.bytes, who);
+        let option = |name: &str| site.raw_option(name).to_vec();
+        let written = self.write_file(&option, time, name.as_bytes(), &edited.bytes, who);
         let (file, url) = written.map_err(|_| refused_by(Stopped::Save))?;
         let handled = Handled {
             file,

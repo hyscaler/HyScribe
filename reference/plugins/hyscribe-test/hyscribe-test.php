@@ -474,6 +474,9 @@ register_activation_hook(
 				}
 			}
 		}
+		if ( 'images' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_edit_images();
+		}
 		if ( 'cron' === get_option( 'ext_hooks' ) ) {
 			wp_schedule_event( 4102444800, 'daily', 'ext_event', array( 'x' ) );
 			wp_schedule_single_event( 4102444900, 'ext_event' );
@@ -3815,6 +3818,131 @@ function hyscribe_test_write() {
 	$out['deleted']         = $then( $b, wp_delete_post( $b, true ) );
 	$out['deleted_draft']   = $then( $a, wp_delete_post( $a, false ) );
 	return $out;
+}
+
+// The image editor (the SDK's images): $steps as the test extension writes
+// them, made on an editor of $file: it, or the first WP_Error.
+function hyscribe_test_editor( $file, $steps ) {
+	$editor = wp_get_image_editor( $file );
+	foreach ( explode( ';', $steps ) as $step ) {
+		if ( is_wp_error( $editor ) ) {
+			return $editor;
+		}
+		$words = explode( ' ', $step );
+		$name  = array_shift( $words );
+		switch ( $name ) {
+			case 'resize':
+				$crop = str_contains( $words[2], ',' ) ? explode( ',', $words[2] ) : '1' === $words[2];
+				$done = $editor->resize( (int) $words[0] ? (int) $words[0] : null, (int) $words[1] ? (int) $words[1] : null, $crop );
+				break;
+			case 'crop':
+				$words = array_map( 'intval', $words );
+				$done  = $editor->crop( $words[0], $words[1], $words[2], $words[3], $words[4] ? $words[4] : null, $words[5] ? $words[5] : null );
+				break;
+			case 'rotate':
+				$done = $editor->rotate( (float) $words[0] );
+				break;
+			case 'flip':
+				$done = $editor->flip( '1' === $words[0], '1' === $words[1] );
+				break;
+			case 'quality':
+				$done = $editor->set_quality( (int) $words[0] );
+				break;
+			default:
+				$done = $editor->maybe_exif_rotate();
+		}
+		if ( is_wp_error( $done ) ) {
+			return $done;
+		}
+	}
+	return $editor;
+}
+
+// While `ext_hooks` is `images`: edits of the placeholder's attachment and
+// of a sideways photo, saved in a folder of its own and what each answered
+// kept, then two saved in the uploads folder of the month as attachments.
+function hyscribe_test_edit_images() {
+	require_once ABSPATH . 'wp-admin/includes/image.php';
+	$dir         = wp_upload_dir();
+	$placeholder = $dir['basedir'] . '/ext-placeholder.png';
+	copy( __DIR__ . '/assets/placeholder.png', $placeholder );
+	$id     = wp_insert_attachment(
+		array(
+			'guid'           => $dir['url'] . '/ext-placeholder.png',
+			'post_mime_type' => 'image/png',
+			'post_title'     => 'ext-placeholder',
+			'post_content'   => '',
+			'post_status'    => 'inherit',
+		),
+		$placeholder
+	);
+	$folder = $dir['basedir'] . '/ext_uploads';
+	wp_mkdir_p( $folder );
+	file_put_contents( "$folder/index.html", '' );
+	file_put_contents( "$folder/.htaccess", 'deny from all' );
+	copy( __DIR__ . '/assets/side.jpg', "$folder/side.jpg" );
+	$files = array(
+		'png' => get_attached_file( $id ),
+		'jpg' => "$folder/side.jpg",
+	);
+	$edits = array(
+		array( 'png', 'resize 300 200 0' ),
+		array( 'png', 'resize 300 200 1' ),
+		array( 'png', 'resize 300 0 left,top' ),
+		array( 'png', 'resize 2000 2000 0' ),
+		array( 'png', 'resize 2000 300 1' ),
+		array( 'png', 'crop 100 50 400 300 200 0' ),
+		array( 'png', 'crop 1000 700 400 300 0 0' ),
+		array( 'png', 'crop 1200 0 50 50 0 0' ),
+		array( 'png', 'rotate 90;flip 1 0;resize 100 100 0' ),
+		array( 'png', 'rotate 30' ),
+		array( 'png', 'quality 101' ),
+		array( 'jpg', 'rotate 0' ),
+		array( 'jpg', 'exif;resize 100 100 1' ),
+		array( 'jpg', 'crop 0 0 100 50 0 0;quality 0' ),
+	);
+	$kept  = '';
+	foreach ( $edits as $at => $edit ) {
+		$saved = hyscribe_test_editor( $files[ $edit[0] ], $edit[1] );
+		if ( ! is_wp_error( $saved ) ) {
+			$saved = $saved->save( "$folder/edit-$at.{$edit[0]}" );
+		}
+		if ( is_wp_error( $saved ) ) {
+			$kept .= "$edit[1]: " . $saved->get_error_code() . "\n";
+		} else {
+			unset( $saved['path'], $saved['filesize'] );
+			$kept .= "$edit[1]: " . trim( wp_json_encode( $saved ), '{}' ) . "\n";
+		}
+	}
+	update_option( 'ext_locale', $kept );
+	$attachments = array(
+		array(
+			'png',
+			'resize 400 300 1;rotate 90;quality 70',
+			null,
+			array(
+				'post_title'   => 'Edited',
+				'post_excerpt' => 'A caption',
+			),
+		),
+		array( 'jpg', 'crop 0 0 200 100 0 0', 'ext side.jpg', array() ),
+	);
+	foreach ( $attachments as $edit ) {
+		$editor = hyscribe_test_editor( $files[ $edit[0] ], $edit[1] );
+		$name   = $edit[2] ?? wp_basename( $editor->generate_filename() );
+		$saved  = $editor->save( $dir['path'] . '/' . wp_unique_filename( $dir['path'], $name ) );
+		$made   = wp_insert_attachment(
+			$edit[3] + array(
+				'guid'           => $dir['url'] . '/' . $saved['file'],
+				'post_mime_type' => $saved['mime-type'],
+				'post_title'     => pathinfo( $saved['file'], PATHINFO_FILENAME ),
+				'post_content'   => '',
+				'post_status'    => 'inherit',
+			),
+			$saved['path']
+		);
+		wp_update_attachment_metadata( $made, wp_generate_attachment_metadata( $made, $saved['path'] ) );
+	}
 }
 
 // Cookies and headers (the SDK's headers). A cookie as the host sends an

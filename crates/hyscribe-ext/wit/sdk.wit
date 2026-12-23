@@ -34,6 +34,7 @@
 /// - `rewrite`'s endpoints and tags (`add-endpoint`, `add-tag`)
 /// - `roles`' `editable`, which needs `[roles] editable`
 /// - `files`, a file of a granted folder sent as the answer
+/// - `images`, the image editor
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -811,6 +812,8 @@ world plugin {
     import main-query;
 
     import files;
+
+    import images;
     export guest;
 }
 
@@ -1378,4 +1381,58 @@ interface files {
     /// granted, `invalid` for one that is not a plain file there or a
     /// name or type with a line break or over 255 bytes.
     serve: func(path: string, filename: string, content-type: option<string>, inline: bool) -> result<_, sdk-error>;
+
+/// `wp_get_image_editor()` (0.9), behind the manifest's `[capabilities]
+/// images`: the host reads a picture, makes the steps on it in order and
+/// saves the result as a new file or a new attachment, never over a file
+/// there. The extension never holds the pixels or names a path outside the
+/// uploads folder. Served in the Plugins screen's actions and in `upgrade`,
+/// and in a request whose user may upload files (`upload_files`); `denied`
+/// for another user.
+///
+/// A call takes at most 32 steps, and an extension at most 16 calls, 64
+/// steps and 20 seconds of them in a request; a picture is held to the
+/// site's image limits. Past a bound a call is `failed`.
+interface images {
+    use types.{value, sdk-error};
+
+    /// A call on the editor, as `WP_Image_Editor` names it.
+    enum image-call {
+        /// `resize( $max_w, $max_h, $crop )`, a side `null` or 0 for any;
+        /// `$crop` a boolean or a list of two positions.
+        resize,
+        /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`.
+        crop,
+        /// `rotate( $angle )`, degrees counter-clockwise.
+        rotate,
+        /// `flip( $horz, $vert )`: upside down, and left to right.
+        flip,
+        /// `set_quality( $quality )`; a `resize` after it without a crop
+        /// sets the default again, as in PHP.
+        set-quality,
+        /// `maybe_exif_rotate()`.
+        maybe-exif-rotate,
+    }
+
+    /// A call and its arguments, one left out `null`.
+    type image-step = tuple<image-call, list<value>>;
+
+    /// The code of the `WP_Error` PHP's editor answers, as
+    /// `error_getting_dimensions`: the first step that fails ends the call.
+    type editor-error = string;
+
+    /// The picture is `source`: an attachment's ID, one a visitor sees or
+    /// the user may edit (`get_attached_file( $id )`), or the path of a file
+    /// within the uploads folder the manifest's `[uploads]` grants.
+    ///
+    /// `$editor->save( <uploads>/<file> )` where no file is yet, one the
+    /// manifest's `[uploads]` grants, of the picture's own type: `path`,
+    /// `file`, `width`, `height`, `mime-type` and `filesize` as JSON.
+    save: func(source: value, steps: list<image-step>, file: string) -> result<result<string, editor-error>, sdk-error>;
+    /// The result saved under `name`, or the picture's name and size
+    /// (`photo-300x200.jpg`), made unique in the uploads folder of the
+    /// month, then `wp_insert_attachment()` with `attachment`, a JSON object
+    /// of `post_title`, `post_content`, `post_excerpt` and `post_status`,
+    /// and `wp_generate_attachment_metadata()`: the attachment's ID.
+    save-attachment: func(source: value, steps: list<image-step>, attachment: string, name: option<string>) -> result<result<u64, editor-error>, sdk-error>;
 }

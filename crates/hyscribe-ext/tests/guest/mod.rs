@@ -372,6 +372,9 @@ impl Site for Quiet {
     fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
+    fn edit_image(&self, _: &hyscribe_ext::ImageEdit) -> Result<Value, hyscribe_ext::Unedited> {
+        Ok(Value::Null)
+    }
 
     fn main_query_var(
         &self,
@@ -443,6 +446,7 @@ pub fn grants() -> Grants {
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1 ext/store ext-batch/v1"),
         mail: true,
+        images: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),

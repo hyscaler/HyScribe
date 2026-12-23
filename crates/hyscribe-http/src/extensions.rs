@@ -62,6 +62,8 @@ mod attachments;
 mod dates;
 mod helpers;
 pub(crate) mod main_query;
+
+mod images;
 mod query;
 mod reads;
 mod site_info;
@@ -2146,13 +2148,7 @@ impl hyscribe_ext::Site for Live {
         self.uploads()?;
         let mut args = PostArgs::default();
         given(attachment, &mut args);
-        let file = file.to_string();
-        self.ask(Box::new(move |write| {
-            Box::pin(async move {
-                let ctx = posting.context(write).await?;
-                wp_insert_attachment(write, &ctx, args, &file).await
-            })
-        }))
+        self.insert_file(posting, args, file)
     }
 
     /// Of an attachment whose `_wp_attached_file` is `file`, the metadata
@@ -2180,6 +2176,10 @@ impl hyscribe_ext::Site for Live {
         self.uploads()?
             .protect(folder, htaccess.as_bytes())
             .map_err(failed)
+    }
+
+    fn edit_image(&self, edit: &hyscribe_ext::ImageEdit) -> Result<Value, hyscribe_ext::Unedited> {
+        self.edited_image(edit)
     }
 }
 
@@ -2236,6 +2236,17 @@ impl Live {
             .uploads
             .clone()
             .ok_or("the site has no uploads folder".to_string())
+    }
+
+    /// `wp_insert_attachment( $args, $file )` as `posting` writes it: its ID.
+    fn insert_file(&self, posting: Posting, args: PostArgs, file: &str) -> Result<u64, String> {
+        let file = file.to_string();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_insert_attachment(write, &ctx, args, &file).await
+            })
+        }))
     }
 
     /// The option `name` as PHP reads it as a string, empty when not set;

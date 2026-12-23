@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    files, hooks, http, i18n, image_sizes, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    files, hooks, http, i18n, image_sizes, images, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -4339,25 +4339,121 @@ fn random_round(_: Vec<Value>) -> Answer {
 /// A placeholder image copied from the package with its attachment, and
 /// two folders kept from the web, as WooCommerce's installer makes them.
 fn place_uploads() -> Result<(), SdkError> {
-    let file = "ext-placeholder.png";
-    uploads::copy_file("assets/placeholder.png", file)?;
+    let id = place_placeholder()?;
+    let placed = if id > 0 { "placed" } else { "failed" };
+    options::set("ext_locale", &Value::Text(placed.into()), None)?;
+    uploads::generate_attachment_metadata(id, PLACEHOLDER)?;
+    uploads::protect_folder("ext_uploads", "deny from all")?;
+    uploads::protect_folder("ext-logs", "Options -Indexes")
+}
+
+const PLACEHOLDER: &str = "ext-placeholder.png";
+
+/// The placeholder image copied from the package and its attachment: its ID.
+fn place_placeholder() -> Result<u64, SdkError> {
+    uploads::copy_file("assets/placeholder.png", PLACEHOLDER)?;
     let url = match urls::wp_upload_dir(None)? {
         Value::Json(json) => json.split("\"url\":\"").nth(1).unwrap_or_default().split('"').next().unwrap_or_default().replace("\\/", "/"),
         _ => String::new(),
     };
     let attachment = json::object(&[
-        ("guid", &json::string(&format!("{url}/{file}"))),
+        ("guid", &json::string(&format!("{url}/{PLACEHOLDER}"))),
         ("post_mime_type", &json::string("image/png")),
         ("post_title", &json::string("ext-placeholder")),
         ("post_content", &json::string("")),
         ("post_status", &json::string("inherit")),
     ]);
-    let id = uploads::insert_attachment(&attachment, file)?;
-    let placed = if id > 0 { "placed" } else { "failed" };
-    options::set("ext_locale", &Value::Text(placed.into()), None)?;
-    uploads::generate_attachment_metadata(id, file)?;
+    uploads::insert_attachment(&attachment, PLACEHOLDER)
+}
+
+/// The image editor's calls the activation makes, on the placeholder's
+/// attachment (`png`) and on a sideways photo of its own (`jpg`).
+const EDITS: [(&str, &str); 14] = [
+    ("png", "resize 300 200 0"),
+    ("png", "resize 300 200 1"),
+    ("png", "resize 300 0 left,top"),
+    ("png", "resize 2000 2000 0"),
+    ("png", "resize 2000 300 1"),
+    ("png", "crop 100 50 400 300 200 0"),
+    ("png", "crop 1000 700 400 300 0 0"),
+    ("png", "crop 1200 0 50 50 0 0"),
+    ("png", "rotate 90;flip 1 0;resize 100 100 0"),
+    ("png", "rotate 30"),
+    ("png", "quality 101"),
+    ("jpg", "rotate 0"),
+    ("jpg", "exif;resize 100 100 1"),
+    ("jpg", "crop 0 0 100 50 0 0;quality 0"),
+];
+
+/// `steps` as [`EDITS`] writes them, made on `editor`.
+fn edit(editor: &mut images::Editor, steps: &str) {
+    for step in steps.split(';') {
+        let mut words = step.split(' ');
+        let name = words.next().unwrap_or_default();
+        let words: Vec<&str> = words.collect();
+        let int = |at: usize| words.get(at).and_then(|word| word.parse::<i32>().ok()).unwrap_or_default();
+        let side = |at| int(at).unsigned_abs();
+        match name {
+            "resize" => {
+                let crop = match words.get(2).and_then(|crop| crop.split_once(',')) {
+                    Some((x, y)) => Value::Json(format!("[{},{}]", json::string(x), json::string(y))),
+                    None => Value::Bool(int(2) == 1),
+                };
+                editor.resize(side(0), side(1), &crop);
+            }
+            "crop" => {
+                editor.crop((int(0), int(1)), (int(2), int(3)), (side(4), side(5)));
+            }
+            "rotate" => {
+                editor.rotate(int(0).into());
+            }
+            "flip" => {
+                editor.flip(int(0) == 1, int(1) == 1);
+            }
+            "quality" => {
+                editor.set_quality(int(0));
+            }
+            _ => {
+                editor.maybe_exif_rotate();
+            }
+        }
+    }
+}
+
+/// Each of [`EDITS`] saved in a folder of its own, what each answered kept
+/// in `ext_locale`, then two saved as attachments.
+fn edit_images() -> Result<(), SdkError> {
+    let id = place_placeholder()?;
     uploads::protect_folder("ext_uploads", "deny from all")?;
-    uploads::protect_folder("ext-logs", "Options -Indexes")
+    uploads::copy_file("assets/side.jpg", "ext_uploads/side.jpg")?;
+    let open = |kind: &str| match kind {
+        "png" => images::Editor::of_attachment(id),
+        _ => images::Editor::of_file("ext_uploads/side.jpg"),
+    };
+    let mut kept = String::new();
+    for (at, (kind, steps)) in EDITS.iter().enumerate() {
+        let mut editor = open(kind);
+        edit(&mut editor, steps);
+        let answer = match editor.save(&format!("ext_uploads/edit-{at}.{kind}"))? {
+            // Its folder is the site's own and its size the encoder's.
+            Ok(saved) => {
+                let from = saved.find("\"file\"").unwrap_or_default();
+                let to = saved.find(",\"filesize\"").unwrap_or(saved.len());
+                saved.get(from..to).unwrap_or_default().to_string()
+            }
+            Err(code) => code,
+        };
+        kept.push_str(&format!("{steps}: {answer}\n"));
+    }
+    options::set("ext_locale", &Value::Text(kept), None)?;
+    let mut editor = open("png");
+    edit(&mut editor, "resize 400 300 1;rotate 90;quality 70");
+    let titled = json::object(&[("post_title", &json::string("Edited")), ("post_excerpt", &json::string("A caption"))]);
+    let made = editor.save_attachment(&titled, None)?;
+    let mut editor = open("jpg");
+    edit(&mut editor, "crop 0 0 200 100 0 0");
+    let second = editor.save_attachment("{}", Some("ext side.jpg"))?;
+    made.and(second).map(drop).map_err(SdkError::Failed)
 }
 
 /// The constants the manifest names, set and not, and one it does not name.
@@ -6089,6 +6185,7 @@ impl Plugin for Guest {
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
                     Some("uploads") => place_uploads().map_err(why),
+                    Some("images") => edit_images().map_err(why),
                     Some("shop") => open_shop().map_err(why),
                     // The lifecycle's refusals: a page that is not a draft or
                     // published, or with fields the grants do not reach.

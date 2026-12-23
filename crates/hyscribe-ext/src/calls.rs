@@ -30,6 +30,10 @@ use crate::extension::{
 use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::manifest::replaced_folder;
+
+use crate::grants::{relative, secret_user_meta};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
+use crate::images;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
@@ -285,16 +289,16 @@ fn answer<T>(result: Result<T, SdkError>) -> Answer<T> {
     Ok((result,))
 }
 
-fn denied(why: String) -> SdkError {
+pub(crate) fn denied(why: String) -> SdkError {
     SdkError::Denied(why)
 }
 
-fn failed(why: String) -> SdkError {
+pub(crate) fn failed(why: String) -> SdkError {
     SdkError::Failed(why)
 }
 
 /// A store's request: its site, its shared state, the extension's place.
-type Live<'a> = (&'a Arc<dyn Site>, Arc<Shared>, usize);
+pub(crate) type Live<'a> = (&'a Arc<dyn Site>, Arc<Shared>, usize);
 
 const IN_INIT: &str = "registered in init only";
 const IN_REQUEST: &str = "runs in a request, not in init";
@@ -318,7 +322,7 @@ const OWN_HEADERS: [&str; 11] = [
 impl State {
     /// The request this store runs in: its site, its shared state and the
     /// extension's place in it.
-    fn live(&self) -> Result<Live<'_>, SdkError> {
+    pub(crate) fn live(&self) -> Result<Live<'_>, SdkError> {
         match &self.phase {
             Phase::Live { site, shared, me } => shared
                 .upgrade()
@@ -389,11 +393,11 @@ fn json(text: &str) -> Result<Value, SdkError> {
     json_decode(text.as_bytes()).ok_or(SdkError::Invalid("not JSON".into()))
 }
 
-fn lifted(value: Lifted) -> Result<Value, SdkError> {
+pub(crate) fn lifted(value: Lifted) -> Result<Value, SdkError> {
     lift(value).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
 
-fn lifted_all(values: Vec<Lifted>) -> Result<Vec<Value>, SdkError> {
+pub(crate) fn lifted_all(values: Vec<Lifted>) -> Result<Vec<Value>, SdkError> {
     lift_all(values).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
 
@@ -1754,7 +1758,7 @@ const PAGE_STATUSES: [&[u8]; 2] = [b"draft", b"publish"];
 /// `upgrade` only, a draft or published, with its `post_author`, as a
 /// plugin creates its own pages.
 /// Notes that the extension is about to write to WordPress's tables.
-fn wrote(state: &State) {
+pub(crate) fn wrote(state: &State) {
     state.wrote.store(true, Ordering::Relaxed);
 }
 
@@ -2070,23 +2074,30 @@ fn package_file(public: &std::path::Path, source: &str) -> Result<Vec<u8>, SdkEr
     Ok(bytes)
 }
 
-/// `wp_insert_attachment( $attachment, $file )` of a file the manifest
-/// grants, `$attachment` of the fields an extension's attachment takes.
-fn insert_attachment(state: &State, attachment: &str, file: &str) -> Result<u64, SdkError> {
-    state.grants.upload(file).map_err(denied)?;
+/// `$attachment` as JSON, a string or a number for each of the `allowed`
+/// fields and no other.
+pub(crate) fn attachment_fields(attachment: &str, allowed: &[&str]) -> Result<Value, SdkError> {
     let attachment = json(attachment)?;
     let Value::Array(entries) = &attachment else {
         return Err(SdkError::Invalid("$attachment is an object".into()));
     };
     for (key, value) in entries {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-        if !ATTACHMENT.contains(&key.as_str()) {
+        if !allowed.contains(&key.as_str()) {
             return Err(SdkError::Invalid(format!("{key} is not served")));
         }
         if matches!(value, Value::Array(_)) {
             return Err(SdkError::Invalid(format!("{key} is a string or a number")));
         }
     }
+    Ok(attachment)
+}
+
+/// `wp_insert_attachment( $attachment, $file )` of a file the manifest
+/// grants, `$attachment` of the fields an extension's attachment takes.
+fn insert_attachment(state: &State, attachment: &str, file: &str) -> Result<u64, SdkError> {
+    state.grants.upload(file).map_err(denied)?;
+    let attachment = attachment_fields(attachment, &ATTACHMENT)?;
     state
         .site()?
         .insert_attachment(&attachment, file)
@@ -5061,6 +5072,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "users", 8, {
             func_wrap "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
             func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
+        }),
+        interface!(linker, "images", 8, {
+            func_wrap "save" => |cx: Cx<'_>, args| answer(images::save(cx.data(), args)),
+            func_wrap "save-attachment" => |cx: Cx<'_>, args| answer(images::save_attachment(cx.data(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

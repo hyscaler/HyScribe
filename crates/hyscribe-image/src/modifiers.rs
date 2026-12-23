@@ -16,7 +16,7 @@ pub const MAX_MODIFIERS: usize = 32;
 
 /// The passes over an image at the area limit that all the operations of
 /// an edit may make, counting the pixels each one makes.
-const MAX_PASSES: u64 = 16;
+pub(crate) const MAX_PASSES: u64 = 16;
 
 /// One modifier of the route's `modifiers` parameter: a flip, or an angle
 /// or percentages of the image's size.
@@ -104,36 +104,80 @@ fn side(size: u32, percent: f64) -> Result<i64, Error> {
     }
 }
 
-/// What `cropImage()` keeps of a side of `size` pixels asked for from
-/// `from` for `span` pixels.
-enum Kept {
-    /// This many pixels from this one.
-    Within(u32, u32),
-    /// None: the span ends at or before the first pixel.
-    Before,
-    /// None: the start is past the last pixel.
-    Past,
+/// An operation and the size it leaves.
+pub(crate) type Planned = (Operation, (u32, u32));
+
+/// `rotateImage()` of an image of `size` by `degrees` clockwise, and the
+/// size it leaves; none for a whole turn. A canvas over the `limits` and no
+/// finite angle are errors.
+pub(crate) fn turned(
+    size: (u32, u32),
+    degrees: f64,
+    limits: &Limits,
+) -> Result<Option<Planned>, Error> {
+    match plan_turn(degrees)? {
+        Turn::Quarters(0) => Ok(None),
+        Turn::Quarters(quarters) => {
+            let turned = match quarters % 2 {
+                1 => (size.1, size.0),
+                _ => size,
+            };
+            Ok(Some((Operation::Rotate { quarters }, turned)))
+        }
+        Turn::Free => {
+            let turned = turned_size(size, degrees).ok_or(Error::Rotate)?;
+            if !limits.allows_turned(turned, size) {
+                return Err(Error::Rotate);
+            }
+            let size = turned;
+            Ok(Some((Operation::Turn { degrees, size }, turned)))
+        }
+    }
 }
 
-/// The side kept of the span asked for: a span of none is the side's own
-/// length, taken from the start; what lies before the first pixel or past
-/// the last is cut, not moved. `None` for a span below none, which
-/// Imagick fails.
-fn cut(from: i64, span: i64, size: u32) -> Option<Kept> {
-    if span < 0 {
-        return None;
-    }
+/// What `cropImage()` keeps of a side of `size` pixels, asked for `span`
+/// pixels from `from`: the first and how many, none for a span wholly before
+/// the first pixel or beyond the last. A span of none is the side's own
+/// length and one below none, a huge number to Imagick, ends that far
+/// before the start, with no pixels where that is before the first; what
+/// lies outside is cut, not moved.
+fn kept(from: i64, span: i64, size: u32) -> Option<(u32, u32)> {
     let size = i64::from(size);
     let end = from + if span == 0 { size } else { span };
-    Some(if end <= 0 {
-        Kept::Before
-    } else if from >= size {
-        Kept::Past
-    } else {
-        let start = from.max(0);
-        // Within the side, so the pixels fit into a u32.
-        Kept::Within(start as u32, (end.min(size) - start) as u32)
-    })
+    if from > size || (span >= 0 && end <= 0) {
+        return None;
+    }
+    // Imagick's length is that of the end, as asked and within the side.
+    let asked = if span > 0 { end.min(span) } else { end };
+    let start = from.max(0);
+    let length = asked.min(size - start).max(0);
+    // Within the side, so the pixels fit into a u32.
+    Some((start as u32, length as u32))
+}
+
+/// `cropImage()` of the rectangle of `span` pixels from `from` of an image
+/// of `size`, and the size it leaves: a rectangle wholly outside leaves one
+/// transparent pixel, and one that starts right past the last an error.
+pub(crate) fn cropped(
+    size: (u32, u32),
+    from: (i64, i64),
+    span: (i64, i64),
+) -> Result<Planned, Error> {
+    let across = kept(from.0, span.0, size.0);
+    let down = kept(from.1, span.1, size.1);
+    let (Some((x, width)), Some((y, height))) = (across, down) else {
+        return Ok((Operation::Blank, (1, 1)));
+    };
+    if width == 0 || height == 0 {
+        return Err(Error::OutOfBounds);
+    }
+    let crop = Operation::Crop {
+        x,
+        y,
+        width,
+        height,
+    };
+    Ok((crop, (width, height)))
 }
 
 /// `edit_media_item()`'s loop over `modifiers` for an image of `size`:
@@ -143,8 +187,8 @@ fn cut(from: i64, span: i64, size: u32) -> Option<Kept> {
 /// of none is no operation as PHP leaves it, and a crop whose size is
 /// the image's own changes nothing and is skipped, offsets and all. A
 /// crop past the edge, or before the first pixel, is cut to what remains,
-/// and one that ends before the first pixel leaves a pixel; a start past
-/// the last pixel is an error. At most [`MAX_MODIFIERS`] are
+/// and one that ends before the first pixel leaves a pixel; a start right
+/// past the last pixel is an error. At most [`MAX_MODIFIERS`] are
 /// taken, and the pixels they make in all must stay within a few passes
 /// over an image at the area limit. Any other angle turns the image onto the canvas
 /// Imagick makes for it, which must fit the `limits` before anything is
@@ -173,26 +217,9 @@ pub fn resolve(
             }),
             Modifier::Rotate { angle } => {
                 // `0 - $angle` into `360 - $angle` of the editor.
-                let degrees = 360.0 + angle;
-                match plan_turn(degrees)? {
-                    Turn::Quarters(0) => {}
-                    Turn::Quarters(quarters) => {
-                        operations.push(Operation::Rotate { quarters });
-                        if quarters % 2 == 1 {
-                            size = (size.1, size.0);
-                        }
-                    }
-                    Turn::Free => {
-                        let turned = turned_size(size, degrees).ok_or(Error::Rotate)?;
-                        if !limits.allows_turned(turned, size) {
-                            return Err(Error::Rotate);
-                        }
-                        operations.push(Operation::Turn {
-                            degrees,
-                            size: turned,
-                        });
-                        size = turned;
-                    }
+                if let Some((operation, turned)) = turned(size, 360.0 + angle, limits)? {
+                    operations.push(operation);
+                    size = turned;
                 }
             }
             Modifier::Crop {
@@ -207,28 +234,12 @@ pub fn resolve(
                 if width == i64::from(size.0) && height == i64::from(size.1) {
                     continue;
                 }
-                // A span below none fails, and so does a start past the last
-                // pixel unless the other side ends before the first.
-                let (Some(across), Some(down)) = (cut(x, width, size.0), cut(y, height, size.1))
-                else {
+                if width < 0 || height < 0 {
                     return Err(Error::OutOfBounds);
-                };
-                match (across, down) {
-                    (Kept::Within(x, width), Kept::Within(y, height)) => {
-                        operations.push(Operation::Crop {
-                            x,
-                            y,
-                            width,
-                            height,
-                        });
-                        size = (width, height);
-                    }
-                    (Kept::Before, _) | (_, Kept::Before) => {
-                        operations.push(Operation::Blank);
-                        size = (1, 1);
-                    }
-                    _ => return Err(Error::OutOfBounds),
                 }
+                let (operation, cropped) = cropped(size, (x, y), (width, height))?;
+                operations.push(operation);
+                size = cropped;
             }
         }
         // The pixels this one makes, counted with the rest before any is run.

@@ -54,6 +54,9 @@ pub const FILES: &str = "0.9";
 /// `block_template_parts`.
 pub const HEADERS: &str = "0.9";
 
+/// The first SDK with the `images` interface, the image editor.
+pub const IMAGES: &str = "0.9";
+
 /// The first SDK with `[capabilities] post_writes`: posts written in REST
 /// routes, page views and hs-admin screens.
 pub const POST_WRITES: &str = "0.9";
@@ -200,6 +203,7 @@ impl Manifest {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
                 mail: capabilities.flag("mail"),
+                images: capabilities.flag("images"),
                 filesystem: capabilities.names("filesystem"),
                 actions: hooks.names("actions"),
                 filters: hooks.names("filters"),
@@ -448,6 +452,9 @@ impl Manifest {
         }
         if self.grants.init_reads && !since(&self.sdk, REQUIRES) {
             return Err(format!("[init] reads needs SDK {REQUIRES} or later"));
+        }
+        if self.grants.images && !since(&self.sdk, IMAGES) {
+            return Err(format!("[capabilities] images needs SDK {IMAGES} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

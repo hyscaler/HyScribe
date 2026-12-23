@@ -100,6 +100,36 @@ $plugins_uploads = function ( $case ) {
 	return $case;
 };
 
+// A case whose plugin edits images: the placeholder's and a photo turned by
+// its EXIF orientation; every file it makes in the uploads folder is deleted.
+$plugins_images = function ( $case ) {
+	$setup          = $case['setup'];
+	$action         = $case['action'];
+	$files          = function () {
+		$found = array();
+		$base  = wp_upload_dir()['basedir'];
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			$found[] = $file->getPathname();
+		}
+		return $found;
+	};
+	$kept           = array();
+	$case['setup']  = function () use ( $setup, $files, &$kept ) {
+		$setup();
+		$kept   = $files();
+		$assets = WP_PLUGIN_DIR . '/hyscribe-test/assets';
+		wp_mkdir_p( $assets );
+		copy( __DIR__ . '/corpus/large.png', "$assets/placeholder.png" );
+		copy( __DIR__ . '/corpus/orient-6.jpg', "$assets/side.jpg" );
+	};
+	$case['action'] = function () use ( $action, $files, &$kept ) {
+		$action();
+		array_map( 'unlink', array_diff( $files(), $kept ) );
+		rmdir( wp_upload_dir()['basedir'] . '/ext_uploads' );
+	};
+	return $case;
+};
+
 // A case run by a user with a locale of their own, with the locale switcher
 // made as wp-settings.php makes it in a request of theirs to the admin.
 $plugins_own_locale = function ( $case ) {
@@ -157,6 +187,7 @@ return array(
 	'admin-plugins-activate-usermeta'   => $plugins_case( array(), null, 'activate', 'usermeta-write' ),
 	'admin-plugins-activate-roles'      => $plugins_case( array(), null, 'activate', 'roles' ),
 	'admin-plugins-activate-uploads'    => $plugins_uploads( $plugins_case( array(), null, 'activate', 'uploads' ) ),
+	'admin-plugins-activate-images'     => $plugins_images( $plugins_case( array(), null, 'activate', 'images' ) ),
 	'admin-plugins-activate-shop'       => $plugins_case( array(), null, 'activate', 'shop' ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),

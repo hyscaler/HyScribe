@@ -14,6 +14,10 @@ use crate::Tables;
 /// The folder of the personal data exports in the uploads folder.
 const EXPORTS: &str = "wp-personal-data-exports";
 
+/// What `[capabilities] images` gives, in words.
+pub(crate) const EDITS_IMAGES: &str =
+    "edits copies of the media library's images, saved as new files and attachments";
+
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
 /// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]`, 0.6's
 /// `[request]` and `[users]`, 0.7's `[database]` and 0.9's `[headers]`, once
@@ -136,6 +140,9 @@ pub struct Grants {
     pub cookies: BTreeSet<String>,
     /// `[constants] read`: the constants it reads, never a secret.
     pub constants: BTreeSet<String>,
+    /// `[capabilities] images`: the image editor (`images`), over the
+    /// attachments its user may see and the files `[uploads]` grants.
+    pub images: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -792,6 +799,7 @@ impl Grants {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
         });
+        let images = self.images.then(|| EDITS_IMAGES.to_string());
         let logins = self.logins.then(|| "sign in names".to_string());
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
         let theme_part = self.theme_part.then(|| {
@@ -869,6 +877,7 @@ impl Grants {
                 "Constants it reads",
                 self.constants.iter().cloned().collect(),
             ),
+            ("Images", images.into_iter().collect()),
             (
                 "Files it places in the uploads folder",
                 self.upload_files.iter().cloned().collect(),
@@ -1773,6 +1782,13 @@ impl Grants {
     pub(crate) fn theme_part(&self) -> Result<(), String> {
         allow(self.theme_part, || {
             "the theme's header and footer need [templates] theme_part".into()
+        })
+    }
+
+    /// `wp_get_image_editor()`.
+    pub(crate) fn images(&self) -> Result<(), String> {
+        allow(self.images, || {
+            "editing images is not in the manifest".into()
         })
     }
 

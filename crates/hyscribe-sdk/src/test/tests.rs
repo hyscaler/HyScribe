@@ -2261,6 +2261,43 @@ fn constants_come_from_the_host() {
     assert_eq!(constants::get("EXT_UNSET"), Err(failed("constants.get")));
 }
 
+/// An image editor's calls reach the host in order when it saves, and the
+/// code of a `WP_Error` comes back.
+#[test]
+fn an_image_editor_saves_its_steps() {
+    use crate::images::Editor;
+    let host = host();
+    let mut editor = Editor::of_attachment(7);
+    editor
+        .resize(300, 0, &true.into())
+        .crop((1, 2), (3, 4), (5, 6));
+    editor
+        .rotate(90.0)
+        .flip(true, false)
+        .set_quality(60)
+        .maybe_exif_rotate();
+    let saved = Ok(Ok(r#"{"file":"logs/a.png"}"#.to_string()));
+    assert_eq!(editor.save("logs/a.png"), saved);
+    let editor = Editor::of_file("logs/a.png");
+    assert_eq!(editor.save_attachment("{}", Some("b.png")), Ok(Ok(2)));
+    let steps = "[(ImageCall::Resize, [Int(300), Int(0), Bool(true)]), \
+        (ImageCall::Crop, [Int(1), Int(2), Int(3), Int(4), Int(5), Int(6)]), \
+        (ImageCall::Rotate, [Float(90.0)]), \
+        (ImageCall::Flip, [Bool(true), Bool(false)]), \
+        (ImageCall::SetQuality, [Int(60)]), (ImageCall::MaybeExifRotate, [])]";
+    let expected = [
+        format!("save Int(7) {steps} logs/a.png"),
+        r#"attach Text("logs/a.png") [] {} Some("b.png")"#.to_string(),
+    ];
+    assert_eq!(host.state(|state| state.edited.clone()), expected);
+    host.state(|state| state.edit_error = Some("image_crop_error".into()));
+    let error = "image_crop_error".to_string();
+    assert_eq!(editor.save("logs/c.png"), Ok(Err(error.clone())));
+    assert_eq!(editor.save_attachment("{}", None), Ok(Err(error)));
+    host.state(|state| state.fails.insert("images.save"));
+    assert_eq!(editor.save("logs/c.png"), Err(failed("images.save")));
+}
+
 /// The uploads calls reach the host with their arguments, in a request.
 #[test]
 fn uploads_are_placed_by_the_host() {

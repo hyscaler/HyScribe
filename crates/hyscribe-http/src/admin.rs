@@ -2906,7 +2906,6 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         // The screen, with the errors, as a view of it.
                         Saved::Again => {}
                     },
-                    None if post && !installs && !decides => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));

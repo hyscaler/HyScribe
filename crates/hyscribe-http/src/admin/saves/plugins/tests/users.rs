@@ -378,10 +378,10 @@ async fn a_listed_login_is_refused_as_php_refuses_it() {
         else {
             panic!("{case}");
         };
-        // The user forms shown again with their errors are not ported: PHP's
-        // page of a refused login is a 501 here, with the rows as PHP leaves.
+        // The user forms shown again with their errors answer PHP's status
+        // (the page itself is the user form goldens'), the rows as PHP leaves.
         if !error.is_empty() && matches!(kind, "add" | "edit") {
-            assert_eq!(ours.status, 501, "{case}");
+            assert_eq!(ours.status.to_string(), status, "{case}");
             assert_eq!(users(&config).await, made, "{case}");
             seen += 1;
             continue;

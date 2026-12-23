@@ -233,3 +233,18 @@ fn user_meta_is_told_as_it_is_read() {
     }
     assert_eq!(told(&grants, "updated_user_meta", &[]), None);
 }
+
+/// An option's save action is told as it is to an extension that reads the
+/// option, and to none when the name is not text or is not read.
+#[test]
+fn an_option_action_is_told_only_for_an_option_that_is_read() {
+    let reads = Grants {
+        read_options: ["blogname".to_string()].into_iter().collect(),
+        ..Grants::default()
+    };
+    let args = |name: &[u8]| [Value::String(name.to_vec()), text("old"), text("new")];
+    let named = args(b"blogname");
+    assert_eq!(told(&reads, "updated_option", &named).unwrap().len(), 3);
+    assert!(told(&reads, "updated_option", &args(b"secret_thing")).is_none());
+    assert!(told(&reads, "added_option", &args(&[0xff, 0xfe])).is_none());
+}

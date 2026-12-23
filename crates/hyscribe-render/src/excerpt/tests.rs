@@ -277,3 +277,32 @@ fn excerpt_filters_use_the_values_of_sparse_and_associative_arrays() {
         );
     }
 }
+
+/// An excerpt asked for while one is being made, by a filter on the content
+/// of a post whose excerpt is empty, is empty; one the post has is kept.
+#[test]
+fn an_excerpt_asked_for_inside_an_excerpt_is_empty() {
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        content: b"Some words of content".to_vec(),
+        excerpt: Vec::new(),
+        password: Vec::new(),
+        ..base.post(1).unwrap()
+    };
+    let site = WithPost { base, post };
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.context.post_id = Some(site.post.id);
+    let outer = renderer.get_the_excerpt(&site.post);
+    assert!(contains(&outer, b"Some words of content"));
+    renderer.making_excerpt = true;
+    assert!(renderer.get_the_excerpt(&site.post).is_empty());
+    let given = Post {
+        excerpt: b"Given".to_vec(),
+        ..site.post.clone()
+    };
+    assert_eq!(renderer.get_the_excerpt(&given), b"Given");
+}

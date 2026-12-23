@@ -1428,3 +1428,77 @@ async fn user_counts_run_at_ten_before_plugins_of_the_same_priority() {
         );
     }
 }
+
+struct Heard(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
+
+impl hyscribe_model::hooks::Dispatch for Heard {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(
+            hook,
+            "user_register" | "profile_update" | "delete_user" | "deleted_user"
+        )
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        let mut heard = self.0.lock().unwrap();
+        heard.push((hook.to_string(), args.to_vec()));
+    }
+}
+
+/// A user's actions are handed the ID first, then the user before an update,
+/// or the user an account passes its posts to and the user deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn user_actions_are_handed_their_arguments() {
+    use hyscribe_model::hooks::within;
+    use std::sync::Arc;
+
+    let heard = Arc::new(Heard(std::sync::Mutex::default()));
+    rolled_back(async |write| {
+        within(Some(heard.clone()), async {
+            let first = insert_ok(write, new_user("heard-a")).await;
+            let named = UserData {
+                id: first,
+                display_name: some("Heard"),
+                ..UserData::default()
+            };
+            wp_update_user(write, &named).await.unwrap();
+            assert!(update_login(write, first, b"heard-b", NOOP).await.unwrap());
+            let heir = insert_ok(write, new_user("heard-c")).await;
+            assert!(
+                wp_delete_user(write, first, Some(heir), &admin())
+                    .await
+                    .unwrap()
+            );
+            assert!(wp_delete_user(write, heir, None, &admin()).await.unwrap());
+            let heard = heard.0.lock().unwrap();
+            let hooks: Vec<_> = heard.iter().map(|(hook, _)| hook.as_str()).collect();
+            assert_eq!(
+                hooks,
+                [
+                    "user_register",
+                    "profile_update",
+                    "profile_update",
+                    "user_register",
+                    "delete_user",
+                    "deleted_user",
+                    "delete_user",
+                    "deleted_user",
+                ]
+            );
+            let id = |n: usize, at: usize| heard[n].1[at].to_int();
+            assert_eq!(id(0, 0), first.cast_signed());
+            assert_eq!((id(1, 0), heard[1].1.len()), (first.cast_signed(), 3));
+            assert_eq!((id(2, 0), heard[2].1.len()), (first.cast_signed(), 3));
+            assert_eq!(heard[4].1[1], Value::Int(heir.cast_signed()));
+            assert!(matches!(&heard[4].1[2], Value::Object { class, .. } if class == b"WP_User"));
+            assert_eq!(heard[6].1[1], Value::Null);
+            assert_eq!(heard[7].1[1], Value::Null);
+        })
+        .await;
+    })
+    .await;
+}

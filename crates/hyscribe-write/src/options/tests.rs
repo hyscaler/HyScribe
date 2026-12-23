@@ -724,3 +724,52 @@ async fn shadow_reads_configured_addresses() {
         text("http://default-install.test")
     );
 }
+
+/// Deletes the option its first `delete_option` action names, as a callback
+/// that removes the row before the write does.
+struct Racing(std::sync::atomic::AtomicBool);
+
+impl hyscribe_model::hooks::Dispatch for Racing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "delete_option"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, args: &[Value]) {
+        use crate::actions::{Job, run_in_firing_write};
+        use std::sync::atomic::Ordering;
+
+        if self.0.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let name = String::from_utf8_lossy(args[0].as_bytes().unwrap()).into_owned();
+        let job: Job = Box::new(move |write| {
+            Box::pin(async move {
+                assert!(delete_option(write, &name).await.unwrap());
+            })
+        });
+        assert!(run_in_firing_write(job).is_ok());
+    }
+}
+
+/// A delete whose row a callback already removed changes nothing and fires
+/// no later action.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_of_a_row_a_callback_removed_is_false() {
+    let racing = std::sync::Arc::new(Racing(false.into()));
+    rolled_back(async |write| {
+        let gone = hyscribe_model::hooks::within(Some(racing.clone()), async {
+            delete_option(write, "blogdescription").await.unwrap()
+        })
+        .await;
+        assert!(!gone);
+        assert_eq!(
+            get_option(write, "blogdescription").await.unwrap(),
+            Value::Bool(false)
+        );
+    })
+    .await;
+}

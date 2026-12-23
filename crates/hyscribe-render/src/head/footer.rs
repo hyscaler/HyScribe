@@ -483,6 +483,8 @@ mod tests {
             overlay: Some(b"[overlay]".to_vec()),
             ..Assets::default()
         };
+        assert_eq!(plugin.filter("x", Value::Int(1), &[]), Value::Int(1));
+        plugin.action("x", &[]);
         let actual = scoped(&plugin, || wp_footer(&Child, &assets));
         let mut expected = speculation_rules(&Child, &siteurl(&Child));
         expected.extend_from_slice(b"<svg/>[plugin][overlay]");

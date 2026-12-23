@@ -695,6 +695,27 @@ struct Live(
     Option<Arc<crate::Uploads>>,
 );
 
+/// `wp_update_user()` of a login: the rename and the end of the user's
+/// sessions, undone to the savepoint when the sessions cannot be removed.
+async fn rename_login(
+    write: &mut Write<'_>,
+    sessions: &Sessions,
+    id: u64,
+    login: &[u8],
+) -> Result<Result<Result<u64, String>, String>, hyscribe_write::Error> {
+    write.savepoint().await?;
+    let end = || sessions.destroy_all(id);
+    let changed = match update_login(write, id, login, end).await {
+        Err(hyscribe_write::Error::Sessions(err)) => {
+            write.rollback_to().await?;
+            return Ok(Err(failed(err)));
+        }
+        done => refused(done)?,
+    };
+    write.release().await?;
+    Ok(Ok(changed.map(|_| id)))
+}
+
 /// A user write's answer: PHP's `WP_Error` code where `hyscribe-write`
 /// refused it.
 fn refused<T>(
@@ -1968,21 +1989,8 @@ impl hyscribe_ext::Site for Live {
         let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
         let login = login.as_bytes().to_vec();
         self.ask(Box::new(move |write| {
-            Box::pin(async move {
-                write.savepoint().await?;
-                let end = || sessions.destroy_all(id);
-                let changed = match update_login(write, id, &login, end).await {
-                    Err(hyscribe_write::Error::Sessions(err)) => {
-                        write.rollback_to().await?;
-                        return Ok(Err(err));
-                    }
-                    done => refused(done)?,
-                };
-                write.release().await?;
-                Ok::<_, hyscribe_write::Error>(Ok(changed.map(|_| id)))
-            })
+            Box::pin(async move { rename_login(write, &sessions, id, &login).await })
         }))?
-        .map_err(failed)
     }
 
     fn insert_user(
@@ -2387,26 +2395,30 @@ impl hyscribe_ext::Site for Live {
     /// held files.
     fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
         let uploads = self.11.clone().ok_or("the site has no uploads folder")?;
-        let mut kept = Kept::default();
+        let none = Kept::default;
         match call {
-            KeptCall::List(folder) => kept.entries = uploads.kept_list(folder).map_err(shown)?,
-            KeptCall::Read(folder, name, offset, limit) => {
-                let read = uploads.kept_read((folder, name), (*offset, *limit));
-                kept.bytes = read.map_err(shown)?;
-            }
-            KeptCall::Append(folder, name, bytes, restart) => {
-                let size = uploads.kept_append((folder, name), bytes, *restart);
-                kept.size = size.map_err(shown)?;
-            }
+            KeptCall::List(folder) => uploads
+                .kept_list(folder)
+                .map_err(shown)
+                .map(|entries| Kept { entries, ..none() }),
+            KeptCall::Read(folder, name, offset, limit) => uploads
+                .kept_read((folder, name), (*offset, *limit))
+                .map_err(shown)
+                .map(|bytes| Kept { bytes, ..none() }),
+            KeptCall::Append(folder, name, bytes, restart) => uploads
+                .kept_append((folder, name), bytes, *restart)
+                .map_err(shown)
+                .map(|size| Kept { size, ..none() }),
             KeptCall::Take(folder, name, tmp_name) => {
                 let arrived = self.uploaded(tmp_name).ok_or("no such file arrived")?;
-                kept.size = uploads.kept_new((folder, name), &arrived).map_err(shown)?;
+                let size = uploads.kept_new((folder, name), &arrived);
+                size.map_err(shown).map(|size| Kept { size, ..none() })
             }
-            KeptCall::Remove(folder, name) => {
-                kept.removed = uploads.kept_remove((folder, name)).map_err(shown)?;
-            }
+            KeptCall::Remove(folder, name) => uploads
+                .kept_remove((folder, name))
+                .map_err(shown)
+                .map(|removed| Kept { removed, ..none() }),
         }
-        Ok(kept)
     }
     /// `wp_handle_upload()` of a file of the request, under the media
     /// library's checks, for a user the manifest keeps files of.
@@ -2460,7 +2472,8 @@ impl hyscribe_ext::Site for Live {
             }
             let found =
                 tokio::task::block_in_place(|| kept.handle.block_on(kept.site.db.post(post)));
-            found.map_err(|why| Unkept::Failed(failed(why)))?
+            // A failed read is no parent: the write that follows says why.
+            found.ok().flatten()
         };
         let time = crate::uploads::attach::upload_time(&kept.site, parent, crate::now());
         let prepared =
@@ -2486,16 +2499,7 @@ impl hyscribe_ext::Site for Live {
                 .complete_kept(&kept.site, actions, &ctx, &prepared);
             kept.handle.block_on(made)
         });
-        match made {
-            Ok((id, later)) => {
-                // PHP answers the ID whatever the metadata did.
-                if let Some(refused) = later {
-                    eprintln!("upload: attachment {id} has no metadata: {refused:?}");
-                }
-                Ok(Ok(id))
-            }
-            Err(refused) => refusal(refused),
-        }
+        kept_answer(made)
     }
 }
 
@@ -2508,6 +2512,22 @@ struct Keeping {
     uploads: Arc<crate::Uploads>,
     sent: crate::uploads::Sent,
     who: crate::uploads::Who,
+}
+
+/// What a kept upload's attachment answers: its ID whatever its metadata
+/// did, as PHP does, and PHP's refusal otherwise.
+fn kept_answer(
+    made: Result<(u64, Option<crate::uploads::Refused>), crate::uploads::Refused>,
+) -> Result<Result<u64, String>, Unkept> {
+    match made {
+        Ok((id, later)) => {
+            if let Some(refused) = later {
+                eprintln!("upload: attachment {id} has no metadata: {refused:?}");
+            }
+            Ok(Ok(id))
+        }
+        Err(refused) => refusal(refused),
+    }
 }
 
 /// What a refused upload answers: PHP's own message as its error, what is
@@ -2568,8 +2588,8 @@ impl Live {
         let held = lock(&self.7.0);
         let found = held.1.iter().find(|(name, _)| *name == ask.tmp_name);
         let entry = found.and_then(|(_, bytes)| {
-            let (name, kind) = sent_entry(&held.0.files, &ask.tmp_name)?;
-            Some((bytes.clone(), name, kind))
+            let sent = sent_entry(&held.0.files, &ask.tmp_name);
+            sent.map(|(name, kind)| (bytes.clone(), name, kind))
         });
         drop(held);
         let Some((bytes, name, kind)) = entry else {

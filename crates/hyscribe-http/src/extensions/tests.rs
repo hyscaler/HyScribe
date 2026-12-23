@@ -1664,6 +1664,37 @@ async fn a_session_file_error_undoes_the_rename() {
     assert_eq!(write.meta_ids(Meta::User, 1, key).await.unwrap(), [token]);
 }
 
+/// A statement that fails anywhere in a login's rename ends it with the
+/// database's error, also the one that undoes the rename after a session
+/// file could not be removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_statement_ends_the_login_rename() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("1")).unwrap();
+    let sessions = Sessions::new(dir.path());
+    let mut failed = 0;
+    for budget in 0.. {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        match rename_login(&mut write, &sessions, 1, b"robert").await {
+            Err(_) => failed += 1,
+            Ok(answer) => {
+                assert!(answer.is_err(), "{budget}");
+                break;
+            }
+        }
+    }
+    assert!(failed >= 3, "{failed}");
+}
+
 /// Who may write a user through an extension: on a page, in a REST route and
 /// in an action, the person acting themselves, or any user for one who holds
 /// `edit_users`; a visitor no one, whatever a check answers. Nobody acts in
@@ -2868,6 +2899,19 @@ fn a_refused_upload_answers_in_php_s_words() {
     assert_eq!(refusal::<u64>(Refused::Invalid("i".into())), failed("i"));
 }
 
+/// A kept upload answers its ID with or without metadata, and a refusal as
+/// PHP words it.
+#[test]
+fn a_kept_upload_answers_its_id_or_the_refusal() {
+    use crate::uploads::Refused;
+    assert_eq!(kept_answer(Ok((7, None))), Ok(Ok(7)));
+    assert_eq!(kept_answer(Ok((8, Some(Refused::Unported)))), Ok(Ok(8)));
+    assert_eq!(
+        kept_answer(Err(Refused::Message("no".into()))),
+        Ok(Err("no".into()))
+    );
+}
+
 /// A file of `$_FILES` is found by its `tmp_name`, whatever else is there.
 #[test]
 fn a_file_is_found_by_its_tmp_name() {
@@ -2938,6 +2982,26 @@ async fn a_read_only_site_keeps_no_file() {
     let read_only = Err(Unkept::Failed(READ_ONLY.into()));
     assert_eq!(kept.await, (read_only.clone(), read_only));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A site with no uploads folder keeps no file of a request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_without_uploads_keeps_no_file() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = crate::tests::oracle_site().await;
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let kept = asked(&live, move |live| live.media_handle_upload(&ask, 0)).await;
+    let none = "the site has no uploads folder";
+    assert_eq!(kept, Err(Unkept::Failed(none.into())));
 }
 
 /// The attachment of `media_handle_upload` is written on connections of its

@@ -519,9 +519,17 @@ fn post_password_hash_is_phpass_portable() {
     assert_eq!(made, php);
     assert!(postpass::cookie_matches(b"pw", php));
     assert!(!postpass::cookie_matches(b"pw2", php));
-    let random = postpass::hash_post_password(b"pw").unwrap();
+    let random = postpass::hash_post_password(b"pw");
     assert_eq!((random.len(), &random[..4]), (34, &b"$P$B"[..]));
     assert!(postpass::cookie_matches(b"pw", &random));
+}
+
+/// A random source that fails leaves `*`, which matches nothing.
+#[test]
+fn post_password_hash_without_randomness_is_a_star() {
+    let hash = postpass::hash_drawn(b"pw", Err(io::Error::other("no random")));
+    assert_eq!(hash, b"*");
+    assert!(!postpass::cookie_matches(b"pw", &hash));
 }
 
 /// A password over 4096 bytes hashes to `*`, which matches nothing.

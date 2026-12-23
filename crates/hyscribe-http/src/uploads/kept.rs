@@ -34,6 +34,11 @@ fn room(names: &[String]) -> std::io::Result<()> {
     }
 }
 
+/// Whether `len` bytes are more than a file holds.
+fn past_a_file(len: usize) -> bool {
+    len as u64 > MAX_FILE
+}
+
 impl Uploads {
     /// Where the files extensions keep lie on this machine: the uploads
     /// folder, or with a bucket the folder the personal data exports are
@@ -50,16 +55,19 @@ impl Uploads {
     fn kept_folder(&self, name: &str) -> std::io::Result<Kept<'_>> {
         let local = self.kept_in().ok_or_else(not_a_folder)?;
         let folder = super::folder(local.dir(), name).ok_or_else(not_a_folder)?;
-        let names = folder.names()?;
-        for (file, body) in [("index.html", &b""[..]), (".htaccess", b"deny from all")] {
-            if !names.iter().any(|name| name == file) {
-                place_new(&folder, file, body)?;
-            }
-        }
-        if !htaccess::denies(&local.dir().join(name)) {
-            return Err(Error::other("the folder is not kept from the web"));
-        }
-        Ok((local, folder, names))
+        let missing = [("index.html", &b""[..]), (".htaccess", b"deny from all")];
+        let names = folder.names().and_then(|names| {
+            let mut absent = missing
+                .iter()
+                .filter(|(file, _)| !names.iter().any(|name| name == file));
+            absent
+                .try_for_each(|(file, body)| place_new(&folder, file, body).map(drop))
+                .map(|()| names)
+        });
+        names.and_then(|names| match htaccess::denies(&local.dir().join(name)) {
+            true => Ok((local, folder, names)),
+            false => Err(Error::other("the folder is not kept from the web")),
+        })
     }
 
     /// The plain files of the folder `folder`: name, size and modification
@@ -87,10 +95,11 @@ impl Uploads {
         let (local, _, _) = self.kept_folder(folder)?;
         let opened = local.open(&format!("{folder}/{name}"));
         let mut file = opened.ok_or_else(|| Error::from(ErrorKind::NotFound))?.file;
-        file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
-        std::io::Read::take(&mut file, u64::from(limit)).read_to_end(&mut bytes)?;
-        Ok(bytes)
+        let read = file
+            .seek(SeekFrom::Start(offset))
+            .and_then(|_| std::io::Read::take(&mut file, u64::from(limit)).read_to_end(&mut bytes));
+        read.map(|_| bytes)
     }
 
     /// `bytes` added to the file `name` of `folder`, made where missing, or
@@ -107,13 +116,13 @@ impl Uploads {
             room(&names)?;
         }
         let mut file = dir.append(name, restart)?;
-        let meta = file.metadata()?;
-        let total = meta.len() + bytes.len() as u64;
-        if !meta.is_file() || total > MAX_FILE {
-            return Err(Error::other("not a file, or past what a file may hold"));
-        }
-        file.write_all(bytes)?;
-        Ok(total)
+        file.metadata().and_then(|meta| {
+            let total = meta.len() + bytes.len() as u64;
+            if !meta.is_file() || total > MAX_FILE {
+                return Err(Error::other("not a file, or past what a file may hold"));
+            }
+            file.write_all(bytes).map(|()| total)
+        })
     }
 
     /// `bytes` kept as the file `name` of `folder` where none is: its size.
@@ -124,7 +133,7 @@ impl Uploads {
     ) -> std::io::Result<u64> {
         let (_, dir, names) = self.kept_folder(folder)?;
         room(&names)?;
-        if bytes.len() as u64 > MAX_FILE {
+        if past_a_file(bytes.len()) {
             return Err(Error::other("past what a file may hold"));
         }
         match place_new(&dir, name, bytes)? {

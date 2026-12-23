@@ -332,7 +332,7 @@ fn oauth_pair(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
         .strip_prefix(b"\"");
     let quoted = opened.and_then(|inner| {
         let mut parts = inner.splitn(2, |b| *b == b'"');
-        Some((parts.next()?, parts.next()?))
+        parts.next().zip(parts.next())
     });
     let (taken, rest) = match quoted {
         Some((inner, rest)) if inner == b"0" => (b"".as_slice(), rest),

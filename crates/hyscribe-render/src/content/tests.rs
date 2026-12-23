@@ -346,3 +346,46 @@ fn a_password_form_shows_the_error_for_a_cookie_and_the_post_s_own_referer() {
     assert!(!shown(true, "", Some("")));
     assert!(!shown(true, "", Some("0")));
 }
+
+/// Answers the message of a wrong password with its own, as a filter of the
+/// plugin that attached it does.
+struct Worded;
+
+impl hyscribe_model::hooks::Dispatch for Worded {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "the_password_form_incorrect_password"
+    }
+
+    fn filter(&self, _: &str, _: Value, args: &[Value]) -> Value {
+        assert_eq!(args.len(), 1);
+        Value::String(b"Try again.".to_vec())
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A filter on `the_password_form_incorrect_password` words the error of a
+/// wrong password, given the post.
+#[test]
+fn a_filter_words_the_wrong_password_error() {
+    let theme = twentytwentyfive();
+    let (site, request) = case(
+        br#"{"singular":true,"home":"","siteurl":""}"#,
+        br#"{"ID":5,"post_title":"T","post_content":"<p>x</p>","post_password":"enter"}"#,
+    );
+    let own = crate::permalinks::permalink(&site, &site.post);
+    let request = Request {
+        postpass: Some(b"not-the-hash".to_vec()),
+        referer: Some(own),
+        ..request
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Worded);
+    let html = hyscribe_model::hooks::scoped(&dispatch, || {
+        render_content(&theme, &site, &request, b"<!-- wp:post-content /-->")
+    });
+    let html = String::from_utf8(html).unwrap();
+    assert!(
+        html.contains("<p id=\"error-pwbox-5\">Try again.</p>"),
+        "{html}"
+    );
+}

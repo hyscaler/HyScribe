@@ -26,7 +26,7 @@ use crate::admin::tests::{SAVES, location, logged_in, page_of, send, session_non
 /// the fixture.
 async fn copy() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -68,7 +68,7 @@ fn unaged(text: &str) -> String {
 /// A site on `wordpress_saves`, loaded afresh, logged in, in primary mode.
 async fn site(dir: &std::path::Path) -> (Arc<crate::Site>, String) {
     let config = copy().await;
-    let (site, cookies) = logged_in("wordpress_saves", dir).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
     let site = Arc::try_unwrap(site).ok().unwrap().with_writer(writer);
     (Arc::new(site), cookies)
@@ -363,7 +363,7 @@ async fn a_theme_switch_shows_to_the_next_read() {
 
 /// The test theme package installed in `dir`'s themes folder, its
 /// `style.css` that of the classic theme it stands in for in the oracle.
-fn install_theme(dir: &std::path::Path) {
+pub(in crate::admin::saves) fn install_theme(dir: &std::path::Path) {
     let folder = dir.join("themes/hyscribe-theme");
     std::fs::create_dir_all(folder.join("public")).unwrap();
     std::fs::create_dir_all(dir.join("plugins")).unwrap();
@@ -476,7 +476,7 @@ async fn an_installed_theme_is_switched_to_and_from() {
         .unwrap();
     assert_eq!(classic.status(), axum::http::StatusCode::OK);
     assert!(!classic.headers().contains_key("document-isolation-policy"));
-    // Its saves and an argument not ported answer 501.
+    // An argument not ported answers 501, a save without its nonce 403.
     let unported = live("/hs-admin/widgets?x=1").await.status();
     assert_eq!(unported, axum::http::StatusCode::NOT_IMPLEMENTED);
     let save = axum::http::Request::post("/hs-admin/widgets")
@@ -491,7 +491,7 @@ async fn an_installed_theme_is_switched_to_and_from() {
     let saved = tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), save)
         .await
         .unwrap();
-    assert_eq!(saved.status(), axum::http::StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(saved.status(), axum::http::StatusCode::FORBIDDEN);
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;

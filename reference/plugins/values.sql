@@ -3,8 +3,10 @@
 -- What reference/plugins/values-golden.sh adds to the default install and
 -- deletes after, as Appearance > Menus and the editor would store it: a
 -- menu "Ext Values" of a page, a custom link with a child and a category;
--- an image attachment as the first post's featured image; and a password
--- protected post.
+-- an image attachment as the first post's featured image; a password
+-- protected post; and a comment of the administrator's on the first post,
+-- whose avatar an extension is told the user's ID of, where the other
+-- comment's has an address only.
 INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
   comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
   post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
@@ -66,3 +68,8 @@ INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, 
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
   (7301, 7301, 0), (7302, 7301, 0), (7303, 7301, 0), (7304, 7301, 0), (7306, 1, 0);
 UPDATE wp_term_taxonomy SET count = count + 1 WHERE term_taxonomy_id = 1;
+INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_author_email, comment_author_url,
+  comment_author_IP, comment_date, comment_date_gmt, comment_content, comment_karma, comment_approved, comment_agent,
+  comment_type, comment_parent, user_id) VALUES
+  (7301, 1, 'admin', 'admin@example.test', 'http://127.0.0.1:8081', '127.0.0.1', '2026-11-02 10:00:00',
+    '2026-11-02 10:00:00', 'A reply by the administrator.', 0, '1', '', 'comment', 0, 1);

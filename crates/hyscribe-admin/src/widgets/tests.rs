@@ -140,6 +140,20 @@ impl WidgetsSite for Role {
             _ => false,
         }
     }
+    /// What the view of `w84xretrieved` stored: a widget moved from the
+    /// sidebar the theme registers no more.
+    fn retrieved(&self) -> Option<Vec<(Key, Value)>> {
+        let list = |id: &str| {
+            let id = Value::String(id.as_bytes().to_vec());
+            Value::Array(vec![(Key::Int(0), id)])
+        };
+        (self.variant() == "w84xretrieved").then(|| {
+            vec![
+                (Key::String(INACTIVE.to_vec()), list("block-2")),
+                (Key::String(b"sidebar-1".to_vec()), list("block-3")),
+            ]
+        })
+    }
 }
 
 /// Our answer for `query` as `role` from `browser`.
@@ -330,4 +344,64 @@ fn edges_are_php_s() {
         textarea_closed(b"a</TEXTAREA>b</textarea"),
         "a&lt;/textarea>b&lt;/textarea"
     );
+}
+
+/// The view stores what `retrieve_widgets()` changes for a user the classic
+/// screen lets in, asked for what is ported.
+#[test]
+fn the_view_stores_changed_sidebars() {
+    for (role, query, stores) in [
+        ("w84new:administrator", "", true),
+        ("w84empty:administrator", "message=0", true),
+        ("w84tt1:administrator", "", false),
+        ("w84new:editor", "", false),
+        ("w84new:administrator", "x=1", false),
+        ("w84xaccess:administrator", "", false),
+        ("w84block:administrator", "", false),
+        ("default:administrator", "", false),
+        ("w84xretrieved:administrator", "", false),
+    ] {
+        assert_eq!(to_retrieve(&Role(role), query), stores, "{role} {query}");
+    }
+}
+
+/// The screen lists the widgets as its view stored them.
+#[test]
+fn the_stored_sidebars_are_shown() {
+    let page = page("w84xretrieved", "", &BROWSER);
+    let (left, right) = page.split_once("id=\"widgets-right\"").unwrap();
+    assert!(left.contains("value=\"block-2\"") && right.contains("value=\"block-3\""));
+    assert!(!left.contains("value=\"block-3\"") && !right.contains("value=\"block-2\""));
+}
+
+/// The form a save answers: a widget's own or its class's template, for
+/// TinyMCE where the browser takes it.
+#[test]
+fn a_saved_widget_s_form_is_answered() {
+    let role = Role("w84tt1:administrator");
+    let instance = Value::Array(vec![
+        (
+            Key::String(b"text".to_vec()),
+            Value::String(b"a & b".to_vec()),
+        ),
+        (Key::String(b"visual".to_vec()), Value::Bool(true)),
+    ]);
+    let form = |browser| saved_form(&role, "text", Some(("7", &instance)), browser).unwrap();
+    assert!(form(&BROWSER).contains("hidden>a & b</textarea>"));
+    assert!(form(&CHROME).contains("hidden>a &amp; b</textarea>"));
+    assert!(form(&BROWSER).contains("widget-text[7][text]"));
+    let template = saved_form(&role, "text", None, &BROWSER).unwrap();
+    assert!(template.contains("widget-text[__i__][text]"));
+}
+
+/// `sidebar_admin_setup` fires before the screen prints, not for a request
+/// it does not answer.
+#[test]
+fn the_screen_fires_its_setup() {
+    let fired = |query: &str| {
+        let ask = || answer(&Role("w84tt1:administrator"), query, &BROWSER);
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], ask);
+        fired.iter().any(|(hook, ..)| hook == "sidebar_admin_setup")
+    };
+    assert!(fired("") && !fired("?x=1"));
 }

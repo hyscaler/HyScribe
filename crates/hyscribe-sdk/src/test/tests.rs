@@ -802,6 +802,8 @@ fn users_translations_roles_and_requests() {
     assert_eq!(auth::verify_nonce("nonce-x", "save"), 0);
     host.state(|state| state.fails.insert("auth.create-nonce"));
     assert_eq!(auth::verify_nonce("", "save"), 0);
+    assert_eq!(auth::set_guest_nonce_subject("t_1"), Ok(()));
+    assert_eq!(host.state(|state| state.guest.clone()), Some("t_1".into()));
     assert_eq!(i18n::translate("Hi"), "Hi");
     assert_eq!(i18n::translate_with_context("Post", "noun"), "Post");
     assert_eq!(i18n::plural("item", "items", 1), "item");
@@ -1045,13 +1047,11 @@ fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     assert_eq!(style, Err(not_served.clone()));
     let pattern = theme::register_block_pattern("demo/hero", "{}");
     assert_eq!(pattern, Err(not_served.clone()));
+    // The theme's own mods are served.
+    assert_eq!(theme::set_mod("color", &text("red")), Ok(true));
     let read = theme::get_mod("color", Some(&text("blue")));
-    assert_eq!(read, Err(not_served.clone()));
-    assert_eq!(
-        theme::set_mod("color", &text("red")),
-        Err(not_served.clone())
-    );
-    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
+    assert_eq!(read, Ok(Some(text("red"))));
+    assert_eq!(theme::remove_mod("color"), Ok(true));
     let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
     assert_eq!(added, Err(not_served));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
@@ -2356,5 +2356,78 @@ fn block_template_parts_are_registered_in_init() {
             state.block_template_parts,
             [("shop//checkout-header".into(), args.clone())]
         );
+    });
+}
+
+/// A token's HMAC crosses as hex, read back as its bytes; what is not hex,
+/// or not whole bytes, fails.
+#[test]
+fn salt_hmacs_cross_as_hex() {
+    let host = host();
+    let values = [
+        ("hmac_sha256_salt[Text(\"a\")]", text("00ff1a9B")),
+        ("hmac_sha256_salt[Text(\"b\")]", text("0g")),
+        ("hmac_sha256_salt[Text(\"c\")]", text("abc")),
+        ("hmac_sha256_salt[Text(\"d\")]", Value::Int(1)),
+        ("hmac_sha256_salt[Text(\"e\")]", text("g0")),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(format::hmac_sha256_salt("a"), Ok(vec![0, 255, 26, 155]));
+    let not_hex = |hex: &str| Err(SdkError::Failed(format!("{hex} is not hex")));
+    assert_eq!(format::hmac_sha256_salt("b"), not_hex("0g"));
+    assert_eq!(format::hmac_sha256_salt("c"), not_hex("abc"));
+    assert_eq!(format::hmac_sha256_salt("e"), not_hex("g0"));
+    let not_text = SdkError::Failed("Int(1) is not text".into());
+    assert_eq!(format::hmac_sha256_salt("d"), Err(not_text));
+}
+
+/// Dashboard widgets and admin bar items (SDK 0.9) are kept as given, in
+/// `init` only.
+#[test]
+fn dashboard_widgets_and_bar_nodes() {
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("", "")),
+        denied
+    );
+    assert_eq!(
+        admin::add_admin_bar_node(("n", ""), ("N", "/"), "", ("both", 5)),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    let added = [
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("side", "high")),
+        admin::add_admin_bar_node(
+            ("n", "site-name"),
+            ("N", "/n/"),
+            "edit_posts",
+            ("front", 31),
+        ),
+    ];
+    assert!(added.iter().all(Result::is_ok));
+    host.state(|state| {
+        let widget = crate::test::Widget {
+            id: "w".into(),
+            name: "W".into(),
+            callback: Cb::Append as u32,
+            capability: "read".into(),
+            context: "side".into(),
+            priority: "high".into(),
+        };
+        assert_eq!(state.dashboard_widgets, [widget]);
+        let node = crate::test::BarNode {
+            id: "n".into(),
+            parent: "site-name".into(),
+            title: "N".into(),
+            href: "/n/".into(),
+            capability: "edit_posts".into(),
+            screens: "front".into(),
+            priority: 31,
+        };
+        assert_eq!(state.bar_nodes, [node]);
     });
 }

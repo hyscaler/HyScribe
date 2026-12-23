@@ -148,10 +148,88 @@ pub struct Grants {
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
+    /// `[rest] own_nonce`: its REST namespaces whose routes keep the logged
+    /// in user on its own nonce, sent as the `Nonce` header, as they would on
+    /// `X-WP-Nonce` (SDK 0.9).
+    pub own_nonce: BTreeSet<String>,
+    /// `[rest] nonce_action`: that nonce's action, never `wp_rest`; part of
+    /// the `own_nonce` items, not one of its own.
+    pub nonce_action: Option<String>,
+    /// `[capabilities] guest_nonces`: the beginnings of its nonce actions a
+    /// visitor's nonces of are made for the session it names in place of
+    /// user 0, as a `nonce_user_logged_out` filter answers (SDK 0.9).
+    pub guest_nonces: BTreeSet<String>,
+    /// `[capabilities] salt_hmac`: its tokens signed with the `auth` salt
+    /// behind an `@`, the salt never read (SDK 0.9).
+    pub salt_hmac: bool,
+    /// `[admin] dashboard_widgets`: the ids of the dashboard widgets it adds
+    /// (SDK 0.9), never one of core's.
+    pub dashboard_widgets: BTreeSet<String>,
+    /// `[admin] bar_nodes`: the ids of the admin bar items it adds (SDK 0.9),
+    /// never one of core's.
+    pub bar_nodes: BTreeSet<String>,
+    /// `[admin] core_settings`: the core Settings screens it adds sections
+    /// and fields to (SDK 0.9), `permalink` alone.
+    pub core_settings: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
 }
+
+/// The dashboard widgets WordPress registers, whose ids no extension takes.
+pub(crate) const CORE_WIDGETS: [&str; 12] = [
+    "dashboard_right_now",
+    "network_dashboard_right_now",
+    "dashboard_activity",
+    "dashboard_quick_press",
+    "dashboard_primary",
+    "dashboard_secondary",
+    "dashboard_site_health",
+    "dashboard_recent_comments",
+    "dashboard_recent_drafts",
+    "dashboard_incoming_links",
+    "dashboard_plugins",
+    "dashboard_browser_nag",
+];
+
+/// The admin bar items core adds, which no extension takes the id of.
+pub(crate) const CORE_BAR_NODES: [&str; 32] = [
+    "root",
+    "top-secondary",
+    "menu-toggle",
+    "hyscribe",
+    "wp-logo",
+    "site-name",
+    "site-editor",
+    "customize",
+    "updates",
+    "comments",
+    "new-content",
+    "edit",
+    "view",
+    "preview",
+    "archive",
+    "my-account",
+    "user-actions",
+    "user-info",
+    "edit-profile",
+    "logout",
+    "search",
+    "command-palette",
+    "appearance",
+    "dashboard",
+    "themes",
+    "widgets",
+    "menus",
+    "view-site",
+    "new-post",
+    "new-page",
+    "new-media",
+    "new-user",
+];
+
+/// The core Settings screens an extension adds sections and fields to.
+pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 
 /// The options an extension reads without a grant: what a visitor can read
 /// from any page of the site (`get_bloginfo()`, the feeds, the date and time
@@ -541,6 +619,26 @@ const PREFIXED: [(&str, bool); 4] = [
     ("rest_pre_insert_", false),
 ];
 
+/// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
+/// and `-1`, every action-less nonce's.
+const CORE_NONCES: [&str; 2] = ["wp_rest", "-1"];
+
+/// The first part of each REST namespace core serves routes under: on none
+/// of them does `[rest] own_nonce` take the place of core's check.
+const CORE_SPACES: [&str; 5] = [
+    "wp",
+    "oembed",
+    "wp-abilities",
+    "wp-block-editor",
+    "wp-site-health",
+];
+
+/// How the Plugins screen heads `[rest] own_nonce`, `[capabilities]
+/// guest_nonces` and says what `salt_hmac` does.
+pub(crate) const OWN_NONCE: &str = "REST namespaces whose logged in user its own nonce keeps";
+pub(crate) const GUEST_NONCES: &str = "Its nonces a visitor's session signs";
+pub(crate) const SALT_HMAC: &str = "tokens signed with the site's auth salt, which it never reads";
+
 /// `wp_salt()`'s own schemes: their hashes mint login cookies and nonces.
 const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
 
@@ -690,6 +788,7 @@ impl Grants {
             "the theme's header.php and footer.php, so its page carries the theme's chrome"
                 .to_string()
         });
+        let salt_hmac = self.salt_hmac.then(|| SALT_HMAC.to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -828,6 +927,21 @@ impl Grants {
                 "Block template parts it adds",
                 self.block_template_parts.iter().cloned().collect(),
             ),
+            (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
+            (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
+            ("Signs tokens", salt_hmac.into_iter().collect()),
+            (
+                "Dashboard widgets it adds",
+                self.dashboard_widgets.iter().cloned().collect(),
+            ),
+            (
+                "Admin bar items it adds",
+                self.bar_nodes.iter().cloned().collect(),
+            ),
+            (
+                "Core settings screens it adds to",
+                self.core_settings.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -926,6 +1040,7 @@ impl Grants {
             ));
         }
         self.check_headers()?;
+        self.check_admin()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -1018,7 +1133,64 @@ impl Grants {
         if self.reads_users_unseen() {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
+        self.check_nonces()?;
         self.database.check()
+    }
+
+    /// Its own nonces: `own_nonce` of its namespaces with an action that is
+    /// not core's REST nonce, and `guest_nonces` long enough to be its own
+    /// and never WordPress's or HyScribe's.
+    fn check_nonces(&self) -> Result<(), String> {
+        if let Some(namespace) = self.own_nonce.difference(&self.rest).next() {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is not under [rest] namespaces"
+            ));
+        }
+        let core = |namespace: &&String| {
+            let first = namespace.trim_start_matches('/').split('/').next();
+            first.is_some_and(|first| {
+                CORE_SPACES
+                    .iter()
+                    .any(|space| space.eq_ignore_ascii_case(first))
+            })
+        };
+        if let Some(namespace) = self.own_nonce.iter().find(core) {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is under WordPress's own namespace"
+            ));
+        }
+        match (self.own_nonce.is_empty(), self.nonce_action.as_deref()) {
+            (false, None) => return Err("[rest] own_nonce needs [rest] nonce_action".into()),
+            (true, Some(_)) => return Err("[rest] nonce_action needs [rest] own_nonce".into()),
+            (_, Some(action)) if CORE_NONCES.contains(&action) => {
+                return Err(format!(
+                    "[rest] nonce_action {action} is WordPress's own nonce"
+                ));
+            }
+            _ => {}
+        }
+        let refused = |prefix: &&String| {
+            let lower = prefix.to_ascii_lowercase();
+            prefix.len() < SHORTEST_PREFIX
+                || !cookie_name(prefix)
+                || ["wp", "hyscribe"]
+                    .iter()
+                    .any(|core| lower.starts_with(core))
+        };
+        if let Some(prefix) = self.guest_nonces.iter().find(refused) {
+            return Err(format!(
+                "[capabilities] guest_nonces {prefix} is under {SHORTEST_PREFIX} bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether its visitor nonces of `action` are made for the session it
+    /// names: an action that begins with one of its `guest_nonces`.
+    pub(crate) fn guest_nonce(&self, action: &str) -> bool {
+        self.guest_nonces
+            .iter()
+            .any(|prefix| action.starts_with(prefix.as_str()))
     }
 
     /// The cookies it sets and the headers it names: none of WordPress's or
@@ -1346,6 +1518,58 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// The ids of `[admin]`: each of a widget or an item a letter, digit, `_`
+    /// or `-` short of 64, and no widget one of core's; the settings screens
+    /// those [`CORE_SETTINGS_SCREENS`] lists.
+    fn check_admin(&self) -> Result<(), String> {
+        let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+        let plain = |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(known);
+        let widgets = [(
+            "dashboard_widgets",
+            &self.dashboard_widgets,
+            &CORE_WIDGETS[..],
+        )];
+        let nodes = [("bar_nodes", &self.bar_nodes, &CORE_BAR_NODES[..])];
+        for (key, names, core) in widgets.into_iter().chain(nodes) {
+            if let Some(name) = names.iter().find(|name| !plain(name)) {
+                return Err(format!("[admin] {key} {name} is not an id"));
+            }
+            if let Some(name) = names.iter().find(|name| core.contains(&name.as_str())) {
+                return Err(format!(
+                    "{name} is of WordPress's own: [admin] {key} names its own"
+                ));
+            }
+        }
+        let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
+        match self.core_settings.iter().find(screen) {
+            Some(name) => Err(format!(
+                "[admin] core_settings {name} is not a screen extensions add to"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// A dashboard widget `id` the manifest names.
+    pub(crate) fn dashboard_widget(&self, id: &str) -> Result<(), String> {
+        allow(self.dashboard_widgets.contains(id), || {
+            format!("dashboard widget {id} is not in the manifest's [admin] dashboard_widgets")
+        })
+    }
+
+    /// An admin bar item `id` the manifest names.
+    pub(crate) fn bar_node(&self, id: &str) -> Result<(), String> {
+        allow(self.bar_nodes.contains(id), || {
+            format!("admin bar item {id} is not in the manifest's [admin] bar_nodes")
+        })
+    }
+
+    /// A core Settings screen `page` the manifest names.
+    pub(crate) fn core_setting(&self, page: &str) -> Result<(), String> {
+        allow(self.core_settings.contains(page), || {
+            format!("settings screen {page} is not in the manifest's [admin] core_settings")
         })
     }
 

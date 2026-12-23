@@ -18,6 +18,7 @@ use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
+use crate::calls;
 use crate::clock::Times;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
@@ -29,8 +30,8 @@ use crate::main_query::{
 use crate::told::told;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Setting, Site, Taxonomy,
-    TemplateFile,
+    AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, Hook, Host, Route,
+    Setting, Site, Taxonomy, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -238,6 +239,10 @@ pub(crate) type SettingsError = (String, String, String, String);
 /// request, and the bytes of a message.
 const MAX_SETTINGS_ERRORS: usize = 32;
 const MAX_SETTINGS_MESSAGE: usize = 4096;
+
+/// The most bytes a dashboard widget, or a section or field of a core
+/// Settings screen, prints.
+const MAX_OUTPUT: usize = 256 << 10;
 
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
@@ -792,6 +797,102 @@ impl Request {
             Some(Value::String(printed)) => printed,
             _ => Vec::new(),
         }
+    }
+
+    /// The active extensions' dashboard widgets (SDK 0.9): each with its
+    /// extension's place, in load order, then in the order added. A widget
+    /// whose id an extension before it took is left out.
+    pub fn dashboard_widgets(&self) -> Vec<(usize, DashboardWidget)> {
+        let list = self.0.extensions.list.iter().enumerate();
+        let widgets = list.flat_map(|(ext, extension)| {
+            let widgets = extension.dashboard_widgets().iter();
+            widgets.map(move |widget| (ext, widget.clone()))
+        });
+        let mut seen = BTreeSet::new();
+        widgets
+            .filter(|(_, widget)| seen.insert(widget.id.clone()))
+            .collect()
+    }
+
+    /// What the dashboard widget `id` of extension `ext` prints: its
+    /// callback's answer, nothing on a fault or past [`MAX_OUTPUT`] bytes.
+    pub fn widget(&self, ext: usize, id: &str) -> Vec<u8> {
+        let extension = self.0.extensions.list.get(ext);
+        let widget = extension
+            .and_then(|extension| extension.dashboard_widgets().iter().find(|w| w.id == id));
+        let Some(widget) = widget else {
+            return Vec::new();
+        };
+        let args = [
+            Value::String(Vec::new()),
+            Value::String(id.as_bytes().to_vec()),
+        ];
+        match self
+            .0
+            .call(ext, widget.callback, id, &args, Registered::Other)
+        {
+            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => printed,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The active extensions' admin bar items (SDK 0.9): each with its
+    /// extension's place, in load order, then in the order added. An item
+    /// whose id an extension before it took is left out.
+    pub fn bar_nodes(&self) -> Vec<(usize, BarNode)> {
+        let list = self.0.extensions.list.iter().enumerate();
+        let nodes = list.flat_map(|(ext, extension)| {
+            let nodes = extension.bar_nodes().iter();
+            nodes.map(move |node| (ext, node.clone()))
+        });
+        let mut seen = BTreeSet::new();
+        nodes
+            .filter(|(_, node)| seen.insert(node.id.clone()))
+            .collect()
+    }
+
+    /// `do_settings_sections( $page )` of a core Settings screen over the
+    /// sections the extensions added to it (SDK 0.9), their callbacks run
+    /// where PHP calls them.
+    pub fn settings_sections(&self, page: &str) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for (ext, extension) in self.0.extensions.list.iter().enumerate() {
+            let pieces = calls::section_pieces(&self.0, &extension.registered, page);
+            printed.extend(self.pieces(ext, page, pieces));
+        }
+        printed
+    }
+
+    /// `do_settings_fields( $page, $section )` of a core Settings screen
+    /// over the fields the extensions added (SDK 0.9).
+    pub fn settings_fields(&self, page: &str, section: &str) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for (ext, extension) in self.0.extensions.list.iter().enumerate() {
+            let pieces = calls::field_rows(&extension.registered, page, section);
+            printed.extend(self.pieces(ext, page, pieces));
+        }
+        printed
+    }
+
+    /// What `pieces` print for extension `ext`: the markup, and what each
+    /// callback answers within [`MAX_OUTPUT`] bytes.
+    pub(crate) fn pieces(&self, ext: usize, page: &str, pieces: Vec<calls::Piece>) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for piece in pieces {
+            match piece {
+                calls::Piece::Markup(markup) => printed.extend(markup),
+                calls::Piece::Call((callback, arg)) => {
+                    let arg = hyscribe_phpser::json_decode(arg.as_bytes()).unwrap_or_default();
+                    let answer = self.0.call(ext, callback, page, &[arg], Registered::Other);
+                    if let Some(Value::String(text)) = answer
+                        && text.len() <= MAX_OUTPUT
+                    {
+                        printed.extend(text);
+                    }
+                }
+            }
+        }
+        printed
     }
 
     /// The active extensions' settings (`register_setting()`), in load

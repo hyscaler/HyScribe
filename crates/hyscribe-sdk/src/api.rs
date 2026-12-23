@@ -597,6 +597,15 @@ pub mod auth {
         wit::verify_nonce(nonce, action)
     }
 
+    /// A `nonce_user_logged_out` filter (SDK 0.9, in a request): a
+    /// visitor's nonces of the actions the manifest's `[capabilities]
+    /// guest_nonces` begins are made and checked for `subject`, their
+    /// session, in place of user 0, as WooCommerce answers its customer's
+    /// ID. One to 64 letters, digits, `_` and `-`, not digits alone.
+    pub fn set_guest_nonce_subject(subject: &str) -> Result<(), crate::SdkError> {
+        wit::set_guest_nonce_subject(subject)
+    }
+
     /// A `map_meta_cap` filter (SDK 0.8, in `init`): `capability`, the
     /// plugin's own, asks for the core capabilities `caps` wherever checked.
     pub fn map_meta_cap(capability: &str, caps: &[&str]) -> Result<(), crate::SdkError> {
@@ -1211,6 +1220,44 @@ pub mod admin {
         args: &str,
     ) -> Result<(), SdkError> {
         wit::add_field(id, title, callback.into(), page, section, args)
+    }
+
+    /// `wp_add_dashboard_widget( $widget_id, $widget_name, $callback, null,
+    /// null, $context, $priority )` (SDK 0.9), registered in `init`: a widget
+    /// on the Dashboard of the users who hold `capability`, `widget_id` one
+    /// of the manifest's `[admin] dashboard_widgets`. `context` is `normal`,
+    /// `side`, `column3` or `column4` and `priority` `high`, `core`,
+    /// `default` or `low`, either empty for core's default. The callback
+    /// answers the markup the widget prints.
+    pub fn add_dashboard_widget(
+        widget_id: &str,
+        widget_name: &str,
+        callback: impl Into<u32>,
+        capability: &str,
+        (context, priority): (&str, &str),
+    ) -> Result<(), SdkError> {
+        wit::add_dashboard_widget(
+            widget_id,
+            widget_name,
+            callback.into(),
+            capability,
+            context,
+            priority,
+        )
+    }
+
+    /// `$wp_admin_bar->add_node( array( 'id' => $id, 'parent' => $parent,
+    /// 'title' => $title, 'href' => $href ) )` as an `admin_bar_menu` callback
+    /// of `priority` adds it (SDK 0.9), registered in `init`: an item for
+    /// the users who hold `capability` (empty for any) on `screens`, `front`,
+    /// `admin` or `both`, `id` one of the manifest's `[admin] bar_nodes`.
+    pub fn add_admin_bar_node(
+        (id, parent): (&str, &str),
+        (title, href): (&str, &str),
+        capability: &str,
+        (screens, priority): (&str, i32),
+    ) -> Result<(), SdkError> {
+        wit::add_bar_node(id, parent, title, href, capability, screens, priority)
     }
 
     /// `settings_fields( $option_group )`: the hidden fields its form sends.

@@ -407,4 +407,4 @@ impl hyper::body::Body for Streamed {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::uploads) mod tests;

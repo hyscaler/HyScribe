@@ -36,6 +36,10 @@ pub struct PluginRoute {
     /// The headers its extension's manifest lets it send beside those every
     /// extension may ([`settable`]).
     pub headers: Vec<String>,
+    /// The action of its extension's own nonce, where its manifest's `[rest]
+    /// own_nonce` names its namespace: on it, the logged in user is kept
+    /// (SDK 0.9).
+    pub nonce: Option<String>,
 }
 
 /// A route as `WP_REST_Server` keeps it: the endpoints of every
@@ -170,6 +174,17 @@ fn found<'e>(entries: &'e [Entry<'e>], (method, path): (&str, &[u8])) -> Option<
         let url = matching(entry, path)?;
         endpoints.get(at).map(|(handler, _)| (entry, *handler, url))
     })
+}
+
+/// The action of the own nonce of the endpoint of an extension's that
+/// `method` on `path` reaches, where its namespace keeps the logged in user
+/// on it; none for a namespace's index.
+pub(crate) fn own_nonce(plugins: &dyn Plugins, asked: (&str, &[u8])) -> Option<String> {
+    let routes = plugins.routes();
+    match found(&entries(&routes), asked)? {
+        (_, Handler::Endpoint(endpoint), _) => endpoint.nonce.clone(),
+        (_, Handler::Index(_), _) => None,
+    }
 }
 
 /// Whether `method` on `path` reaches an extension's route.

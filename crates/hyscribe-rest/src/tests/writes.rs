@@ -78,8 +78,8 @@ impl Site for Changed {
     fn rest_url(&self, path: &str) -> String {
         self.oracle.rest_url(path)
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
-        self.oracle.verify_nonce(nonce)
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
+        self.oracle.verify_nonce(nonce, action)
     }
     fn create_nonce(&self) -> String {
         self.oracle.create_nonce()
@@ -250,6 +250,7 @@ impl Asked {
             cookie_user: self.user,
             origin: None,
             nonce: (self.user != 0).then_some(b"%nonce%"),
+            own_nonce: None,
             remote_addr: b"",
             postpass: self.postpass,
             user_agent: None,

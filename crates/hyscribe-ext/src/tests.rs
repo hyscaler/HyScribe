@@ -63,7 +63,7 @@ const LOOKUP_COLUMNS: [&str; 6] = [
     "rating_count",
 ];
 
-fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -432,12 +432,16 @@ impl Site for TestSite {
         manages || capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
     }
 
-    fn create_nonce(&self, action: &str) -> String {
-        format!("nonce-{action}")
+    /// A visitor's session after the action, where one is given.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String {
+        match guest {
+            Some(guest) => format!("nonce-{action}-{guest}"),
+            None => format!("nonce-{action}"),
+        }
     }
 
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8 {
-        u8::from(nonce == format!("nonce-{action}"))
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8 {
+        u8::from(nonce == self.create_nonce(action, guest))
     }
 
     fn translate(&self, domain: &str, text: &str, context: Option<&str>) -> String {
@@ -620,6 +624,8 @@ impl Site for TestSite {
                 Value::Bool(name == "is_home" && !readable("post"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
+            // A token's HMAC, as hex.
+            ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))
@@ -1291,6 +1297,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "block_type_metadata",
             "block_type_metadata_settings",
             "ext_gone",
+            "load-options-permalink.php",
             "sanitize_option_ext_title"
         ]
     );
@@ -1383,6 +1390,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/context",
             "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
+            "/ext/store/whoami",
+            "/ext/store/tokens",
+            "/ext/store/nonce",
         ]
     );
     assert_eq!(
@@ -2471,6 +2481,22 @@ fn settings_errors_are_the_extension_s_own_and_bounded() -> Result<(), Fault> {
     ]
     .join(" ");
     assert_eq!(site.option("ext_ran"), Some(text(&ran)));
+    Ok(())
+}
+
+/// A callback of a settings page that answers no text prints nothing, and
+/// what stands around it is printed.
+#[test]
+fn a_settings_piece_without_an_answer_prints_nothing() -> Result<(), Fault> {
+    use crate::calls::Piece;
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let pieces = vec![
+        Piece::Markup(b"a".to_vec()),
+        Piece::Call((u32::MAX, "{}".into())),
+        Piece::Markup(b"b".to_vec()),
+    ];
+    assert_eq!(request.pieces(0, "permalink", pieces), b"ab");
     Ok(())
 }
 
@@ -4205,5 +4231,51 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
             .block_template_parts()
             .is_empty()
     );
+    Ok(())
+}
+
+/// The store's routes of the test extension (SDK 0.9), over the test site,
+/// which makes a nonce for any session given: its tokens route names a
+/// visitor's session, which its own nonce of an action under its
+/// `guest_nonces` follows and its others do not, and signs a token through
+/// the host; its whoami route checks the `Nonce` header the site gives.
+#[test]
+fn the_store_s_routes_sign_for_a_visitor_s_session() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let routes = request.routes();
+    let at = |path: &str| {
+        let found = routes.iter().find(|(_, route)| route.full() == path);
+        found.map(|(at, route)| (*at, route.callback)).unwrap()
+    };
+    let asking = |subject: &str| {
+        let params = Value::Array(vec![(Key::String("subject".into()), text(subject))]);
+        [Value::Array(vec![(Key::String("params".into()), params)])]
+    };
+    let json = |json: &str| Some(hyscribe_phpser::json_decode(json.as_bytes()).unwrap());
+    let (place, callback) = at("/ext/store/tokens");
+    let tokens = request.route(place, callback, &asking("t_1"));
+    let fields = r#"{"user":"7","changed":"true","verified":"1","kept":"true","signed":"32"}"#;
+    assert_eq!(tokens, json(fields));
+    let (place, callback) = at("/ext/store/nonce");
+    let nonce = request.route(place, callback, &asking(""));
+    assert_eq!(nonce, Some(text("nonce-ext_store")));
+    let refused = loaded.request(&site);
+    let (place, callback) = at("/ext/store/tokens");
+    assert_eq!(refused.route(place, callback, &asking("12")), None);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        headers: Some(vec![("nonce".into(), b"nonce-ext_store".to_vec())]),
+        ..Superglobals::default()
+    });
+    let (place, callback) = at("/ext/store/whoami");
+    let whoami = loaded.request(&site).route(place, callback, &asking(""));
+    assert_eq!(whoami, json(r#"{"user":7,"nonce":1}"#));
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        headers: Some(Vec::new()),
+        ..Superglobals::default()
+    });
+    let whoami = loaded.request(&site).route(place, callback, &asking(""));
+    assert_eq!(whoami, json(r#"{"user":7,"nonce":false}"#));
     Ok(())
 }

@@ -1680,6 +1680,18 @@ impl crate::media::MediaSite for Role {
 }
 
 impl crate::settings::SettingsSite for Role {
+    fn extension_fields(&self, page: &str, section: &str) -> String {
+        match (self.variant(), page, section) {
+            ("x48perm", "permalink", "optional") => "\t<tr><th>Ext base</th></tr>\n".into(),
+            _ => String::new(),
+        }
+    }
+    fn extension_sections(&self, page: &str) -> String {
+        match (self.variant(), page) {
+            ("x48perm", "permalink") => "<h2>Ext section</h2>\n".into(),
+            _ => String::new(),
+        }
+    }
     /// The fixture's `wp-config.php` sets both addresses.
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
@@ -1973,6 +1985,26 @@ impl crate::comments::CommentsSite for Role {
 }
 
 impl crate::dashboard::DashboardSite for Role {
+    fn extension_widgets(&self) -> Vec<crate::dashboard::ExtWidget> {
+        if self.variant() != "x48ext" {
+            return Vec::new();
+        }
+        let widget = |id: &str, context: &str, priority: &str| crate::dashboard::ExtWidget {
+            id: id.into(),
+            title: format!("T {id}"),
+            context: context.into(),
+            priority: priority.into(),
+            inside: format!("<p>In {id}</p>"),
+        };
+        vec![
+            widget("w_core", "normal", "core"),
+            widget("w_low", "normal", "low"),
+            widget("w_normal_default", "normal", "default"),
+            widget("w_default", "side", "default"),
+            widget("w_high", "normal", "high"),
+            widget("w_side", "side", "core"),
+        ]
+    }
     fn show_welcome_panel(&self) -> Option<Vec<u8>> {
         let shown: &[u8] = match self.variant() {
             "layout" => b"0",

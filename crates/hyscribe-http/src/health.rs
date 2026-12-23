@@ -87,7 +87,7 @@ mod tests {
     /// The default install afresh in `wordpress_saves`.
     async fn saves() -> Writer {
         let db = Database {
-            name: "wordpress_saves".into(),
+            name: hyscribe_testkit::saves::name().into(),
             ..fixture_database()
         };
         hyscribe_testkit::writes::load_default_install(&db)

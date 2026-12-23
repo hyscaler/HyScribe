@@ -34,6 +34,56 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `new_modifiers()` now matches `"crop"` explicitly and ignores any other or missing modifier type, as PHP's `switch` ignores it, instead of silently falling into a zeroed crop
 - Tests: signed negative `post` in edit plans and clamped to 0 in `Uploads::edited`, negative attachment ID in `checked_parent`, invalid UTF-8 edit insert keeping the `-edited` file, and unknown or missing modifier types ignored by `new_modifiers()`
 
+## 2026-12-22: A repeated search is answered from the object cache
+
+- Checked with a test: the same search asked again reads both its posts and its count from the object cache. What a repeated search page still costs is its rendering, as searches stay out of the page cache (ADR 0027)
+- Two measurements over 5,000 posts, run by hand: the statements of a search apart and at once, and whole search pages with the object cache on and off
+- The tests of the writer's debug-only statement checks are skipped in a release build, so the measurements run with `--release`
+
+## 2026-12-22: A classic theme reads and writes its own theme mods
+
+- `get_theme_mod()`, `get_theme_mods()`, `set_theme_mod()` and `remove_theme_mod()` are served to a classic theme as PHP runs them: `theme_mod_{$name}` on a stored value or on the default (with the `%s` and `%2$s` directory URIs filled in), `pre_set_theme_mod_{$name}` on a write, the serialized `theme_mods_<stylesheet>` array written as PHP writes it, and removing the last mod deleting the option as `remove_theme_mods()` does. A theme reaches only its own mods
+- A page with a changed background (a `background_color` other than the theme's `custom-background` default, or a background image) gets the `custom-background` body class, and `get_custom_logo()` answers as `the_custom_logo()` does
+- The mods a request writes are read back by the same request, and the SDK's test host serves the four calls instead of refusing them
+- Tests: the template tags over 11 mod reads and `get_custom_logo()` for Twenty Twenty-One and Hello Elementor (146 pages each, recorded again from WordPress 7.2), and the write oracle's `theme-mods-set`, `theme-mods-remove` and `theme-mods-remove-last`
+
+## 2026-12-22: A plugin keeps comment types of its own out of WordPress's comment answers
+
+- A plugin lists the comment types it keeps private under `[comments] private_types` (SDK 0.9), such as a shop's order notes. While the plugin is active the database layer leaves them out of the comment template, the comment feeds, the latest comments block, the admin comment list with its counts and views, the admin bar's moderation count and the REST comments list and its totals, as it leaves out notes and reactions, so a note holding a customer's details never reaches a feed or a list. The declaration is a restriction, not a permission, so it is not an item to approve and holds whether or not the plugin is approved
+- Decided: only types of its own are accepted (not `comment`, `review`, `pingback`, `trackback`, `note` or `reaction`), a theme declares none, and the name is checked again before it is written into a statement, which holds no other text
+- Reads by a comment's ID (the REST route of one comment too) and a post's stored `comment_count` stay as PHP has them
+- Inside a write, admin Ajax counts, reply depth and comment pagination use the site's private types. The moderator email counts every held comment, as `wp_notify_moderator()` does with direct SQL
+- Checked against PHP with the plugin's own query filters: the post's page (as a visitor, as the author of held comments and as the administrator), the Latest Comments block, seven feeds, the REST comments list and its totals, the comments screen with its counts and searches, the dashboard and the posts list (`reference/plugins/private-comments-golden.sh`)
+- Tests: every list, feed, count and query over a committed private comment, set, ignored for a name that is not a bare type name, and cleared; the manifest's names, SDK and theme refusals; the runtime following the manifest; the site's reload setting and clearing the types with the plugin's activation
+
+## 2026-12-22: Extensions reach each menu item's arguments, the block editors' assets and avatars
+
+- `wp_nav_menu()` hands each item's arguments to `nav_menu_item_args` before the item's other filters and prints the item with what the callbacks answer; the stale remark that the filter crossed to no extension is gone from the code and the docs. `wp_nav_menu_objects` was checked against what it was asked to do and stands as it was
+- The post editor and the site editor fire `enqueue_block_editor_assets` before `admin_enqueue_scripts`, and the styles and scripts an extension enqueues there print in the editor's page
+- `pre_get_avatar`, `pre_get_avatar_data`, `get_avatar_data`, `get_avatar_url` and `get_avatar` run wherever an avatar is made (the avatar, author and comment blocks, the admin bar, hs-admin's lists, the REST API's `avatar_urls`), in PHP's order and with its arguments, and what they answer is what the image and its URLs are made from, escaped as PHP escapes them. An extension is never handed an address: `$id_or_email` crosses as the user's ID, or for a person with no account as the address's hash, the form `get_avatar_data()` takes itself
+- Checked against PHP through the plugin the test extension stands in for: each menu item's arguments over the menus' golden, the avatars and the menus of three pages and the block editor's assets, each recorded twice from a fresh database
+- Not served: a callback on `nav_menu_item_args` that changes the shared arguments in place and returns them changes only its own item, where PHP's change reaches the items after it
+
+## 2026-12-22: The classic Widgets screen saves
+
+- The Widgets screen of a classic theme now takes every save PHP's does: a widget saved, added, moved or deleted with the form without JavaScript, Clear Inactive Widgets, and the Ajax actions `save-widget`, `widgets-order` and `delete-inactive-widgets`, each past PHP's nonce and `edit_theme_options`. Every core widget class has its `update()` rules (text, Custom HTML and blocks through kses for a user without `unfiltered_html`, the media widgets by their schemas), and `widget_<id_base>` and `sidebars_widgets` are stored byte for byte as PHP stores them, so switching back to WordPress shows the same widgets
+- The screen's view stores what `retrieve_widgets()` changes when a theme or plugin changed the sidebars, where it answered 501 before; without a writer it still does
+- An RSS widget whose address changed fetches its feed as the RSS block does, only from the hosts of `RSS_ALLOWED_HOSTS`; for any other the widget keeps the error PHP gives for an address it cannot reach
+- `sidebar_admin_setup`, `delete_widget` and `widget_update_callback` fire to extensions with PHP's arguments, but the widget object, which crosses as its `id_base`
+- Not done: accessibility mode, the Customizer's widget saves, the Links widget, and settings from before WordPress 2.8, which answer 501
+- Tests: 101 requests recorded from PHP with the options each leaves (`reference/widgets/saves-golden.sh`), 67 cases of the `update()` rules, every statement of a save failing with nothing kept, and the hooks
+
+## 2026-12-22: Extensions add dashboard widgets, admin bar items and a Permalinks section
+
+- An extension of SDK 0.9 registers dashboard widgets (`wp_add_dashboard_widget()`: context, priority, capability, a callback that prints the box), shown on hs-admin's dashboard after core's by priority and listed in Screen Options, and admin bar items (`add_node()`: parent, capability, front end, admin or both, the priority of the `admin_bar_menu` callback they stand for), added among core's by that priority on both sides
+- Its settings sections and fields may go on the core Permalinks screen: fields of section `optional` close the Optional table and its sections follow it, and its `load-options-permalink.php` action fires when the screen is shown and before its save, where it keeps its own fields
+- The manifest declares each in a new `[admin]` table (`dashboard_widgets`, `bar_nodes`, `core_settings`), approved item by item on the Permissions screen; the test extension and its PHP stand-in register all three while the option `ext_admin` is set
+
+## 2026-12-22: Heartbeat nonces withheld from extensions and the data bounded
+
+- A heartbeat that is refreshing nonces keeps them out of what `heartbeat_received` callbacks are given and puts them back in the answer, whatever a callback sends: it cannot replace, add or drop them
+- The data given to the callbacks and the answer taken back are bounded to 64 KiB of JSON, 64 keys and 3 levels of arrays; past them the callbacks are not run, or their answer is not taken
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen
@@ -122,6 +172,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension registers at most 16384 hooks, 1024 shortcodes, meta keys, mapped capabilities and settings, 256 settings sections and admin pages, 4096 settings fields, 512 blocks and 1024 template files; the assets and a theme's setup it asks the site to register are bounded to 4096 calls; the call past a cap is refused for that call alone and logged once, so an `init` loop can no longer fill the lists every request walks
 - A registered name is at most 256 bytes, a title 1024 bytes, a registration's JSON arguments 256 KiB, and a list one call carries at most 256 entries; a call over a length is refused
 - An extension holding the hook cap still runs its hooks, which a test checks
+
+## 2026-12-22: The writing tests of the HTTP crate run side by side
+
+- The tests of `hyscribe-http` whose requests write each hold one of eight scratch databases (`wordpress_saves` and `wordpress_saves_2` to `_8`, made by `db.sh up`) instead of taking turns over one, so the test program no longer runs on about one processor; a server with only the first database runs them one at a time, and a test that needs the whole process asks for it and runs alone
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
@@ -232,6 +286,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Conditional tags that name a post or a term (`is_single`, `is_page`, `is_category`, `is_tag`, `is_tax` with an id, a slug, a title or a list) answer as `WP_Query` does; a page named by a path (`is_page( 'a/b' )`) is still refused
 - `post_class` already crosses to extensions wherever `get_post_class()` runs; its record stays in the oracle goldens
 - Tests: the catalog golden gained the conditional tags over seven pages and a new golden holds the module tags of three block theme pages, both recorded from the PHP plugin the test extension stands in for; the not yet served notes of `docs/EXTENSIONS.md` were updated
+
+## 2026-12-18: Own nonces, visitor nonces and signed tokens for extensions
+
+- An extension may keep the logged in user on its own REST namespaces with a nonce of its own, sent as `Nonce`, as a store's API does (`[rest] own_nonce` and `nonce_action`, SDK 0.9). The host checks the nonce; the extension never names the user. Decided: a request with neither that nonce nor core's runs as a visitor, stricter than the plugin it ports, which keeps the user on every request, because the REST API answers CORS requests from any origin with credentials
+- A visitor's nonces of an extension's own actions can be made for the visitor's session in place of user 0 (`auth::set_guest_nonce_subject`, `[capabilities] guest_nonces`), and a token can be signed with the site's auth salt without the salt crossing (`format::hmac_sha256_salt`, `[capabilities] salt_hmac`). Each is a permission of its own, unchecked until approved
+- Tests: PHP's answers on the test extension's store routes for a visitor and each role with and without either nonce, PHP's `wp_salt()` HMACs and visitor nonces over five salt setups, and the refusals of each manifest key, subject and size
 
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 

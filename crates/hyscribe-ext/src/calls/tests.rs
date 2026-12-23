@@ -1254,9 +1254,16 @@ fn tax_input_leaves_out_what_php_leaves_out() {
 /// A store in a request over the test site, with the manifest `grants` and
 /// the request that keeps its phase alive.
 fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
+    live_over(grants, crate::tests::TestSite::new())
+}
+
+/// [`live_store`] over `site`.
+fn live_over(
+    grants: crate::Grants,
+    site: Arc<dyn Site>,
+) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
     let host = crate::Host::new().unwrap();
     let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
-    let site: Arc<dyn Site> = crate::tests::TestSite::new();
     let request = crate::Request::new(&host, &extensions, site.clone());
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
     let clock = crate::clock::machine();
@@ -2462,4 +2469,425 @@ fn first_refusals_are_told_once() {
     assert!(first_past(MAX_SITED, MAX_SITED));
     assert!(!first_past(MAX_SITED + 1, MAX_SITED));
     assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}
+
+/// A visitor's nonce session (SDK 0.9) is named only under `[capabilities]
+/// guest_nonces`, in a request, and only as a session a user's ID is not;
+/// then the nonces of the actions the grant begins, made, checked and asked
+/// for by `check_admin_referer()` and `check_ajax_referer()`, are the
+/// session's, and every other action's stay the user's.
+#[test]
+fn a_guest_nonce_session_is_granted_checked_and_kept_to_its_actions() {
+    use crate::value::Kind;
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let denied = SdkError::Denied("[capabilities] guest_nonces is not in the manifest".into());
+    let named = set_guest_nonce_subject(store.data_mut(), "t".into());
+    assert_eq!(named, Err(denied));
+    let granted = crate::Grants {
+        guest_nonces: strings(["ext_guest"]),
+        ..crate::Grants::default()
+    };
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted.clone()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let named = set_guest_nonce_subject(init.data_mut(), "t".into());
+    assert_eq!(named, Err(SdkError::Failed(IN_REQUEST.into())));
+    let site = crate::tests::TestSite::new();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+        request: Value::Array(vec![
+            (key("n"), text("nonce-ext_guest_cart-t_1")),
+            (key("_ajax_nonce"), text("nonce-ext_store")),
+        ]),
+        ..Default::default()
+    });
+    let (mut store, _request, _site) = live_over(granted, site);
+    let state = store.data_mut();
+    let invalid = Err(SdkError::Invalid(
+        "a visitor's nonce session is 1 to 64 letters, digits, _ and -, not digits alone".into(),
+    ));
+    for subject in [
+        String::new(),
+        "12".into(),
+        "a b".into(),
+        "é".into(),
+        "a".repeat(65),
+    ] {
+        assert_eq!(
+            set_guest_nonce_subject(state, subject.clone()),
+            invalid,
+            "{subject}"
+        );
+    }
+    assert_eq!(state.guest, None);
+    for subject in ["1a".into(), "-".into(), "a".repeat(64), "t_1".into()] {
+        assert_eq!(set_guest_nonce_subject(state, subject), Ok(()));
+    }
+    assert_eq!(guest(state, "ext_guest_cart"), Some("t_1"));
+    assert_eq!(guest(state, "ext_guest"), Some("t_1"));
+    assert_eq!(guest(state, "ext_gues"), None);
+    assert_eq!(guest(state, "wp_rest"), None);
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    let referer = get(
+        "check_admin_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(referer, Ok(Value::Int(1)));
+    let other = get("check_admin_referer", vec![text("ext_other"), text("n")]);
+    assert_eq!(other, Ok(Value::Bool(false)));
+    assert_eq!(
+        get("check_ajax_referer", vec![text("ext_store")]),
+        Ok(Value::Int(1))
+    );
+    let session = get(
+        "check_ajax_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(session, Ok(Value::Int(1)));
+    let unsessioned = get("check_ajax_referer", vec![text("ext_guest_x")]);
+    assert_eq!(unsessioned, Ok(Value::Bool(false)));
+}
+
+/// A token's HMAC (SDK 0.9) is signed by the site only under `[capabilities]
+/// salt_hmac`, of at most 8 KiB, with a request to ask.
+#[test]
+fn salt_hmacs_need_their_grant_and_a_bound() {
+    use crate::value::Kind;
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let (store, _request, _site) = live_store(crate::Grants::default());
+    let asked = context_get(store.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    let denied = SdkError::Denied("[capabilities] salt_hmac is not in the manifest".into());
+    assert_eq!(asked, Err(denied));
+    let granted = crate::Grants {
+        salt_hmac: true,
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(granted.clone());
+    let state = store.data();
+    let get = |data: String| context_get(state, "hmac_sha256_salt".into(), vec![text(&data)]);
+    let signed = "0a".repeat(32).into_bytes();
+    assert_eq!(get("d".repeat(8 << 10)), Ok(Value::String(signed)));
+    let long = SdkError::Invalid("hmac_sha256_salt signs at most 8192 bytes".into());
+    assert_eq!(get("d".repeat((8 << 10) + 1)), Err(long));
+    let json = (Kind::Json, 0, 0.0, "[1]".to_string());
+    let array = context_get(state, "hmac_sha256_salt".into(), vec![json]);
+    assert_eq!(
+        array,
+        Err(SdkError::Invalid("hmac_sha256_salt takes text".into()))
+    );
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let asked = context_get(init.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    assert_eq!(asked, Err(SdkError::Failed(IN_REQUEST.into())));
+}
+
+/// The grants and the declared manifest of the admin screens' registrations:
+/// two widgets, two items and the Permalinks screen, of which `declared`
+/// names one more of each the site withheld.
+fn admin_stores() -> wasmtime::Store<State> {
+    let grants = crate::Grants {
+        dashboard_widgets: strings(["w", "x"]),
+        bar_nodes: strings(["n", "m"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let declared = crate::Grants {
+        dashboard_widgets: strings(["w", "x", "gone"]),
+        bar_nodes: strings(["n", "m", "gone"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    withheld_in_init(grants, declared)
+}
+
+/// A widget is registered as given, an empty context and priority as core's
+/// defaults; a bad one, a second of one id and one past 16 are refused; one
+/// the site withheld is dropped and one undeclared is denied.
+#[test]
+fn dashboard_widgets_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let widget = |id: &str, context: &str, priority: &str| {
+        (
+            id.to_string(),
+            "Title".to_string(),
+            7,
+            "edit_posts".to_string(),
+            context.to_string(),
+            priority.to_string(),
+        )
+    };
+    assert_eq!(add_dashboard_widget(state, widget("w", "", "")), Ok(()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("x", "side", "high")),
+        Ok(())
+    );
+    let added: Vec<_> = state
+        .registered
+        .dashboard_widgets
+        .iter()
+        .map(|w| (w.id.as_str(), w.context.as_str(), w.priority.as_str()))
+        .collect();
+    assert_eq!(added, [("w", "normal", "core"), ("x", "side", "high")]);
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "")),
+        invalid("widget w is added")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "bottom", "")),
+        invalid("a widget's context is normal, side, column3 or column4")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "first")),
+        invalid("a widget's priority is high, core, default or low")
+    );
+    let mut untitled = widget("w", "", "");
+    untitled.1 = String::new();
+    let why = "a widget has an id, a title of at most 1024 bytes and a capability";
+    assert_eq!(add_dashboard_widget(state, untitled), invalid(why));
+    let mut long = widget("w", "", "");
+    long.1 = "t".repeat(1025);
+    assert_eq!(add_dashboard_widget(state, long), invalid(why));
+    let mut kept = widget("w", "", "");
+    kept.1 = "t".repeat(1024);
+    assert_eq!(
+        add_dashboard_widget(state, kept),
+        invalid("widget w is added")
+    );
+    let mut open = widget("w", "", "");
+    open.3 = String::new();
+    assert_eq!(add_dashboard_widget(state, open), invalid(why));
+    // Withheld: answered as made, nothing registered.
+    assert_eq!(add_dashboard_widget(state, widget("gone", "", "")), Ok(()));
+    assert_eq!(state.registered.dashboard_widgets.len(), 2);
+    assert_eq!(
+        add_dashboard_widget(state, widget("other", "", "")),
+        Err(SdkError::Denied(
+            "dashboard widget other is not in the manifest's [admin] dashboard_widgets".into()
+        ))
+    );
+}
+
+/// Widgets and admin bar items are added in `init` only.
+#[test]
+fn widgets_and_items_are_refused_after_init() {
+    let grants = crate::Grants {
+        dashboard_widgets: ["w".to_string()].into(),
+        bar_nodes: ["n".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied(IN_INIT.into()));
+    let text = |text: &str| text.to_string();
+    let widget = (text("w"), text("T"), 1, text("read"), text(""), text(""));
+    assert_eq!(add_dashboard_widget(state, widget), denied);
+    let node = (
+        text("n"),
+        text(""),
+        text("T"),
+        text("/"),
+        text(""),
+        text("both"),
+        10,
+    );
+    assert_eq!(add_bar_node(state, node), denied);
+}
+
+/// An extension adds at most 16 widgets and 32 admin bar items.
+#[test]
+fn widgets_and_items_are_counted() {
+    let many = |prefix: &str, n: usize| -> std::collections::BTreeSet<String> {
+        (0..=n).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        dashboard_widgets: many("w", 16),
+        bar_nodes: many("n", 32),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    for n in 0..16 {
+        let widget = (
+            format!("w{n}"),
+            "T".into(),
+            1,
+            "read".into(),
+            "".into(),
+            "".into(),
+        );
+        assert_eq!(add_dashboard_widget(state, widget), Ok(()));
+    }
+    let widget = (
+        "w16".to_string(),
+        "T".into(),
+        1,
+        "read".into(),
+        "".into(),
+        "".into(),
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget),
+        Err(SdkError::Invalid(
+            "an extension adds at most 16 dashboard widgets".into()
+        ))
+    );
+    let node = |n: usize| {
+        (
+            format!("n{n}"),
+            "".into(),
+            "T".into(),
+            "/".into(),
+            "".into(),
+            "both".into(),
+            10,
+        )
+    };
+    for n in 0..32 {
+        assert_eq!(add_bar_node(state, node(n)), Ok(()));
+    }
+    assert_eq!(
+        add_bar_node(state, node(32)),
+        Err(SdkError::Invalid(
+            "an extension adds at most 32 admin bar items".into()
+        ))
+    );
+}
+
+/// An item is registered as given and bounded: a plain id and parent, a
+/// short title and link, a screen and a priority of the range; the site's
+/// withholding drops it, an undeclared id is denied.
+#[test]
+fn admin_bar_items_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let node = |id: &str, parent: &str, screens: &str, priority: i32| {
+        (
+            id.to_string(),
+            parent.to_string(),
+            "Title".to_string(),
+            "https://x.test/".to_string(),
+            String::new(),
+            screens.to_string(),
+            priority,
+        )
+    };
+    assert_eq!(
+        add_bar_node(state, node("n", "site-name", "front", 31)),
+        Ok(())
+    );
+    assert_eq!(add_bar_node(state, node("m", "", "admin", 0)), Ok(()));
+    let added: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.as_str(),
+                n.parent.as_str(),
+                n.screens.as_str(),
+                n.priority,
+            )
+        })
+        .collect();
+    assert_eq!(
+        added,
+        [("n", "site-name", "front", 31), ("m", "", "admin", 0)]
+    );
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 1)),
+        invalid("item n is added")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "Site Name", "both", 1)),
+        invalid("an item's id and parent are letters, digits, _ and -")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "side", 1)),
+        invalid("an item shows on front, admin or both")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", -1)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 10_001)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    let mut long = node("n", "", "both", 10_000);
+    long.2 = "t".repeat(1025);
+    let why = "an item's title is at most 1024 bytes and its link 2048";
+    assert_eq!(add_bar_node(state, long), invalid(why));
+    let mut far = node("n", "", "both", 10_000);
+    far.3 = "h".repeat(2049);
+    assert_eq!(add_bar_node(state, far), invalid(why));
+    let mut edge = node("n", "", "both", 10_000);
+    edge.2 = "t".repeat(1024);
+    edge.3 = "h".repeat(2048);
+    assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
+    assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
+    assert_eq!(state.registered.bar_nodes.len(), 2);
+    assert_eq!(
+        add_bar_node(state, node("other", "", "both", 1)),
+        Err(SdkError::Denied(
+            "admin bar item other is not in the manifest's [admin] bar_nodes".into()
+        ))
+    );
+}
+
+/// A section or field on the Permalinks screen is registered when the
+/// manifest's `[admin] core_settings` names it, dropped when the site
+/// withheld it and denied when it does not name it; no other core screen
+/// takes one.
+#[test]
+fn sections_on_the_permalinks_screen_are_granted() {
+    let section = |page: &str| ("s".to_string(), "Title".to_string(), None, page.to_string());
+    let field = |page: &str| {
+        (
+            "f".to_string(),
+            "Field".to_string(),
+            1,
+            page.to_string(),
+            "optional".to_string(),
+            "{}".to_string(),
+        )
+    };
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert_eq!(
+        (
+            state.registered.sections.len(),
+            state.registered.fields.len()
+        ),
+        (1, 1)
+    );
+    let own = |page: &str| SdkError::Invalid(format!("{page} is not a settings page of its own"));
+    assert_eq!(add_section(state, section("general")), Err(own("general")));
+    assert_eq!(add_field(state, field("general")), Err(own("general")));
+    // The site withheld the screen: both answer as made and register nothing.
+    let declared = crate::Grants {
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert!(state.registered.sections.is_empty() && state.registered.fields.is_empty());
+    // The manifest does not name it.
+    let mut store = withheld_in_init(crate::Grants::default(), crate::Grants::default());
+    let state = store.data_mut();
+    let denied = SdkError::Denied(
+        "settings screen permalink is not in the manifest's [admin] core_settings".into(),
+    );
+    assert_eq!(add_section(state, section("permalink")), Err(denied));
 }

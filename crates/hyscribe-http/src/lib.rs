@@ -244,6 +244,10 @@ pub struct Site {
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
+    /// The statements each write of a personal data page may run, for the
+    /// tests' budgets; `usize::MAX` for all.
+    #[cfg(test)]
+    write_budget: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// A transport that sends nothing.
@@ -366,6 +370,8 @@ impl Site {
             cdn_ttl: None,
             #[cfg(test)]
             waits: Arc::default(),
+            #[cfg(test)]
+            write_budget: Arc::new(usize::MAX.into()),
         };
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
@@ -429,6 +435,8 @@ impl Site {
             cdn_ttl: self.cdn_ttl,
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
+            #[cfg(test)]
+            write_budget: Arc::clone(&self.write_budget),
         };
         site.build_rewriter();
         site.keep_comment_types_private();

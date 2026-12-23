@@ -6,6 +6,7 @@
 //! given it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::header;
 use sqlx::{Connection as _, Row as _};
@@ -19,6 +20,20 @@ use crate::tests::private_views::{execute, logged_in, site};
 use crate::{Site, Uploads};
 
 const FORM: &str = "application/x-www-form-urlencoded";
+
+/// `write` begun, its statements counted against the site's budget.
+pub(super) fn limited<'w>(
+    budget: &AtomicUsize,
+    write: Result<Write<'w>, hyscribe_db::DbError>,
+) -> Result<Write<'w>, hyscribe_db::DbError> {
+    write.map(|mut write| {
+        let left = budget.load(Ordering::Relaxed);
+        if left != usize::MAX {
+            write.fail_after(left);
+        }
+        write
+    })
+}
 
 /// The scratch database the test holds, as the golden script leaves the oracle's database.
 async fn database() -> hyscribe_config::Database {
@@ -525,5 +540,110 @@ async fn nothing_is_carried_out_in_part() {
     );
     execute(&db, show).await;
     assert_eq!(rows(&db, state).await, before);
+    assert!(exports(dir.path()).is_empty());
+}
+
+/// A request carried out with each statement budget short of it failing
+/// first: the page is an error that keeps nothing of its writes, and the
+/// budget that succeeds does the work.
+async fn carried_out_after_each_failure(site: &Arc<Site>, cookie: &str, body: &str, now: i64) {
+    for budget in 0.. {
+        site.write_budget.store(budget, Ordering::Relaxed);
+        let (_, page) = asked(site, cookie, body, now).await;
+        if page.starts_with("{\"success\":true") {
+            break;
+        }
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+    }
+    site.write_budget.store(usize::MAX, Ordering::Relaxed);
+}
+
+/// A write that fails stops the page it is on, at each of its statements:
+/// an export's last page with its mail, and an erasure with its notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_write_stops_the_page() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let pages = "action=wp-privacy-export-personal-data&id=7701&sendAsEmail=true&security=%nonce%";
+    for exporter in 1..=2 {
+        let (status, _) = asked(
+            &site,
+            &admin,
+            &format!("{pages}&exporter={exporter}&page=1"),
+            crate::now(),
+        )
+        .await;
+        assert_eq!(status, 200);
+    }
+    let now = crate::now() + 3600;
+    let last = format!("{pages}&exporter=3&page=1");
+    carried_out_after_each_failure(&site, &admin, &last, now).await;
+    let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
+    carried_out_after_each_failure(&site, &admin, erase, now).await;
+    let completed = "SELECT CONCAT(post_id, post_status) FROM wp_postmeta m \
+                     JOIN wp_posts p ON p.ID = m.post_id \
+                     WHERE m.meta_key = '_wp_user_notified' AND post_id = 7711";
+    assert_eq!(rows(&db, completed).await, ["7711request-completed"]);
+    // What a save stores is dated by the request's clock.
+    let at = "SELECT CONCAT(post_id, ':', meta_value) FROM wp_postmeta \
+              WHERE meta_key = '_wp_user_request_completed_timestamp'";
+    let stamped = [format!("7701:{now}"), format!("7711:{now}")];
+    assert_eq!(rows(&db, at).await, stamped);
+    assert!(mails.taken().len() >= 2);
+}
+
+/// A write that cannot begin fails as one that fails after.
+#[tokio::test]
+async fn a_write_that_cannot_begin_fails() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let spent = write.option_value("home").await.unwrap_err();
+    let done = committed(Err(spent), async |_| Ok(())).await;
+    assert!(
+        matches!(done, Err(hyscribe_write::Error::Db(_))),
+        "{done:?}"
+    );
+}
+
+/// What cannot be put in the export's file stops it: an address that is no
+/// text, though a file of a person's with no URL is left out of their list.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_that_cannot_be_encoded_is_not_written() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let more = "ALTER TABLE wp_postmeta MODIFY meta_value LONGBLOB; \
+        INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_modified, post_modified_gmt, \
+          post_content, post_title, post_excerpt, post_status, post_password, post_name, to_ping, pinged, \
+          post_content_filtered, post_type, post_mime_type, guid, comment_status, ping_status) VALUES \
+          (9001, 705, '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', \
+           '', 'no url', '', 'inherit', '', 'no-url', '', '', '', 'attachment', 'image/png', '', 'open', 'closed'), \
+          (9002, 705, '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', \
+           '', 'not text', '', 'inherit', '', 'not-text', '', '', '', 'attachment', 'image/png', '', 'open', 'closed'); \
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (9002, '_wp_attached_file', UNHEX('ff'))";
+    execute(&db, more).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let mut last = String::new();
+    for exporter in 1..=3 {
+        let body = format!(
+            "action=wp-privacy-export-personal-data&id=7701&exporter={exporter}&page=1&security=%nonce%"
+        );
+        last = asked(&site, &admin, &body, crate::now()).await.1;
+    }
+    assert_eq!(
+        last,
+        "{\"success\":false,\"data\":\"Unable to encode the personal data for export.\"}"
+    );
     assert!(exports(dir.path()).is_empty());
 }

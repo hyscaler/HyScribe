@@ -237,12 +237,28 @@ fn a_run_without_the_options_table_has_no_extensions() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let gone = ["RENAME TABLE wp_options TO wp_options_gone"];
     with_saves(&gone, async |writer, settings| {
-        assert!(active(writer, settings).await.is_none());
+        assert!(active(writer.begin().await, settings).await.is_none());
         let log = logged(writer, settings, PHP_LOCK + 61.0).await;
         assert!(
             log.starts_with("cron: stopped by a database error: Db("),
             "{log}"
         );
+    });
+}
+
+/// A begun action whose reads fail gives the run no extensions.
+#[test]
+fn extensions_are_none_where_the_active_plugins_cannot_be_read() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    with_saves(&[], async |writer, settings| {
+        for budget in 0..2 {
+            let mut write = writer.begin().await.unwrap();
+            write.fail_after(budget);
+            assert!(active(Ok(write), settings).await.is_none(), "{budget}");
+        }
+        assert!(active(writer.begin().await, settings).await.is_some());
     });
 }
 

@@ -106,10 +106,13 @@ pub(crate) struct Settings {
     health: hyscribe_http::HealthCron,
 }
 
-/// The extensions active as `writer` reads `active_plugins` now; none when
-/// it does not read, which the run then reports.
-async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::Cron> {
-    let mut write = writer.begin().await.ok()?;
+/// The extensions active as the begun `write` reads `active_plugins` now;
+/// none when it does not read, which the run then reports.
+async fn active(
+    write: Result<hyscribe_db::Write<'_>, hyscribe_db::DbError>,
+    settings: &Settings,
+) -> Option<hyscribe_http::Cron> {
+    let mut write = write.ok()?;
     let given = (
         settings.constants,
         settings.secret.clone(),
@@ -131,7 +134,7 @@ async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::C
 /// again by the next, as PHP's `wp-cron.php` does.
 async fn once(writer: &Writer, settings: &Settings, clock: &dyn Fn() -> f64, out: &mut dyn Write) {
     let mut failed = Vec::new();
-    let extensions = active(writer, settings).await;
+    let extensions = active(writer.begin().await, settings).await;
     let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
     let health: &dyn hyscribe_write::cron::SiteHealth = &settings.health;
     let uploads = hyscribe_write::cron::Uploads {

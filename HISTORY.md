@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions read the site's editable roles
+
+- `roles::editable()` (SDK 0.9) returns each editable role's slug and display name in the site's stored order, translated with `before_last_bar()` under the `User role` context in the `default` domain as PHP's `get_editable_roles()` and `translate_user_role()` do, without any role's capabilities
+- Needs `[roles] editable = true` in the manifest (shown on the Permissions screen under "Reads of roles" as `roles.editable`) and answers only while a logged in user acting holds `edit_users`, `promote_users` or `manage_options`; denied to visitors, in cron, in `upgrade` or `uninstall` and otherwise
+- Not served: the `editable_roles` filter
+- Tests: `hyscribe_write::roles::editable_roles`, host and guest calls for order, translation, every capability and every refusal (missing or withheld grant, `init`, visitor, cron, other roles, site failure), the SDK test host and the Permissions screen
+
 ## 2026-12-22: Rewrite endpoints and tags for extensions
 
 - SDK 0.9's `rewrite` gains `add_endpoint` and `add_tag`, WordPress's `add_rewrite_endpoint()` and `add_rewrite_tag()`: an endpoint's rule goes on each structure whose `EP_*` places fit, as `WP_Rewrite::generate_rewrite_rules()` places it (core's date, search, author, comment, category and tag structures now carry their own masks, and a date archive's folders their year, month and day), and a tag replaces one of core's or of a taxonomy in its place, the random content rules included. The SDK has the `EP_*` constants

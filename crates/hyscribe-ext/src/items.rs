@@ -81,6 +81,7 @@ const LISTS: &[(&str, List)] = &[
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
+    ("roles.editable", |g| &mut g.editable_roles),
     ("request.client", |g| &mut g.client),
     ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
@@ -153,6 +154,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "WordPress capabilities its roles hold",
     ),
     ("roles.copy_from", "Roles it copies"),
+    ("roles.editable", "Reads of roles"),
     (
         "capabilities.core_posts",
         "WordPress posts it creates on activation and upgrade",
@@ -243,6 +245,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
         "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
+        "roles.editable" => "the site's editable role slugs and display names".into(),
         "roles.core_capabilities" => match crate::grants::reaching(name) {
             Some(what) => what.into(),
             None => name.into(),
@@ -440,6 +443,7 @@ fn every_field(grants: Grants, tables: Tables) {
         capabilities: _,
         core_capabilities: _,
         copy_from: _,
+        editable_roles: _,
         core_posts: _,
         post_writes: _,
         hosts: _,

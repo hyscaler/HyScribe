@@ -249,6 +249,10 @@ pub struct State {
     pub transients: BTreeMap<(bool, String), (Value, i64)>,
     /// Roles: display name and capabilities.
     pub roles: BTreeMap<String, (String, Vec<(String, bool)>)>,
+    /// The order `roles::editable()` lists `roles` in: `roles::add` and
+    /// `roles::add_from` append here, `roles::remove` drops a role, and any
+    /// role inserted into `roles` directly follows in map order.
+    pub role_order: Vec<String>,
     /// What each URL answers; one not here fails.
     pub responses: BTreeMap<String, Response>,
     /// Requests made.

@@ -718,9 +718,9 @@ pub mod transients {
     }
 }
 
-/// `get_role()`, `add_role()`, `remove_role()` and a role's `add_cap()`
-/// and `remove_cap()`, for the roles and capabilities the manifest grants
-/// (SDK 0.2).
+/// `get_role()`, `add_role()`, `remove_role()`, a role's `add_cap()` and
+/// `remove_cap()`, and `get_editable_roles()`, for the roles and
+/// capabilities the manifest grants (SDK 0.2, 0.8 and 0.9).
 pub mod roles {
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -768,6 +768,14 @@ pub mod roles {
     /// `from`'s value (SDK 0.8), as Yoast SEO brings its roles in line.
     pub fn sync(role: &str, from: &str) -> Result<bool, SdkError> {
         wit::sync(role, from)
+    }
+
+    /// `get_editable_roles()` (SDK 0.9): each role's slug and display name,
+    /// translated as `translate_user_role()` does, in the site's order,
+    /// without capabilities. Needs `[roles] editable` and a current user
+    /// who may `edit_users`, `promote_users` or `manage_options`.
+    pub fn editable() -> Result<Vec<(String, String)>, SdkError> {
+        wit::editable()
     }
 }
 

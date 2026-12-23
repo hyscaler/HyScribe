@@ -162,6 +162,9 @@ impl Site for Empty {
     fn role_cap(&self, _: &str, _: &str, _: Option<bool>) -> Result<bool, String> {
         Err("read only".into())
     }
+    fn editable_roles(&self) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
     fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
         Ok(false)
     }

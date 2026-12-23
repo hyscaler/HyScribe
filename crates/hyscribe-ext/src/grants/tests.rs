@@ -28,6 +28,7 @@ fn grants() -> Grants {
         capabilities: set(&["wpseo_manage_options"]),
         core_capabilities: set(&["edit_pages", "level_9"]),
         copy_from: set(&["editor"]),
+        editable_roles: true,
         core_posts: set(&["page"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
@@ -553,6 +554,12 @@ fn names_by_grant() {
         grants.copy_from("administrator"),
         Err("role administrator is not one it copies from in the manifest".into())
     );
+    assert_eq!(grants.editable_roles(), Ok(()));
+    assert_eq!(
+        Grants::default().editable_roles(),
+        Err("[roles] editable is not in the manifest".into())
+    );
+    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
         grants.core_post("post"),
@@ -804,6 +811,7 @@ fn lists_what_it_asks_for() {
             "WordPress capabilities its roles hold",
             "Capabilities of its roles that reach past content",
             "Roles it copies",
+            "Reads of roles",
             "WordPress posts it creates on activation and upgrade",
             "Requests it writes its posts in",
             "Sends requests to",
@@ -841,6 +849,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(named(&listed, "Meta keys it only reads"), ["_thumbnail_id"]);
     assert_eq!(named(&listed, "Mail"), ["wp_mail()"]);
     assert_eq!(named(&listed, "Roles it copies"), ["editor"]);
+    assert_eq!(
+        named(&listed, "Reads of roles"),
+        ["the site's editable role slugs and display names"]
+    );
     assert_eq!(
         named(&listed, "Reads of the request"),
         ["the client's address, user agent and referer"]

@@ -824,13 +824,17 @@ pub mod roles {
                 state
                     .roles
                     .insert(role.into(), (display_name.into(), caps.to_vec()));
+                state.role_order.push(role.into());
             }
             added
         })
     }
 
     pub fn remove(role: &str) -> Result<bool, SdkError> {
-        live("roles.remove", |state| state.roles.remove(role).is_some())
+        live("roles.remove", |state| {
+            state.role_order.retain(|held| held != role);
+            state.roles.remove(role).is_some()
+        })
     }
 
     pub fn add_from(role: &str, display_name: &str, from: &str) -> Result<bool, SdkError> {
@@ -839,6 +843,7 @@ pub mod roles {
             let added = !state.roles.contains_key(role) && copied.is_some();
             if let (true, Some(caps)) = (added, copied) {
                 state.roles.insert(role.into(), (display_name.into(), caps));
+                state.role_order.push(role.into());
             }
             added
         })
@@ -857,6 +862,41 @@ pub mod roles {
             }
             true
         })
+    }
+
+    /// `before_last_bar( $text )`, as `translate_user_role()` strips old
+    /// `'Role name|User role'` entries.
+    fn before_last_bar(text: &str) -> &str {
+        text.rsplit_once('|').map_or(text, |(before, _)| before)
+    }
+
+    /// `get_editable_roles()` (SDK 0.9): each role's slug and translated
+    /// display name in `role_order`, followed by any placed in `roles`
+    /// directly; denied to a visitor or a user without `edit_users`,
+    /// `promote_users` or `manage_options`.
+    pub fn editable() -> Result<Vec<(String, String)>, SdkError> {
+        live("roles.editable", |state| {
+            let caps = ["edit_users", "promote_users", "manage_options"];
+            let can = |cap: &&str| state.caps.contains(*cap);
+            if state.user == 0 || !caps.iter().any(can) {
+                return Err(SdkError::Denied(
+                    "editable roles need edit_users, promote_users or manage_options".into(),
+                ));
+            }
+            let mut out = Vec::new();
+            for slug in &state.role_order {
+                if let Some((name, _)) = state.roles.get(slug) {
+                    out.push((slug.clone(), before_last_bar(name).into()));
+                }
+            }
+            for (slug, (name, _)) in &state.roles {
+                if !state.role_order.contains(slug) {
+                    out.push((slug.clone(), before_last_bar(name).into()));
+                }
+            }
+            Ok(out)
+        })
+        .and_then(|listed| listed)
     }
 
     /// A role's capability given, denied, or taken away without a grant.

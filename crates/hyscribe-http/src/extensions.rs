@@ -42,7 +42,9 @@ use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
     wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
-use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
+use hyscribe_write::roles::{
+    add_role, add_role_from, editable_roles, get_role, remove_role, set_cap, sync_role,
+};
 use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_term,
@@ -1247,6 +1249,12 @@ impl hyscribe_ext::Site for Live {
         let (role, cap) = (role.to_string(), cap.to_string());
         self.ask(Box::new(move |write| {
             Box::pin(async move { set_cap(write, &role, &cap, grant).await })
+        }))
+    }
+
+    fn editable_roles(&self) -> Result<Vec<(String, String)>, String> {
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { editable_roles(write).await })
         }))
     }
 

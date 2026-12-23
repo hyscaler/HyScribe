@@ -63,6 +63,9 @@ pub const USER_WRITES: &str = "0.9";
 /// `salt_hmac`.
 pub const NONCES: &str = "0.9";
 
+/// The first SDK with `[roles] editable`: listing the site's editable roles.
+pub const EDITABLE_ROLES: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -213,6 +216,7 @@ impl Manifest {
                 capabilities: roles.names("capabilities"),
                 core_capabilities: roles.names("core_capabilities"),
                 copy_from: roles.names("copy_from"),
+                editable_roles: roles.flag("editable"),
                 core_posts: capabilities.names("core_posts"),
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
@@ -438,6 +442,11 @@ impl Manifest {
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(
                 "[extension] requires needs SDK {REQUIRES} or later"
+            ));
+        }
+        if self.grants.editable_roles && !since(&self.sdk, EDITABLE_ROLES) {
+            return Err(format!(
+                "[roles] editable needs SDK {EDITABLE_ROLES} or later"
             ));
         }
         if let Some(item) = self.requires.difference(&crate::items::of(self)).next() {

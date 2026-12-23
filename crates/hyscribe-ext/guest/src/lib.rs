@@ -347,6 +347,7 @@ fn event(args: Vec<Value>) -> Answer {
     let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
     let ran = match switched().as_deref() {
         Some("unsent") => unsent(),
+        Some("editable-roles") => Value::Text(format!("{:?}", roles::editable())),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
@@ -4760,7 +4761,10 @@ fn add_roles() -> Result<(), SdkError> {
     roles::remove_cap("editor", "ext_cap").map(drop)
 }
 
-fn roles_round(_: Vec<Value>) -> Answer {
+fn roles_round(args: Vec<Value>) -> Answer {
+    if first(&args) == "editable" {
+        return text(format!("{:?}", roles::editable()));
+    }
     rounds(&[
         &roles::add(
             "ext_manager",
@@ -5130,6 +5134,7 @@ fn in_init() -> String {
         }),
         &users::wp_update_user(1, &[("nickname", "x")]),
         &users::update_login(1, "x"),
+        &roles::editable(),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -5218,6 +5223,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))

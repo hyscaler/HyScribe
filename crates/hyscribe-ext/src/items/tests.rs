@@ -52,6 +52,7 @@ fn every_grant_is_an_item() {
         "roles.capabilities:read",
         "roles.core_capabilities:level_9",
         "roles.copy_from:author",
+        "roles.editable",
         "capabilities.core_posts:page",
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
@@ -202,6 +203,7 @@ fn marked() -> Grants {
         capabilities: one(),
         core_capabilities: one(),
         copy_from: one(),
+        editable_roles: true,
         core_posts: one(),
         post_writes: one(),
         hosts: one(),
@@ -440,6 +442,13 @@ fn every_item_is_described() {
         )
     );
     assert_eq!(
+        said("roles.editable"),
+        (
+            "Reads of roles",
+            "the site's editable role slugs and display names".into()
+        )
+    );
+    assert_eq!(
         said("request.client"),
         (
             "Reads of the request",
@@ -549,6 +558,7 @@ fn the_cautious_items() {
         "database.write:ext_fields",
         "database.read:posts",
         "roles.copy_from:author",
+        "roles.editable",
     ] {
         assert!(!cautious(item, &holds), "{item}");
     }
@@ -572,6 +582,8 @@ fn named_items_are_those_of_names() {
     assert!(!named("unknown.list:name"));
     assert!(!named("capabilities.mail:name"));
     assert!(named("capabilities.mail"));
+    assert!(!named("roles.editable:administrator"));
+    assert!(named("roles.editable"));
     assert!(named("users.logins"));
     assert!(named(HOOKS));
     assert!(named(LIMITS));

@@ -128,6 +128,15 @@ async fn the_screen_decides_and_activates() {
         page.contains(&copy("author", " checked='checked'")),
         "{page}"
     );
+    let editable = concat!(
+        "value=\"roles.editable\" checked='checked' /> ",
+        "the site&#039;s editable role slugs and display names</label>"
+    );
+    assert!(page.contains(editable), "{page}");
+    assert!(
+        at("Roles it copies").unwrap() < at("Reads of roles").unwrap(),
+        "{page}"
+    );
     let config = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()

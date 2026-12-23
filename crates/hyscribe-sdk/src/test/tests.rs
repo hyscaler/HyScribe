@@ -837,6 +837,70 @@ fn users_translations_roles_and_requests() {
     assert_eq!(roles::sync("none", "demo"), Ok(false));
     assert_eq!(roles::remove("demo"), Ok(true));
     assert_eq!(roles::remove("demo"), Ok(false));
+    // `roles::editable()`: refused in init, for a visitor and without the
+    // capability; returns roles in order with `before_last_bar()` applied.
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        roles::editable(),
+        Err(SdkError::Failed("runs in a request, not in init".into()))
+    );
+    host.state(|state| state.registering = false);
+    let no_cap = Err(SdkError::Denied(
+        "editable roles need edit_users, promote_users or manage_options".into(),
+    ));
+    host.state(|state| {
+        state.user = 0;
+        state.caps.insert("manage_options".into());
+    });
+    assert_eq!(roles::editable(), no_cap);
+    host.state(|state| {
+        state.user = 2;
+        state.caps.clear();
+        state.caps.insert("edit_posts".into());
+    });
+    assert_eq!(roles::editable(), no_cap);
+    assert_eq!(
+        roles::add("subscriber", "Subscriber|User role", &[("read", true)]),
+        Ok(true)
+    );
+    assert_eq!(
+        roles::add("editor", "A|B|User role", &[("edit_posts", true)]),
+        Ok(true)
+    );
+    assert_eq!(roles::add_from("zcopied", "Copied", "editor"), Ok(true));
+    host.state(|state| {
+        state.role_order.push("stale".into());
+        state
+            .roles
+            .insert("direct".into(), ("Direct|User role".into(), Vec::new()));
+    });
+    let expected: Vec<(String, String)> = [
+        ("copy", "Copy"),
+        ("subscriber", "Subscriber"),
+        ("editor", "A|B"),
+        ("zcopied", "Copied"),
+        ("direct", "Direct"),
+    ]
+    .map(|(slug, name)| (slug.into(), name.into()))
+    .into();
+    for cap in ["edit_users", "promote_users", "manage_options"] {
+        host.state(|state| {
+            state.caps.clear();
+            state.caps.insert(cap.into());
+        });
+        assert_eq!(roles::editable(), Ok(expected.clone()), "{cap}");
+    }
+    assert_eq!(roles::remove("subscriber"), Ok(true));
+    assert_eq!(roles::add("subscriber", "Again", &[]), Ok(true));
+    let slugs: Vec<String> = roles::editable()
+        .unwrap()
+        .into_iter()
+        .map(|(slug, _)| slug)
+        .collect();
+    assert_eq!(slugs, ["copy", "editor", "zcopied", "subscriber", "direct"]);
+    host.state(|state| state.fails.insert("roles.editable"));
+    assert_eq!(roles::editable(), Err(failed("roles.editable")));
+    host.state(|state| state.fails.remove("roles.editable"));
     let answer: Response = (200, vec![("x".into(), b"1".to_vec())], b"ok".to_vec());
     host.state(|state| {
         state

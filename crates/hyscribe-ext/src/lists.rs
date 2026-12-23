@@ -17,7 +17,7 @@ use crate::Grants;
 pub const UNSERVED: &str = "not served by this host yet";
 
 /// The most entries of a list's page.
-const MOST: i64 = 1000;
+pub const MOST: i64 = 1000;
 
 /// The most users an `include` or an `exclude` names.
 const MOST_IDS: usize = 1000;

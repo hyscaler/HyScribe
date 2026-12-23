@@ -6,15 +6,14 @@
 //! taxonomy and user grants; here a post is read of a readable type, a user
 //! when public on the site, and a list up to its `number`.
 
-use hyscribe_ext::lists::{UserList, ascending, only, page};
+use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::{ListedUser, Post, PostQuery, Term, User, UserField, UserOrder, UserQuery};
+use hyscribe_model::{
+    ListedUser, Post, PostQuery, Term, TermQuery, User, UserField, UserOrder, UserQuery,
+};
 use hyscribe_phpser::{
     Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim, unserialize,
 };
-
-use hyscribe_model::{Post, PostQuery, Term, TermQuery, User, UserField, UserOrder, UserQuery};
-use hyscribe_phpser::{Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::balance::force_balance_tags;
 use hyscribe_render::formatting::{sanitize_title, sanitize_user};
@@ -735,10 +734,6 @@ pub(super) fn role_names(caps: Option<Vec<u8>>, defined: &[(Key, Value)]) -> Val
     let roles = roles.filter(|role| defined.iter().any(|(known, _)| known == role));
     list(roles.map(|role| Value::String(role.to_php_string())))
 }
-
-/// `get_terms( $args )` of one taxonomy of [`LISTED`], and whether its
-/// `fields` asks for IDs.
-fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {}
 
 /// `get_terms( $args )` of one taxonomy of [`LISTED`] or one an extension
 /// registered, and whether its `fields` asks for IDs.

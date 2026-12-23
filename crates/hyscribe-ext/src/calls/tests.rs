@@ -2279,6 +2279,23 @@ fn crossed_json_is_bounded_before_it_decodes() {
     assert_eq!(crossed_within(&[&quoted], "a string"), Ok(()));
     let commas = (Kind::Json, 0, 0.0, format!("\"{}\"", ",".repeat(1000)));
     assert_eq!(crossed_within(&[&commas], "commas"), Ok(()));
+    // A string ends at its closing quote, not at an escaped one, and an
+    // escaped backslash does not escape the quote after it.
+    let many = ",0".repeat(MAX_LIST);
+    let json = |text: String| (Kind::Json, 0, 0.0, text);
+    for closed in [r#"["a"{many}]"#, r#"["\\"{many}]"#, r#"["\"b"{many}]"#] {
+        let closed = json(closed.replace("{many}", &many));
+        assert_eq!(
+            crossed_within(&[&closed], "closed"),
+            too_many_entries("closed"),
+            "{}",
+            closed.3
+        );
+    }
+    let open = json(format!(r#"["\",{}"]"#, ",".repeat(MAX_LIST + 1)));
+    assert_eq!(crossed_within(&[&open], "open"), Ok(()));
+    let open = json(format!(r#"["\\\",{}"]"#, ",".repeat(MAX_LIST + 1)));
+    assert_eq!(crossed_within(&[&open], "open"), Ok(()));
     // Only JSON is scanned; text of a kind that is not JSON is bytes only.
     let plain = (Kind::Text, 0, 0.0, ",".repeat(1000));
     assert_eq!(crossed_within(&[&plain], "text"), Ok(()));

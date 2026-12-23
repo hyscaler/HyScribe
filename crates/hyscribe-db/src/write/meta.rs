@@ -288,13 +288,6 @@ impl crate::Db {
         let rows = self.fetch(sql, false).await?;
         metadata(&rows)
     }
-
-    /// The autoload flag that determines whether a transient can expire.
-    pub async fn option_autoload(&self, name: &str) -> Result<Option<String>, DbError> {
-        let sql = Sql::new("SELECT autoload FROM {prefix}options WHERE option_name = ? LIMIT 1");
-        let row = sql.and(name).optional(self).await?;
-        Ok(row.map(|row| super::text(&row, "autoload")))
-    }
 }
 
 type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;

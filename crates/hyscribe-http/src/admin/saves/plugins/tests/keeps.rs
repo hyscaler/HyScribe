@@ -273,10 +273,10 @@ async fn a_request_keeps_at_most_so_many_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
     hooks(&writer, "keep-repeat").await;
-    // Nine keeps of a file a byte under its limit: the ninth is over 16 MiB.
+    // Nine keeps of a file at its limit: eight reach 16 MiB, the ninth is over.
     // Text of more than 1 MiB is not recognised, a PDF of any size is.
     let mut big = b"%PDF-1.4\n".to_vec();
-    big.resize((2 << 20) - 1, b'a');
+    big.resize(2 << 20, b'a');
     let body = form(&[("file-1", "big.pdf", "application/pdf", &big)]);
     let tag = post(&site, "", (KIND, body)).await;
     assert_eq!(tag.matches("application/pdf").count(), 8, "{tag}");

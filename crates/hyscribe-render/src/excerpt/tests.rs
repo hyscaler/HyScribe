@@ -216,3 +216,39 @@ fn a_cut_off_footnote_marker_is_kept() {
         assert_eq!(excerpt_remove_footnotes(content), content);
     }
 }
+
+/// `excerpt_allowed_blocks` and its wrapper twin: the list an extension
+/// answers is taken, and the original kept when the answer is no list of
+/// names, is past 256 entries, is keyed or is not UTF-8.
+#[test]
+fn an_extension_filters_the_block_names() {
+    use hyscribe_phpser::{Key, Value};
+
+    use crate::excerpt::filtered;
+    use crate::interactivity::list;
+
+    let hook = "excerpt_allowed_blocks";
+    let names = vec![Some("core/a".to_string()), None];
+    let answered = |answer: Value| {
+        let (kept, _) =
+            hyscribe_testkit::hooks::recorded(&[(hook, answer)], || filtered(hook, names.clone()));
+        kept
+    };
+    let items = |all: Vec<Value>| Value::Array(list(all));
+    let string = |text: &[u8]| Value::String(text.to_vec());
+    // No callback: the names are kept.
+    assert_eq!(filtered(hook, names.clone()), names);
+    assert_eq!(
+        answered(items(vec![string(b"core/b"), Value::Null, string(b"")])),
+        [Some("core/b".to_string()), None, Some(String::new())]
+    );
+    assert_eq!(answered(items(vec![])), Vec::<Option<String>>::new());
+    assert_eq!(answered(Value::Int(1)), names);
+    assert_eq!(answered(items(vec![Value::Int(1)])), names);
+    assert_eq!(answered(items(vec![string(&[0xff])])), names);
+    let keyed = Value::Array(vec![(Key::Int(1), string(b"core/b"))]);
+    assert_eq!(answered(keyed), names);
+    let many = |count: usize| items(vec![Value::Null; count]);
+    assert_eq!(answered(many(256)).len(), 256);
+    assert_eq!(answered(many(257)), names);
+}

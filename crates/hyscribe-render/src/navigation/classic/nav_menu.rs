@@ -681,7 +681,11 @@ impl Walker<'_> {
 /// handed them. They cross as the array of their properties, which an
 /// extension answers as one. None while no extension has a callback, or when
 /// the answer is no array.
-fn item_args(object: &Value, item: &NavMenuItem, depth: &Value) -> Option<(NavMenuArgs, Value)> {
+pub(super) fn item_args(
+    object: &Value,
+    item: &NavMenuItem,
+    depth: &Value,
+) -> Option<(NavMenuArgs, Value)> {
     let (class, properties) = match object {
         Value::Object { class, properties } if has_filter("nav_menu_item_args") => {
             (class, properties)

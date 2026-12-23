@@ -7,9 +7,10 @@ use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Key, Value};
 
 use super::{
-    Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
+    A11Y, Assets, Modules, ROUTER_MARKUP, WP_VERSION, inline_script, json_hex_tag, page_modules,
     script_source, tag,
 };
+use crate::interactivity::array_replace_recursive;
 use crate::site::Site;
 
 const EMOJI_LOADER: &str =
@@ -53,10 +54,7 @@ pub(super) fn a11y_container(site: &dyn Site, siteurl: &str, assets: &Assets) ->
         queue: &queue,
         imports: &imports,
     };
-    let available = modules
-        .dependencies(&queue, false)
-        .iter()
-        .any(|id| id == "@wordpress/a11y");
+    let available = modules.loadable_ids().iter().any(|id| id == A11Y);
     if !available {
         return Vec::new();
     }
@@ -89,7 +87,10 @@ pub(crate) fn footer_actions(
     } else {
         modules.footer()
     });
-    out.extend(modules.data(&assets.config, &assets.state));
+    let seeded = site.extension_interactivity();
+    let config = array_replace_recursive(assets.config.clone(), seeded.config);
+    let state = array_replace_recursive(assets.state.clone(), seeded.state);
+    out.extend(modules.data(&config, &state));
     let overlay = assets.overlay.as_deref().unwrap_or_default();
     if assets.overlay_first {
         out.extend_from_slice(overlay);

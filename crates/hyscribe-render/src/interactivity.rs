@@ -6,9 +6,10 @@
 //!
 //! The `interactive`, `router-region`, `context`, `bind`, `class`, `style`,
 //! `text`, `html` and `each` directives are processed, against the server
-//! state ported blocks register: the accordion's `isOpen`, derived from its
-//! item's context. `data-wp-html` renders only the token
-//! `wp_interactivity_as_dangerous_html()` returns, which nothing in HyScribe
+//! state ported blocks register (the accordion's `isOpen`, derived from its
+//! item's context) and the state extensions seeded. `data-wp-html` renders
+//! only the token `wp_interactivity_as_dangerous_html()` returns, which
+//! nothing in HyScribe
 //! creates, so it always empties its element. `data-wp-router-region` leaves
 //! the markup as it is: [`Directed::router_region`] tells the caller, which
 //! adds what the first one of a page brings.
@@ -21,18 +22,30 @@ use hyscribe_html::{Attribute, TagProcessor, is_void};
 use hyscribe_kses::esc_html;
 use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, json_encode, php_trim};
 
-/// The server state of `namespace` as `wp_interactivity_state()` holds it,
-/// closures evaluated against the namespace's `context`: the accordion
-/// item's `isOpen` is its `openByDefault`.
-fn derived_state(namespace: &[u8], context: &Value) -> Value {
+/// The server state of the accordion as `wp_interactivity_state()` holds
+/// it, closures evaluated against the namespace's `context`: the item's
+/// `isOpen` is its `openByDefault`. Other namespaces hold no closures here.
+fn derived_state(namespace: &[u8], context: &Value) -> Option<Value> {
     if namespace != b"core/accordion" {
-        return Value::Array(Vec::new());
+        return None;
     }
     let open = context
         .get_str("openByDefault")
         .cloned()
         .unwrap_or(Value::Null);
-    Value::Array(vec![(Key::String(b"isOpen".to_vec()), open)])
+    Some(Value::Array(vec![(Key::String(b"isOpen".to_vec()), open)]))
+}
+
+/// `wp_interactivity_state( $namespace, $state )` or
+/// `wp_interactivity_config()`: `data` merged into the namespace of `store`
+/// as `array_replace_recursive()` merges it.
+pub fn merge_store(
+    store: Vec<(Key, Value)>,
+    namespace: &str,
+    data: Vec<(Key, Value)>,
+) -> Vec<(Key, Value)> {
+    let key = Key::from_php_string(namespace.as_bytes().to_vec());
+    array_replace_recursive(store, vec![(key, Value::Array(data))])
 }
 
 /// The directive processors, in the order WordPress registers them.
@@ -94,8 +107,9 @@ pub(crate) struct Directed {
     pub(crate) router_region: bool,
 }
 
-/// `process_directives()`.
-pub(crate) fn process_directives(html: &[u8]) -> Directed {
+/// `process_directives()` with the state `server` holds, the stores
+/// extensions seeded, beside the accordion's.
+pub(crate) fn process_directives_with(html: &[u8], server: &[(Key, Value)]) -> Directed {
     if find(html, 0, b"data-wp-").is_none() {
         return Directed {
             html: html.to_vec(),
@@ -103,6 +117,7 @@ pub(crate) fn process_directives(html: &[u8]) -> Directed {
         };
     }
     let mut state = Directives {
+        server,
         namespaces: Vec::new(),
         contexts: Vec::new(),
         copied: Cell::new(0),
@@ -121,7 +136,9 @@ pub(crate) fn process_directives(html: &[u8]) -> Directed {
 /// element costs it little, where here each copy is whole.
 const MAX_COPIED_BYTES: usize = 64 << 20;
 
-struct Directives {
+struct Directives<'a> {
+    /// The state extensions seeded, by store namespace.
+    server: &'a [(Key, Value)],
     /// The namespace stack; PHP pushes `false` where there is none.
     namespaces: Vec<Option<Vec<u8>>>,
     contexts: Vec<Value>,
@@ -131,7 +148,7 @@ struct Directives {
     router_region: bool,
 }
 
-impl Directives {
+impl Directives<'_> {
     /// `_process_directives()`.
     fn run(&mut self, html: &[u8]) -> Option<Vec<u8>> {
         let mut p = TagProcessor::new(html);
@@ -620,12 +637,15 @@ impl Directives {
             .last()
             .and_then(|context| context.get(&key))
             .unwrap_or(&empty);
-        let state = derived_state(namespace, context);
+        let derived = derived_state(namespace, context);
+        let seeded = self.server.iter().find(|(name, _)| *name == key);
+        let state = derived.as_ref().or(seeded.map(|(_, state)| state));
+        let state = state.unwrap_or(&empty);
         // The path walks `['state' => ..., 'context' => ...]` in place; only
         // the value it ends on is copied.
         let mut segments = path.split(|&b| b == b'.');
         let mut current = match segments.next() {
-            Some(b"state") => Some(&state),
+            Some(b"state") => Some(state),
             Some(b"context") => Some(context),
             _ => None,
         };

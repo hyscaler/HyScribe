@@ -222,6 +222,15 @@ pub struct ScriptModule {
     pub fetchpriority: String,
 }
 
+/// Which of the Interactivity API's two stores a call reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    /// `wp_interactivity_state()`.
+    State,
+    /// `wp_interactivity_config()`.
+    Config,
+}
+
 /// A call of SDK 0.8's asset helpers (`assets`), its arguments checked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssetCall {
@@ -597,6 +606,15 @@ pub trait Site: Send + Sync {
     fn script_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String>;
     /// `wp_enqueue_script_module( $id )` (SDK 0.9).
     fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
+    /// `wp_interactivity_state()` or `wp_interactivity_config()` of the
+    /// store `namespace` (SDK 0.9), `data`, a PHP array, merged into it when
+    /// there is any: the store as it is after.
+    fn interactivity(
+        &self,
+        store: Store,
+        namespace: &str,
+        data: Option<Value>,
+    ) -> Result<Value, String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen

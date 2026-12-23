@@ -233,6 +233,14 @@ impl Site for Quiet {
     fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
         Ok(())
     }
+    fn interactivity(
+        &self,
+        _: hyscribe_ext::Store,
+        _: &str,
+        _: Option<Value>,
+    ) -> Result<Value, String> {
+        Ok(Value::Array(Vec::new()))
+    }
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Ok(true)
     }
@@ -399,7 +407,7 @@ pub fn grants() -> Grants {
     Grants {
         filters: names(
             "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
-             ext_meta ext_query ext_mail ext_auth ext_assets ext_fire ext_chain ext_remove ext_current \
+             ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \

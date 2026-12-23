@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_theme_json::GlobalStyles;
 
-use super::footer::{footer_actions, footer_scripts, siteurl};
+use super::footer::{a11y_container, footer_actions, footer_scripts, siteurl};
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
     block_style, inline_styles, normalize_relative_css_links, style_text, toolbar_styles,
@@ -295,7 +295,11 @@ impl ClassicPage<'_> {
             Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
             Core::at(20, || {
                 self.capture();
-                footer_scripts(self.site, &assets)
+                [
+                    footer_scripts(self.site, &assets),
+                    a11y_container(self.site, &siteurl, &assets),
+                ]
+                .concat()
             }),
         ];
         // `wp_admin_bar_render()`, for a template that never called

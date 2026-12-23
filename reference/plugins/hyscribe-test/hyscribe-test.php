@@ -1211,6 +1211,10 @@ add_action(
 			}
 			return;
 		}
+		if ( in_array( get_option( 'ext_hooks' ), array( 'interactivity', 'interactivity-visitor' ), true ) ) {
+			hyscribe_test_interactivity();
+			return;
+		}
 		if ( 'scripts' !== get_option( 'ext_hooks' ) ) {
 			return;
 		}
@@ -2768,6 +2772,27 @@ function hyscribe_test_modules() {
 	}
 }
 
+// While `ext_hooks` is `interactivity`: a module importing the Interactivity
+// API, enqueued, a configuration seeded and a filter on the module's data. The
+// `hyscribe-test/live` block seeds the state and prints directives.
+function hyscribe_test_interactivity() {
+	wp_register_script_module( 'ext/live', plugins_url( 'js/', __FILE__ ) . 'live.js', array( '@wordpress/interactivity' ), '1.0' );
+	wp_enqueue_script_module( 'ext/live' );
+	wp_interactivity_config( 'hyscribe-test/cart', array( 'url' => '/cart/', 'labels' => array( 'empty' => 'None', 'full' => 'Some' ) ) );
+	wp_interactivity_config( 'hyscribe-test/cart', array( 'labels' => array( 'full' => 'Many' ) ) );
+	if ( 'interactivity-visitor' === get_option( 'ext_hooks' ) ) {
+		wp_interactivity_state( 'hyscribe-test/visitor', array( 'who' => isset( $_COOKIE['ext_pref'] ) ? $_COOKIE['ext_pref'] : 'guest' ) );
+	}
+}
+
+add_filter(
+	'script_module_data_ext/live',
+	function ( $data ) {
+		$data['who'] = 'everyone';
+		return $data;
+	}
+);
+
 // The conditional tags naming a post or a term, a line each: a number, a
 // text or a list (`a|b`) names them.
 function hyscribe_test_names() {
@@ -2804,6 +2829,13 @@ function hyscribe_test_names() {
 		array( 'is_tax', array( 'post_format', 'post-format-aside' ) ),
 		array( 'is_tax', array( 'post_format', 960 ) ),
 		array( 'is_tax', array( 'post_format', 'post-format-gallery' ) ),
+		array( 'is_page', array( 'ext-shop/' ) ),
+		array( 'is_page', array( 'ext-shop/x' ) ),
+		array( 'is_page', array( array( 'x', 'ext-shop/' ) ) ),
+		array( 'is_single', array( 'guide/intro' ) ),
+		array( 'is_single', array( 'intro/' ) ),
+		array( 'is_single', array( 'guide/wip' ) ),
+		array( 'is_single', array( 'other/intro' ) ),
 	);
 	$lines = array();
 	foreach ( $tags as $tag ) {
@@ -4291,6 +4323,40 @@ add_filter(
 	10,
 	2
 );
+
+// While `ext_hooks` is `interactivity`: a block that seeds state and prints
+// the directives the host processes.
+if ( 'interactivity' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_live = function () {
+		wp_interactivity_state(
+			'hyscribe-test/cart',
+			array(
+				'count' => 2,
+				'label' => 'Cart',
+				'items' => array(
+					array( 'id' => 7, 'name' => 'Hat' ),
+					array( 'id' => 8, 'name' => 'Mug & Cup' ),
+				),
+			)
+		);
+		wp_interactivity_state( 'hyscribe-test/cart', array( 'count' => 3, 'items' => array( 1 => array( 'name' => 'Cup' ) ), 'color' => 'red' ) );
+		$context = wp_interactivity_data_wp_context( array( 'open' => false, 'note' => 'a"b\'c<d&e' ), 'hyscribe-test/cart' );
+		return '<section class="ext-live" data-wp-interactive="hyscribe-test/cart" ' . $context . '>'
+			. '<span data-wp-text="state.label">x</span>'
+			. '<b data-wp-bind--hidden="!context.open" data-wp-bind--title="state.label">y</b>'
+			. '<i data-wp-class--on="state.count" data-wp-style--color="state.color">z</i>'
+			. '<ul><template data-wp-each--item="state.items"><li data-wp-text="context.item.name">n</li></template></ul>'
+			. '</section>';
+	};
+	$hyscribe_test_register_live = function () use ( $hyscribe_test_live ) {
+		register_block_type( __DIR__ . '/blocks/live', array( 'render_callback' => $hyscribe_test_live ) );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_live();
+	} else {
+		add_action( 'init', $hyscribe_test_register_live );
+	}
+}
 
 // While `ext_hooks` is `blocks`: three block types registered from block.json
 // (a card that provides context, one hooked into `core/post-title` and

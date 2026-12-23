@@ -304,6 +304,54 @@ async fn no_visitor_is_sent_another_s_answer() {
     }
 }
 
+/// State an extension seeds for the Interactivity API from a visitor's cookie
+/// is printed in that visitor's page only: the page is not kept or told to a
+/// shared cache for the next, in any order, while state the same for
+/// everyone is kept and served to all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_s_interactivity_state_is_never_kept() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _admin, _plugins, config) = active(dir.path(), true).await;
+    let cache = site.page_cache().unwrap();
+    hooks(&config, "interactivity-visitor").await;
+    for uri in ["/", "/?p=1"] {
+        for (cookie, who) in [
+            ("ext_pref=ann", "ann"),
+            ("ext_pref=bob", "bob"),
+            ("", "guest"),
+        ] {
+            let sent: &[(&str, &str)] = if cookie.is_empty() {
+                &[]
+            } else {
+                &[("cookie", cookie)]
+            };
+            for method in ["GET", "GET"] {
+                let (_, headers, body) = asked_with(&site, method, uri, sent).await;
+                let mine = format!("\"who\":\"{who}\"");
+                assert!(body.contains(&mine), "{uri} {who}");
+                for other in ["ann", "bob", "guest"].iter().filter(|name| **name != who) {
+                    assert!(
+                        !body.contains(&format!("\"who\":\"{other}\"")),
+                        "{uri} {who}"
+                    );
+                }
+                assert!(!public(&headers), "{uri} {who}");
+            }
+        }
+    }
+    assert_eq!(cache.held().0, 0, "nothing of a visitor's was kept");
+    // State the same for everyone is kept, and the next visitor is served it.
+    hooks(&config, "interactivity").await;
+    crate::page_cache::tests::settle(&cache);
+    let (_, _, page) = asked_with(&site, "GET", "/", &[("cookie", "ext_pref=ann")]).await;
+    assert!(page.contains("hyscribe-test/cart"), "{page}");
+    assert!(!page.contains("hyscribe-test/visitor"));
+    assert_eq!(cache.held().0, 1);
+    let (_, _, same) = asked_with(&site, "GET", "/", &[("cookie", "ext_pref=bob")]).await;
+    assert_eq!(same, page);
+}
+
 /// A second extension beside the first, the same but for its grants, which
 /// name neither `X-Ext-Page` nor `Nonce`: active in the order `first`
 /// says, the one with the grants first or last.

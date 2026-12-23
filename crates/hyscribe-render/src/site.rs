@@ -6,7 +6,7 @@ use hyscribe_model::{
     CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery,
     User, Viewer,
 };
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
@@ -90,6 +90,12 @@ pub trait Site {
 
     /// `get_post_meta( $post_id, $key, true )`, `None` when unset.
     fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>>;
+
+    /// The ID `get_page_by_path( $path, OBJECT, $post_type )` finds, `None`
+    /// when it finds nothing.
+    fn page_id_by_path(&self, _path: &str, _post_type: &str) -> Option<u64> {
+        None
+    }
 
     /// `get_post_meta( $post_id, $key )`: every value, in the order stored.
     fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
@@ -330,6 +336,12 @@ pub trait Site {
         Default::default()
     }
 
+    /// The Interactivity API's state and configuration the extensions
+    /// seeded while the page rendered; none by default.
+    fn extension_interactivity(&self) -> Interactivity {
+        Interactivity::default()
+    }
+
     /// The stylesheets the extensions enqueued on a block theme's page, in
     /// order; none by default.
     fn extension_styles(&self) -> Vec<Link> {
@@ -341,6 +353,16 @@ pub trait Site {
     fn hooks(&self) -> &dyn Hooks {
         &()
     }
+}
+
+/// What extensions seeded the Interactivity API with, by store: each store
+/// as `wp_interactivity_state()` or `wp_interactivity_config()` holds it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Interactivity {
+    /// `wp_interactivity_state()`'s stores.
+    pub state: Vec<(Key, Value)>,
+    /// `wp_interactivity_config()`'s stores.
+    pub config: Vec<(Key, Value)>,
 }
 
 /// A script module an extension registered (`wp_register_script_module()`).

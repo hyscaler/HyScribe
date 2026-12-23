@@ -171,14 +171,14 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => {
-                let single = queried.filter(|_| kind != Some(b"page"));
-                return single.map_or(Ok(false), |post| names_post(post, given));
-            }
-            "is_page" => {
-                let page = queried.filter(|_| kind == Some(b"page"));
-                return page.map_or(Ok(false), |post| names_post(post, given));
-            }
+            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
+                Some(post) => names_post(site, post, given, false),
+                None => false,
+            },
+            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
+                Some(post) => names_post(site, post, given, true),
+                None => false,
+            },
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
             "is_category" => names_archive_term(request, Taxonomy::Category, given),
@@ -453,11 +453,12 @@ fn strings(arg: &Value) -> Vec<Vec<u8>> {
 
 /// Whether `is_single( $post )` or `is_page( $page )` names the queried
 /// `post`: nothing named, or its ID, title or name. A path, a value with a
-/// slash after its first byte, is looked up by `get_page_by_path()`, which
-/// is not ported.
-fn names_post(post: &Post, arg: Option<&Value>) -> Result<bool, Unserved> {
+/// slash after its first byte, names it when `get_page_by_path()` finds it
+/// there: among the pages for `is_page()`, among the posts of its own type
+/// for `is_single()`.
+fn names_post(site: &dyn Site, post: &Post, arg: Option<&Value>, page: bool) -> bool {
     let Some(arg) = arg.filter(|arg| !arg.is_empty()) else {
-        return Ok(true);
+        return true;
     };
     let wanted = strings(arg);
     let id = post.id.to_string().into_bytes();
@@ -465,12 +466,20 @@ fn names_post(post: &Post, arg: Option<&Value>) -> Result<bool, Unserved> {
         .iter()
         .any(|w| *w == id || *w == post.title || *w == post.name)
     {
-        return Ok(true);
+        return true;
     }
-    if wanted.iter().any(|w| w.iter().skip(1).any(|&b| b == b'/')) {
-        return Err(Unserved);
-    }
-    Ok(false)
+    let kind = if page {
+        "page"
+    } else {
+        post.post_type.as_str()
+    };
+    wanted
+        .iter()
+        .filter(|w| w.iter().skip(1).any(|&b| b == b'/'))
+        .any(|path| {
+            let path = String::from_utf8_lossy(path);
+            site.page_id_by_path(&path, kind) == Some(post.id)
+        })
 }
 
 /// Whether the queried `term` is among those `arg` names, by `term_id`,

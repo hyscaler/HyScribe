@@ -177,6 +177,7 @@ fn modules(screen: Boot, data: Option<Value>) -> Vec<PageModule> {
                 version: version(Some(entry)),
                 dependencies: dependencies(Some(entry)),
                 data: None,
+                fetchpriority: "auto".into(),
                 id,
             });
         }
@@ -187,6 +188,7 @@ fn modules(screen: Boot, data: Option<Value>) -> Vec<PageModule> {
         version: None,
         dependencies: needs,
         data,
+        fetchpriority: "auto".into(),
     });
     own
 }

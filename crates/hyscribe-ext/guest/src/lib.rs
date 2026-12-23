@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    files, hooks, http, i18n, image_sizes, images, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    files, hooks, http, i18n, image_sizes, images, interactivity, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -211,6 +211,9 @@ hyscribe_sdk::callbacks! {
         PermalinkSection => permalink_section,
         PermalinkField => permalink_field,
         PermalinkSave => permalink_save,
+        Interactivity => interactivity_round,
+        ModuleData => module_data,
+        Live => live,
     }
 }
 
@@ -813,9 +816,12 @@ fn switched() -> Option<String> {
 }
 
 /// Whether `ext_hooks` asks for pages nothing of the request is read for,
-/// which only their headers keep out of the page cache.
+/// which only their headers or a visitor's cookie keep out of the page cache.
 fn unread() -> bool {
-    matches!(switched().as_deref(), Some("headers" | "nocache" | "public" | "vary"))
+    matches!(
+        switched().as_deref(),
+        Some("headers" | "nocache" | "public" | "vary" | "interactivity" | "interactivity-visitor")
+    )
 }
 
 /// What `parse_request` read in this instance: the length of `$_POST`'s
@@ -948,6 +954,89 @@ fn modules() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// `wp_enqueue_scripts` while `ext_hooks` is `interactivity`: a module that
+/// imports the Interactivity API, enqueued, and a configuration seeded as
+/// the PHP plugin seeds it. In `interactivity-visitor` the visitor's cookie
+/// is read and kept in a store of its own.
+fn seeded() -> Result<(), SdkError> {
+    assets::register_module(&ScriptModule {
+        id: "ext/live".into(),
+        src: "js/live.js".into(),
+        deps: vec![("@wordpress/interactivity".into(), false)],
+        version: Some("1.0".into()),
+        in_footer: false,
+        fetchpriority: "auto".into(),
+    })?;
+    assets::enqueue_module("ext/live")?;
+    let config = r#"{"url":"\/cart\/","labels":{"empty":"None","full":"Some"}}"#;
+    interactivity::config("hyscribe-test/cart", Some(config))?;
+    interactivity::config("hyscribe-test/cart", Some(r#"{"labels":{"full":"Many"}}"#))?;
+    if switched().as_deref() == Some("interactivity-visitor") {
+        let who = superglobals::cookie("ext_pref")?;
+        let who = who.map_or_else(|| "guest".to_string(), |who| String::from_utf8_lossy(&who).into_owned());
+        let data = format!("{{\"who\":{}}}", json::string(&who));
+        interactivity::state("hyscribe-test/visitor", Some(data.as_str()))?;
+    }
+    Ok(())
+}
+
+/// `script_module_data_ext/live`: the module's own data.
+fn module_data(args: Vec<Value>) -> Answer {
+    let given = json_of(args.first());
+    let more = r#""who":"everyone""#;
+    Ok(Value::Json(match given.strip_suffix('}') {
+        Some(open) if open.len() > 1 => format!("{open},{more}}}"),
+        _ => format!("{{{more}}}"),
+    }))
+}
+
+/// The `hyscribe-test/live` block: state merged as PHP merges it, and the
+/// markup whose directives the host processes.
+fn live(_: Vec<Value>) -> Answer {
+    let first = r#"{"count":2,"label":"Cart","items":[{"id":7,"name":"Hat"},{"id":8,"name":"Mug & Cup"}]}"#;
+    let second = r#"{"count":3,"items":{"1":{"name":"Cup"}},"color":"red"}"#;
+    let seed = || -> Result<(), SdkError> {
+        interactivity::state("hyscribe-test/cart", Some(first))?;
+        interactivity::state("hyscribe-test/cart", Some(second))?;
+        Ok(())
+    };
+    seed().map_err(why)?;
+    let context = interactivity::data_wp_context(r#"{"open":false,"note":"a\"b'c<d&e"}"#, "hyscribe-test/cart");
+    text(format!(
+        "<section class=\"ext-live\" data-wp-interactive=\"hyscribe-test/cart\" {context}>\
+         <span data-wp-text=\"state.label\">x</span>\
+         <b data-wp-bind--hidden=\"!context.open\" data-wp-bind--title=\"state.label\">y</b>\
+         <i data-wp-class--on=\"state.count\" data-wp-style--color=\"state.color\">z</i>\
+         <ul><template data-wp-each--item=\"state.items\"><li data-wp-text=\"context.item.name\">n</li></template></ul>\
+         </section>"
+    ))
+}
+
+/// `ext_interactivity`: the stores of the extension's own, those it may not
+/// reach, and the data it may not send.
+fn interactivity_round(_: Vec<Value>) -> Answer {
+    let deep = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    let big = format!("[\"{}\"]", "a".repeat(256 << 10));
+    let exact = format!("[\"{}\"]", "a".repeat((256 << 10) - 4));
+    rounds(&[
+        &interactivity::state("ext/cart", Some("[1,[2]]")),
+        &interactivity::state("ext/cart", None),
+        &interactivity::config("hyscribe-test/cart", Some("[3]")),
+        &interactivity::state("ext", Some("[]")),
+        &interactivity::state("core/router", Some("[]")),
+        &interactivity::state("extension", None),
+        &interactivity::state("ext/", None),
+        &interactivity::state("", None),
+        &interactivity::state("ext/a", Some("5")),
+        &interactivity::state("ext/a", Some("[")),
+        &interactivity::state("ext/a", Some(deep(32).as_str())).is_ok(),
+        &interactivity::state("ext/a", Some(deep(33).as_str())).is_err(),
+        &interactivity::state("ext/a", Some(big.as_str())).is_err(),
+        &interactivity::state("ext/a", Some(exact.as_str())).is_ok(),
+        &interactivity::state("ext/fail", Some("[]")),
+    ])
+}
+
 /// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
 /// scripts, a config printed before one as Elementor prints its own, and
 /// its stylesheets, an RTL one that needs another among them.
@@ -961,6 +1050,9 @@ fn scripts(_: Vec<Value>) -> Answer {
                 assets::enqueue(AssetKind::Script, handle).map_err(why)?;
             }
             return Ok(Value::Null);
+        }
+        Some("interactivity" | "interactivity-visitor") => {
+            return seeded().map(|()| Value::Null).map_err(why);
         }
         _ => return Ok(Value::Null),
     }
@@ -3210,7 +3302,7 @@ impl Named {
 /// plugin prints them.
 fn names() -> Result<String, SdkError> {
     use Named::{Int, List, Text};
-    let tags: [(&str, &[Named]); 32] = [
+    let tags: [(&str, &[Named]); 39] = [
         ("is_single", &[Int(951)]),
         ("is_single", &[Text("951")]),
         ("is_single", &[Text("blue-shirt")]),
@@ -3243,6 +3335,13 @@ fn names() -> Result<String, SdkError> {
         ("is_tax", &[Text("post_format"), Text("post-format-aside")]),
         ("is_tax", &[Text("post_format"), Int(960)]),
         ("is_tax", &[Text("post_format"), Text("post-format-gallery")]),
+        ("is_page", &[Text("ext-shop/")]),
+        ("is_page", &[Text("ext-shop/x")]),
+        ("is_page", &[List(&["x", "ext-shop/"])]),
+        ("is_single", &[Text("guide/intro")]),
+        ("is_single", &[Text("intro/")]),
+        ("is_single", &[Text("guide/wip")]),
+        ("is_single", &[Text("other/intro")]),
     ];
     let mut lines = Vec::new();
     for (name, args) in tags {
@@ -5409,6 +5508,8 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
 const FILTERS: &[(&str, Cb, i32, u32)] = &[
+
+const FILTERS: [(&str, Cb, i32, u32); 84] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -5424,6 +5525,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_mail", Cb::Mail, 10, 1),
     ("ext_auth", Cb::Auth, 10, 1),
     ("ext_assets", Cb::Assets, 10, 1),
+    ("ext_interactivity", Cb::Interactivity, 10, 1),
+    ("script_module_data_ext/live", Cb::ModuleData, 10, 1),
     ("ext_fire", Cb::Fire, 10, 1),
     ("ext_chain", Cb::LinkOne, 10, 1),
     ("ext_chain", Cb::LinkTwo, 20, 1),
@@ -6117,6 +6220,7 @@ impl Plugin for Guest {
         blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";

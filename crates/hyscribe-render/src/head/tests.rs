@@ -747,6 +747,34 @@ fn script_module_data_needs_the_interactivity_api() {
     assert_ne!(data(&["@wordpress/interactivity"]), [] as [u8; 0]);
 }
 
+/// With no state and no configuration there is nothing of core's to print,
+/// a page that loads the router too; and a page without the router prints
+/// its state alone, with no messages.
+#[test]
+fn core_module_data_follows_the_state_and_the_router() {
+    let registry = registered_modules("http://s.test");
+    let state = [(
+        hyscribe_phpser::Key::String(b"ns".to_vec()),
+        Value::Array(vec![(hyscribe_phpser::Key::Int(0), Value::Int(1))]),
+    )];
+    let data = |queue: &[&str], state: &[(Key, Value)]| {
+        let queue: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
+        let modules = Modules {
+            registry: &registry,
+            queue: &queue,
+            imports: &[],
+        };
+        String::from_utf8(modules.data(&[], state)).unwrap()
+    };
+    let router = ["@wordpress/block-library/query/view"];
+    assert_eq!(data(&router, &[]), "");
+    assert_eq!(data(&["@wordpress/interactivity"], &[]), "");
+    let plain = data(&["@wordpress/interactivity"], &state);
+    assert_eq!(plain.matches("<script").count(), 1, "{plain}");
+    assert!(!plain.contains("Loading page"), "{plain}");
+    assert!(data(&router, &state).contains("Loading page"));
+}
+
 /// A page that loads the router (the query block's view imports it) prints
 /// its messages after the state, and the `@wordpress/a11y` module it imports
 /// brings its live regions into the footer; a page without them prints
@@ -1212,6 +1240,7 @@ fn the_admin_registers_a_screen_s_own_modules() {
                 Key::String(b"a".to_vec()),
                 Value::Bool(true),
             )])),
+            fetchpriority: "auto".into(),
         },
         PageModule {
             id: "later".into(),
@@ -1219,6 +1248,7 @@ fn the_admin_registers_a_screen_s_own_modules() {
             version: Some("v1".into()),
             dependencies: Vec::new(),
             data: None,
+            fetchpriority: "auto".into(),
         },
     ];
     let (printed, a11y) = admin_script_modules("http://h", &[], &["page".to_string()], &own);
@@ -1239,6 +1269,33 @@ fn the_admin_registers_a_screen_s_own_modules() {
         "{printed}"
     );
     assert!(printed.contains("<script id=\"wp-script-module-data-page\" type=\"application/json\">\n{\"a\":true}\n</script>"), "{printed}");
+}
+
+/// A screen's own module with an empty version has no `ver` argument, as
+/// `wp_register_script_module()` gives it for `null`; one with none gets
+/// WordPress's.
+#[test]
+fn an_own_module_with_an_empty_version_has_no_ver_argument() {
+    let module = |id: &str, version: Option<&str>| PageModule {
+        id: id.into(),
+        src: format!("/build/{id}.js"),
+        version: version.map(Into::into),
+        dependencies: Vec::new(),
+        data: None,
+        fetchpriority: "auto".into(),
+    };
+    let own = [module("free", Some("")), module("pinned", None)];
+    let queue = ["free".to_string(), "pinned".to_string()];
+    let (printed, _) = admin_script_modules("http://h", &[], &queue, &own);
+    let printed = String::from_utf8(printed).unwrap();
+    assert!(
+        printed.contains("src=\"http://h/build/free.js\""),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("src=\"http://h/build/pinned.js?ver=7.2\""),
+        "{printed}"
+    );
 }
 
 /// The embed card's `post_class( 'wp-embed' )` is escaped after the filter.
@@ -1280,7 +1337,11 @@ fn an_embed_card_escapes_a_class_a_callback_adds() {
 }
 
 /// A site whose extensions registered script modules.
-struct Modular(Options, crate::site::ExtensionModules);
+struct Modular(
+    Options,
+    crate::site::ExtensionModules,
+    crate::site::Interactivity,
+);
 
 impl Site for Modular {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -1303,6 +1364,9 @@ impl Site for Modular {
     }
     fn extension_modules(&self) -> crate::site::ExtensionModules {
         self.1.clone()
+    }
+    fn extension_interactivity(&self) -> crate::site::Interactivity {
+        self.2.clone()
     }
 }
 
@@ -1345,7 +1409,7 @@ fn extension_modules_join_the_page_s_script_modules() {
             .map(String::from)
             .to_vec(),
     };
-    let site = Modular(oracle_site(), modules);
+    let site = Modular(oracle_site(), modules, Default::default());
     let theme = crate::theme::twentytwentyfive();
     let request = site.0.base.request("p=1");
     let head = wp_head(
@@ -1403,7 +1467,153 @@ fn extension_modules_join_the_page_s_script_modules() {
             imports: vec!["ext/base".into()],
             ..Default::default()
         },
+        Default::default(),
     );
     let map = footer::footer_actions(&only, "http://127.0.0.1:8081", &assets, true);
     assert!(String::from_utf8(map).unwrap().contains(r#""ext/base":"#));
+}
+
+/// Filters of `script_module_data_{$id}`, which an extension attaches.
+struct ModuleData;
+
+impl hyscribe_model::hooks::Dispatch for ModuleData {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("script_module_data_")
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        let add = |value: Value, key: &str, with: Value| match value {
+            Value::Array(mut entries) => {
+                entries.push((hyscribe_phpser::Key::String(key.as_bytes().to_vec()), with));
+                Value::Array(entries)
+            }
+            other => other,
+        };
+        match hook {
+            "script_module_data_ext/view" => add(value, "who", Value::String(b"all".to_vec())),
+            "script_module_data_@wordpress/interactivity" => add(value, "extra", Value::Bool(true)),
+            "script_module_data_ext/late" => Value::Null,
+            _ => value,
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// What extensions seeded the Interactivity API with is the page's state
+/// and configuration beside core's, and `script_module_data_{$id}` filters
+/// each loadable module's data, the queued modules and the imports, printing
+/// what is an array and not empty.
+#[test]
+fn extension_state_and_module_data_join_the_page_s() {
+    let key = |name: &str| hyscribe_phpser::Key::String(name.as_bytes().to_vec());
+    let store = |name: &str, field: &str, value: Value| {
+        (key(name), Value::Array(vec![(key(field), value)]))
+    };
+    let mut view = extension_module("ext/view", "/wp-content/plugins/x/view.js", false);
+    view.dependencies = vec![
+        ("@wordpress/interactivity".into(), "static".into()),
+        ("ext/base".into(), "static".into()),
+    ];
+    let late = extension_module("ext/late", "/wp-content/plugins/x/late.js", true);
+    let base = extension_module("ext/base", "/wp-content/plugins/x/base.js", false);
+    let modules = crate::site::ExtensionModules {
+        registered: vec![view, late, base],
+        queue: vec!["ext/view".into(), "ext/late".into()],
+        imports: Vec::new(),
+    };
+    let seeded = crate::site::Interactivity {
+        state: vec![store("ext/cart", "count", Value::Int(1))],
+        config: vec![store("ext/cart", "url", Value::String(b"/c".to_vec()))],
+    };
+    let site = Modular(oracle_site(), modules, seeded);
+    let assets = Assets {
+        state: vec![store("core/x", "open", Value::Bool(true))],
+        ..Assets::default()
+    };
+    let footer = |assets: &Assets| {
+        let footer = footer::footer_actions(&site, "http://127.0.0.1:8081", assets, true);
+        String::from_utf8(footer).unwrap()
+    };
+    let plain = footer(&assets);
+    assert!(
+        plain.contains(r#"{"config":{"ext/cart":{"url":"/c"}},"state":{"core/x":{"open":true},"ext/cart":{"count":1}}}"#),
+        "{plain}"
+    );
+    assert!(!plain.contains("wp-script-module-data-ext/view"), "{plain}");
+    let filters: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(ModuleData);
+    let filtered = hyscribe_model::hooks::scoped(&filters, || footer(&assets));
+    assert!(filtered.contains(r#""extra":true}"#), "{filtered}");
+    let own = r#"<script id="wp-script-module-data-ext/view" type="application/json">
+{"who":"all"}
+</script>"#;
+    assert!(filtered.contains(own), "{filtered}");
+    // A filter's answer that is not an array prints nothing, nor does a
+    // module with no data.
+    assert!(!filtered.contains("data-ext/late"), "{filtered}");
+    assert!(!filtered.contains("data-ext/base"), "{filtered}");
+    // The queue's modules go before the import map's.
+    let at = |id: &str| {
+        filtered
+            .find(&format!("wp-script-module-data-{id}\""))
+            .unwrap()
+    };
+    assert!(
+        at("ext/view") < at("@wordpress/interactivity"),
+        "{filtered}"
+    );
+    // A page without the Interactivity API prints no state of extensions'.
+    let bare = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules::default(),
+        site.2.clone(),
+    );
+    let none = footer::footer_actions(&bare, "http://127.0.0.1:8081", &Assets::default(), true);
+    assert!(!String::from_utf8(none).unwrap().contains("ext/cart"));
+}
+
+/// The a11y regions print when `@wordpress/a11y` is queued directly or
+/// imported by a classic script, and a module both queued and imported has
+/// its data filtered once.
+#[test]
+fn a11y_regions_follow_queued_and_imported_modules() {
+    let a11y = A11Y.to_string();
+    let queued = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            queue: vec![a11y.clone()],
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let imported = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            imports: vec![a11y.clone()],
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let view = extension_module("ext/view", "/wp-content/plugins/x/view.js", false);
+    let both = Modular(
+        oracle_site(),
+        crate::site::ExtensionModules {
+            registered: vec![view],
+            queue: vec!["ext/view".into(), a11y.clone()],
+            imports: vec!["ext/view".into(), a11y],
+        },
+        Default::default(),
+    );
+    for site in [&queued, &imported, &both] {
+        let regions = footer::a11y_container(site, "http://s.test", &Assets::default());
+        assert_eq!(regions, A11Y_REGIONS.as_bytes());
+    }
+    let filters: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(ModuleData);
+    let out = hyscribe_model::hooks::scoped(&filters, || {
+        footer::footer_actions(&both, "http://s.test", &Assets::default(), true)
+    });
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(out.matches("wp-script-module-data-ext/view").count(), 1);
 }

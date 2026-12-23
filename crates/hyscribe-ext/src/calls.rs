@@ -40,8 +40,8 @@ use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Message, NewPost, ObjectKind,
-    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Setting, Site, TermCall,
-    Termed, ThemeCall, Unmade, Unread,
+    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Setting, Site, Store,
+    TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -3361,6 +3361,74 @@ fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
         .map_err(failed)
 }
 
+/// The most bytes of the JSON one Interactivity API call carries.
+const STORE_BYTES: usize = 256 << 10;
+
+/// How many levels of arrays and objects that JSON nests.
+const STORE_DEPTH: usize = 32;
+
+/// How many levels of arrays `value` nests.
+fn nesting(value: &Value) -> usize {
+    match value {
+        Value::Array(entries) => 1 + entries.iter().map(|(_, v)| nesting(v)).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Whether `namespace` is a store of the extension: named for its id or
+/// for the folder of the plugin it replaces, alone or before a `/`.
+fn own_store(state: &State, namespace: &str) -> bool {
+    let replaced = state
+        .grants
+        .plugin_file
+        .as_deref()
+        .and_then(crate::manifest::replaced_folder);
+    [Some(&*state.slug), replaced]
+        .into_iter()
+        .flatten()
+        .any(|name| {
+            let more = namespace.strip_prefix(name);
+            more.is_some_and(|more| more.is_empty() || more.len() > 1 && more.starts_with('/'))
+        })
+}
+
+/// `wp_interactivity_state()` or `wp_interactivity_config()` (SDK 0.9): a
+/// store of the extension's own, never core's, merged with data of bounded
+/// size and depth, and answered as JSON.
+fn interactivity(
+    state: &State,
+    store: Store,
+    (namespace, data): (String, Option<String>),
+) -> Result<String, SdkError> {
+    if namespace.is_empty() {
+        return Err(SdkError::Invalid("a store has a namespace".into()));
+    }
+    if !own_store(state, &namespace) {
+        return Err(denied(format!(
+            "{namespace} is not a store of this extension"
+        )));
+    }
+    let data = data
+        .map(|json| {
+            let fits = json.len() <= STORE_BYTES;
+            let array = json_decode(json.as_bytes()).filter(|v| matches!(v, Value::Array(_)));
+            match array {
+                Some(array) if fits && nesting(&array) <= STORE_DEPTH => Ok(array),
+                _ => Err(SdkError::Invalid(format!(
+                    "data is a JSON object or list of at most {STORE_BYTES} bytes nesting at most {STORE_DEPTH} levels"
+                ))),
+            }
+        })
+        .transpose()?;
+    let merged = state
+        .site()?
+        .interactivity(store, &namespace, data)
+        .map_err(failed)?;
+    json_encode(&merged)
+        .map(|json| String::from_utf8_lossy(&json).into_owned())
+        .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
 fn schedule(
     state: &State,
     (timestamp, recurrence, hook, args): (i64, Option<String>, String, Vec<Lifted>),
@@ -4728,6 +4796,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 let site = cx.data().site();
                 answer(site.and_then(|site| site.enqueue_script_module(&id).map_err(failed)))
             },
+        }),
+        interface!(linker, "interactivity", 8, {
+            func_wrap "state" => |cx: Cx<'_>, args| answer(interactivity(cx.data(), Store::State, args)),
+            func_wrap "config" => |cx: Cx<'_>, args| answer(interactivity(cx.data(), Store::Config, args)),
         }),
         interface!(linker, "cron", 0, {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),

@@ -1077,6 +1077,9 @@ impl Urls for Role {
 }
 
 impl PageSite for Role {
+    fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
     /// The oracle's install has Akismet in its plugins folder.
     fn plugin_files(&self) -> Vec<String> {
         vec!["akismet/akismet.php".into()]

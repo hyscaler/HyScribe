@@ -891,6 +891,12 @@ async fn served_full(
                     "../../../../../../reference/plugins/hyscribe-test/blocks/single/block.json"
                 ),
             ),
+            (
+                "live",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/live/block.json"
+                ),
+            ),
         ];
         for (name, json) in types {
             let at = folder.join("blocks").join(name);
@@ -5645,4 +5651,88 @@ async fn core_script_data_carries_the_viewer_s_nonce() {
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
     assert_eq!(seen, 6);
+}
+
+/// The interactive parts of a page as `reference/plugins/interactivity-golden.sh`
+/// keeps them: the extension's sections, then the import map, the script
+/// module data and the module tags, one a line.
+fn interactive_parts(page: &str) -> String {
+    let mut found: Vec<&str> = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<section class=\"ext-live\"") {
+        let tail = rest.get(at..).unwrap();
+        let end = tail.find("</section>").unwrap() + "</section>".len();
+        found.push(tail.get(..end).unwrap());
+        rest = tail.get(end..).unwrap();
+    }
+    let tags = module_tags(page);
+    let mut all = found.join("\n");
+    let kept = |line: &&str| !line.starts_with("<link") && *line != "</head>";
+    for line in tags.lines().filter(kept) {
+        all.push('\n');
+        all.push_str(line);
+    }
+    all
+}
+
+/// The extension's state and configuration of the Interactivity API, merged
+/// as PHP merges them, are in the page's script module data and answer the
+/// directives of its block as PHP's server-side processing answers them, on
+/// a page with two of the block and on one with one
+/// (`reference/plugins/interactivity-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_interactivity_prints_as_php_s() {
+    use crate::admin::tests::{SAVES, page_of};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/interactivity.sql"),
+    )
+    .await;
+    let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    raw_sql(&config, active).await;
+    raw_sql(
+        &config,
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'interactivity', 'auto')",
+    )
+    .await;
+    hyscribe_db::cache::flush(&config);
+    let dir = tempfile::tempdir().unwrap();
+    let open = async || {
+        let opened = Writer::open(&config, hyscribe_config::Mode::Primary).await;
+        opened.unwrap().unwrap()
+    };
+    let (site, _, plugins) = served_full(
+        hyscribe_testkit::saves::name(),
+        Some(open().await),
+        dir.path(),
+        (MANIFEST, true),
+    )
+    .await;
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let site = std::sync::Arc::new(site.reloaded().await.unwrap());
+    let golden = include_str!("../../../../tests/golden/extension-interactivity.tsv");
+    let mut seen = 0;
+    for row in golden.lines() {
+        let (path, hex) = row.split_once('\t').unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        let page = page_of(live(&site, path, "").await).await;
+        assert_eq!(interactive_parts(&page), php, "{path}");
+        seen += 1;
+    }
+    raw_sql(
+        &config,
+        "DELETE FROM wp_posts WHERE ID BETWEEN 7711 AND 7712",
+    )
+    .await;
+    assert_eq!(seen, 3);
 }

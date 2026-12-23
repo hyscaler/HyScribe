@@ -69,7 +69,7 @@ pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Index, Message, NewPost,
     ObjectKind, Opened, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Site,
-    Superglobals, TermCall, Termed, ThemeCall, Unedited, Unmade, Unread,
+    Store, Superglobals, TermCall, Termed, ThemeCall, Unedited, Unmade, Unread,
 };
 pub use tables::Tables;
 

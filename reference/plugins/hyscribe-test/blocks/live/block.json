@@ -1,0 +1,7 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/live",
+	"title": "Test interactive block",
+	"category": "widgets",
+	"supports": { "interactivity": true }
+}

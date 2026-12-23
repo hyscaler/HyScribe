@@ -31,6 +31,7 @@ mod elements;
 mod embed;
 mod ext_blocks;
 pub use embed::embeds_own_site;
+pub use interactivity::merge_store;
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{

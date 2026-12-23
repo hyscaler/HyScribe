@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: The Interactivity API for extensions, script modules in hs-admin, pages named by path
+
+- SDK 0.9 `interactivity::state` and `interactivity::config` are `wp_interactivity_state()` and `wp_interactivity_config()` while a page renders, merged as `array_replace_recursive()` merges them, and `interactivity::data_wp_context` is `wp_interactivity_data_wp_context()`. The state is read by the directives of an extension's block (one with `supports.interactivity`) and printed with core's in the page's script module data, and `script_module_data_{$id}` filters run for every loadable module.
+- Decided: an extension writes only stores named for it (its slug or the plugin it replaces); `core` stores are refused. A call holds at most 256 KiB nested 32 levels, and a page 256 KiB of state and configuration together. A state made from a cookie, a request header or the client address keeps the whole answer out of the page cache, as those reads already do.
+- Script modules registered and enqueued by an extension print in hs-admin screens' footers; `is_page( 'a/b' )` and `is_single( 'a/b' )` look the path up as `get_page_by_path()` does instead of being refused.
+- Tests: goldens recorded from PHP for the block's directives, the data and the import map (`extension-interactivity.tsv`), the modules in a classic theme's footer (`classic-head-twentytwentyone-modules.tsv`) and the conditional tags with paths (the catalog golden); a test that a visitor's state is never kept for the next.
+
 ## 2026-12-22: The image editor for extensions
 
 - SDK 0.9 gains `images`, `wp_get_image_editor()` for extensions: resize (with a crop and its position), crop, rotate, flip, quality and the EXIF turn of an attachment's image or of a file of the extension's own folders, made by the host with the code that makes the uploads' sizes, and saved as a new file or as a new attachment with its sizes. An extension never holds the pixels, never names a path outside its folders and never replaces a file

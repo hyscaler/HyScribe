@@ -761,6 +761,13 @@ impl PageSite for Admin<'_> {
         }
         templates
     }
+
+    fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
+        match &self.site.running {
+            Some(running) => running.theme.admin_modules(),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         self.reads.user_option(self.user.id, name)
     }

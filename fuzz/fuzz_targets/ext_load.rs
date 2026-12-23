@@ -13,8 +13,8 @@ use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
     Fault, Found, Grants, Host, Incoming, Limits, Message, NewPost, ObjectKind, Opened, Outgoing,
-    OwnType, Package, Post, Removal, Request, Site, Superglobals, TermCall, Termed, ThemeCall,
-    Unmade, Unread,
+    OwnType, Package, Post, Removal, Request, ScriptModule, Site, Store, Superglobals, TermCall,
+    Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -185,6 +185,15 @@ impl Site for Empty {
         Err("read only".into())
     }
     fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn script_module(&self, _: &str, _: &ScriptModule) -> Result<(), String> {
+        Err("read only".into())
+    }
+    fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
+        Err("read only".into())
+    }
+    fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
         Err("read only".into())
     }
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {

@@ -254,6 +254,47 @@ fn the_content_s_block_styles_are_on_the_page() {
 /// The footer prints the content's core block styles, in the registry's
 /// order, inlined, after the block library's, which the buffer moves up.
 #[test]
+fn the_footer_hoists_the_content_s_block_styles_after_the_library() {}
+
+/// A site whose extensions queue `@wordpress/a11y`.
+struct WithA11y;
+
+impl Site for WithA11y {
+    fn option(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        b"http://x".to_vec()
+    }
+
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+
+    fn extension_modules(&self) -> crate::site::ExtensionModules {
+        crate::site::ExtensionModules {
+            queue: vec!["@wordpress/a11y".into()],
+            ..Default::default()
+        }
+    }
+}
+
+/// The footer prints the content's core block styles, in the registry's
+/// order, inlined, after the block library's, which the buffer moves up.
+#[test]
 fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
     let theme = crate::theme::load("twentytwentyfive", None);
     let request = Request::default();
@@ -300,4 +341,39 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
     assert!(library < heading && heading < quote, "{text}");
     assert!(quote < at("global-styles"));
     assert_eq!(text.matches("wp-block-quote-inline-css").count(), 1);
+}
+
+/// A classic theme's footer prints the a11y live regions after the footer
+/// scripts when `@wordpress/a11y` is loaded, and omits them otherwise.
+#[test]
+fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let footer = |site: &dyn Site| {
+        let queue = Mutex::new(Enqueued::default());
+        let page = ClassicPage {
+            theme: &theme,
+            global: theme.global_styles(),
+            site,
+            request: &request,
+            title: &title,
+            supports: &|_| false,
+            stylesheet: "t",
+            enqueued: &queue,
+            hole: "<!-- hole -->",
+            body_opened: false,
+            content_styles: &[],
+        };
+        String::from_utf8(page.wp_footer()).unwrap()
+    };
+    let loaded = footer(&WithA11y);
+    let emoji = loaded.find("wp-emoji-loader.min.js").unwrap();
+    let regions = loaded.find("a11y-speak-polite").unwrap();
+    assert!(emoji < regions, "{loaded}");
+    assert!(!footer(&Bar(false)).contains("a11y-speak-polite"));
 }

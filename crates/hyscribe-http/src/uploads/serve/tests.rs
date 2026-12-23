@@ -889,7 +889,7 @@ async fn a_body_dropped_after_a_chunk_reads_no_more() {
     };
     assert_eq!(gets(), 1);
     // The second chunk waits for a turn, and the client leaves meanwhile.
-    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let held = all_places().await;
     let mut cx = Context::from_waker(std::task::Waker::noop());
     assert!(hyper::body::Body::poll_frame(Pin::new(&mut body), &mut cx).is_pending());
     drop(body);

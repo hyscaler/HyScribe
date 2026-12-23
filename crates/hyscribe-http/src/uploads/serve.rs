@@ -316,6 +316,10 @@ fn read_file(mut file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>>
     Some(bytes)
 }
 
+/// One chunk's in-flight read: held by the body itself, so dropping the
+/// body drops the read in place rather than racing an aborted task.
+type Pending = Pin<Box<dyn std::future::Future<Output = Option<Vec<u8>>> + Send>>;
+
 /// A range of an object or file sent in chunks, each read as the client
 /// takes the one before, so what is held is one chunk, not the file.
 pub(super) struct Streamed {
@@ -323,18 +327,9 @@ pub(super) struct Streamed {
     next: u64,
     last: u64,
     left: u64,
-    pending: Option<tokio::task::JoinHandle<Option<Vec<u8>>>>,
+    pending: Option<Pending>,
     /// When the client last took a chunk.
     taken: std::time::Instant,
-}
-
-impl Drop for Streamed {
-    /// A client that left takes no more reads.
-    fn drop(&mut self) {
-        if let Some(pending) = &self.pending {
-            pending.abort();
-        }
-    }
 }
 
 impl Streamed {
@@ -360,7 +355,7 @@ impl hyper::body::Body for Streamed {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
         let this = self.get_mut();
-        let mut pending = match this.pending.take() {
+        let mut pending: Pending = match this.pending.take() {
             Some(pending) => pending,
             None => {
                 if this.next > this.last {
@@ -375,7 +370,7 @@ impl hyper::body::Body for Streamed {
                 let end = first.saturating_add(CHUNK - 1).min(this.last);
                 this.next = end + 1;
                 let source = this.source.clone();
-                tokio::spawn(async move {
+                Box::pin(async move {
                     let _turn = turn().await?;
                     let read = tokio::task::spawn_blocking(move || source.read(first, end));
                     // A read that took too long or broke is no bytes.
@@ -387,17 +382,17 @@ impl hyper::body::Body for Streamed {
                 })
             }
         };
-        let Poll::Ready(read) = std::future::Future::poll(Pin::new(&mut pending), cx) else {
+        let Poll::Ready(read) = std::future::Future::poll(pending.as_mut(), cx) else {
             this.pending = Some(pending);
             return Poll::Pending;
         };
         Poll::Ready(Some(match read {
-            Ok(Some(bytes)) => {
+            Some(bytes) => {
                 this.left = this.left.saturating_sub(bytes.len() as u64);
                 this.taken = std::time::Instant::now();
                 Ok(Frame::data(Bytes::from(bytes)))
             }
-            _ => Err(std::io::Error::other("an upload could not be read")),
+            None => Err(std::io::Error::other("an upload could not be read")),
         }))
     }
 

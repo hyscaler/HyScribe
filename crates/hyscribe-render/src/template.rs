@@ -21,10 +21,10 @@ use crate::elements::elements_class;
 use crate::excerpt::visible;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_smilies, wptexturize};
 use crate::head::Assets;
-use crate::interactivity::process_directives;
+use crate::interactivity::process_directives_with;
 use crate::layout::{LayoutBlock, render_layout, restore_group_inner_container};
 use crate::media::{Filter, Loading};
-use crate::registry::block_type;
+use crate::registry::{BlockType, block_type};
 use crate::shortcode::shortcode_unautop;
 use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
@@ -451,6 +451,26 @@ impl Renderer<'_> {
         html
     }
 
+    /// Whether the block's type supports the Interactivity API, as a core
+    /// block's or an extension's does: `supports.interactivity` true, or its
+    /// `interactive` set.
+    fn interactive(&mut self, block: &Block) -> bool {
+        let supported = |t: &BlockType| {
+            t.supports.get_str("interactivity") == Some(&Value::Bool(true))
+                || t.supports
+                    .get_path(&["interactivity", "interactive"])
+                    .map(Value::is_empty)
+                    == Some(false)
+        };
+        let name = block.name.as_deref();
+        if name.and_then(block_type).is_some_and(supported) {
+            return true;
+        }
+        let own = name.filter(|name| !name.starts_with("core/"));
+        own.and_then(|name| self.ext_type(name))
+            .is_some_and(|ty| supported(&ty.block))
+    }
+
     pub(crate) fn render_block(&mut self, block: &Block) -> Vec<u8> {
         let styled = self.elements(block);
         let block = styled.as_ref().unwrap_or(block);
@@ -458,14 +478,7 @@ impl Renderer<'_> {
         let block = varied.as_ref().unwrap_or(block);
         let custom = self.custom_css(block);
         let block = custom.as_ref().unwrap_or(block);
-        let root_interactive = !self.in_interactive
-            && block.name.as_deref().and_then(block_type).is_some_and(|t| {
-                t.supports.get_str("interactivity") == Some(&Value::Bool(true))
-                    || t.supports
-                        .get_path(&["interactivity", "interactive"])
-                        .map(Value::is_empty)
-                        == Some(false)
-            });
+        let root_interactive = !self.in_interactive && self.interactive(block);
         self.in_interactive |= root_interactive;
         // Inner blocks get this block's layout as `parentLayout`.
         let own = block
@@ -618,7 +631,8 @@ impl Renderer<'_> {
         let html = apply_filters_among_with(&named, html, parsed, core).to_php_string();
         if root_interactive {
             self.in_interactive = false;
-            let directed = process_directives(&html);
+            let seeded = self.context.site.extension_interactivity();
+            let directed = process_directives_with(&html, &seeded.state);
             if directed.router_region {
                 self.add_router();
             }

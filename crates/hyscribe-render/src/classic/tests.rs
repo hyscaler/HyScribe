@@ -18,6 +18,8 @@ struct Fixture {
     options: HashMap<&'static str, &'static [u8]>,
     template: Option<&'static [u8]>,
     edit: Option<&'static [u8]>,
+    /// What `get_page_by_path()` finds: path, post type and ID.
+    paths: &'static [(&'static str, &'static str, u64)],
 }
 
 impl Site for Fixture {
@@ -40,6 +42,12 @@ impl Site for Fixture {
     fn post_meta(&self, post: u64, key: &str) -> Option<Vec<u8>> {
         let template = (post == 2 && key == "_wp_page_template").then_some(self.template);
         template.flatten().map(<[u8]>::to_vec)
+    }
+
+    fn page_id_by_path(&self, path: &str, post_type: &str) -> Option<u64> {
+        let mut paths = self.paths.iter();
+        let found = paths.find(|(own, kind, _)| *own == path && *kind == post_type);
+        found.map(|(_, _, id)| *id)
     }
 
     fn query(&self, _: &PostQuery) -> Vec<Post> {
@@ -471,7 +479,7 @@ fn the_page_context_answers_its_values() {
             "{name}"
         );
     }
-    assert_eq!(is(&single, "is_page", &[text("a/b")]), Err(Unserved));
+    assert_eq!(is(&single, "is_page", &[text("a/b")]), Ok(false));
     assert_eq!(is(&single, "is_singular", &[text("page")]), Ok(true));
     // Away from a term archive, `is_tax()` of any taxonomy is false.
     assert_eq!(is(&single, "is_tax", &[text("about")]), Ok(false));
@@ -1129,10 +1137,39 @@ fn the_conditional_tags_name_a_post_or_a_term() {
         is(&page, "is_page", &[list(&["about", "Hello World"])]),
         Ok(true)
     );
-    // A path is read by `get_page_by_path()`, which is not ported, unless a
-    // value matched; a leading slash is no path.
-    assert_eq!(is(&page, "is_page", &[text("parent/child")]), Err(Unserved));
-    assert_eq!(is(&single, "is_single", &[text("a/b")]), Err(Unserved));
+    // A path is read by `get_page_by_path()`, unless a value matched: among
+    // the pages for `is_page()`, among the posts of the queried type for
+    // `is_single()`; a leading slash is no path.
+    let site = Fixture {
+        paths: &[
+            ("parent/child", "page", 2),
+            ("a/b", "post", 1),
+            ("c/d", "page", 1),
+        ],
+        ..Fixture::default()
+    };
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    assert_eq!(is(&page, "is_page", &[text("parent/child")]), Ok(true));
+    assert_eq!(is(&page, "is_page", &[text("parent/other")]), Ok(false));
+    assert_eq!(
+        is(&page, "is_page", &[list(&["x", "parent/child"])]),
+        Ok(true)
+    );
+    assert_eq!(is(&page, "is_page", &[text("a/b")]), Ok(false));
+    assert_eq!(is(&single, "is_single", &[text("a/b")]), Ok(true));
+    assert_eq!(is(&single, "is_single", &[text("c/d")]), Ok(false));
+    assert_eq!(is(&single, "is_single", &[text("x/y")]), Ok(false));
+    // A value with no slash after its first byte is no path, even where a
+    // page sits at it.
+    let site = Fixture {
+        paths: &[("plain", "page", 2), ("plain", "post", 1)],
+        ..Fixture::default()
+    };
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    assert_eq!(is(&page, "is_page", &[text("plain")]), Ok(false));
+    assert_eq!(is(&single, "is_single", &[text("plain")]), Ok(false));
     assert_eq!(is(&page, "is_page", &[list(&["2", "a/b"])]), Ok(true));
     assert_eq!(is(&page, "is_page", &[text("/child")]), Ok(false));
     assert_eq!(is(&Request::default(), "is_page", &[text("2")]), Ok(false));

@@ -12,6 +12,7 @@ plain	/?cat=1&ext_ctx=names
 plain	/?ext_product_cat=shirts&ext_ctx=names
 plain	/?ext_product_tag=blue&ext_ctx=names
 plain	/?post_format=post-format-aside&ext_ctx=names
+plain	/?post_type=ext_doc&p=962&ext_ctx=names
 plain	/?ext_product=blue-shirt&ext_ctx=types
 plain	/?post_type=ext_product&ext_ctx=types
 plain	/?ext_product_cat=shirts&ext_ctx=types

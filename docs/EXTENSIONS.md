@@ -101,6 +101,7 @@ editable = false                        # SDK 0.9: reads the site's editable rol
 
 [http]                                  # SDK 0.2
 hosts = ["www.google.com"]              # hosts its requests and their redirects may reach
+dynamic = true                          # SDK 0.9: the site's owner may name more hosts, such as the address of a webhook a user types (ADR 0019)
 
 [init]                                  # SDK 0.9
 reads = true                            # in init: get its transients and SELECT from its own tables, as a plugin registers what its stored rows describe
@@ -171,6 +172,8 @@ actions = ["init", "wp_enqueue_scripts"]
 filters = ["the_content"]
 shortcodes = ["contact-form-7", "contact-form"]
 sensitive = ["map_meta_cap"]           # security sensitive hooks: a grant of their own, shown apart (ADR 0022)
+schedules = ["every_minute=60"]         # SDK 0.9: cron recurrences it adds, <name>=<seconds> from 60 to 604800, never WordPress's own names (ADR 0017)
+background = true                       # SDK 0.9: its cron events may run up to 30 seconds, where a page takes at most 2 (ADR 0022)
 
 [limits]                                # optional: more than the defaults, up to the ceiling (ADR 0022)
 call_ms = 100                           # 50 to 500: the time one call runs
@@ -215,7 +218,7 @@ The HyScribe SDK is the `hyscribe-sdk` crate (`crates/hyscribe-sdk`, Apache-2.0 
 | `add_rewrite_endpoint`, `add_rewrite_tag` | `rewrite::add_endpoint` with the `rewrite::EP_*` constants, `rewrite::add_tag` (in `init`, SDK 0.9) |
 | `status_header`, `header`, `echo` and `exit`; `wp_safe_redirect`; `$wp_query->set_404()` | `rewrite::respond`, `rewrite::redirect`, `rewrite::set_404`, from a callback on `parse_request` or `template_redirect` |
 | `add_menu_page`, `add_submenu_page`, `add_options_page` and its kin, `register_setting`, `add_settings_section`, `add_settings_field`, `settings_fields`, `do_settings_sections`, `submit_button` | `admin::add_menu_page` and the rest by WordPress's names, `admin::SUBMIT_BUTTON` (SDK 0.4, in `init`) |
-| `wp_schedule_event`, `wp_schedule_single_event`, `wp_clear_scheduled_hook`, `wp_next_scheduled` | `cron::schedule` (single without a recurrence), `cron::unschedule`, `cron::next`, over the `cron` option as PHP writes it; the service's cron fires the due events of a hook the manifest names as an action (ADR 0017's 2026-12-11 amendment) |
+| `wp_schedule_event`, `wp_schedule_single_event`, `wp_clear_scheduled_hook`, `wp_next_scheduled` | `cron::schedule` (single without a recurrence), `cron::unschedule`, `cron::next` and `cron::schedules` (`wp_get_schedules()`: core's recurrences and those `[hooks] schedules` adds, SDK 0.9), over the `cron` option as PHP writes it; the service's cron fires the due events of a hook the manifest names as an action (ADR 0017's 2026-12-11 amendment) |
 | `wp_register_script`, `wp_enqueue_script`, `wp_add_inline_script`, `wp_script_add_data`, `wp_set_script_translations` and the styles' | `assets::register`, `assets::enqueue`, `assets::add_inline`, `assets::add_data`, `assets::set_script_translations` |
 | `wp_mail` | `mail::send` |
 | `wp_insert_post` of a new post of its own post type | `posts::insert` (`$postarr` as JSON, slashed; SDK 0.6); a page in `activate` and `upgrade` (SDK 0.8) |
@@ -231,7 +234,7 @@ The HyScribe SDK is the `hyscribe-sdk` crate (`crates/hyscribe-sdk`, Apache-2.0 
 | `get_current_user_id`, `current_user_can`, `wp_create_nonce`, `wp_verify_nonce` | `auth::current_user`, `auth::can`, `auth::create_nonce`, `auth::verify_nonce` |
 | `get_role`, `add_role`, `remove_role`, `WP_Role::add_cap`, `WP_Role::remove_cap` | `roles::get`, `roles::add`, `roles::remove`, `roles::add_cap`, `roles::remove_cap` (SDK 0.2) |
 | `get_editable_roles` | `roles::editable` (SDK 0.9, `[roles] editable`, only for `edit_users`, `promote_users` or `manage_options`; slugs and translated display names only, without the `editable_roles` filter) |
-| `wp_safe_remote_request` | `http::send` to granted hosts, through the client of ADR 0019 (SDK 0.2) |
+| `wp_safe_remote_request` | `http::send` to granted hosts, through the client of ADR 0019 (SDK 0.2); `http::host_approved` and `http::host_pending` tell whether a URL's host is granted or awaits the site's owner, for a manifest that sets `[http] dynamic` (SDK 0.9) |
 | `$_SERVER['REMOTE_ADDR']`, `HTTP_USER_AGENT`, `HTTP_REFERER`, `SERVER_NAME`, `HTTP_HOST`, `HTTPS`, `$_POST`, `$_FILES`, `file_get_contents( $tmp_name )` of an upload | `superglobals::server`, `superglobals::post`, `superglobals::files`, `superglobals::uploaded` (unslashed, read only) |
 | `wp_get_image_editor`, `WP_Image_Editor`'s `resize`, `crop`, `rotate`, `flip`, `set_quality`, `maybe_exif_rotate` and `save` | `images::Editor` (SDK 0.9) |
 | `wp_json_encode` of query variables and arguments | `json::string`, `json::object` |

@@ -821,3 +821,63 @@ fn users_capabilities_is_a_flag() {
             .capabilities_of_users
     );
 }
+
+/// Hosts the owner names, cron recurrences and the background envelope
+/// (SDK 0.9): read as flags and names, and refused for an earlier SDK or a
+/// recurrence that is not one.
+#[test]
+fn hosts_recurrences_and_the_background_need_sdk_0_9() {
+    let text = plugin(
+        "[http]\ndynamic = true\n[hooks]\nschedules = ['every_minute=60']\nbackground = true\n",
+    )
+    .replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(manifest.grants.dynamic_hosts && manifest.grants.background);
+    assert_eq!(
+        manifest.grants.recurrences(),
+        [("every_minute".to_owned(), 60)]
+    );
+    for (extra, what) in [
+        ("[http]\ndynamic = true\n", "[http] dynamic"),
+        ("[hooks]\nschedules = ['a=60']\n", "[hooks] schedules"),
+        ("[hooks]\nbackground = true\n", "[hooks] background"),
+    ] {
+        let early = plugin(extra).replace("sdk = \"0.1\"", "sdk = \"0.8\"");
+        assert_eq!(refused(&early), format!("{what} needs SDK 0.9 or later"));
+        let on = plugin(extra).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        assert!(Manifest::parse(on.as_bytes()).is_ok(), "{what}");
+    }
+    // Off, neither flag asks for anything of an earlier SDK.
+    let off = plugin("[http]\ndynamic = false\n[hooks]\nbackground = false\n");
+    assert!(Manifest::parse(off.as_bytes()).is_ok());
+    let sdk = |extra: &str| plugin(extra).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert_eq!(
+        refused(&sdk("[http]\ndynamic = 1\n")),
+        "[http] dynamic must be true or false"
+    );
+    for (entry, why) in [
+        ("often", "is not <name>=<seconds>"),
+        ("Often=60", "is not <name>=<seconds>"),
+        ("a=59", "is not <name>=<seconds>"),
+        ("a=604801", "is not <name>=<seconds>"),
+        ("a=060", "is not <name>=<seconds>"),
+        ("a=6x", "is not <name>=<seconds>"),
+        ("=60", "is not <name>=<seconds>"),
+        ("daily=60", "is WordPress's own recurrence"),
+        ("weekly=3600", "is WordPress's own recurrence"),
+    ] {
+        let text = sdk(&format!("[hooks]\nschedules = ['{entry}']\n"));
+        let why_not = refused(&text);
+        assert!(why_not.contains(why), "{entry}: {why_not}");
+    }
+    assert_eq!(
+        refused(&sdk("[hooks]\nschedules = ['a=60', 'a=120']\n")),
+        "[hooks] schedules names a twice"
+    );
+    let nine: Vec<String> = (0..9).map(|n| format!("'r{n}=60'")).collect();
+    let many = sdk(&format!("[hooks]\nschedules = [{}]\n", nine.join(", ")));
+    assert_eq!(
+        refused(&many),
+        "[hooks] schedules names more than 8 recurrences"
+    );
+}

@@ -547,9 +547,12 @@ pub trait Site: Send + Sync {
     /// `get_post( $id )`.
     fn post(&self, id: u64) -> Result<Option<Post>, String>;
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
-    /// recurrence.
+    /// recurrence, for the extension `grants` belong to: a recurrence it
+    /// adds is known, and no more than [`crate::grants::MAX_PENDING_EVENTS`]
+    /// events of its hooks wait in the `cron` option.
     fn schedule(
         &self,
+        grants: &Grants,
         timestamp: i64,
         recurrence: Option<&str>,
         hook: &str,

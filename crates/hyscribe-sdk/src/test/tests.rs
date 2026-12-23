@@ -826,6 +826,14 @@ fn queries_routes_assets_cron_and_mail() {
         state.fails.insert("cron.next");
     });
     assert_eq!(cron::next("demo_job", &[]), None);
+    let core = cron::schedules();
+    assert_eq!(core.len(), 4);
+    assert_eq!(core[2], ("daily".to_string(), 86_400));
+    host.state(|state| state.schedules = vec![("demo_minute".into(), 60)]);
+    assert_eq!(
+        cron::schedules().last(),
+        Some(&("demo_minute".to_string(), 60))
+    );
     let message = Message {
         to: vec!["a@example.com".into()],
         subject: "Hi".into(),
@@ -989,6 +997,25 @@ fn users_translations_roles_and_requests() {
     });
     let refused = http::send("GET", "https://api.test/", &[], b"", 1);
     assert_eq!(refused, Err(failed("http.send")));
+    // A host the owner approves is one a request may go to; one the
+    // manifest lets the owner name is pending until then.
+    host.state(|state| {
+        state.hosts.insert("api.test".into());
+        state.dynamic_hosts = true;
+    });
+    assert!(http::host_approved("https://API.test:8443/x?y#z"));
+    assert!(http::host_approved("http://user:pass@api.test/"));
+    assert!(!http::host_approved("https://hooks.example/"));
+    assert!(!http::host_approved("ftp://api.test/"));
+    assert!(!http::host_approved("https:///x"));
+    assert_eq!(http::host_pending("https://api.test/"), None);
+    assert_eq!(
+        http::host_pending("https://Hooks.example/x"),
+        Some("hooks.example".to_string())
+    );
+    assert_eq!(http::host_pending("ftp://hooks.example/"), None);
+    host.state(|state| state.dynamic_hosts = false);
+    assert_eq!(http::host_pending("https://hooks.example/"), None);
 }
 
 #[test]

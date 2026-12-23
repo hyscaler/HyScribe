@@ -21,6 +21,14 @@ pub const HOOKS: &str = "hooks";
 /// for more than the defaults.
 pub const LIMITS: &str = "limits";
 
+/// The flag that lets the site's owner approve hosts the manifest does not
+/// name (`[http] dynamic`, SDK 0.9): each is then an item `http.hosts:<host>`
+/// of the decisions, shown beside the manifest's own.
+pub const DYNAMIC_HOSTS: &str = "http.dynamic-hosts";
+
+/// The key of the items that name a host.
+const HOSTS: &str = "http.hosts";
+
 /// A grant's list of names, in the grants.
 type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 
@@ -59,6 +67,7 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.core_posts", |g| &mut g.core_posts),
     ("capabilities.post_writes", |g| &mut g.post_writes),
     ("http.hosts", |g| &mut g.hosts),
+    ("hooks.schedules", |g| &mut g.schedules),
     ("request.cookies", |g| &mut g.cookies),
     ("request.set_cookies", |g| &mut g.set_cookies),
     ("request.script_cookies", |g| &mut g.script_cookies),
@@ -101,6 +110,8 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.log_out", |g| &mut g.log_out),
     ("database.personal", |g| &mut g.database.personal),
     ("templates.theme_part", |g| &mut g.theme_part),
+    (DYNAMIC_HOSTS, |g| &mut g.dynamic_hosts),
+    ("hooks.background", |g| &mut g.background),
 ];
 
 /// The lists of the plain hooks, which make the one item [`HOOKS`].
@@ -177,6 +188,9 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "Requests it writes its posts in",
     ),
     ("http.hosts", "Sends requests to"),
+    (DYNAMIC_HOSTS, "Sends requests to hosts the site names"),
+    ("hooks.schedules", "Cron recurrences it adds"),
+    ("hooks.background", "Runs its cron events in the background"),
     ("request.client", "Reads of the request"),
     ("init.reads", "Reads at load"),
     ("rest.api_keys", "Signs in API clients"),
@@ -250,6 +264,8 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         }
         "capabilities.mail" => "wp_mail()".into(),
         "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
+        DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
+        "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
@@ -316,7 +332,7 @@ pub const ESCALATING: [&str; 7] = [
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | "http.hosts" | "templates.pages" | "rest.own_nonce" => true,
+        "hooks.sensitive" | HOSTS | DYNAMIC_HOSTS | "templates.pages" | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
@@ -328,6 +344,20 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// The host of an item `http.hosts:<host>` that names a host a site's owner
+/// could approve ([`crate::grants::host_name`]).
+pub fn host_item(item: &str) -> Option<&str> {
+    let host = item.strip_prefix("http.hosts:")?;
+    crate::grants::host_name(host).then_some(host)
+}
+
+/// Whether the decisions on `manifest` may hold `item`: one it asks for, or
+/// a host of an extension that asks for the owner to name hosts
+/// (`[http] dynamic`), whose own item is the manifest's.
+pub fn allows(manifest: &Manifest, item: &str) -> bool {
+    of(manifest).contains(item) || (manifest.grants.dynamic_hosts && host_item(item).is_some())
 }
 
 /// Whether `item` is named as [`of`] names items, of whatever manifest:
@@ -446,6 +476,12 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if !grants.own_nonce.is_empty() {
         grants.nonce_action = source.nonce_action.clone();
     }
+    // The hosts the owner named are approved only while the flag that lets
+    // them is: the manifest's own list is given by its items alone.
+    if grants.dynamic_hosts {
+        let named = approved.iter().filter_map(|item| host_item(item));
+        grants.hosts.extend(named.map(str::to_owned));
+    }
     if approved.contains(HOOKS) {
         for list in PLAIN {
             let all = list(&mut source).clone();
@@ -504,6 +540,9 @@ fn every_field(grants: Grants, tables: Tables) {
         core_posts: _,
         post_writes: _,
         hosts: _,
+        dynamic_hosts: _,
+        schedules: _,
+        background: _,
         client: _,
         init_reads: _,
         api_keys: _,

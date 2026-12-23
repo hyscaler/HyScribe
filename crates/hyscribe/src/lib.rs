@@ -704,6 +704,17 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
             "{state:<8} {item}{required}: {heading}, {words}\n"
         ));
     }
+    // The hosts the operator named, which the manifest does not list.
+    for (item, decided) in decisions::named_hosts(&found) {
+        let state = match decided.decision {
+            decisions::Decision::Approve => "approved",
+            decisions::Decision::Refuse => "refused",
+        };
+        text.push_str(&format!(
+            "{state:<8} {item}: Sends requests to, {}\n",
+            item.trim_start_matches("http.hosts:")
+        ));
+    }
     match hyscribe_ext::decisions::effective(&found) {
         Err(why) => text.push_str(&format!("It does not run: {why}.\n")),
         Ok(None) => text.push_str("It does not run until its permissions are decided.\n"),

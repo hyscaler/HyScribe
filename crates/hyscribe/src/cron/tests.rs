@@ -4,7 +4,7 @@
 //! HyScribe's events due and PHP's own lock from its last run.
 
 use super::*;
-use crate::tests::{SAVES, saves_with};
+use crate::tests::{SAVES, lock_cache, saves_with};
 
 /// The lock PHP left in the fixture, as a time.
 const PHP_LOCK: f64 = 1_793_088_495.516_314;
@@ -140,6 +140,7 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     let _saves = SAVES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _cache = lock_cache();
     saves_with(&[]);
     let home = tempfile::tempdir().unwrap();
     let config = primary(&[]);

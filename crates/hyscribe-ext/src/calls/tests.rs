@@ -3339,3 +3339,35 @@ fn a_store_is_merged_in_a_request_only() {
         );
     }
 }
+
+/// A recurrence the manifest adds and the owner withheld is denied when an
+/// event names it; one that is approved, or that no manifest adds (WordPress's
+/// own, or unknown), goes on to the site, which a store in `init` has none of.
+#[test]
+fn a_withheld_recurrence_is_denied_to_a_cron_event() {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let declared = crate::Grants {
+        actions: names(&["h"]),
+        schedules: names(&["kept=60", "withheld=120"]),
+        ..crate::Grants::default()
+    };
+    let grants = crate::Grants {
+        actions: names(&["h"]),
+        schedules: names(&["kept=60"]),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants, declared);
+    let state = store.data_mut();
+    let event =
+        |recurrence: Option<&str>| (1, recurrence.map(String::from), "h".to_string(), vec![]);
+    let in_init = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(
+        schedule(state, event(Some("withheld"))),
+        Err(SdkError::Denied(
+            "recurrence withheld is not approved".into()
+        ))
+    );
+    for name in [Some("kept"), Some("daily"), Some("unknown"), None] {
+        assert_eq!(schedule(state, event(name)), in_init, "{name:?}");
+    }
+}

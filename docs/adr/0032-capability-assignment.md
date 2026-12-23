@@ -287,3 +287,16 @@ An update renews an item when what approving it meant has changed, and drops its
 
 The other decisions are kept. Until the renewed and new items are decided, the plugin runs as follows: with only optional items pending, it keeps running on its effective grants, which hold none of them; with a mandatory item pending (new, newly required, or `limits` changed), it stops at the next request, its fault naming the item, and runs again from the request after the item is approved. `hyscribe plugin install <name>` and `update` refuse such an update of a running plugin without `--allow-new-grants`, naming the items that would stop it; an update of a plugin that is not running needs no flag
 
+
+## Amendment 2026-12-22: hosts named by the owner, recurrences and background time
+
+Three items join the list. `http.dynamic-hosts` (`[http] dynamic = true`) lets the site's owner name hosts the manifest cannot, each stored as an approved `http.hosts:<host>` line in `grants.txt`, not part of `of(manifest)`: a decision may hold one while the manifest asks for the flag, and an approved one is granted only while the flag is. `hooks.schedules:<name>=<seconds>` is one item for each cron recurrence the manifest adds, and `hooks.background` a flag. Each is shown unchecked while pending when it is `http.dynamic-hosts` or a host, and checked otherwise, and a host named by the owner asks for the password like any approval.
+
+| Item | Refused |
+| --- | --- |
+| `http.dynamic-hosts` | the hosts the owner named are withheld too; `http::host_pending` still names a host that awaits approval |
+| `http.hosts:<host>` the owner named | the request answers PHP's `WP_Error` for a blocked host, as for a refused host of the manifest |
+| `hooks.schedules:<name>=<seconds>` | `cron::schedule` of the recurrence answers `denied`; an event of it stays in the option and is left for PHP; `cron::schedules` does not list it |
+| `hooks.background` | the cron's events run in the extension's page limits |
+
+The Permissions form shows the named hosts beside the manifest's own under "Sends requests to", each a checkbox, with a field for more (one a line). A name that is not a host name, or more than 64 hosts, refuses the whole save. The command line lists named hosts after the manifest's items.

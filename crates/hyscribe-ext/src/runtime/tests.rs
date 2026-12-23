@@ -914,6 +914,34 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!hooks.answers("ext_cron"));
     assert!(!hooks.answers("wp_version_check"));
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
+    // Its recurrences are the manifest's, once approved.
+    let schedules = [
+        ("ext_minute".to_owned(), 60),
+        ("ext_week".to_owned(), 604_800),
+    ];
+    assert_eq!(hooks.schedules(), schedules);
+    assert!(
+        runtime
+            .cron_hooks(&files(&["missing/missing.php"]))
+            .schedules()
+            .is_empty()
+    );
+}
+
+/// A recurrence two extensions both declare is known to neither, so one
+/// cannot change the other's reschedules; one declared once is known.
+#[test]
+fn a_recurrence_two_extensions_declare_is_known_to_neither() {
+    let with = |entries: &[&str]| Grants {
+        schedules: entries.iter().map(|entry| (*entry).to_owned()).collect(),
+        ..Grants::default()
+    };
+    let hooks = CronHooks(vec![
+        with(&["shared=60", "mine=120"]),
+        with(&["shared=300", "yours=600"]),
+    ]);
+    let own = [("mine".to_owned(), 120), ("yours".to_owned(), 600)];
+    assert_eq!(hooks.schedules(), own);
 }
 
 /// The comment types a plugin keeps private are those of its manifest for

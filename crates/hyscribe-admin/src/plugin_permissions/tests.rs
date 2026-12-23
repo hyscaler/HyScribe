@@ -50,6 +50,7 @@ fn permissions(activate: bool) -> Permissions {
             },
         ],
         stopped: None,
+        names_hosts: false,
         activate,
     }
 }
@@ -201,4 +202,23 @@ fn a_page_permission_posts_its_page_and_says_when_it_changed() {
     );
     // A permission that is no page's posts no page.
     assert!(!page.contains("name=\"page[hooks]\""), "{page}");
+}
+
+/// A plugin that lets the owner name hosts gets a field for them; one that
+/// does not has none.
+#[test]
+fn the_screen_takes_hosts_for_a_plugin_that_asks_for_them() {
+    let plain = shown(&permissions(false), Said::Nothing);
+    assert!(!plain.contains("new_hosts"), "{plain}");
+    let plugin = Permissions {
+        names_hosts: true,
+        ..permissions(false)
+    };
+    let page = shown(&plugin, Said::Nothing);
+    assert!(
+        page.contains("<label for=\"new-hosts\">Hosts to add</label>"),
+        "{page}"
+    );
+    assert!(page.contains("<textarea name=\"new_hosts\" id=\"new-hosts\""));
+    assert!(page.contains("leaves this site"), "{page}");
 }

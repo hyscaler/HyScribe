@@ -42,6 +42,32 @@ pub(crate) fn run_with(args: &[&str], env: &[(&str, &str)], home: &std::path::Pa
     )
 }
 
+/// The object cache's settings and stamp file are process-wide
+/// (`hyscribe_db::cache::configure`), so in-process commands that set them
+/// take turns and clear the stamp file before the next runs.
+static CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds [`CACHE`] until dropped, when the process's object cache returns
+/// to its environment defaults so no later commit writes into this test's
+/// folder.
+pub(crate) struct CacheGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for CacheGuard {
+    fn drop(&mut self) {
+        hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
+    }
+}
+
+/// Takes [`CACHE`] until the guard is dropped.
+pub(crate) fn lock_cache() -> CacheGuard {
+    let _lock = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    CacheGuard { _lock }
+}
+
 pub(crate) fn run_as(
     args: &[&str],
     env: HashMap<String, String>,
@@ -49,6 +75,7 @@ pub(crate) fn run_as(
     euid: u32,
     server: (PathBuf, Vec<OsString>),
 ) -> Output {
+    let _cache = (args.first() != Some(&"service")).then(lock_cache);
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = run(Context {
@@ -1868,6 +1895,32 @@ fn plugin_grants() {
     let decided = grants(&["hyscribe-test", "--approve", "hooks"]);
     assert_eq!(decided.code, 0, "{}", decided.err);
     assert!(!decided.out.contains("does not read"), "{}", decided.out);
+    // A host the operator names, which the manifest does not list, is
+    // kept and listed beside the permissions, and refused the same way.
+    let hosts = grants(&[
+        "hyscribe-test",
+        "--approve",
+        "http.dynamic-hosts",
+        "http.hosts:hooks.example",
+    ]);
+    assert_eq!(hosts.code, 0, "{}", hosts.err);
+    assert!(
+        hosts
+            .out
+            .contains("\napproved http.hosts:hooks.example: Sends requests to, hooks.example\n"),
+        "{}",
+        hosts.out
+    );
+    let refused = grants(&["hyscribe-test", "--refuse", "http.hosts:hooks.example"]);
+    assert!(
+        refused
+            .out
+            .contains("\nrefused  http.hosts:hooks.example: Sends requests to, hooks.example\n"),
+        "{}",
+        refused.out
+    );
+    let bad = grants(&["hyscribe-test", "--approve", "http.hosts:Hooks Example"]);
+    assert_eq!(bad.code, 1, "{}", bad.err);
     assert!(
         decided.out.contains("\npending  capabilities.mail: "),
         "{}",
@@ -2874,6 +2927,7 @@ fn registry_commands_reach_the_registry() {
     use hyscribe_registry::install::{Allow, Update};
     use registry::Asked;
 
+    let _cache = lock_cache();
     let (served, client) = test_registry();
     let home = tempfile::tempdir().unwrap();
     let env = [

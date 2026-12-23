@@ -238,6 +238,9 @@ impl Manifest {
                 core_posts: capabilities.names("core_posts"),
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
+                dynamic_hosts: http.flag("dynamic"),
+                schedules: hooks.names("schedules"),
+                background: hooks.flag("background"),
                 client: request.flag("client"),
                 init_reads: init.flag("reads"),
                 api_keys: rest.flag("api_keys"),
@@ -472,6 +475,16 @@ impl Manifest {
         }
         if self.grants.user_queries && !since(&self.sdk, USER_QUERIES) {
             return Err(format!("[users] queries needs SDK {USER_QUERIES} or later"));
+        }
+        let cron = [
+            ("[http] dynamic", self.grants.dynamic_hosts),
+            ("[hooks] schedules", !self.grants.schedules.is_empty()),
+            ("[hooks] background", self.grants.background),
+        ];
+        if let Some((key, _)) = cron.iter().find(|(_, asked)| *asked)
+            && !since(&self.sdk, HEADERS)
+        {
+            return Err(format!("{key} needs SDK {HEADERS} or later"));
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));

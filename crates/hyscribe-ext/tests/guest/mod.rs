@@ -183,7 +183,14 @@ impl Site for Quiet {
     fn post(&self, _: u64) -> Result<Option<Post>, String> {
         Ok(None)
     }
-    fn schedule(&self, _: i64, _: Option<&str>, _: &str, _: &[Value]) -> Result<(), String> {
+    fn schedule(
+        &self,
+        _: &Grants,
+        _: i64,
+        _: Option<&str>,
+        _: &str,
+        _: &[Value],
+    ) -> Result<(), String> {
         Ok(())
     }
     fn unschedule(&self, _: &str, _: &[Value]) -> Result<u32, String> {
@@ -507,6 +514,9 @@ pub fn grants() -> Grants {
         copy_from: names("author administrator"),
         editable_roles: true,
         hosts: names("api.test redirect.test"),
+        dynamic_hosts: true,
+        schedules: names("ext_week=604800 ext_minute=60"),
+        background: true,
         client: true,
         init_reads: true,
         cookies: names("ext_pref ext_c_*"),

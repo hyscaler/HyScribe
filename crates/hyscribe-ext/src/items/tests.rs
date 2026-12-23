@@ -63,6 +63,9 @@ fn every_grant_is_an_item() {
         "capabilities.core_posts:page",
         "capabilities.post_writes:rest",
         "http.hosts:api.test",
+        "http.dynamic-hosts",
+        "hooks.schedules:ext_minute=60",
+        "hooks.background",
         "request.client",
         "init.reads",
         "request.cookies:ext_pref",
@@ -223,6 +226,9 @@ fn marked() -> Grants {
         core_posts: one(),
         post_writes: one(),
         hosts: one(),
+        dynamic_hosts: true,
+        schedules: one(),
+        background: true,
         client: true,
         init_reads: true,
         api_keys: true,
@@ -760,4 +766,62 @@ fn a_page_goes_with_its_option() {
     // The page item alone, with no option, grants nothing.
     let alone = set(&["templates.pages:ext_shop_page"]);
     assert!(effective(&manifest, &alone).template_pages.is_empty());
+}
+
+#[test]
+fn hosts_the_owner_names_are_granted_with_the_flag_only() {
+    let manifest = full(false);
+    let named = "http.hosts:hooks.example";
+    assert!(allows(&manifest, named));
+    assert!(allows(&manifest, "http.hosts:api.test"));
+    assert!(!allows(&manifest, "http.hosts:Bad Host"));
+    assert!(!allows(&manifest, "http.hosts:*"));
+    assert!(!allows(&manifest, "capabilities.options:other"));
+    assert_eq!(host_item(named), Some("hooks.example"));
+    assert_eq!(host_item("http.hosts:-x.example"), None);
+    assert_eq!(host_item("http.hosts:"), None);
+    assert_eq!(host_item("options.read:x"), None);
+    let mut approved = set(&["http.dynamic-hosts", named]);
+    let (grants, _) = granted(&manifest, &approved).unwrap();
+    assert_eq!(grants.hosts, set(&["hooks.example"]));
+    assert!(grants.dynamic_hosts);
+    // The flag withheld, the host the owner named goes with it.
+    approved.remove("http.dynamic-hosts");
+    let (grants, _) = granted(&manifest, &approved).unwrap();
+    assert!(grants.hosts.is_empty() && !grants.dynamic_hosts);
+    // A manifest that does not ask to have hosts named allows none.
+    let text = GUEST.replacen("dynamic = true\n", "", 1);
+    let plain = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(!allows(&plain, named));
+    let (grants, _) = granted(&plain, &set(&["http.dynamic-hosts", named])).unwrap();
+    assert!(grants.hosts.is_empty());
+}
+
+#[test]
+fn the_new_items_are_described_and_cautious() {
+    let manifest = full(false);
+    let words = |item| described(&manifest, item).unwrap();
+    assert_eq!(
+        words("http.dynamic-hosts"),
+        (
+            "Sends requests to hosts the site names",
+            "the hosts the site's owner names, such as an address a user types".to_owned()
+        )
+    );
+    assert_eq!(
+        words("hooks.schedules:ext_minute=60"),
+        ("Cron recurrences it adds", "ext_minute=60".to_owned())
+    );
+    assert_eq!(
+        words("hooks.background"),
+        (
+            "Runs its cron events in the background",
+            "up to 30 seconds a cron event, where a page takes at most 2".to_owned()
+        )
+    );
+    let holds = |_: &str, _: &str| false;
+    assert!(cautious("http.dynamic-hosts", &holds));
+    assert!(cautious("http.hosts:hooks.example", &holds));
+    assert!(!cautious("hooks.schedules:ext_minute=60", &holds));
+    assert!(!cautious("hooks.background", &holds));
 }

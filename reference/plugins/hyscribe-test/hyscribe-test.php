@@ -37,6 +37,9 @@
  *   calls answer in an action; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`; while
  *   it is `usermeta-write`, activation writes user meta of its own
+ * - while `ext_hooks` is `recurrence`, activation schedules one event of each
+ *   recurrence `cron_schedules` adds (SDK 0.9, `[hooks] schedules`) and one
+ *   of a recurrence nobody added, and keeps what `wp_get_schedules()` knows
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls, and
  *   `body_class` a class for what `parse_request` read and one showing a
@@ -493,6 +496,19 @@ register_activation_hook(
 			wp_schedule_single_event( 4102448400, 'ext_event', array( 2 ) );
 			$cleared = wp_clear_scheduled_hook( 'ext_event', array( 2 ) );
 			add_option( 'ext_locale', $cleared . ' ' . wp_next_scheduled( 'ext_event', array( 'x' ) ) );
+		}
+		if ( 'recurrence' === get_option( 'ext_hooks' ) ) {
+			wp_schedule_event( 4102444800, 'ext_minute', 'ext_event' );
+			wp_schedule_event( 4102444860, 'ext_week', 'ext_event', array( 'x' ) );
+			$missing = wp_schedule_event( 4102444920, 'ext_missing', 'ext_event' );
+			$known   = array();
+			foreach ( wp_get_schedules() as $name => $schedule ) {
+				if ( 0 === strpos( $name, 'ext_' ) ) {
+					$known[] = $name . '=' . $schedule['interval'];
+				}
+			}
+			sort( $known );
+			add_option( 'ext_locale', ( $missing ? 'scheduled' : 'refused' ) . ' ' . implode( ' ', $known ) );
 		}
 		if ( 'shop' === get_option( 'ext_hooks' ) ) {
 			hyscribe_test_open_shop();
@@ -4942,3 +4958,19 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 		5
 	);
 }
+
+// The recurrences the manifest's `[hooks] schedules` adds (SDK 0.9).
+add_filter(
+	'cron_schedules',
+	function ( $schedules ) {
+		$schedules['ext_minute']    = array(
+			'interval' => 60,
+			'display'  => 'Every minute',
+		);
+		$schedules['ext_week'] = array(
+			'interval' => 604800,
+			'display'  => 'Every seven days',
+		);
+		return $schedules;
+	}
+);

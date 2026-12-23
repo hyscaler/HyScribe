@@ -270,6 +270,15 @@ pub struct State {
     pub responses: BTreeMap<String, Response>,
     /// Requests made.
     pub sent: Vec<Sent>,
+    /// The hosts a request may go to: those the manifest names and the
+    /// site's owner approved.
+    pub hosts: BTreeSet<String>,
+    /// Whether the manifest sets `[http] dynamic`, so the owner may approve
+    /// more hosts.
+    pub dynamic_hosts: bool,
+    /// The recurrences the manifest's `[hooks] schedules` adds, each with
+    /// its interval in seconds.
+    pub schedules: Vec<(String, u32)>,
     /// The theme's template files.
     pub templates: Vec<TemplateFile>,
     /// How many of `posts` the loop set up.

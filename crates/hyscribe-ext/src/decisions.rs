@@ -234,8 +234,12 @@ pub fn read(folder: &Path) -> Result<Option<Decisions>, String> {
 /// `approved.ext.toml` and no `grants.txt`, has every item of that copy
 /// approved but the [`renewed`] ones, as if the copy were the old version.
 pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, String> {
-    let all = items::of(&installed.manifest);
-    let kept = |approved: BTreeSet<String>| Some(&approved & &all);
+    let manifest = &installed.manifest;
+    let kept = |approved: BTreeSet<String>| {
+        let mut approved = approved;
+        approved.retain(|item| items::allows(manifest, item));
+        Some(approved)
+    };
     match read(&installed.folder)? {
         Some(decisions) => Ok(kept(decisions.approved())),
         None => Ok(migrated(installed).and_then(kept)),
@@ -316,6 +320,20 @@ pub fn states(installed: &Installed) -> (BTreeMap<String, State>, Option<String>
     }
 }
 
+/// The hosts the site's owner named for `installed`, which asks to have
+/// them named (`[http] dynamic`), each with its decision: the items
+/// `http.hosts:<host>` that its manifest does not list.
+pub fn named_hosts(installed: &Installed) -> BTreeMap<String, Decided> {
+    let manifest = &installed.manifest;
+    let Ok(Some(decisions)) = read(&installed.folder) else {
+        return BTreeMap::new();
+    };
+    let hosts = decisions.items.into_iter();
+    let hosts = hosts.filter(|(item, _)| items::allows(manifest, item));
+    let own = items::of(manifest);
+    hosts.filter(|(item, _)| !own.contains(item)).collect()
+}
+
 /// What a decision asks to record.
 #[derive(Clone, Copy, Debug)]
 pub struct Asked<'a> {
@@ -385,9 +403,9 @@ fn record(
     if asked.seen.is_some_and(|seen| seen != sha256) {
         return Err(STALE.into());
     }
-    let all = items::of(&installed.manifest);
+    let manifest = &installed.manifest;
     let named = asked.approve.iter().chain(asked.refuse);
-    if let Some(item) = named.clone().find(|item| !all.contains(*item)) {
+    if let Some(item) = named.clone().find(|item| !items::allows(manifest, item)) {
         return Err(format!("{item} is not a permission {id} asks for"));
     }
     if let Some(item) = asked.approve.intersection(asked.refuse).next() {
@@ -422,7 +440,7 @@ fn record(
         // Decided anew over a file that does not read.
         Err(_) => BTreeMap::new(),
     };
-    decided.retain(|item, _| all.contains(item));
+    decided.retain(|item, _| items::allows(manifest, item));
     let (user, at) = (asked.user, asked.at);
     for (items, decision) in [
         (asked.approve, Decision::Approve),

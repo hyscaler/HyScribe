@@ -194,6 +194,17 @@ impl CronHooks {
     pub fn answers(&self, hook: &str) -> bool {
         self.0.iter().any(|grants| grants.cron(hook).is_ok())
     }
+
+    /// The recurrences the active extensions add to `wp_get_schedules()`
+    /// (SDK 0.9), as the cron runner reads them, from the approved
+    /// manifests without running a callback. A name two extensions both
+    /// declare is left out for both, so neither can change the other's
+    /// reschedules.
+    pub fn schedules(&self) -> Vec<(String, i64)> {
+        let all: Vec<_> = self.0.iter().flat_map(Grants::recurrences).collect();
+        let once = |name: &String| all.iter().filter(|(other, _)| other == name).count() == 1;
+        all.iter().filter(|(name, _)| once(name)).cloned().collect()
+    }
 }
 
 /// Why an active theme installed without its approval is served with the

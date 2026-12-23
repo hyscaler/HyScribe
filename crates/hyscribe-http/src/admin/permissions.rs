@@ -19,7 +19,7 @@ use hyscribe_admin::plugin_permissions::{
 };
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_admin::users::UsersSite;
-use hyscribe_ext::decisions::{self, State};
+use hyscribe_ext::decisions::{self, Decision, State};
 use hyscribe_ext::installed::{self, Installed};
 use hyscribe_ext::items;
 use hyscribe_phpser::{Value, urlencode};
@@ -86,20 +86,42 @@ pub(super) fn permissions(
             .unwrap_or_default()
     };
     let all = items::of(&found.manifest);
-    let checked: BTreeSet<String> = match asked.post("approve") {
+    let mut checked: BTreeSet<String> = match asked.post("approve") {
         Some(Value::Array(entries)) => entries
             .iter()
             .map(|(_, value)| String::from_utf8_lossy(&value.to_php_string()).into_owned())
-            .filter(|item| all.contains(item))
+            .filter(|item| items::allows(&found.manifest, item))
             .collect(),
         _ => BTreeSet::new(),
     };
+    // The hosts the owner typed are approved with the form's other items.
+    let typed = String::from_utf8_lossy(&posted("new_hosts")).into_owned();
+    let named = match new_hosts(&found, &typed) {
+        Ok(named) => named,
+        Err(why) => {
+            let page = listed(admin, &found, activate);
+            let shown = plugin_permissions(admin, request, &page, Said::Refused(&why));
+            return served(admin, shown);
+        }
+    };
+    checked.extend(named);
     let approve = &checked | &items::mandatory(&found.manifest);
-    let refuse = &all - &approve;
+    let hosts = decisions::named_hosts(&found);
+    let mut refuse = &all - &approve;
+    refuse.extend(
+        hosts
+            .keys()
+            .filter(|item| !approve.contains(*item))
+            .cloned(),
+    );
     let (states, _) = decisions::states(&found);
-    let newly = approve
-        .iter()
-        .any(|item| states.get(item) != Some(&State::Approved));
+    let approved = |item: &String| {
+        states.get(item) == Some(&State::Approved)
+            || hosts
+                .get(item)
+                .is_some_and(|decided| decided.decision == Decision::Approve)
+    };
+    let newly = approve.iter().any(|item| !approved(item));
     let sha256 = String::from_utf8_lossy(&posted("package")).into_owned();
     // The page each option holds now: what approving binds. The save is
     // refused when it differs from what the form showed, and an approval
@@ -158,6 +180,40 @@ pub(super) fn permissions(
         }
     };
     served(admin, answer)
+}
+
+/// The most hosts the owner names for one plugin.
+const MAX_NAMED_HOSTS: usize = 64;
+
+/// The items for the hosts typed in `typed`, one on each line or separated
+/// by spaces or commas: none when the plugin does not ask to have hosts
+/// named, a refusal for one that is not a host name or too many.
+fn new_hosts(found: &Installed, typed: &str) -> Result<BTreeSet<String>, String> {
+    let words = typed
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|word| !word.is_empty());
+    let mut items = BTreeSet::new();
+    for word in words {
+        let host = word.to_ascii_lowercase();
+        let item = format!("http.hosts:{host}");
+        if !found.manifest.grants.dynamic_hosts {
+            return Err(format!(
+                "{} names no hosts of its own to approve: it does not ask for them",
+                found.manifest.name
+            ));
+        }
+        if items::host_item(&item).is_none() {
+            return Err(format!(
+                "{word} is not a host name: letters, digits and - in labels joined by dots"
+            ));
+        }
+        items.insert(item);
+    }
+    let known = decisions::named_hosts(found);
+    if items.len() + known.len() > MAX_NAMED_HOSTS {
+        return Err(format!("no more than {MAX_NAMED_HOSTS} hosts may be named"));
+    }
+    Ok(items)
 }
 
 /// The log line of a save: the plugin `id`, the user and what was approved
@@ -288,6 +344,20 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
             }
         })
         .collect();
+    // The hosts the owner named, which the manifest does not list.
+    for (item, decided) in decisions::named_hosts(found) {
+        shown.push(Permission {
+            words: item.trim_start_matches("http.hosts:").to_owned(),
+            item,
+            heading: "Sends requests to",
+            required: false,
+            standing: match decided.decision {
+                Decision::Approve => Standing::Approved,
+                Decision::Refuse => Standing::Refused,
+            },
+            cautious: true,
+        });
+    }
     let order = |heading: &str| {
         items::HEADINGS
             .iter()
@@ -307,6 +377,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         items: shown,
         stopped,
         activate,
+        names_hosts: manifest.grants.dynamic_hosts,
     }
 }
 

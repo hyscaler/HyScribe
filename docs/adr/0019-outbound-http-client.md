@@ -102,3 +102,10 @@ New crates: `rustls`, `rustls-webpki`, `rustls-pki-types`, `ring`, `untrusted`, 
 - `ring` compiles C and assembly, so the release build needs a C compiler for each musl target: `scripts/package.sh` uses clang, which targets both without a musl cross toolchain (found 2026-11-17)
 - A site on a private address, behind a reverse proxy on the same network, cannot preview links to itself or other private hosts, where PHP could
 - New `trusted` entries end on 2027-11-16 and need renewing, or audits
+
+## Amendment (2026-12-22): hosts the site's owner names
+
+- An extension whose manifest sets `[http] dynamic = true` (SDK 0.9, item `http.dynamic-hosts`, shown unchecked until decided) may send requests to hosts the site's owner names after install, such as the delivery address of a webhook a shop's user types. Each host is a decision of ADR 0032's `grants.txt`, an item `http.hosts:<host>` the manifest does not list: the Permissions screen takes them in a field, approving one asks for the administrator's password as any other approval does, and `hyscribe plugin grants <id> --approve http.hosts:<host>` records one. Unchecking a host, or refusing it on the command line, withholds it, and withholding the flag withholds every host named under it
+- The extension itself cannot approve a host: `http::host_pending(url)` tells it which host awaits approval and `http::host_approved(url)` whether a request would go out, both read only
+- A named host is an identity decision, not an exemption: every hop still runs this ADR's address rules, public addresses only, resolved once and connected to as checked, and the site's own host has no exemption. A host name is lower case letters, digits and `-` in labels joined by dots; at most 64 are named for one plugin
+- WordPress sends such a request with `wp_safe_remote_request()`, which refuses private, loopback and reserved addresses too, and with `timeout => 60`; the ceiling here stays 30 seconds and 4 MiB, an intended difference

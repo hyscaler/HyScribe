@@ -33,6 +33,9 @@ fn grants() -> Grants {
         core_posts: set(&["page"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
+        dynamic_hosts: true,
+        schedules: set(&["wpcf7_minute=60"]),
+        background: true,
         client: true,
         init_reads: false,
         api_keys: false,
@@ -826,6 +829,9 @@ fn lists_what_it_asks_for() {
             "WordPress posts it creates on activation and upgrade",
             "Requests it writes its posts in",
             "Sends requests to",
+            "Sends requests to hosts the site names",
+            "Cron recurrences it adds",
+            "Runs its cron events in the background",
             "Reads of the request",
             "Constants it reads",
             "Images",
@@ -1000,6 +1006,18 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Indexes it adds to WordPress's tables"),
         ["posts.cf7_type(post_type)"]
+    );
+    assert_eq!(
+        named(&listed, "Sends requests to hosts the site names"),
+        [DYNAMIC_HOSTS]
+    );
+    assert_eq!(
+        named(&listed, "Cron recurrences it adds"),
+        ["wpcf7_minute=60"]
+    );
+    assert_eq!(
+        named(&listed, "Runs its cron events in the background"),
+        [BACKGROUND_WORDS]
     );
     assert_eq!(Grants::default().listed(), []);
 }
@@ -2195,4 +2213,77 @@ fn api_keys_need_their_table() {
     assert_eq!(keys.unwrap().1, [API_KEYS_WORDS]);
     grants.api_keys = false;
     assert!(!grants.checks_api_keys());
+}
+
+#[test]
+fn recurrences_and_host_names() {
+    let some = |name: &str, seconds| Some((name.to_owned(), seconds));
+    assert_eq!(recurrence("every_minute=60"), some("every_minute", 60));
+    assert_eq!(recurrence("w1=604800"), some("w1", 604_800));
+    for bad in [
+        "",
+        "a",
+        "a=",
+        "=60",
+        "a=59",
+        "a=604801",
+        "a=+60",
+        "a=060",
+        "a=6 0",
+        "A=60",
+        "a-b=60",
+        "a=99999999999999999999",
+    ] {
+        assert_eq!(recurrence(bad), None, "{bad}");
+    }
+    assert_eq!(recurrence(&format!("{}=60", "a".repeat(65))), None);
+    assert!(host_name("hooks.example") && host_name("a-b.c1.example") && host_name("localhost"));
+    assert!(host_name("93.184.216.34"));
+    for bad in [
+        "",
+        "Hooks.example",
+        "a..b",
+        ".a",
+        "a.",
+        "-a.example",
+        "a-.example",
+        "a b",
+        "a_b.example",
+        "a:80",
+        "[::1]",
+        "a/b",
+        "ex\u{e4}mple.test",
+    ] {
+        assert!(!host_name(bad), "{bad}");
+    }
+    assert!(!host_name(&format!("{}.example", "a".repeat(64))));
+    assert!(!host_name(&["a"; 130].join(".")));
+    assert!(host_name(&format!("{}.example", "a".repeat(63))));
+}
+
+#[test]
+fn the_recurrences_and_cron_hooks_of_a_grant() {
+    let grants = grants();
+    assert_eq!(grants.recurrences(), [("wpcf7_minute".to_owned(), 60)]);
+    let hooks: Vec<&String> = grants.cron_hooks().collect();
+    assert!(hooks.iter().any(|hook| *hook == "wpcf7_event"));
+    assert!(hooks.iter().any(|hook| *hook == "map_meta_cap"));
+    assert!(!hooks.iter().any(|hook| *hook == "the_content"));
+}
+
+/// A manifest adds at most `MAX_SCHEDULES` recurrences: that many pass, one
+/// more is refused.
+#[test]
+fn the_recurrences_a_manifest_adds_are_bounded() {
+    let with = |count: usize| Grants {
+        schedules: (0..count).map(|at| format!("every_{at}=60")).collect(),
+        ..Grants::default()
+    };
+    assert_eq!(with(MAX_SCHEDULES).check_cron(), Ok(()));
+    assert_eq!(
+        with(MAX_SCHEDULES + 1).check_cron(),
+        Err(format!(
+            "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
+        ))
+    );
 }

@@ -352,6 +352,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A cron event's callbacks may send mail: the messages are kept while the callbacks run and go out through the site's transport once they end, none if one faults. Decided: at most 50 messages and 2 MiB for one event
 - Goldens: the download handler's answers over a range table and the cron event's mail are recorded from PHP (`reference/downloads/golden.sh`, `reference/mail/cron-golden.sh`)
 - Tests: the range table, the headers, a file over 9 MiB streamed whole and in parts, missing, linked, private and bucket files, the grants, and the cron's mail with its two limits; the range reader has a fuzz target
+## 2026-12-22: Hosts the owner names, cron recurrences and background time for extensions (SDK 0.9)
+
+- A plugin that sets `[http] dynamic` may send requests to hosts the site's owner names after install, such as the address a shop's user gives a webhook. The Permissions screen takes them in a field and each is approved with the administrator's password like any permission, or refused by unchecking it; `hyscribe plugin grants` records them too. They are kept in the plugin's `grants.txt`, never written by an extension. Every request to one still runs the outbound client's address rules, so private, loopback and reserved addresses stay refused, within 30 seconds and 4 MiB. `http::host_approved` and `http::host_pending` tell an extension whether a host is granted or awaits approval
+- A plugin adds cron recurrences under `[hooks] schedules` (`every_minute=60`), each an item the owner approves: `cron::schedule` takes them, `cron::schedules` lists them with core's, and the cron runs their events, at most 256 waiting for one plugin. A name two plugins declare, or one of WordPress's own, is refused; the rows match PHP's `cron` option with a plugin's `cron_schedules` filter
+- A plugin that sets `[hooks] background` has its cron events run for up to 30 seconds where a page takes at most 2, the time a queue of scheduled actions is given, never in a page request
+- Tests: the new items, the stored hosts and their grants, the form and its refusals, the recurrences against the write oracle, the budget of a background event, the command line
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 

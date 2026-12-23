@@ -24,7 +24,7 @@ use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::images::Used;
-use crate::limits::bounded;
+use crate::limits::{BACKGROUND, BACKGROUND_WALL, bounded};
 use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
@@ -246,6 +246,9 @@ pub(crate) struct Shared {
     account: Mutex<Option<(usize, u64)>>,
     /// The accounts the request tried to create.
     tries: AtomicU32,
+    /// Whether the request is a cron event, which an extension granted
+    /// `[hooks] background` runs in the background envelope.
+    background: AtomicBool,
 }
 
 /// An `add_settings_error()` entry: the setting, the code, the message and
@@ -349,7 +352,17 @@ impl Request {
             written: Mutex::default(),
             account: Mutex::default(),
             tries: AtomicU32::new(0),
+            background: AtomicBool::new(false),
         }))
+    }
+
+    /// Makes this request a cron event's: an extension granted `[limits]
+    /// background` runs in [`crate::limits::BACKGROUND`] instead of its
+    /// page limits (ADR 0022). Only the cron runner calls it, so a request
+    /// that answers a visitor never has the envelope.
+    pub fn in_background(self) -> Request {
+        self.0.background.store(true, Ordering::Relaxed);
+        self
     }
 
     /// The place of the extension `slug` in the request's set.
@@ -1416,7 +1429,14 @@ impl Shared {
     }
 
     /// What is left for a call of `extension`, as its ledger stands.
-    fn budget(extension: &Extension, ledger: Ledger) -> Times {
+    fn budget(&self, extension: &Extension, ledger: Ledger) -> Times {
+        if self.background.load(Ordering::Relaxed) && extension.grants.background {
+            let whole = Times {
+                ran: BACKGROUND,
+                wall: BACKGROUND_WALL,
+            };
+            return whole.less(ledger.spent);
+        }
         let left = bounded(extension.limits.request()).less(ledger.spent);
         left.min(bounded(extension.limits.call()))
     }
@@ -1451,7 +1471,7 @@ impl Shared {
             return None;
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
-        let budget = Shared::budget(extension, ledger);
+        let budget = self.budget(extension, ledger);
         let export = extension.invoke();
         let ran = self.run::<Args<'_>, Answered>(
             (extension, ext),
@@ -1528,7 +1548,7 @@ impl Shared {
         if ledger.stopped {
             return Err(Fault::Refused("stopped in this request".into()));
         }
-        let budget = Shared::budget(extension, ledger);
+        let budget = self.budget(extension, ledger);
         let ran =
             self.run::<(&str,), Rendered>((extension, ext), &mut slot, (budget, export), (file,));
         self.settle((extension, ext), file, None, ran.map(|(a,)| a))

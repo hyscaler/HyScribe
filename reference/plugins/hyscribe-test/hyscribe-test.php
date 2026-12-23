@@ -4377,7 +4377,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 // The catalogue's changes to the main query, as WooCommerce's WC_Query makes
 // them, over reference/main-query/content.sql: `ext_catalog` names the state.
 // The extension makes the same changes through typed calls (ADR 0033).
-function hyscribe_test_catalog( $query ) {
+function hyscribe_test_catalog_state( $query ) {
 	// A state `sticky-<name>` is `<name>` with a sticky post; see main-query/golden.sh.
 	$state = (string) get_option( 'ext_catalog' );
 	return $query->is_main_query() ? preg_replace( '/^sticky-/', '', $state ) : '';
@@ -4386,7 +4386,7 @@ function hyscribe_test_catalog( $query ) {
 add_action(
 	'pre_get_posts',
 	function ( $query ) {
-		$state = hyscribe_test_catalog( $query );
+		$state = hyscribe_test_catalog_state( $query );
 		switch ( $state ) {
 			case 'vars':
 				// What `get()` answers and which conditional tags hold, in a header.
@@ -4473,7 +4473,7 @@ add_filter(
 	'posts_where',
 	function ( $where, $query ) {
 		global $wpdb;
-		$state = hyscribe_test_catalog( $query );
+		$state = hyscribe_test_catalog_state( $query );
 		// A join that never comes: the query fails and finds nothing.
 		if ( 'dangling' === $state ) {
 			$where .= ' AND gone.x = 1';
@@ -4490,7 +4490,7 @@ add_filter(
 add_filter(
 	'posts_join',
 	function ( $join, $query ) {
-		if ( 'filter' === hyscribe_test_catalog( $query ) ) {
+		if ( 'filter' === hyscribe_test_catalog_state( $query ) ) {
 			$join .= hyscribe_test_lookup_join();
 		}
 		return $join;
@@ -4508,7 +4508,7 @@ add_filter(
 			'popularity' => 'lookup.total_sales DESC, lookup.product_id DESC',
 			'rating'     => 'lookup.average_rating DESC, lookup.rating_count DESC, lookup.product_id DESC',
 		);
-		$state = hyscribe_test_catalog( $query );
+		$state = hyscribe_test_catalog_state( $query );
 		if ( isset( $orders[ $state ] ) ) {
 			$clauses['join']   .= hyscribe_test_lookup_join();
 			$clauses['orderby'] = $orders[ $state ];

@@ -64,13 +64,14 @@ async fn api_clients_are_answered_as_php_answers_them() {
     let writer = || async { Writer::open(&config, Mode::Primary).await.unwrap() };
     let manifest = MANIFEST
         .replace(
-            "namespaces = [\"ext/v1\"]",
-            "namespaces = [\"ext/v1\", \"wc-test/v1\"]\napi_keys = true",
+            "namespaces = [\"ext/v1\", \"ext/store\", \"ext-batch/v1\"]",
+            "namespaces = [\"ext/v1\", \"ext/store\", \"ext-batch/v1\", \"wc-test/v1\"]\napi_keys = true",
         )
         .replace(
-            "own = [\"ext_log\"]",
-            "own = [\"ext_log\", \"woocommerce_api_keys\"]",
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"ext_log\", \"ext_lookup\", \"woocommerce_api_keys\"]",
         );
+    assert!(manifest.contains("api_keys = true") && manifest.contains("woocommerce_api_keys"));
     let (site, cookies, plugins) =
         served_with("wordpress_saves", writer().await, dir.path(), &manifest).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;

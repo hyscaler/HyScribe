@@ -17,7 +17,11 @@ fn full(limits: bool) -> Manifest {
     let guest = GUEST.replacen("actions = [", "actions = [\n\"pre_option_ext\",", 1);
     let guest = guest
         .replacen("[rest]\n", "[rest]\napi_keys = true\n", 1)
-        .replacen("own = [", "own = [\"woocommerce_api_keys\", ", 1);
+        .replacen(
+            "[database]\nown = [",
+            "[database]\nown = [\"woocommerce_api_keys\", ",
+            1,
+        );
     let text = format!("{guest}personal = true\n{limits}");
     Manifest::parse(text.as_bytes()).unwrap()
 }

@@ -176,6 +176,102 @@ fn template_parts() {
     );
 }
 
+/// [`DefaultInstall`] with the template parts of `shop`.
+struct Shop;
+
+impl Site for Shop {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        DefaultInstall.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        DefaultInstall.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        DefaultInstall.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        DefaultInstall.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        DefaultInstall.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        DefaultInstall.query(query)
+    }
+    fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
+        let part = |slug: &str, content: &str| hyscribe_model::block_templates::RegisteredPart {
+            plugin: "shop".into(),
+            slug: slug.into(),
+            content: content.into(),
+            area: "header".into(),
+            ..Default::default()
+        };
+        vec![
+            part("cart", "<p>cart ]]> end</p>"),
+            part(
+                "outer",
+                "o<!-- wp:template-part {\"slug\":\"cart\",\"theme\":\"shop/shop\"} /-->",
+            ),
+            part(
+                "loop",
+                "l<!-- wp:template-part {\"slug\":\"loop\",\"theme\":\"shop/shop\"} /-->",
+            ),
+            part("empty", ""),
+        ]
+    }
+}
+
+/// A block of a plugin's theme shows its part in a `div`, or the `tagName`
+/// a tag; not the area's tag nor core's content filters, as a store
+/// plugin's callback renders it. Another theme, the bare namespace, a slug
+/// not registered and an empty part show nothing, and a part that includes
+/// itself stops at the second level.
+#[test]
+fn a_plugins_template_part_is_rendered_where_its_theme_is_named() {
+    let theme = theme(&[("cart", b"<p>mine</p>")], &[]);
+    let render = |markup: &str| {
+        let html = render_content(&theme, &Shop, &Request::default(), markup.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+    let part = |slug: &str, theme: &str, extra: &str| {
+        format!("<!-- wp:template-part {{\"slug\":\"{slug}\",\"theme\":\"{theme}\"{extra}}} /-->")
+    };
+    assert_eq!(
+        render(&part("cart", "shop/shop", "")),
+        "<div class=\"wp-block-template-part\"><p>cart ]]&gt; end</p></div>"
+    );
+    assert_eq!(
+        render(&part("cart", "shop/shop", ",\"tagName\":\"section\"")),
+        "<section class=\"wp-block-template-part\"><p>cart ]]&gt; end</p></section>"
+    );
+    for tag in ["Section", "", "bad tag"] {
+        let extra = format!(",\"tagName\":\"{tag}\"");
+        assert!(
+            render(&part("cart", "shop/shop", &extra)).starts_with("<div "),
+            "{tag}"
+        );
+    }
+    assert_eq!(
+        render(&part("outer", "shop/shop", "")),
+        "<div class=\"wp-block-template-part\">o<div class=\"wp-block-template-part\"><p>cart ]]&gt; end</p></div></div>"
+    );
+    assert_eq!(
+        render(&part("loop", "shop/shop", "")),
+        "<div class=\"wp-block-template-part\">l</div>"
+    );
+    for nothing in [
+        part("cart", "shop", ""),
+        part("cart", "other/other", ""),
+        part("none", "shop/shop", ""),
+        part("empty", "shop/shop", ""),
+        "<!-- wp:template-part {\"theme\":\"shop/shop\"} /-->".to_string(),
+    ] {
+        assert_eq!(render(&nothing), "", "{nothing}");
+    }
+    // The theme's own part of the slug is the theme's.
+    assert!(render("<!-- wp:template-part {\"slug\":\"cart\"} /-->").contains("mine"));
+}
+
 #[test]
 fn patterns() {
     let theme = theme(

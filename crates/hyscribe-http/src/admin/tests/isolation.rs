@@ -13,7 +13,7 @@ use super::*;
 /// Sets the saved media library mode of user 1, or none.
 async fn saved_mode(stored: &str) {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let options = sqlx::mysql::MySqlConnectOptions::new()
@@ -104,7 +104,7 @@ async fn the_isolation_header_is_php_s() {
                 continue;
             }
             saved_mode(f[4]).await;
-            let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+            let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
             let uri = hs_uri(f[0]);
             let request = axum::http::Request::builder()
                 .uri(&uri)

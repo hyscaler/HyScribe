@@ -708,3 +708,123 @@ async fn a_settings_save_shows_to_the_next_read() {
     assert_ne!(was, now);
     assert_eq!(now.as_deref(), Some(&b"Renamed"[..]));
 }
+
+/// `load-options-permalink.php` fires at the start of the Permalinks save,
+/// before anything is read from it, for a save that goes on to its redirect
+/// and one that does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_permalinks_save_fires_its_load_hook() {
+    let _one = ONE.lock().await;
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let screen = "/hs-admin/options-permalink";
+    for post in [
+        form(&[("permalink_structure", "/%postname%/")]),
+        form(&[("category_base", "topics")]),
+    ] {
+        let before = recorder.fired().len();
+        let run = answer(&[], screen, &[], &post);
+        hyscribe_model::hooks::within(Some(dispatch.clone()), run).await;
+        let fired = recorder.fired();
+        let hooks = fired[before..]
+            .iter()
+            .filter(|(name, ..)| name == "load-options-permalink.php");
+        assert_eq!(hooks.count(), 1);
+    }
+}
+
+/// The test plugin's widgets, bar items and Permalinks fields follow the
+/// logged in user's capabilities and the screen, with the load action
+/// fired before the section is printed.
+#[tokio::test(flavor = "multi_thread")]
+async fn extension_admin_surfaces_follow_the_user_and_screen() {
+    use std::sync::Arc;
+
+    use axum::http::{StatusCode, header};
+    use tower::ServiceExt;
+
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let sql = format!(
+        "{users}\n\
+         UPDATE wp_options SET option_value = 'a:1:{{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}}' WHERE option_name = 'active_plugins'; \
+         INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_admin', 'probe', 'auto');"
+    );
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    crate::extensions::tests::install(&plugins);
+    let (site, admin) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = Arc::new(
+        Arc::into_inner(site)
+            .unwrap()
+            .with_writer(writer)
+            .with_extensions(&plugins, &plugins),
+    );
+    let page = async |path: &str, cookies: &str| {
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, cookies)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = crate::live(Arc::clone(&site))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        crate::admin::tests::page_of(response).await
+    };
+    let author = crate::tests::private_views::logged_in(&site, "author").await;
+    let subscriber = crate::tests::private_views::logged_in(&site, "subscriber").await;
+    for (cookies, edit, manage) in [
+        (&admin, true, true),
+        (&author, true, false),
+        (&subscriber, false, false),
+    ] {
+        let dashboard = page("/hs-admin/index", cookies).await;
+        for (widget, shown) in [
+            ("ext_widget", edit),
+            ("ext_widget_side", edit),
+            ("ext_widget_late", manage),
+        ] {
+            let body = format!("id=\"{widget}-body\">Widget {widget}</p>");
+            assert_eq!(dashboard.contains(&body), shown, "{widget}");
+        }
+        let front = page("/", cookies).await;
+        for (html, on_front) in [(&dashboard, false), (&front, true)] {
+            for (node, shown) in [
+                ("ext-bar", edit),
+                ("ext-bar-child", edit),
+                ("ext-bar-late", on_front),
+                ("ext-bar-admin", !on_front && manage),
+            ] {
+                let id = format!("id='wp-admin-bar-{node}'");
+                assert_eq!(html.contains(&id), shown, "{node} front={on_front}");
+            }
+        }
+    }
+    let permalink = page("/hs-admin/options-permalink", &admin).await;
+    assert!(permalink.contains("name=\"ext_permalink_base\" id=\"ext_permalink_base\""));
+    assert!(permalink.contains("name=\"ext_permalink_tag\" id=\"ext_permalink_tag\""));
+    assert!(
+        permalink.contains("<p class=\"ext-permalink-section\">Ext permalink settings (1)</p>")
+    );
+    let discussion = page("/hs-admin/options-discussion", &admin).await;
+    assert!(
+        !discussion.contains("ext_permalink_base") && !discussion.contains("ext-permalink-section")
+    );
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}

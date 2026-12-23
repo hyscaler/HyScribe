@@ -10,7 +10,7 @@
 //! `\s` and `\b`). Each pass is linear in the input: no scan restarts from
 //! a position an earlier failed scan already covered.
 
-use hyscribe_phpser::{rawurlencode, urldecode};
+use hyscribe_phpser::{Value, rawurlencode, urldecode};
 
 /// The shortcodes WordPress core registers, in registration order.
 pub const CORE_SHORTCODE_TAGS: [&[u8]; 7] = [
@@ -1131,6 +1131,37 @@ pub fn sanitize_text_field(text: &[u8]) -> Vec<u8> {
 /// octets and entities removed, whitespace trimmed and collapsed.
 pub fn sanitize_user(username: &[u8]) -> Vec<u8> {
     sanitize_user_as(username, false)
+}
+
+/// Whether the `illegal_user_logins` filter, asked with an empty list, lists
+/// `login`: `in_array( strtolower( $login ), array_map( 'strtolower',
+/// (array) $illegal_logins ), true )`, as `wp_insert_user()`,
+/// `register_new_user()`, `edit_user()` and the REST API's `check_username()`
+/// ask it. An answer that is not a list reads as a list of itself (`null`
+/// of none), and an entry that is no scalar names no login.
+pub fn illegal_user_login(login: &[u8]) -> bool {
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(
+        "illegal_user_logins",
+        Value::Array(Vec::new()),
+        Vec::new,
+    );
+    lists_login(&answer, login)
+}
+
+/// Whether `answer`, what `illegal_user_logins` gave, lists `login`, as
+/// [`illegal_user_login`] reads it.
+pub fn lists_login(answer: &Value, login: &[u8]) -> bool {
+    let lower = login.to_ascii_lowercase();
+    let names = |entry: &Value| {
+        matches!(
+            entry,
+            Value::String(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Null
+        ) && entry.to_php_string().to_ascii_lowercase() == lower
+    };
+    match answer {
+        Value::Array(entries) => entries.iter().any(|(_, entry)| names(entry)),
+        other => names(other),
+    }
 }
 
 /// `sanitize_user( $username, true )`: as [`sanitize_user`], keeping only

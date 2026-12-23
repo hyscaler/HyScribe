@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use hyscribe_phpser::Value;
+use hyscribe_render::date;
 use hyscribe_render::export::{self, Export};
 use tokio::runtime::Handle;
 
@@ -145,17 +146,6 @@ fn truthy(value: &str) -> bool {
     !matches!(value, "" | "0")
 }
 
-/// The days since 1970-01-01 of a civil date, a day past the month's end
-/// rolling into the next as `strtotime()` rolls it.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    era * 146_097 + days - 719_468
-}
-
 /// `strtotime()` of what the export form sends, `YYYY-MM` or `YYYY-MM-DD`,
 /// as a civil date; none for any other text, which PHP may read in other
 /// ways.
@@ -189,44 +179,26 @@ fn day(text: &str, month_on: bool) -> String {
             } else {
                 (year, month)
             };
-            let days = days_from_civil(year, month, day);
+            let days = date::days_from_civil(year, month, day);
             if month_on {
                 // A month on from the real date, a zero day or month already
                 // settled: April 30th and not "May 0th" gives May 30th.
-                let (year, month, day) = civil_from_days(days);
+                let (year, month, day) = date::civil_from_days(days);
+                let (month, day) = (i64::from(month), i64::from(day));
                 let (year, month) = if month == 12 {
                     (year + 1, 1)
                 } else {
                     (year, month + 1)
                 };
-                days_from_civil(year, month, day)
+                date::days_from_civil(year, month, day)
             } else {
                 days
             }
         }
-        None if month_on => days_from_civil(1970, 2, 1),
+        None if month_on => date::days_from_civil(1970, 2, 1),
         None => 0,
     };
-    hyscribe_render::date::format_unix("Y-m-d", days * 86_400, hyscribe_render::date::Zone::Utc)
-}
-
-/// The civil date of the days since 1970-01-01, the inverse of
-/// [`days_from_civil`].
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let of_era = days - era * 146_097;
-    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * shifted + 2) / 5 + 1;
-    let month = if shifted < 10 {
-        shifted + 3
-    } else {
-        shifted - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
+    date::format_unix("Y-m-d", days * 86_400, date::Zone::Utc)
 }
 
 /// The download's name, `sanitize_key( get_bloginfo( 'name' ) )` and a dot,
@@ -239,7 +211,7 @@ pub(crate) fn file_name(site: &Site, handle: &Handle, now: i64) -> String {
     if !key.is_empty() {
         key.push('.');
     }
-    let date = hyscribe_render::date::format_unix("Y-m-d", now, hyscribe_render::date::Zone::Utc);
+    let date = date::format_unix("Y-m-d", now, date::Zone::Utc);
     format!("{key}WordPress.{date}.xml")
 }
 
@@ -669,11 +641,7 @@ fn post_item(
 /// `current_time( 'mysql', true )`: the clock's `Y-m-d H:i:s` in UTC,
 /// the moment PHP stamps the export with.
 fn utc_now() -> String {
-    hyscribe_render::date::format_unix(
-        "Y-m-d H:i:s",
-        crate::now(),
-        hyscribe_render::date::Zone::Utc,
-    )
+    date::format_unix("Y-m-d H:i:s", crate::now(), date::Zone::Utc)
 }
 
 #[cfg(test)]
@@ -721,30 +689,6 @@ mod tests {
         ] {
             assert_eq!(day(unread, false), "1970-01-01", "{unread}");
             assert_eq!(day(unread, true), "1970-02-01", "{unread}");
-        }
-    }
-
-    /// `civil_from_days` undoes `days_from_civil` over the whole range of
-    /// the export form's years, and knows the dates around the epoch.
-    #[test]
-    fn civil_dates_round_trip() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(-1), (1969, 12, 31));
-        assert_eq!(civil_from_days(59), (1970, 3, 1));
-        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
-        assert_eq!(civil_from_days(11_017), (2000, 3, 1));
-        assert_eq!(civil_from_days(-719_468), (0, 3, 1));
-        for days in -800_000..=3_000_000 {
-            let (year, month, day) = civil_from_days(days);
-            assert!(
-                (1..=12).contains(&month) && (1..=31).contains(&day),
-                "{days}"
-            );
-            assert_eq!(days_from_civil(year, month, day), days, "{days}");
-        }
-        for (year, month, day) in [(2024, 2, 29), (1900, 3, 1), (2100, 1, 1), (2020, 12, 31)] {
-            let days = days_from_civil(year, month, day);
-            assert_eq!(civil_from_days(days), (year, month, day));
         }
     }
 

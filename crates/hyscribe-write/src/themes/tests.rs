@@ -592,6 +592,34 @@ async fn each_statement_can_fail() {
     .await;
 }
 
+/// A theme's mods are written, or with none left deleted with those kept
+/// under its name, each statement able to fail; the rows are checked by
+/// the write oracle through the host (`theme-mods-*`).
+#[tokio::test(flavor = "multi_thread")]
+async fn theme_mods_write_and_delete() {
+    let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+    let mods = [(Key::String(b"a".to_vec()), Value::Int(1))];
+    fails_at_each_step(
+        async |write: &mut Write<'_>| {
+            crate::options::add_option(write, "mods_Twenty Twenty-Five", &text("old"), None)
+                .await
+                .unwrap();
+        },
+        async |write, ()| {
+            assert!(write_theme_mods(write, theme, &mods).await?);
+            assert!(!write_theme_mods(write, theme, &mods).await?);
+            assert!(write_theme_mods(write, theme, &[]).await?);
+            assert_eq!(
+                get_option(write, "mods_Twenty Twenty-Five").await?,
+                Value::Bool(false)
+            );
+            assert!(!write_theme_mods(write, theme, &[]).await?);
+            Ok(())
+        },
+    )
+    .await;
+}
+
 /// What a site keeps the old way, or the sidebars of a Links widget, are
 /// not ported.
 #[tokio::test(flavor = "multi_thread")]

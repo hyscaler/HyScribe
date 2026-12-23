@@ -28,7 +28,7 @@ use crate::registry::block_type;
 use crate::shortcode::shortcode_unautop;
 use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
-use crate::site_templates::template_part;
+use crate::site_templates::{plugin_part, template_part};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template_types::PART_AREAS;
 use crate::theme::Theme;
@@ -829,9 +829,11 @@ impl Renderer<'_> {
         let theme = self.context.theme;
         let other_theme = attr(block, "theme").is_some_and(|t| t != theme.slug().as_bytes());
         let site = self.context.site;
-        let found = attr(block, "slug")
-            .filter(|_| !other_theme)
-            .and_then(|slug| Some((slug, template_part(theme, site, slug)?)));
+        if other_theme {
+            return self.plugin_template_part(block);
+        }
+        let found =
+            attr(block, "slug").and_then(|slug| Some((slug, template_part(theme, site, slug)?)));
         let Some((slug, (content, area))) = found else {
             return Vec::new();
         };
@@ -865,6 +867,51 @@ impl Renderer<'_> {
             wrapper.as_bytes(),
             b">",
             &html,
+            b"</",
+            tag,
+            b">",
+        ]
+        .concat()
+    }
+
+    /// A `core/template-part` block of another theme, which core renders as
+    /// nothing, unless it names a plugin's own theme, `namespace/namespace`,
+    /// and a part of it: the site's saved part or an extension's, in the
+    /// element of its `tagName` (a `div` when none or not a tag) around
+    /// its blocks, as a store plugin's callback for the block renders them.
+    /// A part within itself is left out.
+    fn plugin_template_part(&mut self, block: &Block) -> Vec<u8> {
+        let theme = self.context.theme;
+        let (Some(theme_name), Some(slug)) = (attr(block, "theme"), attr(block, "slug")) else {
+            return Vec::new();
+        };
+        let id = [theme_name, b"//", slug].concat();
+        let found = plugin_part(theme, self.context.site, theme_name, slug);
+        let Some(content) = found.filter(|content| !is_empty_string(content)) else {
+            return Vec::new();
+        };
+        if self.open_parts.contains(&id) {
+            return Vec::new();
+        }
+        self.open_parts.push(id);
+        let html = self.render_top_level(&content);
+        self.open_parts.pop();
+        let tag = attr(block, "tagName")
+            .filter(|tag| is_tag_name(tag))
+            .unwrap_or(&b"div"[..]);
+        let wrapper = get_block_wrapper_attributes(
+            "core/template-part",
+            block.attrs.as_deref().unwrap_or_default(),
+            &[],
+            &theme.global,
+        );
+        [
+            b"<",
+            tag,
+            b" ",
+            wrapper.as_bytes(),
+            b">",
+            &replace(&html, b"]]>", b"]]&gt;"),
             b"</",
             tag,
             b">",

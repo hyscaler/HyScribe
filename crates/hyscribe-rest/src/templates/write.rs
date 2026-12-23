@@ -274,13 +274,12 @@ fn found(context: &Context, params: &Params, kind: Kind) -> Result<Template, Res
 fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let kind = kind_of(params);
     let template = found(context, params, kind)?;
-    if template.source == "plugin" {
+    let reverts = params.get("source") == Some(&text("theme"));
+    let stays = reverts && (template.wp_id == 0 || !template.has_theme_file);
+    if stays || template.source == "plugin" {
         return Err(RestError::not_ported());
     }
-    if params.get("source") == Some(&text("theme")) {
-        if template.wp_id == 0 || !template.has_theme_file {
-            return Err(RestError::not_ported());
-        }
+    if reverts {
         return Ok(plan(context, Write::Delete(template.wp_id), None));
     }
     let save = changes(context, params, kind, Some(&template))?;

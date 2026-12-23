@@ -290,6 +290,11 @@ impl RenderSite for Reads<'_> {
         .clone()
     }
 
+    fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.block_template_parts())
+    }
+
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.styles())

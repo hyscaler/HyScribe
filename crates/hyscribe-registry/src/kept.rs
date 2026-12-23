@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The key list and index kept in `hyscribe/registry/` (ADR 0024), verified again
-//! when read, and `state`, the highest serials accepted, so neither goes back.
+//! when read, `state`, the highest serials accepted, so neither goes back, and
+//! `checked`, the second they were last fetched from the registry.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -153,11 +154,13 @@ pub struct Verified<'a> {
     pub index: (&'a [u8], &'a [u8]),
     /// Their serials.
     pub serials: State,
+    /// The second they were fetched.
+    pub checked: u64,
 }
 
 /// Keeps a verified key list and index in place of the kept ones, unless
-/// either goes back; `state` is written last, so a failure leaves nothing
-/// that reads as accepted but was not.
+/// either goes back; `state` is written after them and `checked` last, so a
+/// failure leaves nothing that reads as accepted, or as fetched, but was not.
 pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
     let kept = state(folder)?;
     let serials = verified.serials;
@@ -169,12 +172,14 @@ pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
     }
     let (keys, signatures) = verified.keys;
     let state = serials.text();
+    let checked = format!("{}\n", verified.checked);
     let mut files = vec![("keys.json".to_string(), Some(keys))];
     let places = signatures.iter().zip(1..);
     files.extend(places.map(|(s, n)| (format!("keys.json.{n}.minisig"), s.as_deref())));
     files.push(("index.json".into(), Some(verified.index.0)));
     files.push(("index.json.minisig".into(), Some(verified.index.1)));
     files.push(("state".into(), Some(state.as_bytes())));
+    files.push(("checked".into(), Some(checked.as_bytes())));
     let written = private_dir(folder).and_then(|()| {
         files.iter().try_for_each(|(name, bytes)| match bytes {
             Some(bytes) => replace(&folder.join(name), bytes),
@@ -185,6 +190,15 @@ pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
         })
     });
     written.map_err(|e| format!("registry/ cannot be written: {e}"))
+}
+
+/// The second the kept key list and index were last fetched from the
+/// registry: none for files copied in by hand, or a `checked` that does not
+/// read.
+pub fn checked(folder: &Path) -> Option<u64> {
+    let bytes = file(folder, "checked", 32).ok()??;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    seconds(text.strip_suffix('\n')?)
 }
 
 #[cfg(test)]

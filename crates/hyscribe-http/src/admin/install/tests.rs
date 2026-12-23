@@ -406,7 +406,7 @@ const KNOWN: &str = r#"INSERT INTO wp_options (option_name, option_value, autolo
 async fn the_screens_answer_as_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -1064,4 +1064,31 @@ async fn the_password_check_keeps_the_login_limits() {
         limiter.record(None, &[(1, false)], crate::now());
     }
     refused().await;
+}
+
+/// A registry key's upload is checked against the key list fetched again
+/// when the site reaches the registry, however old the kept one; a site
+/// that does not reach it refuses one once its kept list is a day old.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_fetches_the_key_list_first() {
+    let bytes = package();
+    let signature = signed(&bytes, 11, "0.1.0");
+    let stale = "was not fetched in the last 24 hours and cannot be fetched now: the site does not fetch from the registry";
+    for outbound in [true, false] {
+        let test = Test::new(Setup { outbound, ..ON }).await;
+        let checked = test.home().join("registry/checked");
+        let upload = || test.upload(("hyscribe-test.hyx", &bytes), Some(&signature));
+        std::fs::write(&checked, "0\n").unwrap();
+        let (_, page) = upload().await;
+        assert_eq!(page.contains(stale), !outbound, "{page}");
+        std::fs::write(&checked, format!("{}\n", now())).unwrap();
+        let (_, page) = upload().await;
+        let shown = "is uploaded, signed by the plugin registry&#8217;s key ";
+        assert!(page.contains(shown), "{page}");
+        std::fs::write(&checked, "0\n").unwrap();
+        let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
+        assert_eq!(page.contains(stale), !outbound, "{page}");
+        let installed = test.home().join("plugins/hyscribe-test").exists();
+        assert_eq!(installed, outbound);
+    }
 }

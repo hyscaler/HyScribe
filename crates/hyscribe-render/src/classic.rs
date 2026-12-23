@@ -21,11 +21,13 @@ use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod inline_script;
+mod mods;
 mod navigation;
 mod search_form;
 mod sidebars;
 mod tags;
 
+pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 
@@ -53,6 +55,9 @@ pub struct Scope<'a> {
     pub theme_json: bool,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
+    /// Whether the theme supports a custom background that is not its
+    /// default, which `body_class()` shows; not served without the mods.
+    pub custom_background: &'a dyn Fn() -> Result<bool, Unserved>,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -166,14 +171,14 @@ impl Classic {
                 Some(kind) => named(args.first(), kind),
                 None => request.singular && args.first().is_none_or(Value::is_empty),
             },
-            "is_single" => match queried.filter(|_| kind != Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
-            "is_page" => match queried.filter(|_| kind == Some(b"page")) {
-                Some(post) => names_post(post, given)?,
-                None => false,
-            },
+            "is_single" => {
+                let single = queried.filter(|_| kind != Some(b"page"));
+                return single.map_or(Ok(false), |post| names_post(post, given));
+            }
+            "is_page" => {
+                let page = queried.filter(|_| kind == Some(b"page"));
+                return page.map_or(Ok(false), |post| names_post(post, given));
+            }
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
             "is_category" => names_archive_term(request, Taxonomy::Category, given),
@@ -251,7 +256,9 @@ impl Classic {
             "language_attributes" => language_attributes(site, args.first()),
             // `$css_class` is not ported.
             "body_class" if args.first().is_none_or(Value::is_empty) => {
-                let classes = body_classes(site, request, theme, supports("responsive-embeds"));
+                let background = (scope.custom_background)()?;
+                let embeds = supports("responsive-embeds");
+                let classes = body_classes(site, request, theme, (embeds, background));
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
             "wp_body_open" => {
@@ -315,6 +322,19 @@ impl Classic {
                 Ok(Value::String(
                     [prefix, self.unique_id.to_string().into()].concat(),
                 ))
+            }
+            // `the_custom_logo()` with the markup returned.
+            "get_custom_logo" if args.is_empty() => {
+                let options = ImageOptions::default();
+                let unlink = (scope.supports)("custom-logo/unlink-homepage-logo");
+                let theme = (site, request);
+                let logo = custom_logo(
+                    theme,
+                    (self.theme.1.as_str(), unlink),
+                    &self.loading,
+                    &options,
+                );
+                Ok(Value::String(logo))
             }
             "get_template_directory_uri" if args.is_empty() => {
                 Ok(Value::String(template_directory_uri(site, &self.theme.0)))
@@ -422,10 +442,10 @@ fn named(post_types: Option<&Value>, kind: &[u8]) -> bool {
     types.is_empty() || types.iter().any(|t| t == kind)
 }
 
-/// `(array) $arg`, each value as `strval()` gives it.
+/// `(array) $arg`, each value as `strval()` gives it; no caller passes null,
+/// as an empty argument names nothing.
 fn strings(arg: &Value) -> Vec<Vec<u8>> {
     match arg {
-        Value::Null => Vec::new(),
         Value::Array(values) => values.iter().map(|(_, v)| v.to_php_string()).collect(),
         one => vec![one.to_php_string()],
     }

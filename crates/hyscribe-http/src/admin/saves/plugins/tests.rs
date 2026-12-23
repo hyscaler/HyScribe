@@ -948,7 +948,7 @@ async fn activation_and_deactivation_answer_as_php() {
     use crate::admin::tests::{SAVES, location, page_of, send, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -958,7 +958,8 @@ async fn activation_and_deactivation_answer_as_php() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     for action in ["activate", "deactivate"] {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
         let uri = format!(
@@ -995,7 +996,7 @@ async fn a_deleted_plugin_is_deactivated_by_the_first_view() {
     use crate::admin::tests::{page_of, send};
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1012,7 +1013,8 @@ async fn a_deleted_plugin_is_deactivated_by_the_first_view() {
         .unwrap();
     write.commit().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
     let notice = "<code>gone/gone.php</code> has been deactivated due to an error: Plugin file does not exist.";
     let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
     assert_eq!(response.status(), 200);
@@ -1039,7 +1041,7 @@ async fn a_refused_activation_shows_its_reason() {
     use crate::admin::tests::{SAVES, location, page_of, send, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1056,7 +1058,8 @@ async fn a_refused_activation_shows_its_reason() {
         .unwrap();
     write.commit().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -1094,7 +1097,7 @@ async fn a_screen_activation_places_uploads() {
     use crate::admin::tests::{SAVES, location, send, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1111,7 +1114,8 @@ async fn a_screen_activation_places_uploads() {
         .unwrap();
     write.commit().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
     let public = plugins.path().join("hyscribe-test/public/assets");
     std::fs::create_dir_all(&public).unwrap();
     let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
@@ -1134,7 +1138,7 @@ async fn a_changed_sign_in_name_signs_the_user_out() {
     use crate::admin::tests::{SAVES, location, send, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1151,7 +1155,8 @@ async fn a_changed_sign_in_name_signs_the_user_out() {
         .unwrap();
     write.commit().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", Some(writer), dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
     let sessions = site.sessions.clone().unwrap();
     assert_eq!(sessions.count(1, crate::now()), 1);
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
@@ -1358,6 +1363,7 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
     DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335; \
     DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301; \
     DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
+    DELETE FROM wp_comments WHERE comment_ID = 7301; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
 /// Runs `sql` on the database `config` names.
@@ -1423,7 +1429,7 @@ async fn the_extension_runs_as_its_hooks_say() {
     use crate::admin::tests::{SAVES, location, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1436,7 +1442,8 @@ async fn the_extension_runs_as_its_hooks_say() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let folder = plugins.path().join("hyscribe-test");
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
@@ -1764,7 +1771,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1777,7 +1784,8 @@ async fn the_extension_s_admin_pages_are_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -1862,6 +1870,93 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
         seen += 1;
     }
+    // The block editor's assets of its own (SDK 0.9): the post editor's
+    // lines that enqueue them, in PHP's order.
+    let assets = |page: &str| {
+        let lines = page.lines();
+        let found = lines.filter(|line| {
+            // As `golden.sh` picks them.
+            [
+                "ext-editor-css",
+                "ext-editor-js",
+                "ext-admin-css",
+                "ext-admin-js",
+            ]
+            .iter()
+            .any(|id| line.contains(id))
+        });
+        found.collect::<Vec<_>>().join("\n")
+    };
+    let mut editors = 0;
+    for line in golden
+        .lines()
+        .filter(|line| line.starts_with("x28editor\t"))
+    {
+        let [_, path, _, status, lines] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(lines)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{path}");
+        let ours = assets(&page_of(response).await);
+        assert!(ours.contains("ext-editor-js"), "{ours}");
+        assert_eq!(ours, assets(&php), "{path}");
+        editors += 1;
+    }
+    assert_eq!(editors, 1);
+    // The media modal its `admin_enqueue_scripts` enqueues (SDK 0.9), with
+    // and without a post, and its page asked with arguments of its own.
+    for (variant, hooks) in [
+        ("x31media", "media"),
+        ("x31mediapost", "media-post"),
+        ("x31path", "off"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        if hooks == "off" {
+            delete_option(&mut write, "ext_hooks").await.unwrap();
+        } else {
+            let asked = Value::String(hooks.as_bytes().to_vec());
+            update_option(&mut write, "ext_hooks", &asked, None)
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        let line = golden.lines().find(|line| line.starts_with(variant));
+        let [_, path, _, status, page] = line.unwrap().split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{variant}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let ours = page_of(response).await;
+        same(&compared(&php), &compared(&ours), variant);
+        seen += 1;
+    }
+    // On a screen the browser isolates, its modal uploads through a frame.
+    for (hooks, framed) in [("media", true), ("off", false)] {
+        let mut write = writer.begin().await.unwrap();
+        let asked = Value::String(hooks.into());
+        update_option(&mut write, "ext_hooks", &asked, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let request = axum::http::Request::builder()
+            .uri("/hs-admin/media-new")
+            .header(axum::http::header::HOST, "localhost:8081")
+            .header(axum::http::header::USER_AGENT, "Chrome/137.0.0.0")
+            .header(axum::http::header::COOKIE, &cookies)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let served = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+        let response = served.await.unwrap();
+        assert!(response.headers().contains_key("document-isolation-policy"));
+        let page = page_of(response).await;
+        assert_eq!(page.contains("media-frame-upload"), framed, "{hooks}");
+    }
     // Its page's load action (SDK 0.8): wp_die() and wp_safe_redirect().
     for line in golden.lines().filter(|line| line.starts_with("x29")) {
         let [variant, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
@@ -1884,7 +1979,7 @@ async fn the_extension_s_admin_pages_are_php_s() {
         same(&compared(&php), &compared(&ours), variant);
         seen += 1;
     }
-    assert_eq!(seen, 16);
+    assert_eq!(seen, 19);
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
@@ -1894,6 +1989,8 @@ async fn the_extension_s_admin_pages_are_php_s() {
     assert_eq!(unknown.status(), 501);
     let more = "/hs-admin/admin?page=hyscribe-test-top&x=1";
     assert_eq!(live(&site, more, &cookies).await.status(), 200);
+    let notpage = live(&site, "/hs-admin/admin?path=%2Fhome", &cookies).await;
+    assert_eq!(notpage.status(), 501);
     // Under another menu, its parent is that menu's, whose page it is not:
     // refused, as `user_can_access_admin_page()` refuses it.
     let refused = live(&site, "/hs-admin/tools?page=hyscribe-test", &cookies).await;
@@ -1902,7 +1999,8 @@ async fn the_extension_s_admin_pages_are_php_s() {
     // to the editor.
     let folder = "http://127.0.0.1:8081/blog";
     let (site, cookies) =
-        crate::admin::tests::logged_in_at("wordpress_saves", dir.path(), folder).await;
+        crate::admin::tests::logged_in_at(hyscribe_testkit::saves::name(), dir.path(), folder)
+            .await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let site = site.with_extensions(plugins.path(), plugins.path());
     let site = std::sync::Arc::new(site.with_writer(open().await));
@@ -1921,6 +2019,161 @@ async fn the_extension_s_admin_pages_are_php_s() {
     let asked = "/blog/hs-admin/upload?page=hyscribe-test-admin";
     assert_eq!(live(&site, asked, &cookies).await.status(), 500);
     crate::admin::media::tests::as_role(&config, "administrator").await;
+}
+
+/// The files under `folder`, as paths within it, sorted.
+fn files_under(folder: &Path) -> Vec<String> {
+    fn walk(at: &Path, within: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let name = format!("{within}{}", entry.file_name().to_string_lossy());
+            match entry.path().is_dir() {
+                true => walk(&entry.path(), &format!("{name}/"), found),
+                false => found.push(name),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(folder, "", &mut found);
+    found.sort();
+    found
+}
+
+/// A file upload to `async-upload.php`: the picture `small.jpg` as
+/// `async-upload` with `fields` beside it.
+async fn uploaded(
+    site: &std::sync::Arc<crate::Site>,
+    cookies: &str,
+    fields: &[(&str, &str)],
+) -> axum::response::Response {
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/small.jpg");
+    let mut body = b"--BOUNDARY\r\nContent-Disposition: form-data; name=\"async-upload\"; filename=\"small.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+    body.extend_from_slice(picture);
+    for (key, value) in fields {
+        let field = format!(
+            "\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}"
+        );
+        body.extend_from_slice(field.as_bytes());
+    }
+    body.extend_from_slice(b"\r\n--BOUNDARY--\r\n");
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-admin/async-upload")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, cookies)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "multipart/form-data; boundary=BOUNDARY",
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap();
+    tower::ServiceExt::oneshot(crate::live(site.clone()), request)
+        .await
+        .unwrap()
+}
+
+/// A file posted as a downloadable one goes where the plugin's `upload_dir`
+/// and `wp_unique_filename` filters send it, as PHP sends it
+/// (`upload-dir.tsv` of `reference/upload-dir/golden.sh`), and into no
+/// folder the manifest does not grant: the same filters aiming outside
+/// leave the upload where it would have gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloadable_file_goes_where_the_filters_say() {
+    use crate::admin::tests::{SAVES, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let media = session_nonce(&site, &cookies, "media-form").await;
+    let set = async |name: &str, value: &str| {
+        let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+        write.commit().await.unwrap();
+    };
+    let golden = include_str!("../../../../tests/golden/upload-dir.tsv");
+    let cases: Vec<_> = include_str!("../../../../../../reference/upload-dir/cases.list")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert_eq!(cases.len(), golden.lines().count());
+    let uploads = dir.path().join("uploads");
+    for (case, line) in cases.iter().zip(golden.lines()) {
+        let [number, status, files, rows] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (flat, form) = case.split_once('\t').unwrap();
+        set("ext_hooks", "downloads").await;
+        set(
+            "uploads_use_yearmonth_folders",
+            if flat == "flat" { "0" } else { "1" },
+        )
+        .await;
+        let mut fields: Vec<(&str, &str)> =
+            form.split('&').filter_map(|p| p.split_once('=')).collect();
+        fields.push(("_wpnonce", &media));
+        let response = uploaded(&site, &cookies, &fields).await;
+        assert_eq!(response.status().as_str(), status, "case {number}");
+        let body = crate::admin::tests::page_of(response).await;
+        let now = hyscribe_render::date::format_unix(
+            "Y/m/",
+            crate::now(),
+            hyscribe_render::date::Zone::Utc,
+        );
+        let made = files_under(&uploads).join(" ").replace(&now, "%ym%/");
+        assert_eq!(made, files, "case {number}");
+        // The attachment's URL is the golden's GUID.
+        let guid = rows
+            .split(';')
+            .next()
+            .unwrap()
+            .split('|')
+            .nth(1)
+            .unwrap_or_default();
+        let url = guid.replace("%ym%/", &now);
+        assert!(
+            body.contains(&url.replace('/', "\\/")),
+            "case {number}: {url} in {body}"
+        );
+        std::fs::remove_dir_all(&uploads).unwrap();
+        std::fs::create_dir_all(&uploads).unwrap();
+    }
+    // A filter that aims at a folder the manifest does not grant.
+    set("ext_hooks", "downloads-bad").await;
+    set("uploads_use_yearmonth_folders", "1").await;
+    let mut fields = vec![
+        ("action", "upload-attachment"),
+        ("name", "small.jpg"),
+        ("type", "downloadable_product"),
+    ];
+    fields.push(("_wpnonce", &media));
+    let response = uploaded(&site, &cookies, &fields).await;
+    assert_eq!(response.status(), 200);
+    let now =
+        hyscribe_render::date::format_unix("Y/m/", crate::now(), hyscribe_render::date::Zone::Utc);
+    assert_eq!(
+        files_under(&uploads),
+        [format!("{now}small-100x90.jpg"), format!("{now}small.jpg")]
+    );
 }
 
 /// A POST of `body` through the router that reloads the site.
@@ -1972,7 +2225,7 @@ async fn the_extension_s_settings_save_as_php() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -1985,7 +2238,8 @@ async fn the_extension_s_settings_save_as_php() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -2070,7 +2324,7 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2083,7 +2337,8 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -2098,7 +2353,11 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     let golden = include_str!("../../../../tests/golden/extension-admin.tsv");
     let note = "ext_note=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+";
     let mut seen = 0;
-    for line in golden.lines().filter(|line| line.starts_with("x31")) {
+    let elsewhere = ["x31media", "x31path"];
+    let forms = |line: &&str| {
+        line.starts_with("x31") && !elsewhere.iter().any(|other| line.starts_with(other))
+    };
+    for line in golden.lines().filter(forms) {
         let [variant, path, role, status, php] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };
@@ -2177,7 +2436,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2198,7 +2457,8 @@ async fn the_extension_s_rest_routes_are_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let recorder = std::sync::Arc::new(crate::mail::tests::Recorder::default());
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let (site, _) = site.with_mail(&Default::default(), recorder.clone());
@@ -2376,7 +2636,11 @@ async fn the_extension_s_rest_routes_are_php_s() {
 /// where the extension read the client's address or a cookie.
 fn own_headers(case: &hyscribe_testkit::RestCase) -> Vec<String> {
     let mut php = case.headers.clone();
-    let reads = ["/ext/v1/form", "/ext/v1/basics/request"];
+    let reads = [
+        "/ext/v1/form",
+        "/ext/v1/basics/request",
+        "/ext/store/whoami",
+    ];
     let reads = reads.iter().any(|route| case.target.contains(route));
     if reads && !php.iter().any(|line| line.starts_with("cache-control")) {
         php.extend(headers::NOCACHE.map(String::from));
@@ -2499,7 +2763,7 @@ async fn user_meta_follows_the_visitor_rule() {
     use crate::tests::private_views;
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2523,14 +2787,15 @@ async fn user_meta_follows_the_visitor_rule() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, admin, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, admin, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &admin).await.status(), 302);
     let variant = async |author_archives: bool, public_users: bool| {
-        let (site, _) = logged_in("wordpress_saves", dir.path()).await;
+        let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
         let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
         let site = site
             .with_extensions(plugins.path(), plugins.path())
@@ -2665,7 +2930,7 @@ async fn scoped_reads_answer_as_the_interfaces() {
     use crate::tests::private_views;
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2690,13 +2955,14 @@ async fn scoped_reads_answer_as_the_interfaces() {
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let (site, admin, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, admin, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &admin).await.status(), 302);
-    let (site, _) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let site = std::sync::Arc::new(
         site.with_extensions(plugins.path(), plugins.path())
@@ -2822,7 +3088,8 @@ async fn replayed_reads(
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -2882,6 +3149,154 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
 }
 
+/// The post IDs a page lists, by its post template's classes, or a feed's,
+/// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
+fn listed(url: &str, page: &str) -> String {
+    let ids: Vec<&str> = match url.contains("feed=") {
+        true => page
+            .split("<guid isPermaLink=\"false\">")
+            .skip(1)
+            .filter_map(|rest| rest.split('<').next()?.rsplit_once("?p="))
+            .map(|(_, id)| id)
+            .collect(),
+        false => page
+            .split("wp-block-post post-")
+            .skip(1)
+            .filter_map(|rest| rest.split(' ').next())
+            .collect(),
+    };
+    ids.join(",")
+}
+
+/// The test extension changes the main query through typed calls as the
+/// plugin it stands in for changes it in PHP, its SQL included
+/// (`reference/main-query/golden.sh`): the posts listed and the pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_main_query_changes_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/main-query/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/main-query.tsv");
+    let mut seen = 0;
+    for row in golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+    {
+        let state = if row[0] == "-" { "" } else { row[0] };
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &value, None)
+            .await
+            .unwrap();
+        // A state `sticky-<name>` is `<name>` with post 856 sticky.
+        let sticky = match state.starts_with("sticky-") {
+            true => vec![(Key::Int(0), Value::Int(856))],
+            false => Vec::new(),
+        };
+        update_option(&mut write, "sticky_posts", &Value::Array(sticky), None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let response = live(&site, row[1], "").await;
+        let what = format!("{} {}", row[0], row[1]);
+        assert_eq!(response.status().as_str(), row[2], "{what}");
+        let page = page_of(response).await;
+        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        // What `get()` answers and which conditional tags hold.
+        if state == "vars" {
+            let mut write = writer.begin().await.unwrap();
+            let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+            let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+            drop(write);
+            assert_eq!(got, row[5], "{what}");
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+        let php = crate::tests::as_hyscribe(php);
+        assert!(
+            page == php,
+            "{what}: {}",
+            crate::tests::first_difference(&php, &page)
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 38);
+    // A var `WP_Query` reads that the site does not serve is refused.
+    let mut write = writer.begin().await.unwrap();
+    let probe = Value::String(b"probe".to_vec());
+    update_option(&mut write, "ext_catalog", &probe, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    let mut write = writer.begin().await.unwrap();
+    let ran = hyscribe_write::options::get_option(&mut write, "ext_ran").await;
+    let ran = String::from_utf8(ran.unwrap().to_php_string()).unwrap();
+    drop(write);
+    let refused = "Err(SdkError::Invalid(\"s is not served on the main query\"))";
+    assert!(ran.contains(refused), "{ran}");
+    // A failed read of the terms a `tax_query` names fails the page.
+    let mut write = writer.begin().await.unwrap();
+    let terms = Value::String(b"terms".to_vec());
+    update_option(&mut write, "ext_catalog", &terms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    // The page view's own reads of the terms fail it first; the hooks' read,
+    // which a request with its extensions makes after those, fails the call
+    // and the list.
+    let now = site.reloaded().await.unwrap();
+    let running = crate::extensions::request(&now, false);
+    let per_request = crate::Site { running, ..now };
+    raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
+    assert_eq!(live(&site, "/", "").await.status(), 500);
+    let flags = crate::extensions::main_query::Flags {
+        feed: false,
+        search: false,
+        paged: false,
+        front: true,
+        date: false,
+        archive: false,
+        kinds: Vec::new(),
+    };
+    let asked = std::collections::HashMap::new();
+    let mut query = hyscribe_model::PostQuery::default();
+    let change = crate::extensions::main_query::change;
+    assert!(
+        change(&per_request, &asked, &flags, &mut query)
+            .await
+            .is_err()
+    );
+    let listed = crate::list(
+        &per_request,
+        &asked,
+        false,
+        (hyscribe_model::PostQuery::default(), Default::default()),
+        None,
+    )
+    .await;
+    assert!(listed.is_err());
+    raw_sql(&config, "RENAME TABLE wp_terms_gone TO wp_terms").await;
+    let dropped = "DROP TABLE wp_ext_lookup".to_string();
+    hyscribe_testkit::writes::run_sql(&config, dropped)
+        .await
+        .unwrap();
+}
+
 /// The test extension reads posts' content as the plugin it stands in for
 /// renders it in PHP (`reference/content-reads/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
@@ -2926,7 +3341,7 @@ async fn the_extension_s_content_reads_are_php_s() {
 async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
@@ -2944,7 +3359,7 @@ async fn the_extension_s_front_end_urls_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2957,7 +3372,8 @@ async fn the_extension_s_front_end_urls_are_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -3045,7 +3461,7 @@ async fn the_extension_s_lifecycle_hooks_are_php_s() {
     use crate::admin::tests::{SAVES, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3058,7 +3474,8 @@ async fn the_extension_s_lifecycle_hooks_are_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -3122,7 +3539,7 @@ async fn query_vars_reach_a_head_without_front_hooks() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3135,7 +3552,8 @@ async fn query_vars_reach_a_head_without_front_hooks() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let manifest = MANIFEST.replace("\"parse_request\", \"template_redirect\", ", "");
     assert_ne!(manifest, MANIFEST);
     let installed = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
@@ -3220,7 +3638,7 @@ async fn the_extension_s_script_modules_print_as_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3233,7 +3651,8 @@ async fn the_extension_s_script_modules_print_as_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -3264,7 +3683,7 @@ async fn a_configured_secret_key_signs_for_plugins() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3277,7 +3696,8 @@ async fn a_configured_secret_key_signs_for_plugins() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let mut salts = site.salts.clone();
     let key = hyscribe_config::Secret::new("A key the oracle stores.");
@@ -3378,7 +3798,7 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3393,7 +3813,8 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -3508,7 +3929,7 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     use crate::admin::tests::{SAVES, location, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3527,7 +3948,8 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let folder = plugins.path().join("hyscribe-test");
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
@@ -3611,7 +4033,10 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert!(location(&act("activate").await).contains("error=true"));
     // An own table whose name ends as another installation's core table's.
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
-    let shop = manifest.replace("own = [\"ext_log\"]", "own = [\"shop_links\"]");
+    let shop = manifest.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"shop_links\"]",
+    );
     std::fs::write(folder.join("hyscribe.ext.toml"), shop).unwrap();
     crate::extensions::tests::approve_every(&installed::find(plugins.path(), FILE).unwrap());
     raw_sql(
@@ -3657,7 +4082,7 @@ async fn a_declared_index_is_added_at_activation() {
     use crate::admin::tests::{SAVES, location, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3678,8 +4103,13 @@ async fn a_declared_index_is_added_at_activation() {
     };
     let dir = tempfile::tempdir().unwrap();
     let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
-    let (site, cookies, plugins) =
-        served_with("wordpress_saves", writer, dir.path(), &manifest).await;
+    let (site, cookies, plugins) = served_with(
+        hyscribe_testkit::saves::name(),
+        writer,
+        dir.path(),
+        &manifest,
+    )
+    .await;
     let asks = "/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php";
     let screen = page_of(live(&site, asks, &cookies).await).await;
     assert!(screen.contains("Indexes it adds to WordPress"), "{screen}");
@@ -3735,7 +4165,7 @@ async fn the_extension_s_statements_run_end_to_end() {
     use crate::admin::tests::{SAVES, location, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -3754,8 +4184,13 @@ async fn the_extension_s_statements_run_end_to_end() {
     // The statements' time is the call's: a loaded database must not end the
     // activation at the default 50 ms.
     let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
-    let (site, cookies, plugins) =
-        served_with("wordpress_saves", writer, dir.path(), &manifest).await;
+    let (site, cookies, plugins) = served_with(
+        hyscribe_testkit::saves::name(),
+        writer,
+        dir.path(),
+        &manifest,
+    )
+    .await;
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
         let uri = format!(
@@ -3900,7 +4335,10 @@ async fn the_extension_s_statements_run_end_to_end() {
         // A value only the server's conversion checks is refused with a reason of its own.
         if cells[8] != "refused" {
             assert_eq!(
-                error.replace("wordpress_saves.", "wordpress."),
+                error.replace(
+                    &format!("{}.", hyscribe_testkit::saves::name()),
+                    "wordpress."
+                ),
                 php[2],
                 "{name}"
             );
@@ -3925,7 +4363,8 @@ async fn the_extension_s_statements_run_end_to_end() {
             .map(|cell| Value::String(cell.as_bytes().to_vec()))
             .collect();
         let answered = filter("ext_db", "shape", args).await;
-        let answered = answered.replace("wordpress_saves.", "wordpress.");
+        let scratch = format!("{}.", hyscribe_testkit::saves::name());
+        let answered = answered.replace(&scratch, "wordpress.");
         let golden = php.next().unwrap();
         let (name, shown) = golden.split_once('\t').unwrap();
         assert_eq!((cells[0], answered.as_str()), (name, shown));
@@ -3995,7 +4434,7 @@ async fn the_extension_s_account_holds_its_grants() {
     use crate::admin::tests::{SAVES, location, page_of, session_nonce};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     let root = hyscribe_config::Database {
@@ -4018,7 +4457,8 @@ async fn the_extension_s_account_holds_its_grants() {
     let accounts = writer.as_ref().unwrap().accounts(&root).await.unwrap();
     let name = accounts.name("hyscribe-test");
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let (site, cookies, plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     // A loaded machine's DDL and connections may take more than 50 ms.
     let manifest = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
     let roomy = std::fs::read_to_string(&manifest).unwrap()
@@ -4070,6 +4510,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // scoped tables (`options`, `postmeta`, `usermeta`, `users`) not at all.
     let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.extend(own.map(|privilege| format!("wp_ext_lookup {privilege}")));
     whole.push("wp_posts SELECT of 22 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));
@@ -4086,8 +4527,15 @@ async fn the_extension_s_account_holds_its_grants() {
             .filter(|item| *item != refused)
             .map(|item| format!("&approve%5B%5D={}", text(&urlencode(item.as_bytes()))))
             .collect();
+        // The page a page permission was shown holding: none.
+        let pages: String = all
+            .iter()
+            .filter(|item| *item != refused)
+            .filter_map(|item| item.strip_prefix(hyscribe_ext::decisions::PAGES))
+            .map(|option| format!("&page%5Btemplates.pages%3A{option}%5D=0"))
+            .collect();
         let nonce = session_nonce(site, &cookies, &format!("plugin-permissions_{FILE}")).await;
-        let body = format!("_wpnonce={nonce}&package={sha}&pwd={password}{approve}");
+        let body = format!("_wpnonce={nonce}&package={sha}&pwd={password}{approve}{pages}");
         let uri = "/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php";
         // Through the router that reloads the site, as `serve` serves it.
         let request = axum::http::Request::builder()
@@ -4255,6 +4703,9 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod headers;
+/// The Users screen's hooks and the `illegal_user_logins` filter of the test
+/// extension, against PHP's (`reference/plugins/users-golden.sh`).
+mod users;
 /// The test extension's post types and taxonomies are served as PHP serves
 /// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
@@ -4263,7 +4714,7 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     use sha2::{Digest, Sha256};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -4278,7 +4729,8 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -4456,7 +4908,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     use crate::admin::tests::{SAVES, page_of};
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -4509,7 +4961,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     };
     hooks(Some("blocks")).await;
     let (site, _, plugins) = served_full(
-        "wordpress_saves",
+        hyscribe_testkit::saves::name(),
         Some(open().await),
         dir.path(),
         (MANIFEST, true),
@@ -4561,4 +5013,246 @@ fn faults_are_described_for_the_screen() {
     }
     let long = described(Fault::Trap("x".repeat(REASON_LIMIT + 50)));
     assert_eq!(long.len(), "it trapped: ".len() + REASON_LIMIT);
+}
+
+/// The taxonomies an extension registers in `init` from a transient and its
+/// own table, and which of them exist after each change, are PHP's
+/// (`reference/plugins/init-golden.sh`): a change of the transient shows at
+/// the next request, one of the table once the host has heard of a write
+/// (here another process's, through the stamp file of the object cache).
+#[tokio::test(flavor = "multi_thread")]
+async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let execute = async |sql: &str| crate::tests::private_views::execute(&config, sql).await;
+    execute(include_str!("../../../../../../reference/plugins/init.sql")).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let taxonomies = Value::String(b"taxonomies".to_vec());
+    update_option(&mut write, "ext_init", &taxonomies, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    // Another process's write is told by the stamp file, which the object
+    // cache keeps whether it is on or not.
+    let stamp = dir.path().join("object-cache.stamp");
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    db.configure_cache(Some(hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(stamp.clone()),
+        clock: std::time::Instant::now,
+    }));
+    let touch = |state: &str| {
+        let made = dir.path().join("stamp.new");
+        std::fs::write(&made, state).unwrap();
+        std::fs::rename(&made, &stamp).unwrap();
+    };
+    let golden = include_str!("../../../../tests/golden/extension-init.tsv");
+    let states = include_str!("../../../../../../reference/plugins/init-states.list");
+    let mut failures = Vec::new();
+    let mut seen = 0;
+    for (state, sql) in states
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('\t'))
+    {
+        execute(sql).await;
+        let rows: Vec<_> = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|row| row[0] == state)
+            .collect();
+        let observed = async |row: &Vec<&str>| {
+            let response = live(&site, row[1], "").await;
+            let status = response.status().as_str().to_string();
+            let page = page_of(response).await;
+            if row[1].starts_with("/?rest_route=") {
+                let names: Vec<&str> = page
+                    .split("\"slug\":\"")
+                    .skip(1)
+                    .filter_map(|part| part.split('"').next())
+                    .collect();
+                return (status, names.join(","), String::new());
+            }
+            let title = page.find("<title>").unwrap();
+            let title = page.get(title..page.find("</title>").unwrap() + 8).unwrap();
+            (status, title.to_string(), body_tag(&page))
+        };
+        let expected = |row: &Vec<&str>| {
+            let hex = |text: &str| String::from_utf8(hyscribe_testkit::unhex(text)).unwrap();
+            let mut first = hex(row[3]);
+            let second = hex(row[4]);
+            // The REST API lists core's taxonomies only, not an extension's,
+            // which PHP lists with `show_in_rest`.
+            if row[1].starts_with("/?rest_route=") {
+                let core: Vec<&str> = first
+                    .split(',')
+                    .filter(|name| !name.starts_with("ext_"))
+                    .collect();
+                first = core.join(",");
+            }
+            (row[2].to_string(), first, second)
+        };
+        touch(state);
+        for row in rows {
+            seen += 1;
+            let ours = observed(&row).await;
+            if ours != expected(&row) {
+                failures.push(format!("{state} {}: {ours:?}", row[1]));
+            }
+        }
+    }
+    db.configure_cache(None);
+    assert_eq!(seen, golden.lines().count());
+    assert_eq!(failures, Vec::<String>::new());
+}
+
+/// The test extension's store routes (SDK 0.9), each role logged in as its
+/// own user of `reference/rest/users.sql`, as PHP answers
+/// `reference/rest/own-nonce.list`: its own nonce, sent as `Nonce`, keeps the
+/// logged in user on its `[rest] own_nonce` namespace as core's does, a
+/// request with neither is a visitor's, a bad one of its own changes
+/// nothing core's keeps, and its namespace index is core's. A visitor's
+/// nonces of its `guest_nonces` actions follow the session it names, its
+/// others and a logged in user's stay theirs, and a token's HMAC is 32 bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_store_s_own_nonce_is_php_s() {
+    use crate::admin::tests::{SAVES, logged_in, nonce_of, session_nonce};
+    use crate::tests::private_views;
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(users.to_string()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &admin).await.status(), 302);
+    let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let site = site
+        .with_extensions(plugins.path(), plugins.path())
+        .with_writer(open().await);
+    let site = std::sync::Arc::new(site);
+    let mut who = std::collections::BTreeMap::new();
+    let own = rest_body(&site, "/?rest_route=/ext/store/nonce", ("", "")).await;
+    who.insert("visitor", (0, String::new(), String::new(), own));
+    let roles = [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("author", "author", 702),
+        ("contributor", "contributor", 703),
+        ("subscriber", "subscriber", 704),
+    ];
+    for (role, login, user) in roles {
+        let cookies = match user {
+            1 => admin.clone(),
+            _ => private_views::logged_in(&site, login).await,
+        };
+        let nonce = nonce_of(&site, &cookies, user, "wp_rest").await;
+        let target = "/?rest_route=/ext/store/nonce";
+        let own = rest_body(&site, target, (&cookies, &nonce)).await;
+        assert_eq!(
+            own,
+            format!("\"{}\"", nonce_of(&site, &cookies, user, "ext_store").await)
+        );
+        who.insert(role, (user, cookies, nonce, own));
+    }
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/own-nonce.tsv");
+    let mut seen = 0;
+    for case in hyscribe_testkit::rest_cases(golden) {
+        let (user, cookies, nonce, own) = &who[case.who.as_str()];
+        let mut request = axum::http::Request::builder()
+            .method(case.method.as_str())
+            .uri(&case.target)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+        if !cookies.is_empty() {
+            request = request.header(axum::http::header::COOKIE, cookies);
+            if !case.flag("nononce") {
+                request = request.header("x-wp-nonce", nonce);
+            }
+        }
+        if case.flag("ownnonce") {
+            request = request.header("nonce", own.trim_matches('"'));
+        }
+        if case.flag("badnonce") {
+            request = request.header("nonce", "0000000000");
+        }
+        let response = tower::ServiceExt::oneshot(
+            crate::live(site.clone()),
+            request.body(axum::body::Body::empty()).unwrap(),
+        );
+        let response = response.await.unwrap();
+        let what = format!(
+            "{} {} {} {}",
+            case.who, case.method, case.target, case.flags
+        );
+        assert_eq!(response.status().as_u16(), case.status, "{what}");
+        let masks = match nonce.is_empty() {
+            true => Vec::new(),
+            false => crate::rest::tests::sent_nonces(&site, *user, cookies, nonce).await,
+        };
+        let headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = crate::rest::tests::unnonced(value.to_str().unwrap(), &masks);
+                (name.to_string(), value)
+            })
+            .collect();
+        assert_eq!(
+            hyscribe_testkit::rest_headers(&headers),
+            own_headers(&case),
+            "{what}"
+        );
+        let ours = crate::admin::tests::page_of(response).await;
+        let php = String::from_utf8(case.body.clone()).unwrap();
+        if !crate::rest::tests::listed_like(&php, &ours) {
+            assert_eq!(ours, php, "{what}");
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 6 * 11);
 }

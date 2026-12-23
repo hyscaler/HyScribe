@@ -13,3 +13,8 @@
 /?page_id=958
 /?p=1
 /?p=999999
+# The template parts of the plugin: its parts, the blocks that find none,
+# and the part the site saved its own of.
+/?page_id=984
+/?page_id=985
+/?page_id=986

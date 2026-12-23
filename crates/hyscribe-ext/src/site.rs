@@ -5,7 +5,7 @@
 //! carry, which cross as `Val`s. Nothing here checks a
 //! grant; the host has, before it calls any of these.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hyscribe_phpser::Value;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
@@ -446,11 +446,19 @@ pub trait Site: Send + Sync {
         caps: &[(String, bool)],
     ) -> Result<bool, String>;
     /// `add_role( $role, $display_name, get_role( $from )->capabilities )`,
-    /// the capabilities as stored: false when it exists or `from` does not.
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String>;
+    /// the capabilities as stored: false when it exists, `from` does not, or
+    /// `from` holds a capability not among `only` when it is given.
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String>;
     /// Each capability `role` holds that `from` holds too given `from`'s
-    /// value: false for either missing.
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String>;
+    /// value: false for either missing, or a capability it would change not
+    /// among `only` when it is given.
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String>;
     /// `remove_role( $role )`: false for no such role.
     fn remove_role(&self, role: &str) -> Result<bool, String>;
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a
@@ -523,10 +531,14 @@ pub trait Site: Send + Sync {
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
-    /// `wp_create_nonce( $action )`.
-    fn create_nonce(&self, action: &str) -> String;
-    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails.
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8;
+    /// `wp_create_nonce( $action )`, made for `guest` in place of a
+    /// visitor's user 0 where the extension named one for the action, as a
+    /// `nonce_user_logged_out` filter answers; a logged in user's own ID
+    /// whatever it is.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String;
+    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails; for
+    /// `guest` as [`Site::create_nonce`].
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8;
     /// `_x( $text, $context, $domain )` in the extension's text domain, or
     /// `__()` without a context.
     fn translate(&self, domain: &str, text: &str, context: Option<&str>) -> String;
@@ -565,6 +577,9 @@ pub trait Site: Send + Sync {
     fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
+    /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen
+    /// (SDK 0.9): once a request, an error elsewhere.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
     fn set_script_translations(
         &self,
@@ -653,6 +668,12 @@ pub trait Site: Send + Sync {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered>;
+    /// How many writes and table changes the extension `slug`'s statements
+    /// and `dbDelta()`, `DROP` and `TRUNCATE` of its own tables made on this
+    /// host so far, and the writes other HyScribe processes of the
+    /// installation made (the object cache's stamp file): what an `init`
+    /// that read its own tables is loaded again by when it changes.
+    fn writes(&self, slug: &str) -> u64;
     /// Opens a transaction of the extension `slug`'s, which every database
     /// call runs in until it is committed or rolled back.
     fn begin(&self, slug: &str) -> Result<Begun, String>;
@@ -681,6 +702,15 @@ pub trait Site: Send + Sync {
     /// A read of an attachment, or a post's thumbnail, as a visitor sees
     /// it, answered as PHP answers it.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+    /// Whether the main query serves `$query->set( $name, $value )` on
+    /// `pre_get_posts` (ADR 0033): why not, for a var or a value it cannot
+    /// run as PHP does, given the vars the query holds so far.
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &BTreeMap<String, Value>,
+    ) -> Result<(), String>;
     /// `bytes`, a file of the extension's package, written as `target`
     /// within the uploads folder where no file is there: whether it was.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;

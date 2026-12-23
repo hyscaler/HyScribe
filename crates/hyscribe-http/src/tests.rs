@@ -1607,7 +1607,7 @@ fn with_hyscribe(feed: &str) -> String {
 async fn feeds_with_a_site_icon_match_php() {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -2780,6 +2780,33 @@ async fn search_feeds_are_not_sorted_by_relevance() {
             .order
             .is_empty()
     );
+}
+
+/// A repeated search answers both its page and its count from the object
+/// cache, including when the first page is short enough to give the count.
+#[tokio::test]
+async fn a_repeated_search_reads_both_statements_from_the_cache() {
+    let site = fixture_site(None).await;
+    let _cache = hyscribe_testkit::cache::on(&site.db).await;
+    let query = HashMap::from([("s".to_string(), "hello".to_string())]);
+    let posts = post_query(&site, &query, false, vec![], false);
+    let read = || {
+        list(
+            &site,
+            &query,
+            false,
+            (posts.clone(), Resolved::default()),
+            None,
+        )
+    };
+    let (first, _) = read().await.unwrap();
+    assert_eq!(first.request.posts.len(), 1);
+    assert_eq!(first.request.found_posts, 1);
+    let hits = site.db.cache_stats().hits;
+    let (second, _) = read().await.unwrap();
+    assert_eq!(site.db.cache_stats().hits, hits + 2);
+    assert_eq!(second.request.posts, first.request.posts);
+    assert_eq!(second.request.found_posts, first.request.found_posts);
 }
 
 /// parse_search() runs only for a search with something in it, so an
@@ -4408,7 +4435,7 @@ async fn theme_test_data_pages_match_php() {
 async fn assert_ttd_pages(list: &str, golden: &str, clock: i64, known: &str) {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
@@ -4419,7 +4446,7 @@ async fn assert_ttd_pages(list: &str, golden: &str, clock: i64, known: &str) {
         .await
         .unwrap();
     let hashed = Some((list, clock));
-    assert_listed_pages("wordpress_saves", golden, hashed, known).await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, hashed, known).await;
     assert_eq!(golden.lines().count(), 747);
 }
 
@@ -4504,7 +4531,7 @@ async fn a_page_view_writes_the_classic_menu_fallback() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
@@ -4555,7 +4582,7 @@ async fn the_stylesheet_option_picks_the_theme() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4603,7 +4630,7 @@ async fn a_page_view_writes_the_default_fallback() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4661,7 +4688,7 @@ async fn edited_site_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4681,7 +4708,7 @@ async fn edited_site_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/pages-site-edits.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 12);
     // Options without posts: the global styles post cannot be read.
     let broken = "CREATE TABLE broken_options AS SELECT * FROM wp_options";
@@ -4718,14 +4745,14 @@ async fn bundled_pattern_urls_follow_the_site() {
 async fn folder_pages_match_php() {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
     let golden = include_str!("../tests/golden/pages-folder.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 38);
     // The canonical address itself is served, as PHP does (its body names
     // the oracle's root content URL, so it is not in the golden).
@@ -4849,7 +4876,7 @@ async fn commenter_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4869,7 +4896,7 @@ async fn commenter_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/pages-comments.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 95);
 }
 
@@ -4882,7 +4909,7 @@ async fn title_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4902,7 +4929,7 @@ async fn title_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/pages-titles.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 25);
 }
 
@@ -4913,7 +4940,7 @@ async fn title_pages_match_php() {
 async fn rendered_pages_match_php() {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4926,7 +4953,7 @@ async fn rendered_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/pages-rendered.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 9);
 }
 
@@ -4939,7 +4966,7 @@ async fn author_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4960,7 +4987,7 @@ async fn author_pages_match_php() {
     saves_changed();
     let golden = include_str!("../tests/golden/pages-authors.tsv");
     let known = include_str!("../tests/golden/pages-authors-known.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, known).await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
     assert_eq!(golden.lines().count(), 73);
 }
 
@@ -5254,7 +5281,7 @@ async fn term_template_matches_php() {
 async fn each_request_reads_the_options_as_they_are_now() {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -5325,7 +5352,7 @@ async fn attachment_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -5351,7 +5378,7 @@ async fn attachment_pages_match_php() {
     let golden = include_str!("../tests/golden/attachment-pages.tsv");
     // The audio player of this file needs MediaElement.js.
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
-    assert_listed_pages("wordpress_saves", golden, None, known).await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
     assert_eq!(golden.lines().count(), 110);
     // Without the table of its meta the file of an attachment is unread.
     let tables = [
@@ -5406,7 +5433,7 @@ async fn duotone_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -5426,7 +5453,7 @@ async fn duotone_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/duotone-pages.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 2);
 }
 
@@ -5440,7 +5467,7 @@ async fn router_region_pages_match_php() {
     use sqlx::Connection;
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -5460,7 +5487,7 @@ async fn router_region_pages_match_php() {
         .unwrap();
     saves_changed();
     let golden = include_str!("../tests/golden/router-region-pages.tsv");
-    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
     assert_eq!(golden.lines().count(), 4);
 }
 
@@ -5486,7 +5513,7 @@ async fn a_request_past_the_time_limit_answers_503() {
 async fn a_write_cut_off_by_the_time_limit_rolls_back() {
     let _saves = admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -5568,6 +5595,7 @@ async fn requests_wait_for_their_turn() {
 pub(crate) mod classic;
 pub(crate) mod comment_form;
 pub(crate) mod old_slug;
+mod private_comments;
 pub(crate) mod private_views;
 pub(crate) mod toolbar;
 pub(crate) mod users_sitemap;
@@ -5610,7 +5638,7 @@ async fn author_archives_off_answer_404() {
 fn saves_changed() {
     for prefix in ["wp_", "broken_"] {
         hyscribe_db::cache::flush(&Database {
-            name: "wordpress_saves".into(),
+            name: hyscribe_testkit::saves::name().into(),
             prefix: hyscribe_config::Prefix::new(prefix).unwrap(),
             ..hyscribe_testkit::fixture_database()
         });
@@ -6040,4 +6068,96 @@ fn the_template_loader_s_request_names_its_type_or_taxonomy() {
         ..Default::default()
     };
     assert_eq!(of(&year), (None, None));
+}
+
+/// A template is offered for a page only when the request is of a
+/// published page: not a draft or private one, not a post, not a list.
+#[test]
+fn the_template_loader_s_page_is_a_published_one() {
+    use hyscribe_render::site::Request as Page;
+    let of = |post_type: &str, status: &str, singular: bool| {
+        let post = hyscribe_model::Post {
+            id: 7502,
+            post_type: post_type.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let page = Page {
+            singular,
+            posts: vec![post],
+            ..Default::default()
+        };
+        queried(&page).page
+    };
+    assert_eq!(of("page", "publish", true), Some(7502));
+    for (post_type, status, singular) in [
+        ("page", "draft", true),
+        ("page", "private", true),
+        ("page", "future", true),
+        ("post", "publish", true),
+        ("ext_product", "publish", true),
+        ("page", "publish", false),
+    ] {
+        assert_eq!(
+            of(post_type, status, singular),
+            None,
+            "{post_type} {status}"
+        );
+    }
+    assert_eq!(queried(&Page::default()).page, None);
+}
+
+/// What a search page costs next to the home page, over 5,000 added posts
+/// of about 2 KB, which are deleted after. `cargo test -p hyscribe-http
+/// --lib -- --ignored --nocapture search_page_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn search_page_costs() {
+    let insert = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_content_filtered, post_type, \
+         post_modified, post_modified_gmt) \
+         SELECT 1, NOW() - INTERVAL seq MINUTE, NOW() - INTERVAL seq MINUTE, \
+         CONCAT('<!-- wp:paragraph --><p>post ', seq, ' ', REPEAT('lorem ipsum dolor sit amet ', 70), \
+         '</p><!-- /wp:paragraph -->'), CONCAT('Cost post ', seq), '', 'publish', \
+         CONCAT('cost-post-', seq), '', '', '', 'post', NOW(), NOW() FROM \
+         (WITH d (d) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9) \
+         SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS seq FROM d a, d b, d c, d e) n \
+         WHERE seq <= 5000";
+    hyscribe_testkit::writes::run_sql(&fixture_config(), insert.into())
+        .await
+        .unwrap();
+    let site = fixture_site(None).await;
+    for cache in [false, true] {
+        hyscribe_db::cache::configure(hyscribe_db::cache::Settings::new(
+            hyscribe_config::ObjectCache {
+                on: Some(cache),
+                size_mib: 64,
+                ttl_seconds: 60,
+            },
+            hyscribe_config::Mode::Primary,
+            None,
+        ));
+        for uri in ["/", "/?s=post+42", "/?s=lorem", "/?s=zzzz"] {
+            let _ = request(&site, "GET", uri).await;
+            let runs = 20u32;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                let reply = request(&site, "GET", uri).await;
+                assert_eq!(reply.status, StatusCode::OK, "{uri}");
+            }
+            println!(
+                "object cache {cache} {uri}: {:?} a page",
+                started.elapsed() / runs
+            );
+            println!("{uri}: cache {:?}", site.db.cache_stats());
+        }
+    }
+    hyscribe_testkit::writes::run_sql(
+        &fixture_config(),
+        "DELETE FROM wp_posts WHERE post_name LIKE 'cost-post-%'".into(),
+    )
+    .await
+    .unwrap();
 }

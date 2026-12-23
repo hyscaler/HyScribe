@@ -94,6 +94,7 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
         cookie_user: user,
         origin: None,
         nonce: (user != 0).then_some(b"%nonce%"),
+        own_nonce: None,
         remote_addr: b"",
         postpass,
         user_agent: None,

@@ -351,7 +351,7 @@ impl Renderer<'_> {
     /// skipped, as PHP skips a widget of a plugin that is not active.
     fn extension_widget(&mut self, id: &[u8], args: &Args) -> Placed {
         let split = id.iter().rposition(|&b| b == b'-');
-        let base = split.and_then(|at| std::str::from_utf8(id.get(..at)?).ok());
+        let base = split.and_then(|at| std::str::from_utf8(id.split_at(at).0).ok());
         let widget = base.and_then(hooks::widget_type);
         let (Some(base), Some(widget)) = (base, widget) else {
             return Placed::Unregistered;
@@ -1094,6 +1094,7 @@ fn titled(args: &Args, title: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) mod media;
+pub use media::{IMAGE_SIZES, media_schema};
 
 #[cfg(test)]
 mod tests;

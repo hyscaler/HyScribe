@@ -309,6 +309,12 @@ pub trait Site {
         Arc::default()
     }
 
+    /// The block template parts the extensions registered, in the order
+    /// registered; none by default.
+    fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
+        vec![]
+    }
+
     /// The sizes the active theme and the extensions add with
     /// `add_image_size()`, in the order added; none by default.
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {

@@ -12,6 +12,7 @@ pub mod hyx;
 pub mod minisign;
 pub mod pages;
 pub mod registry;
+pub mod saves;
 pub mod unshuffle;
 pub mod writes;
 

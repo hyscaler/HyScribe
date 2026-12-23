@@ -30,7 +30,7 @@ use crate::template::Renderer;
 
 /// `get_intermediate_image_sizes()` without the sizes a theme or an
 /// extension adds: core's, and the two it adds with `add_image_size()`.
-pub(super) const IMAGE_SIZES: [&str; 6] = [
+pub const IMAGE_SIZES: [&str; 6] = [
     "thumbnail",
     "medium",
     "medium_large",
@@ -38,6 +38,64 @@ pub(super) const IMAGE_SIZES: [&str; 6] = [
     "1536x1536",
     "2048x2048",
 ];
+
+/// The schema keys of a media widget, each with its default, in order: the
+/// video widget's for any base not of the other three.
+pub fn media_schema(base: &str) -> &'static [(&'static str, &'static str)] {
+    const SOURCE: [(&str, &str); 3] = [("attachment_id", "0"), ("url", ""), ("title", "")];
+    match base {
+        "media_audio" => &[
+            ("preload", "none"),
+            ("loop", ""),
+            ("mp3", ""),
+            ("ogg", ""),
+            ("flac", ""),
+            ("m4a", ""),
+            ("wav", ""),
+            SOURCE[0],
+            SOURCE[1],
+            SOURCE[2],
+        ],
+        "media_image" => &[
+            ("size", "medium"),
+            ("width", "0"),
+            ("height", "0"),
+            ("caption", ""),
+            ("alt", ""),
+            ("link_type", "custom"),
+            ("link_url", ""),
+            ("image_classes", ""),
+            ("link_classes", ""),
+            ("link_rel", ""),
+            ("link_target_blank", ""),
+            ("image_title", ""),
+            SOURCE[0],
+            SOURCE[1],
+            SOURCE[2],
+        ],
+        "media_gallery" => &[
+            ("title", ""),
+            ("ids", ""),
+            ("columns", "3"),
+            ("size", "thumbnail"),
+            ("link_type", "post"),
+            ("orderby_random", ""),
+        ],
+        _ => &[
+            ("preload", "metadata"),
+            ("loop", ""),
+            ("content", ""),
+            ("mp4", ""),
+            ("m4v", ""),
+            ("webm", ""),
+            ("ogv", ""),
+            ("flv", ""),
+            SOURCE[0],
+            SOURCE[1],
+            SOURCE[2],
+        ],
+    }
+}
 
 impl Renderer<'_> {
     /// `WP_Widget_Media_Image::widget()`: nothing without an attachment or

@@ -325,6 +325,13 @@ pub(crate) fn author_text(context: &Context, template: &Template) -> Vec<u8> {
         "site" => context.option("blogname").unwrap_or_default(),
         // The name of the extension of the template's namespace, else the
         // namespace, or the theme without one.
+        "plugin" if template.kind == Kind::Part => {
+            let parts = context.site.reads().registered_parts();
+            let named = parts
+                .into_iter()
+                .find(|part| part.theme().as_bytes() == template.theme && !part.author.is_empty());
+            named.map_or_else(|| template.theme.clone(), |part| part.author)
+        }
         "plugin" => {
             let registered = context.site.reads().registered_templates();
             let plugin = template.plugin.as_deref();

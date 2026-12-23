@@ -221,8 +221,15 @@ fn keeps_what_was_fetched_unless_it_goes_back() {
         keys: (b"keys", &signatures),
         index: (b"index", b"signature"),
         serials: State { keys, index },
+        checked: NOW,
     };
+    assert_eq!(checked(&path), None);
     keep(&path, &verified(2, 3)).unwrap();
+    assert_eq!(
+        fs::read(path.join("checked")).unwrap(),
+        format!("{NOW}\n").as_bytes()
+    );
+    assert_eq!(checked(&path), Some(NOW));
     assert_eq!(fs::read(path.join("keys.json.1.minisig")).unwrap(), b"one");
     assert_eq!(
         fs::read(path.join("index.json.minisig")).unwrap(),
@@ -270,8 +277,34 @@ fn keeps_nothing_over_a_state_that_does_not_read() {
         keys: (b"keys", &[]),
         index: (b"index", b"signature"),
         serials: State { keys: 1, index: 1 },
+        checked: NOW,
     };
     let refused = keep(folder.path(), &verified).unwrap_err();
     assert_eq!(refused, "registry/state does not read");
     assert!(!folder.path().join("keys.json").exists());
+    assert_eq!(checked(folder.path()), None);
+}
+
+/// A `checked` that is not one line of digits, or is too long, reads as
+/// never fetched.
+#[test]
+fn a_checked_time_reads_only_as_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    for (text, read) in [
+        (&b"1800000000\n"[..], Some(NOW)),
+        (b"0\n", Some(0)),
+        (b"1800000000", None),
+        (b"\n", None),
+        (b"+1800000000\n", None),
+        (b"18000000x0\n", None),
+        (b"\xff\n", None),
+        (&[b'1'; 33], None),
+    ] {
+        fs::write(path.join("checked"), text).unwrap();
+        assert_eq!(checked(path), read, "{text:?}");
+    }
+    fs::remove_file(path.join("checked")).unwrap();
+    fs::create_dir(path.join("checked")).unwrap();
+    assert_eq!(checked(path), None);
 }

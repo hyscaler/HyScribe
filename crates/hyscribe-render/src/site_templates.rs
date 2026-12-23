@@ -4,6 +4,7 @@
 //! place of the theme's files, their content as saved, with the blocks
 //! extensions hooked into them.
 
+use hyscribe_model::block_templates::part_of;
 use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Value, is_empty_string};
 
@@ -20,7 +21,7 @@ use crate::theme::Theme;
 
 /// The published posts of `post_type` for `theme` named one of `names`,
 /// newest first, as `WP_Query` finds them with a `wp_theme` taxonomy query.
-fn theme_posts(site: &dyn Site, theme: &Theme, post_type: &str, names: &[&[u8]]) -> Vec<Post> {
+fn theme_posts(site: &dyn Site, theme: &[u8], post_type: &str, names: &[&[u8]]) -> Vec<Post> {
     let names = names
         .iter()
         .map(|name| String::from_utf8_lossy(&sanitize_title_for_query(name)).into_owned())
@@ -31,8 +32,7 @@ fn theme_posts(site: &dyn Site, theme: &Theme, post_type: &str, names: &[&[u8]])
         limit: u32::MAX,
         ..PostQuery::default()
     });
-    let slug = theme.slug().as_bytes();
-    let of_theme = |post: &Post| names_term(&site.post_terms(post.id, "wp_theme"), slug);
+    let of_theme = |post: &Post| names_term(&site.post_terms(post.id, "wp_theme"), theme);
     posts.into_iter().filter(of_theme).collect()
 }
 
@@ -56,7 +56,7 @@ pub fn block_template(
     let mut unique = slugs.clone();
     unique.sort_unstable();
     unique.dedup();
-    let mut posts = theme_posts(site, theme, "wp_template", &slugs);
+    let mut posts = theme_posts(site, theme.slug().as_bytes(), "wp_template", &slugs);
     posts.truncate(unique.len());
     // A slug not asked for has no priority, which PHP takes as 0.
     let priority = |slug: &[u8]| slugs.iter().position(|s| *s == slug).unwrap_or(0);
@@ -117,7 +117,8 @@ pub fn block_template(
         .chain(plugins)
         .min_by_key(|(at, ..)| *at);
     first.map(|(_, slug, content, text)| {
-        let context = template_context(&text.fields(theme, &slug, &content, None));
+        let context =
+            template_context(&text.fields(theme.slug().as_bytes(), &slug, &content, None));
         let hooked = apply_block_hooks_to_content(
             &content,
             &context,
@@ -149,13 +150,13 @@ impl Text {
     /// The `WP_Block_Template` fields of `slug` hooks are handed.
     fn fields<'a>(
         &'a self,
-        theme: &'a Theme,
+        theme: &'a [u8],
         slug: &'a [u8],
         content: &'a [u8],
         area: Option<&'a [u8]>,
     ) -> TemplateFields<'a> {
         TemplateFields {
-            theme: theme.slug().as_bytes(),
+            theme,
             slug,
             kind: if area.is_some() {
                 "wp_template_part"
@@ -200,18 +201,29 @@ pub(crate) fn template_part(
     site: &dyn Site,
     slug: &[u8],
 ) -> Option<(Vec<u8>, Vec<u8>)> {
-    let post = theme_posts(site, theme, "wp_template_part", &[slug])
-        .into_iter()
-        .next();
     let stylesheet = theme.slug().as_bytes();
-    let Some(post) = post else {
-        let (content, area) = theme.part(slug)?;
-        let (title, description) = file_text(theme, slug, true);
-        let text = Text::new(title, description, "publish", "theme");
-        let context = template_context(&text.fields(theme, slug, content, Some(area)));
-        let hooked = in_template_part(content, None, &context, Callback::InsertAndSet, stylesheet);
-        return Some((hooked, area.to_vec()));
-    };
+    if let Some(saved) = saved_part(theme, site, stylesheet, slug) {
+        return Some(saved);
+    }
+    let (content, area) = theme.part(slug)?;
+    let (title, description) = file_text(theme, slug, true);
+    let text = Text::new(title, description, "publish", "theme");
+    let context = template_context(&text.fields(stylesheet, slug, content, Some(area)));
+    let hooked = in_template_part(content, None, &context, Callback::InsertAndSet, stylesheet);
+    Some((hooked, area.to_vec()))
+}
+
+/// The newest published `wp_template_part` post of `slug` with the
+/// `wp_theme` term `theme_name`, and its area.
+fn saved_part(
+    theme: &Theme,
+    site: &dyn Site,
+    theme_name: &[u8],
+    slug: &[u8],
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let post = theme_posts(site, theme_name, "wp_template_part", &[slug])
+        .into_iter()
+        .next()?;
     let areas = site.post_terms(post.id, "wp_template_part_area");
     let area = areas
         .into_iter()
@@ -225,15 +237,46 @@ pub(crate) fn template_part(
         &post.status,
         "custom",
     );
-    let context = template_context(&text.fields(theme, slug, &post.content, Some(&area)));
+    let context = template_context(&text.fields(theme_name, slug, &post.content, Some(&area)));
     let content = in_template_part(
         &post.content,
         ignored.as_ref(),
         &context,
         Callback::InsertAndSet,
-        stylesheet,
+        theme.slug().as_bytes(),
     );
     Some((content, area))
+}
+
+/// A template part of a plugin, where a `core/template-part` block names
+/// the plugin's own theme, `namespace/namespace`: the site's saved part of
+/// that theme and slug, else the part an extension registered.
+pub(crate) fn plugin_part(
+    theme: &Theme,
+    site: &dyn Site,
+    theme_name: &[u8],
+    slug: &[u8],
+) -> Option<Vec<u8>> {
+    if let Some((content, _)) = saved_part(theme, site, theme_name, slug) {
+        return Some(content);
+    }
+    let registered = site.registered_parts();
+    let part = part_of(&registered, theme_name, slug)?;
+    let text = Text::new(
+        part.title.clone(),
+        part.description.clone(),
+        "publish",
+        "plugin",
+    );
+    let fields = text.fields(theme_name, slug, &part.content, Some(part.area.as_bytes()));
+    let context = template_context(&fields);
+    Some(in_template_part(
+        &part.content,
+        None,
+        &context,
+        Callback::InsertAndSet,
+        theme.slug().as_bytes(),
+    ))
 }
 
 /// `candidates` with the `_wp_page_template` template first of its type's

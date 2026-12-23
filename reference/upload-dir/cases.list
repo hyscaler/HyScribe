@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The uploads reference/upload-dir/golden.sh sends as the administrator:
+# flat or month<TAB>the form's fields (URL encoded pairs sent beside the
+# file). flat turns uploads_use_yearmonth_folders off for the case.
+month	action=upload-attachment&name=small.jpg&type=downloadable_product
+flat	action=upload-attachment&name=small.jpg&type=downloadable_product
+month	action=upload-attachment&name=small.jpg
+month	action=upload-attachment&name=small.jpg&type=other

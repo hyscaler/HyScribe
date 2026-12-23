@@ -92,7 +92,75 @@ fn queried(post_type: Option<&str>, taxonomy: Option<&str>) -> Queried {
     Queried {
         post_type: post_type.map(String::from),
         taxonomy: taxonomy.map(String::from),
+        ..Default::default()
     }
+}
+
+/// A request of a published page, the option `ext_shop_page` as it reads.
+fn page(id: u64, held: Option<&str>) -> Queried {
+    Queried {
+        post_type: Some("page".into()),
+        page: Some(id),
+        options: held
+            .map(|held| ("ext_shop_page".to_string(), held.as_bytes().to_vec()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// The page the administrator approved for the extension's option takes
+/// its template while the option holds exactly that page; no other page,
+/// no other value of the option and no other option does.
+#[test]
+fn template_include_takes_the_approved_page() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let own = "templates/ext-archive.php";
+    assert_eq!(
+        request.page_options().into_iter().collect::<Vec<_>>(),
+        ["ext_shop_page"]
+    );
+    site.set_option("ext_template", own);
+    let taken = request.template_include("page.php", &page(7502, Some("7502")));
+    assert_eq!(taken.map(|included| included.file), Some(own.to_string()));
+    for refused in [
+        page(7503, Some("7503")),
+        page(7503, Some("7502")),
+        page(7502, Some("7503")),
+        page(7502, Some("07502")),
+        page(7502, Some("7502 ")),
+        page(7502, Some("")),
+        page(7502, None),
+        Queried {
+            page: None,
+            ..page(7502, Some("7502"))
+        },
+    ] {
+        assert_eq!(
+            request.template_include("page.php", &refused),
+            None,
+            "{refused:?}"
+        );
+    }
+    // The option, read as the request stands, is what decides.
+    let moved = Queried {
+        options: [("ext_shop_page".to_string(), b"7503".to_vec())].into(),
+        ..page(7502, None)
+    };
+    assert_eq!(request.template_include("page.php", &moved), None);
+    // A disabled extension takes no page, and asks for no option.
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        request.template_include("page.php", &page(7502, Some("7502"))),
+        None
+    );
+    assert!(request.page_options().is_empty());
+    Ok(())
 }
 
 /// `template_include`: a name the extension listed replaces the pick for
@@ -194,6 +262,12 @@ fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
     assert_eq!(String::from_utf8_lossy(&printed), expected);
     // The extension is not rendering, so it prints again.
     assert_eq!(request.render_template(&included)?, printed);
+    // One that is rendering is not asked again.
+    let busy = request.while_rendering(included.ext, || request.render_template(&included));
+    assert_eq!(
+        busy,
+        Err(Fault::Refused("the extension is rendering".into()))
+    );
     request.filter("ext_trap", Value::Null, &[]);
     let stopped = request.render_template(&included);
     assert_eq!(
@@ -209,6 +283,26 @@ fn a_page_template_prints_and_a_fault_stops_it() -> Result<(), Fault> {
     assert_eq!(
         request.render_template(&missing),
         Err(Fault::Refused("no extension".into()))
+    );
+    Ok(())
+}
+
+/// A template whose callback answers an error is that error, in the
+/// request's reports.
+#[test]
+fn a_page_template_that_refuses_answers_its_reason() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_template", "templates/ext-archive.php");
+    site.set_option("ext_part", "refuse");
+    let own = queried(Some("ext_item"), None);
+    let included = request.template_include("single.php", &own).unwrap();
+    assert_eq!(
+        request.render_template(&included),
+        Err(Fault::Guest(
+            "HyScribe Test refuses: <b>no</b> & stop.".into()
+        ))
     );
     Ok(())
 }

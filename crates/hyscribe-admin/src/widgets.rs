@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The classic Widgets screen, `widgets.php`, and its form without
-//! JavaScript, read only: the core widgets in the active theme's sidebars,
-//! as a theme without the block widgets editor shows them. A site whose
-//! widgets `retrieve_widgets()` or `WP_Widget::get_settings()` would store
-//! is not ported, nor accessibility mode or a widget form that sniffs its
-//! text with `DOMDocument`.
+//! JavaScript: the core widgets in the active theme's sidebars, as a theme
+//! without the block widgets editor shows them. The caller stores what
+//! `retrieve_widgets()` changes before the screen prints ([`to_retrieve`]).
+//! A site whose widgets `WP_Widget::get_settings()` would store is not
+//! ported, nor accessibility mode or a widget form that sniffs its text
+//! with `DOMDocument`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
+use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Maybe, Value, absint, add_query_arg, maybe_unserialize, strnatcasecmp};
 use hyscribe_render::classic::Sidebar;
-use hyscribe_render::{RegisteredWidget, registered_widgets};
+use hyscribe_render::{RegisteredWidget, media_schema, registered_widgets};
 
+use crate::admin_bar::Browser;
 use crate::list_table::{checked, fill, wp_nonce_field};
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
 use crate::menu::Screen;
@@ -86,6 +89,8 @@ pub trait WidgetsSite: PostsSite {
     fn sidebars(&self) -> Vec<Sidebar>;
     /// `current_theme_supports( $feature )` of the active theme.
     fn supports(&self, feature: &str) -> bool;
+    /// `$sidebars_widgets` as `retrieve_widgets()` stored it for this view.
+    fn retrieved(&self) -> Option<Vec<(Key, Value)>>;
 }
 
 /// `wp_use_widgets_block_editor()`: the theme's `widgets-block-editor`
@@ -209,64 +214,6 @@ impl Kind {
     }
 }
 
-/// The schema keys of a media widget, each with its default, in order: the
-/// video widget's for any base not of the other three.
-fn media_schema(base: &str) -> &'static [(&'static str, &'static str)] {
-    const SOURCE: [(&str, &str); 3] = [("attachment_id", "0"), ("url", ""), ("title", "")];
-    match base {
-        "media_audio" => &[
-            ("preload", "none"),
-            ("loop", ""),
-            ("mp3", ""),
-            ("ogg", ""),
-            ("flac", ""),
-            ("m4a", ""),
-            ("wav", ""),
-            SOURCE[0],
-            SOURCE[1],
-            SOURCE[2],
-        ],
-        "media_image" => &[
-            ("size", "medium"),
-            ("width", "0"),
-            ("height", "0"),
-            ("caption", ""),
-            ("alt", ""),
-            ("link_type", "custom"),
-            ("link_url", ""),
-            ("image_classes", ""),
-            ("link_classes", ""),
-            ("link_rel", ""),
-            ("link_target_blank", ""),
-            ("image_title", ""),
-            SOURCE[0],
-            SOURCE[1],
-            SOURCE[2],
-        ],
-        "media_gallery" => &[
-            ("title", ""),
-            ("ids", ""),
-            ("columns", "3"),
-            ("size", "thumbnail"),
-            ("link_type", "post"),
-            ("orderby_random", ""),
-        ],
-        _ => &[
-            ("preload", "metadata"),
-            ("loop", ""),
-            ("content", ""),
-            ("mp4", ""),
-            ("m4v", ""),
-            ("webm", ""),
-            ("ogv", ""),
-            ("flv", ""),
-            SOURCE[0],
-            SOURCE[1],
-            SOURCE[2],
-        ],
-    }
-}
-
 /// A sidebar as the screen lists it.
 struct Area {
     id: Key,
@@ -276,7 +223,7 @@ struct Area {
 }
 
 /// The site's widgets once `widgets-form.php` registered its own sidebars
-/// and ran `retrieve_widgets()`, which leaves them as stored.
+/// and ran `retrieve_widgets()`.
 struct Widgets {
     registered: Vec<RegisteredWidget>,
     areas: Vec<Area>,
@@ -308,17 +255,10 @@ fn sidebars_widgets(site: &dyn WidgetsSite) -> Option<Vec<(Key, Value)>> {
 }
 
 impl Widgets {
-    /// The widgets of `site`; `None` where the screen would store them.
+    /// The widgets of `site`; `None` where the screen would store them and
+    /// has not.
     fn of(site: &dyn WidgetsSite) -> Option<Widgets> {
         let registered = registered_widgets(&|name| site.option(name))?;
-        // A theme switched back to has its widgets of then mapped and stored.
-        let mods = format!("theme_mods_{}", site.stylesheet());
-        let mods = site.option(&mods);
-        if let Some(Maybe::Value(mods)) = mods.as_deref().map(maybe_unserialize)
-            && matches!(mods.get_str("sidebars_widgets"), Some(Value::Array(_)))
-        {
-            return None;
-        }
         let stored = sidebars_widgets(site)?;
         let mut areas: Vec<Area> = site.sidebars().into_iter().map(area).collect();
         let mut current = stored.clone();
@@ -351,6 +291,22 @@ impl Widgets {
                 b"Drag widgets here to remove them from the sidebar but keep their settings."
                     .to_vec(),
         });
+        if let Some(retrieved) = site.retrieved() {
+            return Some(Widgets {
+                registered,
+                areas,
+                stored: retrieved.clone(),
+                retrieved,
+            });
+        }
+        // A theme switched back to has its widgets of then mapped and stored.
+        let mods = format!("theme_mods_{}", site.stylesheet());
+        let mods = site.option(&mods);
+        if let Some(Maybe::Value(mods)) = mods.as_deref().map(maybe_unserialize)
+            && matches!(mods.get_str("sidebars_widgets"), Some(Value::Array(_)))
+        {
+            return None;
+        }
         // `retrieve_widgets()` stores nothing only for sidebars as registered.
         let sorted = |keys: Vec<Vec<u8>>| {
             let mut keys = keys;
@@ -433,6 +389,21 @@ pub fn widgets(site: &dyn WidgetsSite, query: &str, request: &Request) -> Option
     if !site.supports("widgets") {
         return Some(Answer::Died(NOT_WIDGET_AWARE));
     }
+    let args = ported(site, query)?;
+    do_action("sidebar_admin_setup", &[]);
+    let widgets = Widgets::of(site)?;
+    let mut counter = 0;
+    let content = match arg(&args, "editwidget").filter(|id| !id.is_empty()) {
+        Some(id) => edit_form(site, &widgets, id, &args, request)?,
+        None => screen(site, &widgets, &args, request, &mut counter)?,
+    };
+    let page = page(site, request, &content);
+    Some(Answer::from_page(page))
+}
+
+/// The arguments `query` asks the classic screen with; `None` for the block
+/// widgets editor and what is not ported.
+fn ported(site: &dyn WidgetsSite, query: &str) -> Option<Vec<(String, String)>> {
     let args = query_strings(query)?;
     let known = [
         "message",
@@ -449,17 +420,31 @@ pub fn widgets(site: &dyn WidgetsSite, query: &str, request: &Request) -> Option
     }
     let access = user_setting(site, site.settings_cookie().as_deref(), "widgets_access");
     let highlighting = site.user_option("syntax_highlighting");
-    if access.as_deref() == Some("on") || highlighting.as_deref() == Some(b"false") {
-        return None;
-    }
-    let widgets = Widgets::of(site)?;
-    let mut counter = 0;
-    let content = match arg(&args, "editwidget").filter(|id| !id.is_empty()) {
-        Some(id) => edit_form(site, &widgets, id, &args, request)?,
-        None => screen(site, &widgets, &args, request, &mut counter)?,
-    };
-    let page = page(site, request, &content);
-    Some(Answer::from_page(page))
+    let off = access.as_deref() == Some("on") || highlighting.as_deref() == Some(b"false");
+    (!off).then_some(args)
+}
+
+/// Whether the screen for `query` stores what `retrieve_widgets()` changes
+/// before it prints.
+pub fn to_retrieve(site: &dyn WidgetsSite, query: &str) -> bool {
+    site.can("edit_theme_options")
+        && site.supports("widgets")
+        && ported(site, query).is_some()
+        && Widgets::of(site).is_none()
+}
+
+/// The form of a widget of the class `base` numbered `number`, `None` for
+/// the class's template, as `save-widget` answers it after a save.
+pub fn saved_form(
+    site: &dyn WidgetsSite,
+    base: &str,
+    instance: Option<(&str, &Value)>,
+    browser: &Browser,
+) -> Option<String> {
+    let rich = crate::editor::form::rich_editing(site, browser);
+    let template = Value::Array(Vec::new());
+    let (number, instance) = instance.unwrap_or(("__i__", &template));
+    form(site, base, number, instance, rich)
 }
 
 /// The widgets' form controls and the scripts their classes enqueue.

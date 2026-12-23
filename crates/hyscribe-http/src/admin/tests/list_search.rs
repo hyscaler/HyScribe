@@ -12,7 +12,7 @@ use super::*;
 /// `reference/admin-menu/as-role.php` makes them.
 pub(super) async fn loaded(role: &str) {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -67,7 +67,7 @@ async fn list_searches_are_php_s() {
         "subscriber",
     ] {
         loaded(role).await;
-        let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+        let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
         for line in golden.lines() {
             let f: Vec<&str> = line.split('\t').collect();
             if f[1] != role {

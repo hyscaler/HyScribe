@@ -80,8 +80,6 @@ const LISTS: &[(&str, List)] = &[
 
 /// Each flag an item can be.
 const FLAGS: &[(&str, Flag)] = &[
-
-const FLAGS: [(&str, Flag); 7] = [
     ("capabilities.mail", |g| &mut g.mail),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("roles.editable", |g| &mut g.editable_roles),
@@ -137,8 +135,6 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
 pub const HEADINGS: &[(&str, &str)] = &[
-
-pub const HEADINGS: [(&str, &str); 43] = [
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),

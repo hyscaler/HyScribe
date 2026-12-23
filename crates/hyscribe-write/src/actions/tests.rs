@@ -10,16 +10,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use hyscribe_config::Mode;
 use hyscribe_db::{Write, Writer};
 use hyscribe_model::hooks::{self, Dispatch};
-use hyscribe_phpser::{Key, Value, json_encode};
+use hyscribe_phpser::{Key, Value, json_encode, lookup};
 use hyscribe_testkit::fixture_database;
 
-use super::{Firing, Job, do_action, firing, redacted, run_in_firing_write};
+use super::{Firing, Job, do_action, do_action_at, firing, redacted, run_in_firing_write};
 
 use crate::comments::{
     CommentEdit, delete_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
     update_comment,
 };
-use crate::menus::{wp_delete_nav_menu, wp_save_nav_menu_items, wp_update_nav_menu_object};
+use crate::menus::{
+    MenuItem, wp_delete_nav_menu, wp_save_nav_menu_items, wp_update_nav_menu_item,
+    wp_update_nav_menu_object,
+};
 use crate::options::{
     Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
     update_option,
@@ -946,4 +949,211 @@ async fn sanitize_option_ends_with_its_filter() {
     let siteurl = format!("{}|siteurl|nope|Stored", String::from_utf8_lossy(&siteurl));
     let expected = ["a &amp; b|blogname|a & b|Stored", &siteurl, "k"];
     assert_eq!(sanitized, expected.map(|s| s.as_bytes().to_vec()));
+}
+
+/// Runs callbacks at priorities 9, 10 and 20 around core's priority-10
+/// work on `hook`, each counting linked menu items of `object` in the
+/// firing write; for `delete_term`, also checks `delete_category`.
+struct MenuHooks {
+    hook: &'static str,
+    object: u64,
+    taxonomy: Option<&'static str>,
+    seen: Mutex<Vec<(String, i32, usize)>>,
+}
+
+impl MenuHooks {
+    fn new(hook: &'static str, object: u64, taxonomy: Option<&'static str>) -> Arc<MenuHooks> {
+        Arc::new(MenuHooks {
+            hook,
+            object,
+            taxonomy,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn check(&self, hook: &str, priority: i32) {
+        let (object, taxonomy) = (self.object, self.taxonomy);
+        let (sender, found) = std::sync::mpsc::channel();
+        let job: Job = Box::new(move |write| {
+            Box::pin(async move {
+                let items = write.linked_menu_items(object, taxonomy).await.unwrap();
+                sender.send(items.len()).unwrap();
+            })
+        });
+        assert!(run_in_firing_write(job).is_ok());
+        let count = found.recv().unwrap();
+        self.seen
+            .lock()
+            .unwrap()
+            .push((hook.to_string(), priority, count));
+    }
+
+    fn take(&self) -> Vec<(String, i32, usize)> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Dispatch for MenuHooks {
+    fn attached(&self, hook: &str) -> bool {
+        hook == self.hook || (self.hook == "delete_term" && hook == "delete_category")
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        self.check(hook, 5);
+    }
+
+    fn acting(&self, hook: &str, args: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        let target = match hook {
+            "transition_post_status" => match args.get(2) {
+                Some(Value::Object { properties, .. }) => lookup(properties, "ID"),
+                _ => None,
+            },
+            _ => args.first(),
+        };
+        if target.map(Value::to_int) != Some(self.object.cast_signed()) {
+            core(None);
+            return;
+        }
+        for priority in [9, 10, 20] {
+            core(Some(priority));
+            self.check(hook, priority);
+        }
+        core(None);
+    }
+}
+
+/// Core's menu side effects on `transition_post_status`, `delete_post` and
+/// `delete_term` run at priority 10: after lower-priority extension
+/// callbacks and before priority-10 and later callbacks (and before
+/// `delete_{$taxonomy}`).
+#[tokio::test(flavor = "multi_thread")]
+async fn menu_side_effects_run_at_priority_ten() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ctx = admin();
+    let main = menu(&mut write).await;
+    let options = format!("a:1:{{s:8:\"auto_add\";a:1:{{i:0;i:{main};}}}}");
+    let options = hyscribe_phpser::unserialize(options.as_bytes()).unwrap();
+    let opt = "nav_menu_options";
+    update_option(&mut write, opt, &options, None)
+        .await
+        .unwrap();
+    let draft_page = PostArgs {
+        post_type: "page".into(),
+        title: b"Auto Page".to_vec(),
+        status: "draft".into(),
+        ..PostArgs::default()
+    };
+    let page = wp_insert_post(&mut write, &ctx, draft_page).await.unwrap();
+
+    let added = MenuHooks::new("transition_post_status", page, None);
+    let dispatch: Arc<dyn Dispatch> = added.clone();
+    hooks::within(Some(dispatch), async {
+        wp_publish_post(&mut write, &ctx, page).await.unwrap();
+    })
+    .await;
+    assert_eq!(
+        added.take(),
+        [
+            ("transition_post_status".into(), 9, 0),
+            ("transition_post_status".into(), 10, 1),
+            ("transition_post_status".into(), 20, 1),
+        ]
+    );
+
+    let deleted_post = MenuHooks::new("delete_post", page, None);
+    let dispatch: Arc<dyn Dispatch> = deleted_post.clone();
+    hooks::within(Some(dispatch), async {
+        wp_delete_post(&mut write, &ctx, page, true).await.unwrap();
+    })
+    .await;
+    assert_eq!(
+        deleted_post.take(),
+        [
+            ("delete_post".into(), 9, 1),
+            ("delete_post".into(), 10, 0),
+            ("delete_post".into(), 20, 0),
+        ]
+    );
+
+    let (cat, none) = (Taxonomy::Category, TermArgs::default());
+    let category = wp_insert_term(&mut write, cat, b"Menu Cat", &none)
+        .await
+        .unwrap()
+        .term_id;
+    let item = MenuItem {
+        object_id: Value::Int(category.cast_signed()),
+        object: b"category".to_vec(),
+        kind: b"taxonomy".to_vec(),
+        publish: true,
+        ..MenuItem::default()
+    };
+    let at = (main.cast_signed(), 0);
+    wp_update_nav_menu_item(&mut write, &ctx, at, &item)
+        .await
+        .unwrap();
+    let deleted_term = MenuHooks::new("delete_term", category, Some("category"));
+    let dispatch: Arc<dyn Dispatch> = deleted_term.clone();
+    hooks::within(Some(dispatch), async {
+        wp_delete_term(&mut write, cat, category).await.unwrap();
+    })
+    .await;
+    assert_eq!(
+        deleted_term.take(),
+        [
+            ("delete_term".into(), 9, 1),
+            ("delete_term".into(), 10, 0),
+            ("delete_term".into(), 20, 0),
+            ("delete_category".into(), 5, 0),
+        ]
+    );
+}
+
+/// Core step used by [`do_action_at`]'s own tests so one instantiation takes
+/// every branch (unattached, attached and panicking callback).
+async fn step(write: &mut Write<'_>) -> Result<(), crate::Error> {
+    if write.option_value("ext_fail").await?.is_some() {
+        return Err(crate::Error::Refused("stop"));
+    }
+    Ok(())
+}
+
+/// A core error in [`do_action_at`] comes back even when an extension is
+/// attached to the hook.
+#[tokio::test(flavor = "multi_thread")]
+async fn do_action_at_returns_core_s_error() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let ok = do_action_at(w, "unattached", Vec::new, 10, step).await;
+    assert!(ok.is_ok());
+    add_option(w, "ext_fail", &Value::Int(1), None)
+        .await
+        .unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Recorder::default());
+    let err = hooks::within(Some(dispatch), async {
+        do_action_at(w, "delete_post", Vec::new, 10, step).await
+    })
+    .await;
+    assert!(matches!(err, Err(crate::Error::Refused("stop"))));
+}
+
+/// A callback that panics in [`do_action_at`] before core runs ends the write.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "the callback panics")]
+async fn a_callback_s_panic_in_do_action_at_ends_the_write() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Writing);
+    hooks::within(Some(dispatch), async {
+        let _ = do_action_at(w, "ext_panics", Vec::new, 10, step).await;
+    })
+    .await;
 }

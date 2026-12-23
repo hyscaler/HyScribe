@@ -269,7 +269,7 @@ pub fn view(site: &dyn MenusSite, asked: &Asked, done: Done) -> Shown {
         selected = recently;
     }
     let newest = menus.first().map_or(0, |menu| menu.id.cast_signed());
-    if !adding && (action == b"delete" || selected == 0) {
+    if !adding && (first || action == b"delete" || selected == 0) {
         selected = newest;
     }
     let current = menu(&menus, selected);

@@ -311,12 +311,21 @@ async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind
     write.reparent_posts(id, "attachment", post.parent).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
-    fired::post_action(write, "delete_post", (id, &value), &[]);
-    delete_menu_items(write, ctx, id).await?;
-    // block_core_calendar_update_has_published_post_on_delete().
-    if post.status == "publish" && kind == Kind::Post {
-        hooks::update_has_published_posts(write).await?;
-    }
+    actions::do_action_at(
+        write,
+        "delete_post",
+        || vec![Value::Int(id.cast_signed()), value.clone()],
+        10,
+        async |write| {
+            delete_menu_items(write, ctx, id).await?;
+            // block_core_calendar_update_has_published_post_on_delete().
+            if post.status == "publish" && kind == Kind::Post {
+                hooks::update_has_published_posts(write).await?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
     write.delete_post(id).await?;
     fired::post_action(write, "deleted_post", (id, &value), &[]);
     write.uncache_post(id);

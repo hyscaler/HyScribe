@@ -1014,6 +1014,20 @@ fn the_screen_after_a_delete_shows_the_first_menu() {
     assert_eq!(selected(""), 908);
 }
 
+/// The first-menu view resets any supplied menu ID to 0, as PHP does.
+#[test]
+fn the_first_menu_view_resets_an_invalid_menu_id() {
+    let selected = |user: &Role| viewed(user, "menu=999", None, |view, _, _| view.selected);
+    let first = role("m48one", "administrator");
+    assert_eq!(selected(&first), 0);
+    let page = page_of(&first, "menu=999");
+    assert!(page.contains("name=\"menu\" id=\"menu\" value=\"0\""));
+    assert!(page.contains("value=\"Create Menu\""));
+    // With existing menus, an unknown ID is kept as supplied.
+    let existing = role("m48one+content", "administrator");
+    assert_eq!(selected(&existing), 999);
+}
+
 /// What an action said is printed with the class of its kind.
 #[test]
 fn messages_are_printed_by_kind() {

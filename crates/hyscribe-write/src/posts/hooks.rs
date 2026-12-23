@@ -121,22 +121,18 @@ async fn publish_post(
     Ok(())
 }
 
-/// `wp_transition_post_status( $new, $old, $post )` and what a default
-/// install hooks to it.
-pub(super) async fn transition(
+/// Core's `transition_post_status` callbacks: `_transition_post_status()`,
+/// term counts, `_wp_auto_add_pages_to_menu()` and the calendar option.
+async fn transition_core(
     write: &mut Write<'_>,
     ctx: &Context,
     kind: Kind,
+    (id, post): (u64, &PostFields),
     (new, old): (&str, &str),
-    (id, value): (u64, &Value),
 ) -> Result<()> {
-    let post = super::existing(write, id).await?;
-    let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
-    let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    actions::do_action(write, &moved, vec![text(new), text(old), value.clone()]);
     // _transition_post_status().
     if old != "publish" && new == "publish" && post.guid.is_empty() {
-        let guid = link::permalink(write, ctx, id, &post).await?;
+        let guid = link::permalink(write, ctx, id, post).await?;
         write.set_post_guid(id, &guid).await?;
     }
     let future = cron::args(Some(id));
@@ -157,6 +153,29 @@ pub(super) async fn transition(
     if crosses_publish && kind == Kind::Post {
         update_has_published_posts(write).await?;
     }
+    Ok(())
+}
+
+/// `wp_transition_post_status( $new, $old, $post )` and what a default
+/// install hooks to it.
+pub(super) async fn transition(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    kind: Kind,
+    (new, old): (&str, &str),
+    (id, value): (u64, &Value),
+) -> Result<()> {
+    let post = super::existing(write, id).await?;
+    let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    actions::do_action_at(
+        write,
+        &moved,
+        || vec![text(new), text(old), value.clone()],
+        10,
+        async |w| transition_core(w, ctx, kind, (id, &post), (new, old)).await,
+    )
+    .await?;
     actions::do_action(write, &to, vec![value.clone()]);
     let id_value = Value::Int(id.cast_signed());
     actions::do_action(write, &typed, vec![id_value, value.clone(), text(old)]);
@@ -168,6 +187,7 @@ pub(super) async fn transition(
         ("publish", Kind::Page) => fresh_site_is_used(write).await,
         // _future_post_hook().
         ("future", _) => {
+            let future = cron::args(Some(id));
             cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
             let at = date::Dates::read(write, ctx.now).await?.unix(&post.date);
             cron::wp_schedule_single_event(write, (ctx.now, at), "publish_future_post", &future)

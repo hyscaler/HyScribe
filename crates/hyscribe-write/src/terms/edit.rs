@@ -14,6 +14,7 @@ use super::{
     in_hierarchy, lossy, sanitize_description, sanitize_name, term_by_slug,
 };
 use crate::options::delete_object_meta;
+use crate::posts::delete_term_menu_items;
 use crate::steps::{Steps, step};
 
 /// `wp_insert_term( $term, $taxonomy, $args )`: the new term's IDs, or an
@@ -452,11 +453,7 @@ pub async fn wp_delete_term(
     let taxonomy = taxonomy.into();
     let mut steps = Steps::new(write);
     let deletion = delete(&mut steps, taxonomy, term).await;
-    let deletion = steps.finish(Ok(deletion))?;
-    if deletion == Deletion::Deleted {
-        crate::posts::delete_term_menu_items(write, term, taxonomy.name()).await?;
-    }
-    Ok(deletion)
+    steps.finish(Ok(deletion))
 }
 
 async fn delete(
@@ -517,6 +514,9 @@ async fn delete(
         fired::wp_term(&row, taxonomy),
         Value::Array(objects.collect()),
     ];
-    fired::pair(steps, (Some("delete_term"), "delete"), ids, taxonomy, &more).await;
+    fired::deleted(steps, ids, taxonomy, &more, async |w| {
+        delete_term_menu_items(w, term, taxonomy.name()).await
+    })
+    .await;
     Deletion::Deleted
 }

@@ -6,8 +6,9 @@
 use hyscribe_db::{DbError, TermRow, Write};
 use hyscribe_phpser::{Key, Value, addslashes};
 
-use super::{Taxonomy, TaxonomyRef};
-use crate::actions::{do_action, fired};
+use super::{Taxonomy, TaxonomyRef, TermError};
+use crate::Error;
+use crate::actions::{do_action, do_action_at, fired};
 use crate::steps::Steps;
 
 fn text(text: &[u8]) -> Value {
@@ -133,6 +134,33 @@ pub(super) async fn pair<E: From<DbError>>(
         args.extend_from_slice(more);
         fire(steps, any, args).await;
     }
+    let mut args = vec![term_id, tt_id];
+    args.extend_from_slice(more);
+    fire(steps, &own, args).await;
+}
+
+/// `delete_term`, with `core` run at priority 10 among its callbacks, then
+/// `delete_{$taxonomy}`.
+pub(super) async fn deleted<'w>(
+    steps: &mut Steps<'_, 'w, TermError>,
+    (term_id, tt_id): (Value, Value),
+    taxonomy: TaxonomyRef<'_>,
+    more: &[Value],
+    core: impl AsyncFnOnce(&mut Write<'w>) -> Result<(), Error>,
+) {
+    let delete_args = || {
+        let mut args = vec![
+            term_id.clone(),
+            tt_id.clone(),
+            text(taxonomy.name().as_bytes()),
+        ];
+        args.extend_from_slice(more);
+        args
+    };
+    steps
+        .run(async |w| do_action_at(w, "delete_term", delete_args, 10, core).await)
+        .await;
+    let own = format!("delete_{}", taxonomy.name());
     let mut args = vec![term_id, tt_id];
     args.extend_from_slice(more);
     fire(steps, &own, args).await;

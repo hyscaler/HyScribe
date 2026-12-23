@@ -3,8 +3,8 @@
 # Plugin-registered post types and taxonomies on /wp/v2/types,
 # /wp/v2/types/<name>, /wp/v2/taxonomies and /wp/v2/taxonomies/<name> for
 # reference/rest/golden.sh (method, target, flags): own-types.php registers
-# flat, hierarchical, custom-capability, custom-namespace and unexposed
-# objects on init without writing to the database.
+# flat, hierarchical, custom-capability, custom-namespace, unexposed, mapped
+# meta capability, `exist` and capitalised-name objects on init without writing to the database.
 GET	/?rest_route=/wp/v2/types
 GET	/?rest_route=/wp/v2/types&context=edit
 GET	/?rest_route=/wp/v2/types&context=embed
@@ -21,6 +21,17 @@ GET	/?rest_route=/wp/v2/types/ext_nope
 GET	/?rest_route=/wp/v2/types/ext_book&_fields=labels.name,slug,_links.collection&context=edit
 GET	/?rest_route=/wp/v2/types/ext_book&_embed
 GET	/?rest_route=/wp/v2/types/ext_book&_envelope
+GET	/?rest_route=/wp/v2/types/ext_mapped&context=edit
+GET	/?rest_route=/wp/v2/types/ext_unmapped&context=edit
+GET	/?rest_route=/wp/v2/types/ext_exist&context=edit
+GET	/?rest_route=/wp/v2/types/extbook
+GET	/?rest_route=/wp/v2/types/extbook&context=edit
+GET	/?rest_route=/wp/v2/types/Ext.Book
+GET	/?rest_route=/wp/v2/types/EXTBOOK
+GET	/?rest_route=/wp/v2/types/ext_book&_fields=labels.name&context=edit
+GET	/?rest_route=/wp/v2/types/ext_book&_fields=capabilities.edit_posts&context=edit
+GET	/?rest_route=/wp/v2/types/post&_fields=labels.name&context=edit
+GET	/?rest_route=/wp/v2/types/post&_fields=capabilities.edit_posts&context=edit
 HEAD	/?rest_route=/wp/v2/types/ext_book
 GET	/wp-json/wp/v2/types/ext_book	pretty
 GET	/?rest_route=/wp/v2/taxonomies
@@ -46,3 +57,12 @@ GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_embed
 GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_envelope
 HEAD	/?rest_route=/wp/v2/taxonomies/ext_genre
 GET	/wp-json/wp/v2/taxonomies/ext_genre	pretty
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_mapped&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_unmapped&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&type=ext_exist&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_mapped_tax&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_unmapped_tax&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_exist_tax&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_fields=labels.name,slug&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/ext_genre&_fields=capabilities.assign_terms&context=edit
+GET	/?rest_route=/wp/v2/taxonomies/category&_fields=labels.name,slug&context=edit

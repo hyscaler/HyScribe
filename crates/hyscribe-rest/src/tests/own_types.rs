@@ -5,7 +5,7 @@
 //! `/wp/v2/taxonomies/<name>`.
 
 use hyscribe_phpser::{Key, Value, encode, json_decode};
-use hyscribe_testkit::{RestCase, rest_headers};
+use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
 
 use super::{Oracle, content, posts, serve_with, site};
 use crate::response::text;
@@ -38,6 +38,10 @@ fn with(registered: Vec<Registered>, pretty: bool) -> Oracle {
 }
 
 fn with_caps(registered: Vec<Registered>, extra: &[&str]) -> Oracle {
+    with_caps_over(registered, extra, false)
+}
+
+fn with_caps_over(registered: Vec<Registered>, extra: &[&str], pretty: bool) -> Oracle {
     let default = content::default_install();
     let caps = std::iter::once("administrator")
         .chain(extra.iter().copied())
@@ -53,7 +57,7 @@ fn with_caps(registered: Vec<Registered>, extra: &[&str]) -> Oracle {
     }));
     Oracle {
         registered,
-        ..Oracle::over(content, false)
+        ..Oracle::over(content, pretty)
     }
 }
 
@@ -1275,4 +1279,126 @@ fn a_mapped_meta_capability_is_no_collection_capability() {
     let off = mapped("false");
     assert_eq!(ask(&off, "administrator", "GET", edit[0]).status, 200);
     assert_eq!(ask(&off, "administrator", "GET", tax[0]).status, 200);
+}
+
+/// The objects `reference/rest/own-types.php` registers, as an extension's
+/// `init` does, in its order; the post type it names `Ext.Book` is
+/// `extbook`, as `sanitize_key()` leaves it, which the host does before it
+/// registers it.
+fn php_registrations() -> Vec<Registered> {
+    vec![
+        post_type(
+            "ext_book",
+            r#"{"show_in_rest":true,"public":true,"label":"Books","labels":{"singular_name":"Book"},"description":"Shelf books.","has_archive":"books","menu_icon":"dashicons-book","supports":["title","editor","excerpt"],"taxonomies":["category"],"rest_base":"books","rest_namespace":"shop/v1","template":[["core/paragraph"]],"template_lock":"all"}"#,
+        ),
+        post_type(
+            "ext_page",
+            r#"{"show_in_rest":true,"hierarchical":true,"capability_type":"page","supports":[]}"#,
+        ),
+        post_type(
+            "ext_admin",
+            r#"{"show_in_rest":true,"capability_type":"product","capabilities":{"edit_posts":"manage_options"},"supports":false}"#,
+        ),
+        post_type(
+            "ext_open",
+            r#"{"show_in_rest":true,"capabilities":{"edit_posts":"read"},"supports":["title"]}"#,
+        ),
+        post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
+        post_type(
+            "ext_mapped",
+            r#"{"show_in_rest":true,"capability_type":"mapped","map_meta_cap":true,"capabilities":{"edit_posts":"edit_mapped"},"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_unmapped",
+            r#"{"show_in_rest":true,"capability_type":"unmapped","map_meta_cap":false,"capabilities":{"edit_posts":"edit_unmapped"},"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_exist",
+            r#"{"show_in_rest":true,"capabilities":{"edit_posts":"exist"},"supports":["title"]}"#,
+        ),
+        post_type("extbook", r#"{"show_in_rest":true,"supports":["title"]}"#),
+        taxonomy(
+            "ext_mapped_tax",
+            &["ext_mapped"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_mapped"}}"#,
+        ),
+        taxonomy(
+            "ext_unmapped_tax",
+            &["ext_unmapped"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_unmapped"}}"#,
+        ),
+        taxonomy(
+            "ext_exist_tax",
+            &["ext_exist"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"exist"}}"#,
+        ),
+        taxonomy(
+            "ext_genre",
+            &["ext_book", "post"],
+            r#"{"show_in_rest":true,"hierarchical":true,"label":"Genres","labels":{"singular_name":"Genre"},"description":"Book genres.","rest_base":"genres","rest_namespace":"shop/v1","show_admin_column":true}"#,
+        ),
+        taxonomy(
+            "ext_tag",
+            &["ext_open"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"read"},"helps":"Comma separated.","no_tagcloud":"No tags yet."}"#,
+        ),
+        taxonomy(
+            "ext_admin_tax",
+            &["ext_admin"],
+            r#"{"show_in_rest":true,"public":false,"show_ui":true,"capabilities":{"assign_terms":"manage_options"},"rest_namespace":""}"#,
+        ),
+        taxonomy(
+            "ext_secret",
+            &["ext_book", "post"],
+            r#"{"public":true,"show_in_rest":false}"#,
+        ),
+    ]
+}
+
+/// Every answer of `own-types.tsv`, PHP's over the objects
+/// `reference/rest/own-types.php` registers, for the visitor and each role:
+/// status, headers and body. The administrator holds `edit_mapped` and
+/// `edit_unmapped`, as the plugin grants them.
+#[test]
+fn own_types_answer_as_php() {
+    let golden = include_str!("../../tests/golden/own-types.tsv");
+    let cases = rest_cases(golden);
+    assert_eq!(cases.len(), 6 * 61);
+    let caps = ["edit_mapped", "edit_unmapped"];
+    let sites = (
+        with_caps_over(php_registrations(), &caps, false),
+        with_caps_over(php_registrations(), &caps, true),
+    );
+    let mut failures = Vec::new();
+    for case in &cases {
+        let site = if case.flag("pretty") {
+            &sites.1
+        } else {
+            &sites.0
+        };
+        let served = serve_with(site, case);
+        let what = format!(
+            "{} {} {} {}",
+            case.who, case.method, case.target, case.flags
+        );
+        let mut php = case.headers.clone();
+        php.sort();
+        let ours = rest_headers(&served.headers);
+        let body = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        if served.status != case.status || ours != php || served.body != case.body {
+            failures.push(format!(
+                "{what}\n  php {} {}\n  our {} {}",
+                case.status,
+                body(&case.body),
+                served.status,
+                body(&served.body)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

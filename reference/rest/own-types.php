@@ -59,6 +59,70 @@ add_action(
 				'show_in_rest' => false,
 			)
 		);
+		// A capability a type maps to its own `edit_post` needs a post, so the
+		// collection checks that name it deny; unmapped, the same name is an
+		// ordinary capability. The administrator is granted both below.
+		register_post_type(
+			'ext_mapped',
+			array(
+				'show_in_rest'    => true,
+				'capability_type' => 'mapped',
+				'map_meta_cap'    => true,
+				'capabilities'    => array( 'edit_posts' => 'edit_mapped' ),
+				'supports'        => array( 'title' ),
+			)
+		);
+		register_post_type(
+			'ext_unmapped',
+			array(
+				'show_in_rest'    => true,
+				'capability_type' => 'unmapped',
+				'map_meta_cap'    => false,
+				'capabilities'    => array( 'edit_posts' => 'edit_unmapped' ),
+				'supports'        => array( 'title' ),
+			)
+		);
+		// Everyone exists, a visitor too.
+		register_post_type(
+			'ext_exist',
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'edit_posts' => 'exist' ),
+				'supports'     => array( 'title' ),
+			)
+		);
+		// A name is cleaned with sanitize_key(): this one is `extbook`.
+		register_post_type(
+			'Ext.Book',
+			array(
+				'show_in_rest' => true,
+				'supports'     => array( 'title' ),
+			)
+		);
+		register_taxonomy(
+			'ext_mapped_tax',
+			array( 'ext_mapped' ),
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'assign_terms' => 'edit_mapped' ),
+			)
+		);
+		register_taxonomy(
+			'ext_unmapped_tax',
+			array( 'ext_unmapped' ),
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'assign_terms' => 'edit_unmapped' ),
+			)
+		);
+		register_taxonomy(
+			'ext_exist_tax',
+			array( 'ext_exist' ),
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'assign_terms' => 'exist' ),
+			)
+		);
 		register_taxonomy(
 			'ext_genre',
 			array( 'ext_book', 'post' ),
@@ -103,4 +167,16 @@ add_action(
 			)
 		);
 	}
+);
+add_filter(
+	'user_has_cap',
+	function ( $allcaps, $caps, $args, $user ) {
+		if ( 1 === (int) $user->ID ) {
+			$allcaps['edit_mapped']   = true;
+			$allcaps['edit_unmapped'] = true;
+		}
+		return $allcaps;
+	},
+	10,
+	4
 );

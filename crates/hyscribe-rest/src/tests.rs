@@ -161,7 +161,11 @@ impl Site for Oracle {
         "%preview_nonce%".into()
     }
     fn can(&self, user: u64, cap: &str, args: &[Value]) -> bool {
-        user != 0 && Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
+        // Everyone exists, a visitor too (`WP_User::has_cap()`).
+        if user == 0 {
+            return cap == "exist";
+        }
+        Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
     }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {
         self.content.terms(query)

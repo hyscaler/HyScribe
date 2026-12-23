@@ -4962,7 +4962,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     hooks(Some("blocks")).await;
     let (site, _, plugins) = served_full(
         hyscribe_testkit::saves::name(),
-        open().await,
+        Some(open().await),
         dir.path(),
         (MANIFEST, true),
     )

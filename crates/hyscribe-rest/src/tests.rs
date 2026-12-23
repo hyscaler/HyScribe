@@ -21,6 +21,7 @@ mod icons;
 mod index;
 mod media;
 mod oembed;
+mod own_types;
 mod pagination;
 mod people;
 mod plugins;
@@ -47,6 +48,10 @@ pub(crate) struct Oracle {
     salts: bool,
     /// The active extensions' routes, if any.
     plugins: Option<&'static dyn Plugins>,
+    /// The active extensions' post types and taxonomies, if any.
+    registered: Vec<Registered>,
+    /// How many times the registrations were read.
+    registered_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Oracle {
@@ -66,6 +71,8 @@ impl Oracle {
             trash: true,
             salts: true,
             plugins: None,
+            registered: Vec::new(),
+            registered_reads: Default::default(),
         }
     }
 }
@@ -126,6 +133,11 @@ impl Site for Oracle {
     fn plugins(&self) -> Option<&dyn Plugins> {
         self.plugins
     }
+    fn registered(&self) -> Vec<Registered> {
+        self.registered_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.registered.clone()
+    }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         if self.fixture.pretty && name == "permalink_structure" {
             return Some(b"/%postname%/".to_vec());
@@ -154,7 +166,11 @@ impl Site for Oracle {
         "%preview_nonce%".into()
     }
     fn can(&self, user: u64, cap: &str, args: &[Value]) -> bool {
-        user != 0 && Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
+        // Everyone exists, a visitor too (`WP_User::has_cap()`).
+        if user == 0 {
+            return cap == "exist";
+        }
+        Capabilities::load(self, "wp_", user).has_cap(self, cap, args)
     }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {
         self.content.terms(query)
@@ -738,6 +754,7 @@ fn settings_are_read_as_get_option_reads_them() {
 fn links_are_served_as_from_url_reads_them() {
     let oracle = Oracle::over(content::default_install(), false);
     let context = Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 0,
         head: false,
@@ -899,6 +916,7 @@ fn arguments_are_registered_as_php_registers_them() {
 fn self_links_hint_what_their_route_allows() {
     let oracle = Oracle::over(content::default_install(), false);
     let context = Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 0,
         head: false,

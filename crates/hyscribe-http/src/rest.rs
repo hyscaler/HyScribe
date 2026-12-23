@@ -162,6 +162,30 @@ impl hyscribe_rest::Site for Rest<'_> {
         plugins.map(|plugins| plugins as &dyn hyscribe_rest::Plugins)
     }
 
+    fn registered(&self) -> Vec<hyscribe_rest::Registered> {
+        let Some(running) = &self.site.running else {
+            return Vec::new();
+        };
+        running
+            .request
+            .rewritten()
+            .into_iter()
+            .filter_map(|each| match each {
+                hyscribe_ext::Rewritten::PostType(name, args) => {
+                    Some(hyscribe_rest::Registered::PostType { name, args })
+                }
+                hyscribe_ext::Rewritten::Taxonomy(taxonomy) => {
+                    Some(hyscribe_rest::Registered::Taxonomy {
+                        name: taxonomy.name,
+                        object_types: taxonomy.object_types,
+                        args: taxonomy.args,
+                    })
+                }
+                hyscribe_ext::Rewritten::Rule(_) => None,
+            })
+            .collect()
+    }
+
     /// The options as the API reads them; a site whose theme is not here is
     /// served with the default theme, which the editor then finds active.
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -202,7 +226,11 @@ impl hyscribe_rest::Site for Rest<'_> {
             self.caps
                 .get_or_init(|| Capabilities::load(&self.reads, self.site.db.prefix(), self.user))
         };
-        user != 0 && caps().has_cap(&self.reads, cap, args)
+        // Everyone exists, a visitor too (`WP_User::has_cap()`).
+        if user == 0 {
+            return cap == "exist";
+        }
+        caps().has_cap(&self.reads, cap, args)
     }
 
     fn public_users(&self) -> bool {

@@ -199,6 +199,7 @@ fn allows_batch(regex: &str, index: usize) -> bool {
 /// The context a request of the batch is answered in.
 fn context_of<'a>(context: &Context<'a>, parameters: bool) -> Context<'a> {
     Context {
+        catalog: Default::default(),
         site: context.site,
         user: context.user,
         head: false,

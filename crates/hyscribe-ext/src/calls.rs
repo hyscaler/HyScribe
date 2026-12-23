@@ -1098,16 +1098,52 @@ pub(crate) fn slugs_checked(args: &Value) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The longest arguments of a post type or taxonomy, as JSON text.
+const MAX_ARGS: usize = 32 << 10;
+
+/// The deepest nesting, and the most entries in one array, of the
+/// arguments of a post type or taxonomy.
+const MAX_ARGS_DEPTH: usize = 16;
+const MAX_ARGS_ENTRIES: usize = 256;
+
+fn within_bounds(value: &Value, depth: usize) -> bool {
+    let entries = match value {
+        Value::Array(entries) => entries,
+        _ => return true,
+    };
+    depth < MAX_ARGS_DEPTH
+        && entries.len() <= MAX_ARGS_ENTRIES
+        && entries
+            .iter()
+            .all(|(_, value)| within_bounds(value, depth + 1))
+}
+
+/// The arguments of a post type or taxonomy, decoded: REST and the admin
+/// serve them back to anyone, so their size, nesting and entry counts are
+/// bounded where they are registered.
+fn registration_args(text: &str, what: &str) -> Result<Value, SdkError> {
+    within(MAX_ARGS, what, &[text])?;
+    let args = json(text)?;
+    if !within_bounds(&args, 0) {
+        return Err(SdkError::Invalid(
+            "the arguments of a post type or taxonomy nest at most 16 levels and hold at most 256 entries in a list"
+                .into(),
+        ));
+    }
+    slugs_checked(&args)?;
+    Ok(args)
+}
+
 /// A name registered again takes the first one's place, as a PHP array's
-/// key does, with the later arguments.
+/// key does, with the later arguments. The name is `sanitize_key()`'d as
+/// PHP does, and the grant is for that name.
 fn register_post_type(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
+    let name = hyscribe_kses::sanitize_key(name.as_bytes());
     if !state.admit(|grants| grants.post_type(&name))? {
         return state.dropped();
     }
     named(&name, "Post type", 20)?;
-    within(MAX_ARGS, "a post type's arguments", &[&args])?;
-    let args = json(&args)?;
-    slugs_checked(&args)?;
+    let args = registration_args(&args, "a post type's arguments")?;
     let registered = state.registering()?;
     if let Some(kept) = registered
         .post_types
@@ -1144,9 +1180,7 @@ fn register_taxonomy(
     }
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
-    within(MAX_ARGS, "a taxonomy's arguments", &[&args])?;
-    let args = json(&args)?;
-    slugs_checked(&args)?;
+    let args = registration_args(&args, "a taxonomy's arguments")?;
     let registered = state.registering()?;
     let taxonomy = Taxonomy {
         name,

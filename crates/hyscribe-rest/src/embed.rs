@@ -30,6 +30,7 @@ pub(crate) fn to_data(
         return Ok(data);
     };
     let inner = Context {
+        catalog: Default::default(),
         site: context.site,
         user: context.user,
         head: false,

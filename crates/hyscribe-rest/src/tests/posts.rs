@@ -708,6 +708,7 @@ fn numeric_sample_slugs_keep_their_suffix() {
         deny: &[],
     };
     let context = Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 1,
         head: false,

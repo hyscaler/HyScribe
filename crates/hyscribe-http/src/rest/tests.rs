@@ -251,6 +251,30 @@ async fn the_api_signs_and_draws_as_the_site_does() {
     .unwrap();
 }
 
+/// A visitor has the capability `exist`, as `WP_User::has_cap()` gives
+/// everyone, and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_exists_and_can_do_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let rest = Rest {
+            reads: LoginReads::new(&site, handle, now()),
+            site: &site,
+            user: 0,
+            caps: OnceCell::new(),
+            plugins: None,
+        };
+        assert!(hyscribe_rest::Site::can(&rest, 0, "exist", &[]));
+        for cap in ["read", "edit_posts", "do_not_allow", "Exist"] {
+            assert!(!hyscribe_rest::Site::can(&rest, 0, cap, &[]), "{cap}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// With `REST_PUBLIC_USERS=off`, a visitor sees no user as having
 /// published posts.
 #[tokio::test(flavor = "multi_thread")]

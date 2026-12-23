@@ -5267,18 +5267,7 @@ async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
         };
         let expected = |row: &Vec<&str>| {
             let hex = |text: &str| String::from_utf8(hyscribe_testkit::unhex(text)).unwrap();
-            let mut first = hex(row[3]);
-            let second = hex(row[4]);
-            // The REST API lists core's taxonomies only, not an extension's,
-            // which PHP lists with `show_in_rest`.
-            if row[1].starts_with("/?rest_route=") {
-                let core: Vec<&str> = first
-                    .split(',')
-                    .filter(|name| !name.starts_with("ext_"))
-                    .collect();
-                first = core.join(",");
-            }
-            (row[2].to_string(), first, second)
+            (row[2].to_string(), hex(row[3]), hex(row[4]))
         };
         touch(state);
         for row in rows {
@@ -5289,6 +5278,11 @@ async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
             }
         }
     }
+    // A post type registered without `show_in_rest` reaches the API too,
+    // refused as PHP refuses an unexposed type rather than an unknown one.
+    let hidden = live(&site, "/?rest_route=/wp/v2/types/ext_item", "").await;
+    assert_eq!(hidden.status(), 401);
+    assert!(page_of(hidden).await.contains("rest_cannot_read_type"));
     db.configure_cache(None);
     assert_eq!(seen, golden.lines().count());
     assert_eq!(failures, Vec::<String>::new());

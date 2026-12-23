@@ -1,0 +1,1404 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Extensions' post types and taxonomies on `/wp/v2/types`,
+//! `/wp/v2/types/<name>`, `/wp/v2/taxonomies` and
+//! `/wp/v2/taxonomies/<name>`.
+
+use hyscribe_phpser::{Key, Value, encode, json_decode};
+use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
+
+use super::{Oracle, content, posts, serve_with, site};
+use crate::response::text;
+use crate::{Registered, Served, Site};
+
+fn json(raw: &str) -> Value {
+    json_decode(raw.as_bytes()).unwrap()
+}
+
+fn post_type(name: &str, args: &str) -> Registered {
+    Registered::PostType {
+        name: name.into(),
+        args: json(args),
+    }
+}
+
+fn taxonomy(name: &str, types: &[&str], args: &str) -> Registered {
+    Registered::Taxonomy {
+        name: name.into(),
+        object_types: types.iter().map(|ty| (*ty).into()).collect(),
+        args: json(args),
+    }
+}
+
+fn with(registered: Vec<Registered>, pretty: bool) -> Oracle {
+    Oracle {
+        registered,
+        ..Oracle::over(content::default_install(), pretty)
+    }
+}
+
+fn with_caps(registered: Vec<Registered>, extra: &[&str]) -> Oracle {
+    with_caps_over(registered, extra, false)
+}
+
+fn with_caps_over(registered: Vec<Registered>, extra: &[&str], pretty: bool) -> Oracle {
+    let default = content::default_install();
+    let caps = std::iter::once("administrator")
+        .chain(extra.iter().copied())
+        .map(|cap| (Key::String(cap.as_bytes().to_vec()), Value::Bool(true)))
+        .collect();
+    let mut usermeta = default.usermeta.clone();
+    usermeta.push((1, "wp_capabilities".into(), encode(&Value::Array(caps))));
+    let content = Box::leak(Box::new(content::Content {
+        options: default.options.clone(),
+        usermeta,
+        users: default.users.clone(),
+        ..content::Content::default()
+    }));
+    Oracle {
+        registered,
+        ..Oracle::over(content, pretty)
+    }
+}
+
+fn ask(site: &Oracle, who: &str, method: &str, target: &str) -> Served {
+    let case = RestCase {
+        who: who.into(),
+        method: method.into(),
+        target: target.into(),
+        flags: if site.fixture.pretty {
+            "pretty".into()
+        } else {
+            String::new()
+        },
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        sent: Vec::new(),
+    };
+    serve_with(site, &case)
+}
+
+fn get(site: &Oracle, who: &str, target: &str) -> (u16, Value) {
+    let served = ask(site, who, "GET", target);
+    let body = json_decode(&served.body).unwrap();
+    (served.status, body)
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(key, _)| String::from_utf8(key.to_php_string()).unwrap())
+        .collect()
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(_, item)| String::from_utf8(item.to_php_string()).unwrap())
+        .collect()
+}
+
+/// The default `Site::registered()` returns none, and a site with no
+/// extensions answers the same bytes as before.
+#[test]
+fn site_without_registered_objects_uses_default() {
+    let plain = posts::Oracle {
+        role: "administrator",
+        fixture: site::Fixture {
+            ttd: false,
+            pretty: false,
+            extra: false,
+            state: None,
+        },
+        deny: &[],
+    };
+    assert!(Site::registered(&plain).is_empty());
+    let base = Oracle::over(content::default_install(), false);
+    let empty = with(Vec::new(), false);
+    for route in [
+        "/?rest_route=/wp/v2/types",
+        "/?rest_route=/wp/v2/taxonomies",
+    ] {
+        assert_eq!(
+            ask(&base, "visitor", "GET", route),
+            ask(&empty, "visitor", "GET", route)
+        );
+    }
+}
+
+/// Core objects come first, then extensions' in registration order; a name
+/// registered again keeps its place; objects without `show_in_rest` are
+/// omitted from collections and refused on their single routes as PHP does.
+#[test]
+fn types_and_taxonomies_follow_registration_order_and_hide_unexposed() {
+    let site = with(
+        vec![
+            post_type("ext_hidden", r#"{"public":true}"#),
+            post_type("ext_book", r#"{"show_in_rest":true,"label":"Books"}"#),
+            post_type("ext_note", r#"{"show_in_rest":true,"label":"Notes"}"#),
+            post_type("ext_book", r#"{"show_in_rest":true,"label":"Volumes"}"#),
+            taxonomy("ext_secret", &["post", "ext_book"], r#"{"public":true}"#),
+            taxonomy(
+                "ext_genre",
+                &["ext_book", "post", "ext_book"],
+                r#"{"show_in_rest":true,"label":"Genres"}"#,
+            ),
+            taxonomy(
+                "ext_mood",
+                &["ext_note"],
+                r#"{"show_in_rest":true,"label":"Moods"}"#,
+            ),
+            taxonomy(
+                "ext_genre",
+                &["ext_book", "post", "ext_book"],
+                r#"{"show_in_rest":true,"label":"Topics"}"#,
+            ),
+        ],
+        false,
+    );
+
+    let (status, types) = get(&site, "visitor", "/?rest_route=/wp/v2/types");
+    assert_eq!(status, 200);
+    let type_names = keys(&types);
+    assert_eq!(
+        type_names,
+        [
+            "post",
+            "page",
+            "attachment",
+            "nav_menu_item",
+            "wp_block",
+            "wp_template",
+            "wp_template_part",
+            "wp_global_styles",
+            "wp_navigation",
+            "wp_font_family",
+            "wp_font_face",
+            "ext_book",
+            "ext_note",
+        ]
+    );
+    assert_eq!(
+        types.get_path(&["ext_book", "name"]),
+        Some(&text("Volumes"))
+    );
+    assert_eq!(types.get_path(&["ext_note", "name"]), Some(&text("Notes")));
+    assert_eq!(
+        strings(types.get_path(&["post", "taxonomies"]).unwrap()),
+        ["category", "post_tag", "ext_genre"]
+    );
+    assert_eq!(
+        strings(types.get_path(&["ext_book", "taxonomies"]).unwrap()),
+        ["ext_genre"]
+    );
+
+    let (status, taxonomies) = get(&site, "visitor", "/?rest_route=/wp/v2/taxonomies");
+    assert_eq!(status, 200);
+    assert_eq!(
+        keys(&taxonomies),
+        [
+            "category",
+            "post_tag",
+            "nav_menu",
+            "wp_pattern_category",
+            "ext_genre",
+            "ext_mood",
+        ]
+    );
+    assert_eq!(
+        taxonomies.get_path(&["ext_genre", "name"]),
+        Some(&text("Topics"))
+    );
+    assert_eq!(
+        strings(taxonomies.get_path(&["ext_genre", "types"]).unwrap()),
+        ["ext_book", "post"]
+    );
+
+    // Unexposed post type vs unknown post type.
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/types/ext_hidden");
+    assert_eq!(status, 401);
+    assert_eq!(body.get_str("code"), Some(&text("rest_cannot_read_type")));
+    assert_eq!(
+        body.get_str("message"),
+        Some(&text("Cannot view post type."))
+    );
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/types/ext_hidden",
+    );
+    assert_eq!(status, 403);
+    assert_eq!(body.get_str("code"), Some(&text("rest_cannot_read_type")));
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/types/ext_unknown");
+    assert_eq!(status, 404);
+    assert_eq!(body.get_str("code"), Some(&text("rest_type_invalid")));
+
+    // Unexposed taxonomy vs unknown taxonomy (`Allow` only when permission passes).
+    let hidden = ask(
+        &site,
+        "visitor",
+        "GET",
+        "/?rest_route=/wp/v2/taxonomies/ext_secret",
+    );
+    assert_eq!(hidden.status, 401);
+    assert_eq!(
+        json_decode(&hidden.body).unwrap().get_str("code"),
+        Some(&text("rest_forbidden"))
+    );
+    let headers = rest_headers(&hidden.headers);
+    assert!(!headers.iter().any(|h| h.starts_with("allow:")));
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/taxonomies/ext_secret",
+    );
+    assert_eq!(status, 403);
+    assert_eq!(body.get_str("code"), Some(&text("rest_forbidden")));
+
+    let missing = ask(
+        &site,
+        "visitor",
+        "GET",
+        "/?rest_route=/wp/v2/taxonomies/ext_unknown",
+    );
+    assert_eq!(missing.status, 404);
+    assert_eq!(
+        json_decode(&missing.body).unwrap().get_str("code"),
+        Some(&text("rest_taxonomy_invalid"))
+    );
+    assert!(rest_headers(&missing.headers).contains(&"allow: GET".to_string()));
+
+    // HEAD returns an empty body on single routes and still checks permissions.
+    let head_type = ask(
+        &site,
+        "visitor",
+        "HEAD",
+        "/?rest_route=/wp/v2/types/ext_book",
+    );
+    assert_eq!((head_type.status, head_type.body.is_empty()), (200, true));
+    let head_tax = ask(
+        &site,
+        "visitor",
+        "HEAD",
+        "/?rest_route=/wp/v2/taxonomies/ext_genre",
+    );
+    assert_eq!((head_tax.status, head_tax.body.is_empty()), (200, true));
+    let denied_type = ask(
+        &site,
+        "visitor",
+        "HEAD",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit",
+    );
+    assert_eq!(
+        (denied_type.status, denied_type.body.is_empty()),
+        (401, true)
+    );
+    let denied_tax = ask(
+        &site,
+        "visitor",
+        "HEAD",
+        "/?rest_route=/wp/v2/taxonomies/ext_genre&context=edit",
+    );
+    assert_eq!((denied_tax.status, denied_tax.body.is_empty()), (401, true));
+}
+
+/// `context=edit` checks each type's `edit_posts` and each taxonomy's
+/// `assign_terms`, for visitor, subscriber, editor and administrator, and
+/// unexposed objects never unlock the collection.
+#[test]
+fn edit_context_checks_each_objects_own_capabilities() {
+    let site = with(
+        vec![
+            post_type(
+                "ext_open",
+                r#"{"show_in_rest":true,"capabilities":{"edit_posts":"read"}}"#,
+            ),
+            post_type(
+                "ext_admin",
+                r#"{"show_in_rest":true,"capabilities":{"edit_posts":"manage_options"}}"#,
+            ),
+            post_type(
+                "ext_hidden_open",
+                r#"{"show_in_rest":false,"capabilities":{"edit_posts":"read"}}"#,
+            ),
+            taxonomy(
+                "ext_tag_open",
+                &["ext_open"],
+                r#"{"show_in_rest":true,"capabilities":{"assign_terms":"read"}}"#,
+            ),
+            taxonomy(
+                "ext_tag_admin",
+                &["ext_admin"],
+                r#"{"show_in_rest":true,"capabilities":{"assign_terms":"manage_options"}}"#,
+            ),
+            taxonomy(
+                "ext_tag_hidden",
+                &["ext_open"],
+                r#"{"show_in_rest":false,"capabilities":{"assign_terms":"read"}}"#,
+            ),
+        ],
+        false,
+    );
+
+    // Types collection with `context=edit`.
+    let (status, body) = get(&site, "visitor", "/?rest_route=/wp/v2/types&context=edit");
+    assert_eq!(status, 401);
+    assert_eq!(body.get_str("code"), Some(&text("rest_cannot_view")));
+
+    let (status, body) = get(
+        &site,
+        "subscriber",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&body), ["ext_open"]);
+
+    let (status, body) = get(&site, "editor", "/?rest_route=/wp/v2/types&context=edit");
+    assert_eq!(status, 200);
+    let editor_types = keys(&body);
+    assert!(editor_types.contains(&"ext_open".to_string()));
+    assert!(!editor_types.contains(&"ext_admin".to_string()));
+
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert_eq!(status, 200);
+    let admin_types = keys(&body);
+    assert!(admin_types.contains(&"ext_open".to_string()));
+    assert!(admin_types.contains(&"ext_admin".to_string()));
+    assert!(!admin_types.contains(&"ext_hidden_open".to_string()));
+
+    // Single type routes with `context=edit`.
+    for (who, want) in [
+        ("visitor", 401),
+        ("subscriber", 200),
+        ("administrator", 200),
+    ] {
+        let (status, body) = get(
+            &site,
+            who,
+            "/?rest_route=/wp/v2/types/ext_open&context=edit",
+        );
+        assert_eq!(status, want, "{who}");
+        if want == 200 {
+            assert_eq!(
+                body.get_path(&["capabilities", "edit_posts"]),
+                Some(&text("read"))
+            );
+            assert_eq!(
+                body.get_path(&["capabilities", "create_posts"]),
+                Some(&text("read"))
+            );
+            assert_eq!(
+                body.get_path(&["capabilities", "edit_published_posts"]),
+                None
+            );
+        } else {
+            assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+        }
+    }
+    for (who, want) in [
+        ("visitor", 401),
+        ("subscriber", 403),
+        ("editor", 403),
+        ("administrator", 200),
+    ] {
+        let (status, body) = get(
+            &site,
+            who,
+            "/?rest_route=/wp/v2/types/ext_admin&context=edit",
+        );
+        assert_eq!(status, want, "{who}");
+        if want != 200 {
+            assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+        }
+    }
+
+    // Taxonomies collection and `type=` filter with `context=edit`.
+    let (status, body) = get(
+        &site,
+        "visitor",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+    );
+    assert_eq!(status, 401);
+    assert_eq!(body.get_str("code"), Some(&text("rest_cannot_view")));
+
+    let (status, body) = get(
+        &site,
+        "subscriber",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&body), ["ext_tag_open"]);
+
+    let (status, body) = get(
+        &site,
+        "editor",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+    );
+    assert_eq!(status, 200);
+    let editor_taxes = keys(&body);
+    assert!(editor_taxes.contains(&"ext_tag_open".to_string()));
+    assert!(!editor_taxes.contains(&"ext_tag_admin".to_string()));
+
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+    );
+    assert_eq!(status, 200);
+    let admin_taxes = keys(&body);
+    assert!(admin_taxes.contains(&"ext_tag_open".to_string()));
+    assert!(admin_taxes.contains(&"ext_tag_admin".to_string()));
+    assert!(!admin_taxes.contains(&"ext_tag_hidden".to_string()));
+
+    let (status, body) = get(
+        &site,
+        "subscriber",
+        "/?rest_route=/wp/v2/taxonomies&type=ext_open&context=edit",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&body), ["ext_tag_open"]);
+    for who in ["subscriber", "editor"] {
+        let (status, body) = get(
+            &site,
+            who,
+            "/?rest_route=/wp/v2/taxonomies&type=ext_admin&context=edit",
+        );
+        assert_eq!(status, 403, "{who}");
+        assert_eq!(body.get_str("code"), Some(&text("rest_cannot_view")));
+    }
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/taxonomies&type=ext_admin&context=edit",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&body), ["ext_tag_admin"]);
+
+    let empty = ask(
+        &site,
+        "visitor",
+        "GET",
+        "/?rest_route=/wp/v2/taxonomies&type=ext_none",
+    );
+    assert_eq!(
+        (empty.status, empty.body.as_slice()),
+        (200, b"{}".as_slice())
+    );
+    let (status, body) = get(
+        &site,
+        "administrator",
+        "/?rest_route=/wp/v2/taxonomies&type=ext_none&context=edit",
+    );
+    assert_eq!(status, 403);
+    assert_eq!(body.get_str("code"), Some(&text("rest_cannot_view")));
+
+    // Single taxonomy routes with `context=edit`.
+    for (who, want) in [
+        ("visitor", 401),
+        ("subscriber", 200),
+        ("administrator", 200),
+    ] {
+        let (status, body) = get(
+            &site,
+            who,
+            "/?rest_route=/wp/v2/taxonomies/ext_tag_open&context=edit",
+        );
+        assert_eq!(status, want, "{who}");
+        if want != 200 {
+            assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+        }
+    }
+    for (who, want) in [
+        ("visitor", 401),
+        ("subscriber", 403),
+        ("editor", 403),
+        ("administrator", 200),
+    ] {
+        let (status, body) = get(
+            &site,
+            who,
+            "/?rest_route=/wp/v2/taxonomies/ext_tag_admin&context=edit",
+        );
+        assert_eq!(status, want, "{who}");
+        if want != 200 {
+            assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+        }
+    }
+
+    // Hidden objects with a `read` capability never pass collection `context=edit`.
+    let hidden_only = with(
+        vec![
+            post_type(
+                "ext_hidden_open",
+                r#"{"show_in_rest":false,"capabilities":{"edit_posts":"read"}}"#,
+            ),
+            taxonomy(
+                "ext_tag_hidden",
+                &["post"],
+                r#"{"show_in_rest":false,"capabilities":{"assign_terms":"read"}}"#,
+            ),
+        ],
+        false,
+    );
+    for route in [
+        "/?rest_route=/wp/v2/types&context=edit",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+    ] {
+        let (status, body) = get(&hidden_only, "subscriber", route);
+        assert_eq!(status, 403, "{route}");
+        assert_eq!(body.get_str("code"), Some(&text("rest_cannot_view")));
+    }
+}
+
+/// Core types gain shown extension taxonomies registered over them, and
+/// core taxonomies gain extension types that name them in `taxonomies`.
+#[test]
+fn core_objects_cross_associate_with_extension_objects() {
+    let site = with(
+        vec![
+            taxonomy("ext_brand", &["post"], r#"{"show_in_rest":true}"#),
+            taxonomy("ext_internal", &["post"], r#"{"show_in_rest":false}"#),
+            post_type(
+                "ext_book",
+                r#"{"show_in_rest":true,"taxonomies":["category","ext_brand","ext_internal","no_such","category"]}"#,
+            ),
+            post_type(
+                "ext_hidden_cat",
+                r#"{"show_in_rest":false,"taxonomies":["category"]}"#,
+            ),
+        ],
+        false,
+    );
+
+    let (_, post) = get(&site, "visitor", "/?rest_route=/wp/v2/types/post");
+    assert_eq!(
+        strings(post.get_str("taxonomies").unwrap()),
+        ["category", "post_tag", "ext_brand"]
+    );
+    let (_, book) = get(&site, "visitor", "/?rest_route=/wp/v2/types/ext_book");
+    assert_eq!(
+        strings(book.get_str("taxonomies").unwrap()),
+        ["category", "ext_brand"]
+    );
+    let (_, category) = get(&site, "visitor", "/?rest_route=/wp/v2/taxonomies/category");
+    assert_eq!(
+        strings(category.get_str("types").unwrap()),
+        ["post", "ext_book", "ext_hidden_cat"]
+    );
+    let (_, brand) = get(&site, "visitor", "/?rest_route=/wp/v2/taxonomies/ext_brand");
+    assert_eq!(
+        strings(brand.get_str("types").unwrap()),
+        ["post", "ext_book"]
+    );
+    let (_, for_book) = get(
+        &site,
+        "visitor",
+        "/?rest_route=/wp/v2/taxonomies&type=ext_book",
+    );
+    assert_eq!(keys(&for_book), ["category", "ext_brand"]);
+    let (_, for_post) = get(&site, "visitor", "/?rest_route=/wp/v2/taxonomies&type=post");
+    assert_eq!(keys(&for_post), ["category", "post_tag", "ext_brand"]);
+}
+
+/// `WP_Post_Type` defaults and overrides: capabilities, `map_meta_cap`,
+/// supports, visibility, viewable, labels and template fields.
+#[test]
+fn post_type_defaults_capabilities_supports_and_labels_match_php() {
+    let registered = vec![
+        post_type("ext_plain", r#"{"show_in_rest":true}"#),
+        post_type(
+            "ext_hier",
+            r#"{"show_in_rest":true,"hierarchical":true,"public":true,"publicly_queryable":null,"show_ui":null,"show_in_nav_menus":null,"capability_type":"page","capabilities":{},"map_meta_cap":null,"supports":[],"template":null,"template_lock":""}"#,
+        ),
+        post_type(
+            "ext_product",
+            r#"{"show_in_rest":true,"public":true,"publicly_queryable":false,"show_ui":false,"show_in_nav_menus":false,"description":"Shop items","has_archive":"shop","menu_icon":"dashicons-cart","capability_type":"product","supports":["title","excerpt"],"rest_base":"products","rest_namespace":"shop/v1","template":[["core/paragraph"]],"template_lock":"all","label":"Products","labels":{"name":""}}"#,
+        ),
+        post_type(
+            "ext_story",
+            r#"{"show_in_rest":true,"capability_type":["story","stories"],"map_meta_cap":true,"capabilities":{"create_posts":"do_not_allow"},"supports":{"editor":{"notes":true},"autosave":{"interval":60}},"label":"Ignored","labels":{"name":"Stories","singular_name":"Story","name_admin_bar":"Add Story","menu_name":"Story Menu","all_items":"Every Story","archives":"Story Log","template_name":"Story Layout"}}"#,
+        ),
+        post_type(
+            "ext_nomap",
+            r#"{"show_in_rest":true,"map_meta_cap":false,"supports":false,"rest_base":"","rest_namespace":""}"#,
+        ),
+        post_type(
+            "ext_editor",
+            r#"{"show_in_rest":true,"supports":["title","editor"]}"#,
+        ),
+        post_type("ext_bool_sup", r#"{"show_in_rest":true,"supports":true}"#),
+    ];
+    let default_site = with(registered.clone(), false);
+    for name in ["ext_product", "ext_story"] {
+        let target = format!("/?rest_route=/wp/v2/types/{name}&context=edit");
+        let (status, body) = get(&default_site, "administrator", &target);
+        assert_eq!(status, 403, "{name}");
+        assert_eq!(body.get_str("code"), Some(&text("rest_forbidden_context")));
+    }
+    let site = with_caps(registered, &["edit_products", "edit_stories"]);
+    let read = |name: &str| {
+        let target = format!("/?rest_route=/wp/v2/types/{name}&context=edit");
+        let (status, body) = get(&site, "administrator", &target);
+        assert_eq!(status, 200, "{name}");
+        body
+    };
+
+    let plain = read("ext_plain");
+    assert_eq!(plain.get_str("description"), Some(&text("")));
+    assert_eq!(plain.get_str("hierarchical"), Some(&Value::Bool(false)));
+    assert_eq!(plain.get_str("has_archive"), Some(&Value::Bool(false)));
+    assert_eq!(plain.get_str("viewable"), Some(&Value::Bool(false)));
+    assert_eq!(
+        plain.get_path(&["visibility", "show_ui"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        plain.get_path(&["visibility", "show_in_nav_menus"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(plain.get_str("name"), Some(&text("Posts")));
+    assert_eq!(plain.get_str("slug"), Some(&text("ext_plain")));
+    assert_eq!(plain.get_str("icon"), Some(&Value::Null));
+    assert_eq!(plain.get_str("rest_base"), Some(&text("ext_plain")));
+    assert_eq!(plain.get_str("rest_namespace"), Some(&text("wp/v2")));
+    assert_eq!(plain.get_str("template"), Some(&Value::Array(Vec::new())));
+    assert_eq!(plain.get_str("template_lock"), Some(&Value::Bool(false)));
+    assert_eq!(
+        keys(plain.get_str("supports").unwrap()),
+        ["title", "editor", "autosave"]
+    );
+    assert_eq!(
+        plain.get_path(&["capabilities", "edit_published_posts"]),
+        Some(&text("edit_published_posts"))
+    );
+    assert_eq!(
+        plain.get_path(&["capabilities", "create_posts"]),
+        Some(&text("edit_posts"))
+    );
+    assert_eq!(
+        plain.get_path(&["labels", "parent_item_colon"]),
+        Some(&Value::Null)
+    );
+    assert_eq!(
+        plain.get_path(&["labels", "menu_name"]),
+        Some(&text("Posts"))
+    );
+    assert_eq!(
+        plain.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("ext_plain"))
+    );
+    assert_eq!(plain.get_path(&["labels", "template_name"]), None);
+
+    let hier = read("ext_hier");
+    assert_eq!(hier.get_str("hierarchical"), Some(&Value::Bool(true)));
+    assert_eq!(hier.get_str("viewable"), Some(&Value::Bool(true)));
+    assert_eq!(
+        hier.get_path(&["visibility", "show_ui"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        hier.get_path(&["visibility", "show_in_nav_menus"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        hier.get_path(&["capabilities", "edit_post"]),
+        Some(&text("edit_page"))
+    );
+    assert_eq!(
+        hier.get_path(&["capabilities", "edit_published_posts"]),
+        Some(&text("edit_published_pages"))
+    );
+    assert_eq!(
+        keys(hier.get_str("supports").unwrap()),
+        ["title", "editor", "autosave"]
+    );
+    assert_eq!(hier.get_str("template"), Some(&Value::Array(Vec::new())));
+    assert_eq!(hier.get_str("template_lock"), Some(&Value::Bool(false)));
+    assert_eq!(hier.get_str("name"), Some(&text("Pages")));
+    assert_eq!(
+        hier.get_path(&["labels", "parent_item_colon"]),
+        Some(&text("Parent Page:"))
+    );
+    assert_eq!(
+        hier.get_path(&["labels", "menu_name"]),
+        Some(&text("Pages"))
+    );
+    assert_eq!(
+        hier.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("ext_hier"))
+    );
+    assert_eq!(hier.get_path(&["labels", "template_name"]), None);
+
+    let product = read("ext_product");
+    assert_eq!(product.get_str("viewable"), Some(&Value::Bool(false)));
+    assert_eq!(
+        product.get_path(&["visibility", "show_ui"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        product.get_path(&["visibility", "show_in_nav_menus"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(product.get_str("description"), Some(&text("Shop items")));
+    assert_eq!(product.get_str("has_archive"), Some(&text("shop")));
+    assert_eq!(product.get_str("icon"), Some(&text("dashicons-cart")));
+    assert_eq!(product.get_str("rest_base"), Some(&text("products")));
+    assert_eq!(product.get_str("rest_namespace"), Some(&text("shop/v1")));
+    assert_eq!(
+        product.get_str("template"),
+        Some(&json(r#"[["core/paragraph"]]"#))
+    );
+    assert_eq!(product.get_str("template_lock"), Some(&text("all")));
+    assert_eq!(
+        product.get_path(&["capabilities", "edit_post"]),
+        Some(&text("edit_product"))
+    );
+    assert_eq!(
+        product.get_path(&["capabilities", "edit_posts"]),
+        Some(&text("edit_products"))
+    );
+    assert_eq!(
+        product.get_path(&["capabilities", "edit_published_posts"]),
+        None
+    );
+    assert_eq!(
+        keys(product.get_str("supports").unwrap()),
+        ["title", "excerpt"]
+    );
+    assert_eq!(product.get_str("name"), Some(&text("Products")));
+    assert_eq!(
+        product.get_path(&["labels", "singular_name"]),
+        Some(&text("Products"))
+    );
+    assert_eq!(
+        product.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("Products"))
+    );
+    assert_eq!(
+        product.get_path(&["labels", "menu_name"]),
+        Some(&text("Products"))
+    );
+    assert_eq!(
+        product.get_path(&["labels", "all_items"]),
+        Some(&text("Products"))
+    );
+    assert_eq!(
+        product.get_path(&["labels", "archives"]),
+        Some(&text("Products"))
+    );
+    assert_eq!(
+        product.get_path(&["labels", "template_name"]),
+        Some(&text("Single item: Products"))
+    );
+
+    let story = read("ext_story");
+    assert_eq!(
+        story.get_path(&["capabilities", "edit_post"]),
+        Some(&text("edit_story"))
+    );
+    assert_eq!(
+        story.get_path(&["capabilities", "edit_posts"]),
+        Some(&text("edit_stories"))
+    );
+    assert_eq!(
+        story.get_path(&["capabilities", "edit_published_posts"]),
+        Some(&text("edit_published_stories"))
+    );
+    assert_eq!(
+        story.get_path(&["capabilities", "create_posts"]),
+        Some(&text("do_not_allow"))
+    );
+    assert_eq!(
+        story.get_path(&["supports", "editor"]),
+        Some(&json(r#"[{"notes":true}]"#))
+    );
+    assert_eq!(
+        story.get_path(&["supports", "autosave"]),
+        Some(&json(r#"[{"interval":60}]"#))
+    );
+    assert_eq!(story.get_str("name"), Some(&text("Stories")));
+    assert_eq!(
+        story.get_path(&["labels", "singular_name"]),
+        Some(&text("Story"))
+    );
+    assert_eq!(
+        story.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("Add Story"))
+    );
+    assert_eq!(
+        story.get_path(&["labels", "menu_name"]),
+        Some(&text("Story Menu"))
+    );
+    assert_eq!(
+        story.get_path(&["labels", "all_items"]),
+        Some(&text("Every Story"))
+    );
+    assert_eq!(
+        story.get_path(&["labels", "archives"]),
+        Some(&text("Story Log"))
+    );
+    assert_eq!(
+        story.get_path(&["labels", "template_name"]),
+        Some(&text("Story Layout"))
+    );
+
+    let nomap = read("ext_nomap");
+    assert_eq!(
+        nomap.get_path(&["capabilities", "edit_published_posts"]),
+        None
+    );
+    assert_eq!(nomap.get_str("supports"), Some(&Value::Array(Vec::new())));
+    assert_eq!(nomap.get_str("rest_base"), Some(&text("ext_nomap")));
+    assert_eq!(nomap.get_str("rest_namespace"), Some(&text("wp/v2")));
+
+    let editor = read("ext_editor");
+    assert_eq!(
+        keys(editor.get_str("supports").unwrap()),
+        ["title", "editor", "autosave"]
+    );
+
+    let bool_sup = read("ext_bool_sup");
+    assert_eq!(
+        bool_sup.get_str("supports"),
+        Some(&Value::Array(Vec::new()))
+    );
+}
+
+/// `WP_Taxonomy` defaults and overrides: visibility, `show_cloud`,
+/// capabilities, `rest_namespace` fallback in `wp:items`, and labels.
+#[test]
+fn taxonomy_defaults_visibility_and_labels_match_php() {
+    let site = with(
+        vec![
+            taxonomy("ext_flat", &["post"], r#"{"show_in_rest":true}"#),
+            taxonomy(
+                "ext_tree",
+                &["post"],
+                r#"{"show_in_rest":true,"hierarchical":true,"public":false,"show_ui":true,"show_admin_column":true,"show_in_quick_edit":false,"show_tagcloud":false,"description":"Nested","rest_base":"trees","rest_namespace":"shop/v1","helps":"Use commas","no_tagcloud":"Nothing here","capabilities":{"manage_terms":"manage_trees","assign_terms":"edit_pages"},"label":"Trees","labels":{"singular_name":"Tree"}}"#,
+            ),
+            taxonomy(
+                "ext_empty_ns",
+                &["post"],
+                r#"{"show_in_rest":true,"rest_base":"","rest_namespace":"","helps":"Ignored","no_tagcloud":"Ignored","labels":{"singular_name":null,"separate_items_with_commas":"Keep commas","not_found":"Keep none"}}"#,
+            ),
+            taxonomy(
+                "ext_tmpl",
+                &["post"],
+                r#"{"show_in_rest":true,"labels":{"name":"Badges","singular_name":"Badge","template_name":"Badge Page"}}"#,
+            ),
+        ],
+        false,
+    );
+    let read = |name: &str| {
+        let target = format!("/?rest_route=/wp/v2/taxonomies/{name}&context=edit");
+        let (status, body) = get(&site, "administrator", &target);
+        assert_eq!(status, 200, "{name}");
+        body
+    };
+
+    let flat = read("ext_flat");
+    assert_eq!(flat.get_str("name"), Some(&text("Tags")));
+    assert_eq!(flat.get_str("slug"), Some(&text("ext_flat")));
+    assert_eq!(flat.get_str("description"), Some(&text("")));
+    assert_eq!(flat.get_str("hierarchical"), Some(&Value::Bool(false)));
+    assert_eq!(flat.get_str("show_cloud"), Some(&Value::Bool(true)));
+    assert_eq!(flat.get_str("rest_base"), Some(&text("ext_flat")));
+    assert_eq!(flat.get_str("rest_namespace"), Some(&text("wp/v2")));
+    assert_eq!(
+        flat.get_path(&["visibility", "public"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        flat.get_path(&["visibility", "publicly_queryable"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        flat.get_path(&["visibility", "show_admin_column"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        flat.get_path(&["visibility", "show_in_nav_menus"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        flat.get_path(&["visibility", "show_in_quick_edit"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        flat.get_path(&["visibility", "show_ui"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        flat.get_path(&["capabilities", "manage_terms"]),
+        Some(&text("manage_categories"))
+    );
+    assert_eq!(
+        flat.get_path(&["capabilities", "assign_terms"]),
+        Some(&text("edit_posts"))
+    );
+    assert_eq!(
+        flat.get_path(&["labels", "popular_items"]),
+        Some(&text("Popular Tags"))
+    );
+    assert_eq!(
+        flat.get_path(&["labels", "parent_item"]),
+        Some(&Value::Null)
+    );
+    assert_eq!(flat.get_path(&["labels", "menu_name"]), Some(&text("Tags")));
+    assert_eq!(
+        flat.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("ext_flat"))
+    );
+    assert_eq!(
+        flat.get_path(&["labels", "template_name"]),
+        Some(&text("Tag Archives"))
+    );
+
+    let tree = read("ext_tree");
+    assert_eq!(tree.get_str("name"), Some(&text("Trees")));
+    assert_eq!(tree.get_str("description"), Some(&text("Nested")));
+    assert_eq!(tree.get_str("hierarchical"), Some(&Value::Bool(true)));
+    assert_eq!(tree.get_str("show_cloud"), Some(&Value::Bool(false)));
+    assert_eq!(tree.get_str("rest_base"), Some(&text("trees")));
+    assert_eq!(tree.get_str("rest_namespace"), Some(&text("shop/v1")));
+    assert_eq!(
+        tree.get_path(&["visibility", "public"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        tree.get_path(&["visibility", "publicly_queryable"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        tree.get_path(&["visibility", "show_admin_column"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        tree.get_path(&["visibility", "show_in_nav_menus"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        tree.get_path(&["visibility", "show_in_quick_edit"]),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        tree.get_path(&["visibility", "show_ui"]),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        tree.get_path(&["capabilities", "manage_terms"]),
+        Some(&text("manage_trees"))
+    );
+    assert_eq!(
+        tree.get_path(&["capabilities", "assign_terms"]),
+        Some(&text("edit_pages"))
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "parent_item"]),
+        Some(&text("Parent Category"))
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "popular_items"]),
+        Some(&Value::Null)
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "separate_items_with_commas"]),
+        Some(&text("Use commas"))
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "not_found"]),
+        Some(&text("Nothing here"))
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "name_admin_bar"]),
+        Some(&text("Tree"))
+    );
+    assert_eq!(
+        tree.get_path(&["labels", "template_name"]),
+        Some(&text("Tree Archives"))
+    );
+    assert_eq!(
+        tree.get_path(&["_links", "wp:items", "0", "href"]),
+        Some(&text(
+            "http://127.0.0.1:8081/index.php?rest_route=/shop/v1/trees"
+        ))
+    );
+
+    let empty_ns = read("ext_empty_ns");
+    assert_eq!(empty_ns.get_str("rest_base"), Some(&text("ext_empty_ns")));
+    assert_eq!(empty_ns.get_str("rest_namespace"), Some(&text("")));
+    assert_eq!(
+        empty_ns.get_path(&["_links", "wp:items", "0", "href"]),
+        Some(&text(
+            "http://127.0.0.1:8081/index.php?rest_route=/wp/v2/ext_empty_ns"
+        ))
+    );
+    assert_eq!(
+        empty_ns.get_path(&["labels", "separate_items_with_commas"]),
+        Some(&text("Keep commas"))
+    );
+    assert_eq!(
+        empty_ns.get_path(&["labels", "not_found"]),
+        Some(&text("Keep none"))
+    );
+    assert_eq!(
+        empty_ns.get_path(&["labels", "singular_name"]),
+        Some(&Value::Null)
+    );
+    assert_eq!(empty_ns.get_path(&["labels", "template_name"]), None);
+
+    let tmpl = read("ext_tmpl");
+    assert_eq!(
+        tmpl.get_path(&["labels", "template_name"]),
+        Some(&text("Badge Page"))
+    );
+}
+
+/// `_links`, `_fields`, `context`, `_embed`, `_envelope` and pretty
+/// permalinks go through the same path as core's entries.
+#[test]
+fn links_fields_context_embed_and_envelope_work_like_core() {
+    let items = vec![
+        post_type(
+            "ext_book",
+            r#"{"show_in_rest":true,"label":"Books","labels":{"singular_name":"Book"},"rest_base":"books","rest_namespace":"shop/v1","taxonomies":["category"]}"#,
+        ),
+        taxonomy(
+            "ext_genre",
+            &["ext_book"],
+            r#"{"show_in_rest":true,"label":"Genres","rest_base":"genres","rest_namespace":"shop/v1"}"#,
+        ),
+    ];
+    let plain = with(items.clone(), false);
+    let pretty = with(items, true);
+
+    let (status, book) = get(&plain, "visitor", "/?rest_route=/wp/v2/types/ext_book");
+    assert_eq!(status, 200);
+    assert_eq!(book.get_str("capabilities"), None);
+    assert_eq!(book.get_str("labels"), None);
+    assert_eq!(book.get_str("supports"), None);
+    assert_eq!(book.get_str("visibility"), None);
+    assert_eq!(book.get_str("viewable"), None);
+    assert_eq!(
+        book.get_path(&["_links", "collection", "0", "href"]),
+        Some(&text(
+            "http://127.0.0.1:8081/index.php?rest_route=/wp/v2/types"
+        ))
+    );
+    assert_eq!(
+        book.get_path(&["_links", "wp:items", "0", "href"]),
+        Some(&text(
+            "http://127.0.0.1:8081/index.php?rest_route=/shop/v1/books"
+        ))
+    );
+
+    let (status, embed_type) = get(
+        &plain,
+        "visitor",
+        "/?rest_route=/wp/v2/types/ext_book&context=embed",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        keys(&embed_type),
+        [
+            "name",
+            "slug",
+            "icon",
+            "rest_base",
+            "rest_namespace",
+            "template",
+            "template_lock",
+            "_links",
+        ]
+    );
+
+    let (status, filtered) = get(
+        &plain,
+        "administrator",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit&_fields=labels.name,slug,_links.collection",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&filtered), ["labels", "slug", "_links"]);
+    // PHP holds the labels as an object, which `_fields` keeps whole.
+    let labels = keys(filtered.get_str("labels").unwrap());
+    assert!(labels.len() > 10 && labels.contains(&"name".to_string()));
+    let (_, capabilities) = get(
+        &plain,
+        "administrator",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit&_fields=capabilities.edit_posts",
+    );
+    let capabilities = keys(capabilities.get_str("capabilities").unwrap());
+    assert!(capabilities.contains(&"edit_posts".to_string()));
+    assert!(capabilities.contains(&"delete_posts".to_string()));
+    assert_eq!(
+        keys(filtered.get_str("_links").unwrap()),
+        ["collection", "wp:items", "curies"]
+    );
+
+    let (status, embedded) = get(
+        &plain,
+        "visitor",
+        "/?rest_route=/wp/v2/types/ext_book&_embed&_fields=slug,_links",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&embedded), ["slug", "_links"]);
+
+    let (status, wrapped) = get(
+        &plain,
+        "visitor",
+        "/?rest_route=/wp/v2/types/ext_book&_envelope",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(wrapped.get_str("status"), Some(&Value::Int(200)));
+    assert_eq!(wrapped.get_path(&["body", "slug"]), Some(&text("ext_book")));
+
+    let (status, embed_tax) = get(
+        &plain,
+        "visitor",
+        "/?rest_route=/wp/v2/taxonomies/ext_genre&context=embed",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        keys(&embed_tax),
+        ["name", "slug", "rest_base", "rest_namespace", "_links"]
+    );
+
+    let (status, filtered_tax) = get(
+        &plain,
+        "visitor",
+        "/?rest_route=/wp/v2/taxonomies/ext_genre&_fields=slug,_links&_embed",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(keys(&filtered_tax), ["slug", "_links"]);
+
+    let (status, pretty_type) = get(&pretty, "visitor", "/wp-json/wp/v2/types/ext_book");
+    assert_eq!(status, 200);
+    assert_eq!(
+        pretty_type.get_path(&["_links", "collection", "0", "href"]),
+        Some(&text("http://127.0.0.1:8081/wp-json/wp/v2/types"))
+    );
+    assert_eq!(
+        pretty_type.get_path(&["_links", "wp:items", "0", "href"]),
+        Some(&text("http://127.0.0.1:8081/wp-json/shop/v1/books"))
+    );
+
+    let (status, pretty_tax) = get(&pretty, "visitor", "/wp-json/wp/v2/taxonomies/ext_genre");
+    assert_eq!(status, 200);
+    assert_eq!(
+        pretty_tax.get_path(&["_links", "collection", "0", "href"]),
+        Some(&text("http://127.0.0.1:8081/wp-json/wp/v2/taxonomies"))
+    );
+    assert_eq!(
+        pretty_tax.get_path(&["_links", "wp:items", "0", "href"]),
+        Some(&text("http://127.0.0.1:8081/wp-json/shop/v1/genres"))
+    );
+}
+
+/// A request reads the registrations once: the check that allows an answer
+/// and the answer are of the same snapshot, whatever happens to the
+/// extensions meanwhile.
+#[test]
+fn a_request_reads_the_registrations_once() {
+    let site = with_caps(
+        vec![
+            post_type("ext_book", r#"{"show_in_rest":true}"#),
+            taxonomy("genre", &["ext_book"], r#"{"show_in_rest":true}"#),
+        ],
+        &[],
+    );
+    let reads = || {
+        site.registered_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let routes = [
+        "/?rest_route=/wp/v2/types",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+        "/?rest_route=/wp/v2/taxonomies/genre&context=edit",
+    ];
+    for route in routes {
+        let before = reads();
+        assert_eq!(ask(&site, "administrator", "GET", route).status, 200);
+        assert_eq!(reads() - before, 1, "{route}");
+    }
+}
+
+/// A capability a type maps to `edit_post` (`$post_type_meta_caps`) needs a
+/// post, so a type or taxonomy naming it as its own check refuses a user
+/// who holds it; where the type does not map its meta capabilities, it is
+/// an ordinary one.
+#[test]
+fn a_mapped_meta_capability_is_no_collection_capability() {
+    let mapped = |map: &str| {
+        let args = format!(
+            r#"{{"show_in_rest":true,"capability_type":"book","map_meta_cap":{map},"capabilities":{{"edit_posts":"edit_book"}}}}"#
+        );
+        with_caps(
+            vec![
+                post_type("ext_book", &args),
+                taxonomy(
+                    "genre",
+                    &["ext_book"],
+                    r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_book"}}"#,
+                ),
+            ],
+            &["edit_book"],
+        )
+    };
+    let edit = ["/?rest_route=/wp/v2/types/ext_book&context=edit"];
+    let tax = ["/?rest_route=/wp/v2/taxonomies/genre&context=edit"];
+    let on = mapped("true");
+    for route in edit.iter().chain(&tax) {
+        assert_eq!(
+            ask(&on, "administrator", "GET", route).status,
+            403,
+            "{route}"
+        );
+    }
+    let (status, _) = get(
+        &on,
+        "administrator",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert_eq!(status, 200);
+    let (_, body) = get(
+        &on,
+        "administrator",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert!(!keys(&body).contains(&"ext_book".to_string()));
+    let off = mapped("false");
+    assert_eq!(ask(&off, "administrator", "GET", edit[0]).status, 200);
+    assert_eq!(ask(&off, "administrator", "GET", tax[0]).status, 200);
+}
+
+/// The objects `reference/rest/own-types.php` registers, as an extension's
+/// `init` does, in its order; the post type it names `Ext.Book` is
+/// `extbook`, as `sanitize_key()` leaves it, which the host does before it
+/// registers it.
+fn php_registrations() -> Vec<Registered> {
+    vec![
+        post_type(
+            "ext_book",
+            r#"{"show_in_rest":true,"public":true,"label":"Books","labels":{"singular_name":"Book"},"description":"Shelf books.","has_archive":"books","menu_icon":"dashicons-book","supports":["title","editor","excerpt"],"taxonomies":["category"],"rest_base":"books","rest_namespace":"shop/v1","template":[["core/paragraph"]],"template_lock":"all"}"#,
+        ),
+        post_type(
+            "ext_page",
+            r#"{"show_in_rest":true,"hierarchical":true,"capability_type":"page","supports":[]}"#,
+        ),
+        post_type(
+            "ext_admin",
+            r#"{"show_in_rest":true,"capability_type":"product","capabilities":{"edit_posts":"manage_options"},"supports":false}"#,
+        ),
+        post_type(
+            "ext_open",
+            r#"{"show_in_rest":true,"capabilities":{"edit_posts":"read"},"supports":["title"]}"#,
+        ),
+        post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
+        post_type(
+            "ext_mapped",
+            r#"{"show_in_rest":true,"capability_type":"mapped","map_meta_cap":true,"capabilities":{"edit_posts":"edit_mapped"},"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_unmapped",
+            r#"{"show_in_rest":true,"capability_type":"unmapped","map_meta_cap":false,"capabilities":{"edit_posts":"edit_unmapped"},"supports":["title"]}"#,
+        ),
+        post_type(
+            "ext_exist",
+            r#"{"show_in_rest":true,"capabilities":{"edit_posts":"exist"},"supports":["title"]}"#,
+        ),
+        post_type("extbook", r#"{"show_in_rest":true,"supports":["title"]}"#),
+        taxonomy(
+            "ext_mapped_tax",
+            &["ext_mapped"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_mapped"}}"#,
+        ),
+        taxonomy(
+            "ext_unmapped_tax",
+            &["ext_unmapped"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_unmapped"}}"#,
+        ),
+        taxonomy(
+            "ext_exist_tax",
+            &["ext_exist"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"exist"}}"#,
+        ),
+        taxonomy(
+            "ext_genre",
+            &["ext_book", "post"],
+            r#"{"show_in_rest":true,"hierarchical":true,"label":"Genres","labels":{"singular_name":"Genre"},"description":"Book genres.","rest_base":"genres","rest_namespace":"shop/v1","show_admin_column":true}"#,
+        ),
+        taxonomy(
+            "ext_tag",
+            &["ext_open"],
+            r#"{"show_in_rest":true,"capabilities":{"assign_terms":"read"},"helps":"Comma separated.","no_tagcloud":"No tags yet."}"#,
+        ),
+        taxonomy(
+            "ext_admin_tax",
+            &["ext_admin"],
+            r#"{"show_in_rest":true,"public":false,"show_ui":true,"capabilities":{"assign_terms":"manage_options"},"rest_namespace":""}"#,
+        ),
+        taxonomy(
+            "ext_secret",
+            &["ext_book", "post"],
+            r#"{"public":true,"show_in_rest":false}"#,
+        ),
+    ]
+}
+
+/// Every answer of `own-types.tsv`, PHP's over the objects
+/// `reference/rest/own-types.php` registers, for the visitor and each role:
+/// status, headers and body. The administrator holds `edit_mapped` and
+/// `edit_unmapped`, as the plugin grants them.
+#[test]
+fn own_types_answer_as_php() {
+    let golden = include_str!("../../tests/golden/own-types.tsv");
+    let cases = rest_cases(golden);
+    assert_eq!(cases.len(), 6 * 61);
+    let caps = ["edit_mapped", "edit_unmapped"];
+    let sites = (
+        with_caps_over(php_registrations(), &caps, false),
+        with_caps_over(php_registrations(), &caps, true),
+    );
+    let mut failures = Vec::new();
+    for case in &cases {
+        let site = if case.flag("pretty") {
+            &sites.1
+        } else {
+            &sites.0
+        };
+        let served = serve_with(site, case);
+        let what = format!(
+            "{} {} {} {}",
+            case.who, case.method, case.target, case.flags
+        );
+        let mut php = case.headers.clone();
+        php.sort();
+        let ours = rest_headers(&served.headers);
+        let body = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        if served.status != case.status || ours != php || served.body != case.body {
+            failures.push(format!(
+                "{what}\n  php {} {}\n  our {} {}",
+                case.status,
+                body(&case.body),
+                served.status,
+                body(&served.body)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

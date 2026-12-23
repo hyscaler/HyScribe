@@ -67,6 +67,7 @@ fn cached_pages_last_until_their_timeout() {
     let oracle = Oracle::over(content, false);
     let key = "g_url_details_response_68fb6b339d66b07e2b438f2f08e7ab24";
     let at = |now: i64| Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 0,
         head: false,

@@ -186,6 +186,26 @@ pub(crate) fn filter_by_context(
         .collect()
 }
 
+/// The properties PHP holds as a `stdClass`, which `_fields` keeps whole
+/// where it would narrow an array: each of `names` in `data` that is an
+/// array becomes one.
+pub(crate) fn as_objects(data: &mut [(Key, Value)], names: &[&str]) {
+    for (key, value) in data {
+        if !names
+            .iter()
+            .any(|name| name.as_bytes() == key.to_php_string())
+        {
+            continue;
+        }
+        if let Value::Array(properties) = value {
+            *value = Value::Object {
+                class: b"stdClass".to_vec(),
+                properties: std::mem::take(properties),
+            };
+        }
+    }
+}
+
 /// The response of an item's `fields`, each computed only when `wanted`,
 /// kept as `rest_filter_response_by_context()` keeps them in `context`.
 pub(crate) fn item_response(

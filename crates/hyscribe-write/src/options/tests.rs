@@ -575,6 +575,10 @@ async fn user_options_read_the_site_s_own_first() {
             .await
             .unwrap();
         assert_eq!(prefixed, [text("site")]);
+        write
+            .add_meta(Meta::User, 999_999, "wp_ext_seen", Some(b"orphan"))
+            .await
+            .unwrap();
         assert_eq!(got(write, 999_999).await.unwrap(), Value::Bool(false));
         assert!(
             !update_user_option(write, 0, ("ext_seen", &text("x")), false)

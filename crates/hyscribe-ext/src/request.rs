@@ -1411,7 +1411,8 @@ impl Shared {
     /// the first callback on `callback` of the running extension that
     /// registered `taxonomy` last, as PHP keeps the latest registration, in
     /// an instance of its own, so it runs also while the extension is in the
-    /// call that counts. Whether it ran.
+    /// call that counts, and only the one the taxonomy names as its
+    /// `update_count_callback`. Whether it ran.
     pub(crate) fn count_terms(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
         let owner = self.extensions.list.iter().enumerate().rev();
         let owner = owner.filter(|(_, extension)| !extension.disabled());
@@ -1421,6 +1422,13 @@ impl Shared {
             found.map(|found| (ext, extension, found))
         });
         let hook = owner.next().and_then(|(ext, extension, registered)| {
+            let named = registered.args.as_array().unwrap_or_default().iter();
+            let counter = named
+                .into_iter()
+                .find(|(key, _)| *key == Key::String("update_count_callback".into()));
+            if counter.is_none_or(|(_, name)| name.to_php_string() != callback.as_bytes()) {
+                return None;
+            }
             let hooks = extension.registered.hooks.iter();
             let hook = hooks.filter(|hook| hook.action && hook.hook == callback);
             hook.min_by_key(|hook| hook.priority)

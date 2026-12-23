@@ -923,3 +923,65 @@ async fn an_unshowable_refused_form_writes_nothing() {
     };
     assert_eq!(kept, None);
 }
+
+/// Whether a refused form can be shown again is decided for the user
+/// `user_id` names, the current user's where it is empty: stored application
+/// passwords PHP would repair stop the form of that user alone, on an HTTPS
+/// site.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_form_that_must_show_again_is_the_one_user_id_names() {
+    let _saves = SAVES.lock().await;
+    let url = "https://127.0.0.1:8081";
+    let kind = "application/x-www-form-urlencoded";
+    let edit = "action=update&email=ed%40example.test&nickname=&display_name=Ed&pass1=&pass2=";
+    let nickname = "<strong>Error:</strong> Please enter a nickname.";
+    // Who the administrator, user 1, edits, and whose form is the broken one.
+    for broken_user in [601, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = format!(
+            "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) \
+             VALUES ({broken_user}, '_application_passwords', 'a:1:{{i:0;a:0:{{}}}}')"
+        );
+        let (site, cookies) = refusing_site(&broken, url, dir.path()).await;
+        let post = async |path: &str, action: &str, body: &str| {
+            let nonce = session_nonce(&site, &cookies, action).await;
+            let body = format!("{body}&_wpnonce={nonce}");
+            let sent = send_host(
+                &site,
+                "POST",
+                path,
+                &cookies,
+                Some((kind, &body)),
+                "127.0.0.1:8081",
+            );
+            let response = sent.await;
+            (response.status(), page_of(response).await)
+        };
+        let named = post(
+            "/hs-admin/user-edit",
+            "update-user_601",
+            &format!("user_id=601&{edit}"),
+        )
+        .await;
+        let empty = post(
+            "/hs-admin/profile",
+            "update-user_1",
+            &format!("user_id=&{edit}"),
+        )
+        .await;
+        // The form of user 601 where they are named, the current user's where
+        // `user_id` is empty.
+        let (named_broken, empty_broken) = (broken_user == 601, broken_user == 1);
+        for (what, (status, page), broken) in [
+            ("named", named, named_broken),
+            ("empty", empty, empty_broken),
+        ] {
+            if broken {
+                assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{broken_user} {what}");
+            } else {
+                assert_eq!(status, StatusCode::OK, "{broken_user} {what}");
+                assert!(page.contains(nickname), "{broken_user} {what}");
+            }
+        }
+    }
+}

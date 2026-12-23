@@ -2670,8 +2670,7 @@ fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
     if matches!(screen, "user-edit" | "profile") {
         // Read before the action's transaction, which a form that cannot be
         // shown again must not commit.
-        let user = asked.request("user_id").filter(|id| !id.is_empty());
-        let user = user.map_or(0, hyscribe_phpser::absint);
+        let user = asked.request("user_id").map_or(0, hyscribe_phpser::absint);
         let user = if user == 0 { asked.user } else { user };
         admin.form_shown = hyscribe_admin::profile::form_renders(admin, user);
     }

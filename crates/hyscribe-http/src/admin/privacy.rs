@@ -356,8 +356,8 @@ fn same(address: &[u8], asked: &[u8]) -> bool {
 fn user_of(admin: &Admin, email: &[u8]) -> Option<hyscribe_model::User> {
     let (db, reads) = (&admin.site.db, &admin.reads.reads);
     let found = reads.wait(db.credentials(UserField::Email, php_trim(email)))?;
-    let user = reads.wait(db.user(found.id))?;
-    same(&user.email, email).then_some(user)
+    let user = reads.wait(db.user(found.id));
+    user.filter(|user| same(&user.email, email))
 }
 
 /// `wp_user_personal_data_exporter()`: the profile, the location kept for

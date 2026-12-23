@@ -527,7 +527,7 @@ async fn a_failed_read_is_the_database_error_page() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-        write_budget: Arc::new(usize::MAX.into()),
+        write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     let cookie = format!(
         "hyscribe_logged_in_{}=admin%7C9999999999%7Ctoken%7Chmac",

@@ -374,7 +374,7 @@ async fn database_errors_show_no_details() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-        write_budget: Arc::new(usize::MAX.into()),
+        write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
     for uri in [
@@ -1246,7 +1246,7 @@ async fn the_front_page_links_to_home() {
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-        write_budget: Arc::new(usize::MAX.into()),
+        write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     // Search results list the front page with a link to it.
     let reply = request(&site, "GET", "/?s=sample").await;
@@ -1451,7 +1451,7 @@ pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Databa
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-        write_budget: Arc::new(usize::MAX.into()),
+        write_budget: Arc::new((usize::MAX.into(), 0.into())),
     })
 }
 

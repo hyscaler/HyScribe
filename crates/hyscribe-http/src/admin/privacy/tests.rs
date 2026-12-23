@@ -23,12 +23,13 @@ const FORM: &str = "application/x-www-form-urlencoded";
 
 /// `write` begun, its statements counted against the site's budget.
 pub(super) fn limited<'w>(
-    budget: &AtomicUsize,
+    (budget, skip): &(AtomicUsize, AtomicUsize),
     write: Result<Write<'w>, hyscribe_db::DbError>,
 ) -> Result<Write<'w>, hyscribe_db::DbError> {
     write.map(|mut write| {
         let left = budget.load(Ordering::Relaxed);
-        if left != usize::MAX {
+        let whole = skip.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        if left != usize::MAX && whole.is_err() {
             write.fail_after(left);
         }
         write
@@ -546,9 +547,15 @@ async fn nothing_is_carried_out_in_part() {
 /// A request carried out with each statement budget short of it failing
 /// first: the page is an error that keeps nothing of its writes, and the
 /// budget that succeeds does the work.
-async fn carried_out_after_each_failure(site: &Arc<Site>, cookie: &str, body: &str, now: i64) {
+async fn carried_out_after_each_failure(
+    site: &Arc<Site>,
+    cookie: &str,
+    body: &str,
+    (now, whole): (i64, usize),
+) {
     for budget in 0.. {
-        site.write_budget.store(budget, Ordering::Relaxed);
+        site.write_budget.0.store(budget, Ordering::Relaxed);
+        site.write_budget.1.store(whole, Ordering::Relaxed);
         let (_, page) = asked(site, cookie, body, now).await;
         if page.starts_with("{\"success\":true") {
             break;
@@ -558,7 +565,7 @@ async fn carried_out_after_each_failure(site: &Arc<Site>, cookie: &str, body: &s
             "{page}"
         );
     }
-    site.write_budget.store(usize::MAX, Ordering::Relaxed);
+    site.write_budget.0.store(usize::MAX, Ordering::Relaxed);
 }
 
 /// A write that fails stops the page it is on, at each of its statements:
@@ -583,9 +590,12 @@ async fn a_failed_write_stops_the_page() {
     }
     let now = crate::now() + 3600;
     let last = format!("{pages}&exporter=3&page=1");
-    carried_out_after_each_failure(&site, &admin, &last, now).await;
+    carried_out_after_each_failure(&site, &admin, &last, (now, 0)).await;
     let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
-    carried_out_after_each_failure(&site, &admin, erase, now).await;
+    carried_out_after_each_failure(&site, &admin, erase, (now, 0)).await;
+    // The person's notice alone, after the comments and the completion.
+    let told = "action=wp-privacy-erase-personal-data&id=7713&eraser=1&page=1&security=%nonce%";
+    carried_out_after_each_failure(&site, &admin, told, (now, 2)).await;
     let completed = "SELECT CONCAT(post_id, post_status) FROM wp_postmeta m \
                      JOIN wp_posts p ON p.ID = m.post_id \
                      WHERE m.meta_key = '_wp_user_notified' AND post_id = 7711";
@@ -593,7 +603,7 @@ async fn a_failed_write_stops_the_page() {
     // What a save stores is dated by the request's clock.
     let at = "SELECT CONCAT(post_id, ':', meta_value) FROM wp_postmeta \
               WHERE meta_key = '_wp_user_request_completed_timestamp'";
-    let stamped = [format!("7701:{now}"), format!("7711:{now}")];
+    let stamped = [7701, 7711, 7713].map(|id| format!("{id}:{now}"));
     assert_eq!(rows(&db, at).await, stamped);
     assert!(mails.taken().len() >= 2);
 }

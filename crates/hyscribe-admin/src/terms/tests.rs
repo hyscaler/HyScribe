@@ -453,3 +453,17 @@ fn regions_keep_what_the_user_may_see() {
         "opennever closed"
     );
 }
+
+/// Only `post_tag`'s list carries the note about the tag to category
+/// converter, to those who may import.
+#[test]
+fn only_the_tags_list_notes_the_converter() {
+    let site = Role("administrator");
+    let converter = "tag to category converter";
+    let tags = notes(&site, &Taxonomy::post_tag(), &[]);
+    assert!(tags.contains(converter), "{tags}");
+    let own = Taxonomy::registered(&own_screen("{}", &["post"]), None);
+    assert_eq!(notes(&site, &own, &[]), "");
+    let reader = Role("subscriber");
+    assert_eq!(notes(&reader, &Taxonomy::post_tag(), &[]), "");
+}

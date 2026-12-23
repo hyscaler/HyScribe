@@ -34,9 +34,7 @@ pub trait MenuUser {
     fn own_types(&self) -> Vec<OwnType>;
     /// The taxonomies the active extensions registered, with the screens
     /// of their terms.
-    fn own_taxonomies(&self) -> Vec<TaxonomyScreen> {
-        Vec::new()
-    }
+    fn own_taxonomies(&self) -> Vec<TaxonomyScreen>;
 }
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or

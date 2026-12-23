@@ -501,6 +501,17 @@ async fn a_failing_database_signs_no_one_in() {
         ran.await.unwrap();
     };
     shop.viewer.log_in(1, false);
+    // Every read answers, and the write of the user's meta does not.
+    for event in ["INSERT", "UPDATE"] {
+        run(&format!(
+            "CREATE TRIGGER no_{event} BEFORE {event} ON wp_usermeta FOR EACH ROW \
+             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'"
+        ))
+        .await;
+    }
+    let own = shop.own(&[("first_name", "Ann")], None).await;
+    assert!(matches!(own, Err(NotDone::Failed(_))), "{own:?}");
+    run("DROP TRIGGER no_INSERT; DROP TRIGGER no_UPDATE").await;
     // The address's notice reads the site's name.
     run("RENAME TABLE wp_options TO wp_away").await;
     let own = shop.own(&[("first_name", "Ann")], None).await;

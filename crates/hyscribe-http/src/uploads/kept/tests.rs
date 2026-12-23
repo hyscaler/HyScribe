@@ -58,6 +58,8 @@ fn files_are_kept_appended_read_listed_and_removed() {
     assert_eq!(uploads.kept_append(file, b"def", false).unwrap(), 6);
     assert_eq!(uploads.kept_read(file, (2, 3)).unwrap(), b"cde");
     assert_eq!(uploads.kept_read(file, (4, 99)).unwrap(), b"ef");
+    // An offset no file has fails the seek.
+    assert!(uploads.kept_read(file, (u64::MAX, 1)).is_err());
     assert_eq!(uploads.kept_read(file, (9, 5)).unwrap(), b"");
     assert_eq!(uploads.kept_read(file, (0, 0)).unwrap(), b"");
     assert_eq!(uploads.kept_append(file, b"xy", true).unwrap(), 2);
@@ -123,6 +125,11 @@ fn a_folder_and_a_file_are_bounded() {
         "the folder holds as many files as it may"
     );
     assert!(uploads.kept_new(("full", "new.log"), b"x").is_err());
+    // An upload past a file's bound is refused, in a folder with room.
+    let past = vec![0; usize::try_from(MAX_FILE).unwrap() + 1];
+    let refused = uploads.kept_new(("roomy", "a.log"), &past).unwrap_err();
+    assert_eq!(refused.to_string(), "past what a file may hold");
+    assert!(!dir.path().join("roomy/a.log").exists());
     assert!(!dir.path().join("full/new.log").exists());
     assert_eq!(
         uploads
@@ -143,6 +150,18 @@ fn a_folder_and_a_file_are_bounded() {
             .is_err()
     );
     assert_eq!(std::fs::metadata(&big).unwrap().len(), MAX_FILE);
+    // A file that comes to exactly the bound is kept, one byte more is not.
+    let edge = dir.path().join("full/f2.log");
+    std::fs::File::options()
+        .write(true)
+        .open(&edge)
+        .unwrap()
+        .set_len(MAX_FILE - 1)
+        .unwrap();
+    let file = ("full", "f2.log");
+    assert_eq!(uploads.kept_append(file, b"x", false).unwrap(), MAX_FILE);
+    assert!(uploads.kept_append(file, b"x", false).is_err());
+    assert_eq!(std::fs::metadata(&edge).unwrap().len(), MAX_FILE);
     // A restart empties it first.
     assert_eq!(
         uploads.kept_append(("full", "f1.log"), b"x", true).unwrap(),
@@ -243,4 +262,31 @@ fn the_append_by_path_adds_or_starts_over() {
             held
         );
     }
+}
+
+/// An upload of the bound's size is kept, one byte past it is not.
+#[test]
+fn an_upload_is_bounded_by_the_file_size() {
+    let max = usize::try_from(MAX_FILE).unwrap();
+    assert!(!past_a_file(max - 1));
+    assert!(!past_a_file(max));
+    assert!(past_a_file(max + 1));
+    assert!(past_a_file(max + 2));
+}
+
+/// A folder that holds its own `index.html` keeps it as it is, and the
+/// `.htaccess` it lacks is written.
+#[test]
+fn a_folder_with_its_index_gets_the_missing_htaccess() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let folder = dir.path().join("own");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("index.html"), b"mine").unwrap();
+    assert_eq!(uploads.kept_list("own").unwrap(), []);
+    assert_eq!(std::fs::read(folder.join("index.html")).unwrap(), b"mine");
+    assert_eq!(
+        std::fs::read(folder.join(".htaccess")).unwrap(),
+        b"deny from all"
+    );
 }

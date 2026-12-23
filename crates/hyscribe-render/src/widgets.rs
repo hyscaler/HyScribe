@@ -310,7 +310,7 @@ impl Renderer<'_> {
     pub(crate) fn sidebar_widget(&mut self, id: &[u8], args: &Args) -> Placed {
         let site = self.context.site;
         let split = id.iter().rposition(|&b| b == b'-');
-        let base = split.and_then(|at| std::str::from_utf8(id.get(..at)?).ok());
+        let base = split.and_then(|at| std::str::from_utf8(id.split_at(at).0).ok());
         // The last registration of a base supplies its callback in PHP, so
         // an extension's registration replaces core's earlier one.
         if base.and_then(hooks::widget_type).is_some() {

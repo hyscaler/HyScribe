@@ -116,7 +116,7 @@ fn cookie_of(site: &Site, value: &str) -> String {
 
 /// The value of a cookie PHP's `setcookie()` would send for `password`.
 fn hashed(password: &[u8]) -> String {
-    let hash = hyscribe_auth::postpass::hash_post_password(password).unwrap();
+    let hash = hyscribe_auth::postpass::hash_post_password(password);
     String::from_utf8(hyscribe_phpser::rawurlencode(&hash)).unwrap()
 }
 

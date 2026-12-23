@@ -17,9 +17,11 @@ use crate::Site;
 use crate::admin::tests::{SAVES, nonce_of, page_of, session_nonce};
 use crate::tests::private_views;
 
-/// The test extension's manifest with `[database] personal` too.
+/// The test extension's manifest with `[database] personal` too, and the
+/// most time its limits allow: 103 queries in a row on a busy machine
+/// otherwise run past the default.
 fn personal() -> String {
-    format!("{MANIFEST}personal = true\n")
+    format!("{MANIFEST}personal = true\n\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n")
 }
 
 /// The scratch database with the shop's users of the golden and `more`, and

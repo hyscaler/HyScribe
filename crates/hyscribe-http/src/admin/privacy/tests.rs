@@ -6,6 +6,7 @@
 //! given it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::header;
 use sqlx::{Connection as _, Row as _};
@@ -19,6 +20,33 @@ use crate::tests::private_views::{execute, logged_in, site};
 use crate::{Site, Uploads};
 
 const FORM: &str = "application/x-www-form-urlencoded";
+
+/// The budget that has a write fail where it begins.
+const BEGIN_FAILS: usize = usize::MAX - 1;
+
+/// `write` begun, after the writes the site lets run whole: failing where
+/// it begins, or counting its statements against the site's budget.
+pub(super) async fn limited<'w>(
+    (budget, skip): &(AtomicUsize, AtomicUsize),
+    write: Result<Write<'w>, hyscribe_db::DbError>,
+) -> Result<Write<'w>, hyscribe_db::DbError> {
+    let mut write = write.expect("a write begins");
+    let left = budget.load(Ordering::Relaxed);
+    if skip
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        return Ok(write);
+    }
+    if left == BEGIN_FAILS {
+        write.fail_after(0);
+        return Err(write.option_value("home").await.unwrap_err());
+    }
+    if left != usize::MAX {
+        write.fail_after(left);
+    }
+    Ok(write)
+}
 
 /// The scratch database the test holds, as the golden script leaves the oracle's database.
 async fn database() -> hyscribe_config::Database {
@@ -525,5 +553,122 @@ async fn nothing_is_carried_out_in_part() {
     );
     execute(&db, show).await;
     assert_eq!(rows(&db, state).await, before);
+    assert!(exports(dir.path()).is_empty());
+}
+
+/// A request carried out with each statement budget short of it failing
+/// first: the page is an error that keeps nothing of its writes, and the
+/// budget that succeeds does the work.
+async fn carried_out_after_each_failure(
+    site: &Arc<Site>,
+    cookie: &str,
+    body: &str,
+    (now, whole): (i64, usize),
+) {
+    for budget in 0.. {
+        site.write_budget.0.store(budget, Ordering::Relaxed);
+        site.write_budget.1.store(whole, Ordering::Relaxed);
+        let (_, page) = asked(site, cookie, body, now).await;
+        if page.starts_with("{\"success\":true") {
+            break;
+        }
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+    }
+    site.write_budget.0.store(usize::MAX, Ordering::Relaxed);
+}
+
+/// A request whose write, after `whole` that run, cannot begin: an error
+/// page, with the writes before it kept.
+async fn refused_at_begin(site: &Arc<Site>, cookie: &str, body: &str, (now, whole): (i64, usize)) {
+    site.write_budget.0.store(BEGIN_FAILS, Ordering::Relaxed);
+    site.write_budget.1.store(whole, Ordering::Relaxed);
+    let (_, page) = asked(site, cookie, body, now).await;
+    assert!(
+        page.contains("Error establishing a database connection"),
+        "{page}"
+    );
+    site.write_budget.0.store(usize::MAX, Ordering::Relaxed);
+}
+
+/// A write that fails stops the page it is on, at each of its statements:
+/// an export's last page with its mail, and an erasure with its notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_write_stops_the_page() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let pages = "action=wp-privacy-export-personal-data&id=7701&sendAsEmail=true&security=%nonce%";
+    for exporter in 1..=2 {
+        let (status, _) = asked(
+            &site,
+            &admin,
+            &format!("{pages}&exporter={exporter}&page=1"),
+            crate::now(),
+        )
+        .await;
+        assert_eq!(status, 200);
+    }
+    let now = crate::now() + 3600;
+    let last = format!("{pages}&exporter=3&page=1");
+    for whole in [0, 1] {
+        refused_at_begin(&site, &admin, &last, (now, whole)).await;
+    }
+    carried_out_after_each_failure(&site, &admin, &last, (now, 0)).await;
+    let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
+    for whole in [0, 1] {
+        refused_at_begin(&site, &admin, erase, (now, whole)).await;
+    }
+    carried_out_after_each_failure(&site, &admin, erase, (now, 0)).await;
+    // The person's notice alone, after the comments and the completion.
+    let told = "action=wp-privacy-erase-personal-data&id=7713&eraser=1&page=1&security=%nonce%";
+    refused_at_begin(&site, &admin, told, (now, 2)).await;
+    carried_out_after_each_failure(&site, &admin, told, (now, 2)).await;
+    let completed = "SELECT CONCAT(post_id, post_status) FROM wp_postmeta m \
+                     JOIN wp_posts p ON p.ID = m.post_id \
+                     WHERE m.meta_key = '_wp_user_notified' AND post_id = 7711";
+    assert_eq!(rows(&db, completed).await, ["7711request-completed"]);
+    // What a save stores is dated by the request's clock.
+    let at = "SELECT CONCAT(post_id, ':', meta_value) FROM wp_postmeta \
+              WHERE meta_key = '_wp_user_request_completed_timestamp'";
+    let stamped = [7701, 7711, 7713].map(|id| format!("{id}:{now}"));
+    assert_eq!(rows(&db, at).await, stamped);
+    assert!(mails.taken().len() >= 2);
+}
+
+/// What cannot be put in the export's file stops it: an address that is no
+/// text, though a file of a person's with no URL is left out of their list.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_that_cannot_be_encoded_is_not_written() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let more = "ALTER TABLE wp_postmeta MODIFY meta_value LONGBLOB; \
+        INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_modified, post_modified_gmt, \
+          post_content, post_title, post_excerpt, post_status, post_password, post_name, to_ping, pinged, \
+          post_content_filtered, post_type, post_mime_type, guid, comment_status, ping_status) VALUES \
+          (9001, 705, '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', \
+           '', 'no url', '', 'inherit', '', 'no-url', '', '', '', 'attachment', 'image/png', '', 'open', 'closed'), \
+          (9002, 705, '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', '2026-10-28 08:00:00', \
+           '', 'not text', '', 'inherit', '', 'not-text', '', '', '', 'attachment', 'image/png', '', 'open', 'closed'); \
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (9002, '_wp_attached_file', UNHEX('ff'))";
+    execute(&db, more).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let mut last = String::new();
+    for exporter in 1..=3 {
+        let body = format!(
+            "action=wp-privacy-export-personal-data&id=7701&exporter={exporter}&page=1&security=%nonce%"
+        );
+        last = asked(&site, &admin, &body, crate::now()).await.1;
+    }
+    assert_eq!(
+        last,
+        "{\"success\":false,\"data\":\"Unable to encode the personal data for export.\"}"
+    );
     assert!(exports(dir.path()).is_empty());
 }

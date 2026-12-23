@@ -1258,9 +1258,12 @@ impl Grants {
                     .is_some_and(|rest| rest.starts_with('/'))
         };
         let granted = folder.is_empty() || self.upload_folders.iter().any(inside);
-        allow((folder.is_empty() || uploaded(folder)) && granted, || {
-            format!("{folder} is not a folder the manifest's [uploads] grants")
-        })
+        let bounded =
+            folder.len() <= MAX_UPLOAD_PATH && folder.split('/').count() <= MAX_UPLOAD_STEPS;
+        allow(
+            (folder.is_empty() || uploaded(folder)) && granted && bounded,
+            || format!("{folder} is not a folder the manifest's [uploads] grants"),
+        )
     }
 
     /// A folder of its own, `[uploads] folders`.
@@ -1339,6 +1342,11 @@ pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
 }
+
+/// The longest path, in bytes, and the most folders deep, a kept file's
+/// folder may be, so a call cannot make thousands of directories.
+const MAX_UPLOAD_PATH: usize = 200;
+const MAX_UPLOAD_STEPS: usize = 8;
 
 /// A path within the uploads folder an extension may name: relative, no
 /// hidden step, so `.htaccess` stays the host's.

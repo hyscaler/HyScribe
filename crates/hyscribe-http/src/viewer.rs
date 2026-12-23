@@ -67,6 +67,16 @@ pub(crate) async fn current(
     load(site, user, browser).await
 }
 
+/// Whether the request carries a login cookie, so a signed in user may be
+/// there before `current` reads them.
+pub(crate) fn may_be_signed_in(site: &Site, headers: &HeaderMap) -> bool {
+    let values = headers.get_all(header::COOKIE).iter();
+    let jar = cookies(values.map(HeaderValue::as_bytes));
+    let names = crate::login::Names::new(site);
+    let named = |name: String| crate::login::cookie(&jar, &name).is_some();
+    named(names.logged_in()) || named(names.auth(crate::login::is_ssl(site)))
+}
+
 /// The user `id` as the front end sees them.
 #[cfg(test)]
 pub(crate) async fn of_user(site: &Arc<Site>, id: u64) -> Option<Arc<Viewer>> {

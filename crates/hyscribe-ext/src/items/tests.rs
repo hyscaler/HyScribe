@@ -452,7 +452,11 @@ fn every_item_is_described() {
     );
     assert_eq!(
         said("uploads.handle:visitors"),
-        (kept, "files sent by anyone, visitors included".into())
+        (
+            kept,
+            "files sent by anyone, visitors included, kept in the uploads folder and, through the media library call, added to the media library"
+                .into()
+        )
     );
     assert_eq!(said("uploads.handle:others"), (kept, "others".into()));
     // A capability that reaches past content says so; any other is its name.

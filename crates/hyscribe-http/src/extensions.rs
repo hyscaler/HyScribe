@@ -69,6 +69,15 @@ const UNSERVED: &str = "not served by this host yet";
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
 
+/// What a kept upload answers where the page's user is not read yet.
+const UNREAD_VIEWER: &str =
+    "the signed in user is not known yet in wp_loaded and parse_request, so no file is kept there";
+
+/// What `media_handle_upload` answers inside a transaction: its attachment
+/// is written on connections of its own and would outlive a rollback.
+const IN_TRANSACTION: &str =
+    "media_handle_upload cannot run in a transaction or an action; call it outside";
+
 /// What an extension's statement answers outside an action when its
 /// database account could not be made (ADR 0025).
 const NO_ACCOUNT: &str = "the extension has no database account";
@@ -215,6 +224,8 @@ pub(crate) struct Viewer {
     logged_in: std::sync::Mutex<Option<(u64, bool)>>,
     /// The current user's session token, which their nonces are made with.
     token: std::sync::Mutex<Vec<u8>>,
+    /// Whether a signed in user may be there whom the page has not read yet.
+    unread: std::sync::atomic::AtomicBool,
     shown: Shown,
 }
 
@@ -251,6 +262,17 @@ impl Viewer {
     fn rest_reader(&self) -> Option<(u64, bool)> {
         let user = lock(&self.rest).as_ref().map(|(user, _)| *user)?;
         Some((user, self.can("list_users", &[])))
+    }
+
+    /// Whether the page's user is still unread, as at `wp_loaded` and
+    /// `parse_request`, which fire before the cookies are read.
+    pub(crate) fn unread_until_read(&self, unread: bool) {
+        self.unread
+            .store(unread, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn unread(&self) -> bool {
+        self.unread.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn logged_in(&self) -> (u64, bool) {
@@ -1956,6 +1978,9 @@ impl hyscribe_ext::Site for Live {
         ask: &UploadAsk,
         post: u64,
     ) -> Result<Result<u64, String>, Unkept> {
+        if !lock(&self.9).closed() || hyscribe_write::actions::firing() {
+            return Err(Unkept::Failed(IN_TRANSACTION.into()));
+        }
         let kept = match self.keeping(ask)? {
             Ok(kept) => kept,
             Err(error) => return Ok(Err(error)),
@@ -1982,11 +2007,6 @@ impl hyscribe_ext::Site for Live {
             Ok(prepared) => prepared,
             Err(refused) => return refusal(refused),
         };
-        let writer = kept
-            .site
-            .writer
-            .clone()
-            .ok_or(Unkept::Failed(READ_ONLY.into()))?;
         let ctx = Context {
             user,
             can_publish: false,
@@ -1996,13 +2016,21 @@ impl hyscribe_ext::Site for Live {
             constants: kept.site.constants,
             now: crate::now(),
         };
-        let actions = crate::uploads::attach::Actions::Pool(&writer);
+        let actions = crate::uploads::attach::Actions::Pool(&kept.writer);
         let made = tokio::task::block_in_place(|| {
-            let made = kept.uploads.complete(&kept.site, actions, &ctx, &prepared);
+            let made = kept
+                .uploads
+                .complete_kept(&kept.site, actions, &ctx, &prepared);
             kept.handle.block_on(made)
         });
         match made {
-            Ok(id) => Ok(Ok(id)),
+            Ok((id, later)) => {
+                // PHP answers the ID whatever the metadata did.
+                if let Some(refused) = later {
+                    eprintln!("upload: attachment {id} has no metadata: {refused:?}");
+                }
+                Ok(Ok(id))
+            }
             Err(refused) => refusal(refused),
         }
     }
@@ -2012,6 +2040,7 @@ impl hyscribe_ext::Site for Live {
 /// the file are checked, with what the keeping reads.
 struct Keeping {
     site: Arc<Site>,
+    writer: Arc<Writer>,
     handle: Handle,
     uploads: Arc<crate::Uploads>,
     sent: crate::uploads::Sent,
@@ -2035,6 +2064,9 @@ impl Live {
     /// a user the manifest keeps files of, within the bounds of a request:
     /// PHP's error for a name no upload of the request has.
     fn keeping(&self, ask: &UploadAsk) -> Result<Result<Keeping, String>, Unkept> {
+        if self.4.unread() {
+            return Err(Unkept::Failed(UNREAD_VIEWER.into()));
+        }
         let (site, handle) = self
             .2
             .site_handle()
@@ -2043,6 +2075,10 @@ impl Live {
             .uploads
             .clone()
             .ok_or(Unkept::Failed("the site has no uploads folder".into()))?;
+        let writer = site
+            .writer
+            .clone()
+            .ok_or(Unkept::Failed(READ_ONLY.into()))?;
         let user = self.current();
         let can = |cap: &str| user_can((&*site, handle.clone(), crate::now()), user, (cap, &[]));
         let who = crate::uploads::Who {
@@ -2055,12 +2091,12 @@ impl Live {
         }
         let held = lock(&self.7.0);
         let found = held.1.iter().find(|(name, _)| *name == ask.tmp_name);
-        let Some(bytes) = found.map(|(_, bytes)| bytes.clone()) else {
-            return Ok(Err(NOT_UPLOADED.into()));
-        };
-        let entry = sent_entry(&held.0.files, &ask.tmp_name);
+        let entry = found.and_then(|(_, bytes)| {
+            let (name, kind) = sent_entry(&held.0.files, &ask.tmp_name)?;
+            Some((bytes.clone(), name, kind))
+        });
         drop(held);
-        let Some((name, kind)) = entry else {
+        let Some((bytes, name, kind)) = entry else {
             return Ok(Err(NOT_UPLOADED.into()));
         };
         let files = self.7.3.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2082,6 +2118,7 @@ impl Live {
         let sent = crate::uploads::Sent::new(name, kind, bytes, site.upload_max());
         Ok(Ok(Keeping {
             site,
+            writer,
             handle,
             uploads,
             sent,

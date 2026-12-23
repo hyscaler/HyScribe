@@ -287,3 +287,32 @@ async fn a_request_keeps_at_most_so_many_bytes() {
     );
     assert_eq!(files_below(&dir.path().join("uploads")).len(), 8);
 }
+
+/// A visitor keeps no type that runs or needs `unfiltered_html` or
+/// `unfiltered_upload`: the media library's own refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_keeps_no_html_script_or_svg() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
+    let files: [(&str, &str, &[u8]); 4] = [
+        ("page.html", "text/html", b"<p>a</p>"),
+        ("page.htm", "text/html", b"<p>a</p>"),
+        ("run.js", "application/javascript", b"alert(1)"),
+        (
+            "pic.svg",
+            "image/svg+xml",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+    ];
+    for state in ["keep", "keep-media"] {
+        hooks(&writer, state).await;
+        for (name, kind, bytes) in files {
+            let body = form(&[("file-1", name, kind, bytes)]);
+            let tag = post(&site, "", (KIND, body)).await;
+            assert!(tag.contains("error "), "{state} {name}: {tag}");
+            assert!(!tag.contains(name), "{state} {name}: {tag}");
+        }
+    }
+    assert!(files_below(&dir.path().join("uploads")).is_empty());
+}

@@ -201,7 +201,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         },
         "uploads.handle" => match name {
             "users" => "files sent by signed in users who may upload files".into(),
-            "visitors" => "files sent by anyone, visitors included".into(),
+            "visitors" => "files sent by anyone, visitors included, kept in the uploads folder and, through the media library call, added to the media library".into(),
             other => other.into(),
         },
         "database.read" => match crate::tables::shows(name) {

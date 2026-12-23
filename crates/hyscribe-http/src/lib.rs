@@ -1685,6 +1685,12 @@ async fn page(
         ));
     }
     front::set_query_vars(&site, &query);
+    // The user is read after the two hooks below, which an extension keeping
+    // a file there is told of.
+    if let Some(running) = &site.running {
+        let unread = viewer::may_be_signed_in(&site, &headers);
+        running.viewer.unread_until_read(unread);
+    }
     // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
     if let Some(answered) = front::ended(&site, "wp_loaded") {
         return answered;
@@ -1705,6 +1711,9 @@ async fn page(
         .is_some_and(|r| r.request.attached("parse_request"));
     let viewer = viewer::current(&site, &headers, post).await;
     // The front end lists no users to anyone, but a user reads their own meta.
+    if let Some(running) = &site.running {
+        running.viewer.unread_until_read(false);
+    }
     if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
         running.viewer.log_in(viewer.seen.user, false);
         running.viewer.session(&viewer.token);

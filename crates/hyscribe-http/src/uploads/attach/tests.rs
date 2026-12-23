@@ -849,6 +849,55 @@ async fn cover_actions_stop_whole() {
     }
 }
 
+/// Where what follows the insert fails, the attachment is the answer with the
+/// reason beside it, as `media_handle_upload()` gives its ID whatever the
+/// metadata did; a failed insert is an error.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_attachment_is_answered_where_its_metadata_fails() {
+    use sqlx::Connection as _;
+    let site = crate::tests::oracle_site().await;
+    let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let db = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let time = upload_time(&site, None, now());
+    let ctx = context();
+    for action in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
+        let sent = sent("covered.mp3", "covered.mp3");
+        let prepared = uploads
+            .media_handle_upload(&site, sent, 0, (&time, WHO))
+            .unwrap();
+        let mut conn = Connection::connect_with(&options).await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        let actions = Actions::On(&writer, &mut outer, Some((action, 0)));
+        let made = uploads.complete_kept(&site, actions, &ctx, &prepared).await;
+        if action == 0 {
+            assert!(matches!(made, Err(Refused::Failed(_))), "{made:?}");
+            continue;
+        }
+        let (id, later) = made.unwrap();
+        assert!(
+            matches!(later, Some(Refused::Failed(_))),
+            "{action}: {later:?}"
+        );
+        let row: Option<(u64,)> = sqlx::query_as("SELECT ID FROM wp_posts WHERE ID = ?")
+            .bind(id)
+            .fetch_optional(&mut *outer)
+            .await
+            .unwrap();
+        assert_eq!(row, Some((id,)), "{action}");
+    }
+}
+
 /// Hooks whose audio filter gives a track number past a float's exact
 /// integers.
 struct Track;

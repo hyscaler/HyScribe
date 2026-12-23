@@ -71,7 +71,7 @@ Each item, refused:
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
-| `uploads.handle` | `uploads::handle_upload` and `media_handle_upload` answer `denied` for the users or visitors withheld; nothing is written |
+| `uploads.handle` | `uploads::handle_upload` and `media_handle_upload` answer `denied` for the users or visitors withheld; nothing is written. `visitors` lets anyone, with no capability, keep files in the uploads folder and, through `media_handle_upload`, add attachments to the media library; the calls check no nonce, which the extension's form does |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |

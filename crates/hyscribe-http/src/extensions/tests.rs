@@ -2233,6 +2233,112 @@ async fn a_file_is_kept_only_in_a_request() {
     assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
 }
 
+/// Before the page's user is read, as at `wp_loaded` and `parse_request`, no
+/// file is kept: a signed in user would be taken for a visitor.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_file_is_kept_before_the_page_s_user_is_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let both = |ask: UploadAsk| {
+        asked(&live, move |live| {
+            (
+                live.handle_upload(&ask, "").map(drop),
+                live.media_handle_upload(&ask, 0).map(drop),
+            )
+        })
+    };
+    let unread = Err(Unkept::Failed(UNREAD_VIEWER.into()));
+    live.4.unread_until_read(true);
+    assert_eq!(both(ask.clone()).await, (unread.clone(), unread));
+    live.4.unread_until_read(false);
+    let (handled, made) = both(ask).await;
+    assert_ne!(handled, Err(Unkept::Failed(UNREAD_VIEWER.into())));
+    assert_ne!(made, Err(Unkept::Failed(UNREAD_VIEWER.into())));
+}
+
+/// A site that cannot write keeps no file: nothing is written before the
+/// refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_site_keeps_no_file() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = Arc::new(site.with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits)));
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let kept = asked(&live, move |live| {
+        (
+            live.handle_upload(&ask, "").map(drop),
+            live.media_handle_upload(&ask, 0).map(drop),
+        )
+    });
+    let read_only = Err(Unkept::Failed(READ_ONLY.into()));
+    assert_eq!(kept.await, (read_only.clone(), read_only));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// The attachment of `media_handle_upload` is written on connections of its
+/// own, so it is refused inside a transaction an extension holds open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_media_upload_is_refused_inside_a_transaction() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let begun = asked(&live, |live| live.begin("hyscribe-test"))
+        .await
+        .unwrap();
+    let refused = asked(&live, {
+        let ask = ask.clone();
+        move |live| live.media_handle_upload(&ask, 0)
+    });
+    assert_eq!(refused.await, Err(Unkept::Failed(IN_TRANSACTION.into())));
+    asked(&live, move |live| live.commit(begun)).await.unwrap();
+    let after = asked(&live, move |live| live.media_handle_upload(&ask, 0)).await;
+    assert_ne!(after, Err(Unkept::Failed(IN_TRANSACTION.into())));
+}
+
+/// A login cookie, of either name, leaves the page's user to be read; no
+/// cookie and a cookie of another kind do not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_cookie_leaves_the_page_s_user_unread() {
+    let site = crate::tests::oracle_site().await;
+    let names = crate::login::Names::new(&site);
+    let sent = |name: String| {
+        let mut headers = HeaderMap::new();
+        let jar = format!("a=1; {name}=x");
+        headers.insert(axum::http::header::COOKIE, jar.parse().unwrap());
+        crate::viewer::may_be_signed_in(&site, &headers)
+    };
+    assert!(sent(names.logged_in()));
+    assert!(sent(names.auth(false)));
+    assert!(!sent("analytics".into()));
+    assert!(!crate::viewer::may_be_signed_in(&site, &HeaderMap::new()));
+}
+
 /// A request header sent twice is listed once, its values joined as PHP's
 /// server interface joins them.
 #[test]

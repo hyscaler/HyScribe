@@ -1696,13 +1696,23 @@ pub mod uploads {
     /// `[uploads] folders` or below it, or the media library's year and
     /// month folder when empty: PHP's array as JSON (`file` within the
     /// uploads folder, `url`, `type`), or its `error` message. For the users
-    /// or visitors `[uploads] handle` names.
+    /// or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
+    /// `test_form` off and checks no nonce: the extension verifies its own
+    /// form's nonce before it calls, as the caller of PHP's function does. The
+    /// `upload_mimes` and `wp_handle_upload` filters of other plugins are not
+    /// applied, and a call needs the site to be writable.
     pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
         wit::handle_upload(tmp_name, folder)
     }
 
     /// `media_handle_upload()` of that file attached to the post `post_id`,
     /// 0 for none (SDK 0.9): the attachment's ID, or the `WP_Error`'s message.
+    /// The same applies as for `handle_upload`: verify the form's nonce
+    /// first. The ID is answered whatever became of the sizes and metadata,
+    /// and an extension's own `wp_handle_upload_prefilter` is not run for its
+    /// own call. It is refused inside a transaction or an action, and in
+    /// `wp_loaded` and `parse_request` on the front end, where the signed in
+    /// user is not known yet.
     pub fn media_handle_upload(
         tmp_name: &str,
         post_id: u64,

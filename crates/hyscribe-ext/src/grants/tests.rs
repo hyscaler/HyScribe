@@ -1068,6 +1068,16 @@ fn a_requests_files_are_kept_as_granted() {
         let why = format!("{folder} is not a folder the manifest's [uploads] grants");
         assert_eq!(both.upload_target(folder), Err(why), "{folder}");
     }
+    // Below a granted folder, a path is bounded in its depth and length.
+    let steps = |count: usize| format!("logs{}", "/a".repeat(count));
+    assert_eq!(both.upload_target(&steps(MAX_UPLOAD_STEPS - 1)), Ok(()));
+    let deep = steps(MAX_UPLOAD_STEPS);
+    let why = format!("{deep} is not a folder the manifest's [uploads] grants");
+    assert_eq!(both.upload_target(&deep), Err(why));
+    let long = format!("logs/{}", "a".repeat(MAX_UPLOAD_PATH));
+    assert!(both.upload_target(&long).is_err());
+    let edge = format!("logs/{}", "a".repeat(MAX_UPLOAD_PATH - 5));
+    assert_eq!(both.upload_target(&edge), Ok(()));
     // A file of the request with no folder of its own is the library's.
     assert_eq!(none.upload_target(""), Ok(()));
     let named = Grants {

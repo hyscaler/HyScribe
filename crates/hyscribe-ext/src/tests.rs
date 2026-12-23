@@ -158,6 +158,7 @@ impl Site for TestSite {
     }
 
     fn peek_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        self.note(format!("peek {name}"));
         self.get_transient(name, site)
     }
 

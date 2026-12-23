@@ -35,8 +35,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, get_user_option, peek_transient, sanitize_option, set_site_transient,
-    set_transient, update_metadata, update_option, update_user_option,
+    get_transient, get_user_option, peek_transient, peek_transient_in, sanitize_option,
+    set_site_transient, set_transient, update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
@@ -1126,6 +1126,12 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn peek_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        // A page's reads go through its read session, which needs no writer.
+        if let Some((reader, _, handle)) = self.read_session() {
+            let peeked = peek_transient_in(reader, name, site);
+            let peeked = tokio::task::block_in_place(|| handle.block_on(peeked));
+            return peeked.map(found).map_err(failed);
+        }
         let name = name.to_string();
         let peeked: Work<_, _> = Box::new(move |write| {
             Box::pin(async move { peek_transient(write, &name, site).await })

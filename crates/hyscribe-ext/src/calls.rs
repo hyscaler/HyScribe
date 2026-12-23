@@ -651,13 +651,10 @@ fn get_transient(
     (name, site): (String, bool),
 ) -> Result<Option<Lifted>, SdkError> {
     transient(state, &name, site)?;
-    let reading = state.reading_site()?;
-    // A read in `init` writes nothing, so an expired one stays for the getter.
-    let value = match state.phase {
-        Phase::Init => reading.peek_transient(&name, site),
-        Phase::Live { .. } => reading.get_transient(&name, site),
-    };
-    let value = value.map_err(failed)?;
+    let value = state
+        .reading_site()?
+        .get_transient(&name, site)
+        .map_err(failed)?;
     if matches!(state.phase, Phase::Init) {
         let read = InitRead::Transient(name, site, value.clone());
         state.init_reads.push(read);

@@ -728,6 +728,18 @@ impl Db {
         .transpose()
     }
 
+    /// The autoload of option `name`, none for no such option.
+    pub async fn option_autoload(&self, name: &str) -> Result<Option<String>, DbError> {
+        let sql = Sql::new("SELECT autoload FROM {prefix}options WHERE option_name = ? LIMIT 1");
+        let row = sql.and(name).optional(self).await?;
+        row.map(|row| {
+            let mut c = Columns::new(&row);
+            let value = c.text("autoload");
+            c.finish(value)
+        })
+        .transpose()
+    }
+
     /// The privileges of the connected user (the read user when there is
     /// one) and its roles as `role <name>`, which the setup wizard checks.
     pub async fn privileges(&self) -> Result<Vec<String>, DbError> {

@@ -588,3 +588,55 @@ fn a_cron_event_sends_http_requests() -> Result<(), Fault> {
     );
     Ok(())
 }
+
+/// The `WP_Taxonomy` a count callback is handed keeps the arguments the
+/// taxonomy was registered with, except `name`, `object_type` and
+/// `hierarchical`, which it states itself from the registration.
+#[test]
+fn a_count_callback_s_taxonomy_object_states_its_own_name_types_and_hierarchy() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let key = |key: &str| Key::String(key.into());
+    let taxonomy = |hierarchical: Option<Value>| {
+        let mut args = vec![
+            (key("public"), Value::Bool(true)),
+            (key("name"), text("spoofed")),
+            (key("object_type"), text("spoofed")),
+        ];
+        args.extend(hierarchical.map(|value| (key("hierarchical"), value)));
+        wp_taxonomy(&Taxonomy {
+            name: "ext_tally".into(),
+            object_types: vec!["ext_note".into(), "ext_item".into()],
+            args: Value::Array(args),
+        })
+    };
+    let properties = |value: Value| match value {
+        Value::Object { class, properties } => {
+            assert_eq!(class, b"WP_Taxonomy");
+            properties
+        }
+        other => panic!("{other:?}"),
+    };
+    for (given, expected) in [
+        (Some(Value::Bool(true)), true),
+        (Some(Value::Int(1)), true),
+        (Some(Value::Int(0)), false),
+        (Some(text("")), false),
+        (None, false),
+    ] {
+        assert_eq!(
+            properties(taxonomy(given)),
+            [
+                (key("public"), Value::Bool(true)),
+                (key("name"), text("ext_tally")),
+                (
+                    key("object_type"),
+                    Value::Array(vec![
+                        (Key::Int(0), text("ext_note")),
+                        (Key::Int(1), text("ext_item")),
+                    ])
+                ),
+                (key("hierarchical"), Value::Bool(expected)),
+            ]
+        );
+    }
+}

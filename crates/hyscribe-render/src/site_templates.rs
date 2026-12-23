@@ -290,7 +290,7 @@ pub fn extension_page_templates(
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let has_file = |slug: &str| theme.template(&[slug.to_string()]).is_some();
     let meta = |post: &Post, key: &str| site.post_meta(post.id, key);
-    let saved: Vec<Post> = theme_posts(site, theme, "wp_template", &[])
+    let saved: Vec<Post> = theme_posts(site, theme.slug().as_bytes(), "wp_template", &[])
         .into_iter()
         .filter(|post| meta(post, "is_wp_suggestion").is_none_or(|value| is_empty_string(&value)))
         .filter(|post| theme_default_type(theme, &post.name).is_none())

@@ -28,8 +28,6 @@ use crate::limits::bounded;
 use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
-use crate::told::told;
-
 use crate::told::{answered, told};
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{

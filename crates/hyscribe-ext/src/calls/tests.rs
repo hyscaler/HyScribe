@@ -270,7 +270,8 @@ fn registration_arguments_are_bounded() {
 }
 
 /// A post type's name is `sanitize_key()`'d as PHP does, and the grant is
-/// for the name that results; a taxonomy's is kept as given.
+/// for the name that results; a taxonomy's is not, and one that
+/// `sanitize_key()` would change is refused.
 #[test]
 fn a_post_type_name_is_sanitized_before_the_grant() {
     let mut store = granting(&["extbook".to_string(), "Ext.Tax".to_string()]);
@@ -281,8 +282,8 @@ fn a_post_type_name_is_sanitized_before_the_grant() {
     );
     assert_eq!(state.registered.post_types[0].0, "extbook");
     let tax = register_taxonomy(state, ("Ext.Tax".into(), Vec::new(), "{}".into()));
-    assert_eq!(tax, Ok(()));
-    assert_eq!(state.registered.taxonomies[0].name, "Ext.Tax");
+    assert!(matches!(tax, Err(SdkError::Invalid(_))), "{tax:?}");
+    assert!(state.registered.taxonomies.is_empty());
     let mut store = granting(&["Ext.Book".to_string()]);
     let state = store.data_mut();
     let kind = register_post_type(state, ("Ext.Book".into(), "{}".into()));
@@ -2153,39 +2154,28 @@ fn image_sizes_are_granted_and_bounded() {
     assert_eq!(state.registered.image_sizes.len(), 32);
 }
 
-/// A name is as `sanitize_key()` leaves it and is no core name in any case,
-/// for a post type and for a taxonomy alike.
+/// A taxonomy's name is as `sanitize_key()` leaves it and is no core name in
+/// any case; a post type's is `sanitize_key()`'d first, so only a core name
+/// it leaves is refused.
 #[test]
 fn registered_names_are_lower_case_and_no_core_name() {
-    let names: Vec<String> = [
-        "Post", "PAGE", "ext_Item", "a b", "ext.item", "Category", "POST_TAG",
-    ]
-    .map(String::from)
-    .into();
-    let cores = ["post", "wp_block", "category", "nav_menu", "wp_theme"];
-    let mut granted = names.clone();
-    granted.extend(
-        cores
-            .iter()
-            .flat_map(|core| [core.to_string(), core.to_uppercase()]),
-    );
+    let kinds = ["Post", "PAGE", "wp_block", "WP_Template"];
+    let taxonomies = [
+        "ext_Item", "a b", "ext.item", "Category", "POST_TAG", "category", "nav_menu", "wp_theme",
+    ];
+    let mut granted: Vec<String> = kinds.map(String::from).into();
+    granted.extend(["post", "page", "ext_item", "ab", "extitem"].map(String::from));
+    granted.extend(["wp_block", "wp_template"].map(String::from));
+    granted.extend(taxonomies.map(String::from));
     let mut store = granting(&granted);
     let state = store.data_mut();
-    for name in &names {
-        let kind = register_post_type(state, (name.clone(), "{}".into()));
+    for name in kinds {
+        let kind = register_post_type(state, (name.into(), "{}".into()));
         assert!(matches!(kind, Err(SdkError::Invalid(_))), "{name}");
-        let tax = register_taxonomy(state, (name.clone(), Vec::new(), "{}".into()));
-        assert!(matches!(tax, Err(SdkError::Invalid(_))), "{name}");
     }
-    for core in cores {
-        for name in [core.to_string(), core.to_uppercase()] {
-            let result = if ["post", "wp_block"].contains(&core) {
-                register_post_type(state, (name.clone(), "{}".into()))
-            } else {
-                register_taxonomy(state, (name.clone(), Vec::new(), "{}".into()))
-            };
-            assert!(matches!(result, Err(SdkError::Invalid(_))), "{name}");
-        }
+    for name in taxonomies {
+        let tax = register_taxonomy(state, (name.into(), Vec::new(), "{}".into()));
+        assert!(matches!(tax, Err(SdkError::Invalid(_))), "{name}");
     }
     assert!(state.registered.post_types.is_empty());
     assert!(state.registered.taxonomies.is_empty());

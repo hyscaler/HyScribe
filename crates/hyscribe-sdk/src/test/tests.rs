@@ -1567,6 +1567,66 @@ fn a_file_is_the_answer() {
     );
 }
 
+/// The files an extension keeps (SDK 0.9) are bytes in the host's state by
+/// folder and name: appended or started over, read in pieces, listed with
+/// their sizes, an upload that arrived kept once, and removed.
+#[test]
+fn kept_files_are_appended_read_listed_and_removed() {
+    let host = host();
+    let now = host.state(|state| state.now.unsigned_abs());
+    assert_eq!(files::append("ext/a.csv", b"ab", false), Ok(2));
+    assert_eq!(files::append("ext/a.csv", b"cd", false), Ok(4));
+    assert_eq!(files::append("ext/b.csv", b"x", true), Ok(1));
+    assert_eq!(files::append("other/c.csv", b"y", false), Ok(1));
+    assert_eq!(files::read("ext/a.csv", 1, 2), Ok(b"bc".to_vec()));
+    assert_eq!(files::read("ext/a.csv", 3, 9), Ok(b"d".to_vec()));
+    assert_eq!(files::read("ext/a.csv", 9, 2), Ok(Vec::new()));
+    assert_eq!(
+        files::read("ext/none", 0, 1),
+        Err(SdkError::Failed("ext/none is not kept".into()))
+    );
+    let listed = vec![("a.csv".into(), 4, now), ("b.csv".into(), 1, now)];
+    assert_eq!(files::list("ext"), Ok(listed));
+    assert_eq!(files::append("ext/a.csv", b"z", true), Ok(1));
+    host.state(|state| state.uploads.insert("up-1".into(), b"hello".to_vec()));
+    assert_eq!(files::keep_upload("up-1", "ext/in.csv"), Ok(5));
+    let again = files::keep_upload("up-1", "ext/in.csv");
+    assert_eq!(
+        again,
+        Err(SdkError::Failed(
+            "up-1 did not arrive or ext/in.csv is kept".into()
+        ))
+    );
+    assert_eq!(
+        files::keep_upload("up-2", "ext/x.csv"),
+        Err(SdkError::Failed(
+            "up-2 did not arrive or ext/x.csv is kept".into()
+        ))
+    );
+    assert_eq!(files::remove("ext/in.csv"), Ok(true));
+    assert_eq!(files::remove("ext/in.csv"), Ok(false));
+    for call in [
+        "files.list",
+        "files.read",
+        "files.append",
+        "files.keep-upload",
+        "files.remove",
+    ] {
+        host.state(|state| state.fails.insert(call));
+    }
+    assert_eq!(files::list("ext"), Err(failed("files.list")));
+    assert_eq!(files::read("ext/a.csv", 0, 1), Err(failed("files.read")));
+    assert_eq!(
+        files::append("ext/a.csv", b"", false),
+        Err(failed("files.append"))
+    );
+    assert_eq!(
+        files::keep_upload("up-1", "ext/z"),
+        Err(failed("files.keep-upload"))
+    );
+    assert_eq!(files::remove("ext/a.csv"), Err(failed("files.remove")));
+}
+
 /// The links and the reads of posts, terms and users (SDK 0.6) cross by
 /// WordPress's names: `false` and an empty field are none, a count is read
 /// from PHP's numeric string, lists stay JSON.

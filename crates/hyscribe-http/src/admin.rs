@@ -636,7 +636,15 @@ fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<
     tokio::task::block_in_place(|| request.action(&load, &[]));
     let answer = request.answer()?;
     let hyscribe_ext::Answer::Died(message, title, status) = answer else {
-        return crate::front::response(admin.site, answer, nocache(), &HeaderMap::new());
+        let file = matches!(answer, hyscribe_ext::Answer::File(..));
+        let mut sent = crate::front::response(admin.site, answer, nocache(), &HeaderMap::new());
+        // A download from an admin page is never sniffed into a page.
+        if let (true, Some(sent)) = (file, sent.as_mut()) {
+            let nosniff = HeaderValue::from_static("nosniff");
+            sent.headers_mut()
+                .insert(header::X_CONTENT_TYPE_OPTIONS, nosniff);
+        }
+        return sent;
     };
     let title = match title.is_empty() {
         true => "HyScribe &rsaquo; Error",

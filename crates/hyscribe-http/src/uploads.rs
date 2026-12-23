@@ -28,6 +28,7 @@ pub(crate) mod attach;
 pub(crate) mod download;
 mod edit;
 pub(crate) mod htaccess;
+mod kept;
 pub(crate) mod picture;
 mod prefilter;
 pub(crate) mod range;
@@ -259,15 +260,13 @@ impl Uploads {
     }
 
     /// The regular file at `path` in its granted uploads folder, opened
-    /// without following a link and retained for its download answer.
+    /// without following a link and retained for its download answer. With a
+    /// bucket, the files of the extensions lie in the exports' folder.
     pub(crate) fn open_served(&self, path: &str) -> Option<hyscribe_ext::Opened> {
         if private(path) {
             return None;
         }
-        let Place::Folder(local) = &self.place else {
-            return None;
-        };
-        let opened = local.open(path)?;
+        let opened = self.kept_in()?.open(path)?;
         Some(hyscribe_ext::Opened {
             file: Arc::new(opened.file),
             size: opened.size,
@@ -557,6 +556,26 @@ impl Folder {
         file.map(std::fs::File::from).map_err(std::io::Error::from)
     }
 
+    /// The file `name`, made for its owner only where it is missing, open
+    /// to write at its end, or emptied first with `restart`; never through a
+    /// link, and not waiting on a FIFO.
+    fn append(&self, name: &str, restart: bool) -> std::io::Result<std::fs::File> {
+        use rustix::fs::OFlags;
+        let owner = rustix::fs::Mode::from_raw_mode(0o600);
+        let end = match restart {
+            true => OFlags::TRUNC,
+            false => OFlags::APPEND,
+        };
+        let flags = OFlags::WRONLY
+            .union(OFlags::CREATE)
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::NONBLOCK)
+            .union(OFlags::CLOEXEC)
+            .union(end);
+        let file = rustix::fs::openat(&self.0, name, flags, owner);
+        file.map(std::fs::File::from).map_err(std::io::Error::from)
+    }
+
     /// The file `from` linked to the name `to` when it is not taken, or
     /// renamed over it with `replace`.
     fn put(&self, from: &str, to: &str, replace: bool) -> std::io::Result<()> {
@@ -635,6 +654,16 @@ impl ByPath {
     fn create(&self, name: &str) -> std::io::Result<std::fs::File> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true).open(self.0.join(name))
+    }
+
+    fn append(&self, name: &str, restart: bool) -> std::io::Result<std::fs::File> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).write(true);
+        match restart {
+            true => options.truncate(true),
+            false => options.append(true),
+        };
+        options.open(self.0.join(name))
     }
 
     fn put(&self, from: &str, to: &str, replace: bool) -> std::io::Result<()> {

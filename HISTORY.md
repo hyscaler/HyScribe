@@ -268,6 +268,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The tests of `hyscribe-http` whose requests write each hold one of eight scratch databases (`wordpress_saves` and `wordpress_saves_2` to `_8`, made by `db.sh up`) instead of taking turns over one, so the test program no longer runs on about one processor; a server with only the first database runs them one at a time, and a test that needs the whole process asks for it and runs alone
 
+## 2026-12-22: Extensions keep, send and take files from admin screens
+
+- An extension's admin page may answer with a download (`files::serve` from its `load-` action, SDK 0.9), as a shop's product export or log download does: only after the extension's nonce check passed in the same request and the screen's capability check, always as an attachment with `nosniff`, `no-store` and `noindex`, never inline
+- New `files::list`, `read`, `append`, `keep_upload` and `remove` keep an extension's own files between requests for a CSV built over several requests, an uploaded import read in pieces and log files: names of 1 to 128 letters, digits, `.`, `_` and `-`, 512 files a folder, 256 MiB a file, reads of 1 MiB, appends of 4 MiB, 16 MiB written a request, each folder kept from the web by a denying `.htaccess` and opened without following a link. Decided: the files stay on this machine, in the exports folder when the uploads are in a bucket, and the extension escapes spreadsheet formulas in its CSV as WooCommerce does
+- Tests: the unit tests of the host calls, the SDK test host and the folder code on disk and over a bucket, a fuzz target of the names, and the answers of the test extension's admin screen checked against the plugin it stands in for in PHP (`reference/admin-files/golden.sh`)
+
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
 - A fresh `hyscribe_sdk::test::Host` answers the calls the running host does not serve yet (a theme's block styles and patterns, theme mods and the Customizer, listed in `test::UNSERVED`) with the same `not served by this host yet` failure, where it used to answer them, so a port's tests no longer pass where its pages fail
@@ -326,6 +332,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin copying a role it does not list under `[roles] copy_from`, or bringing its role in line with one, was checked against the names of `[roles] capabilities` alone, so a prefix such as `manage_*` passed WordPress's own `manage_options`. Each capability copied, or changed by a sync, is now checked as `roles::add` checks it: the plugin's own capabilities, `read` and `view_site_health_checks`, and those `[roles] core_capabilities` names; one withheld changes nothing. The site copies only the capabilities checked, in the same write, so one the source gains meanwhile stops the copy
 - Fixed: an upload installed from hs-admin was checked against the registry's key list kept in `registry/` however old it was, so a package signed by a key revoked since then still installed. The upload and its confirmation now fetch the key list and index first when the site reaches the registry; when that fails, or the site does not fetch, the kept list serves only if it was fetched in the last 24 hours. Each fetch records its time in `registry/checked`; a list copied in by hand has none, so it vouches for no browser upload. A package signed by a key in `EXTENSION_TRUSTED_KEYS` needs no key list, and `hyscribe plugin install <file>` is unchanged
 - Tests: a prefix that names a core capability, a withheld capability for the copy and the sync, a copy limited to some capabilities in the write layer; an upload and a confirmation refused once a newer key list revokes the key, and a kept list a day old, ahead of the clock or never fetched refused when no fetch succeeds
+## 2026-12-18: Extensions send files and mail from cron events
+
+- An extension may answer a front end request with a file of the uploads folder (`files::serve`, SDK 0.9) as a shop's download handler does: the handler's headers, one `Range` read as it reads it, 206 and 416 answers, the body streamed. It needs a folder under the new `[capabilities] serve_folders`, one more permission the owner approves; the file is opened without following links and never comes from a bucket or the personal data exports. Decided: a file that a browser would show as a page is always sent as an attachment
+- A cron event's callbacks may send mail: the messages are kept while the callbacks run and go out through the site's transport once they end, none if one faults. Decided: at most 50 messages and 2 MiB for one event
+- Goldens: the download handler's answers over a range table and the cron event's mail are recorded from PHP (`reference/downloads/golden.sh`, `reference/mail/cron-golden.sh`)
+- Tests: the range table, the headers, a file over 9 MiB streamed whole and in parts, missing, linked, private and bucket files, the grants, and the cron's mail with its two limits; the range reader has a fuzz target
 
 ## 2026-12-20: A plugin copies a core role only with the owner's consent
 

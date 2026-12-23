@@ -781,6 +781,10 @@ pub trait Site: Send + Sync {
     /// The picture of `edit` with its steps made and saved: `save()`'s
     /// array for a file, or the new attachment's ID.
     fn edit_image(&self, edit: &ImageEdit) -> Result<Value, Unedited>;
+    /// A call on the files the extension keeps in a folder of its own in
+    /// the uploads folder (SDK 0.9), its folder and name checked against
+    /// its grants.
+    fn keep(&self, call: &KeptCall) -> Result<Kept, String>;
 }
 
 /// An edit of a picture (SDK 0.9), its grants checked.
@@ -830,6 +834,36 @@ pub enum Unedited {
     Invalid(String),
     /// The site could not do it (`sdk-error.failed`).
     Failed(String),
+}
+
+/// A call of the `files` interface on the files an extension keeps: a
+/// folder of `[uploads] folders` and a name within it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptCall {
+    /// The files of a folder.
+    List(String),
+    /// The folder, the name, the first byte and the most bytes to read.
+    Read(String, String, u64, u32),
+    /// The folder, the name, the bytes and whether to start the file over.
+    Append(String, String, Vec<u8>, bool),
+    /// The folder, the name and the `tmp_name` of an uploaded file of the
+    /// request, kept under that name where none is kept.
+    Take(String, String, String),
+    /// The folder and the name of the file to delete.
+    Remove(String, String),
+}
+
+/// What a [`KeptCall`] answers: the field its call fills, the others empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// A list's files: each name, size and modification time.
+    pub entries: Vec<(String, u64, u64)>,
+    /// A read's bytes.
+    pub bytes: Vec<u8>,
+    /// A write's file size after it.
+    pub size: u64,
+    /// Whether a removal deleted a file.
+    pub removed: bool,
 }
 
 /// A call of the `attachments` interface, its arguments checked.

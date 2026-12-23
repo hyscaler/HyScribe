@@ -237,11 +237,18 @@ pub(crate) struct Shared {
     pub(crate) main_query: Mutex<Option<MainQuery>>,
     /// The conditions the main queries of the request took so far.
     main_conditions: Arc<AtomicUsize>,
+    /// Whether a nonce passed `wp_verify_nonce()` in this request.
+    nonce_passed: AtomicBool,
+    /// The bytes the extensions wrote to their kept files in this request.
+    written: Mutex<u64>,
 }
 
 /// An `add_settings_error()` entry: the setting, the code, the message and
 /// the type.
 pub(crate) type SettingsError = (String, String, String, String);
+
+/// The most bytes one request may write to the files its extensions keep.
+const MAX_WRITTEN: u64 = 16 << 20;
 
 /// The most entries of `$wp_settings_errors` one extension adds in a
 /// request, and the bytes of a message.
@@ -329,6 +336,8 @@ impl Request {
             settings_errors: Mutex::default(),
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
+            nonce_passed: AtomicBool::new(false),
+            written: Mutex::default(),
         }))
     }
 
@@ -1318,6 +1327,28 @@ impl Shared {
     /// The hook the request is running, innermost first.
     pub(crate) fn current(&self) -> Option<String> {
         lock(&self.current).last().cloned()
+    }
+
+    /// Notes that a nonce passed its check in this request.
+    pub(crate) fn pass_nonce(&self) {
+        self.nonce_passed.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a nonce passed its check in this request.
+    pub(crate) fn nonce_checked(&self) -> bool {
+        self.nonce_passed.load(Ordering::Relaxed)
+    }
+
+    /// Counts `bytes` against the most the request may write to kept files:
+    /// false, and nothing counted, past it.
+    pub(crate) fn charge(&self, bytes: u64) -> bool {
+        let mut written = lock(&self.written);
+        let total = written.saturating_add(bytes);
+        let within = total <= MAX_WRITTEN;
+        if within {
+            *written = total;
+        }
+        within
     }
 
     /// `wp_unique_id( $prefix )`: the prefix and the request's next number.

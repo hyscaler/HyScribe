@@ -597,3 +597,10 @@ path = "fuzz_targets/personal_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ext_kept_name"
+path = "fuzz_targets/ext_kept_name.rs"
+test = false
+doc = false
+bench = false

@@ -229,6 +229,9 @@ pub struct State {
     pub edited: Vec<String>,
     /// The `WP_Error` code every save of the image editor answers.
     pub edit_error: Option<String>,
+    /// The files an extension keeps (`files::append`, `files::keep_upload`),
+    /// by `folder/name`.
+    pub kept: BTreeMap<String, Vec<u8>>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,

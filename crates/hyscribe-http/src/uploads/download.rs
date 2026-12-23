@@ -5,7 +5,9 @@
 //! of `download_headers()`, its reading of one `Range` and its answers to a
 //! range it cannot give, the body streamed from the open file. The file is
 //! opened inside the uploads folder as an upload is, never through a link,
-//! and never from a bucket: protected folders are kept on this machine.
+//! and never from a bucket: protected folders are kept on this machine. An
+//! admin page's download (SDK 0.9) is sent the same way, saved and never
+//! shown.
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};

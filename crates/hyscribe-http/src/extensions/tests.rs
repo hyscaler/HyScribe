@@ -1478,6 +1478,7 @@ pub(super) async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writ
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
+    let uploads = posting.as_ref().and_then(|posting| posting.uploads.clone());
     let live = Live(
         Through::Own(
             Some(writer.clone()),
@@ -1495,6 +1496,7 @@ pub(super) async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writ
         None,
         Arc::default(),
         None,
+        uploads,
     );
     (writer, Arc::new(live))
 }
@@ -2591,6 +2593,77 @@ async fn an_action_s_uploads_are_its_site_s() {
     for answer in unserved.await {
         assert_eq!(answer, Err(UNSERVED.into()));
     }
+}
+
+/// The files an extension keeps are the site's uploads folder's, an
+/// upload that arrived is kept by its `tmp_name`, and a site without a
+/// folder keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_an_extension_keeps_are_its_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, limits);
+    let placing = Posting {
+        uploads: Some(Arc::new(uploads)),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(true), Some(placing)).await;
+    live.7.set((
+        Default::default(),
+        vec![("tmp1".into(), Bytes::from("a,b\n"))],
+    ));
+    let calls = vec![
+        KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
+        KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
+        KeptCall::Read("logs".into(), "a.log".into(), 2, 3),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
+        KeptCall::Take("logs".into(), "x.csv".into(), "tmp9".into()),
+        KeptCall::Read("logs".into(), "none".into(), 0, 1),
+        KeptCall::Remove("logs".into(), "a.log".into()),
+        KeptCall::Remove("logs".into(), "a.log".into()),
+        KeptCall::List("logs".into()),
+    ];
+    let answers = asked(&live, move |live| {
+        calls.iter().map(|call| live.keep(call)).collect::<Vec<_>>()
+    });
+    let answers = answers.await;
+    let sizes: Vec<_> = answers
+        .iter()
+        .map(|answer| answer.as_ref().map(|kept| kept.size))
+        .collect();
+    assert_eq!(sizes[0], Ok(3));
+    assert_eq!(sizes[1], Ok(6));
+    assert_eq!(answers[2].as_ref().unwrap().bytes, b"etw");
+    assert_eq!(sizes[3], Ok(4));
+    assert!(
+        sizes[4].as_ref().unwrap_err().contains("already"),
+        "{sizes:?}"
+    );
+    assert_eq!(
+        sizes[5].as_ref().unwrap_err().as_str(),
+        "no such file arrived"
+    );
+    assert!(
+        sizes[6].as_ref().unwrap_err().contains("not found"),
+        "{sizes:?}"
+    );
+    assert!(answers[7].as_ref().unwrap().removed);
+    assert!(!answers[8].as_ref().unwrap().removed);
+    let listed = &answers[9].as_ref().unwrap().entries;
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| (entry.0.as_str(), entry.1))
+            .collect::<Vec<_>>(),
+        [("in.csv", 4)]
+    );
+    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let none = asked(&live, |live| {
+        live.keep(&KeptCall::List("logs".into())).map(drop)
+    });
+    assert_eq!(none.await, Err("the site has no uploads folder".into()));
 }
 
 /// A cron event's outbox keeps 50 messages and 2 MiB of them, no more, and

@@ -1,0 +1,31 @@
+list-empty	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+ajax-nonce	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+ajax-subscriber	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+export-1	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d3135
+export-2	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d3237
+export-3	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d3237
+log-1	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d39
+log-2	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d3138
+list	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6578706f72742e6373762032370a77632e6c6f672031380a
+read-start	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d380aefbbbf69642c6e61
+read-middle	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d360a6d650a312c61
+read-end	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d370a2c22632c64220a
+read-past	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d300a
+read-zero	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d300a
+read-missing	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6d697373696e67
+remove-missing	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		72656d6f7665643d30
+download	200	text/csv;charset=UTF-8	attachment; filename="export.csv";	no-cache, must-revalidate, max-age=0, no-store, private		efbbbf69642c6e616d650a312c610a322c620a332c22632c64220a
+download-log	200	application/force-download	attachment; filename="wc.log";	no-cache, must-revalidate, max-age=0, no-store, private		6c696e65206f6e650a6c696e652074776f0a
+download-missing	404	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+download-nonce	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+download-none	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+download-subscriber	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+upload	302	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private	admin?page=hyscribe-test-top&kept=16	
+upload-again	302	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private	admin?page=hyscribe-test-top&kept=0	
+upload-subscriber	403	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		
+read-import	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6c656e3d31360a69642c6e616d650a312c610a322c620a
+list-after	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6578706f72742e6373762032370a696d706f72742e6373762031360a77632e6c6f672031380a
+export-restart	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		73697a653d34
+remove	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		72656d6f7665643d31
+remove-again	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		72656d6f7665643d30
+list-final	200	text/html; charset=UTF-8		no-cache, must-revalidate, max-age=0, no-store, private		6578706f72742e63737620340a77632e6c6f672031380a

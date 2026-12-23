@@ -1619,7 +1619,9 @@ pub mod rewrite {
 pub mod files {
     //! `files`.
 
-    use alloc::string::String;
+    use alloc::format;
+    use alloc::string::{String, ToString as _};
+    use alloc::vec::Vec;
 
     use super::live;
     use super::types::SdkError;
@@ -1635,6 +1637,60 @@ pub mod files {
             let kind = content_type.map(String::from);
             state.answer = Some(Answer::File(path.into(), filename.into(), kind, inline));
         })
+    }
+
+    pub fn list(folder: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
+        live("files.list", |state| {
+            let prefix = format!("{folder}/");
+            let modified = state.now.unsigned_abs();
+            let kept = state.kept.iter();
+            let named = kept.filter_map(|(path, bytes)| {
+                let name = path.strip_prefix(&prefix)?;
+                Some((name.to_string(), bytes.len() as u64, modified))
+            });
+            named.collect()
+        })
+    }
+
+    pub fn read(path: &str, offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        let read = live("files.read", |state| {
+            let bytes = state.kept.get(path)?;
+            let from = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(bytes.len());
+            let to = from.saturating_add(limit as usize).min(bytes.len());
+            bytes.get(from..to).map(<[u8]>::to_vec)
+        });
+        read.and_then(|read| read.ok_or_else(|| SdkError::Failed(format!("{path} is not kept"))))
+    }
+
+    pub fn append(path: &str, bytes: &[u8], restart: bool) -> Result<u64, SdkError> {
+        live("files.append", |state| {
+            let file = state.kept.entry(path.into()).or_default();
+            if restart {
+                file.clear();
+            }
+            file.extend_from_slice(bytes);
+            file.len() as u64
+        })
+    }
+
+    pub fn keep_upload(tmp_name: &str, path: &str) -> Result<u64, SdkError> {
+        let kept = live("files.keep-upload", |state| {
+            let bytes = state.uploads.get(tmp_name).cloned()?;
+            if state.kept.contains_key(path) {
+                return None;
+            }
+            let size = bytes.len() as u64;
+            state.kept.insert(path.into(), bytes);
+            Some(size)
+        });
+        let why = || SdkError::Failed(format!("{tmp_name} did not arrive or {path} is kept"));
+        kept.and_then(|kept| kept.ok_or_else(why))
+    }
+
+    pub fn remove(path: &str) -> Result<bool, SdkError> {
+        live("files.remove", |state| state.kept.remove(path).is_some())
     }
 }
 

@@ -21,9 +21,9 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, NewPost, ObjectKind,
-    Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals, TermCall, Termed,
-    Unmade,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Kept, KeptCall, Message, NewPost,
+    ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request, Superglobals,
+    TermCall, Termed, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -640,6 +640,7 @@ struct Live(
     Option<Secret>,
     Arc<std::sync::Mutex<Opened>>,
     Option<Arc<Sessions>>,
+    Option<Arc<crate::Uploads>>,
 );
 
 /// A user write's answer: PHP's `WP_Error` code where `hyscribe-write`
@@ -865,8 +866,9 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
     Ok(post_type.with_taxonomies(own.taxonomies.clone()))
 }
 
-/// A database error as the text the host's calls answer with.
-fn shown(error: hyscribe_db::DbError) -> String {
+/// A failure as the text the host's calls answer with: a database error or
+/// the system's wording of a file's.
+fn shown(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -2283,6 +2285,33 @@ impl hyscribe_ext::Site for Live {
     fn edit_image(&self, edit: &hyscribe_ext::ImageEdit) -> Result<Value, hyscribe_ext::Unedited> {
         self.edited_image(edit)
     }
+
+    /// Served in any request with an uploads folder, as the extension's
+    /// own: an upload of `$_FILES` that arrived is kept from the request's
+    /// held files.
+    fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
+        let uploads = self.11.clone().ok_or("the site has no uploads folder")?;
+        let mut kept = Kept::default();
+        match call {
+            KeptCall::List(folder) => kept.entries = uploads.kept_list(folder).map_err(shown)?,
+            KeptCall::Read(folder, name, offset, limit) => {
+                let read = uploads.kept_read((folder, name), (*offset, *limit));
+                kept.bytes = read.map_err(shown)?;
+            }
+            KeptCall::Append(folder, name, bytes, restart) => {
+                let size = uploads.kept_append((folder, name), bytes, *restart);
+                kept.size = size.map_err(shown)?;
+            }
+            KeptCall::Take(folder, name, tmp_name) => {
+                let arrived = self.uploaded(tmp_name).ok_or("no such file arrived")?;
+                kept.size = uploads.kept_new((folder, name), &arrived).map_err(shown)?;
+            }
+            KeptCall::Remove(folder, name) => {
+                kept.removed = uploads.kept_remove((folder, name)).map_err(shown)?;
+            }
+        }
+        Ok(kept)
+    }
 }
 
 impl Live {
@@ -2491,6 +2520,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             site.secret_key(),
             Arc::default(),
             site.sessions.clone(),
+            site.uploads.clone(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -2907,6 +2937,7 @@ impl Acted {
     ) -> Result<Acted, E> {
         let (sender, mut jobs) = mpsc::channel(1);
         let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
+        let uploads = posting.uploads.clone();
         let live = Live(
             Through::Action(sender.clone()),
             None,
@@ -2919,6 +2950,7 @@ impl Acted {
             secret,
             Arc::default(),
             sessions,
+            uploads,
         );
         let done = Done(sender.clone());
         let handle = Handle::current();

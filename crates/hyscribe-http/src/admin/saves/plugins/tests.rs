@@ -25,6 +25,7 @@ use crate::extensions::tests::{FILE, MANIFEST, install};
 mod at_once;
 mod block_template_saves;
 mod block_templates;
+mod files;
 
 /// A plugins folder with the test extension installed, and its own folder.
 fn plugins() -> (tempfile::TempDir, PathBuf) {

@@ -3004,6 +3004,46 @@ async fn a_site_without_uploads_keeps_no_file() {
     assert_eq!(kept, Err(Unkept::Failed(none.into())));
 }
 
+/// A post that cannot be read fails the upload filed under it, before any
+/// file is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_parent_fails_the_upload() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let mut site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let mut config = fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    site.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let site = site
+        .with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits))
+        .with_writer(writer.unwrap());
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let files = hyscribe_phpser::parse_str(b"f[name]=a.txt&f[type]=text%2Fplain&f[tmp_name]=t1");
+    let held = hyscribe_ext::Superglobals {
+        files,
+        ..Default::default()
+    };
+    live.7
+        .set((held, vec![("t1".to_string(), Bytes::from_static(b"x"))]));
+    let ask = UploadAsk {
+        tmp_name: "t1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: false,
+            visitors: true,
+        },
+    };
+    let made = asked(&live, move |live| live.media_handle_upload(&ask, 1)).await;
+    assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 /// The attachment of `media_handle_upload` is written on connections of its
 /// own, so it is refused inside a transaction an extension holds open.
 #[tokio::test(flavor = "multi_thread")]

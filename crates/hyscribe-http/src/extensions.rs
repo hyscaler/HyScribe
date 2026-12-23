@@ -2464,16 +2464,16 @@ impl hyscribe_ext::Site for Live {
         let parent = if post == 0 {
             None
         } else {
+            let found =
+                tokio::task::block_in_place(|| kept.handle.block_on(kept.site.db.post(post)));
+            let found = found.map_err(|why| Unkept::Failed(failed(why)))?;
             let edit = [Value::Int(i64::try_from(post).unwrap_or_default())];
             let site = (&*kept.site, kept.handle.clone(), crate::now());
             if !user_can(site, user, ("edit_post", &edit)) {
                 let why = format!("post {post} is not one the user may edit");
                 return Err(Unkept::Denied(why));
             }
-            let found =
-                tokio::task::block_in_place(|| kept.handle.block_on(kept.site.db.post(post)));
-            // A failed read is no parent: the write that follows says why.
-            found.ok().flatten()
+            found
         };
         let time = crate::uploads::attach::upload_time(&kept.site, parent, crate::now());
         let prepared =

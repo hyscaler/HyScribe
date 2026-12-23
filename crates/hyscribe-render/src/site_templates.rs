@@ -307,7 +307,7 @@ pub fn extension_page_templates(
         list.retain(|(known, _)| *known != slug);
         list.push((slug, title));
     };
-    for template in &registered {
+    for template in registered.iter() {
         let named = template.post_types.iter().any(|name| name == post_type);
         let shadowed = has_file(&template.slug)
             || saved

@@ -198,7 +198,7 @@ return array(
 			delete_user_meta( 1, '_ext' );
 		},
 	),
-	'user-insert'           => array(
+	'user-insert-account'   => array(
 		// Outside the admin, whose pointers' callback adds a meta of its own.
 		'setup'  => fn() => remove_action( 'user_register', array( 'WP_Internal_Pointers', 'dismiss_pointers_for_new_users' ) ),
 		'action' => fn() => wp_insert_user(

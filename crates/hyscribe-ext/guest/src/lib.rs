@@ -1914,8 +1914,14 @@ fn files_load() -> Answer {
         return Ok(Value::Null);
     }
     if let Some(name) = json_field(&get, "name").filter(|_| action.as_deref() == Some("download")) {
-        let sent = files::serve(&format!("{KEPT}/{name}"), &name, None, false);
-        return sent.map(|()| Value::Null).map_err(why);
+        // As the PHP plugin answers a file that is not there.
+        return match files::serve(&format!("{KEPT}/{name}"), &name, None, false) {
+            Err(SdkError::Invalid(_)) => {
+                admin::wp_die("File not found", "Error", 404).map_err(why)?;
+                Ok(Value::Null)
+            }
+            sent => sent.map(|()| Value::Null).map_err(why),
+        };
     }
     let name = json_field(&post, "name").unwrap_or_default();
     let tmp = json_field(&superglobals::files().map_err(why)?, "tmp_name");

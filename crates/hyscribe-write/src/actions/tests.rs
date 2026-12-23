@@ -487,7 +487,7 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
-        "user-insert" => {
+        "user-insert-account" => {
             let data = crate::users::UserData {
                 user_login: Some(b"oracle-ann".to_vec()),
                 display_name: Some(b"Ann".to_vec()),

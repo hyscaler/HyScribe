@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions insert comments of their own types and hear the user actions
+
+- An extension inserts a comment of a type its manifest lists under `[comments] types` (`comments.insert`, as `wp_insert_comment()` stores it) or a new one (`comments.new`, as `wp_new_comment()` takes it: the same duplicate and flood checks, the same sanitizing, held for moderation as PHP holds it), where its own post writes are served
+- A comment posted with the front end's form reaches extensions as in PHP: `preprocess_comment` (a sensitive hook) before its checks, then `wp_insert_comment` and `comment_post`, with the form's other fields read from `$_POST`, so a shop makes a product's comment a review and keeps its rating. The filter changes the author's name and URL, the text, the parent and the type, the last only to one of the plugin's `[comments] types`
+- `user_register`, `delete_user` and `deleted_user` and the login actions `wp_login`, `wp_logout`, `set_auth_cookie` and `set_logged_in_cookie` fire at PHP's places, beside `profile_update`, from hs-admin, the REST API and the registration form
+- Decided: no plugin receives a login cookie or a session token, whatever it is granted: the two cookie actions hand an empty string in their place, where PHP hands both. The password hash, the reset key, the address and the roles are never passed, and the sign in name, the profile and user meta only as the plugin's grants read them
+- Tests: the save action golden of PHP gained the comment and user cases, a posted review's rows are compared with those of PHP's plugin, and each request that writes a user is checked for its actions
+
 ## 2026-12-22: Plugin block templates saved, reset and chosen for a page
 
 - The site editor saves a template a plugin registered as the site's own, resets it (the saved copy is deleted and the plugin's shows again) and deletes it, as WordPress 7.2 does, and keeps the saved copy after the plugin is deactivated

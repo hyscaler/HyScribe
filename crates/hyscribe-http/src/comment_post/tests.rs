@@ -779,6 +779,91 @@ async fn a_posted_comment_shows_to_the_next_read() {
     assert_eq!(now, was + 1);
 }
 
+/// The site over the default install in `wordpress_saves`, with the test
+/// extension running in its `reviews` state, and its writer.
+async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let file = crate::extensions::tests::FILE;
+    let sql = format!(
+        "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{file}\";}}' \
+         WHERE option_name = 'active_plugins'; \
+         INSERT INTO wp_options (option_name, option_value, autoload) \
+         VALUES ('ext_hooks', 'reviews', 'auto');",
+        file.len()
+    );
+    crate::tests::private_views::execute(&db, &sql).await;
+    crate::extensions::tests::install(dir);
+    let open = async || Writer::open(&db, Mode::Primary).await.unwrap();
+    let (site, _) = logged_in("wordpress_saves", dir).await;
+    let site = Arc::into_inner(site).unwrap();
+    let site = site.with_writer(open().await).with_extensions(dir, dir);
+    (Arc::new(site), open().await.unwrap())
+}
+
+/// A visitor's form with a rating is saved as PHP saves it with the plugin
+/// the test extension stands in for: `preprocess_comment` makes the comment
+/// a review and `comment_post` keeps the rating of `$_POST`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, writer) = reviewing(dir.path()).await;
+    let form = "comment_post_ID=1&author=Ann+O%27Neil&email=ann%40example.test&url=\
+                &comment=It%27s+a+good+one.&rating=4";
+    let running = crate::extensions::request(&site, false).unwrap();
+    let site = Site {
+        running: Some(running.clone()),
+        ..Arc::into_inner(site).unwrap()
+    };
+    let (asked, _) = asked_of(form, "");
+    let read = (&asked.headers, &asked.body, asked.peer);
+    crate::extensions::hold_superglobals(&site, read, (PATH, true));
+    let action = async |conn: &mut Connection, ()| {
+        let posting = post((&site, &writer), conn, (form, ""), None);
+        let reply =
+            hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), posting);
+        assert_eq!(reply.await.status(), StatusCode::FOUND);
+        assert_eq!(running.request.reports(), []);
+        Ok(())
+    };
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let nothing = async |_: &mut Connection| Ok::<_, String>(());
+    check_writes(&db, "comment-post-review", nothing, action)
+        .await
+        .unwrap();
+}
+
+/// The route hands the form's `$_POST` to the extensions of its request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_s_rating_is_read_from_the_posted_form() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, writer) = reviewing(dir.path()).await;
+    let form = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Good.&rating=5";
+    let reply = crate::live(site)
+        .oneshot(request(form, FORM))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::FOUND);
+    let mut write = writer.begin().await.unwrap();
+    let id = reply.headers()[header::LOCATION].to_str().unwrap();
+    let id = id.rsplit_once("comment-").unwrap().1.parse().unwrap();
+    let saved = write.comment(id).await.unwrap().unwrap();
+    assert_eq!(saved.comment_type, "review");
+    let kind = hyscribe_write::options::Meta::Comment;
+    let rating = hyscribe_write::options::get_metadata(&mut write, kind, id, "_ext_rating").await;
+    assert_eq!(rating.unwrap(), [Value::String(b"5".to_vec())]);
+}
+
 /// With `TRUSTED_PROXIES=private` (ADR 0031) a loopback or private peer,
 /// mapped or not, names the client with the last entry it appended; any
 /// other peer, a link-local one or one just past a range's edge, is its

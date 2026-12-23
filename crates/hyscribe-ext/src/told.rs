@@ -9,15 +9,29 @@ use hyscribe_phpser::{Key, Value};
 
 use crate::Grants;
 
-/// The actions handed a login first, and `register_post` its address too.
-const LOGIN_FIRST: [&str; 3] = ["register_post", "retreive_password", "retrieve_password"];
+/// The actions handed a login first, `register_post` its address too and
+/// `wp_login` its user.
+const LOGIN_FIRST: [&str; 4] = [
+    "register_post",
+    "retreive_password",
+    "retrieve_password",
+    "wp_login",
+];
+
+/// The actions of a user's write, handed the user or the fields given.
+const USER_WRITES: [&str; 4] = [
+    "delete_user",
+    "deleted_user",
+    "profile_update",
+    "user_register",
+];
 
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
 /// change of user meta it does not read.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
-    if hook == "profile_update" {
+    if USER_WRITES.contains(&hook) {
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));
         return Some(Cow::Owned(args.collect()));
     }
@@ -26,6 +40,9 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
         let given = args.iter().zip(0_usize..).map(|(arg, at)| match (at, arg) {
             (0, Value::String(_)) if grants.users(true).is_ok() => arg.clone(),
             (_, Value::String(_)) => Value::String(Vec::new()),
+            (_, Value::Object { class, .. }) if class == b"WP_User" => {
+                user(grants, arg.clone(), false)
+            }
             _ => arg.clone(),
         });
         return Some(Cow::Owned(given.collect()));
@@ -35,6 +52,32 @@ pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option
         grants.user_meta(&String::from_utf8_lossy(key)).ok()?;
     }
     Some(Cow::Borrowed(args))
+}
+
+/// The filter whose answer says what type of comment is stored.
+const PREPROCESS_COMMENT: &str = "preprocess_comment";
+
+/// What the extension holding `grants` answered the filter `hook` handed
+/// `given`: whole, but for a `preprocess_comment` that gives the comment
+/// another type, which stays as it was unless `[comments] types` names the
+/// new one.
+pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: Value) -> Value {
+    const KIND: &str = "comment_type";
+    let Value::Array(entries) = &mut answer else {
+        return answer;
+    };
+    if hook != PREPROCESS_COMMENT {
+        return answer;
+    }
+    let before = given.get_str(KIND);
+    let kinds = entries.iter_mut();
+    for (_, kind) in kinds.filter(|(key, _)| *key == Key::String(KIND.into())) {
+        let named = String::from_utf8_lossy(kind.as_bytes().unwrap_or_default());
+        if Some(&*kind) != before && grants.comment_type(&named).is_err() {
+            *kind = before.cloned().unwrap_or(Value::Null);
+        }
+    }
+    answer
 }
 
 /// A user, or the fields a user was given, without what `grants` do not

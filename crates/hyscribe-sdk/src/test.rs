@@ -384,6 +384,8 @@ pub struct State {
     pub truncated: Vec<String>,
     /// Each term write, as text (SDK 0.8): an insert's IDs are its place.
     pub terms: Vec<String>,
+    /// Each comment insert, as text (SDK 0.9): the comment's ID is its place.
+    pub comments: Vec<String>,
     /// Each user write, as text (SDK 0.9).
     pub user_writes: Vec<String>,
     /// The `WP_Error` code the user writes answer instead of the ID.

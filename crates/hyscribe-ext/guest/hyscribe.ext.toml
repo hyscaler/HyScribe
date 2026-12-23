@@ -48,6 +48,8 @@ actions = [
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "restrict_manage_users", "pre_get_posts",
+
+  "comment_form_logged_in_after", "comment_post",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -74,7 +76,7 @@ filters = [
   "upload_dir", "wp_unique_filename",
 ]
 shortcodes = ["ext", "ext_gone"]
-sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
+sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment"]
 
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]
@@ -153,6 +155,8 @@ private_types = ["ext_private"]
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]
 bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
 core_settings = ["permalink"]
+
+types = ["review", "ext_review"]
 
 [users]
 profiles = true

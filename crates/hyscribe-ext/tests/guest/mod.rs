@@ -332,6 +332,9 @@ impl Site for Quiet {
     fn writes(&self, _: &str) -> u64 {
         0
     }
+    fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
+        Err(String::new())
+    }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())
     }
@@ -437,9 +440,11 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers restrict_manage_users pre_get_posts",
+             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers restrict_manage_users pre_get_posts",
         ),
-        sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
+        sensitive: names(
+            "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment",
+        ),
         shortcodes: names("ext ext_gone"),
         options: names(
             "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints",
@@ -479,6 +484,7 @@ pub fn grants() -> Grants {
         upload_files: names("ext-placeholder.png"),
         upload_folders: names("ext_uploads ext-logs"),
         serve_folders: names("ext_downloads"),
+        comment_types: names("review ext_review"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

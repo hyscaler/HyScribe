@@ -488,6 +488,9 @@ register_activation_hook(
 		if ( 'shop' === get_option( 'ext_hooks' ) ) {
 			hyscribe_test_open_shop();
 		}
+		if ( 'reviews' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_open_reviews();
+		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -580,6 +583,59 @@ function hyscribe_test_open_shop() {
 	$cart   -= $shop;
 	add_option( 'ext_locale', "$cart {$kept( $renamed, $shirts['term_id'] )} {$kept( $again, $clothing['term_id'] )} $deleted $set" );
 }
+
+// The `reviews` state's writes, as the extension makes them: a comment of its
+// own type inserted as it is, one through `wp_new_comment()`, and the same
+// again, which PHP refuses as a duplicate.
+function hyscribe_test_open_reviews() {
+	$review = function ( $author, $content ) {
+		return wp_slash(
+			array(
+				'comment_post_ID'      => 1,
+				'comment_type'         => 'review',
+				'comment_author'       => $author,
+				'comment_author_email' => "$author@example.com",
+				'comment_author_url'   => '',
+				'comment_content'      => $content,
+				'comment_author_IP'    => '127.0.0.1',
+				'comment_agent'        => 'HyScribe Test',
+			)
+		);
+	};
+	$raw   = wp_insert_comment( $review( 'ann', 'Raw <script>x</script> text' ) );
+	$new   = wp_new_comment( $review( 'bob', 'Great <b>stuff</b>' ), true );
+	$again = wp_new_comment( $review( 'bob', 'Great <b>stuff</b>' ), true );
+	add_option(
+		'ext_locale',
+		( $raw > 0 ? 'true' : 'false' ) . ' ' . ( is_wp_error( $new ) ? 'false' : 'true' ) . ' ' . ( is_wp_error( $again ) ? $again->get_error_code() : 'false' )
+	);
+}
+
+// While `ext_hooks` is `reviews`, as a shop makes a comment posted on a
+// product a review: its type, and the rating posted with the form as meta.
+add_filter(
+	'preprocess_comment',
+	function ( $data ) {
+		if ( 'reviews' === get_option( 'ext_hooks' ) && 'comment' === $data['comment_type'] ) {
+			$data['comment_type'] = 'review';
+		}
+		return $data;
+	},
+	1
+);
+add_action(
+	'comment_post',
+	function ( $id ) {
+		if ( 'reviews' !== get_option( 'ext_hooks' ) || ! isset( $_POST['rating'] ) ) {
+			return;
+		}
+		$rating = (int) $_POST['rating'];
+		if ( $rating >= 1 && $rating <= 5 ) {
+			add_comment_meta( $id, '_ext_rating', $rating, true );
+		}
+	},
+	1
+);
 
 // The posts activation writes and edits in the `edits` state, as the
 // extension writes them: revisions, slugs, the trash and deletes.
@@ -4118,6 +4174,7 @@ function hyscribe_test_save_actions() {
 			'edit_comment',
 			'transition_comment_status',
 			'comment_post',
+			'preprocess_comment',
 			'deleted_comment',
 			'updated_option',
 			'added_option',
@@ -4160,7 +4217,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 			global $wpdb;
 			static $busy = false;
 			// An action has been counted by now; a filter of the same name has not.
-			if ( $busy || ! did_action( $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+			if ( $busy || ( ! did_action( $hook ) && 'preprocess_comment' !== $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
 				return;
 			}
 			$busy = true;

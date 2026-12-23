@@ -496,6 +496,26 @@ async fn an_activation_opens_a_shop_as_php() {
     case(&writer, "activate-shop", shop, activate, Some(dir.path())).await;
 }
 
+/// An activation inserting comments of its own type, as they are and
+/// through `wp_new_comment()` (SDK 0.9), writes PHP's rows, and the same
+/// comment again is refused as a duplicate.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_inserts_reviews_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let reviews = (&[][..], None, Some("reviews"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-reviews",
+        reviews,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
 async fn answer(
     (writer, conn): (&Writer, &mut Connection),

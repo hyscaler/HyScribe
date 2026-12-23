@@ -1192,3 +1192,88 @@ async fn a_changed_password_renews_the_cookies() {
     .await
     .unwrap();
 }
+
+/// A dispatcher keeping the user actions it is given.
+#[derive(Default)]
+struct Seen(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
+
+impl hyscribe_model::hooks::Dispatch for Seen {
+    fn attached(&self, hook: &str) -> bool {
+        let logins = ["wp_login", "wp_logout"];
+        let cookies = ["set_auth_cookie", "set_logged_in_cookie"];
+        logins.contains(&hook) || cookies.contains(&hook)
+    }
+    fn filter(&self, _hook: &str, value: Value, _args: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, hook: &str, args: &[Value]) {
+        let mut seen = self.0.lock().unwrap();
+        seen.push((hook.to_string(), args.to_vec()));
+    }
+}
+
+/// A login gives `set_auth_cookie` and `set_logged_in_cookie` the expiry,
+/// the user and the scheme, with an empty cookie and session token, either
+/// of which signs in as the user, then `wp_login` the login and the user; a
+/// logout gives `wp_logout` the user's ID, which is 0 for a visitor. No
+/// cookie, token, hash, key, address or role is in anything they are given.
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_in_and_out_fire_the_user_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let seen = Arc::new(Seen::default());
+    let reply = hyscribe_model::hooks::within(
+        Some(seen.clone() as Arc<_>),
+        post_from(&site, "192.0.2.1", "", RIGHT),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let given = std::mem::take(&mut *seen.0.lock().unwrap());
+    let json = |args: &[Value]| {
+        let args = args.iter().map(hyscribe_phpser::json_encode);
+        let args = args.map(|json| String::from_utf8(json.unwrap()).unwrap());
+        args.collect::<Vec<_>>().join(" ")
+    };
+    let said = given.iter().map(|(hook, args)| (hook.as_str(), json(args)));
+    let said: Vec<(&str, String)> = said.collect();
+    let Value::Int(expiration) = given[0].1[2] else {
+        panic!("{given:?}");
+    };
+    assert!(expiration > now());
+    let registered = r#""user_registered":"2026-10-27 08:08:15""#;
+    let user = format!(
+        r#"{{"data":{{"ID":"1","user_login":"admin","user_nicename":"admin","user_url":"http:\/\/default-install.test",{registered},"user_status":"0","display_name":"admin"}},"ID":1,"filter":null}}"#
+    );
+    assert_eq!(
+        said,
+        [
+            (
+                "set_auth_cookie",
+                format!(r#""" 0 {expiration} 1 "auth" """#)
+            ),
+            (
+                "set_logged_in_cookie",
+                format!(r#""" 0 {expiration} 1 "logged_in" """#)
+            ),
+            ("wp_login", format!(r#""admin" {user}"#)),
+        ]
+    );
+    // The session the login started is the one its logout is told of.
+    let cookies = all(&reply.headers, header::SET_COOKIE);
+    let cookies: Vec<&str> = cookies
+        .iter()
+        .map(|cookie| cookie.split(';').next().unwrap())
+        .collect();
+    for (cookies, id) in [(cookies.join("; "), 1), (String::new(), 0)] {
+        let asked = send(&site, "GET", "/hs-login?action=logout", &cookies, "").await;
+        let nonce = logout_nonce(&asked.body);
+        let uri = format!("/hs-login?action=logout&_wpnonce={nonce}");
+        let out = hyscribe_model::hooks::within(
+            Some(seen.clone() as Arc<_>),
+            send(&site, "GET", &uri, &cookies, ""),
+        );
+        assert_eq!(out.await.status, StatusCode::FOUND);
+        let given = std::mem::take(&mut *seen.0.lock().unwrap());
+        assert_eq!(given, [("wp_logout".to_string(), vec![Value::Int(id)])]);
+    }
+}

@@ -75,6 +75,7 @@ Each item, refused:
 | `users.write:<field>` | `users::wp_update_user` naming the field answers `denied` and writes nothing (SDK 0.9) |
 | `users.login_write` | `users::update_login` answers `denied`; no login changes and no session ends (SDK 0.9) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
+| `comments.types` | `comments::insert` and `comments::new` of a comment of the type answer `denied`; no comment is written. A `preprocess_comment` callback giving a comment the type leaves it the type it had |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.images` | Each call of the image editor (SDK 0.9) answers `denied`; nothing is read or written |

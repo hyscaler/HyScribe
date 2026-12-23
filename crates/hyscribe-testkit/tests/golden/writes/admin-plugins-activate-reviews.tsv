@@ -1,0 +1,52 @@
+# The rows PHP WordPress writes for the action admin-plugins-activate-reviews (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 00:48:40 to 2026-12-22 00:48:40 UTC.
+# %wp_comments:1% is 2.
+# %wp_comments:2% is 3.
+# %wp_options:1% is 145.
+# %wp_options:2% is 146.
+# %wp_options:3% is 147.
+# %wp_options:4% is 148.
+wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
+wp_comments	%wp_comments:1%	+	comment_agent	HyScribe Test
+wp_comments	%wp_comments:1%	+	comment_approved	1
+wp_comments	%wp_comments:1%	+	comment_author	ann
+wp_comments	%wp_comments:1%	+	comment_author_IP	127.0.0.1
+wp_comments	%wp_comments:1%	+	comment_author_email	ann@example.com
+wp_comments	%wp_comments:1%	+	comment_author_url	
+wp_comments	%wp_comments:1%	+	comment_content	Raw <script>x</script> text
+wp_comments	%wp_comments:1%	+	comment_date	%now%
+wp_comments	%wp_comments:1%	+	comment_date_gmt	%now%
+wp_comments	%wp_comments:1%	+	comment_karma	0
+wp_comments	%wp_comments:1%	+	comment_parent	0
+wp_comments	%wp_comments:1%	+	comment_post_ID	1
+wp_comments	%wp_comments:1%	+	comment_type	review
+wp_comments	%wp_comments:1%	+	user_id	0
+wp_comments	%wp_comments:2%	+	comment_ID	%wp_comments:2%
+wp_comments	%wp_comments:2%	+	comment_agent	HyScribe Test
+wp_comments	%wp_comments:2%	+	comment_approved	0
+wp_comments	%wp_comments:2%	+	comment_author	bob
+wp_comments	%wp_comments:2%	+	comment_author_IP	127.0.0.1
+wp_comments	%wp_comments:2%	+	comment_author_email	bob@example.com
+wp_comments	%wp_comments:2%	+	comment_author_url	
+wp_comments	%wp_comments:2%	+	comment_content	Great <b>stuff</b>
+wp_comments	%wp_comments:2%	+	comment_date	%now%
+wp_comments	%wp_comments:2%	+	comment_date_gmt	%now%
+wp_comments	%wp_comments:2%	+	comment_karma	0
+wp_comments	%wp_comments:2%	+	comment_parent	0
+wp_comments	%wp_comments:2%	+	comment_post_ID	1
+wp_comments	%wp_comments:2%	+	comment_type	review
+wp_comments	%wp_comments:2%	+	user_id	0
+wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
+wp_options	ext_active	+	autoload	auto
+wp_options	ext_active	+	option_id	%wp_options:2%
+wp_options	ext_active	+	option_name	ext_active
+wp_options	ext_active	+	option_value	1
+wp_options	ext_locale	+	autoload	auto
+wp_options	ext_locale	+	option_id	%wp_options:3%
+wp_options	ext_locale	+	option_name	ext_locale
+wp_options	ext_locale	+	option_value	true true comment_duplicate
+wp_options	recently_activated	+	autoload	off
+wp_options	recently_activated	+	option_id	%wp_options:4%
+wp_options	recently_activated	+	option_name	recently_activated
+wp_options	recently_activated	+	option_value	a:1:{i:0;b:0;}
+wp_posts	1	~	comment_count	1	2

@@ -55,13 +55,21 @@ fn a_user_is_told_field_by_field() {
     let data = object("stdClass", fields(&row));
     user.push((Key::String(b"data".to_vec()), data));
     let args = [Value::Int(1), object("WP_User", user), Value::Array(given)];
-    let said = |grants: &Grants| {
-        let told = told(grants, "profile_update", &args).unwrap();
+    let of = |hook: &str, grants: &Grants| {
+        let told = told(grants, hook, &args).unwrap();
         let told = told.iter().map(|arg| {
             let json = hyscribe_phpser::json_encode(arg).unwrap();
             String::from_utf8(json).unwrap().replace(":\"x\"", "")
         });
         told.collect::<Vec<_>>().join(" ")
+    };
+    // Each action of a user's write tells the same of them.
+    let said = |grants: &Grants| {
+        let first = of("profile_update", grants);
+        for hook in ["user_register", "delete_user", "deleted_user"] {
+            assert_eq!(of(hook, grants), first, "{hook}");
+        }
+        first
     };
     assert_eq!(
         said(&grants(false, false, &[])),
@@ -104,6 +112,90 @@ fn a_login_handed_first_needs_its_grant() {
         let none = told(&grants(true, false, &[]), hook, &args).unwrap();
         assert_eq!(none[..], [text(""), text(""), Value::Int(0)], "{hook}");
     }
+}
+
+/// A login's user is told as the extension's grants read them, and an
+/// object that is no user passes whole. Who logs out, and whose cookies are
+/// set, is told by their ID alone.
+#[test]
+fn a_login_tells_its_user_field_by_field() {
+    let object = |class: &str| {
+        let data = ["ID", "user_login", "display_name"];
+        let data = data.map(|name| (Key::String(name.into()), text("x")));
+        Value::Object {
+            class: class.into(),
+            properties: vec![(Key::String(b"data".to_vec()), Value::Array(data.into()))],
+        }
+    };
+    let args = [text("ann"), object("WP_User")];
+    let said = |grants: &Grants| {
+        let told = told(grants, "wp_login", &args).unwrap();
+        let told = told.iter().map(hyscribe_phpser::json_encode);
+        let told = told.map(|json| String::from_utf8(json.unwrap()).unwrap());
+        told.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        said(&grants(false, false, &[])),
+        r#""" {"data":{"ID":"x"}}"#
+    );
+    assert_eq!(
+        said(&grants(true, false, &[])),
+        r#""" {"data":{"ID":"x","display_name":"x"}}"#
+    );
+    assert_eq!(
+        said(&grants(true, true, &[])),
+        r#""ann" {"data":{"ID":"x","user_login":"x","display_name":"x"}}"#
+    );
+    let none = grants(false, false, &[]);
+    let errors = [text("ann"), text("ann@a.test"), object("WP_Error")];
+    let given = told(&none, "register_post", &errors).unwrap();
+    assert_eq!(given[..], [text(""), text(""), object("WP_Error")]);
+    for hook in ["wp_logout", "set_auth_cookie", "set_logged_in_cookie"] {
+        let ids = [Value::Int(7), text("auth")];
+        assert_eq!(told(&none, hook, &ids).unwrap()[..], ids, "{hook}");
+    }
+}
+
+/// A comment takes another type from `preprocess_comment` only where the
+/// extension's `[comments] types` names it; what else it answers stands, as
+/// does another filter's answer.
+#[test]
+fn a_comment_s_type_changes_as_granted() {
+    let data = |kind: &str| {
+        let kind = (Key::String(b"comment_type".to_vec()), text(kind));
+        let content = (Key::String(b"comment_content".to_vec()), text("c"));
+        Value::Array(vec![kind, content])
+    };
+    let grants = Grants {
+        comment_types: BTreeSet::from(["review".to_string()]),
+        ..Grants::default()
+    };
+    let kept = |hook: &str, kind: &str| {
+        let answer = answered(&grants, hook, &data("comment"), data(kind));
+        (
+            answer.get_str("comment_type").cloned(),
+            answer.get_str("comment_content").cloned(),
+        )
+    };
+    let hook = "preprocess_comment";
+    assert_eq!(
+        kept(hook, "review"),
+        (Some(text("review")), Some(text("c")))
+    );
+    assert_eq!(
+        kept(hook, "comment"),
+        (Some(text("comment")), Some(text("c")))
+    );
+    // Left as it was, so the next callback is handed a type.
+    assert_eq!(
+        kept(hook, "pingback"),
+        (Some(text("comment")), Some(text("c")))
+    );
+    let untyped = answered(&grants, hook, &Value::Array(Vec::new()), data("pingback"));
+    assert_eq!(untyped.get_str("comment_type"), Some(&Value::Null));
+    assert_eq!(kept("ext_echo", "pingback").0, Some(text("pingback")));
+    let gone = answered(&grants, hook, &data("comment"), Value::Bool(false));
+    assert_eq!(gone, Value::Bool(false));
 }
 
 /// User meta is told as it is read; every other action's arguments pass.

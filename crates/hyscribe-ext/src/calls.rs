@@ -1845,6 +1845,107 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     site.insert_post(&postarr, &NewPost::Page).map_err(failed)
 }
 
+/// The texts of `$commentdata` and the most bytes each takes, as the
+/// `wp_comments` columns hold them.
+const COMMENT_TEXTS: [(&str, usize); 8] = [
+    ("comment_author", 245),
+    ("comment_author_email", 100),
+    ("comment_author_url", 200),
+    ("comment_author_IP", 100),
+    ("comment_agent", 254),
+    ("comment_content", 65_525),
+    ("comment_date", 19),
+    ("comment_date_gmt", 19),
+];
+
+/// The whole numbers of `$commentdata`.
+const COMMENT_NUMBERS: [&str; 4] = [
+    "comment_post_ID",
+    "comment_parent",
+    "user_id",
+    "comment_karma",
+];
+
+/// Whether `text` is a `Y-m-d H:i:s` date as the database stores them.
+fn stored_date(text: &[u8]) -> bool {
+    let shape = b"dddd-dd-dd dd:dd:dd";
+    text.len() == shape.len()
+        && text.iter().zip(shape).all(|(b, s)| match s {
+            b'd' => b.is_ascii_digit(),
+            _ => b == s,
+        })
+}
+
+/// `$commentdata` of `wp_insert_comment()` or `wp_new_comment()`, JSON and
+/// slashed as PHP takes it: the keys served, each of its type, the comment
+/// of a type the manifest names on a post that is there.
+fn comment_data(state: &State, data: &str, new: bool) -> Result<Value, SdkError> {
+    let (site, _, _) = state.live()?;
+    let data = json(data)?;
+    let Value::Array(entries) = &data else {
+        return Err(SdkError::Invalid("the comment data is an object".into()));
+    };
+    for (key, value) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        let text = COMMENT_TEXTS.iter().find(|(name, _)| *name == key);
+        let typed = match (key.as_str(), value) {
+            ("comment_type", Value::String(_)) => true,
+            ("comment_approved", Value::Int(0 | 1)) => !new,
+            ("comment_approved", Value::String(status)) => {
+                !new && [&b"0"[..], b"1", b"spam", b"trash"].contains(&&status[..])
+            }
+            (_, Value::String(text_value)) if text.is_some() => {
+                let dated = key.starts_with("comment_date");
+                let long = text_value.len() > text.map_or(0, |(_, most)| *most);
+                !long && (!dated || stored_date(text_value))
+            }
+            (_, Value::Int(number)) if COMMENT_NUMBERS.contains(&key.as_str()) => {
+                *number >= 0 || key == "comment_karma"
+            }
+            _ => false,
+        };
+        // `wp_new_comment()` decides the status itself.
+        let decided = new && key == "comment_approved";
+        let served = !decided
+            && (text.is_some()
+                || COMMENT_NUMBERS.contains(&key.as_str())
+                || ["comment_type", "comment_approved"].contains(&key.as_str()));
+        if !served {
+            return Err(SdkError::Invalid(format!("{key} is not served")));
+        }
+        if !typed {
+            return Err(SdkError::Invalid(format!("{key} is of another type")));
+        }
+    }
+    let kind = lookup(entries, "comment_type").map(Value::to_php_string);
+    let kind = String::from_utf8_lossy(&kind.unwrap_or_default()).into_owned();
+    state.grants.comment_type(&kind).map_err(denied)?;
+    let post = lookup(entries, "comment_post_ID").map_or(0, Value::to_int);
+    let post = site.post(post.cast_unsigned()).map_err(failed)?;
+    if post.is_none() {
+        return Err(SdkError::Invalid("a post that is there".into()));
+    }
+    Ok(data)
+}
+
+/// `wp_insert_comment( $commentdata )`: the comment's ID.
+fn insert_comment(state: &State, data: &str) -> Result<u64, SdkError> {
+    let data = comment_data(state, data, false)?;
+    let site = state.site()?;
+    wrote(state);
+    let inserted = site.insert_comment(&data, false).map_err(failed)?;
+    inserted.map_err(failed)
+}
+
+/// `wp_new_comment( $commentdata, true )`: the comment's ID, or the code of
+/// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
+fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkError> {
+    let data = comment_data(state, data, true)?;
+    let site = state.site()?;
+    wrote(state);
+    site.insert_comment(&data, true).map_err(failed)
+}
+
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
 /// an ID.
 fn term_args(args: &str, keys: &[&str]) -> Result<Value, SdkError> {
@@ -5182,6 +5283,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "request" => |cx: Cx<'_>, (name,): (String,)| answer(request_header(cx.data(), &name)),
             func_wrap "send" => |cx: Cx<'_>, (name, value): (String, String)| answer(send_header(cx.data(), &name, &value)),
             func_wrap "nocache" => |cx: Cx<'_>, (): ()| answer(nocache_headers(cx.data())),
+        }),
+        interface!(linker, "comments", 7, {
+            func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
+            func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

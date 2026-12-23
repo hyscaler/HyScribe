@@ -39,6 +39,9 @@ impl Site for Empty {
     fn delete_option(&self, _: &str) -> Result<bool, String> {
         Err("read only".into())
     }
+    fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
+        Err("read only".into())
+    }
     fn get_meta(&self, _: ObjectKind, _: u64, _: &str) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
     }

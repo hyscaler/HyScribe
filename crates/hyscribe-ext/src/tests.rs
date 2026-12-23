@@ -872,6 +872,18 @@ impl Site for TestSite {
         Ok(())
     }
 
+    /// Keeps the call in the log; content `fail` fails and content `dup`
+    /// answers the duplicate refusal of a new comment.
+    fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String> {
+        let json = String::from_utf8(hyscribe_phpser::json_encode(data).unwrap()).unwrap();
+        self.note(format!("{} {json}", if new { "new" } else { "insert" }));
+        match data.get_str("comment_content").map(Value::to_php_string) {
+            Some(content) if content == b"fail" => Err(FAIL.into()),
+            Some(content) if content == b"dup" => Ok(Err("comment_duplicate".into())),
+            _ => Ok(Ok(9)),
+        }
+    }
+
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
     /// answers `term_exists`, appending to post 70 answers
     /// `invalid_taxonomy`, and each call answers what it would.

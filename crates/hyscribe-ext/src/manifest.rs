@@ -61,6 +61,9 @@ pub const IMAGES: &str = "0.9";
 /// routes, page views and hs-admin screens.
 pub const POST_WRITES: &str = "0.9";
 
+/// The first SDK with the `comments` interface: `[comments] types`.
+pub const COMMENTS: &str = "0.9";
+
 /// The first SDK with the `users` interface: the profile fields of
 /// `[users] write` and the sign in names of `[users] login_write`.
 pub const USER_WRITES: &str = "0.9";
@@ -238,6 +241,7 @@ impl Manifest {
                 upload_files: uploads.names("files"),
                 upload_folders: uploads.names("folders"),
                 serve_folders: capabilities.names("serve_folders"),
+                comment_types: comments.names("types"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -388,6 +392,7 @@ impl Manifest {
                 &self.grants.post_writes,
                 POST_WRITES,
             ),
+            ("[comments] types", &self.grants.comment_types, COMMENTS),
             ("[users] write", &self.grants.user_writes, USER_WRITES),
             ("[widgets] registers", &self.grants.widgets, HEADERS),
             ("[templates] own", &self.grants.templates, HEADERS),

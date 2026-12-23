@@ -62,6 +62,7 @@ fn grants() -> Grants {
         upload_files: set(&[]),
         upload_folders: set(&[]),
         serve_folders: set(&["wpcf7_downloads"]),
+        comment_types: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
@@ -1340,6 +1341,41 @@ fn files_are_sent_from_the_folders_granted() {
     }
     // A name with digits and letters is its own: only a year is core's.
     assert_eq!(folder("2026x").check(), Ok(()));
+}
+
+/// A comment is inserted of a type the manifest names, and a manifest names
+/// no type core keeps apart or the column cannot hold.
+#[test]
+fn comments_are_inserted_as_granted() {
+    let grants = Grants {
+        comment_types: set(&["review", "ext-order_note9"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.comment_type("review"), Ok(()));
+    assert_eq!(grants.check(), Ok(()));
+    let why = "comment type comment is not in the manifest's [comments] types".to_string();
+    assert_eq!(grants.comment_type("comment"), Err(why));
+    for kind in [
+        "",
+        "note",
+        "reaction",
+        "Review",
+        "a b",
+        "twenty_one_characters",
+    ] {
+        let grants = Grants {
+            comment_types: set(&[kind]),
+            ..Grants::default()
+        };
+        let refused = grants.check().unwrap_err();
+        assert!(
+            refused.starts_with(&format!("[comments] types {kind} is not a comment type")),
+            "{kind}: {refused}"
+        );
+    }
+    let listed = grants.listed();
+    let kinds = vec!["ext-order_note9".to_string(), "review".into()];
+    assert_eq!(listed[0], ("Comment types it inserts", kinds));
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one

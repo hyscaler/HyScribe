@@ -996,3 +996,98 @@ async fn a_comment_count_is_told_to_either_action() {
         assert!(fired.iter().any(|fired| fired == hook), "{hook}: {fired:?}");
     }
 }
+
+/// What a `preprocess_comment` answer changes: the name, the URL, the text,
+/// the type and the parent, unslashed, and nothing of the post, the user or
+/// the commenter; a text too long, a value that is no text and an answer
+/// that is no array change nothing.
+#[test]
+fn preprocess_comment_changes_what_it_may() {
+    let given = || NewComment {
+        post_id: 3,
+        user_id: 4,
+        author: b"Ann".to_vec(),
+        author_email: b"ann@example.test".to_vec(),
+        author_url: b"http://ann.test".to_vec(),
+        author_ip: b"192.0.2.1".to_vec(),
+        agent: b"Browser".to_vec(),
+        content: b"Text".to_vec(),
+        parent: 5,
+        ..NewComment::default()
+    };
+    let after = |answer: &str| {
+        let mut comment = given();
+        let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+        fired::preprocessed(&mut comment, &answer);
+        format!("{comment:?}")
+    };
+    let kept = format!("{:?}", given());
+    let changed = NewComment {
+        author: b"O'Neil".to_vec(),
+        author_url: b"u".to_vec(),
+        content: b"New".to_vec(),
+        comment_type: "review".into(),
+        parent: 6,
+        ..given()
+    };
+    let answer = r#"{"comment_post_ID":9,"user_id":1,"user_ID":1,"comment_author_email":"x","comment_author_IP":"x","comment_agent":"x","comment_approved":1,"comment_author":"O\\'Neil","comment_author_url":"u","comment_content":"New","comment_type":"review","comment_parent":"6"}"#;
+    assert_eq!(after(answer), format!("{changed:?}"));
+    for answer in ["{}", "false", r#"{"comment_author":1,"comment_type":null}"#] {
+        assert_eq!(after(answer), kept, "{answer}");
+    }
+    for (name, most) in [
+        ("comment_author", 245),
+        ("comment_author_url", 200),
+        ("comment_content", 65_525),
+        ("comment_type", 20),
+    ] {
+        let of = |length: usize| format!(r#"{{"{name}":"{}"}}"#, "a".repeat(length));
+        assert_ne!(after(&of(most)), kept, "{name}");
+        assert_eq!(after(&of(most + 1)), kept, "{name}");
+    }
+}
+
+/// `comment_post`'s arguments: the status as PHP leaves it, a number for
+/// `0` and `1` and text for the rest, the empty type as `comment`, and the
+/// keys `wp_new_comment()` ends with.
+#[test]
+fn comment_post_is_given_php_s_arguments() {
+    let comment = |approved: &str, kind: &str| NewComment {
+        post_id: 3,
+        comment_type: kind.into(),
+        approved: Some(approved.into()),
+        date: Some("2026-12-01 10:00:00".into()),
+        ..NewComment::default()
+    };
+    let status = |approved: &str, kind: &str| {
+        let args = fired::comment_post(9, &comment(approved, kind));
+        (args[0].clone(), args[1].clone())
+    };
+    assert_eq!(status("0", ""), (Value::Int(9), Value::Int(0)));
+    assert_eq!(status("1", "review").1, Value::Int(1));
+    assert_eq!(status("spam", "").1, Value::String(b"spam".to_vec()));
+    let args = fired::comment_post(9, &comment("1", "0"));
+    let Value::Array(data) = &args[2] else {
+        panic!("{args:?}");
+    };
+    let key = |name: &str| {
+        data.iter()
+            .find(|(key, _)| *key == Key::String(name.into()))
+    };
+    assert_eq!(
+        key("comment_type").unwrap().1,
+        Value::String(b"comment".to_vec())
+    );
+    assert_eq!(key("comment_post_ID").unwrap().1, Value::Int(3));
+    assert_eq!(key("filtered").unwrap().1, Value::Bool(true));
+    let date = Value::String(b"2026-12-01 10:00:00".to_vec());
+    assert_eq!(key("comment_date").unwrap().1, date);
+    let blank = fired::comment_post(9, &NewComment::default());
+    let Value::Array(data) = &blank[2] else {
+        panic!("{blank:?}");
+    };
+    let date = data
+        .iter()
+        .find(|(key, _)| *key == Key::String("comment_date".into()));
+    assert_eq!(date.unwrap().1, Value::String(Vec::new()));
+}

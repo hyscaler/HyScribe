@@ -29,6 +29,8 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::told::told;
+
+use crate::told::{answered, told};
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
     AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, Hook, Host, Route,
@@ -1054,7 +1056,8 @@ impl Shared {
                 continue;
             }
             let grants = self.extensions.list.get(ext).map(|e| &e.grants);
-            let Some(told) = grants.and_then(|grants| told(grants, hook, args)) else {
+            let told = grants.and_then(|grants| Some((grants, told(grants, hook, args)?)));
+            let Some((grants, told)) = told else {
                 continue;
             };
             let accepted = told.len().min(registered.accepted_args as usize);
@@ -1082,7 +1085,7 @@ impl Shared {
                 Fired::Step => !registered.action,
             };
             if let (Some(answer), true, Some(first)) = (answer, replaces, args.first_mut()) {
-                *first = answer;
+                *first = answered(grants, hook, first, answer);
             }
         }
         lock(&self.current).pop();

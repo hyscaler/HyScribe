@@ -402,4 +402,4 @@ impl hyper::body::Body for Streamed {
 }
 
 #[cfg(test)]
-pub(in crate::uploads) mod tests;
+pub(crate) mod tests;

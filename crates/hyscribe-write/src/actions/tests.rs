@@ -16,8 +16,8 @@ use hyscribe_testkit::fixture_database;
 use super::{Firing, Job, do_action, firing, redacted, run_in_firing_write};
 
 use crate::comments::{
-    CommentEdit, delete_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
-    update_comment,
+    CommentEdit, Commenter, NewComment, delete_comment, insert_comment, new_comment,
+    set_comment_status, spam_comment, trash_comment, untrash_comment, update_comment,
 };
 use crate::options::{
     Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
@@ -33,6 +33,7 @@ use crate::terms::{
     Taxonomy, TermArgs, TermList, wp_delete_term, wp_insert_term, wp_set_post_terms, wp_update_term,
 };
 use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
+use crate::users::{UserData, wp_delete_user, wp_insert_user};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
@@ -63,6 +64,7 @@ fn save_action(hook: &str) -> bool {
         "edit_comment",
         "transition_comment_status",
         "comment_post",
+        "preprocess_comment",
         "deleted_comment",
         "updated_option",
         "added_option",
@@ -126,17 +128,35 @@ fn save_action(hook: &str) -> bool {
     FIXED.contains(&hook) || meta || typed || moved || termed
 }
 
-/// Records the save actions fired, each with its arguments as JSON.
+/// Records the save actions and `preprocess_comment` fired, each with its
+/// arguments as JSON, and answers the filter with the golden's changes when
+/// told to.
 #[derive(Default)]
-struct Recorder(Mutex<Vec<String>>);
+struct Recorder(Mutex<Vec<String>>, bool);
 
 impl Dispatch for Recorder {
     fn attached(&self, hook: &str) -> bool {
         save_action(hook)
     }
 
-    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
-        value
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        self.action(hook, std::slice::from_ref(&value));
+        let Value::Array(mut data) = value else {
+            return value;
+        };
+        let text = |name: &str, text: &str| (Key::String(name.into()), text_value(text));
+        let changes = [
+            text("comment_author", "Bob O\\'Neil"),
+            text("comment_author_url", "example.org"),
+            text("comment_content", "It\\'s <i>new</i> <script>x</script>"),
+            text("comment_type", "ext_review"),
+            (Key::String(b"comment_parent".to_vec()), Value::Int(1)),
+        ];
+        for change in changes.into_iter().filter(|_| self.1) {
+            data.retain(|(key, _)| *key != change.0);
+            data.push(change);
+        }
+        Value::Array(data)
     }
 
     fn action(&self, hook: &str, args: &[Value]) {
@@ -153,6 +173,10 @@ impl Dispatch for Recorder {
     }
 }
 
+fn text_value(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
 /// A golden line as an extension sees it: PHP's arguments without what
 /// [`redacted`] withholds, empty when it withholds the action. Arguments
 /// that are not JSON (a masked number) stay.
@@ -167,6 +191,11 @@ fn withheld(line: &str) -> String {
     let Some(args) = redacted(hook, args) else {
         return String::new();
     };
+    // `WP_Internal_Pointers` is a callback of the admin's own, which this
+    // write does not run.
+    if json.contains("dismissed_wp_pointers") {
+        return String::new();
+    }
     format!("{case}\t{hook}\t{}", json_list(args))
 }
 
@@ -253,6 +282,9 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             };
             wp_insert_post(write, ctx, future).await.unwrap()
         }
+        "user-insert-update" | "user-delete" | "user-delete-reassign" => {
+            wp_insert_user(write, &oracle_user()).await.unwrap()
+        }
         "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
         "post-delete-trashed" => u64::from(wp_trash_post(write, ctx, 1).await.unwrap()),
         "meta-update" | "meta-update-previous" | "meta-delete" => {
@@ -275,6 +307,18 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
         "comment-delete-held" => u64::from(set_comment_status(write, 1, "hold").await.unwrap()),
         "comment-delete-spam" => u64::from(spam_comment(write, comments, 1).await.unwrap()),
         _ => 0,
+    }
+}
+
+/// The user the cases add: `wp_insert_user()`'s array in its order.
+fn oracle_user() -> UserData {
+    let some = |text: &str| Some(text.as_bytes().to_vec());
+    UserData {
+        user_pass: some("secret"),
+        user_login: some("oracle-a"),
+        user_email: some("oracle-a@example.test"),
+        role: some("editor"),
+        ..UserData::default()
     }
 }
 
@@ -376,6 +420,18 @@ async fn act(
                 };
                 wp_insert_post(write, ctx, args).await.map(drop)
             }
+            "user-insert" => wp_insert_user(write, &oracle_user()).await.map(drop),
+            "user-insert-update" => {
+                let change = UserData {
+                    id: state,
+                    user_login: oracle_user().user_login,
+                    display_name: Some(b"Changed".to_vec()),
+                    ..UserData::default()
+                };
+                wp_insert_user(write, &change).await.map(drop)
+            }
+            "user-delete" => wp_delete_user(write, state, None, ctx).await.map(drop),
+            "user-delete-reassign" => wp_delete_user(write, state, Some(1), ctx).await.map(drop),
             other => return other_case(other, write, (state, comments)).await,
         }
         .map_err(boxed)
@@ -486,6 +542,40 @@ async fn other_case(
             wp_delete_term(write, Taxonomy::PostTag, state)
                 .await
                 .map_err(boxed)?;
+        }
+        "comment-insert" => {
+            let comment = NewComment {
+                post_id: 1,
+                author: b"Ann".to_vec(),
+                author_email: b"ann@example.com".to_vec(),
+                content: b"Raw".to_vec(),
+                comment_type: "review".into(),
+                ..NewComment::default()
+            };
+            insert_comment(write, comments, &comment)
+                .await
+                .map_err(boxed)?;
+        }
+        "comment-new" | "comment-preprocess" => {
+            let comment = NewComment {
+                post_id: 1,
+                author: b"Ann O'Neil".to_vec(),
+                author_email: b"ann@example.com".to_vec(),
+                content: b"Great <b>stuff</b>, it's \"new\"".to_vec(),
+                author_ip: b"127.0.0.1".to_vec(),
+                agent: b"HyScribe's Test".to_vec(),
+                comment_type: "review".into(),
+                ..NewComment::default()
+            };
+            let commenter = Commenter {
+                moderate_comments: true,
+                manage_options: true,
+                unfiltered_html: false,
+            };
+            let saved = new_comment(write, comments, comment, commenter)
+                .await
+                .map_err(boxed)?;
+            saved.map_err(boxed)?;
         }
         "comment-update" => {
             let edit = CommentEdit {
@@ -613,7 +703,7 @@ async fn writes_fire_php_s_save_actions() {
         number_from(&db, 1000).await;
         let ctx = admin();
         let start = ctx.now;
-        let recorder = Arc::new(Recorder::default());
+        let recorder = Arc::new(Recorder(Mutex::default(), name == "comment-preprocess"));
         let mut write = writer.begin().await.unwrap();
         let state = setup(name, &mut write, &ctx).await;
         act(name, &mut write, (&ctx, state), &recorder)
@@ -805,8 +895,15 @@ fn secrets_never_reach_an_extension() {
     // A user's roles are never read: `profile_update` leaves them out.
     let names = ["caps", "cap_key", "roles", "allcaps", "role", "locale"];
     let fields = || vec![Value::Array(names.iter().map(|name| field(name)).collect())];
-    let given = redacted("profile_update", fields()).unwrap();
-    assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#);
+    for hook in [
+        "profile_update",
+        "user_register",
+        "delete_user",
+        "deleted_user",
+    ] {
+        let given = redacted(hook, fields()).unwrap();
+        assert_eq!(json_list(given), r#"[{"locale":"secret"}]"#, "{hook}");
+    }
     assert_eq!(redacted("save_post", fields()), Some(fields()));
 }
 

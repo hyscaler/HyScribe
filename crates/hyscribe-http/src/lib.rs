@@ -1604,6 +1604,8 @@ async fn page(
         {
             return refused;
         }
+        let asked = uri.path_and_query().map_or("", |uri| uri.as_str());
+        extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
         let asked = comment_post::Asked {
             post,
             headers,
@@ -1709,17 +1711,8 @@ async fn page(
     }
     // `parse_request`, which no PHP file of WordPress's but `index.php` fires,
     // over the request's superglobals; a form posted to a page it handles is then served as a GET.
-    if let Some(running) = &site.running {
-        let read = (&headers, &body, peer);
-        running.superglobals.set(extensions::superglobals(
-            &site,
-            read,
-            (
-                original.path_and_query().map_or("", |uri| uri.as_str()),
-                post,
-            ),
-        ));
-    }
+    let asked = original.path_and_query().map_or("", |uri| uri.as_str());
+    extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
     front::set_query_vars(&site, &query);
     let viewer = viewer::current(&site, &headers, post).await;
     // `wp-settings.php` sets the current user before `WP::parse_request()`

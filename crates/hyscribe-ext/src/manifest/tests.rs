@@ -613,6 +613,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[comments]\ntypes = ['review']\n",
+            "[comments] types",
+            ("0.8", "0.9"),
+        ),
+        (
             "[users]\nwrite = ['nickname']\n",
             "[users] write",
             ("0.8", "0.9"),

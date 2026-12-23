@@ -208,7 +208,8 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
         ("show_admin_bar_front", &data.show_admin_bar_front),
         ("locale", &data.locale),
     ];
-    let mut given = vec![("ID".to_string(), Value::Int(data.id.cast_signed()))];
+    let id = (data.id != 0).then(|| Value::Int(data.id.cast_signed()));
+    let mut given: Vec<_> = id.map(|id| ("ID".to_string(), id)).into_iter().collect();
     for (key, field) in fields {
         let field = field.as_ref().map(|value| Value::String(value.clone()));
         given.extend(field.map(|value| (key.to_string(), value)));
@@ -236,16 +237,21 @@ async fn profile_update(
     raw: Vec<(String, Value)>,
 ) {
     let Some(before) = before else { return };
-    let raw = raw
-        .into_iter()
-        .map(|(key, value)| (Key::String(key.into_bytes()), value));
-    let args = vec![
-        Value::Int(id.cast_signed()),
-        before,
-        Value::Array(raw.collect()),
-    ];
+    let args = vec![Value::Int(id.cast_signed()), before, array(raw)];
+    fire(steps, PROFILE_UPDATE, args).await;
+}
+
+/// `$userdata` as an action takes it.
+fn array(raw: Vec<(String, Value)>) -> Value {
+    let raw = raw.into_iter();
+    let raw = raw.map(|(key, value)| (Key::String(key.into_bytes()), value));
+    Value::Array(raw.collect())
+}
+
+/// `do_action( $hook, ...$args )` as a step of the action.
+async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
     let fire = async |w: &mut Write<'_>| {
-        crate::actions::do_action(w, PROFILE_UPDATE, args);
+        crate::actions::do_action(w, hook, args);
         Ok::<(), Error>(())
     };
     steps.run(fire).await;
@@ -261,7 +267,7 @@ fn before_update(id: u64, found: Option<&(Vec<u8>, UserFields)>) -> Option<Value
 /// A user as an action hands it: a `WP_User` of its row as the database
 /// gives it, without what no extension is handed: the password, its key, the
 /// address, the roles.
-fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
+pub fn wp_user(id: u64, login: &[u8], row: &UserFields) -> Value {
     let id_text = id.to_string();
     let columns = [
         ("ID", id_text.as_bytes()),
@@ -451,9 +457,13 @@ async fn insert(
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
     if old.is_none() {
+        // `do_action( 'user_register', $user_id, $userdata )`.
+        let args = vec![Value::Int(id.cast_signed()), array(raw)];
+        fire(steps, "user_register", args).await;
         update_user_count(steps).await;
+    } else {
+        profile_update(steps, id, before, raw).await;
     }
-    profile_update(steps, id, before, raw).await;
     Ok(id)
 }
 
@@ -871,9 +881,15 @@ async fn delete(
     reassign: Option<u64>,
     request: &crate::posts::Context,
 ) -> Result<bool, Error> {
-    if step!(steps, user(id)).is_none() {
+    let Some((login, row)) = step!(steps, user(id)) else {
         return Ok(false);
-    }
+    };
+    // `do_action( 'delete_user', $id, $reassign, $user )` and, once the user
+    // and its meta are gone, `deleted_user`.
+    let heir = reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed()));
+    let user = wp_user(id, &login, &row);
+    let args = vec![Value::Int(id.cast_signed()), heir, user];
+    fire(steps, "delete_user", args.clone()).await;
     if let Some(heir) = reassign {
         step!(steps, reassign_posts(id, heir));
         step!(steps, reassign_links(id, heir));
@@ -893,6 +909,7 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
         .await;
     step!(steps, delete_user(id));
+    fire(steps, "deleted_user", args).await;
     update_user_count(steps).await;
     Ok(true)
 }

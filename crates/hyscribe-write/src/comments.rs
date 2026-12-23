@@ -18,7 +18,7 @@ use hyscribe_db::{CommentFields, DbError, Meta, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, unserialize};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use crate::actions::{do_action, fired};
+use crate::actions::{apply_filters, do_action, fired, withheld};
 use crate::options::{add_metadata, delete_metadata, delete_object_meta};
 use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
@@ -144,9 +144,9 @@ async fn balance_tags(steps: &mut Steps<'_, '_, DbError>) -> bool {
 }
 
 /// `wp_insert_comment()`: the new comment's ID. An approved comment
-/// recounts its post's comments.
-#[cfg(test)]
-pub(crate) async fn insert_comment(
+/// recounts its post's comments, and extensions are given
+/// `wp_insert_comment`.
+pub async fn insert_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
     comment: &NewComment,
@@ -185,14 +185,32 @@ async fn insert(
         user_id: comment.user_id,
     };
     let id = step!(steps, insert_comment(&fields));
-    if Value::String(fields.approved.into_bytes()).to_int() == 1 {
+    if Value::String(fields.approved.clone().into_bytes()).to_int() == 1 {
         update_count(steps, fields.post_id).await;
+    }
+    if fired("wp_insert_comment") {
+        let args = vec![Value::Int(id.cast_signed()), wp_comment(id, &fields)];
+        fire(steps, "wp_insert_comment", args).await;
     }
     id
 }
 
+/// `apply_filters( 'preprocess_comment', $commentdata )`, the commenter's
+/// address and IP left out of what the callbacks are handed.
+async fn preprocess(steps: &mut Steps<'_, '_, DbError>, comment: &mut NewComment) {
+    const HOOK: &str = "preprocess_comment";
+    if !fired(HOOK) {
+        return;
+    }
+    let data = withheld(Value::Array(fired::commentdata(comment)), false);
+    let filter =
+        async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, data, Vec::new()));
+    fired::preprocessed(comment, &steps.run(filter).await);
+}
+
 /// `wp_new_comment()` with `$wp_error`, from the point where the request's
-/// IP address and user agent are in `comment`: the parent kept only if it
+/// IP address and user agent are in `comment`: `preprocess_comment` run
+/// before any of its checks, the parent kept only if it
 /// is approved or held, the approval decided, the fields filtered, then
 /// inserted. A duplicate or a flood is refused and writes nothing.
 pub async fn new_comment(
@@ -202,6 +220,7 @@ pub async fn new_comment(
     commenter: Commenter,
 ) -> Result<Result<u64, Refused>, DbError> {
     let mut steps = Steps::new(write);
+    preprocess(&mut steps, &mut comment).await;
     let parent = match comment.parent {
         0 => None,
         parent => step!(steps, comment(parent)),
@@ -241,6 +260,10 @@ pub async fn new_comment(
     };
     comment.approved = Some(approved);
     let id = insert(&mut steps, context, &comment).await;
+    if fired("comment_post") {
+        let args = fired::comment_post(id, &comment);
+        fire(&mut steps, "comment_post", args).await;
+    }
     steps.finish(Ok(Ok(id)))
 }
 

@@ -534,6 +534,7 @@ async fn an_upload_named_php_goes_the_long_way() {
 /// deleted is never sent as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn uploads_are_never_sent_from_an_old_copy() {
+    let _turn = crate::uploads::serve::tests::TURNS.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, Default::default());
     let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();

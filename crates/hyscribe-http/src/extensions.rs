@@ -952,7 +952,6 @@ impl Live {
                 })
             }),
             Through::Action(jobs) => {
-                eprintln!("DBGBT {}", std::backtrace::Backtrace::force_capture());
                 let sent = jobs.blocking_send(Sent::Job(job)).ok();
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
                 answer.unwrap_or(Err(GONE.into()))

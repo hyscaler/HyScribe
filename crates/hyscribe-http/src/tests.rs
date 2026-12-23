@@ -2861,10 +2861,18 @@ async fn sitemaps_and_robots_follow_blog_public() {
     assert!(!index.body.contains("users"));
     let users = request(&site, "GET", "/?sitemap=users&paged=1").await;
     assert_eq!(users.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        title(&users.body),
+        "Page not found &#8211; HyScribe Default Install"
+    );
     let robots = request(&site, "GET", "/?robots=1").await;
     assert_eq!(
         robots.headers[header::CONTENT_TYPE],
         "text/plain; charset=utf-8"
+    );
+    assert_eq!(
+        robots.body,
+        "User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\n\nSitemap: http://127.0.0.1:8081/?sitemap=index\n"
     );
     let mut hidden = Arc::into_inner(site).unwrap();
     Arc::make_mut(&mut hidden.options).insert("blog_public".into(), b"0".to_vec());
@@ -2883,11 +2891,10 @@ async fn sitemaps_and_robots_follow_blog_public() {
     );
 }
 
-/// An extension's `robots_txt` answer is what the file says, followed by
-/// the sitemap line core adds at priority one; an answer past 64 KiB leaves
-/// core's file.
+/// Core appends the sitemap after plugins at priority zero. If the result
+/// exceeds 64 KiB, the site serves the unfiltered file.
 #[tokio::test(flavor = "multi_thread")]
-async fn robots_txt_takes_the_filtered_answer() {
+async fn sitemaps_append_the_index_to_filtered_robots_txt() {
     let site = oracle_site().await;
     let plain = sitemaps::robots(&site);
     let tail = "\nSitemap: ";
@@ -2896,10 +2903,11 @@ async fn robots_txt_takes_the_filtered_answer() {
         .split_once(tail)
         .map(|(_, rest)| format!("{tail}{rest}"))
         .unwrap();
-    let (answered, _) = hyscribe_testkit::hooks::recorded(
+    let (answered, fired) = hyscribe_testkit::hooks::recorded(
         &[("robots_txt", Value::String(b"Custom\n".to_vec()))],
         || sitemaps::robots(&site),
     );
+    assert_eq!(fired[0].2, [Value::Bool(true)]);
     assert_eq!(
         String::from_utf8(answered).unwrap(),
         format!("Custom\n{line}")
@@ -2913,6 +2921,7 @@ async fn robots_txt_takes_the_filtered_answer() {
     );
     assert_eq!(edge.len(), 64 * 1024);
     assert!(edge.starts_with(b"xxxx"));
+    assert!(edge.ends_with(line.as_bytes()));
     let (oversized, _) = hyscribe_testkit::hooks::recorded(
         &[("robots_txt", Value::String(vec![b'x'; room + 1]))],
         || sitemaps::robots(&site),

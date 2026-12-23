@@ -189,12 +189,6 @@ pub(crate) fn own_nonce(plugins: &dyn Plugins, asked: (&str, &[u8])) -> Option<S
     }
 }
 
-/// Whether `method` on `path` reaches an extension's route.
-pub(crate) fn matches(context: &Context, method: &str, path: &[u8]) -> bool {
-    let routes = registered(context);
-    found(&entries(&routes), (method, path)).is_some()
-}
-
 /// The route of the extensions' `method` on `path` reaches, as
 /// `found()` finds it but for a namespace's index, which no batched method
 /// serves: its group, endpoint and URL parameters.
@@ -879,7 +873,7 @@ impl Held {
 #[derive(Clone)]
 enum Target {
     /// An endpoint of the extension's, its arguments checked.
-    Endpoint(PluginRoute, Prepared),
+    Endpoint(PluginRoute, Box<Prepared>),
     /// A route that does not allow batching: the error, and what the
     /// filters after dispatching are given.
     Refused(RestError, Params, Value),
@@ -940,7 +934,7 @@ pub(crate) fn batch_prepare(
     );
     let sent = ((kind, &b""[..]), Some(&own));
     let prepared = prepare(context, (method, path), endpoint, (params, None), sent);
-    let target = |prepared| Target::Endpoint(endpoint.clone(), prepared);
+    let target = |prepared| Target::Endpoint(endpoint.clone(), Box::new(prepared));
     Some(prepared.map(|prepared| Batched {
         method: method.to_string(),
         path: path.to_vec(),
@@ -986,7 +980,7 @@ pub(crate) fn batch_answer(context: &Context, batched: &Batched) -> Result<Respo
     let entry = batched.entry.entry();
     match &batched.target {
         Target::Endpoint(endpoint, prepared) => {
-            respond(context, (&entry, endpoint), prepared.clone())
+            respond(context, (&entry, endpoint), (**prepared).clone())
         }
         Target::Refused(error, params, asked) => finished(
             context,

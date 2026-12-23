@@ -32,12 +32,18 @@ pub fn hash_post_password_with(password: &[u8], salt: [u8; 6]) -> Vec<u8> {
     crypt_private(password, &setting, ROUNDS)
 }
 
-/// [`hash_post_password_with`] over a random salt, or the error of the
-/// system's random source.
-pub fn hash_post_password(password: &[u8]) -> io::Result<Vec<u8>> {
+/// [`hash_post_password_with`] over a random salt, or `*`, which matches
+/// nothing, when the system's random source fails.
+pub fn hash_post_password(password: &[u8]) -> Vec<u8> {
     let mut salt = [0; 6];
-    random_bytes(&mut salt)?;
-    Ok(hash_post_password_with(password, salt))
+    hash_drawn(password, random_bytes(&mut salt).map(|()| salt))
+}
+
+pub(crate) fn hash_drawn(password: &[u8], salt: io::Result<[u8; 6]>) -> Vec<u8> {
+    salt.map_or_else(
+        |_| b"*".to_vec(),
+        |salt| hash_post_password_with(password, salt),
+    )
 }
 
 /// Whether `cookie`, the value of the `wp-postpass_` cookie, is the hash of

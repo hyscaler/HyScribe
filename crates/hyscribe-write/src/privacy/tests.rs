@@ -281,3 +281,38 @@ async fn erased_comments_keep_nothing_of_their_author() {
     assert!(after.agent.is_empty() && after.user_id == 0);
     assert_eq!(after.content, before.content);
 }
+
+/// Every failed statement of an export's pages, file name, completion and
+/// erasure fails it.
+#[tokio::test]
+async fn an_export_and_an_erasure_return_each_database_error() {
+    let request = PostArgs {
+        title: b"reader@example.test".to_vec(),
+        content: b"[]".to_vec(),
+        status: "request-confirmed".into(),
+        post_type: "user_request".into(),
+        ..PostArgs::default()
+    };
+    let setup = async |write: &mut Write<'_>| {
+        let id = wp_insert_post(write, &ctx(), request.clone())
+            .await
+            .unwrap();
+        let path = Value::String(b"/srv/exports/index.html".to_vec());
+        set(write, id, "_export_file_path", &path).await.unwrap();
+        id
+    };
+    fails_at_each_step(setup, async |write, id| {
+        let page = |item: &str| vec![(Key::Int(0), Value::String(item.into()))];
+        add_export_page(write, id, (true, false), page("a")).await?;
+        add_export_page(write, id, (false, false), page("b")).await?;
+        add_export_page(write, id, (false, true), page("c")).await?;
+        let fresh = || Ok("wp-personal-data-file-fresh.zip".to_string());
+        export_file_name(write, id, fresh).await?;
+        completed_request(write, &ctx(), id).await?;
+        was_user_notified(write, id).await?;
+        user_notified(write, id).await?;
+        erase_comments(write, &[(1, b"203.0.113.7".to_vec())]).await?;
+        Ok(())
+    })
+    .await;
+}

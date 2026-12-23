@@ -61,27 +61,26 @@ pub fn datum(group: [&str; 3], item_id: &str, data: Vec<Value>) -> Value {
 }
 
 /// A group while the raw data is put in order.
+#[derive(Default)]
 struct Group {
-    key: Key,
     label: Vec<u8>,
     description: Vec<u8>,
-    items: Vec<(Key, Vec<(Key, Value)>)>,
-    /// Where each item is in `items`.
-    known: HashMap<Key, usize>,
+    /// The items' keys in the order they were first given.
+    order: Vec<Key>,
+    items: HashMap<Key, Vec<(Key, Value)>>,
 }
 
 impl Group {
     /// The pairs of `datum` put with its item's.
     fn add(&mut self, datum: &Value) {
         let item = Key::from_php_string(field(datum, "item_id"));
-        let at = *self.known.entry(item.clone()).or_insert(self.items.len());
-        if at == self.items.len() {
-            self.items.push((item, Vec::new()));
-        }
-        if let Some((_, held)) = self.items.get_mut(at) {
-            let given = entries(datum.get_str("data")).to_vec();
-            *held = array_merge(given, std::mem::take(held));
-        }
+        let order = &mut self.order;
+        let held = self.items.entry(item.clone()).or_insert_with(|| {
+            order.push(item);
+            Vec::new()
+        });
+        let given = entries(datum.get_str("data")).to_vec();
+        *held = array_merge(given, std::mem::take(held));
     }
 }
 
@@ -89,37 +88,38 @@ impl Group {
 /// group labelled and described by its first item, and an item given again
 /// with its later pairs before its earlier ones.
 pub fn grouped(raw: &Value) -> Value {
-    let mut groups: Vec<Group> = Vec::new();
-    let mut known: HashMap<Key, usize> = HashMap::new();
+    let mut order: Vec<Key> = Vec::new();
+    let mut groups: HashMap<Key, Group> = HashMap::new();
     for (_, datum) in entries(Some(raw)) {
         let key = Key::from_php_string(field(datum, "group_id"));
-        let at = *known.entry(key.clone()).or_insert(groups.len());
-        if at == groups.len() {
+        let group = groups.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
             let description = field(datum, "group_description");
-            groups.push(Group {
-                key,
+            Group {
                 label: field(datum, "group_label"),
                 description: match is_empty_string(&description) {
                     true => Vec::new(),
                     false => description,
                 },
-                items: Vec::new(),
-                known: HashMap::new(),
-            });
-        }
-        if let Some(group) = groups.get_mut(at) {
-            group.add(datum);
-        }
+                ..Group::default()
+            }
+        });
+        group.add(datum);
     }
-    let groups = groups.into_iter().map(|group| {
-        let items = group.items.into_iter();
-        let items = items.map(|(key, pairs)| (key, Value::Array(pairs)));
+    let groups = order.into_iter().map(|key| {
+        let mut group = groups.remove(&key).unwrap_or_default();
+        let items = std::mem::take(&mut group.order).into_iter();
+        let items = items.map(|item| {
+            let pairs = group.items.remove(&item).unwrap_or_default();
+            (item, Value::Array(pairs))
+        });
+        let items = items.collect();
         let value = Value::Array(vec![
             entry("group_label", Value::String(group.label)),
             entry("group_description", Value::String(group.description)),
-            entry("items", Value::Array(items.collect())),
+            entry("items", Value::Array(items)),
         ]);
-        (group.key, value)
+        (key, value)
     });
     Value::Array(groups.collect())
 }

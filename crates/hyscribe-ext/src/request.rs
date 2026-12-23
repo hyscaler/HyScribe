@@ -775,7 +775,8 @@ impl Request {
     /// extension registered, so no extension takes a page of another's or
     /// of core's.
     pub fn template_include(&self, picked: &str, queried: &Queried) -> Option<Included> {
-        let mut value = Value::String(picked.into());
+        let first = Value::String(picked.into());
+        let mut value = first.clone();
         let mut answered = None;
         for &entry in self.0.chain("template_include") {
             let before = value.clone();
@@ -787,15 +788,10 @@ impl Request {
                 answered = Some(entry.0);
             }
         }
-        let name = value
-            .as_bytes()
-            .and_then(|name| String::from_utf8(name.to_vec()).ok());
-        let name = name.filter(|name| name != picked)?;
-        let ext = answered?;
-        let extension = self.0.extensions.list.get(ext)?;
-        if extension.disabled() || !extension.owns(queried) {
-            return None;
-        }
+        let ext = answered.filter(|_| value != first)?;
+        let name = String::from_utf8_lossy(&value.to_php_string()).into_owned();
+        let extension = (self.0.extensions.list.get(ext))
+            .filter(|extension| !extension.disabled() && extension.owns(queried))?;
         let template = extension.page_templates().iter().find(|t| t.file == name)?;
         Some(Included {
             ext,

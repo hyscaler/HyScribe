@@ -600,6 +600,15 @@ fn route_schemas_and_overrides() {
     let expected: Vec<(String, u32)> = expected.iter().map(|(p, c)| ((*p).into(), *c)).collect();
     assert_eq!(callbacks, expected);
     assert_eq!(routes[1].schema, None);
+    // Past init, a route is refused as any registration is.
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let denied = Err(SdkError::Denied(IN_INIT.into()));
+    assert_eq!(register_route(state, route("/z", 1, "{}", false)), denied);
 }
 
 /// Endpoints and rewrite tags (SDK 0.9) are checked and bounded before
@@ -1002,6 +1011,41 @@ fn a_list_of_users_needs_a_request() {
     assert_eq!(get(r#"{"number":5}"#), Some(none));
     let undecoded = SdkError::Invalid("a value that does not decode".into());
     assert_eq!(get("{"), Some(undecoded));
+}
+
+/// A list of users a request makes fails for an argument the host does not
+/// serve, and a call whose time is spent ends where it was made.
+#[test]
+fn a_list_of_users_ends_with_its_reason() {
+    use crate::value::Kind;
+    let grants = crate::Grants {
+        profiles: true,
+        logins: true,
+        user_queries: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let mut get = |json: &str| {
+        let args = vec![(Kind::Json, 0, 0.0, json.to_string())];
+        context_value(store.data_mut(), "get_users".into(), args)
+    };
+    let (answer,) = get(r#"{"unserved":1}"#).unwrap();
+    assert!(matches!(answer, Err(SdkError::Failed(_))), "{answer:?}");
+    // A store no call began has no time left.
+    assert!(get(r#"{"number":5}"#).is_err());
+}
+
+/// A comment is written in a request, from JSON.
+#[test]
+fn a_comment_is_written_in_a_request_from_json() {
+    let mut store = in_init();
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    assert_eq!(insert_comment(store.data_mut(), "{}"), Err(none()));
+    assert_eq!(new_comment(store.data_mut(), "{}"), Err(none()));
+    let (store, _request, _site) = live_store(crate::Grants::default());
+    let not_json = || SdkError::Invalid("not JSON".into());
+    assert_eq!(insert_comment(store.data(), "{"), Err(not_json()));
+    assert_eq!(new_comment(store.data(), "{"), Err(not_json()));
 }
 
 /// Pages and term writes check their grants and arguments
@@ -1596,6 +1640,10 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     let none = || SdkError::Failed(IN_REQUEST.into());
     assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
     assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
+    assert_eq!(kept_list(state, "logs"), Err(none()));
+    assert_eq!(kept_read(state, ("logs/a.csv".into(), 0, 1)), Err(none()));
+    let append = ("logs/a.csv".to_string(), vec![1], false);
+    assert_eq!(kept_append(state, append), Err(none()));
     let (store, _request, _site) = live_store(grants(&["visitors"]));
     let state = store.data();
     let json = r#"{"file":"logs\/ok","url":"http:\/\/x.test\/logs\/ok","type":"text\/plain"}"#;

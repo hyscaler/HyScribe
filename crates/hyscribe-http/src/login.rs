@@ -1021,9 +1021,7 @@ fn postpass(
     let Some(_check) = limiter.checks.start() else {
         return busy(reads, headers);
     };
-    let Ok(hash) = hyscribe_auth::postpass::hash_post_password(password) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
-    };
+    let hash = hyscribe_auth::postpass::hash_post_password(password);
     let day = 10 * DAY;
     let expires =
         hyscribe_model::hooks::apply_filters("post_password_expires", reads.now + day, &[]);

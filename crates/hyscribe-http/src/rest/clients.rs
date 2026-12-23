@@ -140,4 +140,21 @@ mod tests {
         let refused = Client::Refused(api_keys::ERROR, api_keys::OUT_OF_SCOPE.into());
         assert_eq!(keyed(false, key), refused);
     }
+
+    /// The access date is written where the site's zone is read, and a
+    /// statement that fails leaves it unwritten.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_statement_ends_the_access_update() {
+        let fixture = hyscribe_testkit::fixture_database();
+        let writer = hyscribe_db::Writer::open(&fixture, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+            .unwrap();
+        for budget in 0..3 {
+            let mut write = writer.begin().await.unwrap();
+            write.fail_after(budget);
+            last_access(&mut write, 1, 0).await;
+            assert!(write.failure().is_err(), "{budget}");
+        }
+    }
 }

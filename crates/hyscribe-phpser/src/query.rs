@@ -346,11 +346,11 @@ pub fn rawurldecode(text: &[u8]) -> Vec<u8> {
         match (b, digit(1), digit(2)) {
             (b'%', Some(high), Some(low)) => {
                 out.extend(u8::try_from(high * 16 + low));
-                at += 3;
+                at = at.saturating_add(3);
             }
             _ => {
                 out.push(b);
-                at += 1;
+                at = at.saturating_add(1);
             }
         }
     }

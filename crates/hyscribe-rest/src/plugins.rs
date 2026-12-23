@@ -1115,7 +1115,8 @@ pub(crate) fn target_hints(
                 defaults: defaults(endpoint),
                 ..params
             };
-            let asked = request(context, ("GET", route), &params).ok_or(Halt::NotPorted)?;
+            let asked = request(context, ("GET", route), &params, ((None, None), None))
+                .ok_or(Halt::NotPorted)?;
             let checked = match has_valid(context, endpoint, &params, &asked)? {
                 Ok(()) => sanitized(context, endpoint, &mut params, &asked)?,
                 Err(error) => Err(error),
@@ -1123,7 +1124,10 @@ pub(crate) fn target_hints(
             if checked.is_err() {
                 return Ok(None);
             }
-            Some(request(context, ("GET", route), &params).ok_or(Halt::NotPorted)?)
+            Some(
+                request(context, ("GET", route), &params, ((None, None), None))
+                    .ok_or(Halt::NotPorted)?,
+            )
         }
     };
     let allowed = allowed(context, entry, request.as_ref())?;

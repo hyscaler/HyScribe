@@ -133,6 +133,13 @@ hyscribe_sdk::callbacks! {
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
         MenuObjects => menu_objects,
+        ItemArgs => item_args,
+        PreAvatar => pre_avatar,
+        PreAvatarData => pre_avatar_data,
+        AvatarData => avatar_data,
+        AvatarUrl => avatar_url,
+        AvatarHtml => avatar_html,
+        EditorEnqueue => editor_enqueue,
         Menu => menu,
         Reads => reads_round,
         ReadsFront => reads_front,
@@ -195,6 +202,13 @@ hyscribe_sdk::callbacks! {
         PageTemplate => page_template,
         TemplateInclude => template_include,
         PartRound => part_round,
+        Whoami => whoami_route,
+        Tokens => tokens_route,
+        StoreNonce => store_nonce,
+        Widget => widget_round,
+        PermalinkSection => permalink_section,
+        PermalinkField => permalink_field,
+        PermalinkSave => permalink_save,
     }
 }
 
@@ -1095,6 +1109,30 @@ fn unique_filename(args: Vec<Value>) -> Answer {
     Ok(Value::Text(format!("{stem}-ext123{ext}")))
 }
 
+/// `enqueue_block_editor_assets` (SDK 0.9): a stylesheet and a footer
+/// script of its own, while the admin hooks are on.
+fn editor_enqueue(_: Vec<Value>) -> Answer {
+    if !admin_on() {
+        return Ok(Value::Null);
+    }
+    let asset = |kind, src: &str, placement: &str| Asset {
+        kind,
+        handle: "ext-editor".into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: placement.into(),
+    };
+    let run = || -> Result<(), SdkError> {
+        assets::register(&asset(AssetKind::Style, "css/editor.css", "all"))?;
+        assets::enqueue(AssetKind::Style, "ext-editor")?;
+        assets::register(&asset(AssetKind::Script, "js/editor.js", "true"))?;
+        assets::enqueue(AssetKind::Script, "ext-editor")
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// Prints `markup` while the admin hooks are on.
 fn admin_print(markup: String) -> Answer {
     Ok(if admin_on() { Value::Text(markup) } else { Value::Null })
@@ -1946,6 +1984,98 @@ fn menu_objects(args: Vec<Value>) -> Answer {
                 &format!("\"current_item_parent\":true,\"ext_obj\":\"o{depth}\"}}"),
             );
         Ok(Value::Json(marked))
+    })
+}
+
+/// `nav_menu_item_args`: a mark after each item's link, of its depth and
+/// order.
+fn item_args(args: Vec<Value>) -> Answer {
+    valued(args, |arguments, args| {
+        let Value::Json(arguments) = arguments else {
+            return Ok(arguments);
+        };
+        let order = member(&json_of(args.first()), "menu_order").to_string();
+        let mark = format!("<!--ext-args:{}{order}-->", json_of(args.get(1)));
+        Ok(Value::Json(with_more(&arguments, "link_after", &mark)))
+    })
+}
+
+/// `rawurlencode()`.
+fn rawurlencode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// `pre_get_avatar`: user 1's avatar is an image of its own. What the
+/// avatar filters are handed for `$id_or_email` is a user's ID or the
+/// address's hash, never the address (SDK 0.9).
+fn pre_avatar(args: Vec<Value>) -> Answer {
+    valued(args, |avatar, args| {
+        if json_of(args.first()) != "1" {
+            return Ok(avatar);
+        }
+        let size = member(&json_of(args.get(1)), "size").to_string();
+        text(format!("<img class=\"ext-pre\" alt=\"\" data-ext=\"{size}:1\"/>"))
+    })
+}
+
+/// `pre_get_avatar_data`: what it is handed marks the extra attributes.
+fn pre_avatar_data(args: Vec<Value>) -> Answer {
+    valued(args, |data, args| {
+        let Value::Json(data) = data else {
+            return Ok(data);
+        };
+        let who = json_of(args.first()).replace('"', "\\\"");
+        let current = member(&data, "extra_attr");
+        let apart = if current.trim_matches('"').is_empty() { "" } else { " " };
+        let more = format!("{apart}data-pre='{who}'");
+        Ok(Value::Json(with_more(&data, "extra_attr", &more)))
+    })
+}
+
+/// `get_avatar_data`: a class of its own, and what was found after the
+/// alternative text.
+fn avatar_data(args: Vec<Value>) -> Answer {
+    valued(args, |data, _| {
+        let Value::Json(data) = data else {
+            return Ok(data);
+        };
+        let class = member(&data, "class").to_string();
+        let inner = class.strip_prefix('"').and_then(|c| c.strip_suffix('"'));
+        let new = match inner {
+            Some(inner) if !inner.is_empty() => format!("\"{inner} ext-data\""),
+            _ => "\"ext-data\"".to_string(),
+        };
+        let data = data.replacen(&format!("\"class\":{class}"), &format!("\"class\":{new}"), 1);
+        let found = if member(&data, "found_avatar") == "true" { " found" } else { " unknown" };
+        Ok(Value::Json(with_more(&data, "alt", found)))
+    })
+}
+
+/// `get_avatar_url`: who it was for and the size, in the query.
+fn avatar_url(args: Vec<Value>) -> Answer {
+    valued(args, |url, args| match url {
+        Value::Text(url) => {
+            let who = rawurlencode(&json_of(args.first()));
+            let size = member(&json_of(args.get(1)), "size").to_string();
+            text(format!("{url}&ext={who}&s2={size}"))
+        }
+        url => Ok(url),
+    })
+}
+
+/// `get_avatar`: who it was for and the size, after the image.
+fn avatar_html(args: Vec<Value>) -> Answer {
+    valued(args, |avatar, args| {
+        let mark = format!("<!--ext-avatar:{}:{}-->", json_of(args.first()), json_of(args.get(1)));
+        appended(avatar, &mark)
     })
 }
 
@@ -5078,6 +5208,12 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
     ("wp_nav_menu_objects", Cb::MenuObjects, 10, 2),
+    ("nav_menu_item_args", Cb::ItemArgs, 10, 3),
+    ("pre_get_avatar", Cb::PreAvatar, 10, 3),
+    ("pre_get_avatar_data", Cb::PreAvatarData, 10, 2),
+    ("get_avatar_data", Cb::AvatarData, 10, 2),
+    ("get_avatar_url", Cb::AvatarUrl, 10, 3),
+    ("get_avatar", Cb::AvatarHtml, 10, 6),
     ("wp_nav_menu", Cb::Menu, 10, 1),
     ("ext_lookups", Cb::Lookups, 10, 1),
     ("ext_random", Cb::Random, 10, 1),
@@ -5136,7 +5272,139 @@ fn routes() -> Result<(), SdkError> {
     for &(path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
     }
+    // Its store's routes, where its own nonce keeps the logged in user
+    // (SDK 0.9).
+    let store: [(&str, &[&str], Cb); 3] = [
+        ("/whoami", &["GET", "POST"], Cb::Whoami),
+        ("/tokens", &["GET"], Cb::Tokens),
+        ("/nonce", &["GET"], Cb::StoreNonce),
+    ];
+    for (path, methods, callback) in store {
+        rest::route("ext/store", path, methods, callback, open, "{}")?;
+    }
     Ok(())
+}
+
+/// `/ext/store/whoami`: who the request is, and how its own nonce, sent as
+/// `Nonce`, verifies.
+fn whoami_route(_: Vec<Value>) -> Answer {
+    let nonce = headers::get_header("Nonce").map_err(why)?.unwrap_or_default();
+    let verified = match auth::verify_nonce(&String::from_utf8_lossy(&nonce), "ext_store") {
+        0 => "false".to_string(),
+        tick => tick.to_string(),
+    };
+    let user = auth::current_user().to_string();
+    Ok(Value::Json(json::object(&[("user", &user), ("nonce", &verified)])))
+}
+
+/// `/ext/store/tokens?subject=`: a visitor's nonce of its own made for the
+/// session `subject` names, as its store names a cart's: whether that
+/// changed it, whether it verifies, whether a nonce of an action outside
+/// its prefix stayed, and how long a token's signature is.
+fn tokens_route(args: Vec<Value>) -> Answer {
+    let subject = param(request(&args), "subject");
+    let before = auth::create_nonce("ext_guest_cart");
+    let plain = auth::create_nonce("ext_store");
+    auth::set_guest_nonce_subject(&subject).map_err(why)?;
+    let after = auth::create_nonce("ext_guest_cart");
+    let signed = format::hmac_sha256_salt("header.payload").map_err(why)?;
+    let fields = [
+        ("user", auth::current_user().to_string()),
+        ("changed", (before != after).to_string()),
+        ("verified", auth::verify_nonce(&after, "ext_guest_cart").to_string()),
+        ("kept", (plain == auth::create_nonce("ext_store")).to_string()),
+        ("signed", signed.len().to_string()),
+    ];
+    let fields = fields.map(|(name, value)| (name, json::string(&value)));
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(Value::Json(json::object(&fields)))
+}
+
+/// `/ext/store/nonce`: its own nonce, as its store's pages print it.
+fn store_nonce(_: Vec<Value>) -> Answer {
+    text(auth::create_nonce("ext_store"))
+}
+
+/// A dashboard widget's markup (SDK 0.9): its id, which the host passes after
+/// the empty first argument, and the option the page builder's way of the
+/// PHP plugin holds.
+fn widget_round(args: Vec<Value>) -> Answer {
+    match options::get("ext_admin") {
+        Ok(Some(Value::Text(mode))) if mode == "limit" => return text("x".repeat(256 << 10)),
+        Ok(Some(Value::Text(mode))) if mode == "large" => return text("x".repeat((256 << 10) + 1)),
+        _ => {}
+    }
+    let id = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!("<p class=\"ext-widget\" id=\"{id}-body\">Widget {id}</p>"))
+}
+
+/// The section the plugin adds to the Permalinks screen.
+fn permalink_section(_: Vec<Value>) -> Answer {
+    if matches!(options::get("ext_admin"), Ok(Some(Value::Text(mode))) if mode == "probe") {
+        let loads = hooks::did_action("load-options-permalink.php");
+        return text(format!(
+            "<p class=\"ext-permalink-section\">Ext permalink settings ({loads})</p>"
+        ));
+    }
+    text("<p class=\"ext-permalink-section\">Ext permalink settings</p>".to_string())
+}
+
+/// Its fields: a text box named by the `name` its arguments give, holding
+/// the option's text.
+fn permalink_field(args: Vec<Value>) -> Answer {
+    let given = match args.first() {
+        Some(Value::Json(json)) => json.clone(),
+        _ => String::new(),
+    };
+    let name = posted(&given, "name").unwrap_or_default();
+    let kept = match options::get("ext_permalinks") {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    let value = format::esc_attr(&kept);
+    text(format!(
+        "<input name=\"{name}\" id=\"{name}\" type=\"text\" value=\"{value}\" class=\"regular-text\" />"
+    ))
+}
+
+/// `load-options-permalink.php`: a base posted is kept as `ext_permalinks`
+/// when the user may manage options, as the PHP plugin keeps it.
+fn permalink_save(_: Vec<Value>) -> Answer {
+    let post = superglobals::post().map_err(why)?;
+    if let Some(base) = posted(&post, "ext_permalink_base")
+        && auth::can("manage_options", &[])
+    {
+        options::set("ext_permalinks", &Value::Text(base), None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// The string `name` holds in `json`, an object of strings with no escape in
+/// the value.
+fn posted(json: &str, name: &str) -> Option<String> {
+    let key = format!("\"{name}\":\"");
+    let rest = json.get(json.find(&key)? + key.len()..)?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+/// What the `ext_admin` state adds to the admin (SDK 0.9): dashboard
+/// widgets, admin bar items and what the Permalinks screen shows.
+fn admin_surfaces() -> Result<(), SdkError> {
+    admin::add_dashboard_widget("ext_widget", "Ext Widget", Cb::Widget, "edit_posts", ("", ""))?;
+    admin::add_dashboard_widget("ext_widget_side", "Ext <em>Side</em>", Cb::Widget, "edit_posts", ("side", "high"))?;
+    admin::add_dashboard_widget("ext_widget_late", "Ext Late", Cb::Widget, "manage_options", ("normal", "low"))?;
+    let link = "/ext-bar/";
+    admin::add_admin_bar_node(("ext-bar", ""), ("Ext Bar", link), "edit_posts", ("both", 90))?;
+    admin::add_admin_bar_node(("ext-bar-child", "ext-bar"), ("Ext Child", link), "", ("both", 90))?;
+    admin::add_admin_bar_node(("ext-bar-late", "site-name"), ("Ext Visit", link), "", ("front", 31))?;
+    admin::add_admin_bar_node(("ext-bar-admin", ""), ("Ext Admin", link), "manage_options", ("admin", 5))?;
+    let (id, page) = ("ext_permalink", "permalink");
+    admin::add_settings_section(id, "Ext permalinks", Some(Cb::PermalinkSection.into()), page)?;
+    let base = "{\"name\":\"ext_permalink_base\"}";
+    admin::add_settings_field("ext_permalink_base", "Ext base", Cb::PermalinkField, page, "optional", base)?;
+    let tag = "{\"name\":\"ext_permalink_tag\",\"label_for\":\"ext_permalink_tag\"}";
+    admin::add_settings_field("ext_permalink_tag", "Ext tag", Cb::PermalinkField, page, id, tag)?;
+    hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
 }
 
 fn admin_pages() -> Result<(), SdkError> {
@@ -5445,6 +5713,7 @@ impl Plugin for Guest {
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
+            ("enqueue_block_editor_assets", Cb::EditorEnqueue),
             ("admin_head", Cb::AdminHead),
             ("load-toplevel_page_hyscribe-test-top", Cb::Load),
             ("admin_notices", Cb::AdminNotices),
@@ -5566,6 +5835,9 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        if matches!(options::get("ext_admin"), Ok(Some(_))) {
+            admin_surfaces().map_err(why)?;
+        }
         let answered = in_init();
         if answered == IN_INIT {
             Ok(())

@@ -190,16 +190,68 @@ fn screen_id(post: &[(Key, Value)]) -> Vec<u8> {
         )
 }
 
+/// What extensions are given of a heartbeat's data, and may send back in
+/// its response: 64 KiB of JSON, 64 keys in all and 3 levels of arrays. The
+/// host bounds each call's time and memory, not the size of a value, and a
+/// heartbeat comes every 15 to 60 seconds from every open screen.
+const MAX_BYTES: usize = 64 << 10;
+const MAX_KEYS: usize = 64;
+const MAX_LEVELS: usize = 3;
+
+/// The answers `refresh_nonces` gave: extensions neither see nor change them.
+const NONCES: [&[u8]; 4] = [
+    b"rest_nonce",
+    b"heartbeat_nonce",
+    b"wp-refresh-post-nonces",
+    b"wp-refresh-metabox-loader-nonces",
+];
+
+/// Whether `value` is within [`MAX_KEYS`] and [`MAX_LEVELS`], the keys of
+/// every array so far counted in `keys`.
+fn shallow(value: &Value, level: usize, keys: &mut usize) -> bool {
+    let Value::Array(entries) = value else {
+        return true;
+    };
+    *keys += entries.len();
+    level <= MAX_LEVELS
+        && *keys <= MAX_KEYS
+        && entries
+            .iter()
+            .all(|(_, entry)| shallow(entry, level + 1, keys))
+}
+
+/// Whether `entries` as an array are within [`MAX_BYTES`] of JSON,
+/// [`MAX_KEYS`] and [`MAX_LEVELS`]; one that is not JSON is not.
+fn bounded(entries: &[(Key, Value)]) -> bool {
+    let value = Value::Array(entries.to_vec());
+    let size = json_encode(&value).map(|json| json.len());
+    size.is_some_and(|size| size <= MAX_BYTES) && shallow(&value, 1, &mut 0)
+}
+
+/// Whether `key` is one of [`NONCES`].
+fn is_nonce((key, _): &(Key, Value)) -> bool {
+    matches!(key, Key::String(name) if NONCES.contains(&name.as_slice()))
+}
+
 /// `apply_filters( 'heartbeat_received', $response, $data, $screen_id )`: the
 /// extensions' callbacks see the response with core's own answers in it, as
-/// those of priority 10 and after do. An answer that is not an array is not
-/// taken.
+/// those of priority 10 and after do, but for the fresh nonces, which they
+/// are not given and cannot replace, add or drop. Data past the bounds is not
+/// given to them, nor an answer past them taken, nor one that is not an array.
 fn received(response: Response, data: &[(Key, Value)], screen: &[u8]) -> Response {
+    if !bounded(data) {
+        return response;
+    }
+    let (withheld, shown): (Response, Response) = response.iter().cloned().partition(is_nonce);
     let given = || vec![Value::Array(data.to_vec()), Value::String(screen.to_vec())];
-    let sent = Value::Array(response.clone());
-    let answer = apply_filters_among_with("heartbeat_received", sent, given, Vec::new());
-    let answer = answer.as_array().map(<[(Key, Value)]>::to_vec);
-    answer.unwrap_or(response)
+    match apply_filters_among_with("heartbeat_received", Value::Array(shown), given, Vec::new()) {
+        Value::Array(answer) if bounded(&answer) => {
+            let mut sent = withheld;
+            sent.extend(answer.into_iter().filter(|entry| !is_nonce(entry)));
+            sent
+        }
+        _ => response,
+    }
 }
 
 /// `wp_ajax_heartbeat()`, past the check of its nonce's presence.

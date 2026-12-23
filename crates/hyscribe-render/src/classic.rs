@@ -21,11 +21,13 @@ use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod inline_script;
+mod mods;
 mod navigation;
 mod search_form;
 mod sidebars;
 mod tags;
 
+pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 
@@ -53,6 +55,9 @@ pub struct Scope<'a> {
     pub theme_json: bool,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
+    /// Whether the theme supports a custom background that is not its
+    /// default, which `body_class()` shows; not served without the mods.
+    pub custom_background: &'a dyn Fn() -> Result<bool, Unserved>,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -251,7 +256,9 @@ impl Classic {
             "language_attributes" => language_attributes(site, args.first()),
             // `$css_class` is not ported.
             "body_class" if args.first().is_none_or(Value::is_empty) => {
-                let classes = body_classes(site, request, theme, supports("responsive-embeds"));
+                let background = (scope.custom_background)()?;
+                let embeds = supports("responsive-embeds");
+                let classes = body_classes(site, request, theme, (embeds, background));
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
             "wp_body_open" => {
@@ -315,6 +322,19 @@ impl Classic {
                 Ok(Value::String(
                     [prefix, self.unique_id.to_string().into()].concat(),
                 ))
+            }
+            // `the_custom_logo()` with the markup returned.
+            "get_custom_logo" if args.is_empty() => {
+                let options = ImageOptions::default();
+                let unlink = (scope.supports)("custom-logo/unlink-homepage-logo");
+                let theme = (site, request);
+                let logo = custom_logo(
+                    theme,
+                    (self.theme.1.as_str(), unlink),
+                    &self.loading,
+                    &options,
+                );
+                Ok(Value::String(logo))
             }
             "get_template_directory_uri" if args.is_empty() => {
                 Ok(Value::String(template_directory_uri(site, &self.theme.0)))

@@ -210,4 +210,4 @@ fn is_set(value: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -563,6 +563,9 @@ pub struct CommentQuery {
     pub excluded_types: Vec<String>,
     /// `comment__in`, when not empty.
     pub include: Vec<u64>,
+    /// `get_comment()` of `include`, no query of comments: the types the
+    /// extensions keep private are found too.
+    pub by_id: bool,
     /// `comment__not_in`.
     pub exclude: Vec<u64>,
     /// `parent__in`, when not empty.

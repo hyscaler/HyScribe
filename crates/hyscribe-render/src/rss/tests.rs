@@ -25,6 +25,8 @@ pub(crate) struct Feeds {
     pub(crate) fetches: bool,
     /// The error every fetch fails with, if any.
     pub(crate) error: Option<&'static [u8]>,
+    /// What every fetch answers instead of the test site, if anything.
+    pub(crate) body: Option<Vec<u8>>,
     pub(crate) hooks: Box<dyn Hooks>,
 }
 
@@ -38,6 +40,7 @@ impl Feeds {
             hosts: vec![b"pages.test".to_vec()],
             fetches: true,
             error: None,
+            body: None,
             hooks: Box::new(()),
         }
     }
@@ -89,6 +92,13 @@ impl Site for Feeds {
         assert_eq!(args.redirects, Redirects::Feeds);
         if let Some(error) = self.error {
             return Some(Err(error.to_vec()));
+        }
+        if let Some(body) = &self.body {
+            return Some(Ok(Response {
+                status: 200,
+                headers: vec![("content-type".into(), b"application/rss+xml".to_vec())],
+                body: body.clone(),
+            }));
         }
         self.fetches.then(|| testing::get(url, args.limit))
     }
@@ -402,4 +412,38 @@ fn keeps_feed_caches_as_simplepie_does() {
     site.set("_site_transient_held", b"kept");
     let held = crate::outbound::get_site_transient(&site, "held", NOW);
     assert_eq!(held, Some(Value::String(b"kept".to_vec())));
+}
+
+/// The link an RSS widget keeps of a feed is PHP's
+/// (`reference/widgets/update-golden.php`); a feed with no web link or none
+/// fetched has no link, a host not allowed the error PHP gives.
+#[test]
+fn a_feed_s_link_is_php_s() {
+    let golden = include_str!("../../../hyscribe-rest/tests/golden/widget-update.tsv");
+    let cases = include_str!("../../../../reference/widgets/update.list");
+    let feed = |link: &str| {
+        let body = format!(
+            "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Feed</title><link>{link}</link><item><title>One</title></item></channel></rss>"
+        );
+        let mut site = Feeds::new();
+        site.body = Some(body.into_bytes());
+        super::feed_link(&site, b"http://pages.test/feed", NOW)
+    };
+    let mut compared = 0;
+    for (number, case) in (1..).zip(cases.lines()) {
+        let Some(link) = case.strip_prefix("link\t") else {
+            continue;
+        };
+        compared += 1;
+        let php = golden
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{number}\t")));
+        assert_eq!(feed(link), Ok(unhex(php.unwrap())), "{link}");
+    }
+    assert_eq!(compared, 3);
+    assert_eq!(feed("mailto:x@pages.test"), Ok(Vec::new()));
+    let site = Feeds::new();
+    assert_eq!(super::feed_link(&site, b"", NOW), Ok(Vec::new()));
+    let refused = super::feed_link(&site, b"http://other.test/", NOW);
+    assert_eq!(refused, Err(super::UNREACHABLE.to_vec()));
 }

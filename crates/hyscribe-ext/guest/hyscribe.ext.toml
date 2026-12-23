@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
@@ -28,14 +28,16 @@ core_posts = ["page"]
 post_writes = ["rest", "page"]
 mail = true
 filesystem = ["uploads/ext"]
+guest_nonces = ["ext_guest"]
+salt_hmac = true
 
 [hooks]
 actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "save_post_ext_item",
-  "wp_enqueue_scripts", "admin_enqueue_scripts", "admin_head", "admin_notices", "all_admin_notices",
+  "wp_enqueue_scripts", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_heartbeat",
-  "load-toplevel_page_hyscribe-test-top",
+  "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php",
   "admin_print_styles-toplevel_page_hyscribe-test-top", "admin_print_scripts-toplevel_page_hyscribe-test-top",
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
@@ -58,7 +60,8 @@ filters = [
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
-  "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items", "wp_nav_menu_objects",
+  "walker_nav_menu_start_el", "nav_menu_submenu_css_class", "wp_nav_menu_items", "wp_nav_menu_objects", "nav_menu_item_args",
+  "pre_get_avatar", "pre_get_avatar_data", "get_avatar_data", "get_avatar_url", "get_avatar",
   "wp_nav_menu", "plugin_action_links_hyscribe-test/hyscribe-test.php", "plugin_row_meta", "views_users", "user_row_actions", "illegal_user_logins", "ext_lookups", "ext_random", "ext_constants",
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
@@ -100,7 +103,9 @@ read = ["category", "post_tag"]
 write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd"]
 
 [rest]
-namespaces = ["ext/v1"]
+namespaces = ["ext/v1", "ext/store"]
+own_nonce = ["ext/store"]
+nonce_action = "ext_store"
 
 [transients]
 names = ["ext_cache", "ext_tmp_*"]
@@ -136,6 +141,14 @@ send = [
   "Cache-Control", "Cart-Token", "Nonce", "Vary", "X-Ext-Count", "X-Ext-Given", "X-Ext-Page", "X-Ext-Sent", "X-Ext-Visit",
   "X-Robots-Tag",
 ]
+
+[comments]
+private_types = ["ext_private"]
+
+[admin]
+dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]
+bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
+core_settings = ["permalink"]
 
 [users]
 profiles = true

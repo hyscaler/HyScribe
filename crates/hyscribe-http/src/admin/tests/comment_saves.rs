@@ -49,7 +49,7 @@ fn dates_masked(page: &str) -> String {
 async fn comment_saves_are_php_s() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

@@ -45,6 +45,7 @@ fn route(
         callback,
         args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
         headers: Vec::new(),
+        nonce: None,
     }
 }
 
@@ -604,6 +605,7 @@ fn bodies_and_indexes() {
             cookie_user: 0,
             origin: None,
             nonce: None,
+            own_nonce: None,
             remote_addr: b"",
             postpass: false,
             user_agent: None,
@@ -760,4 +762,196 @@ fn the_index_lists_the_extension_s_routes() {
     }
     let at = |wanted: &str| routes.iter().position(|r| r == wanted);
     assert!(at("/one/v1/x") < at("/wp/v2/mine"));
+}
+
+const WHOAMI: u32 = 120;
+
+/// The test extension's store routes, under its `[rest] own_nonce`.
+fn store_routes() -> Vec<PluginRoute> {
+    let at = |path: &str| ("ext/store", format!("/ext/store{path}"));
+    let each: [(&str, &[&str]); 3] = [
+        ("/whoami", &["GET", "POST"]),
+        ("/tokens", &["GET"]),
+        ("/nonce", &["GET"]),
+    ];
+    each.into_iter()
+        .map(|(path, methods)| {
+            let (namespace, full) = at(path);
+            PluginRoute {
+                nonce: Some("ext_store".into()),
+                ..route((namespace, &full), methods, (OPEN, WHOAMI), "{}")
+            }
+        })
+        .collect()
+}
+
+/// Who the store's routes answer for.
+fn whoami(callback: u32, _: &[Value], user: u64) -> Option<Value> {
+    Some(match callback {
+        OPEN => Value::Bool(true),
+        WHOAMI => object([("user", Value::Int(i64::try_from(user).unwrap()))]),
+        _ => return None,
+    })
+}
+
+fn store() -> Oracle {
+    with(Box::leak(Box::new(Guest(store_routes(), whoami))), false)
+}
+
+/// `own-nonce.tsv`'s users and headers: the store's own nonce keeps the
+/// logged in user where core's would, a request with neither is a
+/// visitor's, and its namespace index is core's; what its routes answer
+/// besides is `hyscribe-http`'s to replay.
+#[test]
+fn the_store_s_own_nonce_keeps_the_user_as_php() {
+    let cases = rest_cases(include_str!("../../tests/golden/own-nonce.tsv"));
+    assert_eq!(cases.len(), 6 * 11);
+    let site = store();
+    for case in &cases {
+        let served = serve_with(&site, case);
+        let what = format!(
+            "{} {} {} {}",
+            case.who, case.method, case.target, case.flags
+        );
+        assert_eq!(served.status, case.status, "{what}");
+        let mut php = case.headers.clone();
+        php.sort();
+        assert_eq!(rest_headers(&served.headers), php, "{what}");
+        let php = hyscribe_phpser::json_decode(&case.body).unwrap();
+        let ours = hyscribe_phpser::json_decode(&served.body).unwrap();
+        match php.get_path(&["user"]) {
+            Some(user) => {
+                let user = user.to_php_string();
+                assert_eq!(
+                    ours.get_path(&["user"]).unwrap().to_php_string(),
+                    user,
+                    "{what}"
+                );
+            }
+            None => {
+                let listed = super::listed_like(&case.body, &served.body);
+                assert!(served.body == case.body || listed, "{what}");
+            }
+        }
+    }
+}
+
+/// A logged in request on the store's route: a bad core nonce beside a
+/// good own one keeps the user, with no refusal, as PHP's filter skips
+/// core's check there; neither good is a visitor's, never a refusal; a
+/// core route an extension registers again under its own nonce keeps
+/// core's check, and so does a namespace index.
+#[test]
+fn an_own_nonce_takes_the_place_of_core_s_check() {
+    let site = store();
+    let ask = |route: &'static [u8], nonce: Option<&'static [u8]>, own: Option<&'static [u8]>| {
+        let request = Request {
+            method: "GET",
+            route,
+            uri: b"/",
+            get: &[],
+            post: &[],
+            cookie_user: 701,
+            origin: None,
+            nonce,
+            own_nonce: own,
+            remote_addr: b"",
+            postpass: false,
+            user_agent: None,
+            method_override: None,
+            content_type: None,
+            body: b"",
+            host: None,
+            now: 0,
+        };
+        (request.user(&site), serve(&site, &request))
+    };
+    let mine = b"/ext/store/whoami";
+    let (user, served) = ask(mine, Some(b"bad"), Some(b"%ownnonce%"));
+    assert_eq!(
+        (user, served.status, body(&served)),
+        (701, 200, r#"{"user":701}"#.into())
+    );
+    let (user, served) = ask(mine, Some(b"bad"), Some(b"bad"));
+    assert_eq!(
+        (user, served.status, body(&served)),
+        (0, 200, r#"{"user":0}"#.into())
+    );
+    let (user, _) = ask(mine, Some(b"%nonce%"), Some(b"bad"));
+    assert_eq!(user, 701);
+    let (user, _) = ask(mine, None, None);
+    assert_eq!(user, 0);
+    // Core's nonce counts there from its header only: in the address or the
+    // form it neither keeps the user nor hides a good header.
+    for (parameter, header, kept) in [
+        (&b"%nonce%"[..], None, 0),
+        (b"bad", Some(&b"%nonce%"[..]), 701),
+    ] {
+        let name = hyscribe_phpser::Key::String(b"_wpnonce".to_vec());
+        let sent = [(name, Value::String(parameter.to_vec()))];
+        for (get, post) in [(&sent[..], &[][..]), (&[][..], &sent[..])] {
+            let request = Request {
+                method: "GET",
+                route: mine,
+                uri: b"/",
+                get,
+                post,
+                cookie_user: 701,
+                origin: None,
+                nonce: header,
+                own_nonce: None,
+                remote_addr: b"",
+                postpass: false,
+                user_agent: None,
+                method_override: None,
+                content_type: None,
+                body: b"",
+                host: None,
+                now: 0,
+            };
+            assert_eq!(request.user(&site), kept);
+        }
+    }
+    // Core's index and an extension's namespace index stay core's.
+    let (user, served) = ask(b"/ext/store", Some(b"bad"), Some(b"%ownnonce%"));
+    assert_eq!((user, served.status), (701, 403));
+    let core = route(("wp/v2", "/wp/v2/types"), &["GET"], (OPEN, WHOAMI), "{}");
+    let core = PluginRoute {
+        nonce: Some("ext_store".into()),
+        ..core
+    };
+    let site = with(Box::leak(Box::new(Guest(vec![core], whoami))), false);
+    let request = Request {
+        method: "GET",
+        route: b"/wp/v2/types",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 701,
+        origin: None,
+        nonce: None,
+        own_nonce: Some(b"%ownnonce%"),
+        remote_addr: b"",
+        postpass: false,
+        user_agent: None,
+        method_override: None,
+        content_type: None,
+        body: b"",
+        host: None,
+        now: 0,
+    };
+    assert_eq!(request.user(&site), 0);
+    // A `_method` that is no string is not ported, whatever its nonces.
+    let get = [(
+        hyscribe_phpser::Key::String(b"_method".to_vec()),
+        Value::Array(Vec::new()),
+    )];
+    let request = Request {
+        route: b"/ext/store/whoami",
+        get: &get,
+        ..request
+    };
+    let site = store();
+    assert_eq!(request.user(&site), 0);
+    assert_eq!(serve(&site, &request).status, 501);
 }

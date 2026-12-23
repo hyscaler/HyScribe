@@ -1039,23 +1039,23 @@ impl Form<'_> {
             None
         };
         let mut boxes = vec![Widget {
-            id: "submitdiv",
-            title: "Save",
+            id: "submitdiv".into(),
+            title: "Save".into(),
             context: "side".into(),
             inside: submit_box(site, post, &state.meta, state.size),
         }];
         if let Some(inside) = featured {
             boxes.push(Widget {
-                id: "postimagediv",
-                title: "Featured image",
+                id: "postimagediv".into(),
+                title: "Featured image".into(),
                 context: "side".into(),
                 inside,
             });
         }
-        let mut add = |id, title, inside| {
+        let mut add = |id: &str, title: &str, inside| {
             boxes.push(Widget {
-                id,
-                title,
+                id: id.into(),
+                title: title.into(),
                 context: "normal".into(),
                 inside,
             })
@@ -1101,10 +1101,10 @@ impl Form<'_> {
                 "<div id=\"postbox-container-{number}\" class=\"postbox-container\">\n<div id=\"{context}-sortables\" class=\"meta-box-sortables\">"
             ));
             for b in boxes.iter().filter(|b| b.context == context) {
-                let id = b.id.to_string();
+                let id = b.id.clone();
                 containers.push_str(&postbox(
-                    b.id,
-                    b.title,
+                    &b.id,
+                    &b.title,
                     closed.contains(&id),
                     hidden.contains(&id),
                     &b.inside,

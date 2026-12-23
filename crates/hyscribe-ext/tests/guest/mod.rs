@@ -200,10 +200,10 @@ impl Site for Quiet {
     fn user_can(&self, _: &str, _: &[Value]) -> bool {
         false
     }
-    fn create_nonce(&self, _: &str) -> String {
+    fn create_nonce(&self, _: &str, _: Option<&str>) -> String {
         String::new()
     }
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
+    fn verify_nonce(&self, _: &str, _: &str, _: Option<&str>) -> u8 {
         0
     }
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {
@@ -402,7 +402,8 @@ pub fn grants() -> Grants {
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects wp_nav_menu \
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu_objects nav_menu_item_args \
+             pre_get_avatar pre_get_avatar_data get_avatar_data get_avatar_url get_avatar wp_nav_menu \
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
@@ -411,9 +412,9 @@ pub fn grants() -> Grants {
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
-             admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
+             admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
-             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
@@ -424,7 +425,7 @@ pub fn grants() -> Grants {
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -437,7 +438,7 @@ pub fn grants() -> Grants {
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
         ),
         read_taxonomies: names("category post_tag"),
-        rest: names("ext/v1"),
+        rest: names("ext/v1 ext/store"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
@@ -465,6 +466,13 @@ pub fn grants() -> Grants {
             "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
         ),
         read_options: names("users_can_register"),
+        own_nonce: names("ext/store"),
+        nonce_action: Some("ext_store".into()),
+        guest_nonces: names("ext_guest"),
+        salt_hmac: true,
+        dashboard_widgets: names("ext_widget ext_widget_side ext_widget_late"),
+        bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
+        core_settings: names("permalink"),
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),

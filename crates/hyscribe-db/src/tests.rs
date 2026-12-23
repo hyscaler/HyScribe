@@ -2498,6 +2498,7 @@ async fn rest_queries_read_every_clause() {
         types: vec![String::new(), "comment".into()],
         excluded_types: vec!["note".into()],
         include: vec![1, 2],
+        by_id: false,
         exclude: vec![2],
         parents: vec![0],
         excluded_parents: vec![5],
@@ -3104,4 +3105,71 @@ async fn term_taxonomy_ids_filter_posts() {
     assert_eq!(ids(by(vec![1], true)).await, [2]);
     assert_eq!(ids(by(Vec::new(), false)).await, Vec::<u64>::new());
     assert_eq!(ids(by(Vec::new(), true)).await.len(), 2);
+}
+
+/// Where a search's time goes, over 5,000 added posts of about 2 KB; the
+/// rows are deleted after. `cargo test --release -p hyscribe-db --lib --
+/// --ignored --nocapture search_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn search_costs() {
+    let db = fixture().await;
+    let writer = crate::statement::tests::writer().await;
+    sqlx::raw_sql(
+        "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_content_filtered, post_type, \
+         post_modified, post_modified_gmt) \
+         SELECT 1, NOW() - INTERVAL seq MINUTE, NOW() - INTERVAL seq MINUTE, \
+         CONCAT('<!-- wp:paragraph --><p>post ', seq, ' ', REPEAT('lorem ipsum dolor sit amet ', 70), \
+         '</p><!-- /wp:paragraph -->'), CONCAT('Cost post ', seq), '', 'publish', \
+         CONCAT('cost-post-', seq), '', '', '', 'post', NOW(), NOW() FROM \
+         (WITH d (d) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9) \
+         SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS seq FROM d a, d b, d c, d e) n \
+         WHERE seq <= 5000",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let runs = 20u32;
+    let home = PostQuery {
+        post_types: vec!["post".into()],
+        limit: 10,
+        order: vec![(OrderBy::Date, false)],
+        ..PostQuery::default()
+    };
+    let search = |text: &str| PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        search: text.split(' ').map(String::from).collect(),
+        sentence: text.into(),
+        search_count: text.split(' ').count(),
+        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    for (name, query) in [("home", home), ("search post 42", search("post 42"))] {
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            db.posts(&query).await.unwrap();
+        }
+        println!("{name} posts: {:?}", started.elapsed() / runs);
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            db.count_posts(&query).await.unwrap();
+        }
+        println!("{name} count: {:?}", started.elapsed() / runs);
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            let (a, b) = tokio::join!(db.posts(&query), db.count_posts(&query));
+            a.unwrap();
+            b.unwrap();
+        }
+        println!("{name} both at once: {:?}", started.elapsed() / runs);
+        println!("{}", posts_sql(&query).text);
+    }
+    sqlx::raw_sql("DELETE FROM wp_posts WHERE post_name LIKE 'cost-post-%'")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
 }

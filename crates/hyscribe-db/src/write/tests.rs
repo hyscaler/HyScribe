@@ -1539,6 +1539,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     ];
     let counts = [
         alone!(w.approved_comment_count(1).await.err()),
+        alone!(w.comments_waiting().await.err()),
         alone!(w.comment_counts(1).await.err()),
         alone!(w.comment_ids_before("trash", "2001-01-01").await.err()),
         alone!(w.comment_child_ids(&[1]).await.err()),
@@ -2107,6 +2108,7 @@ async fn a_commit_tells_the_site_what_it_wrote() {
 
 /// The table each writer statement writes, which its caller marks for the
 /// object cache.
+#[cfg(debug_assertions)]
 #[test]
 fn a_statement_writes_the_table_after_its_verb() {
     for (sql, table) in [
@@ -2133,6 +2135,7 @@ fn a_statement_writes_the_table_after_its_verb() {
 
 /// A statement marked with a table it does not write fails in debug
 /// builds, so a wrong mark fails every test that writes through it.
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "UPDATE wp_posts SET post_title = ?")]
 fn a_statement_marked_with_another_table_fails() {

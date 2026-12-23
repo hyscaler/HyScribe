@@ -62,7 +62,14 @@ fn grants() -> Grants {
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
         send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
+        dashboard_widgets: set(&["wpcf7_dashboard"]),
+        bar_nodes: set(&["wpcf7-bar"]),
+        core_settings: set(&["permalink"]),
         read_options: set(&["blog_public"]),
+        own_nonce: set(&[]),
+        nonce_action: None,
+        guest_nonces: set(&[]),
+        salt_hmac: false,
         plugin_file: None,
     }
 }
@@ -818,6 +825,9 @@ fn lists_what_it_asks_for() {
             "Page templates with the theme's header and footer",
             "Block templates it adds",
             "Block template parts it adds",
+            "Dashboard widgets it adds",
+            "Admin bar items it adds",
+            "Core settings screens it adds to",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -890,6 +900,15 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Block template parts it adds"),
         ["wpcf7-header"]
+    );
+    assert_eq!(
+        named(&listed, "Dashboard widgets it adds"),
+        ["wpcf7_dashboard"]
+    );
+    assert_eq!(named(&listed, "Admin bar items it adds"), ["wpcf7-bar"]);
+    assert_eq!(
+        named(&listed, "Core settings screens it adds to"),
+        ["permalink"]
     );
     assert_eq!(named(&listed, "Database tables it creates"), ["cf7_log"]);
     assert_eq!(
@@ -1620,5 +1639,164 @@ fn init_reads_are_listed_and_granted() {
             "Reads at load",
             vec!["its own transients and tables, as it loads".to_string()]
         )]
+    );
+}
+
+/// `[rest] own_nonce` names its own namespaces with a nonce action of its
+/// own, never core's; `[capabilities] guest_nonces` prefixes of its own, a
+/// visitor's session used for the actions they begin only.
+#[test]
+fn own_and_guest_nonces_are_its_own() {
+    let with = |own: &[&str], action: Option<&str>, guests: &[&str]| Grants {
+        rest: set(&["x/v1"]),
+        own_nonce: set(own),
+        nonce_action: action.map(String::from),
+        guest_nonces: set(guests),
+        ..Grants::default()
+    };
+    assert_eq!(
+        with(&["x/v1"], Some("x_store"), &["x_guest"]).check(),
+        Ok(())
+    );
+    assert_eq!(with(&[], None, &[]).check(), Ok(()));
+    let refused = |grants: Grants| grants.check().unwrap_err();
+    assert_eq!(
+        refused(with(&["y/v1"], Some("x"), &[])),
+        "[rest] own_nonce y/v1 is not under [rest] namespaces"
+    );
+    assert_eq!(
+        refused(with(&["x/v1"], None, &[])),
+        "[rest] own_nonce needs [rest] nonce_action"
+    );
+    assert_eq!(
+        refused(with(&[], Some("x"), &[])),
+        "[rest] nonce_action needs [rest] own_nonce"
+    );
+    for core in [
+        "wp/v2",
+        "WP/v2",
+        "wp/x",
+        "oembed/1.0",
+        "wp-abilities/v1",
+        "wp-block-editor/v1",
+        "wp-site-health/v1",
+    ] {
+        let grants = Grants {
+            rest: set(&[core]),
+            ..with(&[core], Some("x_store"), &[])
+        };
+        assert_eq!(
+            refused(grants),
+            format!("[rest] own_nonce {core} is under WordPress's own namespace")
+        );
+    }
+    let near = Grants {
+        rest: set(&["wpx/v1"]),
+        ..with(&["wpx/v1"], Some("x_store"), &[])
+    };
+    assert_eq!(near.check(), Ok(()));
+    for core in ["wp_rest", "-1"] {
+        assert_eq!(
+            refused(with(&["x/v1"], Some(core), &[])),
+            format!("[rest] nonce_action {core} is WordPress's own nonce")
+        );
+    }
+    for prefix in [
+        "abc",
+        "a b c",
+        "wp_guest",
+        "WPguest",
+        "hyscribe_x",
+        "HyScribeX",
+    ] {
+        assert_eq!(
+            refused(with(&[], None, &[prefix])),
+            format!(
+                "[capabilities] guest_nonces {prefix} is under 4 bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ),
+            "{prefix}"
+        );
+    }
+    assert_eq!(with(&[], None, &["abcd"]).check(), Ok(()));
+    let grants = with(&[], None, &["x_guest", "y_cart"]);
+    assert!(grants.guest_nonce("x_guest"));
+    assert!(grants.guest_nonce("y_cart_1"));
+    assert!(!grants.guest_nonce("x_gues"));
+    assert!(!grants.guest_nonce("a_x_guest"));
+    let grants = Grants {
+        salt_hmac: true,
+        ..with(&["x/v1"], Some("x_store"), &["x_guest"])
+    };
+    let listed = grants.listed();
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed[1..],
+        [
+            (OWN_NONCE, names(&["x/v1"])),
+            (GUEST_NONCES, names(&["x_guest"])),
+            ("Signs tokens", names(&[SALT_HMAC])),
+        ]
+    );
+}
+
+/// `[admin]` names plain ids, never WordPress's own widget or item, and only
+/// the screens core's list allows; each is used only where named.
+#[test]
+fn admin_grants_are_ids_and_screens() {
+    let named = |widget: &str, node: &str, screen: &str| Grants {
+        dashboard_widgets: set(&[widget]),
+        bar_nodes: set(&[node]),
+        core_settings: set(&[screen]),
+        ..Grants::default()
+    };
+    assert_eq!(named("a_b-1", "view-store", "permalink").check(), Ok(()));
+    assert_eq!(Grants::default().check(), Ok(()));
+    let long = "x".repeat(65);
+    for bad in ["", "A", "a b", "a.b", long.as_str()] {
+        assert_eq!(
+            named(bad, "n", "permalink").check(),
+            Err(format!("[admin] dashboard_widgets {bad} is not an id"))
+        );
+        assert_eq!(
+            named("w", bad, "permalink").check(),
+            Err(format!("[admin] bar_nodes {bad} is not an id"))
+        );
+    }
+    assert_eq!(named(&"x".repeat(64), "n", "permalink").check(), Ok(()));
+    assert_eq!(
+        named("dashboard_activity", "n", "permalink").check(),
+        Err(
+            "dashboard_activity is of WordPress's own: [admin] dashboard_widgets names its own"
+                .into()
+        )
+    );
+    assert_eq!(
+        named("w", "site-name", "permalink").check(),
+        Err("site-name is of WordPress's own: [admin] bar_nodes names its own".into())
+    );
+    assert_eq!(
+        named("w", "n", "general").check(),
+        Err("[admin] core_settings general is not a screen extensions add to".into())
+    );
+    let grants = named("w", "n", "permalink");
+    assert_eq!(grants.dashboard_widget("w"), Ok(()));
+    assert_eq!(grants.bar_node("n"), Ok(()));
+    assert_eq!(grants.core_setting("permalink"), Ok(()));
+    assert_eq!(
+        grants.dashboard_widget("x"),
+        Err("dashboard widget x is not in the manifest's [admin] dashboard_widgets".into())
+    );
+    assert_eq!(
+        grants.bar_node("x"),
+        Err("admin bar item x is not in the manifest's [admin] bar_nodes".into())
+    );
+    assert_eq!(
+        grants.core_setting("general"),
+        Err("settings screen general is not in the manifest's [admin] core_settings".into())
     );
 }

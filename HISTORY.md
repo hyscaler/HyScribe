@@ -8,18 +8,70 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - In the cron, `upgrade` and `uninstall`, where nobody acts, the profile fields need the permission alone and a sign in name never changes
 - The extensions of a request make at most 20 user writes, and the page cache never keeps a request that made one
 - Tests: a visitor, a subscriber, an editor and the administrator on a page, in a REST route and in an action, the cron, the bound and the page cache mark
+
 ## 2026-12-22: The media modal, upload folders and page arguments for extensions
 
 - An extension calls `admin::enqueue_media( $post )` (SDK 0.9) from `admin_enqueue_scripts` or its page's `load-{$page_hook}` and its page gets the media modal as hs-admin's own screens have it, once a request, with no grant; the page's scripts open `wp.media()`. Checked against PHP with the plugin the test extension stands in for, with and without a post
 - `upload_dir` and `wp_unique_filename` reach an extension for every upload, and an answer counts only inside a folder the extension is granted under `[uploads] folders`: the subfolder moves, `path` and `url` follow it, the base never changes, and a name stays a plain one with its extension. A downloadable file posted with `type=downloadable_product` lands where PHP puts it (`upload-dir.tsv`). Decided: `post_data` of `async-upload.php` still answers 501, as the plugin that needs this sends its `type` as a form field of its own
 - An extension's admin page takes arguments beside `page` as its own, as `admin.php` does, so a screen whose script reads a `path` is served
 - Not built: a data registry for scripts to read before they load, and the `wp-api-fetch` nonce on admin screens
+
 ## 2026-12-22: Image edit negative parents and explicit modifier handling
 
 - `POST /wp/v2/media/<id>/edit` now keeps a negative `post` parameter signed as `(int) $request['post']` in its edit plan and clamps it to 0 for the unsigned `wp_posts.post_parent` column (matching MariaDB and MySQL under WordPress's non-strict SQL mode), instead of taking its absolute value; `checked_parent` no longer takes `unsigned_abs()` on a negative parent either, while `POST /wp/v2/media` already refuses a negative `post` through `edit_post`
 - Leaving the `-edited` file in uploads when an image edit's attachment insert fails is kept as PHP does (only users holding `upload_files` and `edit_post` on the attachment can reach the route, never a visitor), and is now also covered for `InvalidText` refusals
 - `new_modifiers()` now matches `"crop"` explicitly and ignores any other or missing modifier type, as PHP's `switch` ignores it, instead of silently falling into a zeroed crop
 - Tests: signed negative `post` in edit plans and clamped to 0 in `Uploads::edited`, negative attachment ID in `checked_parent`, invalid UTF-8 edit insert keeping the `-edited` file, and unknown or missing modifier types ignored by `new_modifiers()`
+
+## 2026-12-22: A repeated search is answered from the object cache
+
+- Checked with a test: the same search asked again reads both its posts and its count from the object cache. What a repeated search page still costs is its rendering, as searches stay out of the page cache (ADR 0027)
+- Two measurements over 5,000 posts, run by hand: the statements of a search apart and at once, and whole search pages with the object cache on and off
+- The tests of the writer's debug-only statement checks are skipped in a release build, so the measurements run with `--release`
+
+## 2026-12-22: A classic theme reads and writes its own theme mods
+
+- `get_theme_mod()`, `get_theme_mods()`, `set_theme_mod()` and `remove_theme_mod()` are served to a classic theme as PHP runs them: `theme_mod_{$name}` on a stored value or on the default (with the `%s` and `%2$s` directory URIs filled in), `pre_set_theme_mod_{$name}` on a write, the serialized `theme_mods_<stylesheet>` array written as PHP writes it, and removing the last mod deleting the option as `remove_theme_mods()` does. A theme reaches only its own mods
+- A page with a changed background (a `background_color` other than the theme's `custom-background` default, or a background image) gets the `custom-background` body class, and `get_custom_logo()` answers as `the_custom_logo()` does
+- The mods a request writes are read back by the same request, and the SDK's test host serves the four calls instead of refusing them
+- Tests: the template tags over 11 mod reads and `get_custom_logo()` for Twenty Twenty-One and Hello Elementor (146 pages each, recorded again from WordPress 7.2), and the write oracle's `theme-mods-set`, `theme-mods-remove` and `theme-mods-remove-last`
+
+## 2026-12-22: A plugin keeps comment types of its own out of WordPress's comment answers
+
+- A plugin lists the comment types it keeps private under `[comments] private_types` (SDK 0.9), such as a shop's order notes. While the plugin is active the database layer leaves them out of the comment template, the comment feeds, the latest comments block, the admin comment list with its counts and views, the admin bar's moderation count and the REST comments list and its totals, as it leaves out notes and reactions, so a note holding a customer's details never reaches a feed or a list. The declaration is a restriction, not a permission, so it is not an item to approve and holds whether or not the plugin is approved
+- Decided: only types of its own are accepted (not `comment`, `review`, `pingback`, `trackback`, `note` or `reaction`), a theme declares none, and the name is checked again before it is written into a statement, which holds no other text
+- Reads by a comment's ID (the REST route of one comment too) and a post's stored `comment_count` stay as PHP has them
+- Inside a write, admin Ajax counts, reply depth and comment pagination use the site's private types. The moderator email counts every held comment, as `wp_notify_moderator()` does with direct SQL
+- Checked against PHP with the plugin's own query filters: the post's page (as a visitor, as the author of held comments and as the administrator), the Latest Comments block, seven feeds, the REST comments list and its totals, the comments screen with its counts and searches, the dashboard and the posts list (`reference/plugins/private-comments-golden.sh`)
+- Tests: every list, feed, count and query over a committed private comment, set, ignored for a name that is not a bare type name, and cleared; the manifest's names, SDK and theme refusals; the runtime following the manifest; the site's reload setting and clearing the types with the plugin's activation
+
+## 2026-12-22: Extensions reach each menu item's arguments, the block editors' assets and avatars
+
+- `wp_nav_menu()` hands each item's arguments to `nav_menu_item_args` before the item's other filters and prints the item with what the callbacks answer; the stale remark that the filter crossed to no extension is gone from the code and the docs. `wp_nav_menu_objects` was checked against what it was asked to do and stands as it was
+- The post editor and the site editor fire `enqueue_block_editor_assets` before `admin_enqueue_scripts`, and the styles and scripts an extension enqueues there print in the editor's page
+- `pre_get_avatar`, `pre_get_avatar_data`, `get_avatar_data`, `get_avatar_url` and `get_avatar` run wherever an avatar is made (the avatar, author and comment blocks, the admin bar, hs-admin's lists, the REST API's `avatar_urls`), in PHP's order and with its arguments, and what they answer is what the image and its URLs are made from, escaped as PHP escapes them. An extension is never handed an address: `$id_or_email` crosses as the user's ID, or for a person with no account as the address's hash, the form `get_avatar_data()` takes itself
+- Checked against PHP through the plugin the test extension stands in for: each menu item's arguments over the menus' golden, the avatars and the menus of three pages and the block editor's assets, each recorded twice from a fresh database
+- Not served: a callback on `nav_menu_item_args` that changes the shared arguments in place and returns them changes only its own item, where PHP's change reaches the items after it
+
+## 2026-12-22: The classic Widgets screen saves
+
+- The Widgets screen of a classic theme now takes every save PHP's does: a widget saved, added, moved or deleted with the form without JavaScript, Clear Inactive Widgets, and the Ajax actions `save-widget`, `widgets-order` and `delete-inactive-widgets`, each past PHP's nonce and `edit_theme_options`. Every core widget class has its `update()` rules (text, Custom HTML and blocks through kses for a user without `unfiltered_html`, the media widgets by their schemas), and `widget_<id_base>` and `sidebars_widgets` are stored byte for byte as PHP stores them, so switching back to WordPress shows the same widgets
+- The screen's view stores what `retrieve_widgets()` changes when a theme or plugin changed the sidebars, where it answered 501 before; without a writer it still does
+- An RSS widget whose address changed fetches its feed as the RSS block does, only from the hosts of `RSS_ALLOWED_HOSTS`; for any other the widget keeps the error PHP gives for an address it cannot reach
+- `sidebar_admin_setup`, `delete_widget` and `widget_update_callback` fire to extensions with PHP's arguments, but the widget object, which crosses as its `id_base`
+- Not done: accessibility mode, the Customizer's widget saves, the Links widget, and settings from before WordPress 2.8, which answer 501
+- Tests: 101 requests recorded from PHP with the options each leaves (`reference/widgets/saves-golden.sh`), 67 cases of the `update()` rules, every statement of a save failing with nothing kept, and the hooks
+
+## 2026-12-22: Extensions add dashboard widgets, admin bar items and a Permalinks section
+
+- An extension of SDK 0.9 registers dashboard widgets (`wp_add_dashboard_widget()`: context, priority, capability, a callback that prints the box), shown on hs-admin's dashboard after core's by priority and listed in Screen Options, and admin bar items (`add_node()`: parent, capability, front end, admin or both, the priority of the `admin_bar_menu` callback they stand for), added among core's by that priority on both sides
+- Its settings sections and fields may go on the core Permalinks screen: fields of section `optional` close the Optional table and its sections follow it, and its `load-options-permalink.php` action fires when the screen is shown and before its save, where it keeps its own fields
+- The manifest declares each in a new `[admin]` table (`dashboard_widgets`, `bar_nodes`, `core_settings`), approved item by item on the Permissions screen; the test extension and its PHP stand-in register all three while the option `ext_admin` is set
+
+## 2026-12-22: Heartbeat nonces withheld from extensions and the data bounded
+
+- A heartbeat that is refreshing nonces keeps them out of what `heartbeat_received` callbacks are given and puts them back in the answer, whatever a callback sends: it cannot replace, add or drop them
+- The data given to the callbacks and the answer taken back are bounded to 64 KiB of JSON, 64 keys and 3 levels of arrays; past them the callbacks are not run, or their answer is not taken
 
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
@@ -75,6 +127,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hooks::has_action` and `hooks::has_filter` in the SDK answer whether a callback of the plugin or of another extension is on a hook, so a queue fails an action nobody handles, as Action Scheduler does in PHP
 - A package may carry `NOTICE` at its top beside `LICENSE`, for the notices of a runtime a component bundles ([ADR 0022](docs/adr/0022-extension-host.md))
 - Tests: components importing either name, `has_action` and `has_filter` in the SDK's test host, a package with `NOTICE`
+
 ## 2026-12-22: Template parts of a plugin
 
 - WordPress has no call for a plugin's template parts: a store plugin adds its own through the `get_block_templates` and `get_block_file_template` filters and renders them itself. HyScribe gives a limited call of its own instead, `block_templates::register_part` (SDK 0.9), with its own permission, `[capabilities] block_template_parts`; the filters are not exposed
@@ -93,6 +146,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - An active plugin whose folder was removed from disk stays named in `active_plugins`, and the Plugins screen printed the notice about it on every view. The view now deactivates it as `validate_active_plugins()` does: the notice shows once, the entry leaves `active_plugins` with the others keeping their keys, and entries PHP cannot find under their `plugin_basename()` stay listed as in PHP, matched against recorded write goldens
 - An inactive plugin whose files are gone is not listed and writes nothing. Records a hand deletion left in the folder (the permission decisions, the fault record, the version an upgrade last ran for) are no longer carried into a package installed over it: that package, which may come from another source, asks for its permissions again
+
 ## 2026-12-22: An extension reads its own transients and tables while it loads
 
 - A plugin that registers what its stored rows describe (WooCommerce's product attribute taxonomies, which come from a cached copy of a table of its own) can now read them in `init`: a new item `init.reads`, `[init] reads = true` in the manifest, lets `transients::get` of a transient it names and a `SELECT` of one of its own tables run while it loads. The statement is checked as in a request, but only its own tables are readable and nothing is written or locked
@@ -101,11 +155,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Tests: a transient and a statement read in `init`, each loading again after a change and not before, a write and another table refused in `init`, the item refused, its manifest key and SDK version, and its heading and words on the Plugins screen
 - A write made by another process of the installation (`hyscribe cron run`, `hyscribe cache flush`, any command) now loads such an extension again too: the stamp file of the object cache, written and checked whether the cache is on or off, is counted for each sight of another process's write. A write made by SQL outside HyScribe, which replaces no stamp, is not seen until the next change of a transient the extension read, a write here or a restart
 - Matched against PHP: the plugin stand-in registers a taxonomy for a transient's value and each row of its own table; the term pages after a row is added, after the transient changes and after it expires, and after the rows are deleted, are PHP's, replayed over the stamp. The REST API lists core's taxonomies only, as it always has, where PHP lists an extension's with `show_in_rest`
+
 ## 2026-12-22: An extension's registrations are capped
 
 - An extension registers at most 16384 hooks, 1024 shortcodes, meta keys, mapped capabilities and settings, 256 settings sections and admin pages, 4096 settings fields, 512 blocks and 1024 template files; the assets and a theme's setup it asks the site to register are bounded to 4096 calls; the call past a cap is refused for that call alone and logged once, so an `init` loop can no longer fill the lists every request walks
 - A registered name is at most 256 bytes, a title 1024 bytes, a registration's JSON arguments 256 KiB, and a list one call carries at most 256 entries; a call over a length is refused
 - An extension holding the hook cap still runs its hooks, which a test checks
+
+## 2026-12-22: The writing tests of the HTTP crate run side by side
+
+- The tests of `hyscribe-http` whose requests write each hold one of eight scratch databases (`wordpress_saves` and `wordpress_saves_2` to `_8`, made by `db.sh up`) instead of taking turns over one, so the test program no longer runs on about one processor; a server with only the first database runs them one at a time, and a test that needs the whole process asks for it and runs alone
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 
@@ -129,6 +188,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The notice of an activation that ended in a fatal error now ends with the reason the extension gave (it was not loaded and why, it trapped, it ran past its time or memory limit), cut to 300 characters and escaped. The redirect carries the reason with a nonce made for that reason alone, so a link someone else wrote cannot put words in the notice; without a valid nonce the notice reads as PHP's does
 - Tests: the redirect of a failed activation names the reason and the nonce vouching for it, every fault has its wording, and the screen shows a vouched reason escaped and ignores a forged one
+
 ## 2026-12-22: A plugin's template on the page the administrator chose (SDK 0.9)
 
 - A plugin can name, under `[templates] pages`, the options of its own that hold a page's ID (a shop plugin's shop page option), and its page template then replaces the theme's for that page. It is a permission of its own, `templates.pages:<option>`, unchecked until decided; the Permissions screen names the page each option points at by title, or says none is chosen
@@ -153,10 +213,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic child theme's component holds its parent's code, so the files it registers (stylesheets and scripts) are linked under the child's folder only when the child's package has them, and under its parent's otherwise, as PHP's `get_template_directory_uri()` links them. A classic child's `theme.json` is read with its parent's: a child without one has its parent's, one with its own has it merged over its parent's, so the classic theme styles are left out where PHP leaves them out
 - A classic theme's page now hoists the core block styles its content enqueued into the head as WordPress 6.9 and later do: each used block's stylesheet (`wp-block-paragraph-inline-css`, `wp-block-quote-inline-css` and the rest) printed in the order the block registry holds them, right after the block library's inline style, inlined or linked within the size limit, and counted among the blocks the global styles print their per-block rules for. Checked against PHP on five pages of Hello Elementor over a post of paragraphs, a quote, a heading and a list
 - A block theme's first front end view after a switch writes `custom_css_post_id` -1 into the theme's mods (`wp_custom_css_cb()` of its head), once, as it already did for a classic theme; checked against PHP by a write oracle action over mods a switch leaves
+
 ## 2026-12-22: One calendar conversion for the export form
 
 - The export form's date handling kept its own copy of the day count and calendar date conversions the renderer already has; it now uses the renderer's, and the round trip test moved with them
 - Tests: the conversion round trip over the renderer's own tests, the export form's date answers unchanged
+
 ## 2026-12-22: Role copies check each capability as a role's own grant does; browser uploads check a fresh key list
 
 - Fixed: a plugin copying a role it does not list under `[roles] copy_from`, or bringing its role in line with one, was checked against the names of `[roles] capabilities` alone, so a prefix such as `manage_*` passed WordPress's own `manage_options`. Each capability copied, or changed by a sync, is now checked as `roles::add` checks it: the plugin's own capabilities, `read` and `view_site_health_checks`, and those `[roles] core_capabilities` names; one withheld changes nothing. The site copies only the capabilities checked, in the same write, so one the source gains meanwhile stops the copy
@@ -173,6 +235,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A write whose request was cut off during its commit, by the time limit or a client that left, could land after the caches stopped waiting for it, which then served pages and rows from before it until they expired. The commit now runs to its end in a task of its own: while it may still land, neither the object cache nor the page cache keeps anything, and once it ends the site is told of the change again. A commit that lost its connection holds the caches back for a minute more, past the time a server waits on a connection that stopped sending. One the server keeps waiting longer than a minute, as under a backup's lock, stops holding them back, and what they kept meanwhile is dropped when it lands. The page cache writes no file for a page it would refuse meanwhile
 - A page larger than the page cache keeps is no longer read whole into memory first: past the limit, it is sent on as it comes, the part already read included
+
 ## 2026-12-18: Extensions reach the users list controls, and a login can be made illegal
 
 - The Users list fires `restrict_manage_users( $which )` inside the actions of the navigation above and below the table, after the change role menu, printing what extensions add (also over a list with no users); `user_row_actions( $actions, $user )` passes each row's links, keyed by class, and the row shows what the callbacks answer; `views_users( $views )` passes the role links as markup keyed by class and the list shows what they answer, none when they leave none. The user crosses as its ID, as no `WP_User` crosses to an extension yet; a class an extension gives is escaped, an answer that is no list leaves the core links, and a site without extensions prints the same page as before
@@ -189,6 +252,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `hyscribe plugin grants <id>` lists or decides the same items from the command line; install and update print each item with whether it is required
 - An update keeps the decisions but those of items it newly requires and of changed limits, which turn pending with the new items. A plugin then runs on without its optional new items, and stops until approved when a required one is pending; the registry's update of a running plugin refuses that without `--allow-new-grants`
 - Not built yet: `plugin activate`, `deactivate` and `roles` on the command line and the Roles screen
+
 ## 2026-12-18: Page-specific admin hooks and classic menu objects reach extensions
 
 - Every hs-admin screen now fires the hooks of its own `$hook_suffix` where PHP's header and footer fire them: `admin_print_styles-`, `admin_print_scripts-` and `admin_head-` before the plain `admin_head`, and `admin_print_footer_scripts-` and `admin_footer-` around the footer scripts. A core screen's suffix is its file (`plugins.php`), an extension page's is the `$page_hook` PHP computes (`toplevel_page_{$slug}`, `settings_page_{$slug}`), and an extension lists the name under its manifest's actions as any other
@@ -211,6 +275,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Conditional tags that name a post or a term (`is_single`, `is_page`, `is_category`, `is_tag`, `is_tax` with an id, a slug, a title or a list) answer as `WP_Query` does; a page named by a path (`is_page( 'a/b' )`) is still refused
 - `post_class` already crosses to extensions wherever `get_post_class()` runs; its record stays in the oracle goldens
 - Tests: the catalog golden gained the conditional tags over seven pages and a new golden holds the module tags of three block theme pages, both recorded from the PHP plugin the test extension stands in for; the not yet served notes of `docs/EXTENSIONS.md` were updated
+
+## 2026-12-18: Own nonces, visitor nonces and signed tokens for extensions
+
+- An extension may keep the logged in user on its own REST namespaces with a nonce of its own, sent as `Nonce`, as a store's API does (`[rest] own_nonce` and `nonce_action`, SDK 0.9). The host checks the nonce; the extension never names the user. Decided: a request with neither that nonce nor core's runs as a visitor, stricter than the plugin it ports, which keeps the user on every request, because the REST API answers CORS requests from any origin with credentials
+- A visitor's nonces of an extension's own actions can be made for the visitor's session in place of user 0 (`auth::set_guest_nonce_subject`, `[capabilities] guest_nonces`), and a token can be signed with the site's auth salt without the salt crossing (`format::hmac_sha256_salt`, `[capabilities] salt_hmac`). Each is a permission of its own, unchecked until approved
+- Tests: PHP's answers on the test extension's store routes for a visitor and each role with and without either nonce, PHP's `wp_salt()` HMACs and visitor nonces over five salt setups, and the refusals of each manifest key, subject and size
 
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
@@ -631,6 +701,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A publicly queryable type without `has_archive` lists its posts for `post_type` as the blog does, not as an archive; a query var that is one of core's own is left to core; a feed's last build date covers the public types of extensions; a single asked by ID sends `feed=rss` to `feed=rss2` as PHP does; a term's path by its query var is taken by the rewrite's own `hierarchical` flag; and the queried object of a post type archive carries its label, `has_archive`, `hierarchical` and `public`
 - A taxonomy's query var holding a list is parsed as `WP_Query` parses it: `a+b` is one clause for each term (all of them), `a,b` one clause of the terms, sorted, so a term that is not found only drops out of it (the queried object is the first term, and a request with no object and no posts is a 404), a hierarchical taxonomy adds the children, and `is_tax( 'post_format', 'post-format-aside' )` on a format archive answers as PHP does. A post type or taxonomy registered by two extensions keeps the later registration in the first one's place
 - Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
+
 ## 2026-12-15: Extensions' roles, pages and terms
 
 - An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)

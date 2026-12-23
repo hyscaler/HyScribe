@@ -7,7 +7,7 @@
 //! names with the active theme's component last (ADR 0023), kept until one
 //! of them changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -120,6 +120,8 @@ pub struct Runtime {
     claims: Mutex<(Version, BTreeMap<String, String>)>,
     /// The constants configured for extensions.
     constants: Arc<BTreeMap<String, String>>,
+    /// Each plugin file's private comment types, as its manifest stood.
+    private: Mutex<BTreeMap<String, (Version, Vec<String>)>>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -229,6 +231,7 @@ impl Runtime {
             upgraded: Mutex::default(),
             claims: Mutex::default(),
             constants: Arc::default(),
+            private: Mutex::default(),
         }
     }
 
@@ -565,6 +568,33 @@ impl Runtime {
         set.others = others;
         let set = Arc::new(set);
         Ok(Request::new(host, &set, site))
+    }
+
+    /// The comment types the plugins of `files` keep private (`[comments]
+    /// private_types`), sorted and each once. They are a restriction, not a
+    /// permission: they are left out of WordPress's comment answers for as
+    /// long as the plugin is active, whether or not its items are approved.
+    pub fn private_comment_types(&self, files: &[String]) -> Vec<String> {
+        let mut seen = self.private.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut types = BTreeSet::new();
+        for file in files {
+            let Some(id) = self.claimed(file).0 else {
+                continue;
+            };
+            let now = stats(&self.plugins.join(id), &[manifest::FILE]);
+            let kept = match seen.get(file) {
+                Some((was, kept)) if *was == now => kept.clone(),
+                _ => {
+                    let found = installed::find(&self.plugins, file);
+                    let kept = found.map(|found| found.manifest.private_types);
+                    let kept: Vec<String> = kept.unwrap_or_default().into_iter().collect();
+                    seen.insert(file.clone(), (now, kept.clone()));
+                    kept
+                }
+            };
+            types.extend(kept);
+        }
+        types.into_iter().collect()
     }
 
     /// The cron hooks of the approved extensions of `files`, as their

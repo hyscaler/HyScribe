@@ -19,6 +19,11 @@
  *   `context` state `<!-- ext-feed -->` too, and, while `ext_hooks`
  *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
+ * - while the option `ext_admin` is set: dashboard widgets `ext_widget`,
+ *   `ext_widget_side` (side, high) and `ext_widget_late` (low), admin bar
+ *   items `ext-bar` and its child, `ext-bar-late` under the site name on
+ *   the front end and `ext-bar-admin` in the admin, and a section with
+ *   two fields on the Permalinks screen whose save keeps `ext_permalinks`
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `edits`, activation writes `ext_note` posts and updates,
@@ -53,7 +58,8 @@
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
  *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
  * - while it is `values`, hooks whose values are arrays or objects (a block,
- *   a post, image attributes, a menu's arguments and items) mark the page
+ *   a post, image attributes, a menu's arguments, items and each item's
+ *   arguments, avatars) mark the page
  * - while it is `cform`, the comment form's actions and filters each mark the
  *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
@@ -107,7 +113,25 @@
  *   two pages as a store plugin creates its own, and writes terms, term meta
  *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
  *   keeping what they answered in `ext_locale`
+ * - comments of the type `ext_private` are left out of every comment query
+ *   and comment feed, as WooCommerce leaves out its order notes (the
+ *   manifest's `[comments] private_types`)
  */
+
+add_filter(
+	'comments_clauses',
+	function ( $clauses ) {
+		$clauses['where'] .= ( $clauses['where'] ? ' AND ' : '' ) . " comment_type != 'ext_private' ";
+		return $clauses;
+	}
+);
+
+add_filter(
+	'comment_feed_where',
+	function ( $where ) {
+		return $where . " AND comment_type != 'ext_private' ";
+	}
+);
 
 add_action(
 	'ext_event',
@@ -147,6 +171,81 @@ function hyscribe_test_init_taxonomies() {
 	foreach ( $names as $name ) {
 		register_taxonomy( $name, array(), array( 'show_in_rest' => true ) );
 	}
+}
+
+// While the option `ext_admin` is set: three dashboard widgets, four admin
+// bar items and a section and two fields on the Permalinks screen, which
+// the extension's `admin_surfaces` registers the same way.
+if ( get_option( 'ext_admin' ) ) {
+	add_action(
+		'wp_dashboard_setup',
+		function () {
+			$body = function ( $post, $box ) {
+				echo '<p class="ext-widget" id="' . esc_attr( $box['id'] ) . '-body">Widget ' . esc_html( $box['id'] ) . '</p>';
+			};
+			if ( current_user_can( 'edit_posts' ) ) {
+				wp_add_dashboard_widget( 'ext_widget', 'Ext Widget', $body );
+				wp_add_dashboard_widget( 'ext_widget_side', 'Ext <em>Side</em>', $body, null, null, 'side', 'high' );
+			}
+			if ( current_user_can( 'manage_options' ) ) {
+				wp_add_dashboard_widget( 'ext_widget_late', 'Ext Late', $body, null, null, 'normal', 'low' );
+			}
+		}
+	);
+	$hyscribe_test_bar = function ( $id, $parent, $title, $cap, $priority, $screens ) {
+		add_action(
+			'admin_bar_menu',
+			function ( $bar ) use ( $id, $parent, $title, $cap, $screens ) {
+				if ( ( '' !== $cap && ! current_user_can( $cap ) ) || ( 'both' !== $screens && ( 'admin' === $screens ) !== is_admin() ) ) {
+					return;
+				}
+				$bar->add_node(
+					array(
+						'id'     => $id,
+						'parent' => $parent,
+						'title'  => $title,
+						'href'   => '/ext-bar/',
+					)
+				);
+			},
+			$priority
+		);
+	};
+	$hyscribe_test_bar( 'ext-bar', '', 'Ext Bar', 'edit_posts', 90, 'both' );
+	$hyscribe_test_bar( 'ext-bar-child', 'ext-bar', 'Ext Child', '', 90, 'both' );
+	$hyscribe_test_bar( 'ext-bar-late', 'site-name', 'Ext Visit', '', 31, 'front' );
+	$hyscribe_test_bar( 'ext-bar-admin', '', 'Ext Admin', 'manage_options', 5, 'admin' );
+	add_action(
+		'admin_init',
+		function () {
+			$field = function ( $args ) {
+				$name = $args['name'];
+				echo '<input name="' . esc_attr( $name ) . '" id="' . esc_attr( $name ) . '" type="text" value="' . esc_attr( (string) get_option( 'ext_permalinks', '' ) ) . '" class="regular-text" />';
+			};
+			add_settings_section(
+				'ext_permalink',
+				'Ext permalinks',
+				function () {
+					if ( 'probe' === get_option( 'ext_admin' ) ) {
+						echo '<p class="ext-permalink-section">Ext permalink settings (' . did_action( 'load-options-permalink.php' ) . ')</p>';
+					} else {
+						echo '<p class="ext-permalink-section">Ext permalink settings</p>';
+					}
+				},
+				'permalink'
+			);
+			add_settings_field( 'ext_permalink_base', 'Ext base', $field, 'permalink', 'optional', array( 'name' => 'ext_permalink_base' ) );
+			add_settings_field( 'ext_permalink_tag', 'Ext tag', $field, 'permalink', 'ext_permalink', array( 'name' => 'ext_permalink_tag', 'label_for' => 'ext_permalink_tag' ) );
+		}
+	);
+	add_action(
+		'load-options-permalink.php',
+		function () {
+			if ( isset( $_POST['ext_permalink_base'] ) && current_user_can( 'manage_options' ) ) {
+				update_option( 'ext_permalinks', wp_unslash( $_POST['ext_permalink_base'] ) );
+			}
+		}
+	);
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
@@ -1366,6 +1465,106 @@ add_filter(
 	3
 );
 
+// Each item's arguments, which it is printed with: a mark after its link of
+// its depth and order, on a copy of the menu's.
+add_filter(
+	'nav_menu_item_args',
+	function ( $args, $menu_item, $depth ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$args              = clone $args;
+			$args->link_after .= '<!--ext-args:' . $depth . wp_json_encode( $menu_item->menu_order ) . '-->';
+		}
+		return $args;
+	},
+	10,
+	3
+);
+
+// Avatars (SDK 0.9): what an extension is told of `$id_or_email` is a user's
+// ID or the address's hash, never the address, so the callbacks read it
+// through this, which PHP needs to see what the host hands over.
+$hyscribe_test_who = function ( $who ) {
+	if ( is_object( $who ) && isset( $who->comment_ID ) ) {
+		$who = get_comment( $who );
+	}
+	if ( $who instanceof WP_User ) {
+		return (int) $who->ID;
+	}
+	if ( $who instanceof WP_Post ) {
+		return (int) $who->post_author;
+	}
+	if ( $who instanceof WP_Comment ) {
+		if ( ! empty( $who->user_id ) && get_user_by( 'id', (int) $who->user_id ) ) {
+			return (int) $who->user_id;
+		}
+		$who = $who->comment_author_email;
+	}
+	if ( is_numeric( $who ) ) {
+		return (int) $who;
+	}
+	if ( is_string( $who ) && '' !== $who && false === strpos( $who, '@sha256.gravatar.com' ) ) {
+		return hash( 'sha256', strtolower( trim( $who ) ) ) . '@sha256.gravatar.com';
+	}
+	return $who;
+};
+
+// User 1's avatar is an image of the callback's own.
+add_filter(
+	'pre_get_avatar',
+	function ( $avatar, $who, $args ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		$who = $hyscribe_test_who( $who );
+		if ( $hyscribe_test_values() && 1 === $who ) {
+			return '<img class="ext-pre" alt="" data-ext="' . $args['size'] . ':' . $who . '"/>';
+		}
+		return $avatar;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'pre_get_avatar_data',
+	function ( $args, $who ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		if ( $hyscribe_test_values() ) {
+			$args['extra_attr'] = trim( $args['extra_attr'] . " data-pre='" . wp_json_encode( $hyscribe_test_who( $who ) ) . "'" );
+		}
+		return $args;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'get_avatar_data',
+	function ( $args, $who ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		if ( $hyscribe_test_values() ) {
+			$args['class'] = trim( ( is_string( $args['class'] ) ? $args['class'] : '' ) . ' ext-data' );
+			$args['alt']   = ( $args['alt'] ?? '' ) . ( $args['found_avatar'] ? ' found' : ' unknown' );
+		}
+		return $args;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'get_avatar_url',
+	function ( $url, $who, $args ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		return $hyscribe_test_values() ? $url . '&ext=' . rawurlencode( wp_json_encode( $hyscribe_test_who( $who ) ) ) . '&s2=' . $args['size'] : $url;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'get_avatar',
+	function ( $avatar, $who, $size ) use ( $hyscribe_test_values, $hyscribe_test_who ) {
+		return $hyscribe_test_values() ? $avatar . '<!--ext-avatar:' . wp_json_encode( $hyscribe_test_who( $who ) ) . ':' . $size . '-->' : $avatar;
+	},
+	10,
+	3
+);
+
 // Each item opens in a new window and carries a property of its own, which
 // nav_menu_link_attributes reads.
 add_filter(
@@ -1874,6 +2073,56 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+		// Its store's routes, where its own nonce keeps the logged in user.
+		register_rest_route(
+			'ext/store',
+			'/whoami',
+			array(
+				'methods'             => array( 'GET', 'POST' ),
+				'callback'            => function ( WP_REST_Request $request ) {
+					$verified = wp_verify_nonce( (string) $request->get_header( 'Nonce' ), 'ext_store' );
+					return array(
+						'user'  => get_current_user_id(),
+						'nonce' => $verified,
+					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/store',
+			'/tokens',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function ( WP_REST_Request $request ) {
+					global $hyscribe_test_guest;
+					$before              = wp_create_nonce( 'ext_guest_cart' );
+					$plain               = wp_create_nonce( 'ext_store' );
+					$hyscribe_test_guest = (string) $request['subject'];
+					$after               = wp_create_nonce( 'ext_guest_cart' );
+					$signed              = hash_hmac( 'sha256', 'header.payload', '@' . wp_salt(), true );
+					return array(
+						'user'     => (string) get_current_user_id(),
+						'changed'  => $before !== $after ? 'true' : 'false',
+						'verified' => (string) (int) wp_verify_nonce( $after, 'ext_guest_cart' ),
+						'kept'     => wp_create_nonce( 'ext_store' ) === $plain ? 'true' : 'false',
+						'signed'   => (string) strlen( $signed ),
+					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/store',
+			'/nonce',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return wp_create_nonce( 'ext_store' );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
 	}
 );
 
@@ -2015,6 +2264,37 @@ if ( get_option( 'ext_parts' ) ) {
 		2
 	);
 }
+
+// Its store's own nonce, as WooCommerce's Store API keeps the logged in
+// user on its own: on the store's routes the user is the cookie's while its
+// nonce, sent as Nonce, or core's verifies, and a visitor otherwise, core's
+// check skipped.
+add_filter(
+	'rest_authentication_errors',
+	function ( $result ) {
+		$route = $GLOBALS['wp']->query_vars['rest_route'] ?? '';
+		if ( null !== $result || ! preg_match( '#^/ext/store/(whoami|tokens|nonce)$#', $route ) ) {
+			return $result;
+		}
+		$own  = wp_verify_nonce( $_SERVER['HTTP_NONCE'] ?? '', 'ext_store' );
+		$core = isset( $_SERVER['HTTP_X_WP_NONCE'] ) && wp_verify_nonce( $_SERVER['HTTP_X_WP_NONCE'], 'wp_rest' );
+		if ( ! $own && ! $core ) {
+			wp_set_current_user( 0 );
+		}
+		return true;
+	}
+);
+
+// A visitor's session its nonces are made for, once its store names one.
+add_filter(
+	'nonce_user_logged_out',
+	function ( $uid, $action ) {
+		global $hyscribe_test_guest;
+		return isset( $hyscribe_test_guest ) && str_starts_with( (string) $action, 'ext_guest' ) ? $hyscribe_test_guest : $uid;
+	},
+	10,
+	2
+);
 
 // The image sizes the extension adds (the SDK's image_sizes).
 add_action(
@@ -2836,6 +3116,19 @@ add_action(
 			wp_enqueue_style( 'ext-admin' );
 			wp_register_script( 'ext-admin', plugins_url( 'js/admin.js', __FILE__ ), array( 'jquery' ), '1.0', true );
 			wp_enqueue_script( 'ext-admin' );
+		}
+	}
+);
+// The block editors' assets of its own (SDK 0.9), enqueued in
+// enqueue_block_editor_assets before the screen's admin_enqueue_scripts.
+add_action(
+	'enqueue_block_editor_assets',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			wp_register_style( 'ext-editor', plugins_url( 'css/editor.css', __FILE__ ), array(), '1.0', 'all' );
+			wp_enqueue_style( 'ext-editor' );
+			wp_register_script( 'ext-editor', plugins_url( 'js/editor.js', __FILE__ ), array(), '1.0', true );
+			wp_enqueue_script( 'ext-editor' );
 		}
 	}
 );

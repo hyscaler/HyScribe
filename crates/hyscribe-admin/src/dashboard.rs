@@ -112,6 +112,24 @@ pub trait DashboardSite: PostsSite {
     fn quick_draft(&self) -> Option<u64>;
     /// The user's four latest drafts, last modified first.
     fn drafts(&self) -> Vec<Post>;
+    /// The widgets the active extensions add (SDK 0.9) that the user may
+    /// see, in the order added, each with what its callback printed.
+    fn extension_widgets(&self) -> Vec<ExtWidget>;
+}
+
+/// An extension's dashboard widget, as `wp_add_dashboard_widget()` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtWidget {
+    /// The widget's id.
+    pub id: String,
+    /// Its title, markup.
+    pub title: String,
+    /// `normal` or `side`.
+    pub context: String,
+    /// `high`, `core`, `default` or `low`.
+    pub priority: String,
+    /// What its callback printed.
+    pub inside: String,
 }
 
 /// The welcome panel for a user who may `edit_theme_options`, as
@@ -516,7 +534,7 @@ fn comment_row(
         .map_or(&comment.author_email, |user| &user.email);
     // `get_avatar()` draws only comments' avatars.
     let avatar = if matches!(&comment.comment_type[..], b"" | b"comment") {
-        comment_avatar(&|name| site.option(name), email, 50)
+        comment_avatar(&|name| site.option(name), (row.user.as_ref(), email), 50)
     } else {
         Vec::new()
     };
@@ -753,8 +771,8 @@ fn text_option(site: &dyn DashboardSite, name: &str) -> String {
 
 /// A meta box, as a dashboard widget: ID, title, context and content.
 pub(crate) struct Widget {
-    pub(crate) id: &'static str,
-    pub(crate) title: &'static str,
+    pub(crate) id: String,
+    pub(crate) title: String,
     pub(crate) context: String,
     pub(crate) inside: String,
 }
@@ -762,10 +780,10 @@ pub(crate) struct Widget {
 /// `wp_dashboard_setup()`'s widgets for the user, in registration order.
 fn widgets(site: &dyn DashboardSite, data: &Activity, request_uri: &str) -> Vec<Widget> {
     let mut widgets = Vec::new();
-    let mut add = |id, title, context: &str, inside: String| {
+    let mut add = |id: &str, title: &str, context: &str, inside: String| {
         widgets.push(Widget {
-            id,
-            title,
+            id: id.into(),
+            title: title.into(),
             context: context.into(),
             inside,
         });
@@ -801,7 +819,26 @@ fn widgets(site: &dyn DashboardSite, data: &Activity, request_uri: &str) -> Vec<
         );
     }
     add("dashboard_primary", "Events and News", "side", events(site));
-    widgets
+    // `wp_add_dashboard_widget()` in `wp_dashboard_setup`'s action: after
+    // core's, and `do_meta_boxes()` lists each context by priority.
+    let mut ranked: Vec<(u8, Widget)> = widgets.into_iter().map(|w| (2, w)).collect();
+    for ext in site.extension_widgets() {
+        let rank = match ext.priority.as_str() {
+            "high" => 0,
+            "default" => 3,
+            "low" => 4,
+            _ => 2,
+        };
+        let widget = Widget {
+            id: ext.id,
+            title: ext.title,
+            context: ext.context,
+            inside: ext.inside,
+        };
+        ranked.push((rank, widget));
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, widget)| widget).collect()
 }
 
 /// The meta boxes as `do_meta_boxes()` orders them: those the user sorted
@@ -860,7 +897,7 @@ pub(crate) fn postbox_labels<'a>(
 ) -> String {
     boxes
         .map(|widget| {
-            let id = widget.id;
+            let id = widget.id.as_str();
             let checked = if hidden.iter().any(|h| h == id) {
                 ""
             } else {
@@ -885,10 +922,10 @@ fn widget_columns(
             number + 1
         ));
         for widget in widgets.iter().filter(|w| w.context == *context) {
-            let id = widget.id.to_string();
+            let id = widget.id.clone();
             columns.push_str(&postbox(
-                widget.id,
-                widget.title,
+                &widget.id,
+                &widget.title,
                 closed.contains(&id),
                 hidden.contains(&id),
                 &widget.inside,

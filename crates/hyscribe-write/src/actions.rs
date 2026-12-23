@@ -84,14 +84,42 @@ pub(crate) fn secret_option(name: &[u8]) -> bool {
 }
 
 /// Fields of a post, comment or user an action never hands an extension:
-/// secrets, and the commenter's address and IP, which are personal.
-const WITHHELD: [&[u8]; 5] = [
+/// secrets, and the commenter's and the user's address and the commenter's
+/// IP, which are personal.
+const WITHHELD: &[&[u8]] = &[
     b"post_password",
     b"comment_author_email",
     b"comment_author_IP",
     b"user_pass",
     b"user_activation_key",
+    b"user_email",
 ];
+
+/// A user's roles and capabilities, which `profile_update` hands no
+/// extension, as none reads another user's.
+const ROLES: [&[u8]; 5] = [b"caps", b"cap_key", b"roles", b"allcaps", b"role"];
+
+/// `value` without the [`WITHHELD`] fields, nor with `user` a user's
+/// [`ROLES`], at any depth: a `WP_User` holds its row in `data`.
+fn withheld(value: Value, user: bool) -> Value {
+    let keep = |(key, _): &(Key, Value)| {
+        !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..])
+            || user && ROLES.contains(&&name[..]))
+    };
+    let strip = |entries: Vec<(Key, Value)>| {
+        let kept = entries.into_iter().filter(keep);
+        kept.map(|(key, value)| (key, withheld(value, user)))
+            .collect()
+    };
+    match value {
+        Value::Object { class, properties } => Value::Object {
+            class,
+            properties: strip(properties),
+        },
+        Value::Array(entries) => Value::Array(strip(entries)),
+        other => other,
+    }
+}
 
 /// What an extension is given of an action: nothing of a secret option or
 /// user meta key, and the arguments without the withheld fields.
@@ -110,15 +138,8 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    let keep = |(key, _): &(Key, Value)| !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..]));
-    let args = args.into_iter().map(|arg| match arg {
-        Value::Object { class, properties } => Value::Object {
-            class,
-            properties: properties.into_iter().filter(keep).collect(),
-        },
-        Value::Array(entries) => Value::Array(entries.into_iter().filter(keep).collect()),
-        other => other,
-    });
+    let user = hook == "profile_update";
+    let args = args.into_iter().map(|arg| withheld(arg, user));
     Some(args.collect())
 }
 
@@ -142,12 +163,7 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its
 /// callbacks run as [`do_action`] runs them: the value they leave. The
 /// caller checks that the hook is [`fired`] first.
-pub(crate) fn apply_filters(
-    write: &mut Write<'_>,
-    hook: &str,
-    value: Value,
-    args: Vec<Value>,
-) -> Value {
+pub fn apply_filters(write: &mut Write<'_>, hook: &str, value: Value, args: Vec<Value>) -> Value {
     let hook = hook.to_string();
     in_write(write, move || {
         let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();

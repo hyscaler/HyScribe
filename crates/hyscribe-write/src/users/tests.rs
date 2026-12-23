@@ -541,7 +541,7 @@ async fn keeps_a_password_reset_key() {
         setup_user(write, user).await
     };
     check("admin-send-password-reset", setup, async |write, id| {
-        let key = get_password_reset_key(write, id).await.unwrap();
+        let key = get_password_reset_key(write, id).await.unwrap().unwrap();
         assert!(key.key.len() == 20 && key.key.bytes().all(|b| b.is_ascii_alphanumeric()));
     })
     .await;
@@ -856,6 +856,69 @@ async fn registrations_return_each_database_error() {
     .await;
 }
 
+/// `illegal_user_logins` answering its value: a list, or one name.
+struct Illegal(Value);
+
+impl hyscribe_model::hooks::Dispatch for Illegal {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "illegal_user_logins"
+    }
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        self.0.clone()
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A login changes as the Change Username plugin changes it: refused for
+/// each of its checks, the nicename and display name following only where
+/// they were the old login.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_a_login_as_php_does() {
+    rolled_back(async |write| {
+        let refusals = [
+            (999_999, "nobody", "invalid_user_id"),
+            (1, "ab", "user_login_too_short"),
+            (1, &"a".repeat(61), "user_login_too_long"),
+            (1, "Ann Admin!", "invalid_username"),
+            (1, "ADMIN", "existing_user_login"),
+        ];
+        for (id, login, code) in refusals {
+            let changed = update_login(write, id, login.as_bytes()).await;
+            assert!(refused(changed, code), "{login}");
+        }
+        // Three characters and sixty, counted as characters.
+        let caf = "caf\u{e9}".repeat(15);
+        assert!(refused(
+            update_login(write, 1, caf.as_bytes()).await,
+            "invalid_username"
+        ));
+        assert!(!update_login(write, 1, b"admin").await.unwrap());
+        let author = UserData {
+            user_nicename: some("kept"),
+            display_name: some("Kept Name"),
+            ..new_user("oracle-old")
+        };
+        let author = insert_ok(write, author).await;
+        assert!(update_login(write, author, b"abc").await.unwrap());
+        assert!(
+            update_login(write, 1, "a".repeat(60).as_bytes())
+                .await
+                .unwrap()
+        );
+        let (login, admin) = write.user(1).await.unwrap().unwrap();
+        assert_eq!(login, "a".repeat(60).as_bytes());
+        assert_eq!(admin.nicename, "a".repeat(50).as_bytes());
+        assert_eq!(admin.display_name, "a".repeat(60).as_bytes());
+        let (login, kept) = write.user(author).await.unwrap().unwrap();
+        assert_eq!(login, b"abc");
+        assert_eq!(
+            (kept.nicename, kept.display_name),
+            (b"kept".to_vec(), b"Kept Name".to_vec())
+        );
+    })
+    .await;
+}
+
 /// The hooks of `answers`, attached around `run`: what `illegal_user_logins`
 /// answers, and the hooks fired.
 async fn listing<T>(
@@ -931,6 +994,89 @@ async fn a_listed_login_is_refused_by_the_insert() {
     .await;
 }
 
+/// `illegal_user_logins` refuses a login it lists, its case ignored, or
+/// names alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_the_filter_lists_is_refused() {
+    let listed = Value::Array(vec![
+        (Key::Int(0), text("Root")),
+        (Key::Int(1), Value::Int(7)),
+    ]);
+    for (answer, login, code) in [
+        (listed.clone(), "root", Some("invalid_username")),
+        (listed, "rooted", None),
+        (text("boss"), "BOSS", Some("invalid_username")),
+    ] {
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Illegal(answer));
+        rolled_back(async |write| {
+            let changed = hyscribe_model::hooks::within(Some(dispatch), async {
+                update_login(write, 1, login.as_bytes()).await
+            })
+            .await;
+            match code {
+                Some(code) => assert!(refused(changed, code), "{login}"),
+                None => assert!(changed.unwrap(), "{login}"),
+            }
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn login_changes_return_each_database_error() {
+    let setup = async |write: &mut Write<'_>| insert_ok(write, new_user("oracle-change")).await;
+    fails_at_each_step(setup, async |write, id| {
+        update_login(write, id, b"oracle-changed").await?;
+        Ok(())
+    })
+    .await;
+}
+
+/// A nicename that follows its login is made as `wp_insert_user()` makes
+/// one: sanitized, at most 50 characters and no other user's.
+#[tokio::test]
+async fn a_following_nicename_is_made_as_a_new_user_s() {
+    rolled_back(async |write| {
+        let taken = UserData {
+            user_nicename: some("taken"),
+            ..new_user("oracle-other")
+        };
+        insert_ok(write, taken).await;
+        let id = insert_ok(write, new_user("oracle-old")).await;
+        for (login, nicename) in [
+            ("Bob Smith@x.com", "bob-smithx-com"),
+            ("Oracle-Plain", "bob-smithx-com"),
+        ] {
+            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            let (_, row) = write.user(id).await.unwrap().unwrap();
+            assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
+        }
+        for (from, login, nicename) in [
+            ("oracle-a", "taken", "taken-2"),
+            ("oracle-b", "Oracle-B2", "oracle-b2"),
+        ] {
+            let id = insert_ok(write, new_user(from)).await;
+            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            let (_, row) = write.user(id).await.unwrap().unwrap();
+            assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
+        }
+        // Nothing is left of it: refused, unless the nicename stays.
+        let id = insert_ok(write, new_user("oracle-c")).await;
+        let empty = update_login(write, id, b"@@@").await;
+        assert!(refused(empty, "empty_user_nicename"));
+        assert_eq!(write.user(id).await.unwrap().unwrap().0, b"oracle-c");
+        let kept = UserData {
+            user_nicename: some("kept"),
+            ..new_user("oracle-d")
+        };
+        let id = insert_ok(write, kept).await;
+        assert!(update_login(write, id, b"@@@").await.unwrap());
+        assert_eq!(write.user(id).await.unwrap().unwrap().1.nicename, b"kept");
+    })
+    .await;
+}
+
 /// The registration form adds `invalid_username` for a listed login, as it
 /// does for none that is empty, invalid or taken; the address is still
 /// checked.
@@ -963,6 +1109,84 @@ async fn a_listed_login_is_refused_by_the_registration() {
         }
         let run = register_new_user(write, (b"allowed", b"allowed@example.test"), LOGIN_URL);
         assert!(listing(names(&["blocked"]), run).await.0.unwrap().is_ok());
+    })
+    .await;
+}
+
+/// The `illegal_user_logins` answers one after another, the last for each
+/// later ask, counting the asks.
+struct Asked {
+    answers: Vec<Value>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl hyscribe_model::hooks::Dispatch for Asked {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "illegal_user_logins"
+    }
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        let at = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let last = self.answers.len().saturating_sub(1);
+        self.answers.get(at.min(last)).cloned().unwrap_or_default()
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `run` with `illegal_user_logins` answering `answers` in turn.
+async fn answering<T>(answers: Vec<Value>, run: impl std::future::Future<Output = T>) -> T {
+    let asked = Asked {
+        answers,
+        asked: 0.into(),
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(asked);
+    hyscribe_model::hooks::within(Some(dispatch), run).await
+}
+
+/// A reset key for a user whose login the filter lists later is PHP's
+/// `WP_Error` from `wp_update_user()`, not a failure: the key is not kept,
+/// the lost password form and the registration answer it, and the login's
+/// clearing of a reset key never asks the filter.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_key_of_a_listed_login_is_a_refusal() {
+    rolled_back(async |write| {
+        let id = insert_ok(write, new_user("later-banned")).await;
+        let banned = names(&["Later-Banned"]);
+        let refusal = answering(vec![banned.clone()], get_password_reset_key(write, id))
+            .await
+            .unwrap()
+            .unwrap_err();
+        let message = "Sorry, that username is not allowed.";
+        assert_eq!(
+            (refusal.code, refusal.message),
+            ("invalid_username", message)
+        );
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(row.activation_key, "");
+        // The lost password form returns the same refusal.
+        let lost = retrieve_password(write, b"later-banned");
+        let lost = answering(vec![banned.clone()], lost).await.unwrap();
+        assert_eq!(lost.unwrap_err().code, "invalid_username");
+        // The registration lists the login only once its user is made.
+        let made = register_new_user(write, (b"fresh-one", b"fresh@example.test"), LOGIN_URL);
+        let listed = vec![
+            Value::Array(vec![]),
+            Value::Array(vec![]),
+            names(&["fresh-one"]),
+        ];
+        let made = answering(listed, made).await.unwrap().unwrap_err();
+        assert_eq!(codes(&made), ["invalid_username"]);
+        // Clearing the key is a plain update of the column.
+        let kept = UserData {
+            id,
+            user_activation_key: some("1:key"),
+            ..UserData::default()
+        };
+        wp_update_user(write, &kept).await.unwrap();
+        answering(vec![banned], clear_activation_key(write, id))
+            .await
+            .unwrap();
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(row.activation_key, "");
     })
     .await;
 }

@@ -500,6 +500,7 @@ pub mod assets {
 
     use super::live;
     use super::types::SdkError;
+    use crate::test::RegisteredModule;
 
     /// `asset-kind`.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -598,6 +599,32 @@ pub mod assets {
             state
                 .assets
                 .retain(|asset| (asset.kind, asset.handle.as_str()) != (kind, handle));
+        })
+    }
+
+    pub fn register_module(
+        id: &str,
+        src: &str,
+        deps: &[(String, bool)],
+        version: Option<&str>,
+        in_footer: bool,
+        fetchpriority: &str,
+    ) -> Result<(), SdkError> {
+        live("assets.register-module", |state| {
+            state.modules.push(RegisteredModule {
+                id: id.into(),
+                src: src.into(),
+                deps: deps.to_vec(),
+                version: version.map(Into::into),
+                in_footer,
+                fetchpriority: fetchpriority.into(),
+            });
+        })
+    }
+
+    pub fn enqueue_module(id: &str) -> Result<(), SdkError> {
+        live("assets.enqueue-module", |state| {
+            state.module_queue.push(id.into());
         })
     }
 
@@ -713,6 +740,12 @@ pub mod auth {
     pub fn map_meta_cap(capability: &str, caps: &[String]) -> Result<(), super::types::SdkError> {
         super::registering("auth.map-meta-cap", |state| {
             state.meta_caps.insert(capability.into(), caps.to_vec());
+        })
+    }
+
+    pub fn set_guest_nonce_subject(subject: &str) -> Result<(), super::types::SdkError> {
+        live("auth.set-guest-nonce-subject", |state| {
+            state.guest = Some(subject.into());
         })
     }
 
@@ -1203,8 +1236,8 @@ pub mod admin {
     use alloc::vec::Vec;
 
     use super::types::SdkError;
-    use super::{live, registering};
-    use crate::test::{Field, Section, Setting, with};
+    use super::{failing, live, registering};
+    use crate::test::{BarNode, Field, Section, Setting, Widget, with};
 
     /// `page`.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1285,6 +1318,48 @@ pub mod admin {
         })
     }
 
+    pub fn add_dashboard_widget(
+        id: &str,
+        name: &str,
+        callback: u32,
+        capability: &str,
+        context: &str,
+        priority: &str,
+    ) -> Result<(), SdkError> {
+        registering("admin.add-dashboard-widget", |state| {
+            state.dashboard_widgets.push(Widget {
+                id: id.into(),
+                name: name.into(),
+                callback,
+                capability: capability.into(),
+                context: context.into(),
+                priority: priority.into(),
+            });
+        })
+    }
+
+    pub fn add_bar_node(
+        id: &str,
+        parent: &str,
+        title: &str,
+        href: &str,
+        capability: &str,
+        screens: &str,
+        priority: i32,
+    ) -> Result<(), SdkError> {
+        registering("admin.add-bar-node", |state| {
+            state.bar_nodes.push(BarNode {
+                id: id.into(),
+                parent: parent.into(),
+                title: title.into(),
+                href: href.into(),
+                capability: capability.into(),
+                screens: screens.into(),
+                priority,
+            });
+        })
+    }
+
     pub fn sections(page: &str) -> Vec<Piece> {
         with(|state| state.pieces.get(page).cloned().unwrap_or_default())
     }
@@ -1302,6 +1377,53 @@ pub mod admin {
             state.answer = Some(died);
         })
     }
+
+    pub fn add_settings_error(
+        setting: &str,
+        code: &str,
+        message: &str,
+        kind: &str,
+    ) -> Result<(), SdkError> {
+        live("admin.add-settings-error", |state| {
+            let error = (setting.into(), code.into(), message.into(), kind.into());
+            state.settings_errors.push(error);
+        })
+    }
+
+    pub fn get_settings_errors(setting: &str) -> Vec<(String, String, String, String)> {
+        with(|state| {
+            let errors = state.settings_errors.iter();
+            let named = errors.filter(|error| setting.is_empty() || error.0 == setting);
+            named.cloned().collect()
+        })
+    }
+
+    pub fn settings_errors(setting: &str) -> Vec<u8> {
+        with(|state| {
+            let any = state
+                .settings_errors
+                .iter()
+                .any(|error| setting.is_empty() || error.0 == setting);
+            match any {
+                true => state.settings_notice.clone().into_bytes(),
+                false => Vec::new(),
+            }
+        })
+    }
+
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        with(|state| {
+            if state.registering {
+                return Err(SdkError::Failed("runs in a request, not in init".into()));
+            }
+            failing(state, "admin.enqueue-media")?;
+            if state.media.is_some() {
+                return Err(SdkError::Failed("the media modal is enqueued".into()));
+            }
+            state.media = Some(post);
+            Ok(())
+        })
+    }
 }
 
 pub mod image_sizes {
@@ -1315,6 +1437,54 @@ pub mod image_sizes {
             state
                 .image_sizes
                 .push((name.into(), width, height, value(crop)));
+        })
+    }
+}
+
+pub mod block_templates {
+    //! `block-templates`.
+
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::registering;
+    use super::types::SdkError;
+
+    /// `template-args`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    #[allow(missing_docs)]
+    pub struct TemplateArgs {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        pub content: Vec<u8>,
+        pub post_types: Vec<String>,
+    }
+
+    pub fn register(name: &str, args: &TemplateArgs) -> Result<(), SdkError> {
+        registering("block-templates.register", |state| {
+            state.block_templates.push((name.into(), args.clone()));
+        })
+    }
+
+    pub fn unregister(name: &str) -> Result<(), SdkError> {
+        registering("block-templates.unregister", |state| {
+            state.block_templates.retain(|(known, _)| known != name);
+        })
+    }
+
+    /// `part-args`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    #[allow(missing_docs)]
+    pub struct PartArgs {
+        pub title: Option<String>,
+        pub description: Option<String>,
+        pub area: Option<String>,
+        pub content: Vec<u8>,
+    }
+
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        registering("block-templates.register-part", |state| {
+            state.block_template_parts.push((name.into(), args.clone()));
         })
     }
 }
@@ -1356,8 +1526,8 @@ pub mod rewrite {
         })
     }
 
-    pub fn set_404() -> Result<(), SdkError> {
-        live("rewrite.set-404", |state| {
+    pub fn set_not_found() -> Result<(), SdkError> {
+        live("rewrite.set-not-found", |state| {
             state.answer = Some(Answer::NotFound)
         })
     }
@@ -1630,6 +1800,31 @@ pub mod db {
             .and_then(|found| found.ok_or(SdkError::Failed(format!("no table {table}"))))
     }
 
+    /// An index: name, columns and whether unique.
+    pub type Index = (String, Vec<String>, bool);
+
+    /// Whether `columns` has `table`.
+    pub fn table_exists(table: &str) -> Result<bool, SdkError> {
+        live("db.table-exists", |state| state.columns.contains_key(table))
+    }
+
+    /// Whether `table` of `columns` has `column`, as the server matches names.
+    pub fn column_exists(table: &str, column: &str) -> Result<bool, SdkError> {
+        live("db.column-exists", |state| {
+            let columns = state.columns.get(table);
+            columns.is_some_and(|all| all.iter().any(|c| c.0.eq_ignore_ascii_case(column)))
+        })
+    }
+
+    /// The indexes `table_indexes` holds for `table`; a table without any
+    /// fails.
+    pub fn indexes(table: &str) -> Result<Vec<Index>, SdkError> {
+        live("db.indexes", |state| {
+            state.table_indexes.get(table).cloned()
+        })
+        .and_then(|found| found.ok_or(SdkError::Failed(format!("no table {table}"))))
+    }
+
     /// Keeps the statement in `statements` and answers the next of
     /// `answers`, or no rows.
     pub fn query(statement: &[Piece]) -> Result<Answer, SdkError> {
@@ -1746,11 +1941,139 @@ pub mod widgets {
         })
     }
 
+    /// `register_widget()`.
+    pub fn register(
+        id_base: &str,
+        name: &str,
+        class_name: &str,
+        description: &str,
+        render: u32,
+    ) -> Result<(), SdkError> {
+        super::registering("widgets.register", |state| {
+            let text = |text: &str| alloc::string::String::from(text);
+            state.widgets.push((
+                text(id_base),
+                text(name),
+                text(class_name),
+                text(description),
+                render,
+            ));
+        })
+    }
+
     /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
     pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
         let key = format!("dynamic_sidebar[{}]", index.3);
         live("widgets.dynamic-sidebar", |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
+        })
+    }
+}
+
+pub mod plugin_templates {
+    //! `plugin-templates`: a template is added while registering, the
+    //! theme's parts are `printed`'s `theme-part[header]` and
+    //! `theme-part[footer]`, each with its name's `-{name}` after the kind
+    //! when one is given.
+
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use super::types::SdkError;
+    use super::{live, registering};
+
+    /// `theme-part-kind`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ThemePartKind {
+        /// `get_header()`.
+        Header,
+        /// `get_footer()`.
+        Footer,
+    }
+
+    wire_debug!(ThemePartKind { Header, Footer });
+
+    pub fn add(file: &str, render: u32) -> Result<(), SdkError> {
+        registering("plugin-templates.add", |state| {
+            state.page_templates.push((file.into(), render));
+        })
+    }
+
+    pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        let kind = match kind {
+            ThemePartKind::Header => "header",
+            ThemePartKind::Footer => "footer",
+        };
+        let key = match name {
+            Some(name) => format!("theme-part[{kind}-{name}]"),
+            None => format!("theme-part[{kind}]"),
+        };
+        live("plugin-templates.theme-part", |state| {
+            state.printed.get(&key).cloned().unwrap_or_default()
+        })
+    }
+}
+
+pub mod main_query {
+    //! `main-query`: `main_query` holds the query and what was added.
+
+    use alloc::string::String;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, value};
+    use crate::Value;
+
+    pub fn get(name: &str) -> Result<Wire, SdkError> {
+        live("main-query.get", |state| {
+            let value = state.main_query.vars.get(name);
+            value
+                .cloned()
+                .unwrap_or(Value::Text(String::new()))
+                .__to_wit()
+        })
+    }
+
+    pub fn set(name: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.set", |state| {
+            state.main_query.vars.insert(name.into(), value(wire));
+        })
+    }
+
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        live("main-query.is", |state| {
+            state.main_query.flags.contains(name)
+        })
+    }
+
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[String],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        live("main-query.add-join", |state| {
+            let join = (
+                table.into(),
+                alias.into(),
+                on.into(),
+                columns.to_vec(),
+                left,
+            );
+            state.main_query.joins.push(join);
+        })
+    }
+
+    pub fn add_where(column: &str, compare: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("main-query.add-where", |state| {
+            let condition = (column.into(), compare.into(), value(wire));
+            state.main_query.wheres.push(condition);
+        })
+    }
+
+    pub fn set_orderby(columns: &[(String, bool)]) -> Result<(), SdkError> {
+        live("main-query.set-orderby", |state| {
+            state.main_query.orderby = Some(columns.to_vec());
         })
     }
 }
@@ -1899,6 +2222,35 @@ pub mod headers {
 
     pub fn nocache() -> Result<(), SdkError> {
         live("headers.nocache", |state| state.nocache = true)
+    }
+}
+
+pub mod users {
+    //! `users`: each write kept in `user_writes`, answering the user's ID
+    //! or the code of `user_refused`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    fn kept(call: &str, id: u64, done: String) -> Result<Result<u64, String>, SdkError> {
+        live(call, |state| {
+            state.user_writes.push(done);
+            state.user_refused.clone().map_or(Ok(id), Err)
+        })
+    }
+
+    pub fn update_user(
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, SdkError> {
+        kept("users.update-user", id, format!("update {id} {fields:?}"))
+    }
+
+    pub fn update_login(id: u64, login: &str) -> Result<Result<u64, String>, SdkError> {
+        kept("users.update-login", id, format!("login {id} {login}"))
     }
 }
 

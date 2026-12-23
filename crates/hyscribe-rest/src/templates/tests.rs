@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use hyscribe_phpser::json_encode;
+use hyscribe_phpser::{Value, json_encode};
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers, unhex};
 
 use super::content::hooked;
@@ -125,8 +125,8 @@ fn answers_match_php_over_customised_templates() {
     assert_eq!(replay(golden, custom()), 6 * 42);
 }
 
-/// A template titled after the page its slug names, one a plugin added,
-/// one with a pattern of core's, and the lists that hold them, a theme file
+/// A template titled after the page its slug names, one with a pattern of
+/// core's, and the lists that hold them, a theme file
 /// found by `realpath()`, an empty lookup's fields, global styles naming a
 /// theme file, a route of the templates' not ported, and every write are
 /// answered 501.
@@ -137,10 +137,6 @@ fn what_is_not_ported_answers_501() {
         (
             "GET",
             "/?rest_route=/wp/v2/templates/twentytwentyfive//page-about",
-        ),
-        (
-            "GET",
-            "/?rest_route=/wp/v2/templates/twentytwentyfive//plugged",
         ),
         (
             "GET",
@@ -284,6 +280,7 @@ fn template_of(kind: super::query::Kind, content: &[u8]) -> super::query::Templa
         area: None,
         modified: None,
         date: None,
+        plugin: None,
     }
 }
 
@@ -315,4 +312,313 @@ fn a_template_is_hooked_by_extensions() {
         (first.as_slice(), last.as_slice()),
         (&b"wp_template"[..], &b"wp_template_part"[..])
     );
+}
+
+/// As the administrator, `method` of `target` over `content`.
+fn ask(content: &'static Content, method: &str, target: &str) -> crate::Served {
+    let case = RestCase {
+        who: "administrator".into(),
+        method: method.into(),
+        target: target.into(),
+        flags: String::new(),
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        sent: Vec::new(),
+    };
+    serve_over(content, &case)
+}
+
+/// The JSON of an answer, whose status must be 200.
+fn json_of(served: &crate::Served) -> Value {
+    assert_eq!(
+        served.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&served.body)
+    );
+    hyscribe_phpser::json_decode(&served.body).unwrap()
+}
+
+/// The text at `path` in `value`.
+fn at(value: &Value, path: &[&str]) -> Option<String> {
+    let found = path
+        .iter()
+        .try_fold(value, |value, key| value.get_str(key))?;
+    Some(String::from_utf8_lossy(&found.to_php_string()).into_owned())
+}
+
+/// The slugs of a list.
+fn slugs(list: &Value) -> Vec<String> {
+    let items = list.as_array().unwrap_or_default().iter();
+    items.filter_map(|(_, item)| at(item, &["slug"])).collect()
+}
+
+/// What the test's thread has extensions register, for `run`.
+fn with_registered<T>(run: impl FnOnce() -> T) -> T {
+    use hyscribe_model::block_templates::RegisteredTemplate;
+    let template = |plugin: &str, slug: &str, title: &str, author: &str| RegisteredTemplate {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: title.into(),
+        description: format!("{title} described").into_bytes(),
+        content: b"<!-- wp:post-title /-->".to_vec(),
+        post_types: vec!["product".into()],
+        author: author.into(),
+    };
+    let registered = vec![
+        template("shop", "single-product", "Product", "Shop"),
+        template("other", "single-product", "Other product", "Other"),
+        template("shop", "404", "Missing", "Shop"),
+        template("shop", "index", "Shop index", "Shop"),
+        template("shop", "plain", "Plain registered", "Shop"),
+        template("shop", "my-custom", "Mine registered", "Shop"),
+        RegisteredTemplate {
+            post_types: Vec::new(),
+            ..template("loose", "page-cart", "Cart", "")
+        },
+    ];
+    crate::tests::site::REGISTERED.set(registered);
+    let answer = run();
+    crate::tests::site::REGISTERED.set(Vec::new());
+    answer
+}
+
+/// The registry's templates as `WP_REST_Templates_Controller` answers them:
+/// one of a slug the theme has no file of, under any theme's ID and as
+/// its `source=plugin`, the first of a slug registered twice; a theme file
+/// of a registered slug, which keeps its own; the lists, which hold every
+/// registration, a post type's and the lookup; and no template part.
+#[test]
+fn registered_templates_are_answered() {
+    with_registered(|| {
+        let content = default_install();
+        let get = |target: &str| {
+            json_of(&ask(
+                content,
+                "GET",
+                &format!("/?rest_route=/wp/v2/{target}"),
+            ))
+        };
+        let product = get("templates/twentytwentyfive//single-product&context=edit");
+        let field = |name: &str| at(&product, &[name]).unwrap_or_default();
+        assert_eq!(field("id"), "twentytwentyfive//single-product");
+        assert_eq!(field("source"), "plugin");
+        assert_eq!(field("origin"), "plugin");
+        assert_eq!(at(&product, &["title", "raw"]).unwrap(), "Product");
+        assert_eq!(field("description"), "Product described");
+        assert_eq!(
+            at(&product, &["content", "raw"]).unwrap(),
+            "<!-- wp:post-title /-->"
+        );
+        assert_eq!(product.get_str("has_theme_file"), Some(&Value::Bool(false)));
+        assert_eq!(product.get_str("is_custom"), Some(&Value::Bool(true)));
+        assert_eq!(product.get_str("author"), Some(&Value::Int(0)));
+        assert_eq!(field("author_text"), "Shop");
+        assert_eq!(field("original_source"), "plugin");
+        assert_eq!(field("plugin"), "shop");
+        let elsewhere = get("templates/elsewhere//single-product&context=edit");
+        assert_eq!(elsewhere, product);
+        let source = get("templates/twentytwentyfive//single-product&context=edit&source=plugin");
+        assert_eq!(source, product);
+        // Without a name, its namespace.
+        let cart = get("templates/twentytwentyfive//page-cart");
+        assert_eq!(at(&cart, &["author_text"]).unwrap(), "loose");
+        assert_eq!(at(&cart, &["plugin"]).unwrap(), "loose");
+        let missing = get("templates/twentytwentyfive//404&context=edit");
+        assert_eq!(at(&missing, &["source"]).unwrap(), "theme");
+        assert_eq!(at(&missing, &["title", "raw"]).unwrap(), "Page: 404");
+        assert_eq!(
+            at(&missing, &["author_text"]).unwrap(),
+            "Twenty Twenty-Five"
+        );
+        assert_eq!(at(&missing, &["plugin"]).unwrap(), "shop");
+        let theme = hyscribe_render::theme::twentytwentyfive();
+        let files = file_slugs(&theme, Kind::Template).count();
+        let all = slugs(&get("templates"));
+        let registered = [
+            "single-product",
+            "single-product",
+            "plain",
+            "my-custom",
+            "page-cart",
+        ];
+        assert_eq!(all.len(), files + registered.len(), "{all:?}");
+        assert_eq!(all[files..], registered);
+        let products = slugs(&get("templates&post_type=product"));
+        assert!(
+            products[products.len() - 4..] == registered[..4],
+            "{products:?}"
+        );
+        let posts = slugs(&get("templates&post_type=post"));
+        assert!(
+            !posts.iter().any(|slug| registered.contains(&slug.as_str())),
+            "{posts:?}"
+        );
+        let found = get("templates/lookup&slug=single-product");
+        assert_eq!(
+            at(&found, &["id"]).unwrap(),
+            "twentytwentyfive//single-product"
+        );
+        assert!(!slugs(&get("template-parts")).contains(&"single-product".to_string()));
+        // The template-parts route answers the template of the slug, as
+        // PHP's lookup of a file template does, without the area.
+        let part = get("template-parts/twentytwentyfive//single-product");
+        assert_eq!(at(&part, &["type"]).unwrap(), "wp_template");
+        assert_eq!(at(&part, &["area"]), None);
+        let none = ask(
+            content,
+            "GET",
+            "/?rest_route=/wp/v2/template-parts/twentytwentyfive//nothing",
+        );
+        assert_eq!(none.status, 404);
+        // Saving one as the site's own is not ported.
+        let saved = ask(
+            content,
+            "POST",
+            "/?rest_route=/wp/v2/templates/twentytwentyfive//single-product",
+        );
+        assert_eq!(saved.status, 501);
+    });
+}
+
+/// The template parts of two plugins for `run`.
+fn with_parts<T>(run: impl FnOnce() -> T) -> T {
+    use hyscribe_model::block_templates::RegisteredPart;
+    let part = |plugin: &str, slug: &str, area: &str, author: &str| RegisteredPart {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: format!("{slug} title").into_bytes(),
+        description: format!("{slug} described").into_bytes(),
+        area: area.into(),
+        content: b"<!-- wp:template-part {\"slug\":\"header\"} /-->".to_vec(),
+        author: author.into(),
+    };
+    crate::tests::site::REGISTERED_PARTS.set(vec![
+        part("shop", "checkout-header", "header", "Shop"),
+        part("shop", "mini-cart", "uncategorized", "Shop"),
+        part("shop", "footer", "footer", "Shop"),
+        part("other", "other-part", "footer", ""),
+    ]);
+    let answer = run();
+    crate::tests::site::REGISTERED_PARTS.set(Vec::new());
+    answer
+}
+
+/// A plugin's parts as `WP_REST_Templates_Controller` answers them for a
+/// plugin that adds them through the template filters: of the plugin's
+/// theme, `plugin` sourced and originated, with a theme file of their own,
+/// listed after the theme's parts unless it has the slug, by area; found
+/// by their ID; the plugin's name as the author.
+#[test]
+fn registered_parts_are_answered() {
+    with_parts(|| {
+        let content = default_install();
+        let status =
+            |target: &str| ask(content, "GET", &format!("/?rest_route=/wp/v2/{target}")).status;
+        let get = |target: &str| {
+            json_of(&ask(
+                content,
+                "GET",
+                &format!("/?rest_route=/wp/v2/{target}"),
+            ))
+        };
+        let part = get("template-parts/shop/shop//checkout-header&context=edit");
+        let field = |name: &str| at(&part, &[name]).unwrap_or_default();
+        assert_eq!(field("id"), "shop/shop//checkout-header");
+        assert_eq!(field("theme"), "shop/shop");
+        assert_eq!(field("type"), "wp_template_part");
+        assert_eq!(field("source"), "plugin");
+        assert_eq!(field("origin"), "plugin");
+        assert_eq!(field("area"), "header");
+        assert_eq!(
+            at(&part, &["title", "raw"]).unwrap(),
+            "checkout-header title"
+        );
+        assert_eq!(field("description"), "checkout-header described");
+        assert_eq!(part.get_str("has_theme_file"), Some(&Value::Bool(true)));
+        assert_eq!(part.get_str("wp_id"), Some(&Value::Int(0)));
+        assert_eq!(field("original_source"), "plugin");
+        assert_eq!(field("author_text"), "Shop");
+        assert_eq!(field("status"), "publish");
+        // The theme's own part within it is the theme's.
+        assert!(
+            at(&part, &["content", "raw"])
+                .unwrap()
+                .contains(r#""theme":"twentytwentyfive""#)
+        );
+        let nameless = get("template-parts/other/other//other-part");
+        assert_eq!(at(&nameless, &["author_text"]).unwrap(), "other/other");
+        assert_eq!(at(&nameless, &["area"]).unwrap(), "footer");
+        // A part of another plugin's theme, of the bare namespace or of a
+        // slug it lacks is none, and none is a template's.
+        for missing in [
+            "template-parts/shop/shop//other-part",
+            "template-parts/shop//checkout-header",
+            "template-parts/shop/shop//none",
+            "templates/shop/shop//checkout-header",
+        ] {
+            assert_eq!(status(missing), 404, "{missing}");
+        }
+        // The list, after the theme's parts, which keep the slug `footer`.
+        let theme = hyscribe_render::theme::twentytwentyfive();
+        let files = file_slugs(&theme, Kind::Part).count();
+        let all = slugs(&get("template-parts"));
+        assert_eq!(all.len(), files + 3, "{all:?}");
+        assert_eq!(all[files..], ["checkout-header", "mini-cart", "other-part"]);
+        assert_eq!(all.iter().filter(|slug| *slug == "footer").count(), 1);
+        let footers = slugs(&get("template-parts&area=footer"));
+        assert_eq!(footers.last().unwrap(), "other-part");
+        assert!(!footers.contains(&"checkout-header".to_string()));
+        let asked = slugs(&get("template-parts&area=header"));
+        assert_eq!(asked.last().unwrap(), "checkout-header");
+        // The templates' list holds none.
+        assert!(!slugs(&get("templates")).contains(&"mini-cart".to_string()));
+    });
+}
+
+/// Saved templates of a registered slug take its title and description
+/// when they have none, and come from the extension.
+#[test]
+fn saved_templates_of_a_registered_slug_name_the_extension() {
+    with_registered(|| {
+        let content = custom();
+        let get = |target: &str| {
+            json_of(&ask(
+                content,
+                "GET",
+                &format!("/?rest_route=/wp/v2/templates/{target}"),
+            ))
+        };
+        let plain = get("twentytwentyfive//plain&context=edit");
+        let field = |name: &str| at(&plain, &[name]).unwrap_or_default();
+        assert_eq!(field("source"), "custom");
+        assert_eq!(field("origin"), "plugin");
+        assert_eq!(at(&plain, &["title", "raw"]).unwrap(), "Plain registered");
+        assert_eq!(field("description"), "Plain registered described");
+        assert_eq!(field("original_source"), "plugin");
+        assert_eq!(field("author_text"), "Shop");
+        let mine = get("twentytwentyfive//my-custom&context=edit");
+        assert_eq!(at(&mine, &["title", "raw"]).unwrap(), "My Custom");
+        assert_eq!(
+            at(&mine, &["description"]).unwrap(),
+            "Mine registered described"
+        );
+        let index = get("twentytwentyfive//index&context=edit");
+        assert_eq!(at(&index, &["title", "raw"]).unwrap(), "Index");
+        assert_eq!(at(&index, &["description"]).unwrap(), "My index");
+        assert_eq!(at(&index, &["original_source"]).unwrap(), "plugin");
+        assert_eq!(at(&index, &["plugin"]).unwrap(), "shop");
+    });
+}
+
+/// A saved template of a plugin no longer registered names the theme.
+#[test]
+fn a_saved_template_of_a_plugin_gone_names_the_theme() {
+    let content: &'static Content = Box::leak(Box::new(default_install_with(UNPORTED)));
+    let target = "/?rest_route=/wp/v2/templates/twentytwentyfive//plugged";
+    let plugged = json_of(&ask(content, "GET", target));
+    assert_eq!(at(&plugged, &["original_source"]).unwrap(), "plugin");
+    assert_eq!(at(&plugged, &["author_text"]).unwrap(), "twentytwentyfive");
+    assert!(plugged.get_str("plugin").is_none());
 }

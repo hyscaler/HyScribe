@@ -939,40 +939,36 @@ impl<'w> Write<'w> {
         Ok(row.map(|row| CommentFields::read(&row)))
     }
 
-    /// `get_page_of_comment()`'s count: the top level comments of every
-    /// type on `post` from before `date_gmt` that are approved, or held and
-    /// `unapproved`'s: written by that user, or by the author with that
-    /// email.
+    /// `get_page_of_comment()` counts earlier top level comments, approved
+    /// or held for this commenter. Its `type=all` includes notes and
+    /// reactions, but the plugin's `comments_clauses` still applies.
     pub async fn comments_before(
         &mut self,
         post: u64,
         date_gmt: &str,
         unapproved: Option<Unapproved<'_>>,
     ) -> Result<u64, DbError> {
-        let query = match unapproved {
-            None => self.sql(
-                "SELECT COUNT(*) FROM {prefix}comments WHERE comment_post_ID = ? \
-                 AND comment_parent = 0 AND comment_date_gmt < ? AND comment_approved = '1'",
-            ),
-            Some(Unapproved::User(_)) => self.sql(
-                "SELECT COUNT(*) FROM {prefix}comments WHERE comment_post_ID = ? \
-                 AND comment_parent = 0 AND comment_date_gmt < ? \
-                 AND ( comment_approved = '1' OR ( user_id = ? AND comment_approved = '0' ) )",
-            ),
-            Some(Unapproved::Email(_)) => self.sql(
-                "SELECT COUNT(*) FROM {prefix}comments WHERE comment_post_ID = ? \
-                 AND comment_parent = 0 AND comment_date_gmt < ? \
-                 AND ( comment_approved = '1' \
-                 OR ( comment_author_email = ? AND comment_approved = '0' ) )",
-            ),
-        };
-        let query = query.bind(post).bind(date_gmt);
-        self.count(match unapproved {
-            None => query,
-            Some(Unapproved::User(user)) => query.bind(user),
-            Some(Unapproved::Email(email)) => query.bind(email),
-        })
-        .await
+        let mut sql = Sql::new(
+            "SELECT COUNT(*) FROM {prefix}comments WHERE comment_post_ID = ? \
+             AND comment_parent = 0 AND comment_date_gmt < ? AND comment_type NOT IN ({private}) \
+             AND (comment_approved = '1'",
+        )
+        .and(post)
+        .and(date_gmt);
+        match unapproved {
+            None => {}
+            Some(Unapproved::User(user)) => {
+                sql.push(" OR (user_id = ? AND comment_approved = '0')");
+                sql.bind(Bind::Int(user));
+            }
+            Some(Unapproved::Email(email)) => {
+                sql.push(" OR (comment_author_email = ? AND comment_approved = '0')");
+                sql.bind(Bind::Bytes(email.to_vec()));
+            }
+        }
+        sql.push(")");
+        self.writer.site.expand(&mut sql);
+        self.count(sql.query(&self.writer.prefix)).await
     }
 
     /// `wp_allow_comment()`'s duplicate: a comment not in the trash with
@@ -1106,31 +1102,40 @@ impl<'w> Write<'w> {
         self.count(query.bind(post)).await
     }
 
-    /// `get_comment_count( $post )`'s approved, held, spam, trashed and
-    /// post-trashed comments, notes and reactions left out, of every post for 0, counted
-    /// a status at a time as PHP counts them.
+    /// `wp_notify_moderator()` counts every held comment directly, including
+    /// types omitted by `WP_Comment_Query`.
+    pub async fn comments_waiting(&mut self) -> Result<u64, DbError> {
+        let query = self.sql("SELECT COUNT(*) FROM {prefix}comments WHERE comment_approved = '0'");
+        self.count(query).await
+    }
+
+    /// `get_comment_count( $post )` counts approved, held, spam, trashed and
+    /// post-trashed comments for one post or all posts (0). All five queries
+    /// use the same set of hidden types.
     pub async fn comment_counts(&mut self, post: u64) -> Result<[u64; 5], DbError> {
+        let mut sql = Sql::new(
+            "SELECT COUNT(*) FROM {prefix}comments WHERE comment_approved = ? \
+             AND comment_type NOT IN ({hidden}) AND ( ? = 0 OR comment_post_ID = ? )",
+        );
+        self.writer.site.expand(&mut sql);
         let mut counts = [0; 5];
         let statuses = ["1", "0", "spam", "trash", "post-trashed"];
         for (count, status) in counts.iter_mut().zip(statuses) {
-            let query = self.sql(
-                "SELECT COUNT(*) FROM {prefix}comments WHERE comment_approved = ? \
-                 AND comment_type NOT IN ('note', 'reaction') AND ( ? = 0 OR comment_post_ID = ? )",
-            );
+            let query = sql.clone().query(&self.writer.prefix);
             *count = self.count(query.bind(status).bind(post).bind(post)).await?;
         }
         Ok(counts)
     }
 
-    /// `edit_comment()`'s replies of `parents`, which are not empty, of any
-    /// status, notes and reactions left out: one level of the subtree that moves with a
-    /// comment.
+    /// `edit_comment()` finds one level of replies to `parents` of any
+    /// status, excluding notes, reactions and private types.
     pub async fn comment_child_ids(&mut self, parents: &[u64]) -> Result<Vec<u64>, DbError> {
         let mut sql = Sql::new(
-            "SELECT comment_ID FROM {prefix}comments WHERE comment_type NOT IN ('note', 'reaction') \
+            "SELECT comment_ID FROM {prefix}comments WHERE comment_type NOT IN ({hidden}) \
              AND comment_parent IN (",
         );
         list(&mut sql, parents.iter().copied().map(Bind::Int));
+        self.writer.site.expand(&mut sql);
         let query = sql.query(&self.writer.prefix);
         self.ids(query).await
     }
@@ -1169,6 +1174,44 @@ impl<'w> Write<'w> {
              WHERE ID = ?",
         ));
         self.change(Table::Users, query.bind(id)).await
+    }
+
+    /// `wp_signon()`'s `$wpdb->update()`: user `id`'s `user_activation_key`
+    /// emptied, with no other column or hook.
+    pub async fn clear_activation_key(&mut self, id: u64) -> Result<u64, DbError> {
+        let query = self.sql("UPDATE {prefix}users SET user_activation_key = '' WHERE ID = ?");
+        self.change(Table::Users, query.bind(id)).await
+    }
+
+    /// A login change as the Change Username plugin makes it: `user_login`
+    /// from `old` to `new`, `display_name` to `new` and `user_nicename` to
+    /// `nicename` where they equal `old`, each as the column's collation
+    /// compares.
+    pub async fn rename_user(
+        &mut self,
+        id: u64,
+        old: &[u8],
+        (new, nicename): (&[u8], &[u8]),
+    ) -> Result<(), DbError> {
+        let statements = [
+            (
+                "UPDATE {prefix}users SET user_login = ? WHERE ID = ? AND user_login = ?",
+                new,
+            ),
+            (
+                "UPDATE {prefix}users SET user_nicename = ? WHERE ID = ? AND user_nicename = ?",
+                nicename,
+            ),
+            (
+                "UPDATE {prefix}users SET display_name = ? WHERE ID = ? AND display_name = ?",
+                new,
+            ),
+        ];
+        for (statement, value) in statements {
+            let query = self.sql(statement).bind(value).bind(id).bind(old);
+            self.change(Table::Users, query).await?;
+        }
+        Ok(())
     }
 
     /// `get_userdata()`: the user's login and the columns `wp_insert_user()`

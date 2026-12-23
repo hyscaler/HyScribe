@@ -123,6 +123,20 @@ pub mod hooks {
         run::<P>(hook, args.to_vec(), false);
     }
 
+    /// `has_filter( $hook )`: whether a callback is on the hook, the
+    /// plugin's own or another extension's, as [`filter`] would run them
+    /// (core's are not counted); false where the chain is refused, as in
+    /// `init` or for a sensitive hook the manifest does not name.
+    pub fn has_filter(hook: &str) -> bool {
+        wit::chain(hook).is_ok_and(|(_, links)| !links.is_empty())
+    }
+
+    /// `has_action( $hook )`, as [`has_filter`]: Action Scheduler fails an
+    /// action with no callback rather than completing it.
+    pub fn has_action(hook: &str) -> bool {
+        has_filter(hook)
+    }
+
     /// `current_filter()`.
     pub fn current() -> Option<String> {
         wit::current()
@@ -403,6 +417,9 @@ pub mod blocks {
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends.
 pub mod assets {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use super::SdkError;
     use crate::sys::assets as wit;
     pub use crate::sys::assets::{Asset, AssetKind};
@@ -470,6 +487,45 @@ pub mod assets {
     /// `registered`, `enqueued`, `to_do` or `done`.
     pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
         wit::is(kind, handle, status)
+    }
+
+    /// `wp_register_script_module()`'s arguments (SDK 0.9).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct ScriptModule {
+        /// `$id`, not under `@wordpress/`.
+        pub id: String,
+        /// `$src`, a file of the package's `public/`, empty for none.
+        pub src: String,
+        /// `$deps`: each module's id and whether it is a dynamic import.
+        pub deps: Vec<(String, bool)>,
+        /// `$version`: none for WordPress's, empty for none.
+        pub version: Option<String>,
+        /// `in_footer`, which only a block theme's head tells apart.
+        pub in_footer: bool,
+        /// `fetchpriority`: `auto`, `low` or `high`.
+        pub fetchpriority: String,
+    }
+
+    /// `wp_register_script_module()` (SDK 0.9): a module already registered,
+    /// core's included, stays as it is.
+    pub fn register_module(module: &ScriptModule) -> Result<(), SdkError> {
+        let version = module.version.as_deref();
+        let (id, src) = (&module.id, &module.src);
+        wit::register_module(
+            id,
+            src,
+            &module.deps,
+            version,
+            module.in_footer,
+            &module.fetchpriority,
+        )
+    }
+
+    /// `wp_enqueue_script_module( $id )` (SDK 0.9): a module an extension or
+    /// core registered. A script's `module_dependencies` go through
+    /// [`add_data`], their JSON list as its value.
+    pub fn enqueue_module(id: &str) -> Result<(), SdkError> {
+        wit::enqueue_module(id)
     }
 }
 
@@ -539,6 +595,15 @@ pub mod auth {
     /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails.
     pub fn verify_nonce(nonce: &str, action: &str) -> u8 {
         wit::verify_nonce(nonce, action)
+    }
+
+    /// A `nonce_user_logged_out` filter (SDK 0.9, in a request): a
+    /// visitor's nonces of the actions the manifest's `[capabilities]
+    /// guest_nonces` begins are made and checked for `subject`, their
+    /// session, in place of user 0, as WooCommerce answers its customer's
+    /// ID. One to 64 letters, digits, `_` and `-`, not digits alone.
+    pub fn set_guest_nonce_subject(subject: &str) -> Result<(), crate::SdkError> {
+        wit::set_guest_nonce_subject(subject)
     }
 
     /// A `map_meta_cap` filter (SDK 0.8, in `init`): `capability`, the
@@ -1157,6 +1222,44 @@ pub mod admin {
         wit::add_field(id, title, callback.into(), page, section, args)
     }
 
+    /// `wp_add_dashboard_widget( $widget_id, $widget_name, $callback, null,
+    /// null, $context, $priority )` (SDK 0.9), registered in `init`: a widget
+    /// on the Dashboard of the users who hold `capability`, `widget_id` one
+    /// of the manifest's `[admin] dashboard_widgets`. `context` is `normal`,
+    /// `side`, `column3` or `column4` and `priority` `high`, `core`,
+    /// `default` or `low`, either empty for core's default. The callback
+    /// answers the markup the widget prints.
+    pub fn add_dashboard_widget(
+        widget_id: &str,
+        widget_name: &str,
+        callback: impl Into<u32>,
+        capability: &str,
+        (context, priority): (&str, &str),
+    ) -> Result<(), SdkError> {
+        wit::add_dashboard_widget(
+            widget_id,
+            widget_name,
+            callback.into(),
+            capability,
+            context,
+            priority,
+        )
+    }
+
+    /// `$wp_admin_bar->add_node( array( 'id' => $id, 'parent' => $parent,
+    /// 'title' => $title, 'href' => $href ) )` as an `admin_bar_menu` callback
+    /// of `priority` adds it (SDK 0.9), registered in `init`: an item for
+    /// the users who hold `capability` (empty for any) on `screens`, `front`,
+    /// `admin` or `both`, `id` one of the manifest's `[admin] bar_nodes`.
+    pub fn add_admin_bar_node(
+        (id, parent): (&str, &str),
+        (title, href): (&str, &str),
+        capability: &str,
+        (screens, priority): (&str, i32),
+    ) -> Result<(), SdkError> {
+        wit::add_bar_node(id, parent, title, href, capability, screens, priority)
+    }
+
     /// `settings_fields( $option_group )`: the hidden fields its form sends.
     pub fn settings_fields(option_group: &str) -> Result<Vec<u8>, SdkError> {
         wit::settings_fields(option_group)
@@ -1167,6 +1270,38 @@ pub mod admin {
     /// error page, `message` markup, `title` core's when empty.
     pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
         wit::wp_die(message, title, status)
+    }
+
+    /// `add_settings_error( $setting, $code, $message, $type )` (SDK 0.9):
+    /// `setting` an option the manifest grants or a settings group it
+    /// registered, `kind` `error`, `success`, `warning` or `info`.
+    pub fn add_settings_error(
+        setting: &str,
+        code: &str,
+        message: &str,
+        kind: &str,
+    ) -> Result<(), SdkError> {
+        wit::add_settings_error(setting, code, message, kind)
+    }
+
+    /// `get_settings_errors( $setting )` (SDK 0.9) of this request, the
+    /// setting, code, message and type of each; all of them for `""`.
+    pub fn get_settings_errors(setting: &str) -> Vec<(String, String, String, String)> {
+        wit::get_settings_errors(setting)
+    }
+
+    /// `settings_errors( $setting )` (SDK 0.9): the notices core prints for
+    /// what `get_settings_errors` gives.
+    pub fn settings_errors(setting: &str) -> Vec<u8> {
+        wit::settings_errors(setting)
+    }
+
+    /// `wp_enqueue_media( array( 'post' => $post ) )` (SDK 0.9) in an
+    /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
+    /// pages: the media modal for the page's own scripts, once a request.
+    /// A post the user may not edit is left out of its settings.
+    pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
+        wit::enqueue_media(post)
     }
 
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
@@ -1206,6 +1341,38 @@ pub mod image_sizes {
     /// the list of two positions.
     pub fn add(name: &str, width: u32, height: u32, crop: &Value) -> Result<(), SdkError> {
         wit::add(name, width, height, &crop.__to_wit())
+    }
+}
+
+/// The block templates a plugin registers in `init` (0.9), which a block
+/// theme serves where its template hierarchy names their slug and neither
+/// the theme nor the site's saved templates have it.
+pub mod block_templates {
+    use super::SdkError;
+    use crate::sys::block_templates as wit;
+    pub use crate::sys::block_templates::{PartArgs, TemplateArgs};
+
+    /// `register_block_template( $template_name, $args )`: the name is
+    /// `namespace//slug`, the namespace the extension's id or the folder of
+    /// the plugin it stands in for, the slug one the manifest's
+    /// `[capabilities] block_templates` lists.
+    pub fn register(name: &str, args: &TemplateArgs) -> Result<(), SdkError> {
+        wit::register(name, args)
+    }
+
+    /// `unregister_block_template( $template_name )`.
+    pub fn unregister(name: &str) -> Result<(), SdkError> {
+        wit::unregister(name)
+    }
+
+    /// A template part of `namespace//slug`, which a `core/template-part`
+    /// block of the theme `namespace/namespace` and that slug shows, after
+    /// the site's saved part of it. WordPress has no call for it: a store
+    /// plugin adds its parts through the `get_block_templates` and
+    /// `pre_get_block_file_template` filters. The manifest lists the slug
+    /// under `[capabilities] block_template_parts`.
+    pub fn register_part(name: &str, args: &PartArgs) -> Result<(), SdkError> {
+        wit::register_part(name, args)
     }
 }
 
@@ -1255,7 +1422,7 @@ pub mod rewrite {
     /// `$wp_query->set_404()` and `status_header( 404 )`, on
     /// `template_redirect`: the 404 page is sent.
     pub fn set_404() -> Result<(), SdkError> {
-        wit::set_404()
+        wit::set_not_found()
     }
 }
 
@@ -1611,6 +1778,46 @@ pub mod widgets {
     pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
         wit::registered_sidebars()
     }
+
+    /// `register_widget( $class )` of a `WP_Widget` subclass, in `init`: its
+    /// `id_base` (one of the manifest's `[widgets] registers`), name,
+    /// `classname` and description, and the callback that prints
+    /// `widget( $args, $instance )`. It is handed `$args` (`before_widget`
+    /// with the widget's ID and class filled in, `after_widget`,
+    /// `before_title`, `after_title`, `widget_id` and `widget_name`) and the
+    /// stored instance as arrays, and answers the text the widget prints.
+    pub fn register(
+        id_base: &str,
+        name: &str,
+        class_name: &str,
+        description: &str,
+        render: impl Into<u32>,
+    ) -> Result<(), SdkError> {
+        wit::register(id_base, name, class_name, description, render.into())
+    }
+}
+
+/// A plugin's own page templates.
+pub mod plugin_templates {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::plugin_templates as wit;
+    pub use crate::sys::plugin_templates::ThemePartKind;
+
+    /// A template file of the package, which `template_include` may name
+    /// for a request of the extension's own post types and taxonomies (the
+    /// manifest's `[templates] own`), in `init`, and the callback that
+    /// prints it.
+    pub fn add(file: &str, render: impl Into<u32>) -> Result<(), SdkError> {
+        wit::add(file, render.into())
+    }
+
+    /// `get_header( $name )` and `get_footer( $name )` as the active theme
+    /// prints them, from a plugin's template (`[templates] theme_part`).
+    pub fn theme_part(kind: ThemePartKind, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        wit::theme_part(kind, name)
+    }
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in
@@ -1754,6 +1961,61 @@ pub mod terms {
         append: bool,
     ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
         wit::set_object_terms(object_id, terms, taxonomy, append)
+    }
+}
+
+/// The main query as `pre_get_posts` and the clause filters see it (SDK
+/// 0.9, ADR 0033): `WP_Query`'s methods on it, and typed clauses in place
+/// of `posts_join`'s, `posts_where`'s and `posts_orderby`'s SQL text.
+pub mod main_query {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::main_query as wit;
+
+    /// `$query->get( $name )`: '' for a var not set.
+    pub fn get(name: &str) -> Result<Value, SdkError> {
+        wit::get(name).map(Value::__from_wit)
+    }
+
+    /// `$query->set( $name, $value )`, on `pre_get_posts`.
+    pub fn set(name: &str, value: &Value) -> Result<(), SdkError> {
+        wit::set(name, &value.__to_wit())
+    }
+
+    /// `$query->is_home()` and the others, by name: `is("is_search")`.
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        wit::is(name)
+    }
+
+    /// `JOIN` (`LEFT JOIN` when `left`) of `table`, without the prefix,
+    /// whose column `on` holds post IDs, as `alias` reading `columns`, on
+    /// `posts_join` or `posts_clauses`.
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[&str],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<String> = columns.iter().map(|c| String::from(*c)).collect();
+        wit::add_join(table, alias, on, &columns, left)
+    }
+
+    /// `AND {column} {compare} {value}`, on `posts_where` or `posts_clauses`.
+    pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
+        wit::add_where(column, compare, &value.__to_wit())
+    }
+
+    /// `ORDER BY` in place of core's, on `posts_orderby` or
+    /// `posts_clauses`: each column ascending when its flag is set.
+    pub fn set_orderby(columns: &[(&str, bool)]) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<(String, bool)> = columns
+            .iter()
+            .map(|(column, ascending)| (String::from(*column), *ascending))
+            .collect();
+        wit::set_orderby(&columns)
     }
 }
 

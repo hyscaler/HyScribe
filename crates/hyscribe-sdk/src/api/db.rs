@@ -49,6 +49,25 @@ pub fn truncate(name: &str) -> Result<(), SdkError> {
     wit::truncate_table(name)
 }
 
+/// `SHOW TABLES LIKE $table`: whether a table `[database]` grants is there,
+/// as an upgrade asks before it changes one.
+pub fn table_exists(table: &str) -> Result<bool, SdkError> {
+    wit::table_exists(table)
+}
+
+/// `SHOW COLUMNS FROM $table LIKE $column`: whether a table `[database]`
+/// grants has the column, false for no table.
+pub fn column_exists(table: &str, column: &str) -> Result<bool, SdkError> {
+    wit::column_exists(table, column)
+}
+
+/// `SHOW INDEX FROM $table` of a table `[database]` grants: each index's
+/// name (`PRIMARY` for the primary key), its columns in order and whether it
+/// is unique, in the server's order.
+pub fn indexes(table: &str) -> Result<Vec<(String, Vec<String>, bool)>, SdkError> {
+    wit::indexes(table)
+}
+
 /// Adds an index the manifest's `[database] indexes` declares, named
 /// `table.name`, as a plugin's `ALTER TABLE {$wpdb->comments} ADD INDEX` does,
 /// in `activate` and `upgrade` only: false when it is there already, an error

@@ -265,8 +265,23 @@ impl RenderSite for Reads<'_> {
         })
     }
 
+    fn extension_modules(&self) -> hyscribe_render::site::ExtensionModules {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Default::default, |running| running.theme.modules())
+    }
+
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()
+    }
+
+    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.block_templates())
+    }
+
+    fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.block_template_parts())
     }
 
     fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
@@ -278,16 +293,21 @@ impl RenderSite for Reads<'_> {
         write(self.site, self, Write::Navigation(title, name, content));
     }
 
-    /// Written once: not when the mods keep -1, and not without
-    /// `current_theme`, where PHP names the theme from its headers.
+    /// Written once: not when the mods keep -1, and not without a name for
+    /// the theme: `current_theme`, else the headers' of the embedded theme.
     fn custom_css_post_lookup(&self, stylesheet: &str) {
+        if self.site.writer.is_none() {
+            return;
+        }
         let mods = self.option(&format!("theme_mods_{stylesheet}"));
         let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
         let mods = mods.as_ref().and_then(Value::as_array);
         let kept = mods.is_some_and(custom_css_none_kept);
-        let name = self.option("current_theme");
-        if let (false, Some(name)) = (kept, name) {
-            let name = String::from_utf8_lossy(&name);
+        let name = self
+            .option("current_theme")
+            .map(|name| String::from_utf8_lossy(&name).into_owned());
+        let embedded = (self.site.theme.slug() == stylesheet).then(|| self.site.theme.name());
+        if let (false, Some(name)) = (kept, name.or(embedded)) {
             write(self.site, self, Write::CustomCss(stylesheet, &name));
         }
     }

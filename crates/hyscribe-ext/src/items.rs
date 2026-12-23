@@ -27,18 +27,27 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 34] = [
+const LISTS: &[(&str, List)] = &[
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
+    ("widgets.registers", |g| &mut g.widgets),
+    ("templates.own", |g| &mut g.templates),
+    ("capabilities.block_templates", |g| &mut g.block_templates),
+    ("capabilities.block_template_parts", |g| {
+        &mut g.block_template_parts
+    }),
+    ("templates.pages", |g| &mut g.template_pages),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
     ("taxonomies.read", |g| &mut g.read_taxonomies),
     ("taxonomies.write", |g| &mut g.taxonomies),
     ("rest.namespaces", |g| &mut g.rest),
+    ("rest.own_nonce", |g| &mut g.own_nonce),
+    ("capabilities.guest_nonces", |g| &mut g.guest_nonces),
     ("transients.names", |g| &mut g.transients),
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
@@ -55,6 +64,7 @@ const LISTS: [(&str, List); 34] = [
     ("headers.send", |g| &mut g.send_headers),
     ("options.read", |g| &mut g.read_options),
     ("users.meta", |g| &mut g.user_meta),
+    ("users.write", |g| &mut g.user_writes),
     ("constants.read", |g| &mut g.constants),
     ("uploads.files", |g| &mut g.upload_files),
     ("uploads.folders", |g| &mut g.upload_folders),
@@ -62,15 +72,22 @@ const LISTS: [(&str, List); 34] = [
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
     ("database.indexes", |g| &mut g.database.indexes),
+    ("admin.dashboard_widgets", |g| &mut g.dashboard_widgets),
+    ("admin.bar_nodes", |g| &mut g.bar_nodes),
+    ("admin.core_settings", |g| &mut g.core_settings),
 ];
 
 /// Each flag an item can be.
-const FLAGS: [(&str, Flag); 5] = [
+const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
+    ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("request.client", |g| &mut g.client),
+    ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
+    ("users.login_write", |g| &mut g.login_write),
     ("database.personal", |g| &mut g.database.personal),
+    ("templates.theme_part", |g| &mut g.theme_part),
 ];
 
 /// The lists of the plain hooks, which make the one item [`HOOKS`].
@@ -84,10 +101,10 @@ const PLAIN: [List; 3] = [
 pub fn of(manifest: &Manifest) -> BTreeSet<String> {
     let mut grants = manifest.grants.clone();
     let mut items = BTreeSet::new();
-    for (key, list) in LISTS {
+    for &(key, list) in LISTS {
         items.extend(list(&mut grants).iter().map(|name| format!("{key}:{name}")));
     }
-    for (key, flag) in FLAGS {
+    for &(key, flag) in FLAGS {
         if *flag(&mut grants) {
             items.insert(key.to_owned());
         }
@@ -113,7 +130,7 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 
 /// Each item's heading, as the Plugins screen heads what a plugin asks for,
 /// by the key before its `:`, in the order the screens show them.
-pub const HEADINGS: [(&str, &str); 41] = [
+pub const HEADINGS: &[(&str, &str)] = &[
     (HOOKS, "Hooks"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -124,6 +141,7 @@ pub const HEADINGS: [(&str, &str); 41] = [
     ("taxonomies.write", "Taxonomies it registers"),
     ("taxonomies.read", "Taxonomies it reads"),
     ("rest.namespaces", "REST namespaces"),
+    ("rest.own_nonce", crate::grants::OWN_NONCE),
     ("capabilities.mail", "Mail"),
     ("capabilities.filesystem", "Mail attachments from"),
     ("transients.names", "Transients"),
@@ -145,6 +163,7 @@ pub const HEADINGS: [(&str, &str); 41] = [
     ),
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
+    ("init.reads", "Reads at load"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -156,13 +175,32 @@ pub const HEADINGS: [(&str, &str); 41] = [
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
     ("users.meta", "User meta it reads"),
+    ("users.write", "User fields it writes"),
+    ("users.login_write", "Sign in names it changes"),
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
+    ("widgets.registers", "Widgets it registers"),
+    ("templates.own", "Page templates it may take over"),
+    ("templates.pages", "Pages whose template it may take over"),
+    (
+        "templates.theme_part",
+        "Page templates with the theme's header and footer",
+    ),
+    ("capabilities.block_templates", "Block templates it adds"),
+    (
+        "capabilities.block_template_parts",
+        "Block template parts it adds",
+    ),
+    ("capabilities.guest_nonces", crate::grants::GUEST_NONCES),
+    ("capabilities.salt_hmac", "Signs tokens"),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
     ("database.personal", "Personal data in the database"),
     ("database.indexes", "Indexes it adds to WordPress's tables"),
+    ("admin.dashboard_widgets", "Dashboard widgets it adds"),
+    ("admin.bar_nodes", "Admin bar items it adds"),
+    ("admin.core_settings", "Core settings screens it adds to"),
     (LIMITS, "Limits"),
 ];
 
@@ -184,11 +222,23 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         }
         "capabilities.mail" => "wp_mail()".into(),
         "request.client" => "the client's address, user agent and referer".into(),
+        "init.reads" => "its own transients and tables, as it loads".into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
         }
         "users.logins" => "sign in names".into(),
+        "users.write" => format!("{name} of any user"),
+        "users.login_write" => crate::grants::LOGIN_WRITE.into(),
+        "templates.pages" => format!("the page the option {name} holds, once you approve it"),
+        "templates.theme_part" => {
+            "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+        }
+        "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
+        "rest.own_nonce" => {
+            let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
+            format!("{name}: its nonce {action} in place of X-WP-Nonce")
+        }
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -219,15 +269,18 @@ pub const ESCALATING: [&str; 7] = [
 ];
 
 /// Whether `item` is shown unchecked while pending, as one that sends data
-/// out, reads who is asking, writes WordPress's tables or changes who is
-/// logged in and what they may do (ADR 0032); every other is shown checked.
+/// out, reads who is asking, writes WordPress's tables, changes who is
+/// logged in and what they may do, or signs with the site's salts (ADR
+/// 0032); every other is shown checked.
 /// `holds` answers whether the site's role holds a capability, for a copy
 /// of the administrator or of any role holding one of [`ESCALATING`].
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | "http.hosts" => true,
+        "hooks.sensitive" | "http.hosts" | "templates.pages" | "rest.own_nonce" => true,
+        "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "users.write" | "users.login_write" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -315,7 +368,7 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
         plugin_file: source.plugin_file.clone(),
         ..Grants::default()
     };
-    for (key, list) in LISTS {
+    for &(key, list) in LISTS {
         let kept = list(&mut source)
             .iter()
             .filter(|name| approved.contains(&format!("{key}:{name}")))
@@ -323,8 +376,17 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
             .collect::<Vec<_>>();
         list(&mut grants).extend(kept);
     }
-    for (key, flag) in FLAGS {
+    for &(key, flag) in FLAGS {
         *flag(&mut grants) = *flag(&mut source) && approved.contains(key);
+    }
+    // Its own nonce keeps the user only on a namespace it may serve, and
+    // the nonce's action goes with the namespaces that use it.
+    let served = grants.rest.clone();
+    grants
+        .own_nonce
+        .retain(|namespace| served.contains(namespace));
+    if !grants.own_nonce.is_empty() {
+        grants.nonce_action = source.nonce_action.clone();
     }
     if approved.contains(HOOKS) {
         for list in PLAIN {
@@ -338,6 +400,12 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     let sensitive = grants.clone();
     grants.actions.retain(|hook| !sensitive.is_sensitive(hook));
     grants.filters.retain(|hook| !sensitive.is_sensitive(hook));
+    // A page's option is one the extension owns, which `Grants::check`
+    // asks of the manifest: with the option withheld the page goes too.
+    let owned = grants.options.clone();
+    grants
+        .template_pages
+        .retain(|option| owned.contains(option));
     // The one grant that needs another: what `Grants::check` refuses is
     // never left standing, so reading `users` goes with `[users] profiles`.
     if grants.reads_users_unseen() {
@@ -376,11 +444,21 @@ fn every_field(grants: Grants, tables: Tables) {
         post_writes: _,
         hosts: _,
         client: _,
+        init_reads: _,
         profiles: _,
         logins: _,
+        widgets: _,
+        templates: _,
+        template_pages: _,
+        page_ids: _,
+        theme_part: _,
         user_meta: _,
+        user_writes: _,
+        login_write: _,
         hash_schemes: _,
         image_sizes: _,
+        block_templates: _,
+        block_template_parts: _,
         database: _,
         read_options: _,
         cookies: _,
@@ -391,6 +469,13 @@ fn every_field(grants: Grants, tables: Tables) {
         script_cookies: _,
         read_headers: _,
         send_headers: _,
+        own_nonce: _,
+        nonce_action: _,
+        guest_nonces: _,
+        salt_hmac: _,
+        dashboard_widgets: _,
+        bar_nodes: _,
+        core_settings: _,
         plugin_file: _,
     } = grants;
     let Tables {

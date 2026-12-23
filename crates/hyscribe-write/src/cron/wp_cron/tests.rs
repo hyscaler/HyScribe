@@ -21,7 +21,7 @@ const FIRST: i64 = 1_793_088_496;
 /// The default install afresh in `wordpress_saves`, after `sql`.
 async fn saves(sql: &[&str]) -> Writer {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -121,7 +121,7 @@ async fn a_run_shows_to_the_next_read() {
     let uploads = tempfile_dir();
     let writer = saves(&[]).await;
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let db = hyscribe_db::Db::connect(&config).await.unwrap();
@@ -343,7 +343,7 @@ async fn database_errors_stop_a_run() {
     let _saves = SAVES.lock().await;
     let uploads = tempfile_dir();
     let missing = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         prefix: hyscribe_config::Prefix::new("missing_").unwrap(),
         ..hyscribe_testkit::fixture_database()
     };

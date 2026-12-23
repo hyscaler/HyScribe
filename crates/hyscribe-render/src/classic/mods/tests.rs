@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The mods' own logic; `hyscribe-http`'s tests check the tags that read
+//! them against PHP's answers (`reference/theme-tags`) and the writes
+//! against the write oracle.
+
+use std::collections::HashMap;
+
+use hyscribe_model::{Post, PostQuery, Term};
+use hyscribe_testkit::hooks::recorded;
+
+use super::*;
+
+/// Options only.
+#[derive(Default)]
+struct Options(HashMap<&'static str, &'static [u8]>);
+
+impl Site for Options {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.get(name).map(|value| value.to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+}
+
+fn site(options: &[(&'static str, &'static [u8])]) -> Options {
+    Options(options.iter().copied().collect())
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn array(pairs: &[(&str, Value)]) -> Value {
+    let pairs = pairs
+        .iter()
+        .map(|(key, value)| (Key::from_php_string(key.as_bytes().to_vec()), value.clone()));
+    Value::Array(pairs.collect())
+}
+
+/// The mods `stored` read, as `theme_mods_t`.
+fn with_mods(stored: &'static [u8]) -> Mods {
+    let site = site(&[("theme_mods_t", stored), ("siteurl", b"http://s.test")]);
+    Mods::read(&site, ("p", "t")).unwrap()
+}
+
+/// `get_theme_mods()`: an option that is not an array reads as none, and
+/// mods kept under the theme's name are not ported.
+#[test]
+fn mods_are_read_as_php_reads_them() {
+    assert_eq!(with_mods(b"s:1:\"x\";").entries(), &[][..]);
+    assert_eq!(with_mods(b"b:0;").entries(), &[][..]);
+    assert_eq!(with_mods(b"N;").entries(), &[][..]);
+    assert_eq!(with_mods(b"not serialized").entries(), &[][..]);
+    assert_eq!(with_mods(b"a:1:{i:0;}").entries(), &[][..]);
+    assert_eq!(with_mods(b"a:1:{s:1:\"a\";i:1;}").entries().len(), 1);
+    let none = site(&[("current_theme", b"T")]);
+    assert_eq!(Mods::read(&none, ("p", "t")).unwrap().entries(), &[][..]);
+    let legacy = site(&[("current_theme", b"T"), ("mods_T", b"a:0:{}")]);
+    assert_eq!(Mods::read(&legacy, ("p", "t")), Err(Unserved));
+    let kept = site(&[
+        ("theme_mods_t", b"a:0:{}"),
+        ("mods_T", b"a:0:{}"),
+        ("current_theme", b"T"),
+    ]);
+    assert!(Mods::read(&kept, ("p", "t")).is_ok());
+    let mut mods = with_mods(b"a:0:{}");
+    mods.written(vec![(Key::Int(1), Value::Int(2))]);
+    assert_eq!(mods.entries(), &[(Key::Int(1), Value::Int(2))][..]);
+}
+
+/// `get_theme_mod()`: a mod set, else its default with the directory
+/// URIs for a `sprintf()` pattern, through the filters; `site_logo` comes
+/// before the custom logo.
+#[test]
+fn mods_answer_with_their_defaults() {
+    let mods = with_mods(b"a:2:{s:1:\"a\";s:1:\"x\";s:11:\"custom_logo\";i:5;}");
+    let plain = site(&[]);
+    let get = |name: &str, default: &str| mods.get(&plain, name, text(default));
+    assert_eq!(get("a", "d"), Ok(text("x")));
+    assert_eq!(get("b", "d"), Ok(text("d")));
+    let uris = "http://s.test/wp-content/themes/p|http://s.test/wp-content/themes/t";
+    assert_eq!(get("b", "%1$s|%2$s"), Ok(text(uris)));
+    assert_eq!(get("b", "%s|%s%"), Ok(text(uris)));
+    assert_eq!(
+        get("b", "%s%%"),
+        Ok(text("http://s.test/wp-content/themes/p%"))
+    );
+    assert_eq!(
+        get("b", "%s%\n"),
+        Ok(text("http://s.test/wp-content/themes/p\n"))
+    );
+    assert_eq!(get("b", "%3$s"), Err(Unserved));
+    assert_eq!(get("b", "%2s"), Err(Unserved));
+    assert_eq!(get("b", "%%s %$s 50%"), Ok(text("%%s %$s 50%")));
+    assert_eq!(get("custom_logo", ""), Ok(Value::Int(5)));
+    let logo = site(&[("site_logo", b"9")]);
+    assert_eq!(mods.get(&logo, "custom_logo", Value::Null), Ok(text("9")));
+    assert_eq!(mods.get(&logo, "a", Value::Null), Ok(text("x")));
+    let (filtered, fired) = recorded(&[("theme_mod_b", text("f"))], || get("b", "d"));
+    assert_eq!(filtered, Ok(text("f")));
+    assert_eq!(fired.last().unwrap().0, "theme_mod_b");
+}
+
+/// The theme's directory URIs go through `theme_root_uri` and the
+/// directory filters, the slug encoded but for its slashes.
+#[test]
+fn directory_uris_take_their_filters() {
+    let plain = site(&[("siteurl", b"http://s.test")]);
+    let (uri, fired) = recorded(&[], || {
+        directory_uri(&plain, "a b/c", "template_directory_uri")
+    });
+    assert_eq!(uri, b"http://s.test/wp-content/themes/a%20b/c");
+    let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
+    assert_eq!(hooks, ["theme_root_uri", "template_directory_uri"]);
+}
+
+/// `set_theme_mod()` and `remove_theme_mod()` give the mods to write, the
+/// new value through `pre_set_theme_mod_{$name}`; the custom logo, and the
+/// last mod of a theme with one, are not ported.
+#[test]
+fn mods_change_as_php_changes_them() {
+    let mut mods = with_mods(b"a:2:{s:1:\"a\";s:1:\"x\";i:7;N;}");
+    let (set, fired) = recorded(&[], || mods.set("a", text("y")));
+    let set = set.unwrap();
+    assert_eq!(fired[0].2, [text("x")]);
+    assert_eq!(
+        set,
+        array(&[("a", text("y")), ("7", Value::Null)])
+            .as_array()
+            .unwrap()
+    );
+    let added = mods.set("7", text("s")).unwrap();
+    assert_eq!(added.len(), 2);
+    let (new, fired) = recorded(&[], || mods.set("n", Value::Int(1)));
+    assert_eq!(new.unwrap().len(), 3);
+    assert_eq!(fired[0].2, [Value::Bool(false)]);
+    assert_eq!(mods.set("custom_logo", Value::Int(1)), Err(Unserved));
+    assert_eq!(mods.remove("none", false), Ok(None));
+    assert_eq!(mods.remove("7", false), Ok(None));
+    let removed = mods.remove("a", false).unwrap().unwrap();
+    assert_eq!(removed, array(&[("7", Value::Null)]).as_array().unwrap());
+    mods.written(array(&[("a", text("x"))]).as_array().unwrap().to_vec());
+    assert_eq!(mods.remove("a", false), Ok(Some(Vec::new())));
+    assert_eq!(mods.remove("a", true), Err(Unserved));
+    mods.written(
+        array(&[("custom_logo", Value::Int(1)), ("b", text("y"))])
+            .as_array()
+            .unwrap()
+            .to_vec(),
+    );
+    assert_eq!(mods.remove("custom_logo", false), Err(Unserved));
+    assert!(mods.remove("b", true).unwrap().is_some());
+}
+
+/// `body_class()`'s custom background: a color other than the default, or
+/// an image.
+#[test]
+fn custom_background_needs_a_change() {
+    let plain = site(&[]);
+    let defaults = || (text("d1e4dd"), text(""));
+    let same = with_mods(b"a:1:{s:16:\"background_color\";s:6:\"d1e4dd\";}");
+    assert_eq!(same.custom_background(&plain, defaults()), Ok(false));
+    let white = with_mods(b"a:1:{s:16:\"background_color\";s:3:\"fff\";}");
+    assert_eq!(white.custom_background(&plain, defaults()), Ok(true));
+    let image = with_mods(b"a:1:{s:16:\"background_image\";s:5:\"i.png\";}");
+    assert_eq!(image.custom_background(&plain, defaults()), Ok(true));
+    let none = with_mods(b"a:0:{}");
+    assert_eq!(none.custom_background(&plain, defaults()), Ok(false));
+    let pattern = (text("d1e4dd"), text("%s/i.png"));
+    assert_eq!(none.custom_background(&plain, pattern), Ok(true));
+    let bad = (text("d1e4dd"), text("%3$s"));
+    assert_eq!(none.custom_background(&plain, bad), Err(Unserved));
+    let bad = (text("%3$s"), text(""));
+    assert_eq!(none.custom_background(&plain, bad), Err(Unserved));
+}

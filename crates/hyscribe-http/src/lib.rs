@@ -255,10 +255,14 @@ fn mail_off() -> hyscribe_mail::Mailer {
 /// built with them.
 type Styled = (String, Option<Vec<u8>>, Arc<Theme>);
 
-/// A classic theme's `theme.json` if it has one, the site's global styles
-/// and its theme supports, and the global styles built from them.
+/// A classic theme's `theme.json` if it has one, and its parent's.
+type ThemeJsons = (Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// A classic theme's `theme.json` if it has one and its parent's, the
+/// site's global styles and its theme supports, and the global styles
+/// built from them.
 type ClassicStyled = (
-    Option<Vec<u8>>,
+    ThemeJsons,
     Option<Vec<u8>>,
     Vec<hyscribe_phpser::Value>,
     Arc<theme::GlobalStyles>,
@@ -426,7 +430,23 @@ impl Site {
             waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
+        site.keep_comment_types_private();
         Ok(site)
+    }
+
+    /// Tells the database layer which comment types the active plugins keep
+    /// private (`[comments] private_types`), so every list, feed, count and
+    /// query of comments leaves them out as it leaves out notes.
+    fn keep_comment_types_private(&self) {
+        let Some(runtime) = &self.extensions else {
+            return;
+        };
+        let stored = self.options.get("active_plugins").map(Vec::as_slice);
+        let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
+        let kept = runtime.private_comment_types(&extensions::files(&listed));
+        if self.db.private_comment_types() != kept {
+            self.db.set_private_comment_types(&kept);
+        }
     }
 
     /// The theme `slug` with its newest published `wp_global_styles` post,
@@ -1609,8 +1629,17 @@ async fn page(
         let multipart = (uploads::takes_upload(&inner) || package)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
+        // A multipart POST to an extension's page, read as the front end's.
+        let held = match (post, multipart.is_some(), admin::takes_page_form(&inner)) {
+            (true, false, true) => extensions::form(&site, &headers, &body),
+            _ => None,
+        };
         let (form, files) = match multipart {
             Some((form, files)) => (Some(form), files),
+            None if held.is_some() => {
+                let form = held.as_ref().map(|(form, _, _)| form.clone());
+                (form, Vec::new())
+            }
             None => {
                 // `$_POST`, unless the body is one only PHP reads.
                 let form = if post {
@@ -1623,7 +1652,8 @@ async fn page(
                 (read.then_some(form), Vec::new())
             }
         };
-        return admin::respond(&site, inner, headers, (post, peer), (form, files)).await;
+        let held = held.map(|(_, files, uploads)| (files, uploads));
+        return admin::respond(&site, inner, headers, (post, peer), (form, files, held)).await;
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.
     let original = uri.clone();
@@ -2023,8 +2053,11 @@ fn begun(
     asked: &Asked<'_>,
     headers: &HeaderMap,
 ) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+    // `WP::handle_404()` leaves a feed with no posts alone (`is_feed()`), so
+    // only a feed PHP answers 404 for is one, whatever the query found.
     let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        Outcome::Page(page) => page.request.not_found,
+        Outcome::Feed(_, feed) => feed.not_found,
         _ => false,
     };
     let status = error_status(asked.query);
@@ -2576,7 +2609,21 @@ fn render_page(
         running
             .theme
             .begin((site, request), files, (title, Some(global)));
-        lossy(&running.theme.end(running.request.render(file))?)
+        // `template_include`: an extension's own template for a request of
+        // its own post type or taxonomy, or of the page the administrator
+        // approved for one of its options, read as the request stands.
+        let mut queried = queried(request);
+        if queried.page.is_some() {
+            for name in running.request.page_options() {
+                let held = hyscribe_render::site::Site::option(&reads, &name);
+                queried.options.extend(held.map(|held| (name, held)));
+            }
+        }
+        let printed = match running.request.template_include(file, &queried) {
+            Some(included) => running.request.render_template(&included),
+            None => running.request.render(file),
+        };
+        lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
@@ -2624,6 +2671,44 @@ fn render_page(
     Ok(document)
 }
 
+/// What the template loader's request is of, for an extension's page
+/// template: the post type of a post or of a post type's archive, the
+/// taxonomy of a term archive of an extension's, and the ID of a published
+/// page, whose options the caller reads.
+fn queried(request: &Request) -> hyscribe_ext::Queried {
+    let single = request.singular.then(|| request.posts.first());
+    let single = single.flatten();
+    match &request.archive {
+        Some(Archive::PostType(name, _)) => hyscribe_ext::Queried {
+            post_type: Some(name.clone()),
+            ..Default::default()
+        },
+        Some(Archive::Custom(taxonomy, _, _)) => hyscribe_ext::Queried {
+            taxonomy: Some(taxonomy.clone()),
+            ..Default::default()
+        },
+        _ => hyscribe_ext::Queried {
+            post_type: single.map(|post| post.post_type.clone()),
+            page: single
+                .filter(|post| post.post_type == "page" && post.status == "publish")
+                .map(|post| post.id),
+            ..Default::default()
+        },
+    }
+}
+
+/// A classic theme's `theme.json` in its package's `public/`, and its
+/// parent's when it is a child.
+fn theme_jsons(themes: &std::path::Path, (stylesheet, template): (&str, &str)) -> ThemeJsons {
+    let read = |slug: &str| std::fs::read(themes.join(slug).join("public/theme.json")).ok();
+    let parent = if template == stylesheet {
+        None
+    } else {
+        read(template)
+    };
+    (read(stylesheet), parent)
+}
+
 /// The global styles of the active classic theme: its `theme.json`, if its
 /// package's `public/` has one, the site's own for it and its supports.
 fn classic_global_styles(
@@ -2632,8 +2717,7 @@ fn classic_global_styles(
     running: &extensions::Running,
 ) -> Arc<theme::GlobalStyles> {
     let stylesheet = site.option("stylesheet");
-    let path = running.themes.join(&stylesheet).join("public/theme.json");
-    let json = std::fs::read(path).ok();
+    let json = theme_jsons(&running.themes, (&stylesheet, &site.option("template")));
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
     let user = posts.into_iter().next().map(|post| post.content);
     let supports = theme::THEME_SUPPORTS.map(|feature| running.theme.theme_support(feature));
@@ -2646,7 +2730,8 @@ fn classic_global_styles(
         return global.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
-    let global = theme::classic_global_styles(json.as_deref(), user.as_deref(), &support);
+    let files = (json.0.as_deref(), json.1.as_deref());
+    let global = theme::classic_global_styles(files, user.as_deref(), &support);
     let global = Arc::new(global);
     *built = Some((json, user, supports.to_vec(), global.clone()));
     global
@@ -3596,7 +3681,7 @@ async fn list(
     site: &Site,
     query: &HashMap<String, String>,
     feed: bool,
-    (post_query, terms): (PostQuery, Resolved),
+    (mut post_query, terms): (PostQuery, Resolved),
     posts_page: Option<u64>,
 ) -> Result<(Page, Option<Post>), DbError> {
     let term_archive = terms.archive;
@@ -3606,11 +3691,26 @@ async fn list(
     let search = shown_search(query).filter(|_| !blog);
     let search = search.as_ref();
     let date = date_query(query);
-    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it.
+    let dated = date.archive && !blog;
+    let paging = Paging::of(query);
+    let flags = extensions::main_query::Flags {
+        feed,
+        search: search.is_some(),
+        paged: paging.is_paged(),
+        front: site.posts_on_front(),
+        date: dated,
+        archive: term_archive.is_some(),
+        kinds: archive_kinds(
+            term_archive.as_ref(),
+            dated.then_some(date.kind.as_ref()).flatten(),
+        ),
+    };
+    let clauses = extensions::main_query::change(site, query, &flags, &mut post_query).await?;
+    // `error=404`: the 404 page, but `handle_404()` sends no 404 for it; the
+    // query's hooks have run first, as PHP's `get_posts()` runs them.
     if date.invalid {
         return Ok((error_404(site, feed), None));
     }
-    let dated = date.archive && !blog;
     let posts_page = async {
         match posts_page {
             Some(id) => site.db.post(id).await,
@@ -3618,13 +3718,12 @@ async fn list(
         }
     };
     let (posts, found, posts_page) = tokio::join!(
-        site.db.posts(&post_query),
-        site.db.count_posts(&post_query),
+        site.db.main_posts(&post_query, clauses.as_ref()),
+        site.db.count_main_posts(&post_query, clauses.as_ref()),
         posts_page
     );
     let (posts, found, posts_page) = posts
         .and_then(|posts| found.and_then(|found| posts_page.map(|page| (posts, found, page))))?;
-    let paging = Paging::of(query);
     let term = match &term_archive {
         Some(Archive::Term(_, term)) => term.as_ref(),
         _ => None,
@@ -3735,6 +3834,29 @@ async fn list(
         hidden: false,
     };
     Ok((page, posts_page))
+}
+
+/// The conditional tags of an archive's own kind: `is_category`, `is_tag`,
+/// `is_tax` or `is_author`, and of a date archive's `is_year`, `is_month`
+/// or `is_day`.
+fn archive_kinds(term_archive: Option<&Archive>, date: Option<&Archive>) -> Vec<&'static str> {
+    let kind = |archive: &Archive| match archive {
+        Archive::Term(Taxonomy::Category, _) => Some("is_category"),
+        Archive::Term(Taxonomy::Tag, _) => Some("is_tag"),
+        Archive::Term(Taxonomy::Format, _) => Some("is_tax"),
+        Archive::Author(..) => Some("is_author"),
+        Archive::Year => Some("is_year"),
+        Archive::Month => Some("is_month"),
+        Archive::Day => Some("is_day"),
+        Archive::PostType(..) => Some("is_post_type_archive"),
+        Archive::Custom(..) => Some("is_tax"),
+        Archive::Date => None,
+    };
+    term_archive
+        .into_iter()
+        .chain(date)
+        .filter_map(kind)
+        .collect()
 }
 
 /// The templates the template loader tries for a list page, in its order:

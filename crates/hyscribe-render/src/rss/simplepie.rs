@@ -427,7 +427,7 @@ impl Feed<'_> {
     }
 
     /// `get_link()`: the feed's first alternate link.
-    fn link(&self) -> Option<Vec<u8>> {
+    pub(super) fn link(&self) -> Option<Vec<u8>> {
         for ns in [ATOM_10, ATOM_03] {
             for (_, link) in self
                 .channel_tags(ns, b"link")

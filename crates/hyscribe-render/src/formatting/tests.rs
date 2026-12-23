@@ -741,6 +741,9 @@ fn illegal_logins_read_as_php_reads_them() {
     assert!(listed(text("single"), "SINGLE") && !listed(text("single"), "other"));
     assert!(listed(Value::Int(7), "7") && !listed(Value::Bool(false), "x"));
     assert!(!listed(Value::Null, "x") && !listed(Value::Array(vec![]), "x"));
+    // `(array) null` is no list at all, so no empty login either, where
+    // `false` makes a list of an empty string.
+    assert!(!listed(Value::Null, "") && listed(Value::Bool(false), ""));
     // With no extension attached nothing is listed.
     assert!(!illegal_user_login(b"admin"));
 }

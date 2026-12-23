@@ -79,6 +79,14 @@ impl Classic {
     pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
         self.autop_restored = renderer.autop_restored;
         self.unique_id = renderer.unique_id;
+        // Only the core blocks' own: the loaded block theme's `-theme`
+        // handles and its blocks' stylesheets are not a classic theme's.
+        let core = crate::theme::core_style_handles();
+        for handle in &renderer.assets.styles {
+            if core.contains(handle) && !self.block_styles.contains(handle) {
+                self.block_styles.push(handle.clone());
+            }
+        }
     }
 
     /// The conditional tags of the global post.

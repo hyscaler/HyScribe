@@ -48,7 +48,34 @@ $three = array(
 		'array_version' => 3,
 	),
 );
-foreach ( array( 'w84all' => $all, 'w84three' => $three ) as $variant => $options ) {
+// The states of reference/widgets/saves.list: a sidebar the theme registers
+// that no widget list has, the widgets the theme had when it was last
+// active, a null instance, one that is text, and inactive widgets no class has, a sidebar
+// that is no list, and lists without the inactive widgets.
+$gone = array(
+	'sidebars_widgets' => array(
+		'wp_inactive_widgets' => array( 'block-6' ),
+		'old-sidebar' => array( 'block-2', 'gone-3', 'block-3' ),
+		'empty-sidebar' => array(),
+		'array_version' => 3,
+	),
+);
+$mods = array(
+	'theme_mods_hyscribe-theme' => array( 'custom_css_post_id' => -1, 'sidebars_widgets' => array( 'time' => 1, 'data' => array( 'sidebar-1' => array( 'block-4', 'block-5' ), 'wp_inactive_widgets' => array( 'block-2' ) ) ) ),
+	'sidebars_widgets' => array( 'wp_inactive_widgets' => array( 'block-4', 'block-6' ), 'sidebar-1' => array(), 'array_version' => 3 ),
+);
+$odd = array(
+	'widget_block' => array( 2 => null, '_multiwidget' => 1, 3 => array( 'content' => 'last' ) ),
+	'widget_text' => array( '_multiwidget' => 1, 2 => array( 'text' => 'x' ) ),
+	'sidebars_widgets' => array( 'wp_inactive_widgets' => array( 4 => 'block-3', 7 => 'nodash', 8 => 'gone-3', 9 => 'text-x-2' ), 'sidebar-1' => array( 'block-2' ), 'array_version' => 3 ),
+);
+$string = array(
+	'widget_block' => array( 2 => 'x', '_multiwidget' => 1 ),
+	'sidebars_widgets' => array( 'wp_inactive_widgets' => array( 'block-2' ), 'array_version' => 3 ),
+);
+$text = array( 'widget_rss' => 'x', 'sidebars_widgets' => array( 'wp_inactive_widgets' => array(), 'sidebar-1' => 'x', 'array_version' => 3 ) );
+$bare = array( 'sidebars_widgets' => array( 'sidebar-1' => array( 'block-2' ), 'array_version' => 3 ) );
+foreach ( array( 'w84all' => $all, 'w84three' => $three, 'saves-gone' => $gone, 'saves-mods' => $mods, 'saves-odd' => $odd, 'saves-string' => $string, 'saves-text' => $text, 'saves-bare' => $bare ) as $variant => $options ) {
 	foreach ( $options as $name => $value ) {
 		echo $variant, "\t", $name, "\t", bin2hex( serialize( $value ) ), "\n";
 	}

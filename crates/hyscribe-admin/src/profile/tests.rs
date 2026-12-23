@@ -287,6 +287,15 @@ fn a_profile_with_passwords_to_repair_is_not_ported() {
     assert!(profile(&plain, &EditArgs::default(), &request).is_some());
 }
 
+/// A form shown again after a refused save needs the profile to be
+/// showable: not over HTTPS with passwords PHP would repair.
+#[test]
+fn the_form_of_passwords_to_repair_is_not_shown_again() {
+    assert!(!form_renders(&Role("psslnouuid:administrator"), 1));
+    assert!(form_renders(&Role("pnouuid:administrator"), 1));
+    assert!(form_renders(&Role("psslnouuid:administrator"), 2));
+}
+
 /// Edit User's toolbar offers View User only while author archives are on.
 #[test]
 fn view_user_needs_author_archives() {

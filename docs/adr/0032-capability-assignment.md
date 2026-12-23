@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17 and 2026-12-20
+- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20 and 2026-12-22
 - Date: 2026-12-15
 
 ## Context
@@ -24,7 +24,7 @@ The owner decided capability assignment by the site's owner, in three parts: app
 A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
 
 - `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
-- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `database.personal`
+- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `init.reads`, `users.profiles`, `users.logins`, `users.login_write`, `database.personal`
 - `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
 - `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
 
@@ -67,12 +67,20 @@ Each item, refused:
 | `roles.copy_from` | `roles::add_from` and `roles::sync` from it answer false and change nothing (amendment 2026-12-17) |
 | `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
+| `init.reads` | `transients::get` and `db::query` in `init` answer `failed` as they always did there ("runs in a request, not in init") |
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
+| `users.write:<field>` | `users::wp_update_user` naming the field answers `denied` and writes nothing (SDK 0.9) |
+| `users.login_write` | `users::update_login` answers `denied`; no login changes and no session ends (SDK 0.9) |
 | `constants.read` | `constant()` of it answers `denied`, as for a constant the manifest does not name |
 | `uploads.files`, `uploads.folders` | `uploads::copy_file`, `insert_attachment` and `protect_folder` of it answer `denied`; nothing is written |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
+| `widgets.registers` | `widgets::register` of the `id_base` answers success and drops the registration; every saved `id_base-N` is skipped by `dynamic_sidebar()`, as PHP skips the widgets of a plugin that is not active |
+| `templates.own` | `plugin_templates::add` of the file answers success and drops it, so a `template_include` answer naming it leaves the theme's template, as PHP's loader includes the theme's when the plugin is not active |
+| `templates.theme_part` | `plugin_templates::theme_part` answers `denied`; a template that includes the theme's header and footer prints without them |
+| `capabilities.block_templates` | `register_block_template()` of the slug answers success and the template is not registered, so the theme's own template of the slug, or the next of the hierarchy, is served |
+| `capabilities.block_template_parts` | `block_templates::register_part()` of the slug answers success and the part is not registered, so no block of the plugin's theme shows it |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
 | `database.personal` | the personal columns are left out of the derived tables, as without the grant today |
@@ -133,7 +141,7 @@ Following ADR 0008: wp-admin's markup and classes, under `/hs-admin/`, URLs with
 
 - **Plugins screen.** Each extension's row gets the row actions `Permissions` and `Roles` (through `plugin_action_links`, as a PHP plugin adds its `Settings` link). HyScribe's part of the row says how many items are refused and how many are pending, instead of today's whole list, which moves to the permissions screen
 - **Permissions** (`/hs-admin/plugin-permissions?plugin=<file>`): `div.wrap`, `h1` "Permissions for <name>", then one `table.form-table` section per kind, the headings as `Grants::listed` names them ("Options", "Sends requests to", "Tables it writes"). Each row is a `fieldset` of checkboxes, one an item, each with its description and a `p.description` for core tables and personal data in words, as ADR 0025 words them. Mandatory items are checked and `disabled`, with "Required by this plugin". Sensitive hooks are in their own section inside `div.notice.notice-warning.inline` with ADR 0022's warning. Pending items carry `span.update-plugins`' count style beside the section heading. The form ends with `submit_button()`'s markup: "Save Changes", or "Activate with these permissions" when reached from Activate
-- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
+- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `users.write`, `users.login_write`, `database.personal`, `database.indexes`, a core table under `database.write`, or a `roles.copy_from` of the administrator or of a role holding `manage_options`, `edit_users`, `promote_users`, `unfiltered_html`, `install_plugins`, `edit_plugins` or `activate_plugins`, and checked otherwise; nothing is decided until the form is saved
 - **Roles** (`/hs-admin/plugin-roles?plugin=<file>`): `div.wrap`, `h1` "Roles for <name>", a short paragraph saying the choice is saved in the site's roles and kept by PHP WordPress, then a `table.wp-list-table.widefat.fixed.striped` with one row per capability and one column per role, as `WP_Roles` names them, with a checkbox in each cell (`th.check-column`'s markup). Each capability row says what it opens: the admin pages added with it, by title, and settings pages. Below, read only, the capabilities its pages need that it cannot assign (see below), each with the reason
 - The two screens share a `nav-tab-wrapper` (`Permissions | Roles`), as Site Health's tabs do
 - Every string the screens print from a manifest, a page title or a role name goes through `esc_html` or `esc_attr`
@@ -243,6 +251,23 @@ Decided 2026-12-17: refusing `database.own:<table>` or `roles.names:<role>` is a
 `roles::add_from` and `roles::sync` (SDK 0.8) checked only that the role written was declared, then took every capability of the source role, so a manifest with one role and no capabilities could copy the administrator's `manage_options`, `edit_users` and `unfiltered_html`, which approval never showed. Since SDK 0.9 the source is part of the grant: `[roles] copy_from` lists the roles a plugin copies from or brings its roles in line with, one item each, `roles.copy_from:<role>`, shown as "creates roles with the capabilities of <role>". A source not declared is denied; one refused or pending answers false and changes nothing, as a withheld role does; an approved one is copied as stored, as PHP's `add_role( $role, $name, get_role( $from )->capabilities )` copies it, so a port such as WooCommerce, whose `shop_manager` is built from core capabilities, keeps working once its owner approves the copy. A copy of the administrator, or of any role holding one of the capabilities listed under the defaults above, is cautious and shown unchecked.
 
 Decided 2026-12-20 (the owner's option B for the question of core roles as sources): consent per source is the rule for core roles. A source the manifest lists under `copy_from` and the owner approved is copied as stored; a declared source the owner refused or left pending answers false and changes nothing. A source the manifest does not list is not denied outright: each capability that `add_from` copies, and each that `sync` would change, must be one `[roles] capabilities` names, as `roles::add` requires, so a role of its own, or a role made only of capabilities the manifest names, stays a source without a declaration, and `author`, `editor` or `administrator` without one is refused. The two checks never widen each other: the strict check applies exactly where no consent was asked.
+
+Amended 2026-12-22: the per capability check of a source not listed is the check `roles::add` makes for the role being written, not a match against the names of `[roles] capabilities`, whose prefixes could name WordPress's own capabilities (`manage_*` passed `manage_options`). A capability withheld answers false and changes nothing, as for `roles::add`. The site is given the capabilities checked and copies, or changes, none other in the same write, so a capability the source gains between the check and the write stops the copy.
+
+### A page's template: the approval is for a page
+
+Decided 2026-12-22 (the owner's choice that a plugin may take over only the page the administrator chose). A shop plugin shows its product archive on an ordinary page, the page its option `woocommerce_shop_page_id` holds, and replaces the theme's template there. The manifest names the options (`[templates] pages`, each also in `[capabilities] options`, never page IDs or slugs), and each is the item `templates.pages:<option>`: its own permission, shown unchecked until decided, which the Permissions screen words with the title of the page the option holds now, or "no page is chosen".
+
+The plugin owns the option, so it can write another page's ID into it after the administrator looked. Approving the option alone would let it take over any page it names, unseen. Choices weighed: approve the option and trust it (a hole); forbid the plugin to write it (breaks the plugin, which creates its pages on activation); bind the approval to the page. The last is built:
+
+- Approving `templates.pages:<option>` records the page the option holds beside the decision, as a `page <item> <id>` line of `grants.txt` (`0` when none was chosen), written by the same save. The Permissions form posts back the page it showed (`page[<item>]`), and a save whose option holds another page by then is refused, so the page approved is the page the administrator saw. The command line names it: `--approve templates.pages:<option>=<page ID>`
+- The host offers the plugin's template for a page only if the option, read at the request, holds exactly that page's ID (decimal digits, no sign, space or leading zero), the ID is the page asked for and the one approved, the page is published, the option is in the approved `[capabilities] options` and the item is approved. Anything else leaves the theme's template, as PHP's loader does with the plugin inactive
+- An option that moves to another page takes nothing, and the Permissions screen shows the approval as changed and unchecked with the new page's title; approving it again binds the new page and, as any approval of a changed meaning, asks for the password. Saving other items does not rebind it: a page is rebound only when the form is posted with the page it showed and the item checked
+- Refusing the item, or the option it needs, drops the page. An update that makes the item required renews it and its page with it. The front page set to the page takes the template as any page does
+
+| Item | Refused |
+| --- | --- |
+| `templates.pages:<option>` | the plugin's template is never offered for the page; the theme's prints it, as PHP's loader prints it with the plugin inactive |
 
 ### Updates: renewed items
 

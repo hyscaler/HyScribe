@@ -361,6 +361,13 @@ fn notices(site: &dyn ProfileSite, args: &EditArgs, edit: &Edit, uri: &str) -> S
     out
 }
 
+/// Whether the profile form of user `id` can be shown: not when stored
+/// application passwords of an HTTPS site are ones PHP would repair or warn of.
+pub fn form_renders(site: &dyn ProfileSite, id: u64) -> bool {
+    let https = Urls::site_url(site).starts_with("https://");
+    apps::section(site, id, https).is_some()
+}
+
 /// `profile.php`: the current user's profile, or the user `args` name's.
 pub fn profile(site: &dyn ProfileSite, args: &EditArgs, request: &Request) -> Option<Answer> {
     user_form(site, args, request, true)

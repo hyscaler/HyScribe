@@ -15,7 +15,8 @@ use hyscribe_phpser::{
     maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::formatting::{
-    illegal_user_login, is_email, sanitize_text_field, sanitize_user, sanitize_user_strict,
+    illegal_user_login, insert_error_message, is_email, sanitize_text_field, sanitize_user,
+    sanitize_user_strict,
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -75,48 +76,12 @@ const EMPTY_EMAIL: &str = "<strong>Error:</strong> Please enter an email address
 const TAKEN_EMAIL: &str =
     "<strong>Error:</strong> This email is already registered. Please choose another one.";
 
-/// The `WP_Error` codes `wp_insert_user()` and `wp_update_user()` return,
-/// with their messages.
-const WRITE_ERRORS: [(&str, &str); 9] = [
-    ("invalid_user_id", "Invalid user ID."),
-    (
-        "empty_user_login",
-        "Cannot create a user with an empty login name.",
-    ),
-    (
-        "user_login_too_long",
-        "Username may not be longer than 60 characters.",
-    ),
-    (
-        "existing_user_login",
-        "Sorry, that username already exists!",
-    ),
-    ("invalid_username", "Sorry, that username is not allowed."),
-    (
-        "empty_user_nicename",
-        "Cannot create a user with an empty nicename.",
-    ),
-    (
-        "user_nicename_too_long",
-        "Nicename may not be longer than 50 characters.",
-    ),
-    (
-        "existing_user_email",
-        "Sorry, that email address is already used!",
-    ),
-    (
-        "user_url_too_long",
-        "User URL may not be longer than 100 characters.",
-    ),
-];
-
 /// A write function's refusal, which `edit_user()` returns for its form
 /// to show again.
 fn refused(err: Error) -> Result<Edited, Stop> {
     match err {
         Error::Refused(code) => {
-            let found = WRITE_ERRORS.iter().find(|(known, _)| *known == code);
-            let message = found.map_or(code, |(_, message)| *message);
+            let message = insert_error_message(code).unwrap_or(code);
             Ok(Edited::Refused(vec![message.to_string()]))
         }
         err => Err(Stop::Failed(err)),
@@ -355,11 +320,15 @@ pub(super) fn create<'a>(
         site.outbox()
             .queue(Queued::Background("wp_new_user_notification", mail));
         if lookup(asked.post, "send_user_notification").is_some() {
-            let reset = get_password_reset_key(write, id).await?;
+            // A key refused leaves the user without their mail, as PHP does.
+            let reset = get_password_reset_key(write, id).await?.ok();
+            let key = reset.as_ref().map(|reset| reset.key.as_bytes());
             let mail =
-                hyscribe_mail::new_user_to_user(&mail_site.site(), &user, reset.key.as_bytes());
-            site.outbox()
-                .queue(Queued::Background("wp_new_user_notification", mail));
+                key.map(|key| hyscribe_mail::new_user_to_user(&mail_site.site(), &user, key));
+            let queued = mail.map(|mail| Queued::Background("wp_new_user_notification", mail));
+            queued
+                .into_iter()
+                .for_each(|queued| site.outbox().queue(queued));
         }
         Ok(Answer::Redirect(if current.can("list_users", &[]) {
             format!("users?update=add&id={id}")
@@ -431,6 +400,12 @@ async fn updated(
     if let Edited::Refused(messages) =
         edit_user(write, (asked, site), (id, &current), email).await?
     {
+        // A form that cannot be shown leaves nothing written or mailed.
+        if !site.form_renders() {
+            return Err(unported(
+                "a form with application passwords PHP would repair",
+            ));
+        }
         return Ok(Answer::Again(messages));
     }
     let link = if id == asked.user {

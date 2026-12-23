@@ -59,8 +59,8 @@ fn installs_lists_and_approves() {
     let more = MANIFEST
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
         .replace(
-            "[rest]\nnamespaces = [\"ext/v1\"]",
-            "[rest]\nnamespaces = [\"ext/v1\", \"ext/v2\"]",
+            "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\"]",
+            "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\", \"ext/v2\"]",
         );
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
     install((&plugins, &packages), &package(&more), Vouch::Unsigned).unwrap();
@@ -216,7 +216,10 @@ fn refuses_and_changes_nothing() {
             "the component does not load",
         ),
         (
-            package(&MANIFEST.replace("[rest]\nnamespaces = [\"ext/v1\"]\n", "")),
+            package(&MANIFEST.replace(
+                "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\"]\nown_nonce = [\"ext/store\"]\nnonce_action = \"ext_store\"\n",
+                "",
+            )),
             "the component does not load",
         ),
     ];
@@ -585,7 +588,10 @@ fn refuses_a_plugin_owning_anothers_table() {
         refused,
         Err("ext_log is already hyscribe-test's own table".into())
     );
-    let unowned = other.replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    let unowned = other.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"other_log\"]",
+    );
     install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
     // Its own update clashes with nothing.
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
@@ -629,7 +635,10 @@ fn refuses_an_option_prefix_over_anothers_options() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        );
     let with = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
         (&plugins, &packages),
@@ -663,7 +672,10 @@ fn refuses_an_option_prefix_over_anothers_reads() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        )
         .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
     let writes = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
@@ -699,7 +711,7 @@ fn renamed(id: &str, file: &str) -> String {
             &format!("\"{file}\""),
         )
         .replace(
-            "own = [\"ext_log\"]",
+            "own = [\"ext_log\", \"ext_lookup\"]",
             &format!(
                 "own = [\"{}_log\"]",
                 id.replace("hyscribe-", "").replace('-', "_")
@@ -852,6 +864,31 @@ fn an_update_to_another_file_keeps_its_decisions() {
     .unwrap();
     assert_eq!(find(&plugins, CF7), None);
     assert!(find(&plugins, elsewhere).unwrap().approved);
+}
+
+/// A plugin whose files were deleted by hand, its records left in the
+/// folder, is not installed: a package installed over it, from another
+/// source, is asked for its permissions again and inherits no record.
+#[test]
+fn a_plugin_deleted_by_hand_leaves_no_decisions_to_a_new_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let folder = plugins.join("hyscribe-test");
+    approve_every(&find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap());
+    fs::write(folder.join(faults::FILE), b"left\n").unwrap();
+    fs::write(folder.join(UPGRADED), b"0.1.0\n").unwrap();
+    assert!(folder.join(decisions::FILE).is_file());
+    fs::remove_file(folder.join(manifest::FILE)).unwrap();
+    fs::remove_file(folder.join(COMPONENT)).unwrap();
+    assert_eq!(list(&plugins), []);
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    for record in [decisions::FILE, faults::FILE, UPGRADED, APPROVED] {
+        assert!(!folder.join(record).exists(), "{record}");
+    }
+    let found = find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap();
+    assert!(!found.approved && !found.disabled);
 }
 
 /// `plugin delete` refuses a renamed port while `active_plugins` names its

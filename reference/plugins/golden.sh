@@ -15,9 +15,13 @@
 #   (the Location's nonces masked as the body's)
 #   the options as the action left them: value and autoload, or - for none,
 #   recently_activated's times as %time%.
+# - the block editor's assets (SDK 0.9) in x28editor, over x28admin's state;
 # - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
 #   extension's page and the Plugins screen, into the same
 #   extension-admin.tsv
+# - the media modal its `admin_enqueue_scripts` enqueues (SDK 0.9) in x31media
+#   and x31mediapost, and its page asked with arguments of its own in x31path,
+#   into the same extension-admin.tsv
 # - its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 #   x29redirect and x29away (ext_hooks die and so on): wp_die() and
 #   wp_safe_redirect(), the page column led by the Location header sent
@@ -26,6 +30,9 @@
 #   save refused to an editor (x30editor), with an expired nonce
 #   (x30expired) and for a group nothing registered (x30unknown), from the
 #   x14page state, into the same extension-admin.tsv
+# - forms posted to its top page (SDK 0.9) in x31get, x31stay, x31redirect,
+#   x31expired, x31editor, x31upload and x31other (ext_hooks forms), the
+#   Location header sent first, into the same extension-admin.tsv
 # - the extension's admin pages (SDK 0.4) in the x14page variant, the
 #   plugin active and ext_title set (a top level page asked under Media
 #   by one without its capability: "Cannot load"), as
@@ -84,7 +91,7 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$HERE/variants.php"
 file=hyscribe-test/hyscribe-test.php
-actions="log-out heartbeat-nonce wp_rest updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options hyscribe_other-options"
+actions="ext-form log-out heartbeat-nonce wp_rest updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options hyscribe_other-options"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"
@@ -115,6 +122,9 @@ state() {
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
+    x31forms) active="a:1:{i:0;s:31:\"$file\";}" hooks=forms ;;
+    x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
+    x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
     x13fail) hooks=trap ;;
     x32refuse) hooks=refuse ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
@@ -215,6 +225,28 @@ for path in admin.php?page=hyscribe-test-top plugins.php; do
   printf '%s\t%s\t%s\t%s\t%s\n' x28admin "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
+# The media modal an extension's `admin_enqueue_scripts` enqueues (SDK 0.9)
+# on its page, with and without a post (x31media, x31mediapost).
+for variant in x31media x31mediapost; do
+  state "$variant"
+  : > "$TMP"
+  status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
+  printf '%s\t%s\t%s\t%s\t%s\n' "$variant" admin.php?page=hyscribe-test-top administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# Its page asked with arguments of its own (x31path), as a React screen's `path`.
+state x14page
+: > "$TMP"
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x14page" "$BASE/wp-admin/admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a")
+printf '%s\t%s\t%s\t%s\t%s\n' x31path 'admin.php?page=hyscribe-test-top&path=%2Fhome&tab=a' administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+
+# The block editor's assets of its own (SDK 0.9, x28editor): the lines of the
+# post editor as the administrator that hold the plugin's enqueued assets.
+state x28admin
+: > "$TMP"
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x28admin" "$BASE/wp-admin/post.php?post=1&action=edit")
+printf '%s\t%s\t%s\t%s\t%s\n' x28editor "post.php?post=1&action=edit" administrator "$status" "$(grep -E 'ext-(editor|admin)-(css|js)' "$TMP" | xxd -p | tr -d '\n')" >> "$ADMIN"
+sql < "$OPTIONS"
 # Its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 # x29redirect and x29away: the Location header, if one is sent, then the page.
 for variant in x29die x29die-plain x29redirect x29away; do
@@ -247,6 +279,46 @@ for asked in x30save:administrator:hyscribe_test x30editor:editor:hyscribe_test 
   fi
   sql < "$OPTIONS"
 done
+# Forms posted to the extension's own page (SDK 0.9, x31forms): the page
+# read and posted as urlencoded and multipart forms, its own nonce and
+# capability, the note saved with a settings notice and the redirect back
+# with its Location header sent first, then the page.
+page31='admin.php?page=hyscribe-test-top&tab=general'
+form31() {
+  local variant=$1 role=$2 given=$3 extra=$4
+  state x31forms
+  : > "$TMP"
+  status=$(curl -s -H 'Host: 127.0.0.1:8081' -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x31forms" \
+    -H 'Content-Type: application/x-www-form-urlencoded' \
+    --data-raw "ext_form=1&_wpnonce=$given&ext_note=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+$extra" "$BASE/wp-admin/$page31")
+  { grep -i '^location:' "$TMP.h" | tr -d '\r' || true; cat "$TMP"; } > "$TMP.p"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$variant" "$page31" "$role" "$status" "$(mask "$TMP.p")" >> "$ADMIN"
+  sql < "$OPTIONS"
+}
+state x31forms
+: > "$TMP"
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" "$BASE/wp-admin/$page31")
+printf '%s\t%s\t%s\t%s\t%s\n' x31get "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+sql < "$OPTIONS"
+form31 x31stay administrator "$(nonce ext-form)" '&ext_stay=1'
+form31 x31redirect administrator "$(nonce ext-form)" ''
+form31 x31expired administrator 0123456789 ''
+form31 x31editor editor "$(nonce ext-form)" ''
+state x31forms
+: > "$TMP"
+printf 'Plain notes.' > "$TMP.f"
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
+  -F ext_form=1 -F "_wpnonce=$(nonce ext-form)" -F ext_stay=1 -F ext_note=With+file \
+  -F "ext_file=@$TMP.f;type=text/plain;filename=notes.txt" "$BASE/wp-admin/$page31")
+printf '%s\t%s\t%s\t%s\t%s\n' x31upload "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+sql < "$OPTIONS"
+# A post of another form, which the page reads without saving.
+state x31forms
+: > "$TMP"
+status=$(curl -s -H 'Host: 127.0.0.1:8081' -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x31forms" \
+  -H 'Content-Type: application/x-www-form-urlencoded' --data-raw 'other=1&list%5B%5D=a&list%5B%5D=b' "$BASE/wp-admin/$page31")
+printf '%s\t%s\t%s\t%s\t%s\n' x31other "$page31" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+sql < "$OPTIONS"
 # The front end as a visitor: user 1 no longer logged in, the client
 # 127.0.0.1 where Docker's gateway connects.
 "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php"

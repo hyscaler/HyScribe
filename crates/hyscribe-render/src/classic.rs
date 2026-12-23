@@ -7,6 +7,7 @@
 //! extension yet.
 
 use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
+use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
@@ -20,11 +21,13 @@ use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod inline_script;
+mod mods;
 mod navigation;
 mod search_form;
 mod sidebars;
 mod tags;
 
+pub use mods::Mods;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 
@@ -52,6 +55,9 @@ pub struct Scope<'a> {
     pub theme_json: bool,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
+    /// Whether the theme supports a custom background that is not its
+    /// default, which `body_class()` shows; not served without the mods.
+    pub custom_background: &'a dyn Fn() -> Result<bool, Unserved>,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -78,6 +84,8 @@ pub struct Classic {
     unique_id: u64,
     /// Whether the template has called `wp_body_open()`.
     body_opened: bool,
+    /// The core blocks' styles the content enqueued, in order.
+    block_styles: Vec<String>,
 }
 
 impl Classic {
@@ -95,7 +103,14 @@ impl Classic {
             comments: None,
             unique_id: 0,
             body_opened: false,
+            block_styles: Vec::new(),
         }
+    }
+
+    /// The core blocks' styles the posts' content enqueued, which the
+    /// footer prints late.
+    pub fn block_styles(&self) -> &[String] {
+        &self.block_styles
     }
 
     /// `did_action( 'wp_body_open' )` is not zero.
@@ -143,39 +158,37 @@ impl Classic {
     /// The conditional tag `name` with its arguments.
     pub fn is(&self, scope: &Scope<'_>, name: &str, args: &[Value]) -> Result<bool, Unserved> {
         let (site, request) = (scope.site, scope.request);
-        let kind = request
-            .posts
-            .first()
-            .filter(|_| request.singular)
-            .map(|post| post.post_type.as_bytes());
-        let term =
-            |taxonomy| matches!(&request.archive, Some(Archive::Term(t, _)) if *t == taxonomy);
+        let queried = request.posts.first().filter(|_| request.singular);
+        let kind = queried.map(|post| post.post_type.as_bytes());
         let date = Dates::of(request);
-        // A post, term or taxonomy named is not ported.
-        let naming = ["is_single", "is_page", "is_category", "is_tag"].contains(&name)
-            && !args.iter().all(Value::is_empty);
+        let given = args.first();
         let answer = match name {
             "is_home" => request.home,
             "is_front_page" => request.front_page,
-            "is_singular" => kind.is_some_and(|kind| named(args.first(), kind)),
-            "is_single" => kind.is_some_and(|kind| kind != b"page"),
-            "is_page" => kind == Some(b"page"),
+            // A singular query that found no post is singular still, with no
+            // post type for the arguments to name.
+            "is_singular" => match kind {
+                Some(kind) => named(args.first(), kind),
+                None => request.singular && args.first().is_none_or(Value::is_empty),
+            },
+            "is_single" => {
+                let single = queried.filter(|_| kind != Some(b"page"));
+                return single.map_or(Ok(false), |post| names_post(post, given));
+            }
+            "is_page" => {
+                let page = queried.filter(|_| kind == Some(b"page"));
+                return page.map_or(Ok(false), |post| names_post(post, given));
+            }
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
-            "is_category" => term(Taxonomy::Category),
-            "is_tag" => term(Taxonomy::Tag),
-            // A term named of an extension's taxonomy is not ported.
+            "is_category" => names_archive_term(request, Taxonomy::Category, given),
+            "is_tag" => names_archive_term(request, Taxonomy::Tag, given),
             "is_tax" => match &request.archive {
-                Some(Archive::Custom(..)) if args.get(1).is_some_and(|term| !term.is_empty()) => {
-                    return Err(Unserved);
+                Some(Archive::Custom(taxonomy, _, term)) => {
+                    named(given, taxonomy.as_bytes()) && names_term(term.as_ref(), args.get(1))
                 }
-                Some(Archive::Custom(taxonomy, ..)) => named(args.first(), taxonomy.as_bytes()),
                 Some(Archive::Term(Taxonomy::Format, term)) => {
-                    named(args.first(), b"post_format")
-                        && term.as_ref().map_or_else(
-                            || args.get(1).is_none_or(Value::is_empty),
-                            |term| named(args.get(1), &term.slug),
-                        )
+                    named(given, b"post_format") && names_term(term.as_ref(), args.get(1))
                 }
                 _ => false,
             },
@@ -227,7 +240,7 @@ impl Classic {
             },
             _ => return self.is_post(site, request, name, args),
         };
-        (!naming).then_some(answer).ok_or(Unserved)
+        Ok(answer)
     }
 
     /// What the template tag `name` prints.
@@ -243,7 +256,9 @@ impl Classic {
             "language_attributes" => language_attributes(site, args.first()),
             // `$css_class` is not ported.
             "body_class" if args.first().is_none_or(Value::is_empty) => {
-                let classes = body_classes(site, request, theme, supports("responsive-embeds"));
+                let background = (scope.custom_background)()?;
+                let embeds = supports("responsive-embeds");
+                let classes = body_classes(site, request, theme, (embeds, background));
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
             "wp_body_open" => {
@@ -307,6 +322,19 @@ impl Classic {
                 Ok(Value::String(
                     [prefix, self.unique_id.to_string().into()].concat(),
                 ))
+            }
+            // `the_custom_logo()` with the markup returned.
+            "get_custom_logo" if args.is_empty() => {
+                let options = ImageOptions::default();
+                let unlink = (scope.supports)("custom-logo/unlink-homepage-logo");
+                let theme = (site, request);
+                let logo = custom_logo(
+                    theme,
+                    (self.theme.1.as_str(), unlink),
+                    &self.loading,
+                    &options,
+                );
+                Ok(Value::String(logo))
             }
             "get_template_directory_uri" if args.is_empty() => {
                 Ok(Value::String(template_directory_uri(site, &self.theme.0)))
@@ -412,6 +440,61 @@ fn named(post_types: Option<&Value>, kind: &[u8]) -> bool {
         _ => return true,
     };
     types.is_empty() || types.iter().any(|t| t == kind)
+}
+
+/// `(array) $arg`, each value as `strval()` gives it; no caller passes null,
+/// as an empty argument names nothing.
+fn strings(arg: &Value) -> Vec<Vec<u8>> {
+    match arg {
+        Value::Array(values) => values.iter().map(|(_, v)| v.to_php_string()).collect(),
+        one => vec![one.to_php_string()],
+    }
+}
+
+/// Whether `is_single( $post )` or `is_page( $page )` names the queried
+/// `post`: nothing named, or its ID, title or name. A path, a value with a
+/// slash after its first byte, is looked up by `get_page_by_path()`, which
+/// is not ported.
+fn names_post(post: &Post, arg: Option<&Value>) -> Result<bool, Unserved> {
+    let Some(arg) = arg.filter(|arg| !arg.is_empty()) else {
+        return Ok(true);
+    };
+    let wanted = strings(arg);
+    let id = post.id.to_string().into_bytes();
+    if wanted
+        .iter()
+        .any(|w| *w == id || *w == post.title || *w == post.name)
+    {
+        return Ok(true);
+    }
+    if wanted.iter().any(|w| w.iter().skip(1).any(|&b| b == b'/')) {
+        return Err(Unserved);
+    }
+    Ok(false)
+}
+
+/// Whether the queried `term` is among those `arg` names, by `term_id`,
+/// `name` or `slug`, as `is_tax()` and `is_category()` match them: any term
+/// when it names none, none when no term is queried.
+fn names_term(term: Option<&Term>, arg: Option<&Value>) -> bool {
+    let Some(arg) = arg.filter(|arg| !arg.is_empty()) else {
+        return true;
+    };
+    let wanted = strings(arg);
+    term.is_some_and(|term| {
+        let id = term.id.to_string().into_bytes();
+        [&id, &term.name, &term.slug]
+            .into_iter()
+            .any(|own| wanted.contains(own))
+    })
+}
+
+/// `is_category( $category )` or `is_tag( $tag )`.
+fn names_archive_term(request: &Request, taxonomy: Taxonomy, arg: Option<&Value>) -> bool {
+    match &request.archive {
+        Some(Archive::Term(kind, term)) if *kind == taxonomy => names_term(term.as_ref(), arg),
+        _ => false,
+    }
 }
 
 /// `is_page_template( $template )` of the queried post shown on its own.

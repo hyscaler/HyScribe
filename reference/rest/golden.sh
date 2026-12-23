@@ -210,6 +210,8 @@ curl_args() {
   [[ ",$flags," == *,agent,* ]] && args+=(-H "User-Agent: HyScribe-Test/1.0")
   [[ ",$flags," == *,referer,* ]] && args+=(-H "Referer: http://127.0.0.1:8081/?p=1")
   [[ ",$flags," == *,cookie,* ]] && args+=(-H "Cookie: ext_pref=dark%20blue; ext_c_1=it%27s; wp-settings-1=x")
+  [[ ",$flags," == *,ownnonce,* ]] && args+=(-H "Nonce: ${OWN[$who]}")
+  [[ ",$flags," == *,badnonce,* ]] && args+=(-H "Nonce: 0000000000")
   if [[ ",$flags," == *,multipart,* ]]; then printf '%b' "$4" > "$TMP/sent"; else printf '%s' "$4" > "$TMP/sent"; fi
   [ -z "$4" ] || args+=(--data-binary "@$TMP/sent")
   return 0
@@ -231,6 +233,16 @@ for who in "${WHO[@]:1}"; do
   NONCE[$who]=$(curl -s -b "$TMP/$who.jar" "$BASE/wp-admin/admin-ajax.php?action=rest-nonce")
   [[ "${NONCE[$who]}" =~ ^[0-9a-f]{10}$ ]] || { echo "no nonce for $who" >&2; exit 1; }
 done
+# The test extension's own nonce of each, for the flags ownnonce and
+# badnonce: what its store's route answers them with their REST nonce.
+declare -A OWN
+if [[ "$REQUESTS" == *ownnonce* ]]; then
+  for who in "${WHO[@]}"; do
+    curl_args "$who" "" "${NONCE[$who]}" ""
+    OWN[$who]=$(curl -s "${args[@]}" "$BASE/?rest_route=/ext/store/nonce" | tr -d '"')
+    [[ "${OWN[$who]}" =~ ^[0-9a-f]{10}$ ]] || { echo "no own nonce for $who" >&2; exit 1; }
+  done
+fi
 
 # PHP caches a theme's patterns in site transients on the first request that reads them, which the
 # default install has for its own theme only: every request of a theme list is sent once first.

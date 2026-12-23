@@ -126,14 +126,15 @@ pub(super) fn finished(
                 let fresh = reloaded.as_ref().unwrap_or(site);
                 let mut reads = LoginReads::new(fresh, handle.clone(), now);
                 reads.act_as(user, token.clone());
-                reads.render_as(request.user());
-                let rest = Rest {
+                let mut rest = Rest {
                     reads,
                     site: fresh,
                     user,
                     caps: OnceCell::new(),
                     plugins: None,
                 };
+                let viewer = request.user(&rest);
+                rest.reads.render_as(viewer);
                 let answered = hyscribe_rest::written(&rest, request, pending, outcome);
                 let Rest { reads, .. } = rest;
                 reads.reads.finish().map(|()| answered).map_err(Error::Db)

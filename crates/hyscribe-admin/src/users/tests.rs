@@ -384,3 +384,177 @@ fn extension_columns_are_listed_and_filled() {
         "{listed}"
     );
 }
+
+/// The users list's page as the hooks of `answers` and `prints` leave it,
+/// with the hooks fired.
+fn hooked(
+    args: &UserArgs,
+    answers: &[(&str, Value)],
+    prints: &[(&str, &str)],
+) -> (String, Vec<hyscribe_testkit::hooks::Fired>) {
+    let path = "/hs-admin/users";
+    let url = format!("{SITE}{path}");
+    let request = crate::tests::request(&url, path, &crate::tests::BROWSER);
+    let (answer, fired) = hyscribe_testkit::hooks::recorded_printing(answers, prints, || {
+        users(&Role("administrator"), args, &request)
+    });
+    let Answer::Page(page) = answer else {
+        panic!("no page");
+    };
+    (page, fired)
+}
+
+fn string(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn keyed(entries: &[(&str, Value)]) -> Value {
+    Value::Array(
+        entries
+            .iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()))
+            .collect(),
+    )
+}
+
+/// `restrict_manage_users( $which )` prints inside each navigation's
+/// actions, after the change role menu, above and below, also over a list
+/// with no users (which has no menu, nor navigation below).
+#[test]
+fn extensions_add_controls_to_the_navigation() {
+    let ext = "<select id=\"ext-filter\"></select>";
+    let prints = [("restrict_manage_users", ext)];
+    let (page, fired) = hooked(&UserArgs::default(), &[], &prints);
+    assert_eq!(page.matches(ext).count(), 2, "{page}");
+    assert!(
+        page.contains(&format!("value=\"Change\"  />{ext}\t\t</div>")),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "value=\"Change\"  />{ext}\t\t</div>\n\t\t<div class='tablenav-pages"
+        )),
+        "{page}"
+    );
+    let which: Vec<_> = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "restrict_manage_users")
+        .map(|(_, value, args)| (value.clone(), args.clone()))
+        .collect();
+    assert_eq!(
+        which,
+        [
+            (Value::Null, vec![string("top")]),
+            (Value::Null, vec![string("bottom")])
+        ]
+    );
+    let none = UserArgs {
+        search: Some("no-such-user-anywhere".into()),
+        ..UserArgs::default()
+    };
+    let (page, _) = hooked(&none, &[], &prints);
+    assert!(page.contains("No users found."), "{page}");
+    assert!(!page.contains("id=\"new_role\""), "{page}");
+    // An empty list has no navigation below.
+    assert_eq!(page.matches(ext).count(), 1, "{page}");
+    assert!(
+        page.contains(&format!(
+            "<div class=\"alignleft actions\">\n\t\t{ext}\t\t</div>"
+        )),
+        "{page}"
+    );
+}
+
+/// `user_row_actions( $actions, $user )` passes each row's links with the
+/// user's ID, and the row shows what it answers: a link of the extension, a
+/// link taken away, the class of each escaped; an answer that is no list
+/// leaves the links as core made them.
+#[test]
+fn extensions_filter_a_row_s_actions() {
+    let (plain, _) = hooked(&UserArgs::default(), &[], &[]);
+    let (_, fired) = hooked(
+        &UserArgs::default(),
+        &[("user_row_actions", Value::Null)],
+        &[],
+    );
+    let asked: Vec<_> = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "user_row_actions")
+        .collect();
+    assert!(!asked.is_empty(), "not filtered: {fired:?}");
+    let Value::Array(links) = &asked[0].1 else {
+        panic!("{:?}", asked[0]);
+    };
+    assert_eq!(links[0].0, Key::String(b"edit".to_vec()));
+    assert!(matches!(&links[0].1, Value::String(link) if link.starts_with(b"<a href=")));
+    assert!(matches!(asked[0].2[..], [Value::Int(_)]));
+    // An answer that is no list leaves the row as it was.
+    let (same, _) = hooked(
+        &UserArgs::default(),
+        &[("user_row_actions", Value::Bool(false))],
+        &[],
+    );
+    assert_eq!(same, plain);
+    let answered = keyed(&[
+        ("edit", string("<a href=\"/own\">Own edit</a>")),
+        ("capabilities", string("<a href=\"/caps\">Capabilities</a>")),
+        ("x' onclick='y", string("<i>odd</i>")),
+        ("number", Value::Int(1)),
+    ]);
+    let (page, _) = hooked(&UserArgs::default(), &[("user_row_actions", answered)], &[]);
+    let row = "<div class=\"row-actions\"><span class='edit'><a href=\"/own\">Own edit</a> | </span><span class='capabilities'><a href=\"/caps\">Capabilities</a> | </span><span class='x&#039; onclick=&#039;y'><i>odd</i></span></div>";
+    assert!(page.contains(row), "{page}");
+    assert!(
+        !page.contains("submitdelete") && !page.contains("onclick='y"),
+        "{page}"
+    );
+}
+
+/// `views_users( $views )` passes the role links, as markup keyed by their
+/// class; the list shows what it answers, and none for an empty answer.
+#[test]
+fn extensions_filter_the_role_views() {
+    let (plain, fired) = hooked(
+        &UserArgs::default(),
+        &[("views_users", Value::Bool(false))],
+        &[],
+    );
+    let (_, Value::Array(views), args) = fired
+        .iter()
+        .find(|(hook, ..)| hook == "views_users")
+        .expect("not filtered")
+        .clone()
+    else {
+        panic!("no list");
+    };
+    assert!(args.is_empty());
+    assert_eq!(views[0].0, Key::String(b"all".to_vec()));
+    let Value::String(all) = &views[0].1 else {
+        panic!("no link");
+    };
+    let all = String::from_utf8_lossy(all);
+    assert!(
+        all.starts_with("<a href=\"")
+            && all.contains("class=\"current\" aria-current=\"page\">All <span class=\"count\">("),
+        "{all}"
+    );
+    assert!(all.ends_with("</a>"), "{all}");
+    assert!(plain.contains(&format!("<li class='all'>{all}")), "{plain}");
+    let answered = keyed(&[
+        ("all", string("<a href=\"/mine\">Mine</a>")),
+        ("ext' x='y", string("<a>Ext</a>")),
+        ("skipped", Value::Null),
+    ]);
+    let (page, _) = hooked(&UserArgs::default(), &[("views_users", answered)], &[]);
+    assert!(page.contains("<ul class='subsubsub'>\n\t<li class='all'><a href=\"/mine\">Mine</a> |</li>\n\t<li class='ext&#039; x=&#039;y'><a>Ext</a></li>\n</ul>"), "{page}");
+    // Without views, the screen reader heading and the list are left out.
+    let (page, _) = hooked(
+        &UserArgs::default(),
+        &[("views_users", Value::Array(vec![]))],
+        &[],
+    );
+    assert!(
+        !page.contains("subsubsub") && !page.contains("Filter users list"),
+        "{page}"
+    );
+}

@@ -66,7 +66,7 @@ fn activation_makes_the_own_table() -> Result<(), Fault> {
     let request = loaded.request(&site);
     assert_eq!(request.activate(0), Ok(()));
     assert_eq!(request.deactivate(0), Ok(()));
-    let delta = format!("delta {{\"ext_log\"}} {LOG_TABLE}");
+    let delta = format!("delta {{\"ext_log\", \"ext_lookup\"}} {LOG_TABLE}");
     assert_eq!(site.logged(), [delta]);
     site.set_option("ext_fail", "1");
     assert_eq!(
@@ -90,7 +90,7 @@ fn upgrade_and_uninstall() -> Result<(), Fault> {
     site.set_option("ext_hooks", "table");
     assert_eq!(request.upgrade(0, ""), Ok(()));
     assert_eq!(request.uninstall(0), Ok(()));
-    let delta = format!("delta {{\"ext_log\"}} {LOG_TABLE}");
+    let delta = format!("delta {{\"ext_log\", \"ext_lookup\"}} {LOG_TABLE}");
     let emptied = "truncate ext_log".to_string();
     assert_eq!(site.logged(), [delta, emptied, "drop ext_log".into()]);
     site.set_option("ext_hooks", "refuse");
@@ -447,6 +447,71 @@ fn helpers_read_the_columns_of_granted_tables() -> Result<(), Fault> {
         "false\twp_ext_fields is not a table [database] grants"
     );
     assert_eq!(statements(&site), Vec::<String>::new());
+    Ok(())
+}
+
+/// A table `[database]` grants answers whether it is there, whether it has
+/// a column (whatever its case) and its indexes; a table that is not there
+/// has no column and its indexes fail with the server's message; a table the
+/// grant does not name is refused by each call.
+#[test]
+fn tables_answer_their_shape_when_granted() -> Result<(), Fault> {
+    let site = TestSite::new();
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&site);
+    let shape = |table: &str, column: &str| {
+        let args = [text(table), text(column)];
+        let answered = request.filter("ext_db", text("shape"), &args);
+        String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+    };
+    assert_eq!(
+        shape("ext_log", "LEVEL"),
+        "1\t1\tPRIMARY(id)U;level(level,created)N"
+    );
+    assert_eq!(
+        shape("ext_log", "nope"),
+        "1\t0\tPRIMARY(id)U;level(level,created)N"
+    );
+    assert_eq!(
+        shape("ext_fields", "v5"),
+        "0\t0\terror:Table 'wordpress.wp_ext_fields' doesn't exist"
+    );
+    let refused = "error:wp_terms is not a table [database] grants";
+    assert_eq!(
+        shape("terms", "term_id"),
+        format!("{refused}\t{refused}\t{refused}")
+    );
+    // The site failing to answer, or to list columns of a table it has.
+    let dropped = "error:the connection dropped";
+    let missing = "error:Table 'wordpress.wp_posts' doesn't exist";
+    assert_eq!(
+        shape("posts", "ID"),
+        format!("{dropped}\t{dropped}\t{missing}")
+    );
+    let absent = "error:Table 'wordpress.wp_postmeta' doesn't exist";
+    assert_eq!(
+        shape("postmeta", "meta_id"),
+        format!("1\t{absent}\t{absent}")
+    );
+    assert_eq!(statements(&site), Vec::<String>::new());
+    Ok(())
+}
+
+/// An activation asks a granted table's shape too, and a table the site
+/// does not have is answered as the server does.
+#[test]
+fn activation_asks_the_shape_of_a_table() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "shape");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(text(
+            "0\t0\terror:Table 'wordpress.wp_ext_fields' doesn't exist"
+        ))
+    );
     Ok(())
 }
 

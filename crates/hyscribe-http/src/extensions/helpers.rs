@@ -12,7 +12,7 @@ use super::UNSERVED;
 use crate::Site;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 5] = [
+pub(super) const NAMES: &[&str] = &[
     "sanitize_text_field",
     "sanitize_email",
     "esc_js",

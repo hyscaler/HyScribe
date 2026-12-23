@@ -3,8 +3,9 @@
 //! What a manifest grants (ADR 0022): nothing unless named. Every host call
 //! checks its grant here before it touches anything.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use hyscribe_phpser::Value;
 pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
@@ -74,6 +75,10 @@ pub struct Grants {
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
+    /// `[init] reads`: in `init`, reads of the transients it names and
+    /// `SELECT`s of its own tables, as a plugin registers what its own
+    /// stored rows describe (WooCommerce's attribute taxonomies).
+    pub init_reads: bool,
     /// `[users] profiles`: what an author archive shows of a user, personal
     /// data: the display name, nicename, URL and published posts (SDK 0.6).
     pub profiles: bool,
@@ -82,12 +87,40 @@ pub struct Grants {
     /// `[users] meta`: the user meta keys of its own it reads, a name or a
     /// prefix ending in `*`, of the users `profiles` would show.
     pub user_meta: BTreeSet<String>,
+    /// `[users] write`: the profile fields it writes with `wp_update_user()`,
+    /// each one of [`USER_FIELDS`] (SDK 0.9).
+    pub user_writes: BTreeSet<String>,
+    /// `[users] login_write`: it changes the names users sign in with.
+    pub login_write: bool,
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
     /// `[capabilities] image_sizes`: the image sizes it adds with
     /// `add_image_size()` (SDK 0.8).
     pub image_sizes: BTreeSet<String>,
+    /// `[widgets] registers`: the `id_base` of each widget it registers with
+    /// `register_widget()` (SDK 0.9).
+    pub widgets: BTreeSet<String>,
+    /// `[templates] own`: the template files of its package the template
+    /// loader may include in place of the theme's (SDK 0.9).
+    pub templates: BTreeSet<String>,
+    /// `[templates] pages`: the options of its own that hold the ID of a
+    /// page whose template it may take over, once the administrator has
+    /// approved the page the option holds (SDK 0.9).
+    pub template_pages: BTreeSet<String>,
+    /// The page the administrator approved for each of `template_pages`,
+    /// as `grants.txt` keeps it beside the approval; `0` for an approval
+    /// that named none. Never read from a manifest.
+    pub page_ids: BTreeMap<String, u64>,
+    /// `[templates] theme_part`: its templates include the theme's header
+    /// and footer, so its page carries the theme's chrome (SDK 0.9).
+    pub theme_part: bool,
+    /// `[capabilities] block_templates`: the slugs of the block templates
+    /// it registers with `register_block_template()` (SDK 0.9).
+    pub block_templates: BTreeSet<String>,
+    /// `[capabilities] block_template_parts`: the slugs of the template
+    /// parts it registers with `block_templates::register_part` (SDK 0.9).
+    pub block_template_parts: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
     /// `[options] read`: options it only reads, never writes (SDK 0.8).
@@ -115,10 +148,88 @@ pub struct Grants {
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
+    /// `[rest] own_nonce`: its REST namespaces whose routes keep the logged
+    /// in user on its own nonce, sent as the `Nonce` header, as they would on
+    /// `X-WP-Nonce` (SDK 0.9).
+    pub own_nonce: BTreeSet<String>,
+    /// `[rest] nonce_action`: that nonce's action, never `wp_rest`; part of
+    /// the `own_nonce` items, not one of its own.
+    pub nonce_action: Option<String>,
+    /// `[capabilities] guest_nonces`: the beginnings of its nonce actions a
+    /// visitor's nonces of are made for the session it names in place of
+    /// user 0, as a `nonce_user_logged_out` filter answers (SDK 0.9).
+    pub guest_nonces: BTreeSet<String>,
+    /// `[capabilities] salt_hmac`: its tokens signed with the `auth` salt
+    /// behind an `@`, the salt never read (SDK 0.9).
+    pub salt_hmac: bool,
+    /// `[admin] dashboard_widgets`: the ids of the dashboard widgets it adds
+    /// (SDK 0.9), never one of core's.
+    pub dashboard_widgets: BTreeSet<String>,
+    /// `[admin] bar_nodes`: the ids of the admin bar items it adds (SDK 0.9),
+    /// never one of core's.
+    pub bar_nodes: BTreeSet<String>,
+    /// `[admin] core_settings`: the core Settings screens it adds sections
+    /// and fields to (SDK 0.9), `permalink` alone.
+    pub core_settings: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
 }
+
+/// The dashboard widgets WordPress registers, whose ids no extension takes.
+pub(crate) const CORE_WIDGETS: [&str; 12] = [
+    "dashboard_right_now",
+    "network_dashboard_right_now",
+    "dashboard_activity",
+    "dashboard_quick_press",
+    "dashboard_primary",
+    "dashboard_secondary",
+    "dashboard_site_health",
+    "dashboard_recent_comments",
+    "dashboard_recent_drafts",
+    "dashboard_incoming_links",
+    "dashboard_plugins",
+    "dashboard_browser_nag",
+];
+
+/// The admin bar items core adds, which no extension takes the id of.
+pub(crate) const CORE_BAR_NODES: [&str; 32] = [
+    "root",
+    "top-secondary",
+    "menu-toggle",
+    "hyscribe",
+    "wp-logo",
+    "site-name",
+    "site-editor",
+    "customize",
+    "updates",
+    "comments",
+    "new-content",
+    "edit",
+    "view",
+    "preview",
+    "archive",
+    "my-account",
+    "user-actions",
+    "user-info",
+    "edit-profile",
+    "logout",
+    "search",
+    "command-palette",
+    "appearance",
+    "dashboard",
+    "themes",
+    "widgets",
+    "menus",
+    "view-site",
+    "new-post",
+    "new-page",
+    "new-media",
+    "new-user",
+];
+
+/// The core Settings screens an extension adds sections and fields to.
+pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 
 /// The options an extension reads without a grant: what a visitor can read
 /// from any page of the site (`get_bloginfo()`, the feeds, the date and time
@@ -403,6 +514,44 @@ pub(crate) fn reaching(cap: &str) -> Option<&'static str> {
         .map(|(_, what)| *what)
 }
 
+/// The profile fields `[users] write` may name: those `wp_update_user()`
+/// sanitizes and stores as a column of `wp_users` or as user meta. Never
+/// the address, the password, the login or the roles.
+pub const USER_FIELDS: [&str; 7] = [
+    "display_name",
+    "user_nicename",
+    "user_url",
+    "first_name",
+    "last_name",
+    "nickname",
+    "description",
+];
+
+/// The fields of a user no extension writes through `wp_update_user()`:
+/// what signs them in, reaches them or decides what they may do.
+const KEPT_USER_FIELDS: [&str; 5] = ["user_email", "user_pass", "user_login", "role", "roles"];
+
+/// What `[users] login_write` gives, as the screens say it.
+pub(crate) const LOGIN_WRITE: &str =
+    "changes the names users sign in with, which signs them out everywhere";
+
+/// The longest `id_base` of a widget.
+pub const MAX_WIDGET_BASE: usize = 64;
+
+/// Whether `name` is a widget's `id_base`: lowercase letters, digits, `_`
+/// and `-`.
+pub(crate) fn widget_base(name: &str) -> bool {
+    (1..=MAX_WIDGET_BASE).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Whether `file` is a PHP template file inside the package.
+pub(crate) fn template_file(file: &str) -> bool {
+    relative(file) && file.ends_with(".php")
+}
+
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
@@ -419,7 +568,7 @@ pub(crate) fn core_capability(cap: &str) -> bool {
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
 /// let through; or whose answer decides a check: a grant of their own.
-const SENSITIVE: [&str; 38] = [
+const SENSITIVE: &[&str] = &[
     "after_password_reset",
     "authenticate",
     "determine_current_user",
@@ -469,6 +618,26 @@ const PREFIXED: [(&str, bool); 4] = [
     ("pre_update_option_", true),
     ("rest_pre_insert_", false),
 ];
+
+/// The nonce actions `[rest] nonce_action` never names: core's REST nonce,
+/// and `-1`, every action-less nonce's.
+const CORE_NONCES: [&str; 2] = ["wp_rest", "-1"];
+
+/// The first part of each REST namespace core serves routes under: on none
+/// of them does `[rest] own_nonce` take the place of core's check.
+const CORE_SPACES: [&str; 5] = [
+    "wp",
+    "oembed",
+    "wp-abilities",
+    "wp-block-editor",
+    "wp-site-health",
+];
+
+/// How the Plugins screen heads `[rest] own_nonce`, `[capabilities]
+/// guest_nonces` and says what `salt_hmac` does.
+pub(crate) const OWN_NONCE: &str = "REST namespaces whose logged in user its own nonce keeps";
+pub(crate) const GUEST_NONCES: &str = "Its nonces a visitor's session signs";
+pub(crate) const SALT_HMAC: &str = "tokens signed with the site's auth salt, which it never reads";
 
 /// `wp_salt()`'s own schemes: their hashes mint login cookies and nonces.
 const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
@@ -586,7 +755,7 @@ fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
 
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
-const REFUSED: [&str; 1] = ["phpmailer_init"];
+const REFUSED: &[&str] = &["phpmailer_init"];
 
 impl Grants {
     /// Whether `hook` needs the sensitive grant for this extension.
@@ -606,11 +775,20 @@ impl Grants {
         let client = self
             .client
             .then(|| "the client's address, user agent and referer".to_string());
+        let init = self
+            .init_reads
+            .then(|| "its own transients and tables, as it loads".to_string());
         let profiles = self.profiles.then(|| {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
         });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
+        let theme_part = self.theme_part.then(|| {
+            "the theme's header.php and footer.php, so its page carries the theme's chrome"
+                .to_string()
+        });
+        let salt_hmac = self.salt_hmac.then(|| SALT_HMAC.to_string());
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
@@ -671,6 +849,7 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            ("Reads at load", init.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Constants it reads",
@@ -709,12 +888,59 @@ impl Grants {
                 self.user_meta.iter().cloned().collect(),
             ),
             (
+                "User fields it writes",
+                self.user_writes.iter().cloned().collect(),
+            ),
+            (
+                "Sign in names it changes",
+                login_write.into_iter().collect(),
+            ),
+            (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
             ),
             (
                 "Image sizes it adds",
                 self.image_sizes.iter().cloned().collect(),
+            ),
+            (
+                "Widgets it registers",
+                self.widgets.iter().cloned().collect(),
+            ),
+            (
+                "Page templates it may take over",
+                self.templates.iter().cloned().collect(),
+            ),
+            (
+                "Pages whose template it may take over",
+                self.template_pages.iter().cloned().collect(),
+            ),
+            (
+                "Page templates with the theme's header and footer",
+                theme_part.into_iter().collect(),
+            ),
+            (
+                "Block templates it adds",
+                self.block_templates.iter().cloned().collect(),
+            ),
+            (
+                "Block template parts it adds",
+                self.block_template_parts.iter().cloned().collect(),
+            ),
+            (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
+            (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
+            ("Signs tokens", salt_hmac.into_iter().collect()),
+            (
+                "Dashboard widgets it adds",
+                self.dashboard_widgets.iter().cloned().collect(),
+            ),
+            (
+                "Admin bar items it adds",
+                self.bar_nodes.iter().cloned().collect(),
+            ),
+            (
+                "Core settings screens it adds to",
+                self.core_settings.iter().cloned().collect(),
             ),
         ];
         lists
@@ -752,6 +978,24 @@ impl Grants {
         if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
             return Err(format!("{key} is user meta no extension reads"));
         }
+        let fields = self.user_writes.iter();
+        if let Some(field) = fields
+            .clone()
+            .find(|field| KEPT_USER_FIELDS.contains(&field.as_str()))
+        {
+            return Err(format!(
+                "{field} is a user field no extension writes: [users] login_write changes the login"
+            ));
+        }
+        if let Some(field) = fields
+            .clone()
+            .find(|field| !USER_FIELDS.contains(&field.as_str()))
+        {
+            return Err(format!(
+                "{field} is not a field [users] write names: {}",
+                USER_FIELDS.join(", ")
+            ));
+        }
         if let Some(cookie) = self.cookies.iter().find(|name| core_cookie(name)) {
             return Err(format!(
                 "{cookie} is WordPress's own cookie: no extension reads it"
@@ -776,7 +1020,27 @@ impl Grants {
                 "[uploads] {path} is not a path within the uploads folder"
             ));
         }
+        if let Some(id_base) = self.widgets.iter().find(|name| !widget_base(name)) {
+            return Err(format!(
+                "[widgets] registers {id_base} is not an id_base: at most {MAX_WIDGET_BASE} of a-z, 0-9, _ and -"
+            ));
+        }
+        if let Some(file) = self.templates.iter().find(|file| !template_file(file)) {
+            return Err(format!(
+                "[templates] own {file} is not a PHP file inside the package"
+            ));
+        }
+        if let Some(option) = self
+            .template_pages
+            .iter()
+            .find(|option| !self.options.contains(*option))
+        {
+            return Err(format!(
+                "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
+            ));
+        }
         self.check_headers()?;
+        self.check_admin()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -869,7 +1133,64 @@ impl Grants {
         if self.reads_users_unseen() {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
+        self.check_nonces()?;
         self.database.check()
+    }
+
+    /// Its own nonces: `own_nonce` of its namespaces with an action that is
+    /// not core's REST nonce, and `guest_nonces` long enough to be its own
+    /// and never WordPress's or HyScribe's.
+    fn check_nonces(&self) -> Result<(), String> {
+        if let Some(namespace) = self.own_nonce.difference(&self.rest).next() {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is not under [rest] namespaces"
+            ));
+        }
+        let core = |namespace: &&String| {
+            let first = namespace.trim_start_matches('/').split('/').next();
+            first.is_some_and(|first| {
+                CORE_SPACES
+                    .iter()
+                    .any(|space| space.eq_ignore_ascii_case(first))
+            })
+        };
+        if let Some(namespace) = self.own_nonce.iter().find(core) {
+            return Err(format!(
+                "[rest] own_nonce {namespace} is under WordPress's own namespace"
+            ));
+        }
+        match (self.own_nonce.is_empty(), self.nonce_action.as_deref()) {
+            (false, None) => return Err("[rest] own_nonce needs [rest] nonce_action".into()),
+            (true, Some(_)) => return Err("[rest] nonce_action needs [rest] own_nonce".into()),
+            (_, Some(action)) if CORE_NONCES.contains(&action) => {
+                return Err(format!(
+                    "[rest] nonce_action {action} is WordPress's own nonce"
+                ));
+            }
+            _ => {}
+        }
+        let refused = |prefix: &&String| {
+            let lower = prefix.to_ascii_lowercase();
+            prefix.len() < SHORTEST_PREFIX
+                || !cookie_name(prefix)
+                || ["wp", "hyscribe"]
+                    .iter()
+                    .any(|core| lower.starts_with(core))
+        };
+        if let Some(prefix) = self.guest_nonces.iter().find(refused) {
+            return Err(format!(
+                "[capabilities] guest_nonces {prefix} is under {SHORTEST_PREFIX} bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether its visitor nonces of `action` are made for the session it
+    /// names: an action that begins with one of its `guest_nonces`.
+    pub(crate) fn guest_nonce(&self, action: &str) -> bool {
+        self.guest_nonces
+            .iter()
+            .any(|prefix| action.starts_with(prefix.as_str()))
     }
 
     /// The cookies it sets and the headers it names: none of WordPress's or
@@ -1061,13 +1382,6 @@ impl Grants {
         })
     }
 
-    /// The capability `name`, to give or take from a role.
-    pub(crate) fn capability(&self, name: &str) -> Result<(), String> {
-        allow(named(&self.capabilities, name), || {
-            format!("capability {name} is not in the manifest")
-        })
-    }
-
     /// A request to, or a redirect through, `host`, its case ignored.
     pub(crate) fn host(&self, host: &str) -> bool {
         self.hosts
@@ -1107,6 +1421,20 @@ impl Grants {
         })
     }
 
+    /// `wp_update_user()` of the profile field `field`.
+    pub(crate) fn user_write(&self, field: &str) -> Result<(), String> {
+        allow(self.user_writes.contains(field), || {
+            format!("{field} is not under [users] write in the manifest")
+        })
+    }
+
+    /// A change of a user's sign in name.
+    pub(crate) fn login_write(&self) -> Result<(), String> {
+        allow(self.login_write, || {
+            "[users] login_write is not in the manifest".into()
+        })
+    }
+
     /// The user meta `key`: a profile's under `profiles`, its own under
     /// `[users] meta`, never a session, a password or a role.
     pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
@@ -1132,6 +1460,13 @@ impl Grants {
     pub(crate) fn shortcode(&self, tag: &str) -> Result<(), String> {
         allow(self.shortcodes.contains(tag), || {
             format!("shortcode {tag} is not in the manifest")
+        })
+    }
+
+    /// Reading its transients and own tables in `init`.
+    pub(crate) fn init_read(&self) -> Result<(), String> {
+        allow(self.init_reads, || {
+            "[init] reads is not in the manifest".into()
         })
     }
 
@@ -1186,6 +1521,58 @@ impl Grants {
         })
     }
 
+    /// The ids of `[admin]`: each of a widget or an item a letter, digit, `_`
+    /// or `-` short of 64, and no widget one of core's; the settings screens
+    /// those [`CORE_SETTINGS_SCREENS`] lists.
+    fn check_admin(&self) -> Result<(), String> {
+        let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+        let plain = |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(known);
+        let widgets = [(
+            "dashboard_widgets",
+            &self.dashboard_widgets,
+            &CORE_WIDGETS[..],
+        )];
+        let nodes = [("bar_nodes", &self.bar_nodes, &CORE_BAR_NODES[..])];
+        for (key, names, core) in widgets.into_iter().chain(nodes) {
+            if let Some(name) = names.iter().find(|name| !plain(name)) {
+                return Err(format!("[admin] {key} {name} is not an id"));
+            }
+            if let Some(name) = names.iter().find(|name| core.contains(&name.as_str())) {
+                return Err(format!(
+                    "{name} is of WordPress's own: [admin] {key} names its own"
+                ));
+            }
+        }
+        let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
+        match self.core_settings.iter().find(screen) {
+            Some(name) => Err(format!(
+                "[admin] core_settings {name} is not a screen extensions add to"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// A dashboard widget `id` the manifest names.
+    pub(crate) fn dashboard_widget(&self, id: &str) -> Result<(), String> {
+        allow(self.dashboard_widgets.contains(id), || {
+            format!("dashboard widget {id} is not in the manifest's [admin] dashboard_widgets")
+        })
+    }
+
+    /// An admin bar item `id` the manifest names.
+    pub(crate) fn bar_node(&self, id: &str) -> Result<(), String> {
+        allow(self.bar_nodes.contains(id), || {
+            format!("admin bar item {id} is not in the manifest's [admin] bar_nodes")
+        })
+    }
+
+    /// A core Settings screen `page` the manifest names.
+    pub(crate) fn core_setting(&self, page: &str) -> Result<(), String> {
+        allow(self.core_settings.contains(page), || {
+            format!("settings screen {page} is not in the manifest's [admin] core_settings")
+        })
+    }
+
     /// `constant( $name )`: a constant the manifest names.
     pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
         allow(self.constants.contains(name), || {
@@ -1212,6 +1599,82 @@ impl Grants {
         })
     }
 
+    /// Whether `subdir` (`/woocommerce_uploads/2026/12`) is a granted folder
+    /// or below one: steps of letters, digits, `.`, `_` and `-`, none
+    /// hidden, at most 512 bytes.
+    fn upload_subdir(&self, subdir: &[u8]) -> bool {
+        let Some(path) = std::str::from_utf8(subdir)
+            .ok()
+            .and_then(|subdir| subdir.strip_prefix('/'))
+        else {
+            return false;
+        };
+        let plain = |step: &str| {
+            let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+            !step.starts_with('.') && step.bytes().all(safe)
+        };
+        let named =
+            path.len() <= 512 && path.split('/').all(|step| !step.is_empty() && plain(step));
+        let folder = |folder: &String| {
+            let inside = path.strip_prefix(folder.as_str());
+            inside.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        named && self.upload_folders.iter().any(folder)
+    }
+
+    /// Whether `answer` to `apply_filters( 'upload_dir', $given )` is one
+    /// the extension may give (SDK 0.8's `[uploads] folders`): the same
+    /// array with `subdir` moved into a folder it is granted, `path` and
+    /// `url` the base ones with that `subdir`; anything else it left as it
+    /// was, so a filter cannot send an upload where the manifest does not
+    /// name, nor change the base the files are kept under.
+    pub(crate) fn upload_dir(&self, given: &Value, answer: &Value) -> bool {
+        let field = |array: &Value, name: &str| -> Option<Vec<u8>> {
+            array.get_str(name)?.as_bytes().map(<[u8]>::to_vec)
+        };
+        let (Some(basedir), Some(baseurl)) = (field(given, "basedir"), field(given, "baseurl"))
+        else {
+            return false;
+        };
+        let (Some(subdir), Some(path), Some(url)) = (
+            field(answer, "subdir"),
+            field(answer, "path"),
+            field(answer, "url"),
+        ) else {
+            return false;
+        };
+        let same = |name: &str, kept: &[u8]| field(answer, name).is_some_and(|value| value == kept);
+        same("basedir", &basedir)
+            && same("baseurl", &baseurl)
+            && answer.get_str("error") == given.get_str("error")
+            && path == [&basedir[..], &subdir].concat()
+            && url == [&baseurl[..], &subdir].concat()
+            && self.upload_subdir(&subdir)
+    }
+
+    /// Whether `answer` to `apply_filters( 'wp_unique_filename', $name, $ext,
+    /// $dir )` is one the extension may give: for a file in a folder it is
+    /// granted, a plain name that keeps the extension.
+    pub(crate) fn unique_filename(&self, ext: &Value, dir: &Value, answer: &Value) -> bool {
+        let (Some(ext), Some(dir), Some(name)) =
+            (ext.as_bytes(), dir.as_bytes(), answer.as_bytes())
+        else {
+            return false;
+        };
+        let (Ok(dir), Ok(name)) = (std::str::from_utf8(dir), std::str::from_utf8(name)) else {
+            return false;
+        };
+        let granted = self.upload_folders.iter().any(|folder| {
+            dir.ends_with(&format!("/{folder}")) || dir.contains(&format!("/{folder}/"))
+        });
+        let plain = !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\', '\0'])
+            && !name.chars().any(char::is_control);
+        granted && plain && name.as_bytes().ends_with(ext)
+    }
+
     /// A folder of its own, `[uploads] folders`.
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
@@ -1219,10 +1682,75 @@ impl Grants {
         })
     }
 
+    /// `register_widget()` of the widget `id_base`, which the manifest names.
+    pub(crate) fn widget(&self, id_base: &str) -> Result<(), String> {
+        allow(self.widgets.contains(id_base), || {
+            format!("widget {id_base} is not in the manifest")
+        })
+    }
+
+    /// A page template file of the package, which the manifest names.
+    pub(crate) fn template(&self, file: &str) -> Result<(), String> {
+        allow(self.templates.contains(file), || {
+            format!("template {file} is not in the manifest")
+        })
+    }
+
+    /// Whether the request `queried` is of a page whose template this
+    /// extension may take: an option of `[templates] pages` that the
+    /// extension owns and that holds, as the request reads it, exactly the
+    /// ID of the page the administrator approved, which is the page asked
+    /// for. An option that was changed to another page since, by the
+    /// extension or by anyone, takes nothing.
+    pub(crate) fn takes_page(&self, queried: &crate::request::Queried) -> bool {
+        let Some(page) = queried.page.filter(|page| *page > 0) else {
+            return false;
+        };
+        let held = page.to_string();
+        self.template_pages.iter().any(|option| {
+            self.options.contains(option)
+                && self.page_ids.get(option) == Some(&page)
+                && queried
+                    .options
+                    .get(option)
+                    .is_some_and(|value| value == held.as_bytes())
+        })
+    }
+
+    /// The options a request must read to decide [`Grants::takes_page`]:
+    /// those of `[templates] pages` that hold an approved page.
+    pub(crate) fn page_options(&self) -> impl Iterator<Item = &String> {
+        self.template_pages
+            .iter()
+            .filter(|option| self.options.contains(*option))
+            .filter(|option| self.page_ids.get(*option).is_some_and(|page| *page > 0))
+    }
+
+    /// A page template's include of the theme's header or footer.
+    pub(crate) fn theme_part(&self) -> Result<(), String> {
+        allow(self.theme_part, || {
+            "the theme's header and footer need [templates] theme_part".into()
+        })
+    }
+
     /// `add_image_size( $name )`: a size the manifest names.
     pub(crate) fn image_size(&self, name: &str) -> Result<(), String> {
         allow(self.image_sizes.contains(name), || {
             format!("image size {name} is not in the manifest")
+        })
+    }
+
+    /// `register_block_template()` of `slug`: one the manifest names.
+    pub(crate) fn block_template(&self, slug: &str) -> Result<(), String> {
+        allow(self.block_templates.contains(slug), || {
+            format!("block template {slug} is not in the manifest")
+        })
+    }
+
+    /// `block_templates::register_part()` of `slug`: one the manifest names.
+    pub(crate) fn block_template_part(&self, slug: &str) -> Result<(), String> {
+        allow(self.block_template_parts.contains(slug), || {
+            format!("block template part {slug} is not in the manifest")
         })
     }
 

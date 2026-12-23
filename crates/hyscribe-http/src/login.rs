@@ -23,7 +23,7 @@ use hyscribe_auth::{create_nonce, nonce_tick};
 use hyscribe_model::{Credentials, UserField};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
-use hyscribe_write::users::{UserData, wp_set_password, wp_update_user};
+use hyscribe_write::users::{clear_activation_key, wp_set_password};
 use tokio::runtime::Handle;
 
 use crate::reads::Reads;
@@ -354,10 +354,40 @@ impl<'a> LoginReads<'a> {
     /// `wp_verify_nonce()`'s answer: 1 for this tick's nonce, 2 for the
     /// tick before's, else 0.
     pub(crate) fn nonce_state(&self, nonce: &[u8], action: &str) -> u8 {
-        let (user, token) = &self.current;
+        self.guest_nonce_state(nonce, action, None)
+    }
+
+    /// Who a nonce is made for: the current user's ID, or for a visitor
+    /// `guest` where given, as a `nonce_user_logged_out` filter answers.
+    fn nonce_subject(&self, guest: Option<&str>) -> String {
+        match (self.current.0, guest) {
+            (0, Some(guest)) => guest.to_owned(),
+            (user, _) => user.to_string(),
+        }
+    }
+
+    /// [`LoginReads::nonce_state`] for [`LoginReads::nonce_subject`].
+    pub(crate) fn guest_nonce_state(&self, nonce: &[u8], action: &str, guest: Option<&str>) -> u8 {
+        let (subject, token) = (self.nonce_subject(guest), &self.current.1);
         self.salt("nonce").map_or(0, |salt| {
-            hyscribe_auth::verify_nonce(nonce, &salt, nonce_tick(self.now), action, *user, token)
+            let tick = nonce_tick(self.now);
+            hyscribe_auth::verify_nonce(nonce, &salt, tick, action, subject.as_str(), token)
         })
+    }
+
+    /// `wp_create_nonce( $action )` for [`LoginReads::nonce_subject`].
+    pub(crate) fn guest_nonce(&self, action: &str, guest: Option<&str>) -> String {
+        let (subject, token) = (self.nonce_subject(guest), &self.current.1);
+        self.salt("nonce").map_or(String::new(), |salt| {
+            create_nonce(&salt, nonce_tick(self.now), action, subject, token)
+        })
+    }
+
+    /// `hash_hmac( 'sha256', $data, '@' . wp_salt(), true )`, where the
+    /// `auth` salt is set.
+    pub(crate) fn salt_hmac(&self, data: &[u8]) -> Option<Vec<u8>> {
+        self.salt("auth")
+            .map(|salt| hyscribe_auth::salt_hmac(data, &salt))
     }
 }
 
@@ -415,10 +445,7 @@ impl LoginSite for LoginReads<'_> {
 
     /// `wp_create_nonce( $action )` for the current user.
     fn nonce(&self, action: &str) -> String {
-        let (user, token) = &self.current;
-        self.salt("nonce").map_or(String::new(), |salt| {
-            create_nonce(&salt, nonce_tick(self.now), action, *user, token)
-        })
+        self.guest_nonce(action, None)
     }
 
     fn home_url(&self) -> String {
@@ -956,14 +983,7 @@ fn signon_writes(
             Some((id, password)) => wp_set_password(&mut write, &password, id)
                 .await
                 .map(|pass| user.pass = pass.into_bytes()),
-            None => {
-                let cleared = UserData {
-                    id: user.id,
-                    user_activation_key: Some(Vec::new()),
-                    ..UserData::default()
-                };
-                wp_update_user(&mut write, &cleared).await.map(drop)
-            }
+            None => clear_activation_key(&mut write, user.id).await,
         };
         // A statement that failed fails the commit.
         write.commit().await?;

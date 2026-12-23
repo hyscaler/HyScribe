@@ -991,6 +991,31 @@ async fn writes_users() {
     );
     assert_eq!(write.update_user(999_999, &changed).await.unwrap(), 0);
 
+    // The nicename and display name follow the login where they equal the
+    // old one as the collation compares, here without case.
+    let shown = UserFields {
+        nicename: b"Admin".to_vec(),
+        display_name: b"Ann Admin".to_vec(),
+        ..changed.clone()
+    };
+    assert_eq!(write.update_user(id, &shown).await.unwrap(), 1);
+    let new = (&b"Robert B"[..], &b"robert-b"[..]);
+    write.rename_user(id, b"admin", new).await.unwrap();
+    assert_eq!(
+        json(&mut write, USER, id).await,
+        r#"["Robert B", "$wp$hash", "robert-b", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "1700000000:key", 0, "Ann Admin"]"#
+    );
+    // The reset key alone is emptied, whoever the user.
+    assert_eq!(write.clear_activation_key(id).await.unwrap(), 1);
+    assert_eq!(
+        json(&mut write, USER, id).await,
+        r#"["Robert B", "$wp$hash", "robert-b", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "", 0, "Ann Admin"]"#
+    );
+    assert_eq!(write.clear_activation_key(999_999).await.unwrap(), 0);
+    // Another user's login is never matched by ID.
+    write.rename_user(1, b"Robert B", new).await.unwrap();
+    assert_eq!(write.user_id_by_login(b"admin").await.unwrap(), Some(1));
+
     sqlx::query("INSERT INTO wp_links (link_owner) VALUES (?), (?)")
         .bind(id)
         .bind(id)
@@ -1504,6 +1529,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     ];
     let counts = [
         alone!(w.approved_comment_count(1).await.err()),
+        alone!(w.comments_waiting().await.err()),
         alone!(w.comment_counts(1).await.err()),
         alone!(w.comment_ids_before("trash", "2001-01-01").await.err()),
         alone!(w.comment_child_ids(&[1]).await.err()),
@@ -1530,6 +1556,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.delete_comment(1).await.err()),
         alone!(w.insert_user(b"u", &user).await.err()),
         alone!(w.update_user(1, &user).await.err()),
+        alone!(w.rename_user(1, b"u", (b"v", b"v")).await.err()),
+        alone!(w.clear_activation_key(1).await.err()),
         alone!(w.reassign_links(1, 2).await.err()),
         alone!(w.delete_user(1).await.err()),
         alone!(w.add_option("o", b"v", "on").await.err()),
@@ -2069,6 +2097,7 @@ async fn a_commit_tells_the_site_what_it_wrote() {
 
 /// The table each writer statement writes, which its caller marks for the
 /// object cache.
+#[cfg(debug_assertions)]
 #[test]
 fn a_statement_writes_the_table_after_its_verb() {
     for (sql, table) in [
@@ -2095,6 +2124,7 @@ fn a_statement_writes_the_table_after_its_verb() {
 
 /// A statement marked with a table it does not write fails in debug
 /// builds, so a wrong mark fails every test that writes through it.
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "UPDATE wp_posts SET post_title = ?")]
 fn a_statement_marked_with_another_table_fails() {

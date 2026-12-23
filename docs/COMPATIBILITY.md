@@ -66,6 +66,8 @@ The compatibility report lists each such difference for the site being scanned.
 | Other endpoints | `wp-admin/admin-ajax.php`, `xmlrpc.php`, `wp-cron.php`, `robots.txt`, `favicon.ico`; `wp-login.php` and `wp-admin/<screen>.php` redirect (307) to `/hs-login` and `/hs-admin/<screen>` with the query kept (ADR 0008) |
 | Static files | `/wp-content/...` and `/wp-includes/...` URLs stay exactly as they are: never redirected or rewritten |
 
+The redirect of a failed plugin activation carries two parameters more than PHP's `plugins.php?error=true&plugin=...&_error_nonce=...`: `reason`, the extension's fault in words, and `_reason_nonce`, a nonce made for that plugin and reason. The Plugins screen shows the reason, escaped, after PHP's notice only when the nonce verifies; a link without it, or with a changed reason, shows PHP's notice alone.
+
 ## Users and authentication
 
 | Area | Requirement |

@@ -1558,7 +1558,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             },
             Block {
                 path: "blocks/live".into(),
-                render: Some(134)
+                render: Some(callback("Live"))
             },
         ]
     );

@@ -897,7 +897,7 @@ fn endpoints_and_tags_follow_the_rules_in_order() {
     assert_eq!(rewritten[tail..], added);
     assert!(matches!(rewritten[tail - 1], crate::Rewritten::Rule(_)));
     let vars = request.query_vars();
-    let vars: Vec<&str> = vars.iter().map(String::as_str).skip(7).collect();
+    let vars: Vec<&str> = vars.iter().map(String::as_str).skip(9).collect();
     let own = ["ext-api", "ext/file/x", "ext-orders", "ext_pay", "ext-year"];
     assert_eq!(vars, [&own[..], &["ext_num", "ext_product_tag"]].concat());
 }

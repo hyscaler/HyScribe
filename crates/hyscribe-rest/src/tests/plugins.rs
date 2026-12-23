@@ -925,7 +925,7 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
             nonce,
             own_nonce: own,
             remote_addr: b"",
-            postpass: false,
+            postpass: None,
             user_agent: None,
             method_override: None,
             content_type: None,
@@ -971,13 +971,14 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
                 nonce: header,
                 own_nonce: None,
                 remote_addr: b"",
-                postpass: false,
+                postpass: None,
                 user_agent: None,
                 method_override: None,
                 content_type: None,
                 body: b"",
                 host: None,
                 now: 0,
+                client: None,
             };
             assert_eq!(request.user(&site), kept);
         }
@@ -1002,13 +1003,14 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
         nonce: None,
         own_nonce: Some(b"%ownnonce%"),
         remote_addr: b"",
-        postpass: false,
+        postpass: None,
         user_agent: None,
         method_override: None,
         content_type: None,
         body: b"",
         host: None,
         now: 0,
+        client: None,
     };
     assert_eq!(request.user(&site), 0);
     // A `_method` that is no string is not ported, whatever its nonces.
@@ -1352,7 +1354,7 @@ fn a_client_s_key_answers_as_its_user() {
             nonce: Some(b"none of the user's"),
             own_nonce: None,
             remote_addr: b"",
-            postpass: false,
+            postpass: None,
             user_agent: None,
             method_override: None,
             content_type: None,

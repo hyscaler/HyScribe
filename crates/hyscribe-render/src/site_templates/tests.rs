@@ -610,8 +610,8 @@ impl Site for Listed {
             .filter(|post| query.post_types == [post.post_type.clone()])
             .collect()
     }
-    fn registered_templates(&self) -> Vec<RegisteredTemplate> {
-        self.1.clone()
+    fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
+        Arc::new(self.1.clone())
     }
 }
 

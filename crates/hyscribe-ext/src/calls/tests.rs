@@ -498,6 +498,7 @@ fn route_schemas_and_overrides() {
         callback,
         permission: 2,
         args: "{}".into(),
+        allow_batch: false,
         schema: schema.into(),
         replace,
     };
@@ -2657,6 +2658,8 @@ fn route_lengths_are_capped() {
         permission: 2,
         args: args.into(),
         allow_batch: false,
+        schema: String::new(),
+        replace: false,
     };
     let past = too_long("a route's namespace and path", MAX_NAME);
     assert_eq!(register_route(state, route(&over, "/p", 1, "{}")), past);

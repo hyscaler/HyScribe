@@ -976,6 +976,7 @@ fn a_client_is_the_request_s_user() {
     let key = Client::Key(5, b"read".to_vec());
     let refused = Client::Refused("code", "message".into());
     let get = vec![(Key::String(b"_method".to_vec()), Value::Array(Vec::new()))];
+    let site = Oracle::over(content::default_install(), false);
     let mut request = Request {
         method: "GET",
         route: b"/wc/v3",
@@ -985,6 +986,7 @@ fn a_client_is_the_request_s_user() {
         cookie_user: 3,
         origin: None,
         nonce: Some(b"x"),
+        own_nonce: None,
         remote_addr: b"",
         postpass: None,
         user_agent: None,
@@ -995,10 +997,10 @@ fn a_client_is_the_request_s_user() {
         now: 0,
         client: Some(&key),
     };
-    assert_eq!(request.user(), 5);
+    assert_eq!(request.user(&site), 5);
     assert_eq!(served_method(&request).as_deref(), Some("PUT"));
     request.client = Some(&refused);
-    assert_eq!(request.user(), 0);
+    assert_eq!(request.user(&site), 0);
     request.get = &get;
     assert_eq!(served_method(&request), None);
 }

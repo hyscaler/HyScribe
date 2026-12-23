@@ -468,6 +468,10 @@ impl crate::cron::Extensions for Settling {
         hook.starts_with("ext_")
     }
 
+    fn schedules(&self) -> Vec<crate::cron::Schedule> {
+        Vec::new()
+    }
+
     fn fire<'a>(
         &'a self,
         _: &'a mut Write<'_>,

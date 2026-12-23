@@ -839,6 +839,10 @@ impl Extensions for Recurring {
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
         self.0.fire(write, hook, args)
     }
+
+    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        self.0.settle(committed)
+    }
 }
 
 /// A recurrence an extension declares is one `wp_get_schedules()` knows: an

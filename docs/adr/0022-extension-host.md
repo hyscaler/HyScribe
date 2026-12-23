@@ -173,7 +173,7 @@ The parser and its fuzzing are 11.3; the format is fixed here:
 
 - A zip archive: stored or deflate entries only, no encryption, no zip64, no symbolic links, UTF-8 names, no duplicate names, no absolute paths, no `..`, no `\`, no names differing only in case
 - Limits: at most 10,000 entries, 256 MiB uncompressed in total, 64 MiB for one entry, a compression ratio of at most 100 to 1 for any entry; each checked from the central directory and again while inflating
-- Layout: `hyscribe.ext.toml` (the manifest), `extension.wasm` (the component, absent for a block theme that is only data), `public/`, `languages/`, `blocks/`, `templates/`, `LICENSE`; nothing else at the top
+- Layout: `hyscribe.ext.toml` (the manifest), `extension.wasm` (the component, absent for a block theme that is only data), `public/`, `languages/`, `blocks/`, `templates/`, `LICENSE`, `NOTICE` (since 2026-12-22, for the notices of a runtime a component bundles); nothing else at the top
 - The manifest is TOML, read with unknown keys refused: `[extension]` (`kind`, `id` as the WordPress slug, `version`, `sdk`, `replaces`, `replaces_versions`, `compatibility`, `license`), `[capabilities]` and `[hooks]` as EXTENSIONS.md shows (with `sensitive` above), and `[limits]` as above. Its parser gets a fuzz target with the package's (11.3)
 - `license` must be GPL compatible for a port (ADR 0004); a GPL-2.0-only original is refused
 - Signing and where packages come from are decided separately
@@ -490,6 +490,15 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - `init` still runs once per installed version and its registrations are kept; the options it read are kept with them. Each request reads them again (one read per option the extension's `init` read, nothing for one that read none), and when one differs the extension runs `init` again from its compiled package, its fault record going on, as PHP registers what an option holds on the next request. An extension disabled since it loaded is not loaded again
 - A read that fails (a read only site in shadow mode, a database error) is the extension's to handle, as any other call's error; it is not kept, so it does not load the extension again
 - The cost limits are those of any `init`: the call limit bounds it, and a reload is one `init` on the next request after the change
+
+## Amendment: post writes in requests (2026-12-22)
+
+- Found porting a shop plugin: its orders, products and coupons are posts saved from REST routes and admin screens, and its checkout inserts a post for the order's ID, none of which is a Plugins screen action. SDK 0.9 serves `posts::insert`, `update`, `trash`, `untrash` and `delete` and the `terms` writes in those requests too, no new function and no change to one
+- **`[capabilities] post_writes`**: the kinds of request the writes are served in, `rest` (its REST routes), `page` (page views, Ajax and form posts) and `admin` (its hs-admin screens), each an item of the Permissions screen. A kind not approved answers `denied`; the Plugins screen's actions and the cron keep serving as before. The types, taxonomies and meta keys stay the grants they were
+- **The user is the request's** (the route's, the page's or the screen's, a visitor being user 0) and the save checks no capability, as PHP's `wp_insert_post()` checks none: the extension's route does, with `auth::user_can`, as a PHP plugin's callback does.
+- **Bounds**: at most 500 post and term writes in a request, and a request that wrote is never kept by the page cache. Each write is a transaction of its own unless the extension holds one open
+- Left out, as it needs a decision of its own: `import_id` and `ID` for a post, and a raw `INSERT` into the posts table, which would skip the hooks and the type check
+- Checked against PHP through the plugin the test extension stands in for (`reference/rest/extension.list`, a visitor and each role)
 
 ## Amendment: cookies and headers (2026-12-17)
 

@@ -330,15 +330,14 @@ pub(crate) fn with_frame_upload(browser: &Browser, scripts: &[&'static str]) -> 
 }
 
 /// The scripts `wp_enqueue_media()` adds, in its order.
-pub(crate) const MEDIA_SCRIPTS: [&str; 4] =
-    ["media-editor", "media-audiovideo", "mce-view", "image-edit"];
+pub const MEDIA_SCRIPTS: [&str; 4] = ["media-editor", "media-audiovideo", "mce-view", "image-edit"];
 
 /// The styles `wp_enqueue_media()` adds.
-pub(crate) const MEDIA_STYLES: [&str; 2] = ["media-views", "imgareaselect"];
+pub const MEDIA_STYLES: [&str; 2] = ["media-views", "imgareaselect"];
 
 /// `wp_enqueue_media()` for a `post` with featured images (ID and image):
 /// the footer's media templates and the data of the scripts it adds.
-pub(crate) fn enqueue_media(
+pub fn enqueue_media(
     site: &dyn PostsSite,
     browser: &Browser,
     post: Option<(u64, Value)>,
@@ -358,13 +357,32 @@ pub(crate) fn enqueue_media(
     let script_data = [
         ("media-views", media_views(site, post)),
         ("wp-plupload", plupload(site, browser)),
-        // `wp_default_scripts()` lists the shortcodes core adds by then.
-        (
-            "mce-view",
-            "var mceViewL10n = {\"shortcodes\":[\"wp_caption\",\"caption\",\"gallery\",\"playlist\",\"audio\",\"video\",\"embed\"]};".into(),
-        ),
+        // `array_keys( $shortcode_tags )`: the shortcodes core adds, then
+        // an extension's.
+        ("mce-view", mce_view_data()),
     ];
     (templates, script_data)
+}
+
+/// `mceViewL10n` with the registered shortcodes' tags.
+fn mce_view_data() -> String {
+    let core = [
+        "wp_caption",
+        "caption",
+        "gallery",
+        "playlist",
+        "audio",
+        "video",
+        "embed",
+    ];
+    let own = hyscribe_model::hooks::shortcode_tags();
+    let tags: Vec<String> = core
+        .iter()
+        .map(|tag| (*tag).to_string())
+        .chain(own)
+        .map(|tag| format!("\"{tag}\""))
+        .collect();
+    format!("var mceViewL10n = {{\"shortcodes\":[{}]}};", tags.join(","))
 }
 
 #[cfg(test)]

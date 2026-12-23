@@ -20,6 +20,9 @@ add_filter(
 			hyscribe_remove_theme_callbacks();
 		}
 		$page = empty( $options['_fatal'] ) ? 'page.php' : 'fatal.php';
+		if ( ! empty( $options['_blocks'] ) ) {
+			$page = 'blocks.php';
+		}
 		return __DIR__ . '/hyscribe-head/' . $page;
 	},
 	PHP_INT_MAX

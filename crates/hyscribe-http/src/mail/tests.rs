@@ -156,6 +156,10 @@ async fn comment_notices_follow_the_status_and_the_options() {
         let shown = |(kind, mail): (&str, Mail)| {
             let subject = String::from_utf8(mail.subject).unwrap();
             let trash = mail.message.windows(9).any(|w| w == b"Trash it:");
+            if kind == "wp_notify_moderator" {
+                let message = String::from_utf8_lossy(&mail.message);
+                assert!(message.contains("Currently 1 comment is waiting for approval."));
+            }
             format!(
                 "{kind} {} {subject} {trash}",
                 String::from_utf8(mail.to).unwrap()
@@ -173,6 +177,11 @@ async fn comment_notices_follow_the_status_and_the_options() {
     let moderate =
         format!("wp_notify_moderator {admin} {title} Please moderate: \"Hello world!\" true");
     assert_eq!(notices(held).await, std::slice::from_ref(&moderate));
+    // The moderator's count includes even a held note.
+    let note = "UPDATE wp_comments SET comment_type = 'note' WHERE comment_ID = 1";
+    assert_eq!(notices(note).await, std::slice::from_ref(&moderate));
+    let plain = "UPDATE wp_comments SET comment_type = 'comment' WHERE comment_ID = 1";
+    assert_eq!(notices(plain).await, std::slice::from_ref(&moderate));
     // Without its author the post's moderator is the admin email alone.
     let orphan = "UPDATE wp_posts SET post_author = 999 WHERE ID = 1";
     assert_eq!(notices(orphan).await, [moderate]);

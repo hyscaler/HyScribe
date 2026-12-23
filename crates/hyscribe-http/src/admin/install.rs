@@ -209,6 +209,12 @@ pub(super) fn update(
         now: u64::try_from(admin.reads.now).unwrap_or_default(),
     };
     let user = admin.user.id;
+    // Where an upload's registry signature is checked, the key list is
+    // fetched again first when the site reaches the registry.
+    let reached = match (&install.registry, admin.site.fetch.as_deref()) {
+        (Some(base), Some(client)) => Remote::new(client, base).ok(),
+        _ => None,
+    };
     let answer = match action.as_slice() {
         b"upload-plugin" => {
             let file = |field: &str| files.iter().find(|(name, _)| name == field.as_bytes());
@@ -236,12 +242,15 @@ pub(super) fn update(
             let signature = file("pluginsig").map(|(_, sent)| sent);
             let signature = signature.filter(|sent| sent.error.is_none() && !sent.bytes.is_empty());
             let staged = match signature {
-                Some(sent) if sent.bytes.len() as u64 <= MAX_BYTES => browser::stage_upload(
-                    &home,
-                    &install.trusted,
-                    user,
-                    (&package.bytes, &sent.bytes),
-                ),
+                Some(sent) if sent.bytes.len() as u64 <= MAX_BYTES => {
+                    Handle::current().block_on(browser::stage_upload(
+                        reached.as_ref(),
+                        &home,
+                        &install.trusted,
+                        user,
+                        (&package.bytes, &sent.bytes),
+                    ))
+                }
                 _ => {
                     browser::discard(&install.home, user);
                     Err("no signature was uploaded with the package: choose its .hyx.minisig file too".into())
@@ -276,7 +285,13 @@ pub(super) fn update(
                 .unwrap_or_default();
             let sha256 = String::from_utf8_lossy(&sha256).into_owned();
             let done = match password_matches(admin, &password, client) {
-                true => browser::install_staged(&home, &install.trusted, user, &sha256),
+                true => Handle::current().block_on(browser::install_staged(
+                    reached.as_ref(),
+                    &home,
+                    &install.trusted,
+                    user,
+                    &sha256,
+                )),
                 false => {
                     browser::discard(&install.home, user);
                     Err("the password is not yours: choose the plugin or upload it again".into())

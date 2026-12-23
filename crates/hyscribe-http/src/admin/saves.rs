@@ -43,6 +43,7 @@ mod user_edit;
 
 pub(super) use user_edit::destroy_sessions;
 mod users;
+pub(super) mod widgets;
 
 /// Why an action keeps nothing it wrote.
 pub(super) enum Stop<T = Answer> {
@@ -101,6 +102,8 @@ pub(crate) trait Acting: ActionSite {
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
     /// The uploads folder, where an activation's extensions place files.
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>>;
+    /// The login sessions, which an extension's change of a sign in name ends.
+    fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>>;
     /// The extensions' database accounts, where the site makes them.
     fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
     /// Notes that the action made the extension `id`'s account.
@@ -113,6 +116,16 @@ pub(crate) trait Acting: ActionSite {
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
     }
+    /// The form of a widget of the class `base` with its number and
+    /// instance, or the class's template; none where it is not ported.
+    fn widget_form(
+        &self,
+        base: &str,
+        instance: Option<(&str, &Value)>,
+        agent: &[u8],
+    ) -> Option<String>;
+    /// The link of the feed at `url`, or the error of its fetch.
+    fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>>;
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -135,6 +148,22 @@ impl Acting for Admin<'_> {
         running
             .map(|running| running.theme.registered().1)
             .unwrap_or_default()
+    }
+    fn widget_form(
+        &self,
+        base: &str,
+        instance: Option<(&str, &Value)>,
+        agent: &[u8],
+    ) -> Option<String> {
+        let browser = hyscribe_admin::admin_bar::Browser {
+            user_agent: agent,
+            mobile_hint: None,
+            isolated: false,
+        };
+        hyscribe_admin::widgets::saved_form(self, base, instance, &browser)
+    }
+    fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+        hyscribe_render::feed_link(&self.reads.reads, url, self.reads.now)
     }
     fn constants(&self) -> Constants {
         self.site.constants
@@ -173,6 +202,9 @@ impl Acting for Admin<'_> {
     }
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
         self.site.uploads.clone()
+    }
+    fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {
+        self.site.sessions.clone()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         self.site.accounts.as_deref()
@@ -259,6 +291,8 @@ pub(super) fn handler(screen: &str, action: &[u8]) -> Option<Handler> {
         ("post", b"post-quickdraft-save") => Some(dashboard::quickdraft_save),
         ("edit", _) => Some(posts::bulk),
         ("upload", _) => Some(media::bulk),
+        ("widgets", b"savewidget") => Some(widgets::save_form),
+        ("widgets", b"removeinactivewidgets") => Some(widgets::clear_form),
         _ => None,
     }
 }
@@ -290,6 +324,9 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
+        b"save-widget" => Some(widgets::save),
+        b"widgets-order" => Some(widgets::order),
+        b"delete-inactive-widgets" => Some(widgets::delete_inactive),
         _ => None,
     }
 }

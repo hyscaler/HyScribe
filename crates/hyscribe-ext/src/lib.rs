@@ -40,11 +40,12 @@ mod runtime;
 pub mod signature;
 mod site;
 mod tables;
+mod told;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
-    Setting, Taxonomy, TemplateFile,
+    AdminPage, BarNode, Block, DashboardWidget, Extension, Extensions, Hook, MetaKey, Package,
+    PageTemplate, Rewritten, Route, Rule, Setting, Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{Grants, ROLE_CEILING};
 
@@ -61,12 +62,13 @@ pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
 pub use main_query::Changed;
 pub use manifest::Manifest;
-pub use request::{Answer, Cookie, Credited, Header, Report, Request, Sending};
+pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, Incoming, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part,
-    Post, Removal, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    DateCall, Found, Incoming, Index, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType,
+    Part, Post, Removal, ScriptModule, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade,
+    Unread,
 };
 pub use tables::Tables;
 

@@ -87,7 +87,7 @@ impl Site for Oracle {
             format!("{SITE}/index.php?rest_route={path}")
         }
     }
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
+    fn verify_nonce(&self, nonce: &[u8], _: &str) -> bool {
         nonce == b"%nonce%"
     }
     fn create_nonce(&self) -> String {
@@ -407,6 +407,7 @@ fn revisions_are_linked() {
         cookie_user: 0,
         origin: None,
         nonce: None,
+        own_nonce: None,
         remote_addr: b"",
         postpass: false,
         user_agent: None,
@@ -463,6 +464,7 @@ fn served(who: &'static str, target: &str, ttd: bool, deny: &'static [&'static s
         cookie_user: user,
         origin: None,
         nonce: (user != 0).then_some(b"%nonce%"),
+        own_nonce: None,
         remote_addr: b"",
         postpass: false,
         user_agent: None,
@@ -735,6 +737,9 @@ fn numeric_sample_slugs_keep_their_suffix() {
     // A page's number only reads as a page number, which the check of
     // a date archive leaves out.
     assert_eq!(slug(&post("1169", "1169-2", "page")), b"1169");
+    // A page's link keeps its token, under the ancestors' path it has.
+    let page = crate::posts::prepare::sample_permalink(&context, &post("About", "about", "page")).0;
+    assert_eq!(page, b"http://127.0.0.1:8081/%pagename%/");
     let link = crate::posts::prepare::sample_permalink(&context, &post("1169", "1169-2", "post")).0;
     assert_eq!(link, b"http://127.0.0.1:8081/%postname%/");
 }

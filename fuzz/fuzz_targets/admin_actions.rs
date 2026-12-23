@@ -69,12 +69,15 @@ impl ActionSite for Open {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         None
     }
+    fn classic_widgets_screen(&self) -> bool {
+        true
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         vec![("hello_settings".into(), "hello_greeting".into())]
     }
 }
 
-const SCREENS: [&str; 11] = [
+const SCREENS: [&str; 12] = [
     "edit",
     "post",
     "edit-tags",
@@ -86,6 +89,7 @@ const SCREENS: [&str; 11] = [
     "options",
     "options-permalink",
     "themes",
+    "widgets",
 ];
 
 fuzz_target!(|data: &[u8]| {

@@ -255,10 +255,14 @@ fn mail_off() -> hyscribe_mail::Mailer {
 /// built with them.
 type Styled = (String, Option<Vec<u8>>, Arc<Theme>);
 
-/// A classic theme's `theme.json` if it has one, the site's global styles
-/// and its theme supports, and the global styles built from them.
+/// A classic theme's `theme.json` if it has one, and its parent's.
+type ThemeJsons = (Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// A classic theme's `theme.json` if it has one and its parent's, the
+/// site's global styles and its theme supports, and the global styles
+/// built from them.
 type ClassicStyled = (
-    Option<Vec<u8>>,
+    ThemeJsons,
     Option<Vec<u8>>,
     Vec<hyscribe_phpser::Value>,
     Arc<theme::GlobalStyles>,
@@ -426,7 +430,23 @@ impl Site {
             waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
+        site.keep_comment_types_private();
         Ok(site)
+    }
+
+    /// Tells the database layer which comment types the active plugins keep
+    /// private (`[comments] private_types`), so every list, feed, count and
+    /// query of comments leaves them out as it leaves out notes.
+    fn keep_comment_types_private(&self) {
+        let Some(runtime) = &self.extensions else {
+            return;
+        };
+        let stored = self.options.get("active_plugins").map(Vec::as_slice);
+        let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
+        let kept = runtime.private_comment_types(&extensions::files(&listed));
+        if self.db.private_comment_types() != kept {
+            self.db.set_private_comment_types(&kept);
+        }
     }
 
     /// The theme `slug` with its newest published `wp_global_styles` post,
@@ -1235,7 +1255,9 @@ async fn current(
             match running {
                 Some(running) => {
                     extensions::log(&running.request.reports(), &mut std::io::stderr());
-                    sending::finished(&asked, &running, identified, response)
+                    let response = sending::finished(&asked, &running, identified, response);
+                    extensions::shutdown(running);
+                    response
                 }
                 None => response,
             }
@@ -1607,8 +1629,17 @@ async fn page(
         let multipart = (uploads::takes_upload(&inner) || package)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
+        // A multipart POST to an extension's page, read as the front end's.
+        let held = match (post, multipart.is_some(), admin::takes_page_form(&inner)) {
+            (true, false, true) => extensions::form(&site, &headers, &body),
+            _ => None,
+        };
         let (form, files) = match multipart {
             Some((form, files)) => (Some(form), files),
+            None if held.is_some() => {
+                let form = held.as_ref().map(|(form, _, _)| form.clone());
+                (form, Vec::new())
+            }
             None => {
                 // `$_POST`, unless the body is one only PHP reads.
                 let form = if post {
@@ -1621,7 +1652,8 @@ async fn page(
                 (read.then_some(form), Vec::new())
             }
         };
-        return admin::respond(&site, inner, headers, (post, peer), (form, files)).await;
+        let held = held.map(|(_, files, uploads)| (files, uploads));
+        return admin::respond(&site, inner, headers, (post, peer), (form, files, held)).await;
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.
     let original = uri.clone();
@@ -1683,14 +1715,18 @@ async fn page(
         ));
     }
     front::set_query_vars(&site, &query);
+    // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
+    if let Some(answered) = front::ended(&site, "wp_loaded") {
+        return answered;
+    }
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
     let parsed = index
-        .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
+        .then(|| front::ended(&site, "parse_request"))
         .flatten();
-    if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
-        return sending::answered(answered);
+    if let Some(answered) = parsed {
+        return answered;
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
     let handled = site
@@ -1940,17 +1976,24 @@ async fn outcome(
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
         ControlFlow::Continue(begun) => begun,
     };
-    // Core adds its random redirect at 100 in `WP::main()`, after the
-    // extensions' callbacks of that priority, and exits.
-    let last = if random.is_some() { 100 } else { i32::MAX };
-    let outcome = random.map_or(outcome, Outcome::Answered);
     let sent = || match closed {
         true => login::nocache(),
         false => Vec::new(),
     };
+    // `wp`, after the main query and `send_headers`.
+    let all = (i32::MIN, i32::MAX);
+    let outcome = match redirected(site, outcome, ("wp", all), (sent(), &asked)) {
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
+        ControlFlow::Continue(outcome) => outcome,
+    };
+    // Core adds its random redirect at 100 in `WP::main()`, after the
+    // extensions' callbacks of that priority, and exits.
+    let last = if random.is_some() { 100 } else { i32::MAX };
+    let outcome = random.map_or(outcome, Outcome::Answered);
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
-    let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
+    let early = ("template_redirect", (i32::MIN, 9));
+    let outcome = match redirected(site, outcome, early, (sent(), &asked)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
@@ -1981,7 +2024,12 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, (10, last), (sent(), &asked)) {
+        match redirected(
+            site,
+            outcome,
+            ("template_redirect", (10, last)),
+            (sent(), &asked),
+        ) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
@@ -2005,8 +2053,11 @@ fn begun(
     asked: &Asked<'_>,
     headers: &HeaderMap,
 ) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+    // `WP::handle_404()` leaves a feed with no posts alone (`is_feed()`), so
+    // only a feed PHP answers 404 for is one, whatever the query found.
     let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        Outcome::Page(page) => page.request.not_found,
+        Outcome::Feed(_, feed) => feed.not_found,
         _ => false,
     };
     let status = error_status(asked.query);
@@ -2127,21 +2178,22 @@ fn headers_sent(
     });
 }
 
-/// `template_redirect`'s extension callbacks of `priorities`, their
-/// `context` calls answered over the main query `outcome` found: an answer
-/// that ends the request, or `outcome`, the 404 page for `set-404`.
+/// The extension callbacks of `hook` (`wp` or `template_redirect`) of
+/// `priorities`, their `context` calls answered over the main query
+/// `outcome` found: an answer that ends the request, or `outcome`, the 404
+/// page for `set-404`.
 fn redirected(
     site: &Arc<Site>,
     outcome: Outcome,
-    priorities: (i32, i32),
+    (hook, priorities): (&str, (i32, i32)),
     (sent, asked): (Vec<(HeaderName, String)>, &Asked<'_>),
 ) -> ControlFlow<Outcome, Outcome> {
     let attached = site.running.as_ref();
-    let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
+    let Some(running) = attached.filter(|r| r.request.attached(hook)) else {
         return ControlFlow::Continue(outcome);
     };
     let answer = over((site, running), &outcome, asked, || {
-        front::fire(site, "template_redirect", priorities)
+        front::fire(site, hook, priorities)
     });
     let Some(answer) = answer else {
         return ControlFlow::Continue(outcome);
@@ -2557,7 +2609,21 @@ fn render_page(
         running
             .theme
             .begin((site, request), files, (title, Some(global)));
-        lossy(&running.theme.end(running.request.render(file))?)
+        // `template_include`: an extension's own template for a request of
+        // its own post type or taxonomy, or of the page the administrator
+        // approved for one of its options, read as the request stands.
+        let mut queried = queried(request);
+        if queried.page.is_some() {
+            for name in running.request.page_options() {
+                let held = hyscribe_render::site::Site::option(&reads, &name);
+                queried.options.extend(held.map(|held| (name, held)));
+            }
+        }
+        let printed = match running.request.template_include(file, &queried) {
+            Some(included) => running.request.render_template(&included),
+            None => running.request.render(file),
+        };
+        lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
@@ -2605,6 +2671,44 @@ fn render_page(
     Ok(document)
 }
 
+/// What the template loader's request is of, for an extension's page
+/// template: the post type of a post or of a post type's archive, the
+/// taxonomy of a term archive of an extension's, and the ID of a published
+/// page, whose options the caller reads.
+fn queried(request: &Request) -> hyscribe_ext::Queried {
+    let single = request.singular.then(|| request.posts.first());
+    let single = single.flatten();
+    match &request.archive {
+        Some(Archive::PostType(name, _)) => hyscribe_ext::Queried {
+            post_type: Some(name.clone()),
+            ..Default::default()
+        },
+        Some(Archive::Custom(taxonomy, _, _)) => hyscribe_ext::Queried {
+            taxonomy: Some(taxonomy.clone()),
+            ..Default::default()
+        },
+        _ => hyscribe_ext::Queried {
+            post_type: single.map(|post| post.post_type.clone()),
+            page: single
+                .filter(|post| post.post_type == "page" && post.status == "publish")
+                .map(|post| post.id),
+            ..Default::default()
+        },
+    }
+}
+
+/// A classic theme's `theme.json` in its package's `public/`, and its
+/// parent's when it is a child.
+fn theme_jsons(themes: &std::path::Path, (stylesheet, template): (&str, &str)) -> ThemeJsons {
+    let read = |slug: &str| std::fs::read(themes.join(slug).join("public/theme.json")).ok();
+    let parent = if template == stylesheet {
+        None
+    } else {
+        read(template)
+    };
+    (read(stylesheet), parent)
+}
+
 /// The global styles of the active classic theme: its `theme.json`, if its
 /// package's `public/` has one, the site's own for it and its supports.
 fn classic_global_styles(
@@ -2613,8 +2717,7 @@ fn classic_global_styles(
     running: &extensions::Running,
 ) -> Arc<theme::GlobalStyles> {
     let stylesheet = site.option("stylesheet");
-    let path = running.themes.join(&stylesheet).join("public/theme.json");
-    let json = std::fs::read(path).ok();
+    let json = theme_jsons(&running.themes, (&stylesheet, &site.option("template")));
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
     let user = posts.into_iter().next().map(|post| post.content);
     let supports = theme::THEME_SUPPORTS.map(|feature| running.theme.theme_support(feature));
@@ -2627,7 +2730,8 @@ fn classic_global_styles(
         return global.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
-    let global = theme::classic_global_styles(json.as_deref(), user.as_deref(), &support);
+    let files = (json.0.as_deref(), json.1.as_deref());
+    let global = theme::classic_global_styles(files, user.as_deref(), &support);
     let global = Arc::new(global);
     *built = Some((json, user, supports.to_vec(), global.clone()));
     global

@@ -331,16 +331,25 @@ fn closed_stdout_is_an_error() {
 
 const CHILD_HOME: &str = "HYSCRIBE_TEST_CHILD_HOME";
 
-/// When started by [`child_server`], this test binary runs `hyscribe start`
-/// in process. Run normally, it does nothing.
+/// The words after `hyscribe` a child runs; `start` when not set.
+const CHILD_COMMAND: &str = "HYSCRIBE_TEST_CHILD_COMMAND";
+
+/// When started by [`child_server`] or [`child_run`], this test binary runs
+/// `hyscribe start`, or the command given, in process. Run normally, it does
+/// nothing.
 #[test]
 fn child_server_main() {
     let Ok(home) = std::env::var(CHILD_HOME) else {
         return;
     };
+    let command = std::env::var(CHILD_COMMAND).unwrap_or_else(|_| "start".into());
     // Real standard output, which is the log, so lines appear while it runs.
     let code = run(Context {
-        args: ["hyscribe", "start"].map(OsString::from).to_vec(),
+        args: ["hyscribe"]
+            .into_iter()
+            .chain(command.split(' '))
+            .map(OsString::from)
+            .collect(),
         env: std::env::vars().collect(),
         home: PathBuf::from(home),
         euid: USER,
@@ -362,6 +371,21 @@ fn child_server() -> (PathBuf, Vec<OsString>) {
             .map(OsString::from)
             .to_vec(),
     )
+}
+
+/// Runs `hyscribe` with `command` in a process of its own, as an operator
+/// does: the object cache's settings, its stamp file's place among them,
+/// are the process's, and a test running beside this one may set its own.
+fn child_run(command: &str, env: &HashMap<String, String>, home: &std::path::Path) {
+    let (program, args) = child_server();
+    let ran = std::process::Command::new(program)
+        .args(args)
+        .envs(env)
+        .env(CHILD_HOME, home)
+        .env(CHILD_COMMAND, command)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
 }
 
 /// The port the test site in `home` listens on: a free one, picked once.
@@ -1622,6 +1646,98 @@ fn uploads_go_to_their_folder() {
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
 pub(crate) mod guest;
 
+/// A page's permission is approved for the page the operator names, which
+/// the listing shows; without one it is approved for no page, and a page
+/// that is not an ID is refused.
+#[test]
+fn plugin_grants_bind_a_page() {
+    let home = tempfile::tempdir().unwrap();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.path().join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(installed.code, 0, "{}", installed.err);
+    let grants = |args: &[&str]| {
+        let args = [&["plugin", "grants", "hyscribe-test"], args].concat();
+        run_with(&args, &[], home.path())
+    };
+    let item = "templates.pages:ext_shop_page";
+    let words = "Pages whose template it may take over, the page the option ext_shop_page holds, once you approve it";
+    let pending = grants(&[]);
+    assert!(
+        pending
+            .out
+            .contains(&format!("\npending  {item}: {words}\n")),
+        "{}",
+        pending.out
+    );
+    for page in ["x", "0", "012", ""] {
+        let refused = grants(&["--approve", &format!("{item}={page}")]);
+        assert_eq!(refused.code, 1, "{page}");
+        assert_eq!(refused.err, format!("error: {page} is not a page ID\n"));
+    }
+    // Only a page item takes a page: another's `=` is part of its name.
+    let other = grants(&["--approve", "hooks=5"]);
+    assert_eq!(other.code, 1);
+    assert_eq!(
+        other.err,
+        "error: hooks=5 is not a permission hyscribe-test asks for\n"
+    );
+    let bound = grants(&["--approve", &format!("{item}=12")]);
+    assert_eq!(bound.code, 0, "{}", bound.err);
+    assert!(
+        bound
+            .out
+            .contains(&format!("\napproved for page 12 {item}: {words}\n")),
+        "{}",
+        bound.out
+    );
+    // Approving it again with no page approves it for none.
+    let none = grants(&["--approve", item]);
+    assert!(
+        none.out
+            .contains(&format!("\napproved for page 0 {item}: ")),
+        "{}",
+        none.out
+    );
+    // A list approves every page item for none, and another approval keeps it.
+    let rebound = grants(&["--approve", &format!("{item}=13")]);
+    assert!(
+        rebound
+            .out
+            .contains(&format!("\napproved for page 13 {item}: ")),
+        "{}",
+        rebound.out
+    );
+    let other = grants(&["--approve", "hooks"]);
+    assert!(
+        other
+            .out
+            .contains(&format!("\napproved for page 13 {item}: ")),
+        "{}",
+        other.out
+    );
+    let list = grants(&["--approve", "templates.pages:*"]);
+    assert!(
+        list.out
+            .contains(&format!("\napproved for page 0 {item}: ")),
+        "{}",
+        list.out
+    );
+    // Refused, it has no page.
+    let refused = grants(&["--refuse", item]);
+    assert!(
+        refused.out.contains(&format!("\nrefused  {item}: ")),
+        "{}",
+        refused.out
+    );
+}
+
 /// `plugin grants` lists where each permission stands and decides them as
 /// asked: names, every name of a list, every pending one, or the optional
 /// ones refused; what it cannot decide changes nothing.
@@ -1816,7 +1932,7 @@ fn plugin_install() {
     assert_eq!((output.code, output.err.as_str()), (0, ""));
     assert!(
         output.out.starts_with(&format!(
-            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.core_posts:page: WordPress posts it creates on activation and upgrade, page\n"
+            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  admin.bar_nodes:ext-bar: Admin bar items it adds, ext-bar\n"
         )),
         "{}",
         output.out
@@ -2093,6 +2209,7 @@ fn plugin_delete() {
     let folder = home.join("plugins/hyscribe-test");
     let kept = home.join("packages/hyscribe-test-0.1.0.hyx");
     install();
+    let package_bytes = std::fs::read(&kept).unwrap();
     let untouched = |why: &str| {
         assert!(folder.is_dir() && kept.is_file(), "{why}");
     };
@@ -2139,6 +2256,19 @@ fn plugin_delete() {
     install();
     assert_eq!(delete("hyscribe-test", &[]).code, 0);
     assert!(!folder.exists() && !kept.exists());
+    // Only a kept package left: no folder is claimed deleted.
+    std::fs::write(&kept, &package_bytes).unwrap();
+    let done = delete("hyscribe-test", &[]);
+    assert_eq!(
+        (done.code, done.out.as_str()),
+        (
+            0,
+            "There was no plugins/hyscribe-test/; removed 1 kept package(s).\n"
+        ),
+        "{}",
+        done.err
+    );
+    assert!(!kept.exists());
 }
 
 /// The test theme's package: `guest/build.sh theme` built its component.
@@ -2352,6 +2482,20 @@ fn theme_delete() {
             .exists()
     );
     assert_eq!(std::fs::read(&plugin_package).unwrap(), b"theirs");
+    // What an interrupted install left, with no folder, is not a deleted folder.
+    let leftover = home.join("themes/.hyscribe-theme.new");
+    std::fs::create_dir_all(&leftover).unwrap();
+    let done = delete("hyscribe-theme", &[]);
+    assert_eq!(
+        (done.code, done.out.as_str()),
+        (
+            0,
+            "There was no themes/hyscribe-theme/; removed 0 kept package(s).\n"
+        ),
+        "{}",
+        done.err
+    );
+    assert!(!leftover.exists());
 }
 
 /// A renamed port, its id not the folder of the plugin file it stands in

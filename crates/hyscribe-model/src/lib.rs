@@ -4,6 +4,7 @@
 //! `hyscribe-render` renders (ADR 0009), and the hook points every
 //! subsystem shares.
 
+pub mod block_templates;
 pub mod hooks;
 pub mod image_sizes;
 
@@ -562,6 +563,9 @@ pub struct CommentQuery {
     pub excluded_types: Vec<String>,
     /// `comment__in`, when not empty.
     pub include: Vec<u64>,
+    /// `get_comment()` of `include`, no query of comments: the types the
+    /// extensions keep private are found too.
+    pub by_id: bool,
     /// `comment__not_in`.
     pub exclude: Vec<u64>,
     /// `parent__in`, when not empty.

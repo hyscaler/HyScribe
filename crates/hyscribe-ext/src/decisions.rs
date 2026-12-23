@@ -24,6 +24,10 @@ pub const FILE: &str = "grants.txt";
 /// The first line, which names the format.
 const HEADER: &str = "hyscribe-grants 1";
 
+/// The start of the item that approves a page's template, kept with the
+/// page that was approved (`page <item> <id>` in the file).
+pub const PAGES: &str = "templates.pages:";
+
 /// The most of the file read, in bytes.
 pub const MAX_BYTES: u64 = 64 << 10;
 
@@ -70,6 +74,9 @@ pub struct Decisions {
     pub package: (String, String, String, String),
     /// Each item decided.
     pub items: BTreeMap<String, Decided>,
+    /// The page each approved [`PAGES`] item was approved for, `0` for none:
+    /// an option that holds another page since takes nothing.
+    pub pages: BTreeMap<String, u64>,
 }
 
 /// Where an item of the installed manifest stands.
@@ -108,8 +115,19 @@ impl Decisions {
         let named = manifest::slug(id) && manifest::version(version) && sha256_hex(sha256);
         (named && manifest::replaced_folder(file).is_some()).then_some(())?;
         let mut items = BTreeMap::new();
+        let mut pages = BTreeMap::new();
         for line in lines {
-            let [decision, item, at, user] = line.split(' ').collect::<Vec<_>>()[..] else {
+            let fields = line.split(' ').collect::<Vec<_>>();
+            if let ["page", item, page] = fields[..] {
+                (item.starts_with(PAGES) && items::named(item)).then_some(())?;
+                let page = faults::seconds(page)?;
+                pages
+                    .insert(item.to_owned(), page)
+                    .is_none()
+                    .then_some(())?;
+                continue;
+            }
+            let [decision, item, at, user] = fields[..] else {
                 return None;
             };
             let decision = match decision {
@@ -125,9 +143,19 @@ impl Decisions {
                 .is_none()
                 .then_some(())?;
         }
+        let approved = |item: &String| {
+            items
+                .get(item)
+                .is_some_and(|decided| decided.decision == Decision::Approve)
+        };
+        pages.keys().all(approved).then_some(())?;
         let package = (id.to_owned(), version.to_owned(), sha256.to_owned());
         let package = (package.0, package.1, package.2, file.to_owned());
-        Some(Decisions { package, items })
+        Some(Decisions {
+            package,
+            items,
+            pages,
+        })
     }
 
     /// The file as it is written.
@@ -137,6 +165,9 @@ impl Decisions {
         for (item, decided) in &self.items {
             let word = decided.decision.word();
             let _ = writeln!(text, "{word} {item} {} {}", decided.at, decided.user);
+        }
+        for (item, page) in &self.pages {
+            let _ = writeln!(text, "page {item} {page}");
         }
         text
     }
@@ -217,15 +248,43 @@ fn migrated(installed: &Installed) -> Option<BTreeSet<String>> {
     Some(&items::of(&copy) - &renewed(Some(&copy), &installed.manifest))
 }
 
+/// The page an option holds: its ID when the stored value is exactly that
+/// page's ID written in decimal, `0` for anything else (no value, a sign,
+/// spaces, leading zeros, a fraction, text), which no page has.
+pub fn page_of(value: Option<&[u8]>) -> u64 {
+    let page = value.and_then(|value| std::str::from_utf8(value).ok());
+    let page = page.and_then(|value| value.parse::<u64>().ok());
+    page.filter(|page| page.to_string().as_bytes() == value.unwrap_or_default())
+        .unwrap_or(0)
+}
+
+/// The page each approved `[templates] pages` option was approved for,
+/// by the option's name: `0` for an approval that named none. Empty when
+/// there are no decisions or they do not read.
+pub fn bound(installed: &Installed) -> BTreeMap<String, u64> {
+    let decisions = read(&installed.folder).ok().flatten();
+    let pages = decisions
+        .map(|decisions| decisions.pages)
+        .unwrap_or_default();
+    pages
+        .into_iter()
+        .map(|(item, page)| (item.replacen(PAGES, "", 1), page))
+        .collect()
+}
+
 /// What the plugin `installed` runs with: the grants and limits of its
 /// approved items, none when it was never approved, and an error naming a
 /// mandatory item that is not approved. Decisions that do not read count
 /// as every item refused.
 pub fn effective(installed: &Installed) -> Result<Option<(Grants, Limits)>, String> {
     let approved = approved(installed).unwrap_or_else(|_| Some(BTreeSet::new()));
-    approved
+    let granted = approved
         .map(|approved| items::granted(&installed.manifest, &approved))
-        .transpose()
+        .transpose()?;
+    Ok(granted.map(|(mut grants, limits)| {
+        grants.page_ids = bound(installed);
+        (grants, limits)
+    }))
 }
 
 /// Each item of `installed`'s manifest with where it stands, and why its
@@ -293,16 +352,35 @@ pub fn manifest_sha256(installed: &Installed) -> Result<String, String> {
 /// the file is written. Held under the install lock, so no install swaps
 /// the plugin in between. It answers the decisions written.
 pub fn decide(plugins: &Path, id: &str, asked: Asked<'_>) -> Result<Decisions, String> {
+    decide_pages(plugins, id, asked, &BTreeMap::new())
+}
+
+/// [`decide`], with the page each approved [`PAGES`] item is approved for,
+/// by the item's name: the page its option holds as the decider was shown
+/// it. An approved item with none is approved for no page, which takes no
+/// template until it is approved again with one. Approved items not named
+/// in `asked` keep the page they were approved for.
+pub fn decide_pages(
+    plugins: &Path,
+    id: &str,
+    asked: Asked<'_>,
+    pages: &BTreeMap<String, u64>,
+) -> Result<Decisions, String> {
     let _lock =
         installed::lock(plugins).map_err(|e| format!("cannot lock {}: {e}", plugins.display()))?;
     let installed = installed::read(plugins, id, Kind::Plugin)
         .filter(|_| !link(&plugins.join(id)))
         .ok_or_else(|| format!("{id} is not an installed plugin"))?;
-    manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, sha256))
+    manifest_sha256(&installed).and_then(|sha256| record(&installed, asked, pages, sha256))
 }
 
 /// [`decide`] of `installed`, whose manifest's SHA-256 is `sha256`.
-fn record(installed: &Installed, asked: Asked<'_>, sha256: String) -> Result<Decisions, String> {
+fn record(
+    installed: &Installed,
+    asked: Asked<'_>,
+    pages: &BTreeMap<String, u64>,
+    sha256: String,
+) -> Result<Decisions, String> {
     let id = &installed.manifest.id;
     if asked.seen.is_some_and(|seen| seen != sha256) {
         return Err(STALE.into());
@@ -321,8 +399,12 @@ fn record(installed: &Installed, asked: Asked<'_>, sha256: String) -> Result<Dec
             "{item} is required by {id}: it does not run without it, so it cannot be refused"
         ));
     }
+    let mut kept_pages = BTreeMap::new();
     let mut decided = match read(&installed.folder) {
-        Ok(Some(decisions)) => decisions.items,
+        Ok(Some(decisions)) => {
+            kept_pages = decisions.pages;
+            decisions.items
+        }
         // An earlier whole approval is kept as the decisions of today.
         Ok(None) => migrated(installed)
             .unwrap_or_default()
@@ -350,6 +432,22 @@ fn record(installed: &Installed, asked: Asked<'_>, sha256: String) -> Result<Dec
             decided.insert(item.clone(), Decided { decision, at, user });
         }
     }
+    for item in asked.approve.iter().filter(|item| item.starts_with(PAGES)) {
+        let page = pages.get(item).copied().unwrap_or(0);
+        kept_pages.insert(item.clone(), page);
+    }
+    // Only an approved item keeps a page, and each approved one has one.
+    kept_pages.retain(|item, _| {
+        decided
+            .get(item)
+            .is_some_and(|decided| decided.decision == Decision::Approve)
+    });
+    let approved_pages = decided
+        .iter()
+        .filter(|(item, decided)| item.starts_with(PAGES) && decided.decision == Decision::Approve);
+    for (item, _) in approved_pages {
+        kept_pages.entry(item.clone()).or_insert(0);
+    }
     let manifest = &installed.manifest;
     let decisions = Decisions {
         package: (
@@ -359,6 +457,7 @@ fn record(installed: &Installed, asked: Asked<'_>, sha256: String) -> Result<Dec
             manifest.replaces.clone().unwrap_or_default(),
         ),
         items: decided,
+        pages: kept_pages,
     };
     let folder = &installed.folder;
     let written = installed::replace(&folder.join(FILE), decisions.text().as_bytes());
@@ -391,6 +490,9 @@ pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> s
     let before = decisions.items.len();
     let renewed = renewed(old, new);
     decisions.items.retain(|item, _| !renewed.contains(item));
+    decisions
+        .pages
+        .retain(|item, _| decisions.items.contains_key(item));
     if decisions.items.len() == before {
         return Ok(());
     }

@@ -189,6 +189,20 @@ impl Renderer<'_> {
     }
 }
 
+/// The link `wp_widget_rss_process()` keeps of the feed at `url`, or the
+/// error of its fetch. PHP never ends for a feed whose link has no `http`,
+/// which has no link here.
+pub fn feed_link(site: &dyn Site, url: &[u8], now: i64) -> Result<Vec<u8>, Vec<u8>> {
+    let data = fetch_feed(site, url, now)?;
+    let link = Feed { data: &data }.link().unwrap_or_default();
+    let mut link = esc_url(&hyscribe_kses::strip_tags(&link));
+    let http = link
+        .windows(4)
+        .position(|part| part.eq_ignore_ascii_case(b"http"));
+    link.drain(..http.unwrap_or(link.len()));
+    Ok(link)
+}
+
 /// `fetch_feed( $url )`: the feed's data tree, from the cache or fetched
 /// and cached, or the error SimplePie gives.
 fn fetch_feed(site: &dyn Site, url: &[u8], now: i64) -> Result<Value, Vec<u8>> {

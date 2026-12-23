@@ -15,7 +15,9 @@
 # The plugin is a must-use plugin, with cron off, for the run; the content
 # is deleted and the options table put back after each state. Needs
 # php.sh up over a fresh db.sh up; HYSCRIBE_PHP_PORT reaches a PHP whose
-# home stays http://127.0.0.1:8081.
+# home stays http://127.0.0.1:8081. HYSCRIBE_CATALOG_ONLY, a regular
+# expression, records only the requests whose path matches, into
+# catalog.tsv.only, for plain text answers added to a recorded list.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -26,6 +28,8 @@ HERE="$ROOT/reference/catalog"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/catalog.tsv"
 RULES="$ROOT/crates/hyscribe-http/tests/golden/catalog-rules.tsv"
 PAGES="$ROOT/target/pages/catalog"
+ONLY="${HYSCRIBE_CATALOG_ONLY:-}"
+[ -z "$ONLY" ] || { OUT="$OUT.only"; RULES=/dev/null; }
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 OPTIONS=$(mktemp)
@@ -70,7 +74,7 @@ for state in plain pretty front; do
     "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; $GLOBALS["wp_rewrite"]->matches = "matches"; foreach ( $GLOBALS["wp_rewrite"]->rewrite_rules() as $regex => $query ) { echo $regex, "\t", $query, "\n"; }' >> "$RULES"
   fi
   n=0
-  grep -v '^#' "$HERE/requests.list" | awk -F'\t' -v s="$state" '$1 == s { print $2 }' | while read -r path; do
+  grep -v '^#' "$HERE/requests.list" | awk -F'\t' -v s="$state" '$1 == s { print $2 }' | { grep -E -e "${ONLY:-.}" || true; } | while read -r path; do
     : > "$TMP"
     : > "$TMP.h"
     curl -s -o "$TMP" -D "$TMP.h" --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" "http://127.0.0.1:8081$path"

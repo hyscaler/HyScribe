@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_model::Term;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -218,6 +219,207 @@ fn saved_templates_take_the_place_of_files() {
     assert_eq!(found(&site, &["blank", "index"]), Some(b"0".to_vec()));
     assert_eq!(found(&site, &["page", "home"]), Some(file("page")));
     assert_eq!(found(&site, &["nothing"]), None);
+}
+
+/// [`Saved`] with the block templates extensions registered.
+struct Registered(Saved, Vec<RegisteredTemplate>);
+
+impl Site for Registered {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
+        self.0.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(post_id, key)
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        self.0.query(query)
+    }
+    fn registered_templates(&self) -> Vec<RegisteredTemplate> {
+        self.1.clone()
+    }
+}
+
+/// [`Saved`] with the template parts extensions registered.
+struct Parts(Saved, Vec<RegisteredPart>);
+
+impl Site for Parts {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
+        self.0.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(post_id, key)
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        self.0.query(query)
+    }
+    fn registered_parts(&self) -> Vec<RegisteredPart> {
+        self.1.clone()
+    }
+}
+
+fn part(plugin: &str, slug: &str, content: &str) -> RegisteredPart {
+    RegisteredPart {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        content: content.into(),
+        area: "header".into(),
+        ..RegisteredPart::default()
+    }
+}
+
+/// A plugin's part is found by its theme, `namespace/namespace`, and slug,
+/// after the site's saved part of that theme and slug, which an emptied
+/// one keeps; a theme's own saved part of the slug is not the plugin's.
+#[test]
+fn registered_parts_come_after_the_saved_part_of_their_theme() {
+    let theme = twentytwentyfive();
+    let site = Parts(
+        Saved(vec![
+            (
+                saved(1, "wp_template_part", "mini-cart", "site's"),
+                "shop/shop",
+                Some("footer"),
+            ),
+            (
+                saved(2, "wp_template_part", "header", "theme's"),
+                "twentytwentyfive",
+                None,
+            ),
+            (
+                saved(3, "wp_template_part", "emptied", ""),
+                "shop/shop",
+                None,
+            ),
+        ]),
+        vec![
+            part("shop", "mini-cart", "shop's cart"),
+            part("shop", "header", "shop's header"),
+            part("shop", "emptied", "shop's emptied"),
+            part("other", "other-part", "other's"),
+        ],
+    );
+    let found = |theme_name: &[u8], slug: &[u8]| plugin_part(&theme, &site, theme_name, slug);
+    assert_eq!(found(b"shop/shop", b"mini-cart"), Some(b"site's".to_vec()));
+    assert_eq!(
+        found(b"shop/shop", b"header"),
+        Some(b"shop's header".to_vec())
+    );
+    assert_eq!(found(b"shop/shop", b"emptied"), Some(Vec::new()));
+    assert_eq!(
+        found(b"other/other", b"other-part"),
+        Some(b"other's".to_vec())
+    );
+    // Neither the bare namespace nor another plugin's theme finds it.
+    assert_eq!(found(b"shop", b"header"), None);
+    assert_eq!(found(b"other/other", b"header"), None);
+    assert_eq!(found(b"shop/shop", b"nothing"), None);
+    // The theme's own part of the slug is the theme's.
+    assert_eq!(
+        template_part(&theme, &site, b"header"),
+        Some((b"theme's".to_vec(), b"uncategorized".to_vec()))
+    );
+    // A site without extensions has none.
+    assert!(site.0.registered_parts().is_empty());
+}
+
+fn registered(plugin: &str, slug: &str, content: &str) -> RegisteredTemplate {
+    RegisteredTemplate {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        content: content.into(),
+        ..RegisteredTemplate::default()
+    }
+}
+
+/// `resolve_block_template()` with the registry: the site's saved
+/// template, then the theme's file, then the first registered of a slug,
+/// by the candidates' priority.
+#[test]
+fn registered_templates_come_after_saved_ones_and_files() {
+    let theme = twentytwentyfive();
+    let file = |slug: &str| theme.template(&[slug.into()]).unwrap().1.to_vec();
+    let site_posts = Saved(vec![
+        (
+            saved(7, "wp_template", "archive-product", "saved archive"),
+            "twentytwentyfive",
+            None,
+        ),
+        (
+            saved(8, "wp_template", "page-cart", ""),
+            "twentytwentyfive",
+            None,
+        ),
+    ]);
+    let site = Registered(
+        site_posts,
+        vec![
+            registered("shop", "single-product", "shop single"),
+            registered("other", "single-product", "other single"),
+            registered("shop", "404", "shop 404"),
+            registered("shop", "archive-product", "shop archive"),
+            registered("shop", "page-cart", "shop cart"),
+            registered("shop", "taxonomy-product_cat", "shop category"),
+        ],
+    );
+    let template = |slugs: &[&str]| block_template(&theme, &site, &candidates(slugs));
+    let found = |slugs: &[&str]| template(slugs).map(|(_, content)| content);
+    let single = [
+        "single-product-shirt",
+        "single-product",
+        "single",
+        "singular",
+        "index",
+    ];
+    assert_eq!(found(&single), Some(b"shop single".to_vec()));
+    assert_eq!(template(&single).unwrap().0, b"single-product".to_vec());
+    assert_eq!(
+        found(&["single-post", "single", "index"]),
+        Some(file("single"))
+    );
+    assert_eq!(found(&["404", "index"]), Some(file("404")));
+    let archive = ["archive-product", "archive", "index"];
+    assert_eq!(found(&archive), Some(b"saved archive".to_vec()));
+    // A saved template emptied shows nothing: the extension's is no file.
+    assert_eq!(found(&["page-cart", "page", "index"]), Some(Vec::new()));
+    let category = [
+        "taxonomy-product_cat-shirts",
+        "taxonomy-product_cat",
+        "taxonomy",
+        "archive",
+    ];
+    assert_eq!(found(&category), Some(b"shop category".to_vec()));
+    assert_eq!(found(&["taxonomy", "archive"]), Some(file("archive")));
+    // A saved template of another slug leaves the registered one first.
+    let other = Registered(
+        Saved(vec![(
+            saved(9, "wp_template", "single", "saved single"),
+            "twentytwentyfive",
+            None,
+        )]),
+        vec![registered("shop", "single-product", "shop single")],
+    );
+    let found = block_template(&theme, &other, &candidates(&single));
+    assert_eq!(found.unwrap().1, b"shop single".to_vec());
+    // A site registers none of its own.
+    assert!(other.0.registered_templates().is_empty());
 }
 
 /// `render_block_core_template_part()`: the theme's newest published part,

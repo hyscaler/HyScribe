@@ -1,0 +1,5 @@
+gone	0	0	error:Table 'wordpress.wp_ext_fields' doesn't exist
+there	1	1	PRIMARY(id)U;v5_c3(v5,c3)U;n_v5(n,v5)N;c3(c3)N
+case	1	1	PRIMARY(id)U;v5_c3(v5,c3)U;n_v5(n,v5)N;c3(c3)N
+last	1	1	PRIMARY(id)U;v5_c3(v5,c3)U;n_v5(n,v5)N;c3(c3)N
+no-column	1	0	PRIMARY(id)U;v5_c3(v5,c3)U;n_v5(n,v5)N;c3(c3)N

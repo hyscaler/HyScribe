@@ -534,7 +534,7 @@ curl -sfL -o musl-COPYRIGHT https://raw.githubusercontent.com/WebAssembly/wasi-l
 { printf 'Third party notices\n\n...\n'; for f in COPYING BSDL LEGAL wasi-libc-LICENSE-MIT musl-COPYRIGHT; do printf '\n==> %s <==\n\n' $f; cat $f; done; } > runtime/NOTICE
 ```
 
-- A package may hold only `hyscribe.ext.toml`, `extension.wasm`, `LICENSE` and the folders `public`, `languages`, `blocks` and `templates`; a `NOTICE` file at the top is refused (`NOTICE is not a name a package may hold`). `build.sh` therefore appends `runtime/NOTICE` to the plugin's `LICENSE`, which made the packaged `LICENSE` 53,728 bytes
+- When this guide was written a package could hold only `hyscribe.ext.toml`, `extension.wasm`, `LICENSE` and the folders `public`, `languages`, `blocks` and `templates`, and a `NOTICE` file at the top was refused (`NOTICE is not a name a package may hold`). `build.sh` therefore appends `runtime/NOTICE` to the plugin's `LICENSE`, which made the packaged `LICENSE` 53,728 bytes. A package may now hold a `NOTICE` at the top as well
 - The runtime files (`hyscribe.c`, `prelude.rb`, `wasi_stubs.c`) carry `Apache-2.0 OR MIT`, like the SDK, so a plugin of any licence can copy them
 
 ## 17. Themes in Ruby
@@ -625,7 +625,7 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18471/wp-content/the
 | `Refused("... denied: the_content is not in the manifest ...")` | Add the hook to `[hooks] filters` or `actions`. The same shape appears for a shortcode, a REST namespace, a table or an option |
 | `PREINIT=1 ./build.sh` stops with `unknown import: ... has not been defined` | `plugin.rb` calls the host at its top level, where the pre-initializer has none. Move the call into a block (section 5) |
 | `preinit: not found` | Build the tool and put its folder on `PATH` (section 11) |
-| `NOTICE is not a name a package may hold` | A package's top level holds only the manifest, the component and `LICENSE`. Append notices to `LICENSE` (section 16) |
+| `NOTICE is not a name a package may hold` | A HyScribe from before `NOTICE` was allowed at a package's top. Append notices to `LICENSE` (section 16) |
 | `error: a theme package: install it with hyscribe theme install` | A theme package given to `hyscribe plugin install`; install it with `hyscribe theme install` (section 17) |
 | A callback answers nothing and the log shows `failed: no page is being rendered` | A conditional tag or template call outside a page view, as `the_content` during a REST request. `conditional` answers `false` there; handle it for other calls |
 | The plugin is active but its routes answer `rest_no_route` after an update | The new manifest is not approved yet. Deactivate and activate it (section 13) |

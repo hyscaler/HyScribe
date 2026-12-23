@@ -38,6 +38,30 @@ fn records_read_from_vals_with_their_shape_checked() {
 }
 
 #[test]
+fn template_arguments_read_from_vals_with_their_shape_checked() {
+    let blank = template_args(None);
+    assert_eq!((blank.title, blank.description), (None, None));
+    assert_eq!((blank.content, blank.post_types), (Vec::new(), Vec::new()));
+    let some = |text: &str| Val::Option(Some(Box::new(Val::String(text.into()))));
+    let record = Val::Record(vec![
+        ("title".into(), some("T")),
+        ("description".into(), Val::Option(None)),
+        (
+            "content".into(),
+            Val::List(vec![Val::U8(1), Val::Bool(true), Val::U8(3)]),
+        ),
+        (
+            "post-types".into(),
+            Val::List(vec![Val::String("page".into())]),
+        ),
+    ]);
+    let args = template_args(Some(&record));
+    assert_eq!((args.title, args.description), (Some("T".into()), None));
+    assert_eq!(args.content, [1, 0, 3]);
+    assert_eq!(args.post_types, ["page"]);
+}
+
+#[test]
 fn the_post_types_a_query_reads() {
     let args = |post_type: Option<Value>| {
         let entries = post_type.map(|value| (Key::String(b"post_type".to_vec()), value));
@@ -644,6 +668,32 @@ fn page_and_term_calls_check_before_the_site() {
     assert_eq!(set_object_terms(state, set).unwrap_err(), none());
 }
 
+/// A post is written in an action as the grants allow, and in a request of
+/// a kind only where `[capabilities] post_writes` names it.
+#[test]
+fn a_request_writes_posts_where_its_grant_names() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let grants = crate::Grants {
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    let state = store.data();
+    // An action takes no grant.
+    assert_eq!(served(state, site.as_ref()), Ok(()));
+    let kind = |name: &str| {
+        site.update_option("ext_serving", text(name), None).unwrap();
+        served(state, site.as_ref())
+    };
+    assert_eq!(kind("rest"), Ok(()));
+    for name in ["page", "admin"] {
+        let why = format!(
+            "posts are not written in a {name} request: not in the manifest's [capabilities] post_writes"
+        );
+        assert_eq!(kind(name), Err(SdkError::Denied(why)));
+    }
+}
+
 /// `init` reads granted options from the site it loads on, each read kept;
 /// on no site it reads none, and an option it is not granted is refused.
 #[test]
@@ -659,8 +709,8 @@ fn init_reads_granted_options_and_keeps_each_read() {
     state.init_site = Some(site.clone());
     assert_eq!(get_option(state, "o").map(|got| got.is_some()), Ok(true));
     let read = vec![
-        ("o".to_string(), None),
-        ("o".to_string(), Some(Value::Int(7))),
+        InitRead::Option("o".to_string(), None),
+        InitRead::Option("o".to_string(), Some(Value::Int(7))),
     ];
     assert_eq!(state.init_reads, read);
     state.init_reads.clear();
@@ -1204,9 +1254,16 @@ fn tax_input_leaves_out_what_php_leaves_out() {
 /// A store in a request over the test site, with the manifest `grants` and
 /// the request that keeps its phase alive.
 fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
+    live_over(grants, crate::tests::TestSite::new())
+}
+
+/// [`live_store`] over `site`.
+fn live_over(
+    grants: crate::Grants,
+    site: Arc<dyn Site>,
+) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
     let host = crate::Host::new().unwrap();
     let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
-    let site: Arc<dyn Site> = crate::tests::TestSite::new();
     let request = crate::Request::new(&host, &extensions, site.clone());
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
     let clock = crate::clock::machine();
@@ -1276,41 +1333,67 @@ fn caps(role: &str, named: &[(&str, bool)]) -> (String, crate::site::Caps) {
     (role.to_string(), caps.collect())
 }
 
-/// `roles.add-from` copies a role's capabilities only where the manifest
-/// names each, as `roles.add` does.
+/// Why `roles.add` may not give `role` the capability `cap`.
+fn not_given(cap: &str, role: &str) -> SdkError {
+    SdkError::Denied(format!(
+        "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+    ))
+}
+
+/// `roles.add-from` copies a role's capabilities only where `roles.add`
+/// could give each: a prefix under `[roles] capabilities` covers none of
+/// WordPress's own, and one withheld copies nothing.
 #[test]
 fn add_from_needs_each_capability_it_copies() {
-    let from = || {
-        (
-            "mine".to_string(),
-            "Mine".to_string(),
-            "administrator".to_string(),
-        )
-    };
+    let from = |source: &str| ("mine".to_string(), "Mine".to_string(), source.to_string());
     let bare = crate::Grants {
         roles: strings(["mine"]),
         ..crate::Grants::default()
     };
-    let (store, _request, site) = live_store(bare);
-    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
-    assert_eq!(add_role_from(store.data(), from()), Err(denied));
+    let (store, _request, site) = live_store(bare.clone());
+    let denied = || not_given("manage_options", "mine");
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Err(denied())
+    );
     assert_eq!(site.role("mine"), Ok(None));
-    let named = crate::Grants {
-        roles: strings(["mine", "other"]),
-        capabilities: strings(["manage_options"]),
-        ..crate::Grants::default()
+    let prefixed = crate::Grants {
+        capabilities: strings(["manage_*", "ext_*", "read"]),
+        core_capabilities: strings(["edit_posts"]),
+        ..bare.clone()
     };
-    let (store, _request, site) = live_store(named);
-    assert_eq!(add_role_from(store.data(), from()), Ok(true));
-    let copied = caps("mine", &[("manage_options", true)]);
-    assert_eq!(site.role("mine"), Ok(Some(copied.1)));
+    let (store, _request, site) = live_store(prefixed.clone());
+    assert_eq!(
+        add_role_from(store.data(), from("administrator")),
+        Err(denied())
+    );
+    assert_eq!(site.role("mine"), Ok(None));
+    // Its own capabilities, `read` and the core ones it names are copied.
+    let base = caps(
+        "base",
+        &[("ext_cap", true), ("read", true), ("edit_posts", false)],
+    );
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(add_role_from(store.data(), from("base")), Ok(true));
+    assert_eq!(site.role("mine"), Ok(Some(base.1.clone())));
     // A source that is no role copies nothing.
     let none = (
-        "other".to_string(),
+        "mine".to_string(),
         "Other".to_string(),
         "nobody".to_string(),
     );
+    site.remove_role("mine").unwrap();
     assert_eq!(add_role_from(store.data(), none), Ok(false));
+    assert_eq!(site.role("mine"), Ok(None));
+    // One of its capabilities withheld: nothing copied, no denial.
+    let (mut store, _request, site) = live_store(crate::Grants {
+        core_capabilities: strings([]),
+        ..prefixed.clone()
+    });
+    store.data_mut().declared = Arc::new(prefixed);
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(add_role_from(store.data(), from("base")), Ok(false));
+    assert_eq!(site.role("mine"), Ok(None));
 }
 
 /// A source the manifest lists under `[roles] copy_from` and the owner
@@ -1351,13 +1434,13 @@ fn an_approved_source_is_copied_without_naming_its_capabilities() {
     site.add_role("mine", "Mine", &held.1).unwrap();
     assert_eq!(sync_role(store.data(), sync("administrator")), Ok(false));
     assert_eq!(site.role("mine"), Ok(Some(held.1)));
-    // Not listed: the capabilities copied have to be named.
+    // Not listed: the capabilities copied have to be ones it may give.
     let unlisted = crate::Grants {
         copy_from: strings(["editor"]),
         ..approved
     };
     let (store, _request, site) = live_store(unlisted);
-    let denied = || SdkError::Denied("capability manage_options is not in the manifest".into());
+    let denied = || not_given("manage_options", "mine");
     assert_eq!(
         add_role_from(store.data(), from("administrator")),
         Err(denied())
@@ -1371,38 +1454,54 @@ fn an_approved_source_is_copied_without_naming_its_capabilities() {
     );
 }
 
-/// `roles.sync` changes a capability's value only where the manifest names
-/// it; a capability the values agree on needs no grant.
+/// `roles.sync` needs each capability it changes to be one `roles.add`
+/// may give; one the values agree on, or the roles do not share, is neither
+/// checked nor taken.
 #[test]
 fn sync_needs_each_capability_it_changes() {
-    let sync = || ("mine".to_string(), "administrator".to_string());
+    let sync = |source: &str| ("mine".to_string(), source.to_string());
     let bare = crate::Grants {
         roles: strings(["mine"]),
         ..crate::Grants::default()
     };
-    let (store, _request, site) = live_store(bare);
+    let (store, _request, site) = live_store(bare.clone());
     let mine = caps("mine", &[("manage_options", false), ("read", true)]);
     site.add_role("mine", "Mine", &mine.1).unwrap();
-    let denied = SdkError::Denied("capability manage_options is not in the manifest".into());
-    assert_eq!(sync_role(store.data(), sync()), Err(denied));
+    let denied = || Err(not_given("manage_options", "mine"));
+    assert_eq!(sync_role(store.data(), sync("administrator")), denied());
     assert_eq!(site.role("mine"), Ok(Some(mine.1.clone())));
     // A role the source agrees with, and a missing source, change nothing.
-    let agree = ("mine".to_string(), "mine".to_string());
-    assert_eq!(sync_role(store.data(), agree), Ok(true));
-    let missing = ("mine".to_string(), "nobody".to_string());
-    assert_eq!(sync_role(store.data(), missing), Ok(false));
+    assert_eq!(sync_role(store.data(), sync("mine")), Ok(true));
+    assert_eq!(sync_role(store.data(), sync("nobody")), Ok(false));
     let named = crate::Grants {
-        roles: strings(["mine"]),
-        capabilities: strings(["manage_options"]),
-        ..crate::Grants::default()
+        capabilities: strings(["ext_*", "read", "manage_*"]),
+        ..bare
     };
-    let (store, _request, site) = live_store(named);
+    let (store, _request, site) = live_store(named.clone());
+    let mine = caps("mine", &[("ext_cap", false), ("read", true)]);
     site.add_role("mine", "Mine", &mine.1).unwrap();
-    assert_eq!(sync_role(store.data(), sync()), Ok(true));
+    let base = caps("base", &[("ext_cap", true), ("manage_options", true)]);
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), Ok(true));
     let mut synced = site.role("mine").unwrap().unwrap();
     synced.sort();
-    let want = caps("mine", &[("manage_options", true), ("read", true)]);
+    let want = caps("mine", &[("ext_cap", true), ("read", true)]);
     assert_eq!(synced, want.1);
+    // A capability of WordPress's own it would change, though a prefix
+    // names it.
+    site.role_cap("mine", "manage_options", Some(false))
+        .unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), denied());
+    // One withheld: nothing changes, no denial.
+    let (mut store, _request, site) = live_store(crate::Grants {
+        capabilities: strings(["read"]),
+        ..named.clone()
+    });
+    store.data_mut().declared = Arc::new(named);
+    site.add_role("mine", "Mine", &mine.1).unwrap();
+    site.add_role("base", "Base", &base.1).unwrap();
+    assert_eq!(sync_role(store.data(), sync("base")), Ok(false));
+    assert_eq!(site.role("mine"), Ok(Some(mine.1)));
 }
 
 /// An options grant naming WordPress's own user meta reads and writes none
@@ -1504,4 +1603,1253 @@ fn image_sizes_are_granted_and_bounded() {
     );
     assert_eq!(add_image_size(state, size("s1", 2)), Ok(()));
     assert_eq!(state.registered.image_sizes.len(), 32);
+}
+
+/// A template's arguments: titled `title`, or not at all.
+fn sized_template_args(title: Option<&str>, content: usize) -> TemplateArgs {
+    TemplateArgs {
+        title: title.map(Into::into),
+        description: Some("About".into()),
+        content: vec![b'x'; content],
+        post_types: vec!["page".into()],
+    }
+}
+
+/// A plugin registers the block templates its manifest names, under its
+/// own namespace or the folder of the plugin it stands in for, with
+/// PHP's checks of a name, at most 64 of at most 256 KiB, in `init` only;
+/// it unregisters its own.
+#[test]
+fn block_templates_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let slugs = (0..70).map(|n| format!("t{n}"));
+    let grants = Arc::new(crate::Grants {
+        block_templates: slugs.chain(["single-product".into()]).collect(),
+        plugin_file: Some("shop/shop.php".into()),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let register = |state: &mut State, name: &str, args| {
+        register_block_template(state, (name.to_string(), args))
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        register(state, "Ext//t0", sized_template_args(None, 1)),
+        invalid("Template names must not contain uppercase characters.")
+    );
+    assert_eq!(
+        register(state, "t0", sized_template_args(None, 1)),
+        invalid(
+            "Template names must contain a namespace prefix. Example: my-plugin//my-custom-template"
+        )
+    );
+    assert_eq!(
+        register(state, "other//t0", sized_template_args(None, 1)),
+        Err(SdkError::Denied(
+            "other is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//single", sized_template_args(None, 1)),
+        Err(SdkError::Denied(
+            "block template single is not in the manifest".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//single-product", sized_template_args(None, 2)),
+        Ok(())
+    );
+    assert_eq!(
+        register(
+            state,
+            "shop//single-product",
+            sized_template_args(Some("Shop"), 2)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        register(state, "ext//single-product", sized_template_args(None, 2)),
+        invalid("The template is already registered.")
+    );
+    assert_eq!(
+        register(state, "ext//t0", sized_template_args(None, 256 * 1024)),
+        invalid("a block template or template part is at most 256 KiB")
+    );
+    let registered = &state.registered.block_templates;
+    assert_eq!(registered[0].title, b"ext//single-product");
+    assert_eq!(registered[0].description, b"About");
+    assert_eq!(registered[0].content, b"xx");
+    assert_eq!(registered[0].post_types, ["page"]);
+    assert_eq!(registered[1].plugin, "shop");
+    assert_eq!(registered[1].title, b"Shop");
+    for n in 0..62 {
+        let name = format!("ext//t{n}");
+        assert_eq!(
+            register(state, &name, sized_template_args(None, 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    assert_eq!(
+        register(state, "ext//t62", sized_template_args(None, 1)),
+        invalid("an extension registers at most 64 block templates and 64 template parts")
+    );
+    assert_eq!(unregister_block_template(state, "ext//t0"), Ok(()));
+    assert_eq!(
+        unregister_block_template(state, "ext//t0"),
+        invalid("The template is not registered.")
+    );
+    assert_eq!(
+        unregister_block_template(state, "else//t1"),
+        Err(SdkError::Denied(
+            "else is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(state.registered.block_templates.len(), 63);
+    // Past init, neither.
+    state.phase = Phase::Live {
+        site: crate::tests::TestSite::new(),
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let past = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        register(state, "ext//t62", sized_template_args(None, 1)),
+        past
+    );
+    assert_eq!(unregister_block_template(state, "ext//t1"), past);
+}
+
+/// A template the manifest declares but the site withheld answers as
+/// registered and is not; a plugin that stands in for none has only its id
+/// as namespace.
+#[test]
+fn a_withheld_block_template_is_dropped() {
+    let declared = crate::Grants {
+        block_templates: ["tpl".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    let args = sized_template_args(None, 1);
+    assert_eq!(
+        register_block_template(state, ("ext//tpl".into(), args)),
+        Ok(())
+    );
+    assert!(state.registered.block_templates.is_empty());
+    let foreign = register_block_template(
+        state,
+        ("ext-test//tpl".into(), sized_template_args(None, 1)),
+    );
+    assert!(matches!(foreign, Err(SdkError::Denied(_))), "{foreign:?}");
+}
+
+/// A part's arguments: titled `title` or not, in an area or not.
+fn sized_part_args(title: Option<&str>, area: Option<&str>, content: usize) -> PartArgs {
+    PartArgs {
+        title: title.map(Into::into),
+        description: Some("About".into()),
+        area: area.map(Into::into),
+        content: vec![b'x'; content],
+    }
+}
+
+/// A plugin registers the template parts its manifest names, in its own
+/// namespace or that of the plugin it stands in for, in a known area, each
+/// once, at most 64 of at most 256 KiB, in `init` only.
+#[test]
+fn block_template_parts_are_granted_and_bounded() {
+    let engine = wasmtime::Engine::default();
+    let slugs = (0..70).map(|n| format!("p{n}"));
+    let grants = Arc::new(crate::Grants {
+        block_template_parts: slugs.chain(["checkout-header".into()]).collect(),
+        plugin_file: Some("shop/shop.php".into()),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let register = |state: &mut State, name: &str, args| {
+        register_block_template_part(state, (name.to_string(), args))
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        register(state, "Ext//p0", sized_part_args(None, None, 1)),
+        invalid("Template names must not contain uppercase characters.")
+    );
+    assert_eq!(
+        register(state, "other//p0", sized_part_args(None, None, 1)),
+        Err(SdkError::Denied(
+            "other is not the extension's own namespace".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//header", sized_part_args(None, None, 1)),
+        Err(SdkError::Denied(
+            "block template part header is not in the manifest".into()
+        ))
+    );
+    assert_eq!(
+        register(state, "ext//p0", sized_part_args(None, Some("sidebar"), 1)),
+        invalid("a template part's area is uncategorized, header, footer or navigation-overlay")
+    );
+    assert_eq!(
+        register(
+            state,
+            "ext//checkout-header",
+            sized_part_args(Some("Header"), Some("header"), 2)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        register(
+            state,
+            "shop//checkout-header",
+            sized_part_args(None, None, 2)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        register(
+            state,
+            "ext//checkout-header",
+            sized_part_args(None, None, 2)
+        ),
+        invalid("The template is already registered.")
+    );
+    assert_eq!(
+        register(
+            state,
+            "ext//p0",
+            sized_part_args(None, None, 256 * 1024 + 1)
+        ),
+        invalid("a block template or template part is at most 256 KiB")
+    );
+    let parts = &state.registered.block_template_parts;
+    assert_eq!(parts[0].title, b"Header");
+    assert_eq!(parts[0].area, "header");
+    assert_eq!(parts[0].description, b"About");
+    assert_eq!(parts[0].content, b"xx");
+    assert_eq!(parts[1].plugin, "shop");
+    assert_eq!(parts[1].title, b"checkout-header");
+    assert_eq!(parts[1].area, "uncategorized");
+    for n in 0..62 {
+        let name = format!("ext//p{n}");
+        assert_eq!(
+            register(state, &name, sized_part_args(None, None, 1)),
+            Ok(()),
+            "{n}"
+        );
+    }
+    assert_eq!(
+        register(state, "ext//p62", sized_part_args(None, None, 1)),
+        invalid("an extension registers at most 64 block templates and 64 template parts")
+    );
+    // Past init, not.
+    state.phase = Phase::Live {
+        site: crate::tests::TestSite::new(),
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    assert_eq!(
+        register(state, "ext//p63", sized_part_args(None, None, 1)),
+        Err(SdkError::Denied("registered in init only".into()))
+    );
+}
+
+/// A part the manifest declares but the site withheld answers as
+/// registered and is not.
+#[test]
+fn a_withheld_block_template_part_is_dropped() {
+    let declared = crate::Grants {
+        block_template_parts: ["part".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    let args = sized_part_args(None, None, 1);
+    assert_eq!(
+        register_block_template_part(state, ("ext//part".into(), args)),
+        Ok(())
+    );
+    assert!(state.registered.block_template_parts.is_empty());
+}
+
+/// A read in `init` of the extension's own data is for an extension with
+/// `[init] reads`, loading on a site: else it answers as every call that
+/// runs in a request does, or says it loads on none.
+#[test]
+fn a_read_in_init_needs_its_grant_and_a_site() {
+    let engine = wasmtime::Engine::default();
+    let clock = crate::clock::machine();
+    let store = |init_reads| {
+        let grants = crate::Grants {
+            transients: strings(["ext_cache"]),
+            init_reads,
+            ..crate::Grants::default()
+        };
+        let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+        State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+    };
+    let read = |state: &mut State| get_transient(state, ("ext_cache".into(), false));
+    let request = || SdkError::Failed(IN_REQUEST.into());
+    let mut without = store(false);
+    assert_eq!(read(without.data_mut()), Err(request()));
+    assert_eq!(database(without.data()), Err(request()));
+    let mut alone = store(true);
+    let none = || SdkError::Failed("init loads on no site".into());
+    assert_eq!(read(alone.data_mut()), Err(none()));
+    assert_eq!(database(alone.data()), Err(none()));
+    assert_eq!(alone.data().init_reads, Vec::new());
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    alone.data_mut().init_site = Some(site);
+    assert_eq!(read(alone.data_mut()), Ok(None));
+    assert_eq!(
+        alone.data().init_reads,
+        vec![InitRead::Transient("ext_cache".into(), false, None)]
+    );
+}
+
+/// A store in `init` whose manifest grants every name the cap tests use.
+fn capped_in_init() -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let names = |prefix: &str| -> std::collections::BTreeSet<String> {
+        (0..=MAX_HOOKS).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        actions: ["h".to_string()].into(),
+        shortcodes: names("t"),
+        options: names("o"),
+        meta: ["m*".to_string()].into(),
+        capabilities: ["own_*".to_string()].into(),
+        post_types: ["book".to_string()].into(),
+        taxonomies: ["genre".to_string()].into(),
+        image_sizes: ["card".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+}
+
+fn too_many(max: usize, what: &str) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!(
+        "an extension registers at most {max} {what}"
+    )))
+}
+
+/// Each registration list takes its cap and refuses the one past it, the
+/// reason logged once for the extension.
+#[test]
+fn registration_lists_are_capped() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let hook = |n: usize| ("h".to_string(), HookKind::Action, n as u32, 10, 1);
+    for n in 0..MAX_HOOKS {
+        assert_eq!(add(state, hook(n)), Ok(()));
+    }
+    assert!(!state.registered.capped);
+    assert_eq!(add(state, hook(0)), too_many(MAX_HOOKS, "hooks"));
+    assert!(state.registered.capped);
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+    // A setting's sanitize filter is a hook too.
+    let setting =
+        |n: usize, sanitize| ("g".to_string(), format!("o{n}"), "{}".to_string(), sanitize);
+    assert_eq!(
+        register_setting(state, setting(0, Some(1))),
+        too_many(MAX_HOOKS, "hooks")
+    );
+    assert_eq!(register_setting(state, setting(0, None)), Ok(()));
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+
+    for n in 0..MAX_SHORTCODES {
+        assert_eq!(add_shortcode(state, (format!("t{n}"), 1)), Ok(()));
+    }
+    let past = add_shortcode(state, (format!("t{MAX_SHORTCODES}"), 1));
+    assert_eq!(past, too_many(MAX_SHORTCODES, "shortcodes"));
+    assert_eq!(state.registered.shortcodes.len(), MAX_SHORTCODES);
+
+    let meta = |n: usize| {
+        (
+            ObjectKind::Post,
+            "p".to_string(),
+            format!("m{n}"),
+            "{}".to_string(),
+        )
+    };
+    for n in 0..MAX_META {
+        assert_eq!(register_meta(state, meta(n)), Ok(()));
+    }
+    assert_eq!(
+        register_meta(state, meta(0)),
+        too_many(MAX_META, "meta keys")
+    );
+    assert_eq!(state.registered.meta.len(), MAX_META);
+
+    for n in 1..MAX_SETTINGS {
+        assert_eq!(register_setting(state, setting(n, None)), Ok(()));
+    }
+    assert_eq!(state.registered.settings.len(), MAX_SETTINGS);
+    let past = register_setting(state, setting(MAX_SETTINGS, None));
+    assert_eq!(past, too_many(MAX_SETTINGS, "settings"));
+}
+
+/// A capability mapped again, a section or a field added again take their
+/// place and count once, at the cap as before it.
+#[test]
+fn registration_lists_at_their_caps_take_replacements() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let map = |n: usize| (format!("own_{n}"), vec!["read".to_string()]);
+    for n in 0..MAX_META_CAPS {
+        assert_eq!(map_meta_cap(state, map(n)), Ok(()));
+    }
+    assert_eq!(map_meta_cap(state, map(0)), Ok(()));
+    let past = map_meta_cap(state, map(MAX_META_CAPS));
+    assert_eq!(past, too_many(MAX_META_CAPS, "mapped capabilities"));
+    assert_eq!(state.registered.meta_caps.len(), MAX_META_CAPS);
+
+    let section = |n: usize| (format!("s{n}"), "T".to_string(), None, "p".to_string());
+    for n in 0..MAX_SECTIONS {
+        assert_eq!(add_section(state, section(n)), Ok(()));
+    }
+    assert_eq!(add_section(state, section(0)), Ok(()));
+    let past = add_section(state, section(MAX_SECTIONS));
+    assert_eq!(past, too_many(MAX_SECTIONS, "settings sections"));
+    assert_eq!(state.registered.sections.len(), MAX_SECTIONS);
+
+    let field = |n: usize| {
+        (
+            format!("f{n}"),
+            "F".to_string(),
+            1,
+            "p".to_string(),
+            "s".to_string(),
+            "{}".to_string(),
+        )
+    };
+    for n in 0..MAX_FIELDS {
+        assert_eq!(add_field(state, field(n)), Ok(()));
+    }
+    assert_eq!(add_field(state, field(0)), Ok(()));
+    let past = add_field(state, field(MAX_FIELDS));
+    assert_eq!(past, too_many(MAX_FIELDS, "settings fields"));
+    assert_eq!(state.registered.fields.len(), MAX_FIELDS);
+}
+
+/// An admin page's titles, slug and icon are at most `MAX_TEXT` bytes, and
+/// an extension adds at most `MAX_PAGES` pages.
+#[test]
+fn admin_pages_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let page = |slug: &str, title: &str| AdminPage {
+        parent: None,
+        page_title: title.into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let long = Err(SdkError::Invalid(format!(
+        "a page's titles, slug, icon and parent is at most {MAX_TEXT} bytes"
+    )));
+    assert_eq!(add_page(state, page("a", &"x".repeat(MAX_TEXT + 1))), long);
+    assert_eq!(add_page(state, page(&"a".repeat(MAX_TEXT + 1), "P")), long);
+    let icon = AdminPage {
+        icon: format!("dashicons-{}", "a".repeat(MAX_TEXT)),
+        ..page("b", "P")
+    };
+    assert_eq!(add_page(state, icon), long);
+    let menu = AdminPage {
+        menu_title: "x".repeat(MAX_TEXT + 1),
+        ..page("c", "P")
+    };
+    assert_eq!(add_page(state, menu), long);
+    assert_eq!(add_page(state, page("d", &"x".repeat(MAX_TEXT))), Ok(()));
+    for n in 1..MAX_PAGES {
+        assert_eq!(add_page(state, page(&format!("p{n}"), "P")), Ok(()));
+    }
+    let past = add_page(state, page("last", "P"));
+    assert_eq!(past, too_many(MAX_PAGES, "admin pages"));
+    assert_eq!(state.registered.pages.len(), MAX_PAGES);
+}
+
+fn too_long(what: &str, max: usize) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!("{what} is at most {max} bytes")))
+}
+
+/// A name, a key or a JSON argument past its length is refused for that
+/// call, and one at the length is taken.
+#[test]
+fn registration_lengths_are_capped() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let (name, over) = ("n".repeat(MAX_NAME), "n".repeat(MAX_NAME + 1));
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+
+    let hook = |hook: &str| (hook.to_string(), HookKind::Action, 1, 10, 1);
+    assert_eq!(add(state, hook(&over)), too_long("a hook name", MAX_NAME));
+    assert_eq!(
+        add_shortcode(state, (over.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
+
+    let meta = |key: &str, subtype: &str, args: &str| {
+        (ObjectKind::Post, subtype.into(), key.into(), args.into())
+    };
+    let past = too_long("a meta key and its subtype", MAX_NAME);
+    assert_eq!(register_meta(state, meta(&over, "p", "{}")), past);
+    assert_eq!(register_meta(state, meta("m1", &over, "{}")), past);
+    let past = too_long("a meta key's arguments", MAX_ARGS);
+    assert_eq!(register_meta(state, meta("m1", "p", &args)), past);
+
+    let setting =
+        |group: &str, option: &str, args: &str| (group.into(), option.into(), args.into(), None);
+    let past = too_long("a setting's group and option", MAX_NAME);
+    assert_eq!(register_setting(state, setting(&over, "o1", "{}")), past);
+    assert_eq!(register_setting(state, setting("g", &over, "{}")), past);
+    let past = too_long("a setting's arguments", MAX_ARGS);
+    assert_eq!(register_setting(state, setting("g", "o1", &args)), past);
+
+    let section = |id: &str, title: &str, page: &str| (id.into(), title.into(), None, page.into());
+    let past = too_long("a section's id and page", MAX_NAME);
+    assert_eq!(add_section(state, section(&over, "T", "p")), past);
+    assert_eq!(add_section(state, section("s", "T", &over)), past);
+    let title = "t".repeat(MAX_TEXT + 1);
+    let past = too_long("a section's title", MAX_TEXT);
+    assert_eq!(add_section(state, section("s", &title, "p")), past);
+
+    let field = |id: &str, title: &str, page: &str, section: &str, args: &str| {
+        (
+            id.into(),
+            title.into(),
+            1,
+            page.into(),
+            section.into(),
+            args.into(),
+        )
+    };
+    let past = too_long("a field's id, page and section", MAX_NAME);
+    assert_eq!(add_field(state, field(&over, "F", "p", "s", "{}")), past);
+    assert_eq!(add_field(state, field("f", "F", &over, "s", "{}")), past);
+    assert_eq!(add_field(state, field("f", "F", "p", &over, "{}")), past);
+    let past = too_long("a field's title", MAX_TEXT);
+    assert_eq!(add_field(state, field("f", &title, "p", "s", "{}")), past);
+    let past = too_long("a field's arguments", MAX_ARGS);
+    assert_eq!(add_field(state, field("f", "F", "p", "s", &args)), past);
+
+    let past = too_long("a capability", MAX_NAME);
+    assert_eq!(
+        map_meta_cap(state, (format!("own_{over}"), vec!["read".into()])),
+        past
+    );
+    assert_eq!(
+        map_meta_cap(state, ("own_a".into(), vec![over.clone()])),
+        past
+    );
+
+    let past = too_long("a post type's arguments", MAX_ARGS);
+    assert_eq!(
+        register_post_type(state, ("book".into(), args.clone())),
+        past
+    );
+    let taxonomy = |types: Vec<String>, args: &str| ("genre".to_string(), types, args.to_string());
+    let past = too_long("a taxonomy's arguments", MAX_ARGS);
+    assert_eq!(register_taxonomy(state, taxonomy(vec![], &args)), past);
+    let types = vec!["post".to_string(); MAX_LIST + 1];
+    assert_eq!(
+        register_taxonomy(state, taxonomy(types, "{}")),
+        too_many_entries("a taxonomy's post types")
+    );
+
+    let image = |name: &str| {
+        (
+            name.to_string(),
+            1,
+            1,
+            (crate::value::Kind::Boolean, 0, 0.0, String::new()),
+        )
+    };
+    assert_eq!(
+        add_image_size(state, image(&over)),
+        too_long("an image size's name", MAX_NAME)
+    );
+    let block = |path: &str| (path.to_string(), None);
+    assert_eq!(
+        register_block(state, block(&over)),
+        too_long("a block's folder", MAX_NAME)
+    );
+
+    // At the length a name goes through to the checks after it.
+    assert_ne!(
+        add_shortcode(state, (name.clone(), 1)),
+        too_long("a shortcode tag", MAX_NAME)
+    );
+    assert_ne!(
+        register_block(state, block(&name)),
+        too_long("a block's folder", MAX_NAME)
+    );
+}
+
+fn too_many_entries(what: &str) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!(
+        "{what} holds at most {MAX_LIST} entries"
+    )))
+}
+
+/// A route's namespace, path, arguments and methods are bounded.
+#[test]
+fn route_lengths_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let over = "n".repeat(MAX_NAME + 1);
+    let route = |namespace: &str, path: &str, methods: usize, args: &str| RouteIn {
+        namespace: namespace.into(),
+        path: path.into(),
+        methods: vec!["GET".to_string(); methods],
+        callback: 1,
+        permission: 2,
+        args: args.into(),
+    };
+    let past = too_long("a route's namespace and path", MAX_NAME);
+    assert_eq!(register_route(state, route(&over, "/p", 1, "{}")), past);
+    assert_eq!(
+        register_route(state, route("a/v1", &format!("/{over}"), 1, "{}")),
+        past
+    );
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+    let past = too_long("a route's arguments", MAX_ARGS);
+    assert_eq!(register_route(state, route("a/v1", "/p", 1, &args)), past);
+    assert_eq!(
+        register_route(state, route("a/v1", "/p", MAX_LIST + 1, "{}")),
+        too_many_entries("a route's methods")
+    );
+}
+
+/// Blocks and template files count against their lists, a call's files
+/// together.
+#[test]
+fn blocks_and_templates_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    for n in 0..MAX_BLOCKS {
+        assert_eq!(register_block(state, (format!("b{n}"), None)), Ok(()));
+    }
+    let past = register_block(state, ("last".into(), None));
+    assert_eq!(past, too_many(MAX_BLOCKS, "blocks"));
+    assert_eq!(state.registered.blocks.len(), MAX_BLOCKS);
+
+    let file = |n: usize| TemplateFile {
+        file: format!("t{n}.php"),
+        name: Some(format!("T{n}")),
+        post_types: vec!["page".into()],
+    };
+    let batch = |from: usize, to: usize| (from..to).map(file).collect::<Vec<_>>();
+    for from in (0..MAX_TEMPLATES).step_by(MAX_LIST) {
+        assert_eq!(templates(state, batch(from, from + MAX_LIST)), Ok(()));
+    }
+    assert_eq!(state.registered.templates.len(), MAX_TEMPLATES);
+    let past = templates(state, batch(0, 1));
+    assert_eq!(past, too_many(MAX_TEMPLATES, "template files"));
+    assert_eq!(templates(state, Vec::new()), Ok(()));
+    assert_eq!(
+        templates(state, batch(0, MAX_LIST + 1)),
+        too_many_entries("a call's template files")
+    );
+    let long = TemplateFile {
+        name: Some("n".repeat(MAX_NAME + 1)),
+        ..file(0)
+    };
+    assert_eq!(
+        templates(state, vec![long]),
+        too_long("a template's file, name and post types", MAX_NAME)
+    );
+}
+
+/// What the site holds for an extension (assets, a theme's setup) is
+/// counted over all its calls, and a call past the cap is refused, not
+/// answered by the site.
+#[test]
+fn site_registrations_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let asset = |handle: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: "a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    let over = "n".repeat(MAX_NAME + 1);
+    let past = too_long("an asset's handle, source and dependencies", MAX_NAME);
+    assert_eq!(register_asset(state, asset(&over)), past);
+    let deps = Asset {
+        deps: vec![over.clone()],
+        ..asset("h")
+    };
+    assert_eq!(register_asset(state, deps), past);
+    let version = Asset {
+        version: Some(over.clone()),
+        ..asset("h")
+    };
+    assert_eq!(register_asset(state, version), past);
+    let deps = Asset {
+        deps: vec!["d".into(); MAX_LIST + 1],
+        ..asset("h")
+    };
+    assert_eq!(
+        register_asset(state, deps),
+        too_many_entries("an asset's dependencies")
+    );
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+
+    let wrong = register_asset(state, asset("h"));
+    assert!(wrong.is_err());
+    for _ in 1..MAX_SITED {
+        assert!(sited(state).is_ok());
+    }
+    let past = too_such(MAX_SITED);
+    assert_eq!(sited(state), past);
+    assert_eq!(sited(state), past);
+    assert_eq!(register_asset(state, asset("h")), past);
+    assert_eq!(
+        register_sidebar(state, "{}"),
+        Err(too_such_error(MAX_SITED))
+    );
+    assert_eq!(supported(state, "menus".into(), Vec::new()), past);
+    let menus = vec![("main".to_string(), "Main".to_string())];
+    assert_eq!(nav_menus(state, menus), past);
+    assert_eq!(editor_style(state, vec!["a.css".into()]), past);
+    let entry = (
+        CustomizeKind::Section,
+        "s".to_string(),
+        "{}".to_string(),
+        Vec::new(),
+    );
+    assert_eq!(customize(state, entry), past);
+    assert_eq!(sited_args(state, "n", "{}"), past);
+}
+
+fn too_such_error(max: usize) -> SdkError {
+    SdkError::Invalid(format!(
+        "an extension makes at most {max} such registrations"
+    ))
+}
+
+fn too_such(max: usize) -> Result<(), SdkError> {
+    Err(too_such_error(max))
+}
+
+/// The lengths of a theme's setup calls are checked before the site is asked.
+#[test]
+fn theme_setup_lengths_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let over = "n".repeat(MAX_NAME + 1);
+    let args = format!("{{\"k\":\"{}\"}}", "a".repeat(MAX_ARGS));
+    assert_eq!(
+        register_sidebar(state, &args),
+        Err(SdkError::Invalid(format!(
+            "a sidebar's arguments is at most {MAX_ARGS} bytes"
+        )))
+    );
+    assert_eq!(sited_args(state, &over, "{}"), too_long("a name", MAX_NAME));
+    assert_eq!(
+        sited_args(state, "n", &args),
+        too_long("arguments", MAX_ARGS)
+    );
+    assert_eq!(
+        supported(
+            state,
+            "x".into(),
+            vec![(crate::value::Kind::Boolean, 1, 0.0, String::new()); MAX_LIST + 1]
+        ),
+        too_many_entries("a theme support's arguments")
+    );
+    let many = vec![("a".to_string(), "A".to_string()); MAX_LIST + 1];
+    assert_eq!(
+        nav_menus(state, many),
+        too_many_entries("a call's menu locations")
+    );
+    let long = vec![("a".to_string(), "A".repeat(MAX_TEXT + 1))];
+    assert_eq!(
+        nav_menus(state, long),
+        too_long("a menu location's slug and name", MAX_TEXT)
+    );
+    assert_eq!(
+        editor_style(state, vec![over.clone()]),
+        too_long("an editor style's file", MAX_NAME)
+    );
+    assert_eq!(
+        editor_style(state, vec!["a.css".into(); MAX_LIST + 1]),
+        too_many_entries("an editor style's files")
+    );
+    let entry = |id: &str, args: &str, callbacks: usize| {
+        (
+            CustomizeKind::Section,
+            id.to_string(),
+            args.to_string(),
+            vec![("c".to_string(), 1); callbacks],
+        )
+    };
+    let past = too_long("a customizer entry's id and callbacks", MAX_NAME);
+    assert_eq!(customize(state, entry(&over, "{}", 0)), past);
+    assert_eq!(
+        customize(state, entry("s", &args, 0)),
+        too_long("a customizer entry's arguments", MAX_ARGS)
+    );
+    assert_eq!(
+        customize(state, entry("s", "{}", MAX_LIST + 1)),
+        too_many_entries("a customizer entry's callbacks")
+    );
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+}
+
+/// A refusal is logged for the first call past a cap only.
+#[test]
+fn first_refusals_are_told_once() {
+    let mut capped = false;
+    assert!(first_refusal(&mut capped));
+    assert!(capped);
+    assert!(!first_refusal(&mut capped));
+    assert!(first_past(MAX_SITED, MAX_SITED));
+    assert!(!first_past(MAX_SITED + 1, MAX_SITED));
+    assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}
+
+/// A visitor's nonce session (SDK 0.9) is named only under `[capabilities]
+/// guest_nonces`, in a request, and only as a session a user's ID is not;
+/// then the nonces of the actions the grant begins, made, checked and asked
+/// for by `check_admin_referer()` and `check_ajax_referer()`, are the
+/// session's, and every other action's stay the user's.
+#[test]
+fn a_guest_nonce_session_is_granted_checked_and_kept_to_its_actions() {
+    use crate::value::Kind;
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let denied = SdkError::Denied("[capabilities] guest_nonces is not in the manifest".into());
+    let named = set_guest_nonce_subject(store.data_mut(), "t".into());
+    assert_eq!(named, Err(denied));
+    let granted = crate::Grants {
+        guest_nonces: strings(["ext_guest"]),
+        ..crate::Grants::default()
+    };
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted.clone()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let named = set_guest_nonce_subject(init.data_mut(), "t".into());
+    assert_eq!(named, Err(SdkError::Failed(IN_REQUEST.into())));
+    let site = crate::tests::TestSite::new();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+        request: Value::Array(vec![
+            (key("n"), text("nonce-ext_guest_cart-t_1")),
+            (key("_ajax_nonce"), text("nonce-ext_store")),
+        ]),
+        ..Default::default()
+    });
+    let (mut store, _request, _site) = live_over(granted, site);
+    let state = store.data_mut();
+    let invalid = Err(SdkError::Invalid(
+        "a visitor's nonce session is 1 to 64 letters, digits, _ and -, not digits alone".into(),
+    ));
+    for subject in [
+        String::new(),
+        "12".into(),
+        "a b".into(),
+        "é".into(),
+        "a".repeat(65),
+    ] {
+        assert_eq!(
+            set_guest_nonce_subject(state, subject.clone()),
+            invalid,
+            "{subject}"
+        );
+    }
+    assert_eq!(state.guest, None);
+    for subject in ["1a".into(), "-".into(), "a".repeat(64), "t_1".into()] {
+        assert_eq!(set_guest_nonce_subject(state, subject), Ok(()));
+    }
+    assert_eq!(guest(state, "ext_guest_cart"), Some("t_1"));
+    assert_eq!(guest(state, "ext_guest"), Some("t_1"));
+    assert_eq!(guest(state, "ext_gues"), None);
+    assert_eq!(guest(state, "wp_rest"), None);
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    let referer = get(
+        "check_admin_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(referer, Ok(Value::Int(1)));
+    let other = get("check_admin_referer", vec![text("ext_other"), text("n")]);
+    assert_eq!(other, Ok(Value::Bool(false)));
+    assert_eq!(
+        get("check_ajax_referer", vec![text("ext_store")]),
+        Ok(Value::Int(1))
+    );
+    let session = get(
+        "check_ajax_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(session, Ok(Value::Int(1)));
+    let unsessioned = get("check_ajax_referer", vec![text("ext_guest_x")]);
+    assert_eq!(unsessioned, Ok(Value::Bool(false)));
+}
+
+/// A token's HMAC (SDK 0.9) is signed by the site only under `[capabilities]
+/// salt_hmac`, of at most 8 KiB, with a request to ask.
+#[test]
+fn salt_hmacs_need_their_grant_and_a_bound() {
+    use crate::value::Kind;
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let (store, _request, _site) = live_store(crate::Grants::default());
+    let asked = context_get(store.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    let denied = SdkError::Denied("[capabilities] salt_hmac is not in the manifest".into());
+    assert_eq!(asked, Err(denied));
+    let granted = crate::Grants {
+        salt_hmac: true,
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(granted.clone());
+    let state = store.data();
+    let get = |data: String| context_get(state, "hmac_sha256_salt".into(), vec![text(&data)]);
+    let signed = "0a".repeat(32).into_bytes();
+    assert_eq!(get("d".repeat(8 << 10)), Ok(Value::String(signed)));
+    let long = SdkError::Invalid("hmac_sha256_salt signs at most 8192 bytes".into());
+    assert_eq!(get("d".repeat((8 << 10) + 1)), Err(long));
+    let json = (Kind::Json, 0, 0.0, "[1]".to_string());
+    let array = context_get(state, "hmac_sha256_salt".into(), vec![json]);
+    assert_eq!(
+        array,
+        Err(SdkError::Invalid("hmac_sha256_salt takes text".into()))
+    );
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let asked = context_get(init.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    assert_eq!(asked, Err(SdkError::Failed(IN_REQUEST.into())));
+}
+
+/// The grants and the declared manifest of the admin screens' registrations:
+/// two widgets, two items and the Permalinks screen, of which `declared`
+/// names one more of each the site withheld.
+fn admin_stores() -> wasmtime::Store<State> {
+    let grants = crate::Grants {
+        dashboard_widgets: strings(["w", "x"]),
+        bar_nodes: strings(["n", "m"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let declared = crate::Grants {
+        dashboard_widgets: strings(["w", "x", "gone"]),
+        bar_nodes: strings(["n", "m", "gone"]),
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    withheld_in_init(grants, declared)
+}
+
+/// A widget is registered as given, an empty context and priority as core's
+/// defaults; a bad one, a second of one id and one past 16 are refused; one
+/// the site withheld is dropped and one undeclared is denied.
+#[test]
+fn dashboard_widgets_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let widget = |id: &str, context: &str, priority: &str| {
+        (
+            id.to_string(),
+            "Title".to_string(),
+            7,
+            "edit_posts".to_string(),
+            context.to_string(),
+            priority.to_string(),
+        )
+    };
+    assert_eq!(add_dashboard_widget(state, widget("w", "", "")), Ok(()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("x", "side", "high")),
+        Ok(())
+    );
+    let added: Vec<_> = state
+        .registered
+        .dashboard_widgets
+        .iter()
+        .map(|w| (w.id.as_str(), w.context.as_str(), w.priority.as_str()))
+        .collect();
+    assert_eq!(added, [("w", "normal", "core"), ("x", "side", "high")]);
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "")),
+        invalid("widget w is added")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "bottom", "")),
+        invalid("a widget's context is normal, side, column3 or column4")
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget("w", "", "first")),
+        invalid("a widget's priority is high, core, default or low")
+    );
+    let mut untitled = widget("w", "", "");
+    untitled.1 = String::new();
+    let why = "a widget has an id, a title of at most 1024 bytes and a capability";
+    assert_eq!(add_dashboard_widget(state, untitled), invalid(why));
+    let mut long = widget("w", "", "");
+    long.1 = "t".repeat(1025);
+    assert_eq!(add_dashboard_widget(state, long), invalid(why));
+    let mut kept = widget("w", "", "");
+    kept.1 = "t".repeat(1024);
+    assert_eq!(
+        add_dashboard_widget(state, kept),
+        invalid("widget w is added")
+    );
+    let mut open = widget("w", "", "");
+    open.3 = String::new();
+    assert_eq!(add_dashboard_widget(state, open), invalid(why));
+    // Withheld: answered as made, nothing registered.
+    assert_eq!(add_dashboard_widget(state, widget("gone", "", "")), Ok(()));
+    assert_eq!(state.registered.dashboard_widgets.len(), 2);
+    assert_eq!(
+        add_dashboard_widget(state, widget("other", "", "")),
+        Err(SdkError::Denied(
+            "dashboard widget other is not in the manifest's [admin] dashboard_widgets".into()
+        ))
+    );
+}
+
+/// Widgets and admin bar items are added in `init` only.
+#[test]
+fn widgets_and_items_are_refused_after_init() {
+    let grants = crate::Grants {
+        dashboard_widgets: ["w".to_string()].into(),
+        bar_nodes: ["n".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let state = store.data_mut();
+    let denied = Err(SdkError::Denied(IN_INIT.into()));
+    let text = |text: &str| text.to_string();
+    let widget = (text("w"), text("T"), 1, text("read"), text(""), text(""));
+    assert_eq!(add_dashboard_widget(state, widget), denied);
+    let node = (
+        text("n"),
+        text(""),
+        text("T"),
+        text("/"),
+        text(""),
+        text("both"),
+        10,
+    );
+    assert_eq!(add_bar_node(state, node), denied);
+}
+
+/// An extension adds at most 16 widgets and 32 admin bar items.
+#[test]
+fn widgets_and_items_are_counted() {
+    let many = |prefix: &str, n: usize| -> std::collections::BTreeSet<String> {
+        (0..=n).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        dashboard_widgets: many("w", 16),
+        bar_nodes: many("n", 32),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    for n in 0..16 {
+        let widget = (
+            format!("w{n}"),
+            "T".into(),
+            1,
+            "read".into(),
+            "".into(),
+            "".into(),
+        );
+        assert_eq!(add_dashboard_widget(state, widget), Ok(()));
+    }
+    let widget = (
+        "w16".to_string(),
+        "T".into(),
+        1,
+        "read".into(),
+        "".into(),
+        "".into(),
+    );
+    assert_eq!(
+        add_dashboard_widget(state, widget),
+        Err(SdkError::Invalid(
+            "an extension adds at most 16 dashboard widgets".into()
+        ))
+    );
+    let node = |n: usize| {
+        (
+            format!("n{n}"),
+            "".into(),
+            "T".into(),
+            "/".into(),
+            "".into(),
+            "both".into(),
+            10,
+        )
+    };
+    for n in 0..32 {
+        assert_eq!(add_bar_node(state, node(n)), Ok(()));
+    }
+    assert_eq!(
+        add_bar_node(state, node(32)),
+        Err(SdkError::Invalid(
+            "an extension adds at most 32 admin bar items".into()
+        ))
+    );
+}
+
+/// An item is registered as given and bounded: a plain id and parent, a
+/// short title and link, a screen and a priority of the range; the site's
+/// withholding drops it, an undeclared id is denied.
+#[test]
+fn admin_bar_items_are_registered_within_bounds() {
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    let node = |id: &str, parent: &str, screens: &str, priority: i32| {
+        (
+            id.to_string(),
+            parent.to_string(),
+            "Title".to_string(),
+            "https://x.test/".to_string(),
+            String::new(),
+            screens.to_string(),
+            priority,
+        )
+    };
+    assert_eq!(
+        add_bar_node(state, node("n", "site-name", "front", 31)),
+        Ok(())
+    );
+    assert_eq!(add_bar_node(state, node("m", "", "admin", 0)), Ok(()));
+    let added: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.as_str(),
+                n.parent.as_str(),
+                n.screens.as_str(),
+                n.priority,
+            )
+        })
+        .collect();
+    assert_eq!(
+        added,
+        [("n", "site-name", "front", 31), ("m", "", "admin", 0)]
+    );
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 1)),
+        invalid("item n is added")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "Site Name", "both", 1)),
+        invalid("an item's id and parent are letters, digits, _ and -")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "side", 1)),
+        invalid("an item shows on front, admin or both")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", -1)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    assert_eq!(
+        add_bar_node(state, node("n", "", "both", 10_001)),
+        invalid("an item's priority is 0 to 10000")
+    );
+    let mut long = node("n", "", "both", 10_000);
+    long.2 = "t".repeat(1025);
+    let why = "an item's title is at most 1024 bytes and its link 2048";
+    assert_eq!(add_bar_node(state, long), invalid(why));
+    let mut far = node("n", "", "both", 10_000);
+    far.3 = "h".repeat(2049);
+    assert_eq!(add_bar_node(state, far), invalid(why));
+    let mut edge = node("n", "", "both", 10_000);
+    edge.2 = "t".repeat(1024);
+    edge.3 = "h".repeat(2048);
+    assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
+    assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
+    assert_eq!(state.registered.bar_nodes.len(), 2);
+    assert_eq!(
+        add_bar_node(state, node("other", "", "both", 1)),
+        Err(SdkError::Denied(
+            "admin bar item other is not in the manifest's [admin] bar_nodes".into()
+        ))
+    );
+}
+
+/// A section or field on the Permalinks screen is registered when the
+/// manifest's `[admin] core_settings` names it, dropped when the site
+/// withheld it and denied when it does not name it; no other core screen
+/// takes one.
+#[test]
+fn sections_on_the_permalinks_screen_are_granted() {
+    let section = |page: &str| ("s".to_string(), "Title".to_string(), None, page.to_string());
+    let field = |page: &str| {
+        (
+            "f".to_string(),
+            "Field".to_string(),
+            1,
+            page.to_string(),
+            "optional".to_string(),
+            "{}".to_string(),
+        )
+    };
+    let mut store = admin_stores();
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert_eq!(
+        (
+            state.registered.sections.len(),
+            state.registered.fields.len()
+        ),
+        (1, 1)
+    );
+    let own = |page: &str| SdkError::Invalid(format!("{page} is not a settings page of its own"));
+    assert_eq!(add_section(state, section("general")), Err(own("general")));
+    assert_eq!(add_field(state, field("general")), Err(own("general")));
+    // The site withheld the screen: both answer as made and register nothing.
+    let declared = crate::Grants {
+        core_settings: strings(["permalink"]),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(crate::Grants::default(), declared);
+    let state = store.data_mut();
+    assert_eq!(add_section(state, section("permalink")), Ok(()));
+    assert_eq!(add_field(state, field("permalink")), Ok(()));
+    assert!(state.registered.sections.is_empty() && state.registered.fields.is_empty());
+    // The manifest does not name it.
+    let mut store = withheld_in_init(crate::Grants::default(), crate::Grants::default());
+    let state = store.data_mut();
+    let denied = SdkError::Denied(
+        "settings screen permalink is not in the manifest's [admin] core_settings".into(),
+    );
+    assert_eq!(add_section(state, section("permalink")), Err(denied));
 }

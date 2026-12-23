@@ -755,14 +755,14 @@ async fn saved_comments_are_mailed() {
 async fn a_posted_comment_shows_to_the_next_read() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookie) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, cookie) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let comments = async || site.db.comments(1).await.unwrap().len();
     let (asked, form) = asked_of(

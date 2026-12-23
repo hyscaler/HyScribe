@@ -30,6 +30,14 @@ pub trait SettingsSite: UsersSite {
     /// Where the uploads are kept when that is a bucket (ADR 0029), for the
     /// read only status of Media Settings.
     fn storage(&self) -> Option<StorageNote>;
+
+    /// `do_settings_fields( $page, $section )` over the fields the active
+    /// extensions add (SDK 0.9) to a core screen.
+    fn extension_fields(&self, page: &str, section: &str) -> String;
+
+    /// `do_settings_sections( $page )` over the sections the active
+    /// extensions add (SDK 0.9) to a core screen.
+    fn extension_sections(&self, page: &str) -> String;
 }
 
 /// A bucket the uploads are kept in.
@@ -252,6 +260,25 @@ fn notices(errors: &[(Key, Value)]) -> String {
         ));
     }
     out
+}
+
+/// `settings_errors()`'s notices of an extension's `add_settings_error()`
+/// entries, each its setting, code, message and type.
+pub fn extension_notices(errors: &[(String, String, String, String)]) -> String {
+    let entries = errors.iter().map(|(setting, code, message, kind)| {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        object(vec![
+            ("setting", text(setting)),
+            ("code", text(code)),
+            ("message", text(message)),
+            ("type", text(kind)),
+        ])
+    });
+    let entries: Vec<(Key, Value)> = entries
+        .enumerate()
+        .map(|(at, entry)| (Key::Int(at as i64), entry))
+        .collect();
+    notices(&entries)
 }
 
 /// What `options-head.php`'s `settings_errors()` prints after the screen's

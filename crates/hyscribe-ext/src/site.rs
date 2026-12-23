@@ -202,6 +202,24 @@ pub struct Asset {
     pub placement: String,
 }
 
+/// `wp_register_script_module()` (`assets.register-module`), its arguments
+/// checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptModule {
+    /// `$id`.
+    pub id: String,
+    /// A path inside the package's `public/`, empty for none.
+    pub src: String,
+    /// `$deps`: each module's id and whether it is a dynamic import.
+    pub deps: Vec<(String, bool)>,
+    /// `$version`: none for WordPress's, empty for none.
+    pub version: Option<String>,
+    /// `in_footer`.
+    pub in_footer: bool,
+    /// `fetchpriority`: `auto`, `low` or `high`.
+    pub fetchpriority: String,
+}
+
 /// A call of SDK 0.8's asset helpers (`assets`), its arguments checked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssetCall {
@@ -428,11 +446,19 @@ pub trait Site: Send + Sync {
         caps: &[(String, bool)],
     ) -> Result<bool, String>;
     /// `add_role( $role, $display_name, get_role( $from )->capabilities )`,
-    /// the capabilities as stored: false when it exists or `from` does not.
-    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String>;
+    /// the capabilities as stored: false when it exists, `from` does not, or
+    /// `from` holds a capability not among `only` when it is given.
+    fn add_role_from(
+        &self,
+        role: &str,
+        display_name: &str,
+        from: &str,
+        only: Option<&[String]>,
+    ) -> Result<bool, String>;
     /// Each capability `role` holds that `from` holds too given `from`'s
-    /// value: false for either missing.
-    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String>;
+    /// value: false for either missing, or a capability it would change not
+    /// among `only` when it is given.
+    fn sync_role(&self, role: &str, from: &str, only: Option<&[String]>) -> Result<bool, String>;
     /// `remove_role( $role )`: false for no such role.
     fn remove_role(&self, role: &str) -> Result<bool, String>;
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a
@@ -505,10 +531,14 @@ pub trait Site: Send + Sync {
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
-    /// `wp_create_nonce( $action )`.
-    fn create_nonce(&self, action: &str) -> String;
-    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails.
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8;
+    /// `wp_create_nonce( $action )`, made for `guest` in place of a
+    /// visitor's user 0 where the extension named one for the action, as a
+    /// `nonce_user_logged_out` filter answers; a logged in user's own ID
+    /// whatever it is.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String;
+    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails; for
+    /// `guest` as [`Site::create_nonce`].
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8;
     /// `_x( $text, $context, $domain )` in the extension's text domain, or
     /// `__()` without a context.
     fn translate(&self, domain: &str, text: &str, context: Option<&str>) -> String;
@@ -541,8 +571,15 @@ pub trait Site: Send + Sync {
         handle: &str,
         data: (&str, &str),
     ) -> Result<bool, String>;
+    /// `wp_register_script_module()` for the extension `slug` (SDK 0.9).
+    fn script_module(&self, slug: &str, module: &ScriptModule) -> Result<(), String>;
+    /// `wp_enqueue_script_module( $id )` (SDK 0.9).
+    fn enqueue_script_module(&self, id: &str) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
+    /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen
+    /// (SDK 0.9): once a request, an error elsewhere.
+    fn enqueue_media(&self, post: Option<u64>) -> Result<(), String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
     fn set_script_translations(
         &self,
@@ -562,6 +599,9 @@ pub trait Site: Send + Sync {
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
+    /// What `settings_errors()` prints for `errors`, each its setting, code,
+    /// message and type (SDK 0.9): a notice each, as core prints it.
+    fn settings_notices(&self, errors: &[(String, String, String, String)]) -> Vec<u8>;
     /// `wp_insert_post( $postarr )` of `new`, its keys, values and grants
     /// checked: the post's ID.
     fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String>;
@@ -577,11 +617,31 @@ pub trait Site: Send + Sync {
     fn user_option(&self, name: &str) -> Result<Option<Value>, String>;
     /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
+    /// Whether the person acting may edit the user `id`, as
+    /// `current_user_can( 'edit_user', $id )` answers: themselves, or any
+    /// user with `edit_users`, a visitor none. None where nobody acts: in
+    /// the cron, `upgrade` and `uninstall`.
+    fn edits_user(&self, id: u64) -> Option<bool>;
+    /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
+    /// profile field its grant names and its value slashed (SDK 0.9): the
+    /// ID, or the code of PHP's `WP_Error`.
+    fn update_user(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, String>;
+    /// The user `id`'s sign in name changed to `login`, and their sessions
+    /// ended: the ID, or the code of the check it failed.
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
     /// Whether a request's answer is still to be sent, so the cookies and
     /// headers set go with it: not in an action or a cron event.
     fn answers(&self) -> bool;
+    /// The kind of request a post write is served in, `[capabilities]
+    /// post_writes`' `rest`, `page` or `admin`; none in an action (the
+    /// Plugins screen's or the cron's), which the grant does not gate.
+    fn serving(&self) -> Option<&'static str>;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file
@@ -608,6 +668,12 @@ pub trait Site: Send + Sync {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered>;
+    /// How many writes and table changes the extension `slug`'s statements
+    /// and `dbDelta()`, `DROP` and `TRUNCATE` of its own tables made on this
+    /// host so far, and the writes other HyScribe processes of the
+    /// installation made (the object cache's stamp file): what an `init`
+    /// that read its own tables is loaded again by when it changes.
+    fn writes(&self, slug: &str) -> u64;
     /// Opens a transaction of the extension `slug`'s, which every database
     /// call runs in until it is committed or rolled back.
     fn begin(&self, slug: &str) -> Result<Begun, String>;
@@ -622,6 +688,12 @@ pub trait Site: Send + Sync {
     /// them: name, type and collation; the server's error for a table that
     /// is not there.
     fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
+    /// Whether the table `table` is there.
+    fn has_table(&self, table: &str) -> Result<bool, String>;
+    /// `SHOW INDEX FROM table`, each index once: its name, its columns in
+    /// order and whether it is unique; the server's error for a table that
+    /// is not there.
+    fn indexes(&self, table: &str) -> Result<Vec<Index>, String>;
     /// `apply_filters( 'the_content', $post->post_content )` of post `id`, the
     /// global post, as a visitor sees it (its type checked): none for no post.
     fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread>;
@@ -685,6 +757,10 @@ pub enum Unread {
 /// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and
 /// its collation, none for a column without one.
 pub type Column = (String, String, Option<String>);
+
+/// A table's index as `SHOW INDEX` lists it: its name, its columns in order
+/// and whether it is unique.
+pub type Index = (String, Vec<String>, bool);
 
 /// Why `dbDelta()` made nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -144,3 +144,28 @@ async fn twenty_twenty_one_resolves_as_php() {
     assert_eq!(pages, 141);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A child theme's `theme.json` is read with its parent's, as
+/// `WP_Theme_JSON_Resolver` reads them; a theme that is its own parent is
+/// read once.
+#[test]
+fn a_child_theme_reads_its_parent_s_theme_json_too() {
+    let folder = tempfile::tempdir().unwrap();
+    for (slug, json) in [
+        ("parent", Some("{\"p\":1}")),
+        ("child", None),
+        ("own", Some("{}")),
+    ] {
+        let public = folder.path().join(slug).join("public");
+        std::fs::create_dir_all(&public).unwrap();
+        if let Some(json) = json {
+            std::fs::write(public.join("theme.json"), json).unwrap();
+        }
+    }
+    let read = |names| crate::theme_jsons(folder.path(), names);
+    let parent = Some(b"{\"p\":1}".to_vec());
+    assert_eq!(read(("child", "parent")), (None, parent.clone()));
+    assert_eq!(read(("parent", "parent")), (parent, None));
+    assert_eq!(read(("own", "own")), (Some(b"{}".to_vec()), None));
+    assert_eq!(read(("none", "none")), (None, None));
+}

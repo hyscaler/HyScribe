@@ -10,7 +10,8 @@
 #       DB_PASSWORD=reference-only
 # or DB_HOST=localhost:${TMPDIR:-/tmp}/hyscribe-db-33061/mysqld.sock, its socket.
 # The wordpress_terms database holds the same install with terms.sql added,
-# wordpress_saves nothing until a test loads the install into it, and
+# wordpress_saves and wordpress_saves_2 to _8 nothing until a test loads the
+# install into one (writing tests run side by side, one copy each), and
 # wordpress_ttd the Theme Test Data fixture when it has been built
 # (reference/theme-test-data/build.sh).
 # HYSCRIBE_MINIO=on also starts two object stores for the tests of the
@@ -27,14 +28,15 @@ set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
 case "${HYSCRIBE_DB_ENGINE:-mariadb}" in
-  mariadb) IMAGE="${MARIADB_IMAGE:-mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24}" CLIENT=mariadb ENVS=MARIADB SERVER=() ;;
+  mariadb) IMAGE="${MARIADB_IMAGE:-mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24}" CLIENT=mariadb ENVS=MARIADB SERVER=(--max-connections=2000) ;;
   mysql)
     IMAGE="${MYSQL_IMAGE:-mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00}"
     CLIENT=mysql ENVS=MYSQL
+    # Writing tests run side by side, each with pools of its own: more than the default 151.
     # MariaDB's SQL modes: the tests' clients stand in for PHP, whose sessions
     # drop NO_ZERO_DATE. Binary logging stays on, the tests' triggers allowed.
     SERVER=(--sql-mode=STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
-      --log-bin-trust-function-creators=1)
+      --log-bin-trust-function-creators=1 --max-connections=2000)
     ;;
   *) echo "HYSCRIBE_DB_ENGINE is mariadb or mysql" >&2; exit 2 ;;
 esac
@@ -113,9 +115,14 @@ case "${1:-}" in
       -e "CREATE DATABASE wordpress_terms; GRANT ALL ON wordpress_terms.* TO 'wordpress'@'%'"
     sql "$dump" "$ROOT/reference/default-install/terms.sql" |
       "$DOCKER" exec -i "$NAME" "$CLIENT" -uroot -preference-only wordpress_terms
-    # A scratch copy for the tests whose requests really write, which load it afresh.
-    "$DOCKER" exec "$NAME" "$CLIENT" -uroot -preference-only \
-      -e "CREATE DATABASE wordpress_saves; GRANT ALL ON wordpress_saves.* TO 'wordpress'@'%'"
+    # Scratch copies for the tests whose requests really write, which load one afresh
+    # each and run side by side, one test to a copy (hyscribe-testkit's saves module):
+    # wordpress_saves, then wordpress_saves_2 to wordpress_saves_8.
+    scratch=""
+    for n in "" _2 _3 _4 _5 _6 _7 _8; do
+      scratch="${scratch}CREATE DATABASE wordpress_saves$n; GRANT ALL ON wordpress_saves$n.* TO 'wordpress'@'%'; "
+    done
+    "$DOCKER" exec "$NAME" "$CLIENT" -uroot -preference-only -e "$scratch"
     ttd="$ROOT/target/fixtures/theme-test-data/$version/database.sql"
     if [ -f "$ttd" ]; then
       "$DOCKER" exec "$NAME" "$CLIENT" -uroot -preference-only \

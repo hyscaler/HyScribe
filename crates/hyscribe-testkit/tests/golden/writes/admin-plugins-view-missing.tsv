@@ -1,0 +1,8 @@
+# The rows PHP WordPress writes for the action admin-plugins-view-missing (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-22 02:54:41 to 2026-12-22 02:54:41 UTC.
+# %wp_options:1% is 133.
+wp_options	active_plugins	~	option_value	a:9:{i:0;s:13:"gone/gone.php";i:1;s:8:"../x.php";i:2;s:13:" spaced/s.php";i:3;s:14:"back\\slash.php";i:4;s:8:"c:/y.php";i:5;s:11:"/lead/l.php";i:6;s:8:"a//b.php";i:7;s:6:"trail/";i:8;s:13:"gone/gone.php";}	a:6:{i:2;s:13:" spaced/s.php";i:3;s:14:"back\\slash.php";i:4;s:8:"c:/y.php";i:5;s:11:"/lead/l.php";i:6;s:8:"a//b.php";i:7;s:6:"trail/";}
+wp_options	recently_activated	+	autoload	off
+wp_options	recently_activated	+	option_id	%wp_options:1%
+wp_options	recently_activated	+	option_name	recently_activated
+wp_options	recently_activated	+	option_value	a:0:{}

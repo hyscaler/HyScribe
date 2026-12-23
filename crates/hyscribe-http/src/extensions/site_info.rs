@@ -11,7 +11,7 @@ use crate::Site;
 use crate::reads::Reads;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 5] = [
+pub(super) const NAMES: &[&str] = &[
     "get_locale",
     "get_bloginfo",
     "is_plugin_active",

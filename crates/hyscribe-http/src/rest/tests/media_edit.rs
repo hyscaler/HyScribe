@@ -363,7 +363,8 @@ async fn seed(id: u64, [title, caption, content, alt]: &[Vec<u8>; 4]) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn media_edit_matches_php() {
-    let _saves = crate::admin::tests::SAVES.lock().await;
+    // Alone: its image edits answer within a request's time limit, which a loaded run overtakes.
+    let _saves = crate::admin::tests::SAVES.alone().await;
     reset().await;
     run("UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'").await;
     let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -650,6 +651,7 @@ async fn a_stopped_write_is_the_text_it_refused() {
     use crate::rest::uploads::stopped;
     use crate::uploads::Refused;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    reset().await;
     let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let site = site_in(sessions.path(), uploads.path()).await;
     let refused = stopped(&site, Refused::Invalid("last".into()), "x");

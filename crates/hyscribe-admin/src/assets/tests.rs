@@ -489,6 +489,34 @@ fn entity_modules_join_a_script_s_module_dependencies() {
     );
 }
 
+/// `wp_script_add_data( $handle, 'module_dependencies', $list )`: only an id
+/// or an array with an `id` text stays, renumbered; a value that is no list
+/// and an unregistered handle are refused.
+#[test]
+fn a_script_s_module_dependencies_are_sanitized() {
+    let mut assets = Assets::new();
+    assets.register_script("mine", "/mine.js", &[], "1");
+    let id = |id: &str| Value::String(id.as_bytes().to_vec());
+    let entry = Value::Array(vec![(Key::String(b"id".to_vec()), id("b"))]);
+    let no_id = Value::Array(vec![(Key::String(b"id".to_vec()), Value::Int(3))]);
+    let list = |items: Vec<Value>| {
+        Value::Array(
+            (items.into_iter().enumerate())
+                .map(|(at, item)| (Key::Int(at as i64), item))
+                .collect(),
+        )
+    };
+    let given = list(vec![id("a"), Value::Int(7), entry.clone(), no_id]);
+    assert!(assets.set_module_dependencies("mine", &given));
+    assert_eq!(
+        assets.scripts.data("mine", "module_dependencies"),
+        Some(&list(vec![id("a"), entry]))
+    );
+    assert!(!assets.set_module_dependencies("mine", &id("a")));
+    assert!(!assets.set_module_dependencies("nope", &list(vec![id("a")])));
+    assert!(assets.scripts.data("nope", "module_dependencies").is_none());
+}
+
 /// A chain of thousands of scripts is left out past [`MAX_DEPTH`] instead of
 /// overflowing the stack, and the one within it prints with what it needs.
 #[test]

@@ -56,6 +56,7 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
         secret: site.secret_key(),
         shown: site.shown(),
         uploads: site.uploads(),
+        sessions: site.sessions(),
     }
 }
 
@@ -109,7 +110,7 @@ async fn activation(
     (runtime, extension): (&Runtime, &Installed),
     (current, posting): (&[(Key, Value)], Posting),
     file: &str,
-) -> Result<Acted, Option<String>> {
+) -> Result<Acted, Refusal> {
     let active = files(current);
     let made = Acted::new(
         write,
@@ -128,32 +129,71 @@ async fn activation(
         };
         log(&[report], &mut std::io::stderr());
     };
-    let mut acted = made.inspect_err(loaded).map_err(|_| None)?;
+    let mut acted = made
+        .inspect_err(loaded)
+        .map_err(|fault| Refusal::Failed(describe(&fault)))?;
     let file = file.to_string();
     let run: Run = Box::new(move |request| {
         do_action("activate_plugin", &[&file, &false]);
         request.index(&slug).map(|at| request.activate(at))
     });
-    let activated = acted.run(write, run).await;
+    // An extension missing from the request's set has no activation to run.
+    let activated = acted.run(write, run).await.unwrap_or(Err(Fault::Disabled));
     match activated {
-        Some(Ok(())) => Ok(acted),
-        refused => {
+        Ok(()) => Ok(acted),
+        Err(fault) => {
             log(&acted.reports(), &mut std::io::stderr());
-            Err(match refused {
-                Some(Err(Fault::Guest(why))) => Some(why),
-                _ => None,
+            Err(match fault {
+                Fault::Guest(why) => Refusal::Died(why),
+                fault => Refusal::Failed(describe(&fault)),
             })
         }
     }
 }
 
+/// How an activation ended without the plugin active.
+enum Refusal {
+    /// The extension's `activate` export refused with this reason, as a
+    /// plugin's `wp_die()`.
+    Died(String),
+    /// A fatal error in PHP's terms: why, for the notice the redirect leads to.
+    Failed(String),
+}
+
+/// The longest reason a notice carries.
+const REASON_LIMIT: usize = 300;
+
+/// A fault in words for the Plugins screen.
+fn describe(fault: &Fault) -> String {
+    let (kind, detail) = match fault {
+        Fault::Refused(why) => ("it was not loaded", why.as_str()),
+        Fault::Trap(why) => ("it trapped", why.as_str()),
+        Fault::Timeout => return "it ran past its time limit".into(),
+        Fault::Stalled => return "it was kept waiting past its wall time limit".into(),
+        Fault::Memory => return "it asked for more memory than its limit".into(),
+        Fault::Guest(why) => ("it answered an error", why.as_str()),
+        Fault::Value(why) => ("a value of its could not cross to the host", why.as_str()),
+        Fault::Disabled => return "it was disabled after too many faults".into(),
+        Fault::Revoked(why) => ("it was revoked", why.as_str()),
+        Fault::Unrecorded(why) => ("its fault record could not be written", why.as_str()),
+    };
+    let detail: String = detail.chars().take(REASON_LIMIT).collect();
+    format!("{kind}: {detail}")
+}
+
 /// `activate_plugin()`'s first redirect, which no later one replaced when
-/// the activation ended in a fatal error or `wp_die()`.
-fn error_url(site: &dyn Acting, file: &str) -> String {
+/// the activation ended in a fatal error or `wp_die()`, with `reason` when
+/// the extension's fault is known, vouched for by a nonce of its own.
+fn error_url(site: &dyn Acting, file: &str, reason: Option<&str>) -> String {
     let nonce = site.create_nonce(&format!("plugin-activation-error_{file}"));
     let plugin = text(&urlencode(file.as_bytes()));
+    let why = reason.map_or_else(String::new, |reason| {
+        let nonce = site.create_nonce(&hyscribe_admin::plugins::reason_action(file, reason));
+        let reason = text(&urlencode(reason.as_bytes()));
+        format!("&reason={reason}&_reason_nonce={nonce}")
+    });
     site.admin_url(&format!(
-        "plugins.php?error=true&plugin={plugin}&_error_nonce={nonce}"
+        "plugins.php?error=true&plugin={plugin}&_error_nonce={nonce}{why}"
     ))
 }
 
@@ -201,13 +241,15 @@ pub(super) fn activate<'a>(
             let posting = posting(asked, site);
             let mut acted = match activation(write, found, (&current, posting), &file).await {
                 Ok(acted) => acted,
-                Err(None) => return Ok(Answer::Redirect(error_url(site, &file))),
+                Err(Refusal::Failed(why)) => {
+                    return Ok(Answer::Redirect(error_url(site, &file, Some(&why))));
+                }
                 // `wp_die( esc_html( $why ) )`, the redirect already sent.
                 // A statement of its that failed fails the action first.
-                Err(Some(why)) => {
+                Err(Refusal::Died(why)) => {
                     write.failure()?;
                     let why = hyscribe_kses::esc_html(why.as_bytes());
-                    let to = error_url(site, &file);
+                    let to = error_url(site, &file, None);
                     return Err(Stop::Died(Answer::DiedRedirecting(to, why)));
                 }
             };
@@ -343,6 +385,72 @@ pub(super) fn deactivate<'a>(
         }
         Ok(redirect(site, asked, "deactivate"))
     })
+}
+
+/// `plugin_basename( trim( $plugin ) )` as `deactivate_plugins()` looks the
+/// entry up: backslashes as slashes, runs of slashes as one, a drive letter
+/// capitalised, no slash at either end. An entry stored in another form is
+/// never found, so PHP leaves it listed.
+fn basename(file: &[u8]) -> Vec<u8> {
+    let mut path: Vec<u8> = Vec::new();
+    for &byte in php_trim(file) {
+        let byte = if byte == b'\\' { b'/' } else { byte };
+        if byte != b'/' || path.last() != Some(&b'/') {
+            path.push(byte);
+        }
+    }
+    if path.get(1) == Some(&b':')
+        && let Some(first) = path.first_mut()
+    {
+        first.make_ascii_uppercase();
+    }
+    let mut kept: Vec<u8> = path.into_iter().skip_while(|&byte| byte == b'/').collect();
+    while kept.last() == Some(&b'/') {
+        kept.pop();
+    }
+    kept
+}
+
+/// What a view of the Plugins screen writes after its header, as
+/// `validate_active_plugins()` does: each active plugin that `present` does
+/// not hold, or whose path climbs out of its folder, is deactivated
+/// silently, with no hook and no `recently_activated`, the others keeping
+/// their keys. Nothing is written where all are valid, or where
+/// `active_plugins` is not a list of file names, which the screen does not
+/// answer.
+pub(in crate::admin) async fn validate_active(
+    write: &mut Write<'_>,
+    present: &[String],
+) -> Result<(), Error> {
+    let stored = write.option_value("active_plugins").await?;
+    let Some(listed) = hyscribe_admin::plugins::option_array(stored.as_deref()) else {
+        return Ok(());
+    };
+    let names: Option<Vec<&[u8]>> = listed
+        .iter()
+        .map(|(_, plugin)| match plugin {
+            Value::String(bytes) if !bytes.is_empty() => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .collect();
+    let Some(names) = names else {
+        return Ok(());
+    };
+    let gone = |file: &[u8]| {
+        let name = String::from_utf8_lossy(file).into_owned();
+        let valid = !hyscribe_admin::plugins::invalid_path(&name) && present.contains(&name);
+        !valid && basename(file) == file
+    };
+    let kept: Vec<(Key, Value)> = listed
+        .iter()
+        .zip(&names)
+        .filter(|(_, file)| !gone(file))
+        .map(|(entry, _)| entry.clone())
+        .collect();
+    if kept.len() != listed.len() {
+        update_option(write, "active_plugins", &Value::Array(kept), None).await?;
+    }
+    Ok(())
 }
 
 /// What a view of the Plugins screen writes, as `prepare_items()` does:

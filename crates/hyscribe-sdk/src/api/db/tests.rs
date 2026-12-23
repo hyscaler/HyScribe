@@ -475,3 +475,34 @@ fn helpers_answer_false_where_php_s_do() {
     assert_eq!(sent.len(), 2);
     core::mem::drop(host);
 }
+
+/// `table_exists`, `column_exists` and `indexes` ask the host about a
+/// table: a column is matched without regard to case, a table that is not
+/// there has no column and its indexes fail.
+#[test]
+fn a_table_s_shape_is_asked_of_the_host() {
+    let host = Host::<Bare>::new();
+    let index = |name: &str, columns: &[&str], unique| {
+        let columns = columns.iter().map(ToString::to_string).collect();
+        (name.to_string(), columns, unique)
+    };
+    let shown = vec![
+        index("PRIMARY", &["id"], true),
+        index("c", &["a", "b"], false),
+    ];
+    host.state(|state| {
+        state.columns.insert("wp_t".into(), t_columns());
+        state.table_indexes.insert("wp_t".into(), shown.clone());
+    });
+    assert_eq!(table_exists("wp_t"), Ok(true));
+    assert_eq!(table_exists("wp_nope"), Ok(false));
+    assert_eq!(column_exists("wp_t", "MESSAGE"), Ok(true));
+    assert_eq!(column_exists("wp_t", "nope"), Ok(false));
+    assert_eq!(column_exists("wp_nope", "id"), Ok(false));
+    assert_eq!(indexes("wp_t"), Ok(shown));
+    assert_eq!(
+        indexes("wp_nope"),
+        Err(SdkError::Failed("no table wp_nope".into()))
+    );
+    core::mem::drop(host);
+}

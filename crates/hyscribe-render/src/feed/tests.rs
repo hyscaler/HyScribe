@@ -162,7 +162,7 @@ fn matches_php() {
             ..site.base.request("")
         };
         let last = Some("2026-10-27 08:08:15");
-        let ours = rss2(&theme, &site, &request, title.as_bytes(), last);
+        let ours = rss2(&theme, &site, &request, title.as_bytes(), last, None);
         if ours != php.as_bytes() {
             failures.push(format!("rss2 {}{}", line.len(), difference(&php, &ours)));
         }
@@ -170,7 +170,7 @@ fn matches_php() {
             uri: b"/?feed=atom".to_vec(),
             ..request
         };
-        let ours = atom(&theme, &site, &request, title.as_bytes(), last);
+        let ours = atom(&theme, &site, &request, title.as_bytes(), last, None);
         if ours != php_atom.as_bytes() {
             failures.push(format!(
                 "atom {:?}{}",
@@ -223,13 +223,39 @@ fn feed_without_posts() {
         feed: true,
         ..Request::default()
     };
-    let feed = |last| String::from_utf8(rss2(&theme, &site, &request, b"T", last)).unwrap();
+    let feed = |last| String::from_utf8(rss2(&theme, &site, &request, b"T", last, None)).unwrap();
     assert!(
         feed(Some("2026-10-27 08:08:15"))
             .contains("<lastBuildDate>Tue, 27 Oct 2026 08:08:15 +0000</lastBuildDate>")
     );
     assert!(feed(None).contains("<lastBuildDate></lastBuildDate>"));
     assert!(feed(None).ends_with("</generator>\n</channel>\n</rss>\n"));
+}
+
+/// The site icon's image is titled with the feed's title, or with the
+/// site's name when that is empty, and the Atom feed's icon is a tag.
+#[test]
+fn icon_titles() {
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request {
+        feed: true,
+        ..Request::default()
+    };
+    let icon = Some(&b"http://127.0.0.1:8081/i.png"[..]);
+    let feed = |title: &[u8]| rss2(&theme, &site, &request, title, None, icon);
+    let titled = String::from_utf8(feed(b"T")).unwrap();
+    assert!(
+        titled
+            .contains("\n<image>\n\t<url>http://127.0.0.1:8081/i.png</url>\n\t<title>T</title>\n")
+    );
+    let unnamed = String::from_utf8(feed(b"")).unwrap();
+    assert!(unnamed.contains("<title>HyScribe Default Install</title>\n\t<link>"));
+    let atom = atom(&theme, &site, &request, b"T", None, icon);
+    let atom = String::from_utf8(atom).unwrap();
+    assert!(atom.contains("</generator>\n<icon>http://127.0.0.1:8081/i.png</icon>\n"));
 }
 
 /// The comments of a case, as the oracle's feed query found them.

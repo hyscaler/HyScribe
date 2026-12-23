@@ -94,14 +94,15 @@ async fn installs_the_newest_version_that_fits() {
         .await
         .unwrap();
     assert!(done.starts_with(&format!(
-        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  capabilities.core_posts:page: WordPress posts it creates on activation and upgrade, page\n",
+        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  admin.bar_nodes:ext-bar: Admin bar items it adds, ext-bar\n",
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
     assert!(
         done.contains("\n  hooks: Hooks, its actions, filters and shortcodes\n"),
         "{done}"
     );
-    assert!(done.ends_with("  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
+    assert!(done.contains("\n  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\n"), "{done}");
+    assert!(done.ends_with("\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
     assert!(!done.contains("\n  Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);

@@ -3028,6 +3028,8 @@ async fn an_outside_write_reloads_init_once_across_actions_and_views() {
         ttl: std::time::Duration::from_secs(60),
         stamp: Some(stamp.clone()),
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
+        track_commits: false,
     }));
     let make = |live| {
         let (request, reports) = runtime.request(&[FILE.into()], None, live);

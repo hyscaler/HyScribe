@@ -524,7 +524,8 @@ impl Site for TestSite {
         self.note(format!("asset {call:?}"));
         match call {
             hyscribe_ext::AssetCall::Localize(_, _, data) => {
-                assert!(matches!(data, Value::Object { .. }));
+                assert!(data.starts_with('{'));
+                assert!(hyscribe_phpser::json_decode(data.as_bytes()).is_some());
                 Ok(Value::Bool(true))
             }
             hyscribe_ext::AssetCall::Is(_, handle, _) => {

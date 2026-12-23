@@ -285,9 +285,10 @@ fn localized_objects_keep_their_keys_and_script_escaping() {
         ("empty", "{}"),
         ("list", r#"[{},[],{"0":"</script>"}]"#),
         ("data", r#"{"0":true,"1":2,"2":"&amp;","3":[false]}"#),
+        ("nul", r#"{"\u0000k":"a&amp;b","a":{"\u0000k":"v"}}"#),
+        ("nul_list", r#"[{"\u0000k":"v"}]"#),
     ] {
-        let value = hyscribe_phpser::json_decode_objects(json.as_bytes()).unwrap();
-        assert!(assets.localize_script("jquery", name, &value));
+        assert!(assets.localize_script("jquery", name, json));
     }
     let data = assets.scripts.data("jquery-core", "data").unwrap();
     assert_eq!(
@@ -295,7 +296,9 @@ fn localized_objects_keep_their_keys_and_script_escaping() {
         br#"var nested = {"0":{"0":null}};
 var empty = {};
 var list = [{},[],{"0":"\u003C/script\u003E"}];
-var data = {"0":"1","1":"2","2":"&","3":[false]};"#
+var data = {"0":"1","1":"2","2":"&","3":[false]};
+var nul = {"\u0000k":"a&b","a":{"\u0000k":"v"}};
+var nul_list = [{"\u0000k":"v"}];"#
     );
 }
 
@@ -307,10 +310,9 @@ var data = {"0":"1","1":"2","2":"&","3":[false]};"#
 #[test]
 fn helpers_answer_over_the_screen_s_queues() {
     let mut assets = Assets::new();
-    let list = Value::Array(Vec::new());
-    assert!(!assets.localize_script("unregistered", "o", &list));
-    assert!(assets.localize_script("jquery", "first", &list));
-    assert!(assets.localize_script("jquery", "second", &list));
+    assert!(!assets.localize_script("unregistered", "o", "[]"));
+    assert!(assets.localize_script("jquery", "first", "[]"));
+    assert!(assets.localize_script("jquery", "second", "[]"));
     let data = assets.scripts.data("jquery-core", "data").unwrap();
     let data = String::from_utf8(data.to_php_string()).unwrap();
     assert!(data.starts_with("var first = "), "{data}");

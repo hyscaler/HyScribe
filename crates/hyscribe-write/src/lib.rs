@@ -82,6 +82,13 @@ impl Read<'_, '_> {
         }
     }
 
+    fn configured(&self, name: &str) -> Option<&str> {
+        match self {
+            Self::Shadow(db) => db.configured(name),
+            Self::Action(write) => write.configured(name),
+        }
+    }
+
     async fn option_value(&mut self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
         match self {
             Self::Shadow(db) => db.option(name).await,

@@ -4050,12 +4050,10 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
             "{name} is not a JavaScript name"
         )));
     }
-    let l10n = hyscribe_phpser::json_decode_objects(l10n.as_bytes())
-        .ok_or(SdkError::Invalid("not JSON".into()))?;
-    let (Value::Array(_) | Value::Object { .. }) = l10n else {
+    let Value::Array(_) = json(l10n)? else {
         return Err(SdkError::Invalid("$l10n is a JSON object or array".into()));
     };
-    asset_call(state, AssetCall::Localize(handle, name, l10n))
+    asset_call(state, AssetCall::Localize(handle, name, l10n.to_string()))
 }
 
 /// The names of `$_SERVER` the host serves.

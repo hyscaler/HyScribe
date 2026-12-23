@@ -224,7 +224,7 @@ pub struct ScriptModule {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssetCall {
     /// `wp_localize_script( $handle, $object_name, $l10n )`: answers a boolean.
-    Localize(String, String, Value),
+    Localize(String, String, String),
     /// `wp_dequeue_script()` or `wp_dequeue_style()`.
     Dequeue(AssetKind, String),
     /// `wp_deregister_script()` or `wp_deregister_style()`.

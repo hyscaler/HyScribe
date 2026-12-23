@@ -76,23 +76,10 @@ pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbEr
     Read::Action(write).get_option(name).await
 }
 
-/// `get_user_option( $option, $user )`: the user's meta under the site's
-/// table prefix, else their meta of that name; `false` for neither, or for
-/// no such user.
-pub async fn get_user_option(
-    write: &mut Write<'_>,
-    user: u64,
-    option: &str,
-) -> Result<Value, DbError> {
-    Read::Action(write).get_user_option(user, option).await
-}
-
 impl Read<'_, '_> {
     /// The option as WordPress returns it, including URL normalization.
     pub async fn get_option(&mut self, name: &str) -> Result<Value, DbError> {
-        if let Self::Action(write) = self
-            && let Some(url) = write.configured(name)
-        {
+        if let Some(url) = self.configured(name) {
             return Ok(Value::String(url.as_bytes().to_vec()));
         }
         let raw = match self.option_value(name).await? {
@@ -352,20 +339,6 @@ impl Read<'_, '_> {
         }
         Ok(self.get_option(&option).await?)
     }
-}
-
-/// `get_transient( $name )` without an object cache: one not autoloaded
-/// may have a timeout, and once it is past both options are deleted and
-/// it answers `false`.
-pub async fn get_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    Read::Action(write).transient(name, false).await
-}
-
-/// `get_site_transient( $name )` on a single site: past its timeout, both
-/// options are deleted and it answers `false`; WordPress's update checks
-/// never expire.
-pub async fn get_site_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    Read::Action(write).transient(name, true).await
 }
 
 /// `set_site_transient( $name, $value, $expiration )` on a single site

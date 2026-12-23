@@ -4275,7 +4275,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         Ok(true)
     );
     let handle = |kind, name: &str| AssetCall::Dequeue(kind, name.into());
-    let localize = AssetCall::Localize("foot".into(), "extData".into(), Value::Array(Vec::new()));
+    let localize = AssetCall::Localize("foot".into(), "extData".into(), "[]".into());
     assert_eq!(theme.asset_call(&localize), Ok(Value::Bool(true)));
     assert_eq!(
         theme.asset_call(&handle(AssetKind::Script, "head")),

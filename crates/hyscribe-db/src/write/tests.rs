@@ -1713,6 +1713,35 @@ async fn reads_inside_an_action() {
     );
 }
 
+/// A row with a NULL `meta_key` does not break reading the object's other
+/// meta rows, through either the writer or the read connection.
+#[tokio::test]
+async fn object_meta_tolerates_null_meta_key() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&config).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    sqlx::query(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (1, NULL, 'orphan'), (1, 'kept', 'value'), (1, 'empty', NULL)",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let db = Db::connect(&config).await.unwrap();
+    let read = db.object_meta(Meta::Post, 1).await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let written = write.object_meta(Meta::Post, 1).await.unwrap();
+    for rows in [&read, &written] {
+        assert!(rows.contains(&(Vec::new(), Some(b"orphan".to_vec()))));
+        assert!(rows.contains(&(b"kept".to_vec(), Some(b"value".to_vec()))));
+        assert!(rows.contains(&(b"empty".to_vec(), None)));
+    }
+}
+
 /// An option's value in `wordpress_saves`, read outside any action.
 async fn saved_option(writer: &Writer, name: &str) -> String {
     let query = sqlx::query_scalar("SELECT option_value FROM wp_options WHERE option_name = ?");

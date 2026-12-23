@@ -3205,3 +3205,15 @@ async fn charset_collate_follows_the_configuration() {
     );
     assert_eq!(with("latin1").await, "DEFAULT CHARACTER SET latin1");
 }
+
+/// The addresses the configuration sets, by option name, and none for
+/// another option or a read connection without them.
+#[tokio::test]
+async fn db_knows_the_configured_addresses() {
+    let urls = vec![("home", "http://h.test".to_string())];
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let configured = db.clone().with_urls(urls);
+    assert_eq!(configured.configured("home"), Some("http://h.test"));
+    assert_eq!(configured.configured("siteurl"), None);
+    assert_eq!(db.configured("home"), None);
+}

@@ -1078,9 +1078,9 @@ impl Live {
             return Ok(self.4.logged_in());
         };
         let (user, constants) = (posting.user, posting.constants);
-        self.read(Box::new(move |mut read| {
+        self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let caps = read.caps(user, constants).await;
+                let caps = UserCaps::load(write, user, None, constants).await;
                 caps.map(|caps| (user, caps.can("list_users", &[])))
             })
         }))
@@ -1474,9 +1474,9 @@ impl hyscribe_ext::Site for Live {
         if let Some(posting) = &self.6 {
             let (user, constants) = (posting.user, posting.constants);
             let (capability, args) = (capability.to_string(), args.to_vec());
-            let can = self.read(Box::new(move |mut read| {
+            let can = self.ask(Box::new(move |write| {
                 Box::pin(async move {
-                    let caps = read.caps(user, constants).await;
+                    let caps = UserCaps::load(write, user, None, constants).await;
                     caps.map(|caps| caps.can(&capability, &args))
                 })
             }));

@@ -7,10 +7,24 @@
 
 use libfuzzer_sys::fuzz_target;
 
+fn has_nul_key(value: &hyscribe_phpser::Value) -> bool {
+    match value {
+        hyscribe_phpser::Value::Array(entries) => entries.iter().any(|(key, item)| {
+            matches!(key, hyscribe_phpser::Key::String(name) if name.first() == Some(&0))
+                || has_nul_key(item)
+        }),
+        _ => false,
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let objects = hyscribe_phpser::json_decode_objects(data);
     let arrays = hyscribe_phpser::json_decode(data);
-    assert_eq!(objects.is_some(), arrays.is_some());
+    assert_eq!(
+        objects.is_some(),
+        arrays.as_ref().is_some_and(|value| !has_nul_key(value))
+    );
+    let _ = hyscribe_phpser::json_localize(data, <[u8]>::to_vec);
     if let Some(value) = arrays {
         let encoded = hyscribe_phpser::encode(&value);
         // unserialize stops at a shallower depth than json_decode.

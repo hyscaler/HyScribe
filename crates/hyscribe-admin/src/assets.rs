@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, esc_url_raw};
 use hyscribe_model::hooks::apply_filters_among;
-use hyscribe_phpser::{Key, Value, json_decode, json_encode_localized, rawurlencode};
+use hyscribe_phpser::{Key, Value, json_decode, json_localize, rawurlencode};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::tag;
 
@@ -481,10 +481,11 @@ impl Assets {
             .insert((handle.to_string(), key.to_string()), value);
     }
 
-    /// `wp_localize_script( $handle, $object_name, $l10n )` of an array:
-    /// its scalars decoded as `html_entity_decode()` does, the script's
-    /// data gaining `var $object_name = …;`; false for an unregistered handle.
-    pub fn localize_script(&mut self, handle: &str, name: &str, l10n: &Value) -> bool {
+    /// `wp_localize_script( $handle, $object_name, $l10n )` of a JSON object
+    /// or array: its top-level scalars decoded as `html_entity_decode()` does,
+    /// the script's data gaining `var $object_name = …;`; false for an
+    /// unregistered handle.
+    pub fn localize_script(&mut self, handle: &str, name: &str, l10n: &str) -> bool {
         let handle = if handle == "jquery" {
             "jquery-core"
         } else {
@@ -493,20 +494,7 @@ impl Assets {
         if self.scripts.item(handle).is_none() {
             return false;
         }
-        let mut decoded = l10n.clone();
-        if let Value::Array(entries)
-        | Value::Object {
-            properties: entries,
-            ..
-        } = &mut decoded
-        {
-            for (_, value) in entries {
-                if let Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_) = value {
-                    *value = Value::String(html_entity_decode_quotes(&value.to_php_string()));
-                }
-            }
-        }
-        let json = json_encode_localized(&decoded).unwrap_or_default();
+        let json = json_localize(l10n.as_bytes(), html_entity_decode_quotes).unwrap_or_default();
         let mut script = format!("var {name} = ").into_bytes();
         script.extend(json);
         script.push(b';');

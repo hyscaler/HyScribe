@@ -63,13 +63,8 @@ fn capabilities(role: &mut Value) -> Option<&mut Vec<(Key, Value)>> {
     })
 }
 
-/// `get_role( $role )->capabilities`: none for no such role.
-pub async fn get_role(write: &mut Write<'_>, role: &str) -> Result<Option<Caps>, Error> {
-    Read::Action(write).role(role).await
-}
-
 impl Read<'_, '_> {
-    /// The capabilities granted to a role in this session.
+    /// `get_role( $role )->capabilities`: none for no such role.
     pub async fn role(self, role: &str) -> Result<Option<Caps>, Error> {
         let (_, mut roles) = load(self).await?;
         let caps = find(&mut roles, role).map(|found| {

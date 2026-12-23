@@ -22,39 +22,6 @@ pub struct Caps {
     constants: Constants,
 }
 
-impl crate::Read<'_, '_> {
-    /// The user's capabilities and the options used by `map_meta_cap()`.
-    pub async fn caps(&mut self, user: u64, constants: Constants) -> Result<Caps, DbError> {
-        let prefix = self.prefix().to_string();
-        let mut options = Vec::new();
-        let roles = format!("{prefix}user_roles");
-        for name in [
-            roles.as_str(),
-            "page_for_posts",
-            "page_on_front",
-            "wp_page_for_privacy_policy",
-        ] {
-            let value = self.option_value(name).await?.unwrap_or_default();
-            options.push((name.to_string(), value));
-        }
-        let exists = self.user_exists(user).await?;
-        let key = format!("{prefix}capabilities");
-        let capabilities = match self {
-            Self::Shadow(db) => db.user_meta(user, &key).await?,
-            Self::Action(write) => write.meta_value(Meta::User, user, &key).await?,
-        };
-        Ok(Caps {
-            prefix,
-            options,
-            user,
-            exists,
-            capabilities,
-            post: None,
-            constants,
-        })
-    }
-}
-
 impl Caps {
     /// Reads what `user`'s checks read, with the post `post` if there is one.
     pub async fn load(
@@ -63,7 +30,22 @@ impl Caps {
         post: Option<u64>,
         constants: Constants,
     ) -> Result<Caps, DbError> {
-        let mut caps = crate::Read::Action(write).caps(user, constants).await?;
+        let prefix = write.prefix().to_string();
+        let mut options = Vec::new();
+        let roles = format!("{prefix}user_roles");
+        for name in [
+            roles.as_str(),
+            "page_for_posts",
+            "page_on_front",
+            "wp_page_for_privacy_policy",
+        ] {
+            let value = write.option_value(name).await?.unwrap_or_default();
+            options.push((name.to_string(), value));
+        }
+        let exists = write.user(user).await?.is_some();
+        let key = format!("{prefix}capabilities");
+        let capabilities = write.meta_value(Meta::User, user, &key).await?;
+        let mut loaded = None;
         if let Some((id, Some(post))) = match post {
             Some(id) => Some((id, write.post(id).await?)),
             None => None,
@@ -78,9 +60,17 @@ impl Caps {
                 post_type: post.post_type,
                 parent: post.parent,
             };
-            caps.post = Some((post, trashed));
+            loaded = Some((post, trashed));
         }
-        Ok(caps)
+        Ok(Caps {
+            prefix,
+            options,
+            user,
+            exists,
+            capabilities,
+            post: loaded,
+            constants,
+        })
     }
 
     /// `current_user_can( $cap, ...$args )`.

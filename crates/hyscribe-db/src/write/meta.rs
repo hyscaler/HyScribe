@@ -263,7 +263,8 @@ impl Write<'_> {
     }
 
     /// Every meta row of `object`, keys and values in ID order, as
-    /// `update_meta_cache()` reads them; a NULL value is `None`.
+    /// `update_meta_cache()` reads them; a NULL key is empty and a NULL value
+    /// is `None`.
     pub async fn object_meta(
         &mut self,
         meta: Meta,
@@ -302,11 +303,9 @@ fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);
-            let key = c.bytes("meta_key");
-            let value = row
-                .cell("meta_value")
-                .map(|(_, value)| value.map(<[u8]>::to_vec));
-            let value = c.keep(value);
+            let cell = |name| row.cell(name).map(|(_, value)| value.map(<[u8]>::to_vec));
+            let key = c.keep(cell("meta_key")).unwrap_or_default();
+            let value = c.keep(cell("meta_value"));
             c.finish((key, value))
         })
         .collect()

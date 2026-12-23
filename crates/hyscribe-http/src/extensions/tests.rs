@@ -871,14 +871,15 @@ async fn auth_answers_for_the_logged_in_user() {
 async fn extension_reads_without_a_writer() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (_, primary) = scratch(Theme::new(false), Some(posting())).await;
-    let shadow = reading(Viewer::default(), Some(posting()), None).await;
+    let viewer = Viewer::default();
+    viewer.log_in(1, true);
+    let shadow = reading(viewer, None, None).await;
     let site = crate::tests::classic::site_on(&saves(), "").await;
     shadow.2.read_from(&site);
-    let missing = Posting {
-        user: 999999,
-        ..posting()
-    };
-    let unknown = reading(Viewer::default(), Some(missing), None).await;
+    let missing = Viewer::default();
+    missing.log_in(999999, false);
+    let unknown = reading(missing, None, None).await;
+    unknown.2.read_from(&site);
     asked(&primary, move |live| {
         let value = listed(&[text("a"), Value::Int(2)]);
         let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
@@ -973,6 +974,78 @@ async fn extension_reads_without_a_writer() {
         assert_eq!(shadow.next_scheduled("ext_later", &[]), Some(4_102_444_800));
     })
     .await;
+}
+
+/// Shadow mode reads the configured `WP_HOME` and `WP_SITEURL` addresses
+/// instead of the database rows, matching primary mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn shadow_reads_configured_home_and_siteurl() {
+    let db = Db::connect(&fixture_database()).await.unwrap();
+    let site = Site::load(
+        db.clone(),
+        Some("http://home.test//".into()),
+        Some("http://site.test/wp\\/".into()),
+    )
+    .await
+    .unwrap()
+    .with_writer(None);
+    let live = Arc::new(Live(
+        Through::Own(
+            site.writer.clone(),
+            site.db.clone(),
+            None,
+            Handle::current(),
+        ),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    ));
+    let got = asked(&live, |live| {
+        (
+            live.get_option("home"),
+            live.get_option("siteurl"),
+            live.get_option("blogname"),
+        )
+    })
+    .await;
+    assert_eq!(got.0, Ok(Some(text("http://home.test"))));
+    assert_eq!(got.1, Ok(Some(text("http://site.test/wp"))));
+    assert_eq!(got.2, Ok(Some(text("HyScribe Default Install"))));
+    let home_only = Site::load(db, Some("http://only.test/".into()), None)
+        .await
+        .unwrap()
+        .with_writer(None);
+    let partial = Arc::new(Live(
+        Through::Own(
+            home_only.writer.clone(),
+            home_only.db.clone(),
+            None,
+            Handle::current(),
+        ),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    ));
+    let got = asked(&partial, |live| {
+        (live.get_option("home"), live.get_option("siteurl"))
+    })
+    .await;
+    assert_eq!(got.0, Ok(Some(text("http://only.test"))));
+    assert_eq!(got.1, Ok(Some(text("http://default-install.test"))));
 }
 
 /// Without a writer, or over a database it cannot write, a write fails.
@@ -2044,8 +2117,6 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         shows(editor, &[701, 704]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
-    let admin = reading(Viewer::showing(authors), Some(posting()), None).await;
-    assert_eq!(shows(admin, &[701]).await.unwrap(), [Ok(true)]);
     let visitor = reading(Viewer::showing(authors), None, None).await;
     assert_eq!(
         shows(visitor, &[1, 701]).await.unwrap(),

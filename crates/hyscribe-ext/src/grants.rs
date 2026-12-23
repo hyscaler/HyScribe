@@ -89,6 +89,10 @@ pub struct Grants {
     /// `SELECT`s of its own tables, as a plugin registers what its own
     /// stored rows describe (WooCommerce's attribute taxonomies).
     pub init_reads: bool,
+    /// `[rest] api_keys`: WooCommerce's REST API keys, kept in the table
+    /// `woocommerce_api_keys` it owns, are checked by the host and their
+    /// user acts in WooCommerce's namespaces (SDK 0.9).
+    pub api_keys: bool,
     /// `[users] profiles`: what an author archive shows of a user, personal
     /// data: the display name, nicename, URL and published posts (SDK 0.6).
     pub profiles: bool,
@@ -633,6 +637,13 @@ pub(crate) fn core_capability(cap: &str) -> bool {
     CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
 }
 
+/// The table WooCommerce keeps its REST API keys in, without the prefix.
+pub(crate) const API_KEYS: &str = "woocommerce_api_keys";
+
+/// What `[rest] api_keys` gives, in words.
+pub(crate) const API_KEYS_WORDS: &str =
+    "WooCommerce REST API keys: their user acts in the wc/ and wc- namespaces";
+
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
@@ -878,6 +889,7 @@ impl Grants {
         let init = self
             .init_reads
             .then(|| "its own transients and tables, as it loads".to_string());
+        let api_keys = self.api_keys.then(|| API_KEYS_WORDS.to_string());
         let profiles = self.profiles.then(|| {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
@@ -961,6 +973,7 @@ impl Grants {
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Reads at load", init.into_iter().collect()),
+            ("Signs in API clients", api_keys.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Constants it reads",
@@ -1089,6 +1102,11 @@ impl Grants {
     /// serves, a hook no extension may have, or tables [`Tables::check`]
     /// refuses refuse the package.
     pub fn check(&self) -> Result<(), String> {
+        if self.api_keys && !self.database.own.contains(API_KEYS) {
+            return Err(format!(
+                "[rest] api_keys needs [database] own to name {API_KEYS}"
+            ));
+        }
         let named = self.actions.iter().chain(&self.filters);
         if let Some(hook) = named.clone().find(|hook| self.is_sensitive(hook)) {
             return Err(format!(
@@ -1725,6 +1743,12 @@ impl Grants {
         allow(self.init_reads, || {
             "[init] reads is not in the manifest".into()
         })
+    }
+
+    /// Whether the host checks WooCommerce's REST API keys for it: it is
+    /// granted `[rest] api_keys` and the keys table.
+    pub fn checks_api_keys(&self) -> bool {
+        self.api_keys && self.database.own.contains(API_KEYS)
     }
 
     /// `$_SERVER`'s client address, user agent and referer.

@@ -103,6 +103,7 @@ fn asked(content: &'static Content, who: &str, target: &str, postpass: bool) -> 
         body: b"",
         host: Some(b"127.0.0.1:8081"),
         now: 0,
+        client: None,
     };
     serve(&oracle, &request)
 }

@@ -259,6 +259,7 @@ impl Asked {
             body: &self.body,
             host: None,
             now: 0,
+            client: None,
         }
     }
 }

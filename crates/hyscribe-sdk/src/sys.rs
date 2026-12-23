@@ -458,6 +458,21 @@ pub mod rest {
     }
 }
 
+pub mod rest_routes {
+    //! `rest-routes`.
+
+    use super::registering;
+    use super::rest::Route;
+    use super::types::SdkError;
+
+    pub fn register(route: &Route, schema: &str, override_: bool) -> Result<(), SdkError> {
+        registering("rest-routes.register", |state| {
+            state.routes.push(route.clone());
+            state.route_options.push((schema.into(), override_));
+        })
+    }
+}
+
 pub mod shortcodes {
     //! `shortcodes`.
 

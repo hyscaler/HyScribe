@@ -35,6 +35,7 @@ fn grants() -> Grants {
         hosts: set(&["www.google.com"]),
         client: true,
         init_reads: false,
+        api_keys: false,
         profiles: true,
         logins: true,
         user_queries: true,
@@ -2169,4 +2170,29 @@ fn other_users_capabilities_need_their_grant() {
         .find(|(heading, _)| *heading == "Reads of users");
     let words = vec!["what any user may do".to_string()];
     assert_eq!(users.map(|(_, items)| items.clone()), Some(words));
+}
+
+/// `[rest] api_keys` needs the keys table among its own, and the host
+/// checks keys only while both are granted.
+#[test]
+fn api_keys_need_their_table() {
+    let mut grants = Grants {
+        api_keys: true,
+        ..Grants::default()
+    };
+    assert_eq!(
+        grants.check(),
+        Err("[rest] api_keys needs [database] own to name woocommerce_api_keys".into())
+    );
+    assert!(!grants.checks_api_keys());
+    grants.database.own = set(&["woocommerce_api_keys"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert!(grants.checks_api_keys());
+    let listed = grants.listed();
+    let keys = listed
+        .iter()
+        .find(|(label, _)| *label == "Signs in API clients");
+    assert_eq!(keys.unwrap().1, [API_KEYS_WORDS]);
+    grants.api_keys = false;
+    assert!(!grants.checks_api_keys());
 }

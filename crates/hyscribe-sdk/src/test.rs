@@ -191,6 +191,9 @@ pub struct State {
     pub queries: Vec<String>,
     /// `register_rest_route()`.
     pub routes: Vec<Route>,
+    /// The schema and `$override` of each route registered with them, in
+    /// order (SDK 0.9).
+    pub route_options: Vec<(String, bool)>,
     /// `add_shortcode()`: tag and callback.
     pub shortcodes: Vec<(String, u32)>,
     /// `register_block_type()`: folder and render callback.

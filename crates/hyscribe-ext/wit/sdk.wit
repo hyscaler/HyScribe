@@ -837,6 +837,7 @@ world plugin {
     import files;
 
     import images;
+    import rest-routes;
     export guest;
 }
 
@@ -1556,4 +1557,18 @@ interface images {
     /// of `post_title`, `post_content`, `post_excerpt` and `post_status`,
     /// and `wp_generate_attachment_metadata()`: the attachment's ID.
     save-attachment: func(source: value, steps: list<image-step>, attachment: string, name: option<string>) -> result<result<u64, editor-error>, sdk-error>;
+}
+
+/// `register_rest_route( $namespace, $route, $args, $override )` with the
+/// route's `schema` option (0.9). `schema` is the JSON object
+/// `get_public_item_schema()` answers, shown in the `help` context
+/// (`OPTIONS`, an index asked with `context=help`), empty for none; at
+/// most 256 KiB, and 4 MiB of distinct schemas an extension. `override`
+/// replaces the endpoints the extension registered on the route before;
+/// without it they are added to, and a schema replaces the one before.
+interface rest-routes {
+    use types.{sdk-error};
+    use rest.{route};
+
+    register: func(route: route, schema: string, override: bool) -> result<_, sdk-error>;
 }

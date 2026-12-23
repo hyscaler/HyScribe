@@ -268,6 +268,50 @@ pub struct Request<'a> {
     pub host: Option<&'a [u8]>,
     /// The request's time, `time()`.
     pub now: i64,
+    /// An API client's key, which the embedder checked for a request
+    /// without a logged in cookie.
+    pub client: Option<&'a Client>,
+}
+
+/// An API client's key for WooCommerce's namespaces, as the embedder
+/// checked it (`WC_REST_Authentication`) for an extension granted
+/// `[rest] api_keys`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Client {
+    /// A key: its user, 0 for one that does not exist, and its
+    /// `permissions`. The cookie check is skipped.
+    Key(u64, Vec<u8>),
+    /// The error its check answers with a 401: its code and message.
+    Refused(&'static str, String),
+}
+
+/// `check_permissions( $method )`: the message of the error a key whose
+/// `permissions` do not allow `method` is refused with.
+pub fn key_denied(permissions: &[u8], method: &str) -> Option<&'static str> {
+    let read = matches!(permissions, b"read" | b"read_write");
+    let write = matches!(permissions, b"write" | b"read_write");
+    match method {
+        "HEAD" | "GET" if !read => Some("The API key provided does not have read permissions."),
+        "POST" | "PUT" | "PATCH" | "DELETE" if !write => {
+            Some("The API key provided does not have write permissions.")
+        }
+        "HEAD" | "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" => None,
+        _ => Some("Unknown request method."),
+    }
+}
+
+/// The method `WP_REST_Request::get_method()` gives: `_method`'s, else
+/// the `X-HTTP-Method-Override` header's, upper cased; `None` for a
+/// `_method` that is not a string.
+pub fn served_method(request: &Request) -> Option<String> {
+    request.method().map(|(method, _)| method)
+}
+
+/// The request is answered past its JSONP check, where
+/// `rest_authentication_errors` is filtered.
+pub fn checks_authentication(request: &Request) -> bool {
+    let jsonp = lookup(request.get, "_jsonp").filter(|callback| !callback.is_empty());
+    jsonp.is_none_or(valid_callback)
 }
 
 impl Request<'_> {
@@ -311,6 +355,12 @@ impl Request<'_> {
     /// logged in user's that its plugin keeps in PHP, so no other site can
     /// read or write as them.
     fn identity(&self, site: &dyn Site) -> (u64, Option<bool>) {
+        // A client's key, checked before this, skips the cookie's check.
+        match self.client {
+            Some(Client::Key(user, _)) => return (*user, None),
+            Some(Client::Refused(..)) => return (0, None),
+            None => {}
+        }
         let nonce = self.given_nonce();
         let verify = |nonce: Option<&[u8]>, action: &str| {
             nonce.is_some_and(|nonce| site.verify_nonce(nonce, action))
@@ -337,8 +387,8 @@ impl Request<'_> {
         }
     }
 
-    /// The request's user: the cookie's when a nonce is given, else a
-    /// visitor; on an extension's route of `[rest] own_nonce`, the cookie's
+    /// The request's user: a client key's, else the cookie's when a nonce
+    /// is given, else a visitor; on an extension's route of `[rest] own_nonce`, the cookie's
     /// when its own nonce or core's verifies ([`Request::identity`]).
     pub fn user(&self, site: &dyn Site) -> u64 {
         self.identity(site).0
@@ -463,8 +513,8 @@ pub(crate) struct Context<'a> {
     /// `time()`.
     pub(crate) now: i64,
     /// The `Content-Type` header and the body, which an extension's route
-    /// is given.
-    pub(crate) given: (Option<&'a [u8]>, &'a [u8]),
+    /// is given; neither for a request the server makes itself.
+    pub(crate) given: (Option<&'a [u8]>, Option<&'a [u8]>),
     /// The registered types and taxonomies, read once for the request, so
     /// a check and the answer it allows are of the same registrations.
     catalog: std::sync::OnceLock<own_types::Catalog>,
@@ -701,7 +751,7 @@ pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<St
         parameters: false,
         host: b"",
         now,
-        given: (None, b""),
+        given: (None, None),
         remote_addr: b"",
         postpass: false,
         user_agent: None,
@@ -740,7 +790,7 @@ pub fn preload(
         parameters: false,
         host,
         now,
-        given: (None, b""),
+        given: (None, None),
         remote_addr: b"",
         postpass: false,
         user_agent: None,
@@ -843,7 +893,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     let root = String::from_utf8_lossy(&esc_url_raw(site.rest_url("/").as_bytes())).into_owned();
     served.send("Link", format!("<{root}>; rel=\"https://api.w.org/\""));
     served.send("X-Content-Type-Options", "nosniff");
-    if jsonp.is_some_and(|callback| !valid_callback(callback)) {
+    if !checks_authentication(request) {
         let error = object([
             ("code", text("rest_callback_invalid")),
             ("message", text("Invalid JSONP callback function.")),
@@ -869,7 +919,8 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         named("rest_allowed_cors_headers", &ALLOWED),
     );
     // `rest_cookie_check_errors()`: without a nonce the request is a
-    // visitor's, and a nonce must be the user's.
+    // visitor's, and a nonce must be the user's; a client's key, checked
+    // before it, skips it.
     let (user, verified) = request.identity(site);
     let (json, post) = body_params(request, &method);
     // `_oembed_rest_pre_serve_request()` serves an oEmbed GET for XML.
@@ -900,11 +951,24 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         user_agent: request.user_agent,
         host: request.host.unwrap_or_default(),
         now: request.now,
-        given: (request.content_type, request.body),
+        given: (request.content_type, Some(request.body)),
     };
-    let response = match verified {
-        Some(false) => RestError::status("rest_cookie_invalid_nonce", "Cookie check failed", 403)
-            .into_response(),
+    let denied = match request.client {
+        Some(Client::Key(_, permissions)) => key_denied(permissions, &method),
+        _ => None,
+    };
+    let response = match (verified, request.client, denied) {
+        (_, Some(Client::Refused(code, message)), _) => {
+            RestError::status(code, message, 401).into_response()
+        }
+        (Some(false), ..) => {
+            RestError::status("rest_cookie_invalid_nonce", "Cookie check failed", 403)
+                .into_response()
+        }
+        // `check_user_permissions()` on `rest_pre_dispatch`.
+        (_, _, Some(message)) => {
+            RestError::status("woocommerce_rest_authentication_error", message, 401).into_response()
+        }
         _ => {
             if verified.is_some() {
                 served.send("X-WP-Nonce", site.create_nonce());
@@ -1080,19 +1144,7 @@ pub(crate) fn self_link_with(
     embeddable: bool,
 ) {
     let href = (Key::String(b"href".to_vec()), text(context.rest_url(route)));
-    let hints = routes::match_request("GET", route.as_bytes()).and_then(|matched| {
-        let (permissions, endpoint) = ported(&matched)?;
-        let mut params = Params {
-            route: matched.regex,
-            url: matched.params,
-            ..Params::default()
-        };
-        let sanitized = sanitize_params(context, &mut params, &endpoint.args).ok();
-        let allowed = sanitized.map(|()| allowed(context, &permissions, matched.methods, &params));
-        let allowed = allowed.filter(|allowed| !allowed.is_empty())?;
-        let allow = allowed.into_iter().map(text).collect();
-        Some(object([("allow", response::list(allow))]))
-    });
+    let hints = core_hints(context, route.as_bytes(), Vec::new());
     let mut link = Vec::new();
     if embeddable {
         link.push((Key::String(b"embeddable".to_vec()), Value::Bool(true)));
@@ -1100,6 +1152,40 @@ pub(crate) fn self_link_with(
     link.push(href);
     link.extend(hints.map(|hints| (Key::String(b"targetHints".to_vec()), hints)));
     response.add_link_attributes("self", Value::Array(link));
+}
+
+/// `get_target_hints_for_link()` of a GET of core's `route` with the query
+/// `get`: the methods allowed, as `rest_send_allow_header()` gives them,
+/// when the route is ported, its parameters valid and it allows any.
+fn core_hints(context: &Context, route: &[u8], get: Vec<(Key, Value)>) -> Option<Value> {
+    let matched = routes::match_request("GET", route)?;
+    let (permissions, endpoint) = ported(&matched)?;
+    let mut params = Params {
+        route: matched.regex,
+        url: matched.params,
+        get,
+        ..Params::default()
+    };
+    let checked = has_valid_params(context, &params, &endpoint.args)
+        .and_then(|()| sanitize_params(context, &mut params, &endpoint.args))
+        .ok();
+    let allowed = checked.map(|()| allowed(context, &permissions, matched.methods, &params));
+    let allowed = allowed.filter(|allowed| !allowed.is_empty())?;
+    let allow = allowed.into_iter().map(text).collect();
+    Some(object([("allow", response::list(allow))]))
+}
+
+/// `get_target_hints_for_link()` of `href`, a core route's or an
+/// extension's; none for a URL that is not the API's or a route that
+/// allows no method.
+pub(crate) fn target_hints(context: &Context, href: &[u8]) -> Result<Option<Value>, Halt> {
+    let Some((route, get)) = embed::from_url(context, href) else {
+        return Ok(None);
+    };
+    if routes::match_request("GET", &route).is_some() {
+        return Ok(core_hints(context, &route, get));
+    }
+    plugins::target_hints(context, &route, get)
 }
 
 /// `dispatch()` with the filters core adds: OPTIONS requests, the route's

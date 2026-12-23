@@ -4,6 +4,7 @@
 //! an HMAC-SHA384, and the phpass, bcrypt and MD5 hashes older sites hold),
 //! salts, nonces, auth cookies, and roles and capabilities.
 
+pub mod api_keys;
 pub mod caps;
 pub mod cookie;
 mod fast_hash;
@@ -174,7 +175,7 @@ fn prehash(password: &[u8]) -> Vec<u8> {
     encode(&mac, BASE64_ALPHABET, false).into_bytes()
 }
 
-/// RFC 2104 HMAC over a SHA-2 digest whose blocks are `block` bytes.
+/// RFC 2104 HMAC over a digest whose blocks are `block` bytes.
 pub(crate) fn hmac<D: Digest>(data: &[u8], key: &[u8], block: usize) -> Vec<u8> {
     let key = if key.len() > block {
         D::digest(key).to_vec()

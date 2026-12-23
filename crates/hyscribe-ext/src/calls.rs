@@ -87,7 +87,8 @@ pub(crate) enum Piece {
     Call((u32, String)),
 }
 
-/// `rest.route`.
+/// `rest.route`, and SDK 0.9's `schema` and `override` beside it (empty
+/// and false through `rest.register`).
 struct RouteIn {
     namespace: String,
     path: String,
@@ -96,6 +97,8 @@ struct RouteIn {
     permission: u32,
     args: String,
     allow_batch: bool,
+    schema: String,
+    replace: bool,
 }
 
 // The records cross as `Val`s, whose shape the linker has checked: field
@@ -156,6 +159,18 @@ fn route_in(params: &[Val]) -> RouteIn {
         permission: number(field(fields, 4)),
         args: text(field(fields, 5)),
         allow_batch: matches!(field(fields, 6), Some(Val::Bool(true))),
+        schema: String::new(),
+        replace: false,
+    }
+}
+
+/// `rest-routes.register`'s route, schema and `override`.
+fn route_options_in(params: &[Val]) -> RouteIn {
+    let replace = matches!(params.get(2), Some(Val::Bool(true)));
+    RouteIn {
+        schema: text(params.get(1)),
+        replace,
+        ..route_in(params)
     }
 }
 
@@ -2796,6 +2811,8 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     }
     let args = json(&route.args)?;
     route_args(&args)?;
+    let schema = schema(state, &route.schema)?;
+    let replace = route.replace;
     let route = Route {
         namespace: route.namespace,
         path: route.path,
@@ -2804,16 +2821,31 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
         permission: route.permission,
         args,
         allow_batch: route.allow_batch,
+        schema,
     };
     // Matched as `@^route$@i` against request paths, with its limits.
     if hyscribe_phpser::Pattern::caseless(&format!("^{}$", route.full())).is_none() {
         return invalid("a route is a regex of the syntax REST routes use");
     }
     let registered = state.registering()?;
-    if registered.routes.len() >= MAX_ROUTES {
-        return invalid("an extension registers at most 256 routes");
+    let full = route.full();
+    let routes = &mut registered.routes;
+    // `$override`: in the place of the endpoints it registered on it before,
+    // each of which comes after the first.
+    let first = routes.iter().position(|r| r.full() == full);
+    if let (true, Some(at)) = (replace, first) {
+        routes.retain(|r| r.full() != full);
+        routes.insert(at, route);
+        return Ok(());
     }
-    registered.routes.push(route);
+    let ours = routes.iter().filter(|r| r.namespace == route.namespace);
+    if ours.count() >= MAX_NAMESPACE_ROUTES {
+        return invalid("a namespace holds at most 256 routes of an extension");
+    }
+    if routes.len() >= MAX_ROUTES {
+        return invalid("an extension registers at most 768 routes");
+    }
+    routes.push(route);
     Ok(())
 }
 
@@ -2926,9 +2958,48 @@ fn full(slug: &str, capped: &mut bool, max: usize, what: &str) -> SdkError {
     SdkError::Invalid(format!("an extension registers at most {max} {what}"))
 }
 
-/// The REST routes an extension may register, each tried against a
-/// request's path within the regex engine's step limit.
-const MAX_ROUTES: usize = 256;
+/// A route's `schema` (SDK 0.9): none when empty, else a JSON object of
+/// at most [`MAX_SCHEMA`] bytes, shared with the extension's routes that
+/// give the same, which count once towards [`MAX_SCHEMAS`].
+fn schema(state: &mut State, given: &str) -> Result<Option<Arc<str>>, SdkError> {
+    if given.is_empty() {
+        return Ok(None);
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if given.len() > MAX_SCHEMA {
+        return invalid("a route's schema is at most 256 KiB");
+    }
+    json(given)?;
+    if !given.trim_start().starts_with('{') {
+        return invalid("a route's schema is a JSON object");
+    }
+    let routes = &state.registering()?.routes;
+    let mut distinct: Vec<&Arc<str>> = Vec::new();
+    for known in routes.iter().filter_map(|r| r.schema.as_ref()) {
+        if &**known == given {
+            return Ok(Some(Arc::clone(known)));
+        }
+        if !distinct.iter().any(|d| Arc::ptr_eq(d, known)) {
+            distinct.push(known);
+        }
+    }
+    let held: usize = distinct.iter().map(|d| d.len()).sum();
+    if held + given.len() > MAX_SCHEMAS {
+        return invalid("an extension's route schemas are at most 4 MiB");
+    }
+    Ok(Some(Arc::from(given)))
+}
+
+/// The longest route schema, and the most bytes of distinct schemas an
+/// extension keeps: each is held for every request its routes serve.
+const MAX_SCHEMA: usize = 256 << 10;
+const MAX_SCHEMAS: usize = 4 << 20;
+
+/// The REST routes an extension may register in one namespace, each tried
+/// against a path of that namespace within the regex engine's step limit,
+/// and in all.
+const MAX_NAMESPACE_ROUTES: usize = 256;
+const MAX_ROUTES: usize = 768;
 
 /// The namespaces core registers, which an extension's routes never join.
 const CORE_NAMESPACES: [&str; 6] = [
@@ -5143,6 +5214,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "rest", 0, {
             func_new "register" => dynamic(|state, params| {
                 result_val(register_route(state, route_in(params)).map(|()| None))
+            }),
+        }),
+        interface!(linker, "rest-routes", 8, {
+            func_new "register" => dynamic(|state, params| {
+                result_val(register_route(state, route_options_in(params)).map(|()| None))
             }),
         }),
         interface!(linker, "shortcodes", 0, {

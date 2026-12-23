@@ -682,6 +682,14 @@ impl Request {
         all
     }
 
+    /// Whether the host checks WooCommerce's REST API keys: an extension
+    /// that is not disabled is granted them (`[rest] api_keys`).
+    pub fn api_keys(&self) -> bool {
+        let list = self.0.extensions.list.iter();
+        list.filter(|extension| !extension.disabled())
+            .any(|extension| extension.grants.checks_api_keys())
+    }
+
     /// The grants of the extension at `ext`.
     pub fn grants(&self, ext: usize) -> Option<&Grants> {
         let extension = self.0.extensions.list.get(ext);

@@ -1521,6 +1521,41 @@ fn route_answers_are_the_json_the_host_reads() {
     let error = rest::error("ext_x", "No \"x\".", 409);
     let json = "{\"code\":\"ext_x\",\"message\":\"No \\\"x\\\".\",\"data\":{\"status\":409}}";
     assert_eq!(error, Value::Json(json.into()));
+    let links = "{\"self\":{\"href\":\"/x\"}}";
+    assert_eq!(
+        rest::linked(200, &[], "[]", links),
+        Value::Json(format!(
+            "{{\"status\":200,\"headers\":{{}},\"data\":[],\"links\":{links}}}"
+        ))
+    );
+}
+
+/// A route with its schema and `$override` (SDK 0.9), in `init` only.
+#[test]
+fn routes_with_their_options() {
+    let host = host();
+    let route = rest::Route {
+        namespace: "demo/v1",
+        path: "/x",
+        methods: &["GET"],
+        callback: 1,
+        permission: 2,
+        args: "{}",
+        schema: "{\"title\":\"x\"}",
+        replace: true,
+    };
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(rest::register(&route), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(rest::register(&route), Ok(()));
+    host.state(|state| {
+        let path = state.routes.first().map(|r| r.path.clone());
+        assert_eq!(path.as_deref(), Some("/x"));
+        assert_eq!(
+            state.route_options,
+            [("{\"title\":\"x\"}".to_string(), true)]
+        );
+    });
 }
 
 /// Front end URLs: rules and query vars in `init` only, the query vars the

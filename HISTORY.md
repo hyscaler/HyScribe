@@ -281,6 +281,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Deliberate differences: a new address of an account that may do more than a customer's needs the current password, which PHP leaves to the plugin, and an account with no role named is refused, where PHP takes the site's default one
 - `user_register` now fires for a new user, `wp_login` for a login and `wp_logout` for a logout, at the login screen too, without the password, the address and the role, the rest told as each plugin's grants read it; `illegal_user_logins` is asked for a new user's login and an updated one's
 - Tests: PHP's answers, login cookies and rows for 31 requests of a shop's account pages (`reference/accounts/golden.sh`), and each refusal
+## 2026-12-18: REST API for API clients: WooCommerce's keys, route schemas, override and links
+
+- Decided: the host checks WooCommerce's REST API keys itself for an extension granted `[rest] api_keys` with the keys table `woocommerce_api_keys` among its own; no extension says who the user is. For a request with no logged in user to the `wc/` and `wc-` namespaces (never the Store API), HTTP Basic and query string keys over HTTPS, then OAuth 1.0a signatures (HMAC-SHA1 and HMAC-SHA256), are checked as `WC_REST_Authentication` checks them, the key's user acts with the cookie check skipped, its permissions allow its methods, and the key's nonces and last access are written as WooCommerce writes them. The grant is an ADR 0032 item, shown unchecked until approved
+- `rest::register` (SDK 0.9, the `rest-routes` interface) registers a route with its schema, shown to `OPTIONS` and to `context=help` indexes, and `$override`, which replaces the extension's own earlier endpoints on the route and never another extension's; `rest::linked` answers with links, given `curies` and a `self` link's `targetHints`, which `_embed` embeds, a collection of an extension's route embedded at its `per_page` maximum. A schema is at most 256 KiB and an extension's schemas at most 4 MiB
+- An extension registers at most 256 routes in a namespace and 768 in all, and the index lists each route once
+- Tests: PHP running WooCommerce's own authentication class, pinned by its archive's SHA-256, answers 32 requests over the test extension's `wc-test/v1` routes, with the keys' nonces and last access after each (`reference/clients/golden.sh`), and the HyScribe answers match; the checks of signatures, timestamps, nonces and scopes alone
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

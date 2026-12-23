@@ -4224,6 +4224,35 @@ fn cookies_and_headers_are_bounded() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The host checks the shop's keys while an extension granted them, and
+/// the keys table, is not disabled.
+#[test]
+fn a_granted_extension_that_runs_has_keys_checked() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    for (api_keys, wanted) in [(false, false), (true, true)] {
+        let mut grants = grants();
+        grants.api_keys = api_keys;
+        grants.database.own.insert("woocommerce_api_keys".into());
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.9",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let request = Request::new(&host, &extensions, TestSite::new());
+        assert_eq!(request.api_keys(), wanted);
+        let disabled = &extensions.list().first().ok_or(Fault::Disabled)?.disabled;
+        disabled.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!request.api_keys());
+    }
+    Ok(())
+}
+
 /// Reading a cookie, a request header or the client marks the answer as
 /// one visitor's; the site's own address and `$_GET` do not. A filter's
 /// header goes out for an extension on the filter that may send it.

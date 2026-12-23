@@ -2006,6 +2006,61 @@ async fn own_tables_of_another_installation() {
     run("DROP TABLE wp_shop_options, wp_shop_posts").await;
 }
 
+/// A key is found by its hash with whether its user exists, and its nonces
+/// and last access alone are written.
+#[tokio::test]
+async fn api_keys_of_the_shop() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let run = async |sql: &'static str| {
+        sqlx::raw_sql(sql).execute(&writer.pool).await.unwrap();
+    };
+    run(include_str!("../../../../reference/clients/content.sql")).await;
+    run(include_str!("../../../../reference/clients/keys.sql")).await;
+    let mut write = writer.begin().await.unwrap();
+    let first = "8e2757cfe8e0129e2db097ebf4648e49394b3d34c824a0ecaebcea2366a3472f";
+    let key = write.api_key(first).await.unwrap().unwrap();
+    let expected = ApiKey {
+        key_id: 1,
+        user_id: 1,
+        permissions: b"read_write".to_vec(),
+        consumer_secret: format!("cs_{}", "a".repeat(40)).into_bytes(),
+        nonces: Vec::new(),
+        user_exists: true,
+    };
+    assert_eq!(key, expected);
+    let gone = "a08e44623ad218daece1dd5bb3219eb5acd3e682e5ba7634c17ca2479efecba0";
+    let gone = write.api_key(gone).await.unwrap().unwrap();
+    assert_eq!(
+        (gone.key_id, gone.user_id, gone.user_exists),
+        (4, 99, false)
+    );
+    assert_eq!(write.api_key("ck_1").await.unwrap(), None);
+    write.api_key_nonces(1, b"a:0:{}").await.unwrap();
+    write
+        .api_key_access(1, "2026-12-22 01:02:03")
+        .await
+        .unwrap();
+    let written = "SELECT JSON_ARRAY(nonces, CAST(last_access AS CHAR), \
+         (SELECT COUNT(*) FROM wp_woocommerce_api_keys WHERE last_access IS NOT NULL)) \
+         FROM wp_woocommerce_api_keys WHERE key_id = ?";
+    assert_eq!(
+        json(&mut write, written, 1).await.replace(", ", ","),
+        r#"["a:0:{}","2026-12-22 01:02:03",2]"#
+    );
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    assert!(write.api_key(first).await.is_err());
+    drop(write);
+    run("DROP TABLE wp_woocommerce_api_keys").await;
+}
+
 /// The site hears what each committed action wrote, and nothing of an
 /// action dropped or failed (ADR 0026).
 #[tokio::test]

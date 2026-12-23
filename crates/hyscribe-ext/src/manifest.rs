@@ -240,6 +240,7 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 init_reads: init.flag("reads"),
+                api_keys: rest.flag("api_keys"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),

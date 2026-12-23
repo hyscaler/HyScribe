@@ -416,6 +416,7 @@ fn revisions_are_linked() {
         body: b"",
         host: None,
         now: 0,
+        client: None,
     };
     let body = String::from_utf8(serve(&oracle, &request).body).unwrap();
     let base =
@@ -473,6 +474,7 @@ fn served(who: &'static str, target: &str, ttd: bool, deny: &'static [&'static s
         body: b"",
         host: None,
         now: 0,
+        client: None,
     };
     serve(&oracle, &request)
 }
@@ -719,7 +721,7 @@ fn numeric_sample_slugs_keep_their_suffix() {
         user_agent: None,
         host: b"",
         now: 0,
-        given: (None, b""),
+        given: (None, None),
     };
     let post = |title: &str, name: &str, post_type: &str| Post {
         id: 1169,

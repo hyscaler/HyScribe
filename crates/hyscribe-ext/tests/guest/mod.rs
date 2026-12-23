@@ -476,7 +476,7 @@ pub fn grants() -> Grants {
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -490,6 +490,7 @@ pub fn grants() -> Grants {
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1 ext/store ext-batch/v1"),
+        api_keys: false,
         mail: true,
         images: true,
         filesystem: names("uploads/ext"),

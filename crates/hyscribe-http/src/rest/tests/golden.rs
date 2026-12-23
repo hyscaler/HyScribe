@@ -204,6 +204,7 @@ fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::S
         body: &case.sent,
         host: case.flag("localhost").then_some(b"localhost:8081"),
         now: now(),
+        client: None,
     };
     hyscribe_rest::answer(&as_role, &request)
         .served()

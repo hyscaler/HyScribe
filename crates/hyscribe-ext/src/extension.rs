@@ -120,6 +120,9 @@ pub struct Route {
     pub args: Value,
     /// `allow_batch` of `array( 'v1' => true )`.
     pub allow_batch: bool,
+    /// The route option `schema` (SDK 0.9): the JSON object its callable
+    /// answers, if it has one.
+    pub schema: Option<std::sync::Arc<str>>,
 }
 
 impl Route {

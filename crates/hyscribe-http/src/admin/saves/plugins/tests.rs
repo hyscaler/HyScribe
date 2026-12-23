@@ -4843,6 +4843,8 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 }
 
 mod accounts;
+/// API clients with WooCommerce's REST API keys, against PHP's.
+mod clients;
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
 mod downloads;

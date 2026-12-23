@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::grants::API_KEYS;
 use crate::{Grants, Limits, Manifest, Tables};
 
 /// The plain hooks, `[hooks] actions`, `filters` and `shortcodes`, as one
@@ -89,6 +90,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.images", |g| &mut g.images),
     ("request.client", |g| &mut g.client),
     ("init.reads", |g| &mut g.init_reads),
+    ("rest.api_keys", |g| &mut g.api_keys),
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("users.queries", |g| &mut g.user_queries),
@@ -177,6 +179,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("http.hosts", "Sends requests to"),
     ("request.client", "Reads of the request"),
     ("init.reads", "Reads at load"),
+    ("rest.api_keys", "Signs in API clients"),
     ("request.cookies", "Cookies it reads"),
     ("constants.read", "Constants it reads"),
     ("capabilities.images", "Images"),
@@ -249,6 +252,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
+        "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
             "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
@@ -317,6 +321,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
+        "rest.api_keys" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -361,6 +366,13 @@ pub fn granted(
     {
         return Err(format!(
             "{item} is required but needs users.profiles, which is not approved"
+        ));
+    }
+    // Likewise `[rest] api_keys` needs the keys table.
+    let item = "rest.api_keys";
+    if manifest.grants.api_keys && !grants.api_keys && mandatory(manifest).contains(item) {
+        return Err(format!(
+            "{item} is required but needs database.own:{API_KEYS}, which is not approved"
         ));
     }
     // A cookie scripts may read is one it sets, so it goes with its
@@ -457,6 +469,7 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if grants.reads_users_unseen() {
         grants.database.read.remove("users");
     }
+    grants.api_keys = grants.checks_api_keys();
     grants
 }
 
@@ -493,6 +506,7 @@ fn every_field(grants: Grants, tables: Tables) {
         hosts: _,
         client: _,
         init_reads: _,
+        api_keys: _,
         profiles: _,
         logins: _,
         widgets: _,

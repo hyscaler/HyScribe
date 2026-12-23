@@ -39,7 +39,7 @@ fn context(oracle: &Oracle) -> Context<'_> {
         user_agent: None,
         host: b"",
         now: 0,
-        given: (None, b""),
+        given: (None, None),
     }
 }
 
@@ -162,6 +162,7 @@ fn embedding_what_is_not_ported() {
             body: b"",
             host: None,
             now: 0,
+            client: None,
         };
         crate::serve(&oracle, &request).status
     };
@@ -258,6 +259,7 @@ fn missing_of_scaled(deny: &'static [&'static str]) -> (u16, String) {
         body: b"",
         host: None,
         now: 0,
+        client: None,
     };
     let served = crate::serve(&oracle, &request);
     (served.status, String::from_utf8(served.body).unwrap())

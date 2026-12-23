@@ -52,6 +52,7 @@ exclude_re = [
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
     # hyscribe-http Local::open: the non-Unix body is not compiled on the machines that run the mutants (the Windows runner builds and tests it).
     "hyscribe-http/src/uploads/store\\.rs:.*replace Local::open -> Option<Opened> with",
+    "hyscribe-http/src/uploads/store\\.rs:.*replace & with [|^] in Local::open",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
 ]

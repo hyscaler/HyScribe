@@ -85,6 +85,7 @@ fn a_range_is_read_as_the_download_handler_reads_it() {
         (Some("bytes=-1e30"), Asked::Part(0, 1000)),
         (Some("bytes=5-1_0"), Asked::Part(5, 995)),
         (Some("bytes=+-5"), Asked::Part(0, 6)),
+        (Some("bytes=++5-9"), Asked::Part(0, 10)),
         (Some("bytes=-y-"), Asked::Invalid),
         (Some("bytes=5-y"), Asked::Part(5, 995)),
         (Some("bytes="), Asked::Part(0, 1000)),

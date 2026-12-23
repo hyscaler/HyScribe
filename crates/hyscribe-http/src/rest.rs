@@ -181,7 +181,9 @@ impl hyscribe_rest::Site for Rest<'_> {
                         args: taxonomy.args,
                     })
                 }
-                hyscribe_ext::Rewritten::Rule(_) => None,
+                hyscribe_ext::Rewritten::Rule(_)
+                | hyscribe_ext::Rewritten::Endpoint(_)
+                | hyscribe_ext::Rewritten::Tag(_) => None,
             })
             .collect()
     }

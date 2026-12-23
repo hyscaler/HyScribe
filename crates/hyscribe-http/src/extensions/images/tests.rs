@@ -260,6 +260,7 @@ async fn requested(
         Arc::default(),
         None,
         Arc::default(),
+        None,
     );
     (writer, Arc::new(live), site)
 }
@@ -376,6 +377,7 @@ async fn a_statement_that_fails_fails_the_edit() {
             Arc::default(),
             None,
             Arc::default(),
+            None,
         );
         let mut write = writer.begin().await.unwrap();
         write.fail_after(budget);

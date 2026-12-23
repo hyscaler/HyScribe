@@ -1990,7 +1990,7 @@ async fn outcome(
     };
     // `wp`, after the main query and `send_headers`.
     let all = (i32::MIN, i32::MAX);
-    let outcome = match redirected(site, outcome, ("wp", all), (sent(), &asked)) {
+    let outcome = match redirected(site, outcome, ("wp", all), (sent(), &asked, headers)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };

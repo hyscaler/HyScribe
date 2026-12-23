@@ -2785,6 +2785,7 @@ async fn editable_roles_follow_the_site_and_acting_user() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
     ));
     let denied = concat!(
         r#"Err(SdkError::Denied("#,
@@ -2829,7 +2830,7 @@ async fn editable_roles_follow_the_site_and_acting_user() {
     update_option(&mut write, "ext_hooks", &text("editable-roles"), None)
         .await
         .unwrap();
-    let given = (hyscribe_config::Constants::default(), None);
+    let given = (hyscribe_config::Constants::default(), None, None);
     let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
     cron.fire(&mut write, "ext_event", Vec::new())
         .await

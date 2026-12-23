@@ -376,3 +376,82 @@ fn the_profile_hooks_print_after_the_application_passwords() {
         assert!(fired.iter().all(|(name, ..)| name != other), "{other}");
     }
 }
+
+/// The `wp_http_referer` a form carries, a `wp-admin` path of the posted
+/// referer named as hs-admin names its screens (ADR 0008): the file loses its
+/// `.php` unless the name is empty or the `.php` is followed by more of a
+/// name, a dot or a slash.
+#[test]
+fn a_posted_wp_admin_referer_names_the_hs_admin_screen() {
+    let role = Role("u3x22:administrator");
+    let path = "/hs-admin/user-edit?user_id=601";
+    let (site, canonical) = (role.site(), format!("{SITE}{path}"));
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    for referer in [
+        "/wp-admin/users.php",
+        "/wp-admin/users.php?role=editor",
+        "/wp-admin/user-edit.php?x=1",
+        "/wp-admin/my_page.php#top",
+        "/wp-admin/users",
+        "/wp-admin/users?role=editor",
+        "/wp-admin/.php",
+        "/wp-admin/users.phpx",
+        "/wp-admin/users.php.bak",
+        "/wp-admin/users.php/extra",
+        "/wp-admin/users.php-1",
+        "/wp-admin/users.php_1",
+        "/wp-admin/users.php9",
+        "/other/users.php",
+    ] {
+        let args = EditArgs {
+            user_id: Some("601".into()),
+            referer: Some(referer.into()),
+            ..EditArgs::default()
+        };
+        let Answer::Page(page) = user_edit(&role, &args, &request).unwrap() else {
+            panic!("{referer}: no page");
+        };
+        let field = "name=\"wp_http_referer\" value=\"";
+        let (_, after) = page.split_once(field).expect(referer);
+        let shown = after.split_once('"').unwrap().0;
+        assert_eq!(shown, hs_admin_page(referer), "{referer}");
+    }
+}
+
+/// `user-new.php` prints the errors of a refused save in a notice of
+/// paragraphs, as PHP printed them for the same save
+/// (`reference/user-form-errors/golden.sh`'s `new-several`).
+#[test]
+fn a_refused_add_user_shows_its_errors() {
+    let golden = include_str!("../../tests/golden/user-form-errors.tsv");
+    let row = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<&str>>())
+        .find(|f| f[0] == "new-several")
+        .unwrap();
+    let recorded = String::from_utf8(unhex(row[5])).unwrap();
+    let marks = [(
+        "<div class=\"notice error\">",
+        "<div id=\"ajax-response\"></div>",
+    )];
+    let php = fragments(&recorded, &marks);
+    let notice = php.split_once("<div class=\"notice error\">").unwrap().1;
+    let notice = notice.split_once("</div>").unwrap().0;
+    let messages: Vec<String> = notice
+        .split("</p>\n")
+        .filter_map(|part| part.strip_prefix("<p>"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(messages.len(), 4);
+    let role = Role("refused:administrator");
+    let path = "/hs-admin/user-new";
+    let (site, canonical) = (role.site(), format!("{SITE}{path}"));
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let post = parse_str(row[2].replace('+', " ").as_bytes());
+    let refused = Some((messages.as_slice(), post.as_array().unwrap()));
+    let Answer::Page(page) = crate::user_new::user_new(&role, (None, None), &request, refused)
+    else {
+        panic!("no page");
+    };
+    assert_eq!(fragments(&page, &marks), php);
+}

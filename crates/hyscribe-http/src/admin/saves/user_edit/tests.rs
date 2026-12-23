@@ -12,11 +12,11 @@ use super::super::tests::{
     Request, acted, answered, asked, fields, new_user, password_is, php_answer, redirected, turn,
     writer,
 };
+use super::super::{Ajax, ajax_handler};
+use super::*;
 use crate::admin::tests::{
     SAVES, logged_in, masked, page_of, send_host, session_nonce, with_values,
 };
-use super::super::{Ajax, ajax_handler};
-use super::*;
 use crate::mail::tests::{failing, mailed, php_mails, printed};
 
 fn request<'q>(screen: &'q str, action: &'q [u8], post: &'q str) -> Request<'q> {

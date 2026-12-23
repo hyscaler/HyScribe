@@ -408,34 +408,16 @@ fn user_form(
             "Sorry, you are not allowed to edit this user.",
         ));
     }
-    // `sanitize_url()`, then without the arguments of an update, then as
-    // hs-admin names the screen: a posted `wp-admin` path names the very
-    // screen the form is shown on (ADR 0008).
+    // `sanitize_url()`, then without the arguments of an update, then under
+    // hs-admin's folder: a posted `wp-admin` path names the very screen the
+    // form is shown on, and the page's links lose its `.php` (ADR 0008).
     let referer = given(requested.1).map_or_else(Vec::new, |referer| {
         let referer = esc_url_raw(&referer.to_php_string());
         let referer = remove_query_arg(&[b"update", b"delete_count", b"user_id"], &referer);
-        let Some(file) = referer.strip_prefix(b"/wp-admin/".as_slice()) else {
-            return referer;
-        };
-        let named = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
-        let end = file.iter().position(|c| !named(*c)).unwrap_or(file.len());
-        let (name, tail) = file.split_at(end);
-        let tail = match tail.strip_prefix(b".php".as_slice()) {
-            Some(after)
-                if !name.is_empty()
-                    && !after
-                        .first()
-                        .is_some_and(|c| named(*c) || b"./".contains(c)) =>
-            {
-                after
-            }
-            _ => tail,
-        };
-        let mut path = Vec::with_capacity(referer.len());
-        path.extend_from_slice(b"/hs-admin/");
-        path.extend_from_slice(name);
-        path.extend_from_slice(tail);
-        path
+        match referer.strip_prefix(b"/wp-admin/".as_slice()) {
+            Some(file) => [b"/hs-admin/".as_slice(), file].concat(),
+            None => referer,
+        }
     });
     let script_id = args
         .user_id

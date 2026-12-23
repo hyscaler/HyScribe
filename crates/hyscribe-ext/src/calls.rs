@@ -1912,7 +1912,11 @@ fn stored_date(text: &[u8]) -> bool {
 /// `$commentdata` of `wp_insert_comment()` or `wp_new_comment()`, JSON and
 /// slashed as PHP takes it: the keys served, each of its type, the comment
 /// of a type the manifest names on a post that is there.
-fn comment_data(state: &State, data: &str, new: bool) -> Result<Value, SdkError> {
+fn comment_data<'a>(
+    state: &'a State,
+    data: &str,
+    new: bool,
+) -> Result<(&'a Arc<dyn Site>, Value), SdkError> {
     let (site, _, _) = state.live()?;
     let data = json(data)?;
     let Value::Array(entries) = &data else {
@@ -1958,13 +1962,12 @@ fn comment_data(state: &State, data: &str, new: bool) -> Result<Value, SdkError>
     if post.is_none() {
         return Err(SdkError::Invalid("a post that is there".into()));
     }
-    Ok(data)
+    Ok((site, data))
 }
 
 /// `wp_insert_comment( $commentdata )`: the comment's ID.
 fn insert_comment(state: &State, data: &str) -> Result<u64, SdkError> {
-    let data = comment_data(state, data, false)?;
-    let site = state.site()?;
+    let (site, data) = comment_data(state, data, false)?;
     wrote(state);
     let inserted = site.insert_comment(&data, false).map_err(failed)?;
     inserted.map_err(failed)
@@ -1973,8 +1976,7 @@ fn insert_comment(state: &State, data: &str) -> Result<u64, SdkError> {
 /// `wp_new_comment( $commentdata, true )`: the comment's ID, or the code of
 /// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
 fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkError> {
-    let data = comment_data(state, data, true)?;
-    let site = state.site()?;
+    let (site, data) = comment_data(state, data, true)?;
     wrote(state);
     site.insert_comment(&data, true).map_err(failed)
 }

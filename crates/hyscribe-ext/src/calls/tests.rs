@@ -986,6 +986,41 @@ fn a_list_of_users_needs_a_request() {
     assert_eq!(get("{"), Some(undecoded));
 }
 
+/// A list of users a request makes fails for an argument the host does not
+/// serve, and a call whose time is spent ends where it was made.
+#[test]
+fn a_list_of_users_ends_with_its_reason() {
+    use crate::value::Kind;
+    let grants = crate::Grants {
+        profiles: true,
+        logins: true,
+        user_queries: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_store(grants);
+    let mut get = |json: &str| {
+        let args = vec![(Kind::Json, 0, 0.0, json.to_string())];
+        context_value(store.data_mut(), "get_users".into(), args)
+    };
+    let (answer,) = get(r#"{"unserved":1}"#).unwrap();
+    assert!(matches!(answer, Err(SdkError::Failed(_))), "{answer:?}");
+    // A store no call began has no time left.
+    assert!(get(r#"{"number":5}"#).is_err());
+}
+
+/// A comment is written in a request, from JSON.
+#[test]
+fn a_comment_is_written_in_a_request_from_json() {
+    let mut store = in_init();
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    assert_eq!(insert_comment(store.data_mut(), "{}"), Err(none()));
+    assert_eq!(new_comment(store.data_mut(), "{}"), Err(none()));
+    let (store, _request, _site) = live_store(crate::Grants::default());
+    let not_json = || SdkError::Invalid("not JSON".into());
+    assert_eq!(insert_comment(store.data(), "{"), Err(not_json()));
+    assert_eq!(new_comment(store.data(), "{"), Err(not_json()));
+}
+
 /// Pages and term writes check their grants and arguments
 /// before they ask the site, and with none to ask fail there.
 #[test]

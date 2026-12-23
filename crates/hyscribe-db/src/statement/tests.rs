@@ -394,6 +394,28 @@ async fn selections_past_their_time_are_stopped() {
     assert!(wrong.unwrap_err().0.starts_with("Server("));
 }
 
+/// Selections fail with the connection: one the server ended before they
+/// began, and a pool that is closed.
+#[tokio::test]
+async fn selections_fail_without_a_connection() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let kill_connection = sqlx::AssertSqlSafe(format!("KILL {id}"));
+    sqlx::raw_sql(kill_connection)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let time = Duration::from_secs(1);
+    let gone = selected(&mut conn, &db.killer, Vec::new(), time).await;
+    assert!(matches!(gone, Err((Unanswered::Failed(_), _))), "{gone:?}");
+    drop(conn);
+    db.pool.close().await;
+    let closed = db.timed(Vec::new(), time).await;
+    assert!(closed.unwrap_err().0.starts_with("Failed("));
+}
+
 /// A deadlock fails the whole action, as the server rolled it back; the
 /// other action goes on.
 #[tokio::test]

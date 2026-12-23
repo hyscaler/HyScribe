@@ -1852,7 +1852,7 @@ impl hyscribe_ext::Site for Live {
         let users = tokio::task::block_in_place(|| {
             let reads = crate::reads::Reads::new(&site, Handle::current());
             let users = reads::listed((&site, &reads), list);
-            reads.finish().and(users)
+            reads.finish().map(|()| users)
         });
         users.map(Some).map_err(failed)
     }

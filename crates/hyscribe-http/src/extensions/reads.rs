@@ -672,25 +672,22 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
 
 /// The users `asked` for, for a person who may list users: as `get_users()`
 /// answers them, or with the total as `WP_User_Query` holds them.
-pub(super) fn listed(
-    (site, reads): (&Site, &Reads<'_>),
-    asked: &UserList,
-) -> Result<Value, hyscribe_db::DbError> {
+pub(super) fn listed((site, reads): (&Site, &Reads<'_>), asked: &UserList) -> Value {
     let prefix = site.db.prefix();
     let query = UserQuery {
         caps_key: format!("{prefix}capabilities"),
         ..asked.query.clone()
     };
     let found = site.db.listed_users(&query, asked.counted, asked.time);
-    let (users, total) = reads.block_on(found)?;
+    let (users, total) = reads.wait(found);
     let defined = reads.option(&format!("{prefix}user_roles"));
     let defined = entries(defined);
     let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
     let users = list(users.iter().map(shown));
-    Ok(match asked.counted {
+    match asked.counted {
         true => object(vec![("results", users), ("total_users", int(total))]),
         false => users,
-    })
+    }
 }
 
 /// A user as a list for who may list users tells of them: the profile, when

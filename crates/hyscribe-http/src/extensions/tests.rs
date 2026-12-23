@@ -1078,6 +1078,7 @@ async fn shadow_reads_configured_home_and_siteurl() {
         None,
         Arc::default(),
         None,
+        None,
     ));
     let got = asked(&live, |live| {
         (
@@ -1110,6 +1111,7 @@ async fn shadow_reads_configured_home_and_siteurl() {
         Arc::default(),
         None,
         Arc::default(),
+        None,
         None,
     ));
     let got = asked(&partial, |live| {

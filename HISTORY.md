@@ -6,7 +6,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A 404 feed honours taxonomy, metadata and clause filters. A post excluded from the feed can supply a canonical link only if the reader may see it.
 - A guessed permalink that matches the original request leaves the 404 in place, including for custom post types.
-- Main query hooks receive registered public variables, the 404 flags for invalid post IDs and WordPress's precedence for attachment, post and page flags. Date filters on the page for posts apply to its posts.
+- Main query hooks receive registered public variables, the 404 flags for invalid post IDs and WordPress's precedence for attachment, post and page flags. Date filters on the page for posts apply to its posts. A 404 feed requested by that page's path also runs the list query.
+- Plain and pretty permalinks share the final redirect check. A private post the reader cannot see prevents a redirect when a feed URL has empty query arguments.
 
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 

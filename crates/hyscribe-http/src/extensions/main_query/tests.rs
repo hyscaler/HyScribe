@@ -161,6 +161,7 @@ fn the_flags_are_the_conditional_tags_that_hold() {
     let flags = |feed, search, date, archive, kinds: Vec<&'static str>| {
         let flags = Flags {
             feed,
+            posts_page: false,
             search,
             paged: false,
             front: true,

@@ -126,7 +126,7 @@ pub(crate) async fn outcome(
                 redirect = Some(rss2_by_id(current, raw_query));
             }
             let asked = (query, raw_query);
-            single(site, (kind, lookup), asked, (viewer, current), feed).await?
+            single(site, (kind, lookup), asked, viewer, feed).await?
         }
         Asked::Archive(kind) => {
             // Without `has_archive` the type's posts are listed, as the
@@ -183,7 +183,7 @@ async fn single(
     site: &Arc<Site>,
     (kind, lookup): (&PostType, Lookup),
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
-    (viewer, current): (Option<&Arc<viewer::Viewer>>, &str),
+    viewer: Option<&Arc<viewer::Viewer>>,
     feed: bool,
 ) -> Result<Served, DbError> {
     let guessed = lookup.guessed();
@@ -232,9 +232,8 @@ async fn single(
         }
         return Ok(Served::Done(Box::new(
             match guess(site, kind, &guessed, raw_query).await {
-                // Where the request already is, there is nowhere to go.
-                Some(location) if location != current => Outcome::Redirect(location),
-                _ => Outcome::Page(Box::new(not_found(site, false))),
+                Some(location) => Outcome::Redirect(location),
+                None => Outcome::Page(Box::new(not_found(site, false))),
             },
         )));
     };

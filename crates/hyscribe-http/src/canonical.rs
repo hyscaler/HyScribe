@@ -18,6 +18,23 @@ use hyscribe_render::site::{Archive, Taxonomy};
 use crate::query::{self, absint, clean_query};
 use crate::{Outcome, Site, lossy};
 
+/// Compare the final location with the original request. A guessed link
+/// has no page of its own, so cancelling it leaves the 404.
+pub(crate) fn redirect(
+    site: &Site,
+    original: &Uri,
+    location: String,
+    page: Option<Box<crate::Page>>,
+) -> Outcome {
+    let base = format!("{}{}", site.origin(), original.path());
+    let requested = crate::with_query(&base, original.query().unwrap_or_default());
+    if location == requested {
+        Outcome::Page(page.unwrap_or_else(|| Box::new(crate::not_found(site, false))))
+    } else {
+        Outcome::Redirect(location)
+    }
+}
+
 /// `outcome` with the redirect `redirect_canonical()` gives under pretty
 /// permalinks, from `original`, the request as made, and `vars`, the query
 /// vars it stands for.
@@ -29,14 +46,6 @@ pub(crate) async fn pretty(
 ) -> Outcome {
     let raw = original.query().unwrap_or_default();
     let origin = site.origin();
-    let requested = crate::with_query(&format!("{origin}{}", original.path()), raw);
-    let canonical = |location: String, page: Option<Box<crate::Page>>| {
-        if location == requested {
-            Outcome::Page(page.unwrap_or_else(|| Box::new(crate::not_found(site, false))))
-        } else {
-            Outcome::Redirect(location)
-        }
-    };
     let get = parse_str(raw.as_bytes());
     // `! empty( $_GET[ $name ] )`.
     let given = |name: &str| get.get_str(name).is_some_and(|v| !v.is_empty());
@@ -54,7 +63,7 @@ pub(crate) async fn pretty(
         }
         Outcome::Redirect(location) => {
             let location = lossy(&remove_query_arg(&parsed, location.as_bytes()));
-            return canonical(location, None);
+            return redirect(site, original, location, None);
         }
         // Searches go as asked, and so do comment pages, which PHP's guard
         // against a chain of redirects turns down.
@@ -269,7 +278,7 @@ pub(crate) async fn pretty(
             crate::with_query(&format!("{origin}{path}"), &clean_query(&query))
         }
     };
-    canonical(location, Some(page))
+    redirect(site, original, location, Some(page))
 }
 
 /// Whether `post_id` is in the category of `path`, slugs from the top as

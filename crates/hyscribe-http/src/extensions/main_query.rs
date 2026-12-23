@@ -11,7 +11,7 @@ use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
 use hyscribe_ext::{Changed, Request};
 use hyscribe_model::{Post, PostQuery, TermFilter};
-use hyscribe_phpser::{Value, absint, lookup};
+use hyscribe_phpser::{Value, absint, lookup, php_trim};
 
 use crate::Site;
 
@@ -245,6 +245,7 @@ fn tax_clause(entry: &Value) -> Result<TaxClause, String> {
 /// The conditional tags of a list page that hold.
 pub(crate) struct Flags {
     pub(crate) feed: bool,
+    pub(crate) posts_page: bool,
     pub(crate) search: bool,
     pub(crate) paged: bool,
     pub(crate) front: bool,
@@ -257,7 +258,7 @@ pub(crate) struct Flags {
 impl Flags {
     fn names(&self) -> BTreeSet<String> {
         let archive = self.date || self.archive;
-        let home = !archive && !self.search && !self.feed;
+        let home = self.posts_page || !archive && !self.search && !self.feed;
         let held = [
             ("is_main_query", true),
             ("is_feed", self.feed),
@@ -301,6 +302,21 @@ fn vars(site: &Site, asked: &HashMap<String, String>) -> BTreeMap<String, Value>
             Value::String(kind.name.as_bytes().to_vec()),
         );
         vars.insert("name".into(), Value::String(slug.as_bytes().to_vec()));
+    }
+    for taxonomy in &site.rewriter.taxonomies {
+        let key = taxonomy.query_var.as_ref();
+        if let Some(Value::String(slug)) = key.and_then(|k| vars.get_mut(k)) {
+            for byte in slug {
+                if *byte == b' ' {
+                    *byte = b'+';
+                }
+            }
+        }
+    }
+    for key in ["name", "pagename"] {
+        if let Some(Value::String(name)) = vars.get_mut(key) {
+            *name = php_trim(name).to_vec();
+        }
     }
     for (old, name) in [("subpost", "attachment"), ("subpost_id", "attachment_id")] {
         if let Some(value) = asked.get(old).filter(|v| !v.is_empty()) {

@@ -11,7 +11,7 @@ HyScribe never runs SQL text an extension builds (ADR 0006). ADR 0025 gives exte
 
 ## Decision
 
-The hooks cross under their WordPress names and argument order, and an extension changes the query through typed calls of a new `main-query` interface, valid only while one of the hooks runs for the main query of a list page or a feed.
+The hooks cross under their WordPress names and argument order, and an extension changes the query through typed calls of a new `main-query` interface, valid only while one of the hooks runs for the main query of a front end request.
 
 ### The hooks
 
@@ -22,13 +22,15 @@ The hooks cross under their WordPress names and argument order, and an extension
 ### The calls
 
 - `get(name)` and `set(name, value)` are `$query->get()` and `$query->set()`; `set` is served in `pre_get_posts` only, at most 64 vars for each extension, names of at most 64 bytes and values of at most 64 KiB. The vars served are `posts_per_page` (1 to 100), `orderby` and `order` (any order the extension `query` call serves but `relevance`, the database's order (`none`, `false` or an empty list) and, with a `meta_query`, a key outside core's, whichever of the two is set first), `meta_key` set empty, `meta_query` (as the `query` call reads it, its keys under the manifest's meta grants), `tax_query` (first order clauses joined by `AND`, by `term_id`, `term_taxonomy_id` or `slug`, `IN` or `NOT IN`, the taxonomies the extension may read; children only for a category's terms) and `post__in` (post IDs; an empty list changes nothing, as in PHP). Any other var `WP_Query` reads is refused; a var of the extension's own (`wc_query`) is kept, as `WP_Query` keeps it
-- `is(flag)` answers the conditional tags of the query: `is_main_query`, `is_home`, `is_front_page`, `is_archive`, `is_search`, `is_feed`, `is_paged`, `is_category`, `is_tag`, `is_tax`, `is_author`, `is_date`, `is_year`, `is_month`, `is_day`, `is_post_type_archive` and `is_singular`
+- `is(flag)` answers the query's conditional tags, including `is_main_query`, `is_home`, `is_front_page`, `is_archive`, `is_search`, `is_feed`, `is_paged`, `is_category`, `is_tag`, `is_tax`, `is_author`, `is_date`, `is_year`, `is_month`, `is_day`, `is_post_type_archive`, `is_singular`, `is_single`, `is_page`, `is_attachment` and `is_404`
 - `add-join(table, alias, on, columns, left)` joins one of the extension's granted tables (own, read or write, ADR 0025) on `on = posts.ID`, reading at most 16 named columns. In `posts_join` or `posts_clauses`
 - `add-where(column, compare, value)` adds `AND column compare value`: a column of `wp_posts` (but the password and the content) or `alias.column` of one of the extension's own joins; `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `LIKE`, `NOT LIKE`, `IS NULL` or `IS NOT NULL`; an integer, a float, a text of at most 4096 bytes or a list of at most 1000 of them. In `posts_where` or `posts_clauses`
 - `set-orderby(list)` replaces the order with at most 16 columns, each ascending or descending. In `posts_orderby` or `posts_clauses`
 
 ### What runs
 
+- For a single post, page or attachment, the main query applies metadata and clause filters. A nonempty `post__in` restricts a slug or path lookup. An explicit `p`, `page_id` or `attachment_id` takes precedence over that list.
+- `set_404()` clears the singular flags and preserves the feed flag. A 404 feed applies taxonomy filters too. Only the filtered query supplies feed items. The separate lookup for a canonical redirect checks whether the reader can see the target and cancels a redirect back to the requested URL.
 - Each join is a derived table, `(SELECT on AS hs_k, column AS hs_c0, ... FROM {prefix}table) AS hs_jN ON hs_jN.hs_k = {prefix}posts.ID`, whose inner statement is checked by ADR 0025's checker under the extension's policy when it is added, so the grants, the secret columns and the scoped meta rules apply to it as to any statement of the extension. Conditions and orders name the derived table's columns by position, and every value is bound
 - An extension names only its own joins. A condition may name a join added later, as `posts_where` runs before `posts_join`; a reference no join of its own answers when the hooks are done refuses all the clauses, reports the fault on the extension, and the query finds nothing, as PHP's query finds nothing when its SQL fails
 - At most 8 joins, 64 conditions and one order of 16 columns a query, across the extensions. The query vars apply to the query as core reads them; `posts_per_page` is ignored in feeds, as `WP_Query` uses `posts_per_rss` there
@@ -40,5 +42,5 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 ## Consequences
 
 - WooCommerce's catalogue orders, its price filter and its visibility and stock exclusions can be ported without SQL text
-- Not served: `GROUP BY`, `DISTINCT`, `fields` and `LIMIT` clauses, `OR` between conditions or conditions across joins, joins on anything but the post ID, `posts_search` and the other query filters, `the_posts`, the relevance order, nested or `OR` tax queries, a hierarchical taxonomy's children but a category's, `posts_per_page` above 100 or `-1`, and singular pages, which the hooks do not reach
+- The interface does not serve `GROUP BY`, `DISTINCT`, `fields` or `LIMIT` clauses, `OR` between conditions, conditions across joins, joins on keys other than the post ID, `posts_search`, other query filters, `the_posts`, relevance ordering, nested or `OR` tax queries, or `posts_per_page` above 100 or equal to `-1`. Only category queries can include children.
 - The SDK's `main-query` interface is added at the end of the 0.9 world; earlier extensions are unchanged

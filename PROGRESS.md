@@ -307,7 +307,7 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
-The main query hooks for single posts and pages now keep public extension variables and WordPress's conditional tags on 404 queries. A 404 feed applies the extension's filters before listing a post. Canonical redirects check the requested address and the reader's access to the target ([ADR 0033](docs/adr/0033-main-query-hooks.md)).
+The main query hooks for single posts and pages now keep public extension variables and WordPress's conditional tags on 404 queries. A 404 feed applies the extension's filters, including on the page for posts requested by name. Canonical redirects check the reader's access and compare the final URL with the original request under both plain and pretty permalinks ([ADR 0033](docs/adr/0033-main-query-hooks.md)).
 
 Active plugins' `[comments] private_types` apply inside a write to admin comment counts, the replies checked when moving a comment and the page of a new comment. As in WordPress 7.2, the moderation email includes all held comments in its count.
 

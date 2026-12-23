@@ -80,6 +80,7 @@ fn another_process_s_write_shows_once_the_stamp_changes() {
 #[test]
 fn a_command_of_another_process_counts_as_a_write_with_the_cache_off() {
     let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _cache = lock_cache();
     saves_with(&[
         "UPDATE wp_posts SET post_status = 'future' WHERE ID = 1".into(),
         format!("UPDATE wp_options SET option_value = '{CRON}' WHERE option_name = 'cron'"),

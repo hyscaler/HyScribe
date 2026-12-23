@@ -252,6 +252,15 @@ async fn reads_the_default_install() {
     assert!(!options.contains_key("wp_user_roles"));
     let roles = db.option("wp_user_roles").await.unwrap().unwrap();
     assert!(roles.starts_with(b"a:5:{s:13:\"administrator\""));
+    let autoload = db.option_autoload("blogname").await.unwrap();
+    assert_eq!(autoload.as_deref(), Some("on"));
+    assert_eq!(db.option_autoload("no_such_option").await.unwrap(), None);
+    let pair = db.option_pair("blogname", "no_such_option").await.unwrap();
+    assert_eq!(pair.0.as_deref(), Some("on"));
+    assert_eq!(pair.1, None);
+    assert!(pair.2.is_some());
+    let pair = db.option_pair("no_such_option", "blogname").await.unwrap();
+    assert!(pair.0.is_none() && pair.2.is_none() && pair.1.is_some());
 
     let hello = db.post(1).await.unwrap().unwrap();
     assert_eq!(hello.title, b"Hello world!");

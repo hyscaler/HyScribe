@@ -458,6 +458,9 @@ pub trait Site: Send + Sync {
     /// `get_transient( $name )`, or `get_site_transient()`: none for a
     /// missing or expired one, which it deletes.
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String>;
+    /// What [`Site::get_transient`] answers, with an expired one left in
+    /// place for the getter that deletes it: a read that writes nothing.
+    fn peek_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String>;
     /// `set_transient( $name, $value, $expiration )`, or `set_site_transient()`.
     fn set_transient(
         &self,

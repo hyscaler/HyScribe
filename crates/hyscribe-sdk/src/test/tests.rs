@@ -1531,7 +1531,8 @@ fn enqueue_media_is_once_in_a_request() {
     host.state(|state| state.fails.clear());
     assert_eq!(admin::enqueue_media(Some(7)), Ok(()));
     host.state(|state| assert_eq!(state.media, Some(Some(7))));
-    assert!(admin::enqueue_media(None).is_err());
+    assert_eq!(admin::enqueue_media(None), Ok(()));
+    host.state(|state| assert_eq!(state.media, Some(Some(7))));
 }
 
 /// A route's answers (SDK 0.5): a response of a status, headers and data,

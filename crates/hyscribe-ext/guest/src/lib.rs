@@ -1384,14 +1384,11 @@ fn admin_on() -> bool {
 
 /// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
 fn admin_enqueue(_: Vec<Value>) -> Answer {
-    // SDK 0.9: the media modal, for post 1 in `media-post`; a second call in
-    // the request is refused.
+    // The first call sets the post, even if the second names another.
     if let Some(on) = switched().filter(|on| on.starts_with("media")) {
         let post = (on == "media-post").then_some(1);
         admin::enqueue_media(post).map_err(why)?;
-        if admin::enqueue_media(post).is_ok() {
-            return Err("a second enqueue-media was served".into());
-        }
+        admin::enqueue_media(Some(2)).map_err(why)?;
         return Ok(Value::Null);
     }
     if !admin_on() {

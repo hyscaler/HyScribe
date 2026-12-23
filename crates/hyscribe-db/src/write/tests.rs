@@ -1073,6 +1073,23 @@ async fn writes_options() {
         Some("auto-off")
     );
     assert_eq!(write.option_autoload("hyscribe_none").await.unwrap(), None);
+    // A transient's two options come from one statement, whichever exist.
+    let pair = write.option_pair(name, "hyscribe_none").await.unwrap();
+    assert_eq!(pair, (Some("auto-off".into()), None, Some(b"d".to_vec())));
+    write.add_option("hyscribe_t", b"9", "off").await.unwrap();
+    let pair = write.option_pair(name, "hyscribe_t").await.unwrap();
+    let both = (
+        Some("auto-off".into()),
+        Some(b"9".to_vec()),
+        Some(b"d".to_vec()),
+    );
+    assert_eq!(pair, both);
+    let pair = write
+        .option_pair("hyscribe_none", "hyscribe_t")
+        .await
+        .unwrap();
+    assert_eq!(pair, (None, Some(b"9".to_vec()), None));
+    write.delete_option("hyscribe_t").await.unwrap();
     // The options whose names start with a prefix, by name, and no other.
     write
         .add_option("hyscribe_test2", b"e", "on")
@@ -1557,6 +1574,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.update_option_autoload("o", b"v", "on").await.err()),
         alone!(w.delete_option("o").await.err()),
         alone!(w.option_autoload("o").await.err()),
+        alone!(w.option_pair("o", "p").await.err()),
         alone!(w.add_meta(meta, 1, "k", Some(b"v")).await.err()),
         alone!(w.update_meta(meta, 1, "k", Some(b"v")).await.err()),
         alone!(
@@ -1841,6 +1859,7 @@ async fn a_spent_budget_fails_every_statement() {
     let spent = [
         w.option_value("o").await.err(),
         w.option_autoload("o").await.err(),
+        w.option_pair("o", "p").await.err(),
         w.user(1).await.err(),
         w.object_meta(Meta::User, 1).await.err(),
         w.user_count().await.err(),

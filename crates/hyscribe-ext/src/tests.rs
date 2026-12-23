@@ -182,6 +182,11 @@ impl Site for TestSite {
             .map(|(value, _)| value.clone()))
     }
 
+    fn peek_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        self.note(format!("peek {name}"));
+        self.get_transient(name, site)
+    }
+
     fn set_transient(
         &self,
         name: &str,
@@ -586,13 +591,13 @@ impl Site for TestSite {
         }
     }
 
-    /// Once a request, as the host's: a second call is refused.
+    /// Only the first call adds the media modal.
     fn enqueue_media(&self, post: Option<u64>) -> Result<(), String> {
         if held(&self.log)
             .iter()
             .any(|line| line.starts_with("media "))
         {
-            return Err("the media modal is enqueued already".into());
+            return Ok(());
         }
         self.note(format!("media {post:?}"));
         Ok(())
@@ -5162,13 +5167,17 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
     let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
     let request = Request::new(&host, &extensions, site.clone());
     assert_eq!(request.block_template_parts(), parts);
+    assert!(request.registers_parts_of(b"hyscribe-test/hyscribe-test"));
+    assert!(!request.registers_parts_of(b"hyscribe-test"));
+    assert!(!request.registers_parts_of(b"other/other"));
     one.disabled.store(true, Ordering::Relaxed);
     let only = Arc::new(Extensions::new(vec![one]));
     assert!(
-        Request::new(&host, &only, site)
+        Request::new(&host, &only, site.clone())
             .block_template_parts()
             .is_empty()
     );
+    assert!(!Request::new(&host, &only, site).registers_parts_of(b"hyscribe-test/hyscribe-test"));
     Ok(())
 }
 

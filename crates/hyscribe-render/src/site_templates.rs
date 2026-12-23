@@ -257,6 +257,9 @@ pub(crate) fn plugin_part(
     theme_name: &[u8],
     slug: &[u8],
 ) -> Option<Vec<u8>> {
+    if !site.registers_parts_of(theme_name) {
+        return None;
+    }
     if let Some((content, _)) = saved_part(theme, site, theme_name, slug) {
         return Some(content);
     }

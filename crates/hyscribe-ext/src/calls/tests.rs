@@ -2644,6 +2644,115 @@ fn too_many_entries(what: &str) -> Result<(), SdkError> {
     )))
 }
 
+/// A block template's post types are at most [`MAX_LIST`] entries, empty
+/// strings included, before the template is registered.
+#[test]
+fn a_block_templates_post_types_are_counted() {
+    let engine = wasmtime::Engine::default();
+    let grants = Arc::new(crate::Grants {
+        block_templates: ["t".to_string()].into(),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let with = |count: usize| TemplateArgs {
+        post_types: vec![String::new(); count],
+        ..sized_template_args(None, 1)
+    };
+    let past = register_block_template(state, ("ext//t".into(), with(MAX_LIST + 1)));
+    assert_eq!(
+        past,
+        Err(SdkError::Invalid(format!(
+            "a template's post types holds at most {MAX_LIST} entries"
+        )))
+    );
+    assert!(state.registered.block_templates.is_empty());
+    let edge = register_block_template(state, ("ext//t".into(), with(MAX_LIST)));
+    assert_eq!(edge, Ok(()));
+}
+
+/// What an extension hands a theme call as JSON is refused by its bytes and
+/// its entries before it is decoded.
+#[test]
+fn crossed_json_is_bounded_before_it_decodes() {
+    use crate::value::Kind;
+
+    let list = |entries: usize| {
+        let items = vec!["0"; entries].join(",");
+        (Kind::Json, 0, 0.0, format!("[{items}]"))
+    };
+    assert_eq!(crossed_within(&[&list(MAX_LIST)], "a list"), Ok(()));
+    assert_eq!(
+        crossed_within(&[&list(MAX_LIST + 1)], "a list"),
+        too_many_entries("a list")
+    );
+    let ints: Vec<String> = (1..=40_000).map(|n| n.to_string()).collect();
+    let flood = (Kind::Json, 0, 0.0, format!("[{}]", ints.join(",")));
+    assert!(flood.3.len() < MAX_ARGS);
+    assert_eq!(
+        crossed_within(&[&flood], "a flood"),
+        too_many_entries("a flood")
+    );
+    // Entries add up over the arguments of one call.
+    let (half, rest) = (list(MAX_LIST / 2), list(MAX_LIST / 2 + 2));
+    assert_eq!(
+        crossed_within(&[&half, &rest], "arguments"),
+        too_many_entries("arguments")
+    );
+    // Commas and quotes inside strings are not entries.
+    let text = r#"["a,b,\"c,d", "e"]"#;
+    let quoted = (Kind::Json, 0, 0.0, text.to_string());
+    assert_eq!(crossed_within(&[&quoted], "a string"), Ok(()));
+    let commas = (Kind::Json, 0, 0.0, format!("\"{}\"", ",".repeat(1000)));
+    assert_eq!(crossed_within(&[&commas], "commas"), Ok(()));
+    // A string ends at its closing quote, not at an escaped one, and an
+    // escaped backslash does not escape the quote after it.
+    let many = ",0".repeat(MAX_LIST);
+    let json = |text: String| (Kind::Json, 0, 0.0, text);
+    for closed in [r#"["a"{many}]"#, r#"["\\"{many}]"#, r#"["\"b"{many}]"#] {
+        let closed = json(closed.replace("{many}", &many));
+        assert_eq!(
+            crossed_within(&[&closed], "closed"),
+            too_many_entries("closed"),
+            "{}",
+            closed.3
+        );
+    }
+    let open = json(format!(r#"["\",{}"]"#, ",".repeat(MAX_LIST + 1)));
+    assert_eq!(crossed_within(&[&open], "open"), Ok(()));
+    let open = json(format!(r#"["\\\",{}"]"#, ",".repeat(MAX_LIST + 1)));
+    assert_eq!(crossed_within(&[&open], "open"), Ok(()));
+    // Only JSON is scanned; text of a kind that is not JSON is bytes only.
+    let plain = (Kind::Text, 0, 0.0, ",".repeat(1000));
+    assert_eq!(crossed_within(&[&plain], "text"), Ok(()));
+    let big = (Kind::Text, 0, 0.0, "x".repeat(MAX_ARGS + 1));
+    assert_eq!(crossed_within(&[&big], "text"), too_long("text", MAX_ARGS));
+
+    let mut store = in_init();
+    let state = store.data_mut();
+    assert_eq!(
+        theme_image_size(state, ("s".into(), 1, 1, flood.clone())),
+        too_many_entries("an image size's crop")
+    );
+    assert_eq!(
+        supported(state, "x".into(), vec![flood.clone()]),
+        too_many_entries("a theme support's arguments")
+    );
+    assert_eq!(
+        with_args(state, vec![flood], |args| ThemeCall::AddSupport(
+            "x".into(),
+            args
+        )),
+        too_many_entries("a theme call's arguments").map(|()| Value::Null)
+    );
+}
+
 /// A route's namespace, path, arguments and methods are bounded.
 #[test]
 fn route_lengths_are_capped() {
@@ -2694,7 +2803,20 @@ fn blocks_and_templates_are_capped() {
         name: Some(format!("T{n}")),
         post_types: vec!["page".into()],
     };
-    let batch = |from: usize, to: usize| (from..to).map(file).collect::<Vec<_>>();
+    let typed = |count| TemplateFile {
+        post_types: vec!["post".into(); count],
+        ..file(0)
+    };
+    assert_eq!(
+        templates(state, vec![file(0), typed(MAX_LIST + 1)]),
+        too_many_entries("a template's post types")
+    );
+    assert!(state.registered.templates.is_empty());
+    let batch = |from: usize, to: usize| {
+        (from..to)
+            .map(|n| if n == 0 { typed(MAX_LIST) } else { file(n) })
+            .collect::<Vec<_>>()
+    };
     for from in (0..MAX_TEMPLATES).step_by(MAX_LIST) {
         assert_eq!(templates(state, batch(from, from + MAX_LIST)), Ok(()));
     }
@@ -2756,12 +2878,13 @@ fn site_registrations_are_capped() {
 
     let wrong = register_asset(state, asset("h"));
     assert!(wrong.is_err());
-    for _ in 1..MAX_SITED {
-        assert!(sited(state).is_ok());
+    assert_eq!(state.sited.load(Ordering::Relaxed), 0);
+    for _ in 0..MAX_SITED {
+        assert!(sited(state, || Ok(())).is_ok());
     }
     let past = too_such(MAX_SITED);
-    assert_eq!(sited(state), past);
-    assert_eq!(sited(state), past);
+    assert_eq!(sited(state, || Ok(())), past);
+    assert_eq!(sited(state, || Ok(())), past);
     assert_eq!(register_asset(state, asset("h")), past);
     assert_eq!(
         register_sidebar(state, "{}"),
@@ -2778,7 +2901,10 @@ fn site_registrations_are_capped() {
         Vec::new(),
     );
     assert_eq!(customize(state, entry), past);
-    assert_eq!(sited_args(state, "n", "{}"), past);
+    assert_eq!(
+        sited_args(state, "n".into(), "{}", ThemeCall::BlockStyle),
+        past
+    );
 }
 
 fn too_such_error(max: usize) -> SdkError {
@@ -2804,9 +2930,12 @@ fn theme_setup_lengths_are_capped() {
             "a sidebar's arguments is at most {MAX_ARGS} bytes"
         )))
     );
-    assert_eq!(sited_args(state, &over, "{}"), too_long("a name", MAX_NAME));
     assert_eq!(
-        sited_args(state, "n", &args),
+        sited_args(state, over.clone(), "{}", ThemeCall::BlockPattern),
+        too_long("a name", MAX_NAME)
+    );
+    assert_eq!(
+        sited_args(state, "n".into(), &args, ThemeCall::BlockStyle),
         too_long("arguments", MAX_ARGS)
     );
     assert_eq!(
@@ -2866,6 +2995,46 @@ fn first_refusals_are_told_once() {
     assert!(first_past(MAX_SITED, MAX_SITED));
     assert!(!first_past(MAX_SITED + 1, MAX_SITED));
     assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}
+
+#[test]
+fn refused_setup_calls_leave_the_last_registration_free() {
+    use crate::value::Kind;
+
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let state = store.data_mut();
+    state.sited.store(MAX_SITED - 1, Ordering::Relaxed);
+    let asset = |handle: &str, src: &str| Asset {
+        kind: AssetKind::Script,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    assert!(register_asset(state, asset("h", "../bad")).is_err());
+    assert!(register_asset(state, asset("fail", "a.js")).is_err());
+    assert!(editor_style(state, vec!["../bad".into()]).is_err());
+    assert!(register_sidebar(state, "{").is_err());
+    let bad = (CustomizeKind::Section, "s".into(), "{".into(), Vec::new());
+    assert!(customize(state, bad).is_err());
+    let invalid = (Kind::Json, 0, 0.0, "{".into());
+    assert!(sited_args(state, "x".into(), "{", ThemeCall::BlockPattern).is_err());
+    assert!(theme_image_size(state, ("x".into(), 1, 1, invalid.clone())).is_err());
+    assert!(supported(state, "x".into(), vec![invalid]).is_err());
+    let arg = |size| (Kind::Text, 0, 0.0, "a".repeat(size));
+    let past = too_long("a theme support's arguments", MAX_ARGS);
+    assert_eq!(supported(state, "x".into(), vec![arg(MAX_ARGS + 1)]), past);
+    let split = vec![arg(1), arg(MAX_ARGS)];
+    assert_eq!(supported(state, "x".into(), split), past);
+    assert_eq!(state.sited.load(Ordering::Relaxed), MAX_SITED - 1);
+    let exact = vec![arg(1), arg(MAX_ARGS - 1)];
+    assert_eq!(supported(state, "x".into(), exact), Ok(()));
+    assert_eq!(state.sited.load(Ordering::Relaxed), MAX_SITED);
+    assert_eq!(
+        supported(state, "y".into(), Vec::new()),
+        too_such(MAX_SITED)
+    );
 }
 
 /// A visitor's nonce session (SDK 0.9) is named only under `[capabilities]

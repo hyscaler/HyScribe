@@ -1357,7 +1357,7 @@ impl Theme {
             return Err(NO_SCREEN.into());
         }
         if state.media.is_some() {
-            return Err("the media modal is enqueued already".into());
+            return Ok(());
         }
         state.media = Some(post);
         let styles = hyscribe_admin::media::MEDIA_STYLES

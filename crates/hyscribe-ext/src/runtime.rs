@@ -177,7 +177,7 @@ fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
     let read = |read: &InitRead| match read {
         InitRead::Option(name, value) => site.get_option(name).as_ref() == Ok(value),
         InitRead::Transient(name, shared, value) => {
-            site.get_transient(name, *shared).as_ref() == Ok(value)
+            site.peek_transient(name, *shared).as_ref() == Ok(value)
         }
         InitRead::Writes(slug, count) => site.writes(slug) == *count,
     };

@@ -489,7 +489,17 @@ pub fn admin_page_with(
     for (handle, data) in page.script_data {
         assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
     }
-    let media = site.extension_media(&mut assets, browser);
+    // A screen that enqueued the media library itself did so first, and
+    // `wp_enqueue_media()` ignores a later call.
+    let enqueued = page
+        .script_data
+        .iter()
+        .any(|(handle, _)| *handle == "media-views");
+    let media = if enqueued {
+        String::new()
+    } else {
+        site.extension_media(&mut assets, browser)
+    };
     for (handle, script) in page.script_after {
         let after = Value::Array(vec![(Key::Int(0), text(script))]);
         assets.set_script_data(handle, "after", after);

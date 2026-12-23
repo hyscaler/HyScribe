@@ -407,6 +407,35 @@ fn json(text: &str) -> Result<Value, SdkError> {
     json_decode(text.as_bytes()).ok_or(SdkError::Invalid("not JSON".into()))
 }
 
+/// Whether `values` are small enough to decode: at most [`MAX_ARGS`] bytes in
+/// all, and in their JSON at most [`MAX_LIST`] separators outside strings, so
+/// no list or object grows past [`MAX_LIST`] entries before it is walked.
+fn crossed_within(values: &[&Lifted], what: &str) -> Result<(), SdkError> {
+    if values.iter().map(|value| value.3.len()).sum::<usize>() > MAX_ARGS {
+        return Err(SdkError::Invalid(format!(
+            "{what} is at most {MAX_ARGS} bytes"
+        )));
+    }
+    let mut separators = 0usize;
+    for value in values
+        .iter()
+        .filter(|value| value.0 == crate::value::Kind::Json)
+    {
+        let (mut quoted, mut escaped) = (false, false);
+        for byte in value.3.bytes() {
+            match (quoted, escaped, byte) {
+                (true, true, _) => escaped = false,
+                (true, false, b'\\') => escaped = true,
+                (true, false, b'"') => quoted = false,
+                (false, _, b'"') => quoted = true,
+                (false, _, b',') => separators += 1,
+                _ => {}
+            }
+        }
+    }
+    listed(separators.saturating_add(1), what)
+}
+
 pub(crate) fn lifted(value: Lifted) -> Result<Value, SdkError> {
     lift(value).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
@@ -2969,10 +2998,13 @@ fn listed(len: usize, what: &str) -> Result<(), SdkError> {
 /// One more registration the site holds (an asset, a sidebar, a theme's
 /// support, menus, styles, patterns or customizer entries), refused past
 /// [`MAX_SITED`] and the first refusal logged, as [`room`] does.
-fn sited(state: &State) -> Result<(), SdkError> {
+fn sited<T>(state: &State, register: impl FnOnce() -> Result<T, SdkError>) -> Result<T, SdkError> {
     let made = state.sited.fetch_add(1, Ordering::Relaxed);
     if made < MAX_SITED {
-        return Ok(());
+        // Reserve before calling the site, and release a refusal's slot.
+        return register().inspect_err(|_| {
+            state.sited.fetch_sub(1, Ordering::Relaxed);
+        });
     }
     if first_past(made, MAX_SITED) {
         eprintln!(
@@ -3351,6 +3383,7 @@ fn register_block_template(
     (name, args): (String, TemplateArgs),
 ) -> Result<(), SdkError> {
     let (plugin, slug) = own_template(state, &name)?;
+    listed(args.post_types.len(), "a template's post types")?;
     if !state.admit(|grants| grants.block_template(slug))? {
         return state.dropped();
     }
@@ -3759,17 +3792,18 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
         &given.map(String::as_str).collect::<Vec<_>>(),
     )?;
     listed(asset.deps.len(), "an asset's dependencies")?;
-    sited(state)?;
     if !asset.src.is_empty() && !relative(&asset.src) {
         return Err(SdkError::Invalid(format!(
             "{} is not a file inside public/",
             asset.src
         )));
     }
-    state
-        .site()?
-        .register_asset(&state.slug, &asset)
-        .map_err(failed)
+    sited(state, || {
+        state
+            .site()?
+            .register_asset(&state.slug, &asset)
+            .map_err(failed)
+    })
 }
 
 /// The most modules one script module imports.
@@ -4072,6 +4106,9 @@ fn templates(state: &mut State, files: Vec<TemplateFile>) -> Result<(), SdkError
         )));
     }
     listed(files.len(), "a call's template files")?;
+    for file in &files {
+        listed(file.post_types.len(), "a template's post types")?;
+    }
     let names = files.iter().flat_map(|file| {
         let types = file.post_types.iter();
         [&file.file]
@@ -4113,6 +4150,7 @@ fn with_args(
     args: Vec<Lifted>,
     call: impl FnOnce(Vec<Value>) -> ThemeCall,
 ) -> Result<Value, SdkError> {
+    crossed_within(&args.iter().collect::<Vec<_>>(), "a theme call's arguments")?;
     theme_call(state, call(lifted_all(args)?))
 }
 
@@ -4128,22 +4166,41 @@ fn part(
     }
 }
 
-/// A theme registration with a name: both checked, and counted.
-fn sited_name(state: &State, name: &str) -> Result<(), SdkError> {
-    within(MAX_NAME, "a name", &[name])?;
-    sited(state)
+fn sited_theme(state: &State, call: ThemeCall) -> Result<Value, SdkError> {
+    sited(state, || theme_call(state, call))
+}
+
+fn theme_image_size(
+    state: &State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    within(MAX_NAME, "a name", &[&name])?;
+    crossed_within(&[&crop], "an image size's crop")?;
+    let call = ThemeCall::ImageSize(name, width, height, lifted(crop)?);
+    sited_theme(state, call).map(drop)
 }
 
 /// A theme registration with a name and JSON arguments.
-fn sited_args(state: &State, name: &str, args: &str) -> Result<(), SdkError> {
+fn sited_args(
+    state: &State,
+    name: String,
+    args: &str,
+    call: fn(String, Value) -> ThemeCall,
+) -> Result<(), SdkError> {
     within(MAX_ARGS, "arguments", &[args])?;
-    sited_name(state, name)
+    within(MAX_NAME, "a name", &[&name])?;
+    sited_theme(state, call(name, json(args)?)).map(drop)
 }
 
 fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
     listed(args.len(), "a theme support's arguments")?;
-    sited_name(state, &feature)?;
-    with_args(state, args, |args| ThemeCall::AddSupport(feature, args)).map(drop)
+    within(MAX_NAME, "a name", &[&feature])?;
+    crossed_within(
+        &args.iter().collect::<Vec<_>>(),
+        "a theme support's arguments",
+    )?;
+    let call = ThemeCall::AddSupport(feature, lifted_all(args)?);
+    sited_theme(state, call).map(drop)
 }
 
 fn nav_menus(state: &State, locations: Vec<(String, String)>) -> Result<(), SdkError> {
@@ -4156,14 +4213,12 @@ fn nav_menus(state: &State, locations: Vec<(String, String)>) -> Result<(), SdkE
         "a menu location's slug and name",
         &texts.collect::<Vec<_>>(),
     )?;
-    sited(state)?;
-    theme_call(state, ThemeCall::NavMenus(locations)).map(drop)
+    sited_theme(state, ThemeCall::NavMenus(locations)).map(drop)
 }
 
 fn register_sidebar(state: &State, args: &str) -> Result<String, SdkError> {
     within(MAX_ARGS, "a sidebar's arguments", &[args])?;
-    sited(state)?;
-    let id = theme_call(state, ThemeCall::Sidebar(json(args)?))?;
+    let id = sited_theme(state, ThemeCall::Sidebar(json(args)?))?;
     Ok(String::from_utf8_lossy(&id.to_php_string()).into_owned())
 }
 
@@ -4171,13 +4226,12 @@ fn editor_style(state: &State, files: Vec<String>) -> Result<(), SdkError> {
     let named: Vec<&str> = files.iter().map(String::as_str).collect();
     within(MAX_NAME, "an editor style's file", &named)?;
     listed(files.len(), "an editor style's files")?;
-    sited(state)?;
     if let Some(file) = files.iter().find(|file| !relative(file)) {
         return Err(SdkError::Invalid(format!(
             "{file} is not a file inside public/"
         )));
     }
-    theme_call(state, ThemeCall::EditorStyle(files)).map(drop)
+    sited_theme(state, ThemeCall::EditorStyle(files)).map(drop)
 }
 
 fn get_mod(
@@ -4208,9 +4262,8 @@ fn customize(
     )?;
     within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
     listed(callbacks.len(), "a customizer entry's callbacks")?;
-    sited(state)?;
     let call = ThemeCall::Customize(kind, id, json(&args)?, callbacks);
-    theme_call(state, call).map(drop)
+    sited_theme(state, call).map(drop)
 }
 
 /// `context.get`: users listed beyond those the site shows its visitors
@@ -5536,10 +5589,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(nav_menus(cx.data(), locations))
             },
             func_wrap "register-sidebar" => |cx: Cx<'_>, (args,): (String,)| answer(register_sidebar(cx.data(), &args)),
-            func_wrap "add-image-size" => |cx: Cx<'_>, (name, width, height, crop): (String, u32, u32, Lifted)| {
-                let call = sited_name(cx.data(), &name).and_then(|()| lifted(crop)).and_then(|crop| theme_call(cx.data(), ThemeCall::ImageSize(name, width, height, crop)));
-                answer(call.map(drop))
-            },
+            func_wrap "add-image-size" => |cx: Cx<'_>, args| answer(theme_image_size(cx.data(), args)),
             func_wrap "set-post-thumbnail-size" => |cx: Cx<'_>, (width, height, crop): (u32, u32, Lifted)| {
                 let call = lifted(crop).and_then(|crop| theme_call(cx.data(), ThemeCall::ThumbnailSize(width, height, crop)));
                 answer(call.map(drop))
@@ -5549,12 +5599,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(theme_call(cx.data(), ThemeCall::ContentWidth(width)).map(drop))
             },
             func_wrap "register-block-style" => |cx: Cx<'_>, (block, args): (String, String)| {
-                let call = sited_args(cx.data(), &block, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockStyle(block, args)));
-                answer(call.map(drop))
+                answer(sited_args(cx.data(), block, &args, ThemeCall::BlockStyle))
             },
             func_wrap "register-block-pattern" => |cx: Cx<'_>, (name, args): (String, String)| {
-                let call = sited_args(cx.data(), &name, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockPattern(name, args)));
-                answer(call.map(drop))
+                answer(sited_args(cx.data(), name, &args, ThemeCall::BlockPattern))
             },
             func_wrap "get-mod" => |cx: Cx<'_>, args| answer(get_mod(cx.data(), args)),
             func_wrap "set-mod" => |cx: Cx<'_>, (name, value): (String, Lifted)| {

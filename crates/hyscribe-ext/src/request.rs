@@ -567,6 +567,14 @@ impl Request {
         all
     }
 
+    /// Whether a running extension registered a template part of `theme`,
+    /// without copying the parts.
+    pub fn registers_parts_of(&self, theme: &[u8]) -> bool {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let mut parts = running.flat_map(|e| e.block_template_parts());
+        parts.any(|part| part.theme().as_bytes() == theme)
+    }
+
     /// The query vars the request's extensions added, but a disabled one's.
     pub fn query_vars(&self) -> Vec<String> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());

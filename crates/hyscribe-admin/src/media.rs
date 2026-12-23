@@ -364,6 +364,19 @@ pub fn enqueue_media(
     (templates, script_data)
 }
 
+/// What `array_keys()` answers for a key `tag`: PHP stores a canonical
+/// decimal integer string as an integer key.
+fn array_key(tag: &str) -> Value {
+    let digits = tag.strip_prefix('-').unwrap_or(tag);
+    let decimal = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (!digits.starts_with('0') || tag == "0");
+    match tag.parse::<i64>() {
+        Ok(number) if decimal => Value::Int(number),
+        _ => text(tag),
+    }
+}
+
 /// `mceViewL10n` with the registered shortcodes' tags.
 fn mce_view_data() -> String {
     let core = [
@@ -376,13 +389,21 @@ fn mce_view_data() -> String {
         "embed",
     ];
     let own = hyscribe_model::hooks::shortcode_tags();
-    let tags: Vec<String> = core
-        .iter()
-        .map(|tag| (*tag).to_string())
-        .chain(own)
-        .map(|tag| format!("\"{tag}\""))
-        .collect();
-    format!("var mceViewL10n = {{\"shortcodes\":[{}]}};", tags.join(","))
+    let mut keys: Vec<Value> = Vec::new();
+    for tag in core.into_iter().chain(own.iter().map(String::as_str)) {
+        let key = array_key(tag);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    let tags = Value::Array(
+        keys.into_iter()
+            .enumerate()
+            .map(|(i, key)| (Key::Int(i as i64), key))
+            .collect(),
+    );
+    let data = json(&object(vec![("shortcodes", tags)]));
+    format!("var mceViewL10n = {data};")
 }
 
 #[cfg(test)]

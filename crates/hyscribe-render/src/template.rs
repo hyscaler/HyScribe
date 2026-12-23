@@ -864,7 +864,8 @@ impl Renderer<'_> {
         let loading = self.context.loading.in_area(&area);
         let html = filter_content_tags(site, &loading, &html, Filter::None);
         let html = replace(&self.autoembed(&html), b"]]>", b"]]&gt;");
-        // A valid `tagName` wins; otherwise the area's tag.
+        // Core renders the active theme's part with the area's tag by default.
+        // WooCommerce's callback below uses div even for a saved override.
         let tag = match attr(block, "tagName").filter(|t| is_tag_name(t)) {
             Some(tag) => tag,
             None => area_tag(&area),

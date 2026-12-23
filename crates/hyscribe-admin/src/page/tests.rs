@@ -21,6 +21,8 @@ struct Fake {
     extension_page: bool,
     /// Whether an extension registered and enqueued a script module.
     modules: bool,
+    /// The media templates an extension's `wp_enqueue_media()` adds.
+    media: &'static str,
 }
 
 impl MenuUser for Fake {
@@ -90,6 +92,9 @@ impl Urls for Fake {
 }
 
 impl PageSite for Fake {
+    fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
+        self.media.into()
+    }
     fn entity_modules(&self) -> Vec<String> {
         Vec::new()
     }
@@ -718,4 +723,23 @@ fn a_module_queued_by_the_screen_and_an_extension_prints_once() {
         "{html}"
     );
     assert!(html.contains(r#"id="ext/bare-js-module""#), "{html}");
+}
+
+/// An extension's `wp_enqueue_media()` adds its templates, unless the screen
+/// enqueued the media library first, as the library's grid does.
+#[test]
+fn the_first_media_enqueue_wins() {
+    let site = Fake {
+        media: "<script id=\"tmpl-extension-media\"></script>",
+        ..site()
+    };
+    let html = render(&site, &page(&[], "", ""));
+    assert!(html.contains("tmpl-extension-media"));
+    let data = [("media-views", String::from("var _wpMediaViewsL10n = {};"))];
+    let own = Page {
+        script_data: &data,
+        ..page(&[], "", "")
+    };
+    let html = render(&site, &own);
+    assert!(!html.contains("tmpl-extension-media"));
 }

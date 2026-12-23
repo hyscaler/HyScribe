@@ -743,6 +743,32 @@ impl Db {
         .transpose()
     }
 
+    /// [`Write::option_pair`] for a read session.
+    pub async fn option_pair(
+        &self,
+        option: &str,
+        timeout: &str,
+    ) -> Result<write::OptionPair, DbError> {
+        let rows = Sql::new(write::OPTION_PAIR)
+            .and(option)
+            .and(timeout)
+            .all(self)
+            .await?;
+        Ok(write::option_pair(&rows, option, timeout))
+    }
+
+    /// The autoload of option `name`, none for no such option.
+    pub async fn option_autoload(&self, name: &str) -> Result<Option<String>, DbError> {
+        let sql = Sql::new("SELECT autoload FROM {prefix}options WHERE option_name = ? LIMIT 1");
+        let row = sql.and(name).optional(self).await?;
+        row.map(|row| {
+            let mut c = Columns::new(&row);
+            let value = c.text("autoload");
+            c.finish(value)
+        })
+        .transpose()
+    }
+
     /// The privileges of the connected user (the read user when there is
     /// one) and its roles as `role <name>`, which the setup wizard checks.
     pub async fn privileges(&self) -> Result<Vec<String>, DbError> {
@@ -3232,6 +3258,6 @@ pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::Column;
 pub use write::{
-    ApiKey, CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,
-    Unapproved, UserFields, Write, Writer,
+    ApiKey, CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, OptionPair,
+    PostFields, TermRow, Unapproved, UserFields, Write, Writer,
 };

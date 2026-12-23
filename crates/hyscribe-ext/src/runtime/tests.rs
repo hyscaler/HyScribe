@@ -793,6 +793,8 @@ fn a_transient_init_read_loads_it_again_when_it_changes() {
     assert!(types(&stored).contains(&"ext_stored".to_string()));
     let same = runtime.request(&active, None, on.clone()).0.unwrap();
     assert_eq!(set_of(&stored), set_of(&same));
+    let checks = site.logged().into_iter().filter(|s| s == "peek ext_cache");
+    assert_eq!(checks.count(), 2);
     site.delete_transient("ext_cache", false).unwrap();
     let gone = runtime.request(&active, None, on).0.unwrap();
     assert!(!types(&gone).contains(&"ext_stored".to_string()));

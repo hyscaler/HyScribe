@@ -1,0 +1,13 @@
+# The test extension's store routes, whose own nonce (`Nonce`) keeps the
+# logged in user, as its PHP plugin's rest_authentication_errors keeps it.
+GET	/?rest_route=/ext/store/whoami
+GET	/?rest_route=/ext/store/whoami	nononce
+GET	/?rest_route=/ext/store/whoami	nononce,ownnonce
+GET	/?rest_route=/ext/store/whoami	ownnonce
+GET	/?rest_route=/ext/store/whoami	nononce,badnonce
+GET	/?rest_route=/ext/store/whoami	badnonce
+POST	/?rest_route=/ext/store/whoami	nononce,ownnonce
+GET	/?rest_route=/ext/store/tokens&subject=t_cart-1
+GET	/?rest_route=/ext/store/tokens&subject=t_cart-1	nononce,ownnonce
+GET	/?rest_route=/ext/store
+GET	/?rest_route=/ext/store	nononce,ownnonce

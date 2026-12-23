@@ -46,6 +46,8 @@ const LISTS: &[(&str, List)] = &[
     ("taxonomies.read", |g| &mut g.read_taxonomies),
     ("taxonomies.write", |g| &mut g.taxonomies),
     ("rest.namespaces", |g| &mut g.rest),
+    ("rest.own_nonce", |g| &mut g.own_nonce),
+    ("capabilities.guest_nonces", |g| &mut g.guest_nonces),
     ("transients.names", |g| &mut g.transients),
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
@@ -75,6 +77,7 @@ const LISTS: &[(&str, List)] = &[
 /// Each flag an item can be.
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
+    ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
     ("request.client", |g| &mut g.client),
     ("init.reads", |g| &mut g.init_reads),
     ("users.profiles", |g| &mut g.profiles),
@@ -135,6 +138,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("taxonomies.write", "Taxonomies it registers"),
     ("taxonomies.read", "Taxonomies it reads"),
     ("rest.namespaces", "REST namespaces"),
+    ("rest.own_nonce", crate::grants::OWN_NONCE),
     ("capabilities.mail", "Mail"),
     ("capabilities.filesystem", "Mail attachments from"),
     ("transients.names", "Transients"),
@@ -184,6 +188,8 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "capabilities.block_template_parts",
         "Block template parts it adds",
     ),
+    ("capabilities.guest_nonces", crate::grants::GUEST_NONCES),
+    ("capabilities.salt_hmac", "Signs tokens"),
     ("database.own", "Database tables it creates"),
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
@@ -222,6 +228,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
         }
+        "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
+        "rest.own_nonce" => {
+            let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
+            format!("{name}: its nonce {action} in place of X-WP-Nonce")
+        }
         "database.personal" => {
             "commenters' email and IP addresses and browsers, posts' passwords".into()
         }
@@ -252,14 +263,16 @@ pub const ESCALATING: [&str; 7] = [
 ];
 
 /// Whether `item` is shown unchecked while pending, as one that sends data
-/// out, reads who is asking, writes WordPress's tables or changes who is
-/// logged in and what they may do (ADR 0032); every other is shown checked.
+/// out, reads who is asking, writes WordPress's tables, changes who is
+/// logged in and what they may do, or signs with the site's salts (ADR
+/// 0032); every other is shown checked.
 /// `holds` answers whether the site's role holds a capability, for a copy
 /// of the administrator or of any role holding one of [`ESCALATING`].
 pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
-        "hooks.sensitive" | "http.hosts" | "templates.pages" => true,
+        "hooks.sensitive" | "http.hosts" | "templates.pages" | "rest.own_nonce" => true,
+        "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.write" | "users.login_write" => true,
         "database.write" => crate::tables::core(name),
@@ -360,6 +373,15 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     for &(key, flag) in FLAGS {
         *flag(&mut grants) = *flag(&mut source) && approved.contains(key);
     }
+    // Its own nonce keeps the user only on a namespace it may serve, and
+    // the nonce's action goes with the namespaces that use it.
+    let served = grants.rest.clone();
+    grants
+        .own_nonce
+        .retain(|namespace| served.contains(namespace));
+    if !grants.own_nonce.is_empty() {
+        grants.nonce_action = source.nonce_action.clone();
+    }
     if approved.contains(HOOKS) {
         for list in PLAIN {
             let all = list(&mut source).clone();
@@ -441,6 +463,10 @@ fn every_field(grants: Grants, tables: Tables) {
         script_cookies: _,
         read_headers: _,
         send_headers: _,
+        own_nonce: _,
+        nonce_action: _,
+        guest_nonces: _,
+        salt_hmac: _,
         plugin_file: _,
     } = grants;
     let Tables {

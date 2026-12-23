@@ -1993,6 +1993,56 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+		// Its store's routes, where its own nonce keeps the logged in user.
+		register_rest_route(
+			'ext/store',
+			'/whoami',
+			array(
+				'methods'             => array( 'GET', 'POST' ),
+				'callback'            => function ( WP_REST_Request $request ) {
+					$verified = wp_verify_nonce( (string) $request->get_header( 'Nonce' ), 'ext_store' );
+					return array(
+						'user'  => get_current_user_id(),
+						'nonce' => $verified,
+					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/store',
+			'/tokens',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function ( WP_REST_Request $request ) {
+					global $hyscribe_test_guest;
+					$before              = wp_create_nonce( 'ext_guest_cart' );
+					$plain               = wp_create_nonce( 'ext_store' );
+					$hyscribe_test_guest = (string) $request['subject'];
+					$after               = wp_create_nonce( 'ext_guest_cart' );
+					$signed              = hash_hmac( 'sha256', 'header.payload', '@' . wp_salt(), true );
+					return array(
+						'user'     => (string) get_current_user_id(),
+						'changed'  => $before !== $after ? 'true' : 'false',
+						'verified' => (string) (int) wp_verify_nonce( $after, 'ext_guest_cart' ),
+						'kept'     => wp_create_nonce( 'ext_store' ) === $plain ? 'true' : 'false',
+						'signed'   => (string) strlen( $signed ),
+					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/store',
+			'/nonce',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return wp_create_nonce( 'ext_store' );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
 	}
 );
 
@@ -2134,6 +2184,37 @@ if ( get_option( 'ext_parts' ) ) {
 		2
 	);
 }
+
+// Its store's own nonce, as WooCommerce's Store API keeps the logged in
+// user on its own: on the store's routes the user is the cookie's while its
+// nonce, sent as Nonce, or core's verifies, and a visitor otherwise, core's
+// check skipped.
+add_filter(
+	'rest_authentication_errors',
+	function ( $result ) {
+		$route = $GLOBALS['wp']->query_vars['rest_route'] ?? '';
+		if ( null !== $result || ! preg_match( '#^/ext/store/(whoami|tokens|nonce)$#', $route ) ) {
+			return $result;
+		}
+		$own  = wp_verify_nonce( $_SERVER['HTTP_NONCE'] ?? '', 'ext_store' );
+		$core = isset( $_SERVER['HTTP_X_WP_NONCE'] ) && wp_verify_nonce( $_SERVER['HTTP_X_WP_NONCE'], 'wp_rest' );
+		if ( ! $own && ! $core ) {
+			wp_set_current_user( 0 );
+		}
+		return true;
+	}
+);
+
+// A visitor's session its nonces are made for, once its store names one.
+add_filter(
+	'nonce_user_logged_out',
+	function ( $uid, $action ) {
+		global $hyscribe_test_guest;
+		return isset( $hyscribe_test_guest ) && str_starts_with( (string) $action, 'ext_guest' ) ? $hyscribe_test_guest : $uid;
+	},
+	10,
+	2
+);
 
 // The image sizes the extension adds (the SDK's image_sizes).
 add_action(

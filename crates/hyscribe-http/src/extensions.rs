@@ -1480,14 +1480,15 @@ impl hyscribe_ext::Site for Live {
         site.is_some_and(on)
     }
 
-    /// `wp_create_nonce( $action )` for the current user and their session.
-    fn create_nonce(&self, action: &str) -> String {
-        self.nonces(|reads| hyscribe_admin::login::Site::nonce(reads, action))
+    /// `wp_create_nonce( $action )` for the current user and their session,
+    /// a visitor's for `guest` where given.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String {
+        self.nonces(|reads| reads.guest_nonce(action, guest))
             .unwrap_or_default()
     }
 
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8 {
-        let state = self.nonces(|reads| reads.nonce_state(nonce.as_bytes(), action));
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8 {
+        let state = self.nonces(|reads| reads.guest_nonce_state(nonce.as_bytes(), action, guest));
         state.unwrap_or_default()
     }
 
@@ -1584,6 +1585,14 @@ impl hyscribe_ext::Site for Live {
         use hyscribe_ext::ContextCall::{Conditional, Get, Hash};
         match call {
             Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
+            // Hex, as raw bytes do not cross; never the salt.
+            Get(name, args) if name == "hmac_sha256_salt" => {
+                let data = args.first().map(Value::to_php_string).unwrap_or_default();
+                let signed = self.nonces(|reads| reads.salt_hmac(&data)).flatten();
+                Ok(Value::String(
+                    hyscribe_phpser::bin2hex(&signed.ok_or(UNSERVED)?).into_bytes(),
+                ))
+            }
             Get(name, args) if name == "wp_get_current_user" => {
                 let site = self.2.site().ok_or(UNSERVED)?;
                 let shown = (

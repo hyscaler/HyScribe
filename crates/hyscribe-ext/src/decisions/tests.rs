@@ -519,6 +519,7 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
                 || item.starts_with("roles.core_capabilities:")
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
+                || item.starts_with("rest.own_nonce:")
         };
         assert!(lost.iter().all(goes_with_another), "{lost:?}");
     }

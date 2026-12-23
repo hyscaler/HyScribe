@@ -197,10 +197,10 @@ impl Site for Quiet {
     fn user_can(&self, _: &str, _: &[Value]) -> bool {
         false
     }
-    fn create_nonce(&self, _: &str) -> String {
+    fn create_nonce(&self, _: &str, _: Option<&str>) -> String {
         String::new()
     }
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
+    fn verify_nonce(&self, _: &str, _: &str, _: Option<&str>) -> u8 {
         0
     }
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {
@@ -435,7 +435,7 @@ pub fn grants() -> Grants {
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd",
         ),
         read_taxonomies: names("category post_tag"),
-        rest: names("ext/v1"),
+        rest: names("ext/v1 ext/store"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
@@ -463,6 +463,10 @@ pub fn grants() -> Grants {
             "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
         ),
         read_options: names("users_can_register"),
+        own_nonce: names("ext/store"),
+        nonce_action: Some("ext_store".into()),
+        guest_nonces: names("ext_guest"),
+        salt_hmac: true,
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),

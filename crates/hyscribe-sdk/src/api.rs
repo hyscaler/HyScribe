@@ -597,6 +597,15 @@ pub mod auth {
         wit::verify_nonce(nonce, action)
     }
 
+    /// A `nonce_user_logged_out` filter (SDK 0.9, in a request): a
+    /// visitor's nonces of the actions the manifest's `[capabilities]
+    /// guest_nonces` begins are made and checked for `subject`, their
+    /// session, in place of user 0, as WooCommerce answers its customer's
+    /// ID. One to 64 letters, digits, `_` and `-`, not digits alone.
+    pub fn set_guest_nonce_subject(subject: &str) -> Result<(), crate::SdkError> {
+        wit::set_guest_nonce_subject(subject)
+    }
+
     /// A `map_meta_cap` filter (SDK 0.8, in `init`): `capability`, the
     /// plugin's own, asks for the core capabilities `caps` wherever checked.
     pub fn map_meta_cap(capability: &str, caps: &[&str]) -> Result<(), crate::SdkError> {

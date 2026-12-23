@@ -256,6 +256,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `post_class` already crosses to extensions wherever `get_post_class()` runs; its record stays in the oracle goldens
 - Tests: the catalog golden gained the conditional tags over seven pages and a new golden holds the module tags of three block theme pages, both recorded from the PHP plugin the test extension stands in for; the not yet served notes of `docs/EXTENSIONS.md` were updated
 
+## 2026-12-18: Own nonces, visitor nonces and signed tokens for extensions
+
+- An extension may keep the logged in user on its own REST namespaces with a nonce of its own, sent as `Nonce`, as a store's API does (`[rest] own_nonce` and `nonce_action`, SDK 0.9). The host checks the nonce; the extension never names the user. Decided: a request with neither that nonce nor core's runs as a visitor, stricter than the plugin it ports, which keeps the user on every request, because the REST API answers CORS requests from any origin with credentials
+- A visitor's nonces of an extension's own actions can be made for the visitor's session in place of user 0 (`auth::set_guest_nonce_subject`, `[capabilities] guest_nonces`), and a token can be signed with the site's auth salt without the salt crossing (`format::hmac_sha256_salt`, `[capabilities] salt_hmac`). Each is a permission of its own, unchecked until approved
+- Tests: PHP's answers on the test extension's store routes for a visitor and each role with and without either nonce, PHP's `wp_salt()` HMACs and visitor nonces over five salt setups, and the refusals of each manifest key, subject and size
+
 ## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
 
 - A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once

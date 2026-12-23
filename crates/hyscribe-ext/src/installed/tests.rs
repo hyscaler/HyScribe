@@ -59,8 +59,8 @@ fn installs_lists_and_approves() {
     let more = MANIFEST
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
         .replace(
-            "[rest]\nnamespaces = [\"ext/v1\"]",
-            "[rest]\nnamespaces = [\"ext/v1\", \"ext/v2\"]",
+            "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\"]",
+            "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\", \"ext/v2\"]",
         );
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
     install((&plugins, &packages), &package(&more), Vouch::Unsigned).unwrap();
@@ -216,7 +216,10 @@ fn refuses_and_changes_nothing() {
             "the component does not load",
         ),
         (
-            package(&MANIFEST.replace("[rest]\nnamespaces = [\"ext/v1\"]\n", "")),
+            package(&MANIFEST.replace(
+                "[rest]\nnamespaces = [\"ext/v1\", \"ext/store\"]\nown_nonce = [\"ext/store\"]\nnonce_action = \"ext_store\"\n",
+                "",
+            )),
             "the component does not load",
         ),
     ];

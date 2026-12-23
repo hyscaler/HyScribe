@@ -241,6 +241,8 @@ pub struct State {
     pub user: u64,
     /// The current user's capabilities.
     pub caps: BTreeSet<String>,
+    /// The visitor's session `auth::set_guest_nonce_subject` named.
+    pub guest: Option<String>,
     /// `map_meta_cap`: each own capability and what it maps to.
     pub meta_caps: BTreeMap<String, Vec<String>>,
     /// Transients by site flag and name: value and expiration.

@@ -743,6 +743,12 @@ pub mod auth {
         })
     }
 
+    pub fn set_guest_nonce_subject(subject: &str) -> Result<(), super::types::SdkError> {
+        live("auth.set-guest-nonce-subject", |state| {
+            state.guest = Some(subject.into());
+        })
+    }
+
     pub fn create_nonce(action: &str) -> String {
         live("auth.create-nonce", |_| format!("nonce-{action}")).unwrap_or_default()
     }

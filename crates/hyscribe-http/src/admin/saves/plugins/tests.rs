@@ -2636,7 +2636,11 @@ async fn the_extension_s_rest_routes_are_php_s() {
 /// where the extension read the client's address or a cookie.
 fn own_headers(case: &hyscribe_testkit::RestCase) -> Vec<String> {
     let mut php = case.headers.clone();
-    let reads = ["/ext/v1/form", "/ext/v1/basics/request"];
+    let reads = [
+        "/ext/v1/form",
+        "/ext/v1/basics/request",
+        "/ext/store/whoami",
+    ];
     let reads = reads.iter().any(|route| case.target.contains(route));
     if reads && !php.iter().any(|line| line.starts_with("cache-control")) {
         php.extend(headers::NOCACHE.map(String::from));
@@ -5123,4 +5127,136 @@ async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
     db.configure_cache(None);
     assert_eq!(seen, golden.lines().count());
     assert_eq!(failures, Vec::<String>::new());
+}
+
+/// The test extension's store routes (SDK 0.9), each role logged in as its
+/// own user of `reference/rest/users.sql`, as PHP answers
+/// `reference/rest/own-nonce.list`: its own nonce, sent as `Nonce`, keeps the
+/// logged in user on its `[rest] own_nonce` namespace as core's does, a
+/// request with neither is a visitor's, a bad one of its own changes
+/// nothing core's keeps, and its namespace index is core's. A visitor's
+/// nonces of its `guest_nonces` actions follow the session it names, its
+/// others and a logged in user's stay theirs, and a token's HMAC is 32 bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_store_s_own_nonce_is_php_s() {
+    use crate::admin::tests::{SAVES, logged_in, nonce_of, session_nonce};
+    use crate::tests::private_views;
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(users.to_string()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, plugins) = served(
+        hyscribe_testkit::saves::name(),
+        Some(open().await),
+        dir.path(),
+    )
+    .await;
+    let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &admin).await.status(), 302);
+    let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let site = site
+        .with_extensions(plugins.path(), plugins.path())
+        .with_writer(open().await);
+    let site = std::sync::Arc::new(site);
+    let mut who = std::collections::BTreeMap::new();
+    let own = rest_body(&site, "/?rest_route=/ext/store/nonce", ("", "")).await;
+    who.insert("visitor", (0, String::new(), String::new(), own));
+    let roles = [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("author", "author", 702),
+        ("contributor", "contributor", 703),
+        ("subscriber", "subscriber", 704),
+    ];
+    for (role, login, user) in roles {
+        let cookies = match user {
+            1 => admin.clone(),
+            _ => private_views::logged_in(&site, login).await,
+        };
+        let nonce = nonce_of(&site, &cookies, user, "wp_rest").await;
+        let target = "/?rest_route=/ext/store/nonce";
+        let own = rest_body(&site, target, (&cookies, &nonce)).await;
+        assert_eq!(
+            own,
+            format!("\"{}\"", nonce_of(&site, &cookies, user, "ext_store").await)
+        );
+        who.insert(role, (user, cookies, nonce, own));
+    }
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/own-nonce.tsv");
+    let mut seen = 0;
+    for case in hyscribe_testkit::rest_cases(golden) {
+        let (user, cookies, nonce, own) = &who[case.who.as_str()];
+        let mut request = axum::http::Request::builder()
+            .method(case.method.as_str())
+            .uri(&case.target)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+        if !cookies.is_empty() {
+            request = request.header(axum::http::header::COOKIE, cookies);
+            if !case.flag("nononce") {
+                request = request.header("x-wp-nonce", nonce);
+            }
+        }
+        if case.flag("ownnonce") {
+            request = request.header("nonce", own.trim_matches('"'));
+        }
+        if case.flag("badnonce") {
+            request = request.header("nonce", "0000000000");
+        }
+        let response = tower::ServiceExt::oneshot(
+            crate::live(site.clone()),
+            request.body(axum::body::Body::empty()).unwrap(),
+        );
+        let response = response.await.unwrap();
+        let what = format!(
+            "{} {} {} {}",
+            case.who, case.method, case.target, case.flags
+        );
+        assert_eq!(response.status().as_u16(), case.status, "{what}");
+        let masks = match nonce.is_empty() {
+            true => Vec::new(),
+            false => crate::rest::tests::sent_nonces(&site, *user, cookies, nonce).await,
+        };
+        let headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = crate::rest::tests::unnonced(value.to_str().unwrap(), &masks);
+                (name.to_string(), value)
+            })
+            .collect();
+        assert_eq!(
+            hyscribe_testkit::rest_headers(&headers),
+            own_headers(&case),
+            "{what}"
+        );
+        let ours = crate::admin::tests::page_of(response).await;
+        let php = String::from_utf8(case.body.clone()).unwrap();
+        if !crate::rest::tests::listed_like(&php, &ours) {
+            assert_eq!(ours, php, "{what}");
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 6 * 11);
 }

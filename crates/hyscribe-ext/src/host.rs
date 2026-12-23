@@ -213,6 +213,9 @@ pub(crate) struct State {
     pub(crate) folder: PathBuf,
     /// The options `init` read and what each was.
     pub(crate) init_reads: Vec<InitRead>,
+    /// The session a visitor's nonces of its `guest_nonces` actions are
+    /// made for in this request (SDK 0.9).
+    pub(crate) guest: Option<String>,
 }
 
 /// What `init` read, kept to load it again when the answer would differ.
@@ -264,6 +267,7 @@ impl State {
             constants: Arc::default(),
             folder: PathBuf::new(),
             init_reads: Vec::new(),
+            guest: None,
         };
         let mut store = Store::new(engine, state);
         store.limiter(|state| state);

@@ -531,10 +531,14 @@ pub trait Site: Send + Sync {
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
-    /// `wp_create_nonce( $action )`.
-    fn create_nonce(&self, action: &str) -> String;
-    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails.
-    fn verify_nonce(&self, nonce: &str, action: &str) -> u8;
+    /// `wp_create_nonce( $action )`, made for `guest` in place of a
+    /// visitor's user 0 where the extension named one for the action, as a
+    /// `nonce_user_logged_out` filter answers; a logged in user's own ID
+    /// whatever it is.
+    fn create_nonce(&self, action: &str, guest: Option<&str>) -> String;
+    /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails; for
+    /// `guest` as [`Site::create_nonce`].
+    fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8;
     /// `_x( $text, $context, $domain )` in the extension's text domain, or
     /// `__()` without a context.
     fn translate(&self, domain: &str, text: &str, context: Option<&str>) -> String;

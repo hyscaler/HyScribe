@@ -28,6 +28,8 @@ core_posts = ["page"]
 post_writes = ["rest", "page"]
 mail = true
 filesystem = ["uploads/ext"]
+guest_nonces = ["ext_guest"]
+salt_hmac = true
 
 [hooks]
 actions = [
@@ -101,7 +103,9 @@ read = ["category", "post_tag"]
 write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd"]
 
 [rest]
-namespaces = ["ext/v1"]
+namespaces = ["ext/v1", "ext/store"]
+own_nonce = ["ext/store"]
+nonce_action = "ext_store"
 
 [transients]
 names = ["ext_cache", "ext_tmp_*"]

@@ -237,6 +237,10 @@ fn marked() -> Grants {
         script_cookies: one(),
         read_headers: one(),
         send_headers: one(),
+        own_nonce: one(),
+        nonce_action: Some("x".into()),
+        guest_nonces: one(),
+        salt_hmac: true,
         plugin_file: None,
     }
 }
@@ -262,6 +266,8 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
     for &(_, flag) in FLAGS {
         touch(&|g| *flag(g) = true);
     }
+    // The nonce's action is no item: it follows `rest.own_nonce`.
+    all.nonce_action = Some("x".into());
     assert_eq!(all, marked());
     every_field(all.clone(), all.database);
     assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());
@@ -491,6 +497,17 @@ fn every_item_is_described() {
         said("roles.core_capabilities:edit_pages"),
         (heading, "edit_pages".into())
     );
+    assert_eq!(
+        said("rest.own_nonce:ext/store"),
+        (
+            crate::grants::OWN_NONCE,
+            "ext/store: its nonce ext_store in place of X-WP-Nonce".into()
+        )
+    );
+    assert_eq!(
+        said("capabilities.salt_hmac"),
+        ("Signs tokens", crate::grants::SALT_HMAC.into())
+    );
     assert_eq!(described(&manifest, "nothing"), None);
     assert_eq!(described(&manifest, "nothing:x"), None);
 }
@@ -515,6 +532,9 @@ fn the_cautious_items() {
         "database.write:postmeta",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
+        "rest.own_nonce:ext/store",
+        "capabilities.guest_nonces:ext_guest",
+        "capabilities.salt_hmac",
     ] {
         assert!(cautious(item, &holds), "{item}");
     }

@@ -1254,9 +1254,16 @@ fn tax_input_leaves_out_what_php_leaves_out() {
 /// A store in a request over the test site, with the manifest `grants` and
 /// the request that keeps its phase alive.
 fn live_store(grants: crate::Grants) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
+    live_over(grants, crate::tests::TestSite::new())
+}
+
+/// [`live_store`] over `site`.
+fn live_over(
+    grants: crate::Grants,
+    site: Arc<dyn Site>,
+) -> (wasmtime::Store<State>, crate::Request, Arc<dyn Site>) {
     let host = crate::Host::new().unwrap();
     let extensions = Arc::new(crate::extension::Extensions::new(Vec::new()));
-    let site: Arc<dyn Site> = crate::tests::TestSite::new();
     let request = crate::Request::new(&host, &extensions, site.clone());
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
     let clock = crate::clock::machine();
@@ -2424,4 +2431,119 @@ fn first_refusals_are_told_once() {
     assert!(first_past(MAX_SITED, MAX_SITED));
     assert!(!first_past(MAX_SITED + 1, MAX_SITED));
     assert!(!first_past(MAX_SITED - 1, MAX_SITED));
+}
+
+/// A visitor's nonce session (SDK 0.9) is named only under `[capabilities]
+/// guest_nonces`, in a request, and only as a session a user's ID is not;
+/// then the nonces of the actions the grant begins, made, checked and asked
+/// for by `check_admin_referer()` and `check_ajax_referer()`, are the
+/// session's, and every other action's stay the user's.
+#[test]
+fn a_guest_nonce_session_is_granted_checked_and_kept_to_its_actions() {
+    use crate::value::Kind;
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let denied = SdkError::Denied("[capabilities] guest_nonces is not in the manifest".into());
+    let named = set_guest_nonce_subject(store.data_mut(), "t".into());
+    assert_eq!(named, Err(denied));
+    let granted = crate::Grants {
+        guest_nonces: strings(["ext_guest"]),
+        ..crate::Grants::default()
+    };
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted.clone()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let mut init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let named = set_guest_nonce_subject(init.data_mut(), "t".into());
+    assert_eq!(named, Err(SdkError::Failed(IN_REQUEST.into())));
+    let site = crate::tests::TestSite::new();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+        request: Value::Array(vec![
+            (key("n"), text("nonce-ext_guest_cart-t_1")),
+            (key("_ajax_nonce"), text("nonce-ext_store")),
+        ]),
+        ..Default::default()
+    });
+    let (mut store, _request, _site) = live_over(granted, site);
+    let state = store.data_mut();
+    let invalid = Err(SdkError::Invalid(
+        "a visitor's nonce session is 1 to 64 letters, digits, _ and -, not digits alone".into(),
+    ));
+    for subject in [
+        String::new(),
+        "12".into(),
+        "a b".into(),
+        "é".into(),
+        "a".repeat(65),
+    ] {
+        assert_eq!(
+            set_guest_nonce_subject(state, subject.clone()),
+            invalid,
+            "{subject}"
+        );
+    }
+    assert_eq!(state.guest, None);
+    for subject in ["1a".into(), "-".into(), "a".repeat(64), "t_1".into()] {
+        assert_eq!(set_guest_nonce_subject(state, subject), Ok(()));
+    }
+    assert_eq!(guest(state, "ext_guest_cart"), Some("t_1"));
+    assert_eq!(guest(state, "ext_guest"), Some("t_1"));
+    assert_eq!(guest(state, "ext_gues"), None);
+    assert_eq!(guest(state, "wp_rest"), None);
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    let referer = get(
+        "check_admin_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(referer, Ok(Value::Int(1)));
+    let other = get("check_admin_referer", vec![text("ext_other"), text("n")]);
+    assert_eq!(other, Ok(Value::Bool(false)));
+    assert_eq!(
+        get("check_ajax_referer", vec![text("ext_store")]),
+        Ok(Value::Int(1))
+    );
+    let session = get(
+        "check_ajax_referer",
+        vec![text("ext_guest_cart"), text("n")],
+    );
+    assert_eq!(session, Ok(Value::Int(1)));
+    let unsessioned = get("check_ajax_referer", vec![text("ext_guest_x")]);
+    assert_eq!(unsessioned, Ok(Value::Bool(false)));
+}
+
+/// A token's HMAC (SDK 0.9) is signed by the site only under `[capabilities]
+/// salt_hmac`, of at most 8 KiB, with a request to ask.
+#[test]
+fn salt_hmacs_need_their_grant_and_a_bound() {
+    use crate::value::Kind;
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let (store, _request, _site) = live_store(crate::Grants::default());
+    let asked = context_get(store.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    let denied = SdkError::Denied("[capabilities] salt_hmac is not in the manifest".into());
+    assert_eq!(asked, Err(denied));
+    let granted = crate::Grants {
+        salt_hmac: true,
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(granted.clone());
+    let state = store.data();
+    let get = |data: String| context_get(state, "hmac_sha256_salt".into(), vec![text(&data)]);
+    let signed = "0a".repeat(32).into_bytes();
+    assert_eq!(get("d".repeat(8 << 10)), Ok(Value::String(signed)));
+    let long = SdkError::Invalid("hmac_sha256_salt signs at most 8192 bytes".into());
+    assert_eq!(get("d".repeat((8 << 10) + 1)), Err(long));
+    let json = (Kind::Json, 0, 0.0, "[1]".to_string());
+    let array = context_get(state, "hmac_sha256_salt".into(), vec![json]);
+    assert_eq!(
+        array,
+        Err(SdkError::Invalid("hmac_sha256_salt takes text".into()))
+    );
+    let engine = wasmtime::Engine::default();
+    let (grants, slug) = (Arc::new(granted), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let asked = context_get(init.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    assert_eq!(asked, Err(SdkError::Failed(IN_REQUEST.into())));
 }

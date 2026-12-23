@@ -926,6 +926,7 @@ async fn as_user<T: Send + 'static>(
             cookie_user: user,
             origin: None,
             nonce: Some(nonce.as_bytes()),
+            own_nonce: None,
             host: None,
             now: 0,
             remote_addr: client.0,

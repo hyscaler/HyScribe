@@ -1041,7 +1041,11 @@ async fn extension_reads_without_a_writer() {
         assert_eq!(found.posts[0].id, 1);
         assert_eq!(shadow.post(1).unwrap().unwrap().id, 1);
         assert!(shadow.post(999999).unwrap().is_none());
-        live.schedule(4_102_444_800, None, "ext_later", &[])
+        let grants = hyscribe_ext::Grants {
+            actions: ["ext_later".to_owned()].into_iter().collect(),
+            ..hyscribe_ext::Grants::default()
+        };
+        live.schedule(&grants, 4_102_444_800, None, "ext_later", &[])
             .unwrap();
         assert_eq!(shadow.next_scheduled("ext_later", &[]), Some(4_102_444_800));
     })

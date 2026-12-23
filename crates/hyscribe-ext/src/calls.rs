@@ -23,10 +23,10 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaKey, PageTemplate, Registered,
-    Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
+    BarNode, Block, DashboardWidget, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaKey,
+    PageTemplate, Registered, Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
 };
-use crate::grants::{relative, secret_user_meta};
+use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::manifest::replaced_folder;
 use crate::random;
@@ -3872,6 +3872,134 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The most dashboard widgets and admin bar items an extension adds.
+const MAX_WIDGETS: usize = 16;
+const MAX_BAR_NODES: usize = 32;
+
+/// The longest title, in bytes of markup, a widget or an item has, and the
+/// longest link.
+const MAX_TITLE: usize = 1024;
+const MAX_HREF: usize = 2048;
+
+/// An id of a widget or an admin bar item: letters, digits, `_` and `-`.
+fn plain_id(id: &str) -> bool {
+    let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+    (1..=64).contains(&id.len()) && id.bytes().all(known)
+}
+
+/// `wp_add_dashboard_widget()` (SDK 0.9) of a widget the manifest grants; a
+/// widget its site withheld is dropped, and `init` goes on.
+fn add_dashboard_widget(
+    state: &mut State,
+    (id, title, callback, capability, context, priority): (
+        String,
+        String,
+        u32,
+        String,
+        String,
+        String,
+    ),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.dashboard_widget(&id))? {
+        return state.dropped();
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || title.is_empty() || title.len() > MAX_TITLE || capability.is_empty() {
+        return invalid("a widget has an id, a title of at most 1024 bytes and a capability");
+    }
+    // `wp_add_dashboard_widget()`: an empty context is `normal`, an empty priority `core`.
+    let context = if context.is_empty() {
+        "normal".into()
+    } else {
+        context
+    };
+    let priority = if priority.is_empty() {
+        "core".into()
+    } else {
+        priority
+    };
+    if !["normal", "side", "column3", "column4"].contains(&context.as_str()) {
+        return invalid("a widget's context is normal, side, column3 or column4");
+    }
+    if !["high", "core", "default", "low"].contains(&priority.as_str()) {
+        return invalid("a widget's priority is high, core, default or low");
+    }
+    let registered = state.registering()?;
+    if registered.widgets.iter().any(|added| added.id == id) {
+        return Err(SdkError::Invalid(format!("widget {id} is added")));
+    }
+    if registered.widgets.len() >= MAX_WIDGETS {
+        return invalid("an extension adds at most 16 dashboard widgets");
+    }
+    registered.widgets.push(DashboardWidget {
+        id,
+        title,
+        callback,
+        capability,
+        context,
+        priority,
+    });
+    Ok(())
+}
+
+/// `WP_Admin_Bar::add_node()` (SDK 0.9) of an item the manifest grants.
+fn add_bar_node(
+    state: &mut State,
+    (id, parent, title, href, capability, screens, priority): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i32,
+    ),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.bar_node(&id))? {
+        return state.dropped();
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || !(parent.is_empty() || plain_id(&parent)) {
+        return invalid("an item's id and parent are letters, digits, _ and -");
+    }
+    if title.len() > MAX_TITLE || href.len() > MAX_HREF {
+        return invalid("an item's title is at most 1024 bytes and its link 2048");
+    }
+    if !["front", "admin", "both"].contains(&screens.as_str()) {
+        return invalid("an item shows on front, admin or both");
+    }
+    if !(0..=10_000).contains(&priority) {
+        return invalid("an item's priority is 0 to 10000");
+    }
+    let registered = state.registering()?;
+    if registered.bar_nodes.iter().any(|added| added.id == id) {
+        return Err(SdkError::Invalid(format!("item {id} is added")));
+    }
+    if registered.bar_nodes.len() >= MAX_BAR_NODES {
+        return invalid("an extension adds at most 32 admin bar items");
+    }
+    registered.bar_nodes.push(BarNode {
+        id,
+        parent,
+        title,
+        href,
+        capability,
+        screens,
+        priority,
+    });
+    Ok(())
+}
+
+/// The Settings page of the extension's own settings, or a core screen of
+/// `[admin] core_settings`, where the section or field is dropped quietly
+/// when the site withheld it: `true` when it is the extension's to add.
+fn settings_page(state: &State, page: &str) -> Result<bool, SdkError> {
+    if CORE_SETTINGS_SCREENS.contains(&page) {
+        return state.admit(|grants| grants.core_setting(page));
+    }
+    own_settings(page, "settings page").map(|()| true)
+}
+
 /// A name of the extension's own settings: not empty, and none of core's.
 fn own_settings(name: &str, what: &str) -> Result<(), SdkError> {
     if name.is_empty() || CORE_SETTINGS.contains(&name) {
@@ -3927,7 +4055,9 @@ fn add_section(
 ) -> Result<(), SdkError> {
     within(MAX_NAME, "a section's id and page", &[&id, &page])?;
     within(MAX_TEXT, "a section's title", &[&title])?;
-    own_settings(&page, "settings page")?;
+    if !settings_page(state, &page)? {
+        return state.dropped();
+    }
     let section = Section {
         id,
         title,
@@ -3969,7 +4099,9 @@ fn add_field(
     )?;
     within(MAX_TEXT, "a field's title", &[&title])?;
     within(MAX_ARGS, "a field's arguments", &[&args])?;
-    own_settings(&page, "settings page")?;
+    if !settings_page(state, &page)? {
+        return state.dropped();
+    }
     let decoded = json(&args)?;
     let entries = decoded.as_array().ok_or(SdkError::Invalid(
         "a field's arguments are an object".into(),
@@ -4033,9 +4165,18 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
         let extension = shared.extensions.list.get(*me);
         extension.map(|extension| (shared, &extension.registered))
     });
-    let Some((shared, registered)) = found else {
-        return Vec::new();
-    };
+    match found {
+        Some((shared, registered)) => section_pieces(shared, registered, page),
+        None => Vec::new(),
+    }
+}
+
+/// `do_settings_sections( $page )` over what `registered` holds.
+pub(crate) fn section_pieces(
+    shared: &Shared,
+    registered: &Registrations,
+    page: &str,
+) -> Vec<Piece> {
     let mut pieces = Vec::new();
     for section in registered
         .sections
@@ -4064,32 +4205,38 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
                 String::from_utf8_lossy(&json).into_owned(),
             )));
         }
-        let fields = registered.fields.iter();
-        let mut table = fields
-            .filter(|field| field.page == page && field.section == section.id)
-            .peekable();
-        if table.peek().is_none() {
+        let rows = field_rows(registered, page, &section.id);
+        if rows.is_empty() {
             continue;
         }
         pieces.push(Piece::Markup(
             b"<table class=\"form-table\" role=\"presentation\">".to_vec(),
         ));
-        for field in table {
-            let class = field.class.as_deref().map_or_else(String::new, |class| {
-                format!(" class=\"{}\"", esc_attr(class))
-            });
-            let title = match &field.label_for {
-                Some(label) => {
-                    format!("<label for=\"{}\">{}</label>", esc_attr(label), field.title)
-                }
-                None => field.title.clone(),
-            };
-            let row = format!("<tr{class}><th scope=\"row\">{title}</th><td>");
-            pieces.push(Piece::Markup(row.into_bytes()));
-            pieces.push(Piece::Call((field.callback, field.args.clone())));
-            pieces.push(Piece::Markup(b"</td></tr>".to_vec()));
-        }
+        pieces.extend(rows);
         pieces.push(Piece::Markup(b"</table>".to_vec()));
+    }
+    pieces
+}
+
+/// `do_settings_fields( $page, $section )` over what `registered` holds: a
+/// row for each field, in the order added.
+pub(crate) fn field_rows(registered: &Registrations, page: &str, section: &str) -> Vec<Piece> {
+    let fields = registered.fields.iter();
+    let mut pieces = Vec::new();
+    for field in fields.filter(|field| field.page == page && field.section == section) {
+        let class = field.class.as_deref().map_or_else(String::new, |class| {
+            format!(" class=\"{}\"", esc_attr(class))
+        });
+        let title = match &field.label_for {
+            Some(label) => {
+                format!("<label for=\"{}\">{}</label>", esc_attr(label), field.title)
+            }
+            None => field.title.clone(),
+        };
+        let row = format!("<tr{class}><th scope=\"row\">{title}</th><td>");
+        pieces.push(Piece::Markup(row.into_bytes()));
+        pieces.push(Piece::Call((field.callback, field.args.clone())));
+        pieces.push(Piece::Markup(b"</td></tr>".to_vec()));
     }
     pieces
 }
@@ -4448,6 +4595,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-field" => |mut cx: Cx<'_>, args| answer(add_field(cx.data_mut(), args)),
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
+        }),
+        interface!(linker, "admin", 8, {
+            func_wrap "add-dashboard-widget" => |mut cx: Cx<'_>, args| answer(add_dashboard_widget(cx.data_mut(), args)),
+            func_wrap "add-bar-node" => |mut cx: Cx<'_>, args| answer(add_bar_node(cx.data_mut(), args)),
         }),
         interface!(linker, "admin", 7, {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),

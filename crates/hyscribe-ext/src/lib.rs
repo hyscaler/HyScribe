@@ -44,8 +44,8 @@ mod told;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, PageTemplate, Rewritten,
-    Route, Rule, Setting, Taxonomy, TemplateFile, Widget,
+    AdminPage, BarNode, Block, DashboardWidget, Extension, Extensions, Hook, MetaKey, Package,
+    PageTemplate, Rewritten, Route, Rule, Setting, Taxonomy, TemplateFile, Widget,
 };
 pub use grants::{Grants, ROLE_CEILING};
 

@@ -205,6 +205,10 @@ hyscribe_sdk::callbacks! {
         Whoami => whoami_route,
         Tokens => tokens_route,
         StoreNonce => store_nonce,
+        Widget => widget_round,
+        PermalinkSection => permalink_section,
+        PermalinkField => permalink_field,
+        PermalinkSave => permalink_save,
     }
 }
 
@@ -5324,6 +5328,88 @@ fn store_nonce(_: Vec<Value>) -> Answer {
     text(auth::create_nonce("ext_store"))
 }
 
+/// A dashboard widget's markup (SDK 0.9): its id, which the host passes after
+/// the empty first argument, and the option the page builder's way of the
+/// PHP plugin holds.
+fn widget_round(args: Vec<Value>) -> Answer {
+    match options::get("ext_admin") {
+        Ok(Some(Value::Text(mode))) if mode == "limit" => return text("x".repeat(256 << 10)),
+        Ok(Some(Value::Text(mode))) if mode == "large" => return text("x".repeat((256 << 10) + 1)),
+        _ => {}
+    }
+    let id = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!("<p class=\"ext-widget\" id=\"{id}-body\">Widget {id}</p>"))
+}
+
+/// The section the plugin adds to the Permalinks screen.
+fn permalink_section(_: Vec<Value>) -> Answer {
+    if matches!(options::get("ext_admin"), Ok(Some(Value::Text(mode))) if mode == "probe") {
+        let loads = hooks::did_action("load-options-permalink.php");
+        return text(format!(
+            "<p class=\"ext-permalink-section\">Ext permalink settings ({loads})</p>"
+        ));
+    }
+    text("<p class=\"ext-permalink-section\">Ext permalink settings</p>".to_string())
+}
+
+/// Its fields: a text box named by the `name` its arguments give, holding
+/// the option's text.
+fn permalink_field(args: Vec<Value>) -> Answer {
+    let given = match args.first() {
+        Some(Value::Json(json)) => json.clone(),
+        _ => String::new(),
+    };
+    let name = posted(&given, "name").unwrap_or_default();
+    let kept = match options::get("ext_permalinks") {
+        Ok(Some(Value::Text(kept))) => kept,
+        _ => String::new(),
+    };
+    let value = format::esc_attr(&kept);
+    text(format!(
+        "<input name=\"{name}\" id=\"{name}\" type=\"text\" value=\"{value}\" class=\"regular-text\" />"
+    ))
+}
+
+/// `load-options-permalink.php`: a base posted is kept as `ext_permalinks`
+/// when the user may manage options, as the PHP plugin keeps it.
+fn permalink_save(_: Vec<Value>) -> Answer {
+    let post = superglobals::post().map_err(why)?;
+    if let Some(base) = posted(&post, "ext_permalink_base")
+        && auth::can("manage_options", &[])
+    {
+        options::set("ext_permalinks", &Value::Text(base), None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// The string `name` holds in `json`, an object of strings with no escape in
+/// the value.
+fn posted(json: &str, name: &str) -> Option<String> {
+    let key = format!("\"{name}\":\"");
+    let rest = json.get(json.find(&key)? + key.len()..)?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+/// What the `ext_admin` state adds to the admin (SDK 0.9): dashboard
+/// widgets, admin bar items and what the Permalinks screen shows.
+fn admin_surfaces() -> Result<(), SdkError> {
+    admin::add_dashboard_widget("ext_widget", "Ext Widget", Cb::Widget, "edit_posts", ("", ""))?;
+    admin::add_dashboard_widget("ext_widget_side", "Ext <em>Side</em>", Cb::Widget, "edit_posts", ("side", "high"))?;
+    admin::add_dashboard_widget("ext_widget_late", "Ext Late", Cb::Widget, "manage_options", ("normal", "low"))?;
+    let link = "/ext-bar/";
+    admin::add_admin_bar_node(("ext-bar", ""), ("Ext Bar", link), "edit_posts", ("both", 90))?;
+    admin::add_admin_bar_node(("ext-bar-child", "ext-bar"), ("Ext Child", link), "", ("both", 90))?;
+    admin::add_admin_bar_node(("ext-bar-late", "site-name"), ("Ext Visit", link), "", ("front", 31))?;
+    admin::add_admin_bar_node(("ext-bar-admin", ""), ("Ext Admin", link), "manage_options", ("admin", 5))?;
+    let (id, page) = ("ext_permalink", "permalink");
+    admin::add_settings_section(id, "Ext permalinks", Some(Cb::PermalinkSection.into()), page)?;
+    let base = "{\"name\":\"ext_permalink_base\"}";
+    admin::add_settings_field("ext_permalink_base", "Ext base", Cb::PermalinkField, page, "optional", base)?;
+    let tag = "{\"name\":\"ext_permalink_tag\",\"label_for\":\"ext_permalink_tag\"}";
+    admin::add_settings_field("ext_permalink_tag", "Ext tag", Cb::PermalinkField, page, id, tag)?;
+    hooks::on_action("load-options-permalink.php", Cb::PermalinkSave, 10, 0)
+}
+
 fn admin_pages() -> Result<(), SdkError> {
     let top = "hyscribe-test-top";
     admin::add_menu_page("HyScribe Test", "HyScribe Test", "read", top, Cb::TopPage, "", None)?;
@@ -5752,6 +5838,9 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        if matches!(options::get("ext_admin"), Ok(Some(_))) {
+            admin_surfaces().map_err(why)?;
+        }
         let answered = in_init();
         if answered == IN_INIT {
             Ok(())

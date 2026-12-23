@@ -2381,3 +2381,51 @@ fn salt_hmacs_cross_as_hex() {
     let not_text = SdkError::Failed("Int(1) is not text".into());
     assert_eq!(format::hmac_sha256_salt("d"), Err(not_text));
 }
+
+/// Dashboard widgets and admin bar items (SDK 0.9) are kept as given, in
+/// `init` only.
+#[test]
+fn dashboard_widgets_and_bar_nodes() {
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("", "")),
+        denied
+    );
+    assert_eq!(
+        admin::add_admin_bar_node(("n", ""), ("N", "/"), "", ("both", 5)),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    let added = [
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("side", "high")),
+        admin::add_admin_bar_node(
+            ("n", "site-name"),
+            ("N", "/n/"),
+            "edit_posts",
+            ("front", 31),
+        ),
+    ];
+    assert!(added.iter().all(Result::is_ok));
+    host.state(|state| {
+        let widget = crate::test::Widget {
+            id: "w".into(),
+            name: "W".into(),
+            callback: Cb::Append as u32,
+            capability: "read".into(),
+            context: "side".into(),
+            priority: "high".into(),
+        };
+        assert_eq!(state.widgets, [widget]);
+        let node = crate::test::BarNode {
+            id: "n".into(),
+            parent: "site-name".into(),
+            title: "N".into(),
+            href: "/n/".into(),
+            capability: "edit_posts".into(),
+            screens: "front".into(),
+            priority: 31,
+        };
+        assert_eq!(state.bar_nodes, [node]);
+    });
+}

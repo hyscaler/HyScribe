@@ -162,10 +162,74 @@ pub struct Grants {
     /// `[capabilities] salt_hmac`: its tokens signed with the `auth` salt
     /// behind an `@`, the salt never read (SDK 0.9).
     pub salt_hmac: bool,
+    /// `[admin] dashboard_widgets`: the ids of the dashboard widgets it adds
+    /// (SDK 0.9), never one of core's.
+    pub dashboard_widgets: BTreeSet<String>,
+    /// `[admin] bar_nodes`: the ids of the admin bar items it adds (SDK 0.9),
+    /// never one of core's.
+    pub bar_nodes: BTreeSet<String>,
+    /// `[admin] core_settings`: the core Settings screens it adds sections
+    /// and fields to (SDK 0.9), `permalink` alone.
+    pub core_settings: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
 }
+
+/// The dashboard widgets WordPress registers, whose ids no extension takes.
+pub(crate) const CORE_WIDGETS: [&str; 12] = [
+    "dashboard_right_now",
+    "network_dashboard_right_now",
+    "dashboard_activity",
+    "dashboard_quick_press",
+    "dashboard_primary",
+    "dashboard_secondary",
+    "dashboard_site_health",
+    "dashboard_recent_comments",
+    "dashboard_recent_drafts",
+    "dashboard_incoming_links",
+    "dashboard_plugins",
+    "dashboard_browser_nag",
+];
+
+/// The admin bar items core adds, which no extension takes the id of.
+pub(crate) const CORE_BAR_NODES: [&str; 32] = [
+    "root",
+    "top-secondary",
+    "menu-toggle",
+    "hyscribe",
+    "wp-logo",
+    "site-name",
+    "site-editor",
+    "customize",
+    "updates",
+    "comments",
+    "new-content",
+    "edit",
+    "view",
+    "preview",
+    "archive",
+    "my-account",
+    "user-actions",
+    "user-info",
+    "edit-profile",
+    "logout",
+    "search",
+    "command-palette",
+    "appearance",
+    "dashboard",
+    "themes",
+    "widgets",
+    "menus",
+    "view-site",
+    "new-post",
+    "new-page",
+    "new-media",
+    "new-user",
+];
+
+/// The core Settings screens an extension adds sections and fields to.
+pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 
 /// The options an extension reads without a grant: what a visitor can read
 /// from any page of the site (`get_bloginfo()`, the feeds, the date and time
@@ -866,6 +930,18 @@ impl Grants {
             (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
             (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
             ("Signs tokens", salt_hmac.into_iter().collect()),
+            (
+                "Dashboard widgets it adds",
+                self.dashboard_widgets.iter().cloned().collect(),
+            ),
+            (
+                "Admin bar items it adds",
+                self.bar_nodes.iter().cloned().collect(),
+            ),
+            (
+                "Core settings screens it adds to",
+                self.core_settings.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -964,6 +1040,7 @@ impl Grants {
             ));
         }
         self.check_headers()?;
+        self.check_admin()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -1441,6 +1518,58 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// The ids of `[admin]`: each of a widget or an item a letter, digit, `_`
+    /// or `-` short of 64, and no widget one of core's; the settings screens
+    /// those [`CORE_SETTINGS_SCREENS`] lists.
+    fn check_admin(&self) -> Result<(), String> {
+        let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+        let plain = |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(known);
+        let widgets = [(
+            "dashboard_widgets",
+            &self.dashboard_widgets,
+            &CORE_WIDGETS[..],
+        )];
+        let nodes = [("bar_nodes", &self.bar_nodes, &CORE_BAR_NODES[..])];
+        for (key, names, core) in widgets.into_iter().chain(nodes) {
+            if let Some(name) = names.iter().find(|name| !plain(name)) {
+                return Err(format!("[admin] {key} {name} is not an id"));
+            }
+            if let Some(name) = names.iter().find(|name| core.contains(&name.as_str())) {
+                return Err(format!(
+                    "{name} is of WordPress's own: [admin] {key} names its own"
+                ));
+            }
+        }
+        let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
+        match self.core_settings.iter().find(screen) {
+            Some(name) => Err(format!(
+                "[admin] core_settings {name} is not a screen extensions add to"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// A dashboard widget `id` the manifest names.
+    pub(crate) fn dashboard_widget(&self, id: &str) -> Result<(), String> {
+        allow(self.dashboard_widgets.contains(id), || {
+            format!("dashboard widget {id} is not in the manifest's [admin] dashboard_widgets")
+        })
+    }
+
+    /// An admin bar item `id` the manifest names.
+    pub(crate) fn bar_node(&self, id: &str) -> Result<(), String> {
+        allow(self.bar_nodes.contains(id), || {
+            format!("admin bar item {id} is not in the manifest's [admin] bar_nodes")
+        })
+    }
+
+    /// A core Settings screen `page` the manifest names.
+    pub(crate) fn core_setting(&self, page: &str) -> Result<(), String> {
+        allow(self.core_settings.contains(page), || {
+            format!("settings screen {page} is not in the manifest's [admin] core_settings")
         })
     }
 

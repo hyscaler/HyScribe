@@ -241,6 +241,9 @@ fn marked() -> Grants {
         nonce_action: Some("x".into()),
         guest_nonces: one(),
         salt_hmac: true,
+        dashboard_widgets: one(),
+        bar_nodes: one(),
+        core_settings: one(),
         plugin_file: None,
     }
 }

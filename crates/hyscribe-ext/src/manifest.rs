@@ -153,6 +153,7 @@ impl Manifest {
         let mut templates = taken("templates");
         let mut init = taken("init");
         let mut comments = taken("comments");
+        let mut admin = taken("admin");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -221,6 +222,9 @@ impl Manifest {
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
                 send_headers: headers.names("send"),
+                dashboard_widgets: admin.names("dashboard_widgets"),
+                bar_nodes: admin.names("bar_nodes"),
+                core_settings: admin.names("core_settings"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -279,6 +283,7 @@ impl Manifest {
             templates,
             init,
             comments,
+            admin,
         ] {
             keys.done()?;
         }
@@ -382,6 +387,13 @@ impl Manifest {
                 &self.grants.guest_nonces,
                 NONCES,
             ),
+            (
+                "[admin] dashboard_widgets",
+                &self.grants.dashboard_widgets,
+                HEADERS,
+            ),
+            ("[admin] bar_nodes", &self.grants.bar_nodes, HEADERS),
+            ("[admin] core_settings", &self.grants.core_settings, HEADERS),
         ];
         let early = keys
             .iter()

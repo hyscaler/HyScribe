@@ -1222,6 +1222,44 @@ pub mod admin {
         wit::add_field(id, title, callback.into(), page, section, args)
     }
 
+    /// `wp_add_dashboard_widget( $widget_id, $widget_name, $callback, null,
+    /// null, $context, $priority )` (SDK 0.9), registered in `init`: a widget
+    /// on the Dashboard of the users who hold `capability`, `widget_id` one
+    /// of the manifest's `[admin] dashboard_widgets`. `context` is `normal`,
+    /// `side`, `column3` or `column4` and `priority` `high`, `core`,
+    /// `default` or `low`, either empty for core's default. The callback
+    /// answers the markup the widget prints.
+    pub fn add_dashboard_widget(
+        widget_id: &str,
+        widget_name: &str,
+        callback: impl Into<u32>,
+        capability: &str,
+        (context, priority): (&str, &str),
+    ) -> Result<(), SdkError> {
+        wit::add_dashboard_widget(
+            widget_id,
+            widget_name,
+            callback.into(),
+            capability,
+            context,
+            priority,
+        )
+    }
+
+    /// `$wp_admin_bar->add_node( array( 'id' => $id, 'parent' => $parent,
+    /// 'title' => $title, 'href' => $href ) )` as an `admin_bar_menu` callback
+    /// of `priority` adds it (SDK 0.9), registered in `init`: an item for
+    /// the users who hold `capability` (empty for any) on `screens`, `front`,
+    /// `admin` or `both`, `id` one of the manifest's `[admin] bar_nodes`.
+    pub fn add_admin_bar_node(
+        (id, parent): (&str, &str),
+        (title, href): (&str, &str),
+        capability: &str,
+        (screens, priority): (&str, i32),
+    ) -> Result<(), SdkError> {
+        wit::add_bar_node(id, parent, title, href, capability, screens, priority)
+    }
+
     /// `settings_fields( $option_group )`: the hidden fields its form sends.
     pub fn settings_fields(option_group: &str) -> Result<Vec<u8>, SdkError> {
         wit::settings_fields(option_group)

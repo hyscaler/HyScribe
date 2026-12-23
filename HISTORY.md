@@ -62,6 +62,17 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Not done: accessibility mode, the Customizer's widget saves, the Links widget, and settings from before WordPress 2.8, which answer 501
 - Tests: 101 requests recorded from PHP with the options each leaves (`reference/widgets/saves-golden.sh`), 67 cases of the `update()` rules, every statement of a save failing with nothing kept, and the hooks
 
+## 2026-12-22: Extensions add dashboard widgets, admin bar items and a Permalinks section
+
+- An extension of SDK 0.9 registers dashboard widgets (`wp_add_dashboard_widget()`: context, priority, capability, a callback that prints the box), shown on hs-admin's dashboard after core's by priority and listed in Screen Options, and admin bar items (`add_node()`: parent, capability, front end, admin or both, the priority of the `admin_bar_menu` callback they stand for), added among core's by that priority on both sides
+- Its settings sections and fields may go on the core Permalinks screen: fields of section `optional` close the Optional table and its sections follow it, and its `load-options-permalink.php` action fires when the screen is shown and before its save, where it keeps its own fields
+- The manifest declares each in a new `[admin]` table (`dashboard_widgets`, `bar_nodes`, `core_settings`), approved item by item on the Permissions screen; the test extension and its PHP stand-in register all three while the option `ext_admin` is set
+
+## 2026-12-22: Heartbeat nonces withheld from extensions and the data bounded
+
+- A heartbeat that is refreshing nonces keeps them out of what `heartbeat_received` callbacks are given and puts them back in the answer, whatever a callback sends: it cannot replace, add or drop them
+- The data given to the callbacks and the answer taken back are bounded to 64 KiB of JSON, 64 keys and 3 levels of arrays; past them the callbacks are not run, or their answer is not taken
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

@@ -72,6 +72,9 @@ const LISTS: &[(&str, List)] = &[
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
     ("database.indexes", |g| &mut g.database.indexes),
+    ("admin.dashboard_widgets", |g| &mut g.dashboard_widgets),
+    ("admin.bar_nodes", |g| &mut g.bar_nodes),
+    ("admin.core_settings", |g| &mut g.core_settings),
 ];
 
 /// Each flag an item can be.
@@ -195,6 +198,9 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("database.write", "Database tables it writes"),
     ("database.personal", "Personal data in the database"),
     ("database.indexes", "Indexes it adds to WordPress's tables"),
+    ("admin.dashboard_widgets", "Dashboard widgets it adds"),
+    ("admin.bar_nodes", "Admin bar items it adds"),
+    ("admin.core_settings", "Core settings screens it adds to"),
     (LIMITS, "Limits"),
 ];
 
@@ -467,6 +473,9 @@ fn every_field(grants: Grants, tables: Tables) {
         nonce_action: _,
         guest_nonces: _,
         salt_hmac: _,
+        dashboard_widgets: _,
+        bar_nodes: _,
+        core_settings: _,
         plugin_file: _,
     } = grants;
     let Tables {

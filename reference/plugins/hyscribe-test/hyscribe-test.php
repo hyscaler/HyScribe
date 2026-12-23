@@ -19,6 +19,11 @@
  *   `context` state `<!-- ext-feed -->` too, and, while `ext_hooks`
  *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
+ * - while the option `ext_admin` is set: dashboard widgets `ext_widget`,
+ *   `ext_widget_side` (side, high) and `ext_widget_late` (low), admin bar
+ *   items `ext-bar` and its child, `ext-bar-late` under the site name on
+ *   the front end and `ext-bar-admin` in the admin, and a section with
+ *   two fields on the Permalinks screen whose save keeps `ext_permalinks`
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `edits`, activation writes `ext_note` posts and updates,
@@ -166,6 +171,81 @@ function hyscribe_test_init_taxonomies() {
 	foreach ( $names as $name ) {
 		register_taxonomy( $name, array(), array( 'show_in_rest' => true ) );
 	}
+}
+
+// While the option `ext_admin` is set: three dashboard widgets, four admin
+// bar items and a section and two fields on the Permalinks screen, which
+// the extension's `admin_surfaces` registers the same way.
+if ( get_option( 'ext_admin' ) ) {
+	add_action(
+		'wp_dashboard_setup',
+		function () {
+			$body = function ( $post, $box ) {
+				echo '<p class="ext-widget" id="' . esc_attr( $box['id'] ) . '-body">Widget ' . esc_html( $box['id'] ) . '</p>';
+			};
+			if ( current_user_can( 'edit_posts' ) ) {
+				wp_add_dashboard_widget( 'ext_widget', 'Ext Widget', $body );
+				wp_add_dashboard_widget( 'ext_widget_side', 'Ext <em>Side</em>', $body, null, null, 'side', 'high' );
+			}
+			if ( current_user_can( 'manage_options' ) ) {
+				wp_add_dashboard_widget( 'ext_widget_late', 'Ext Late', $body, null, null, 'normal', 'low' );
+			}
+		}
+	);
+	$hyscribe_test_bar = function ( $id, $parent, $title, $cap, $priority, $screens ) {
+		add_action(
+			'admin_bar_menu',
+			function ( $bar ) use ( $id, $parent, $title, $cap, $screens ) {
+				if ( ( '' !== $cap && ! current_user_can( $cap ) ) || ( 'both' !== $screens && ( 'admin' === $screens ) !== is_admin() ) ) {
+					return;
+				}
+				$bar->add_node(
+					array(
+						'id'     => $id,
+						'parent' => $parent,
+						'title'  => $title,
+						'href'   => '/ext-bar/',
+					)
+				);
+			},
+			$priority
+		);
+	};
+	$hyscribe_test_bar( 'ext-bar', '', 'Ext Bar', 'edit_posts', 90, 'both' );
+	$hyscribe_test_bar( 'ext-bar-child', 'ext-bar', 'Ext Child', '', 90, 'both' );
+	$hyscribe_test_bar( 'ext-bar-late', 'site-name', 'Ext Visit', '', 31, 'front' );
+	$hyscribe_test_bar( 'ext-bar-admin', '', 'Ext Admin', 'manage_options', 5, 'admin' );
+	add_action(
+		'admin_init',
+		function () {
+			$field = function ( $args ) {
+				$name = $args['name'];
+				echo '<input name="' . esc_attr( $name ) . '" id="' . esc_attr( $name ) . '" type="text" value="' . esc_attr( (string) get_option( 'ext_permalinks', '' ) ) . '" class="regular-text" />';
+			};
+			add_settings_section(
+				'ext_permalink',
+				'Ext permalinks',
+				function () {
+					if ( 'probe' === get_option( 'ext_admin' ) ) {
+						echo '<p class="ext-permalink-section">Ext permalink settings (' . did_action( 'load-options-permalink.php' ) . ')</p>';
+					} else {
+						echo '<p class="ext-permalink-section">Ext permalink settings</p>';
+					}
+				},
+				'permalink'
+			);
+			add_settings_field( 'ext_permalink_base', 'Ext base', $field, 'permalink', 'optional', array( 'name' => 'ext_permalink_base' ) );
+			add_settings_field( 'ext_permalink_tag', 'Ext tag', $field, 'permalink', 'ext_permalink', array( 'name' => 'ext_permalink_tag', 'label_for' => 'ext_permalink_tag' ) );
+		}
+	);
+	add_action(
+		'load-options-permalink.php',
+		function () {
+			if ( isset( $_POST['ext_permalink_base'] ) && current_user_can( 'manage_options' ) ) {
+				update_option( 'ext_permalinks', wp_unslash( $_POST['ext_permalink_base'] ) );
+			}
+		}
+	);
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.

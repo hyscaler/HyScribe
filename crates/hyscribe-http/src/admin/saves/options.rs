@@ -10,6 +10,7 @@ use hyscribe_admin::menu::link;
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::Write;
 use hyscribe_mail::admin_email_changed;
+use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{
     Key, Value, add_query_arg, addslashes, hash_equals, lookup, md5, php_trim, stripslashes,
 };
@@ -560,6 +561,9 @@ pub(super) fn permalinks<'a>(
     _: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
+        // `admin.php` fires `load-options-permalink.php` before the screen
+        // saves, where an extension's own fields are read.
+        do_action("load-options-permalink.php", &[]);
         let field = |name| lookup(asked.post, name).filter(|value| **value != Value::Null);
         let Some(given) = field("permalink_structure") else {
             return Err(Error::Unported("a permalink base saved alone").into());

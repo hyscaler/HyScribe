@@ -1237,7 +1237,7 @@ pub mod admin {
 
     use super::types::SdkError;
     use super::{failing, live, registering};
-    use crate::test::{Field, Section, Setting, with};
+    use crate::test::{BarNode, Field, Section, Setting, Widget, with};
 
     /// `page`.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1314,6 +1314,48 @@ pub mod admin {
                 page: page.into(),
                 section: section.into(),
                 args: args.into(),
+            });
+        })
+    }
+
+    pub fn add_dashboard_widget(
+        id: &str,
+        name: &str,
+        callback: u32,
+        capability: &str,
+        context: &str,
+        priority: &str,
+    ) -> Result<(), SdkError> {
+        registering("admin.add-dashboard-widget", |state| {
+            state.widgets.push(Widget {
+                id: id.into(),
+                name: name.into(),
+                callback,
+                capability: capability.into(),
+                context: context.into(),
+                priority: priority.into(),
+            });
+        })
+    }
+
+    pub fn add_bar_node(
+        id: &str,
+        parent: &str,
+        title: &str,
+        href: &str,
+        capability: &str,
+        screens: &str,
+        priority: i32,
+    ) -> Result<(), SdkError> {
+        registering("admin.add-bar-node", |state| {
+            state.bar_nodes.push(BarNode {
+                id: id.into(),
+                parent: parent.into(),
+                title: title.into(),
+                href: href.into(),
+                capability: capability.into(),
+                screens: screens.into(),
+                priority,
             });
         })
     }

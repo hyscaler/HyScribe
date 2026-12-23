@@ -698,6 +698,8 @@ async fn every_query() -> Vec<DbError> {
         ..UserQuery::default()
     };
     let mut errors = vec![
+        db.option_pair("a", "b").await.unwrap_err(),
+        db.option_autoload("a").await.unwrap_err(),
         db.posts(&dated).await.unwrap_err(),
         db.guess_post("x", &["post"], (Some(1), Some(1), Some(1)))
             .await

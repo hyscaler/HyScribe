@@ -664,3 +664,19 @@ async fn user_options_read_the_site_s_own_first() {
     )
     .await;
 }
+
+/// Reading a transient's options fails with the database's error, from a
+/// write at every step and from a read session over tables that are not
+/// there.
+#[tokio::test]
+async fn peeking_a_transient_ends_with_the_databases_error() {
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| (),
+        async |write, ()| peek_transient(write, "fresh", false).await.map(drop),
+    )
+    .await;
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let reads = hyscribe_db::Db::connect(&config).await.unwrap();
+    assert!(peek_transient_in(&reads, "fresh", false).await.is_err());
+}

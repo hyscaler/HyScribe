@@ -1570,6 +1570,31 @@ async fn posts_that_are_not_there_or_already_done_write_nothing() {
     assert_eq!(done.unwrap(), [false, false, false, false, true, false]);
 }
 
+/// Only a page may be untrashed through the page write, to a draft.
+#[tokio::test]
+async fn only_a_page_is_untrashed_through_the_page_write() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let answers = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            post_type: "page".into(),
+            ..oracle_post("publish")
+        };
+        let id = wp_insert_post(w, ctx, args).await?;
+        assert!(wp_trash_post(w, ctx, id).await?);
+        let wrong_type = wp_untrash_page(w, ctx, 1).await;
+        let missing = wp_untrash_page(w, ctx, MISSING).await?;
+        let restored = wp_untrash_page(w, ctx, id).await?;
+        let status = w.post(id).await?.unwrap().status;
+        Ok((wrong_type, missing, restored, status))
+    })
+    .await
+    .unwrap();
+    assert!(invalid(answers.0, "invalid_post_type"));
+    assert!(!answers.1);
+    assert!(answers.2);
+    assert_eq!(answers.3, "draft");
+}
+
 #[tokio::test]
 async fn odd_stored_values_are_read_as_php_reads_them() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -3036,4 +3061,40 @@ async fn publishing_ends_a_fresh_site_unless_its_callback_is_off() {
         let expected = if ends { b"0" } else { b"1" };
         assert_eq!(kept, Some(expected.to_vec()), "{off:?} {page}");
     }
+}
+
+/// A page is untrashed to a draft, no page of the number is none, a post of
+/// another type is refused, and every database error ends the call.
+#[tokio::test]
+async fn untrashing_a_page_refuses_a_post_of_another_type() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let page_args = || PostArgs {
+        post_type: "page".into(),
+        ..oracle_post("publish")
+    };
+    let done = rolled_back(async |w, ctx| {
+        let post = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let page = wp_insert_post(w, ctx, page_args()).await?;
+        wp_trash_post(w, ctx, page).await?;
+        let refused = wp_untrash_page(w, ctx, post).await;
+        let refused = matches!(refused, Err(Error::Refused("invalid_post_type")));
+        Ok((
+            wp_untrash_page(w, ctx, 999_999).await?,
+            refused,
+            wp_untrash_page(w, ctx, page).await?,
+        ))
+    })
+    .await;
+    assert_eq!(done.unwrap(), (false, true, true));
+    // `every_cut` takes the guard itself.
+    drop(_one);
+    every_cut(
+        async |w, ctx| {
+            let page = wp_insert_post(w, ctx, page_args()).await?;
+            wp_trash_post(w, ctx, page).await?;
+            Ok(page)
+        },
+        async |w, ctx, id| wp_untrash_page(w, ctx, id).await.map(drop),
+    )
+    .await;
 }

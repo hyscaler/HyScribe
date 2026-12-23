@@ -546,10 +546,13 @@ fn extension_templates_join_the_page_templates() {
     untitled.title = b"ext-untitled".to_vec();
     let mut mine = saved(4, "wp_template", "ext-mine", "");
     mine.title = b"Mine".to_vec();
+    let mut retitled = saved(10, "wp_template", "ext-retitled", "");
+    retitled.title = b"Retitled".to_vec();
     let site = Listed(
         vec![
             (untitled, false),
             (mine, false),
+            (retitled, false),
             // A suggestion, a default type and a theme file are not custom
             // templates of no file.
             (saved(5, "wp_template", "ext-suggested", ""), true),
@@ -565,6 +568,8 @@ fn extension_templates_join_the_page_templates() {
             titled("ext-untitled", "Untitled one", &["post"]),
             titled("single", "Hidden by the theme's file", &["page"]),
             titled("ext-over", "Hidden by the saved", &["page"]),
+            // A saved template with a title of its own keeps it.
+            titled("ext-retitled", "Registered title", &["page"]),
         ],
     );
     let listed = || vec![pair("page-no-title", "Page No Title")];
@@ -576,6 +581,7 @@ fn extension_templates_join_the_page_templates() {
             pair("ext-landing", "Landing"),
             pair("ext-mine", "Mine"),
             pair("page-no-title", "Page No Title"),
+            pair("ext-retitled", "Retitled"),
             pair("ext-untitled", "Untitled one"),
         ]
     );
@@ -587,6 +593,7 @@ fn extension_templates_join_the_page_templates() {
             pair("ext-mine", "Mine"),
             pair("page-no-title", "Page No Title"),
             pair("ext-post-only", "Post only"),
+            pair("ext-retitled", "Retitled"),
             pair("ext-untitled", "Untitled one"),
         ]
     );
@@ -598,6 +605,7 @@ fn extension_templates_join_the_page_templates() {
         [
             pair("ext-over", "Hidden by the saved"),
             pair("ext-mine", "Mine"),
+            pair("ext-retitled", "Retitled"),
             pair("ext-untitled", "Untitled one"),
         ]
     );

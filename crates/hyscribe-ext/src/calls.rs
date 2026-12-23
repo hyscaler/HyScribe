@@ -386,6 +386,35 @@ fn json(text: &str) -> Result<Value, SdkError> {
     json_decode(text.as_bytes()).ok_or(SdkError::Invalid("not JSON".into()))
 }
 
+/// Whether `values` are small enough to decode: at most [`MAX_ARGS`] bytes in
+/// all, and in their JSON at most [`MAX_LIST`] separators outside strings, so
+/// no list or object grows past [`MAX_LIST`] entries before it is walked.
+fn crossed_within(values: &[&Lifted], what: &str) -> Result<(), SdkError> {
+    if values.iter().map(|value| value.3.len()).sum::<usize>() > MAX_ARGS {
+        return Err(SdkError::Invalid(format!(
+            "{what} is at most {MAX_ARGS} bytes"
+        )));
+    }
+    let mut separators = 0usize;
+    for value in values
+        .iter()
+        .filter(|value| value.0 == crate::value::Kind::Json)
+    {
+        let (mut quoted, mut escaped) = (false, false);
+        for byte in value.3.bytes() {
+            match (quoted, escaped, byte) {
+                (true, true, _) => escaped = false,
+                (true, false, b'\\') => escaped = true,
+                (true, false, b'"') => quoted = false,
+                (false, _, b'"') => quoted = true,
+                (false, _, b',') => separators += 1,
+                _ => {}
+            }
+        }
+    }
+    listed(separators.saturating_add(1), what)
+}
+
 fn lifted(value: Lifted) -> Result<Value, SdkError> {
     lift(value).ok_or(SdkError::Invalid("a value that does not decode".into()))
 }
@@ -2837,6 +2866,7 @@ fn register_block_template(
     (name, args): (String, TemplateArgs),
 ) -> Result<(), SdkError> {
     let (plugin, slug) = own_template(state, &name)?;
+    listed(args.post_types.len(), "a template's post types")?;
     if !state.admit(|grants| grants.block_template(slug))? {
         return state.dropped();
     }
@@ -3313,6 +3343,7 @@ fn with_args(
     args: Vec<Lifted>,
     call: impl FnOnce(Vec<Value>) -> ThemeCall,
 ) -> Result<Value, SdkError> {
+    crossed_within(&args.iter().collect::<Vec<_>>(), "a theme call's arguments")?;
     theme_call(state, call(lifted_all(args)?))
 }
 
@@ -3337,6 +3368,7 @@ fn theme_image_size(
     (name, width, height, crop): (String, u32, u32, Lifted),
 ) -> Result<(), SdkError> {
     within(MAX_NAME, "a name", &[&name])?;
+    crossed_within(&[&crop], "an image size's crop")?;
     let call = ThemeCall::ImageSize(name, width, height, lifted(crop)?);
     sited_theme(state, call).map(drop)
 }
@@ -3356,11 +3388,10 @@ fn sited_args(
 fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
     listed(args.len(), "a theme support's arguments")?;
     within(MAX_NAME, "a name", &[&feature])?;
-    if args.iter().map(|arg| arg.3.len()).sum::<usize>() > MAX_ARGS {
-        return Err(SdkError::Invalid(format!(
-            "a theme support's arguments is at most {MAX_ARGS} bytes"
-        )));
-    }
+    crossed_within(
+        &args.iter().collect::<Vec<_>>(),
+        "a theme support's arguments",
+    )?;
     let call = ThemeCall::AddSupport(feature, lifted_all(args)?);
     sited_theme(state, call).map(drop)
 }

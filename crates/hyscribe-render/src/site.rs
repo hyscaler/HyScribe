@@ -311,6 +311,15 @@ pub trait Site {
         vec![]
     }
 
+    /// Whether an extension registered a template part of the theme
+    /// `namespace/namespace`; false for none. A site that holds the parts
+    /// overrides it to answer without copying them.
+    fn registers_parts_of(&self, theme: &[u8]) -> bool {
+        self.registered_parts()
+            .iter()
+            .any(|part| part.theme().as_bytes() == theme)
+    }
+
     /// The sizes the active theme and the extensions add with
     /// `add_image_size()`, in the order added; none by default.
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {

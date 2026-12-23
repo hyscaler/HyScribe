@@ -615,7 +615,53 @@ fn saved_parts_need_the_active_theme_or_a_registered_plugin_theme() {
         render(&shop, "shop/shop"),
         r#"<div class="wp-block-template-part">plugin</div>"#
     );
+    // A template alone does not register the plugin's parts: PHP renders a
+    // saved part of another theme only where the plugin's callback is set.
     let templates = Registered(shop.0, vec![registered("shop", "index", "file")]);
-    assert!(render(&templates, "shop/shop").contains("plugin"));
+    assert_eq!(render(&templates, "shop/shop"), "");
     assert_eq!(render(&templates, "old"), "");
+}
+
+/// A site that answers who owns a theme is not asked for a copy of every part.
+struct Owner(Saved, bool, std::cell::Cell<usize>);
+
+impl Site for Owner {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
+        self.0.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(post_id, key)
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        self.0.query(query)
+    }
+    fn registers_parts_of(&self, _theme: &[u8]) -> bool {
+        self.1
+    }
+    fn registered_parts(&self) -> Vec<RegisteredPart> {
+        self.2.set(self.2.get() + 1);
+        vec![part("shop", "top", "file")]
+    }
+}
+
+#[test]
+fn a_theme_nobody_owns_copies_no_parts() {
+    let theme = twentytwentyfive();
+    let unowned = Owner(Saved(vec![]), false, std::cell::Cell::new(0));
+    for _ in 0..3 {
+        assert_eq!(plugin_part(&theme, &unowned, b"x/x", b"top"), None);
+    }
+    assert_eq!(unowned.2.get(), 0);
+    let owned = Owner(Saved(vec![]), true, std::cell::Cell::new(0));
+    assert!(plugin_part(&theme, &owned, b"shop/shop", b"top").is_some());
+    assert_eq!(owned.2.get(), 1);
 }

@@ -321,6 +321,90 @@ async fn a_timeout_of_now_is_not_past() {
     .await;
 }
 
+/// A peek answers as the getters do and deletes nothing, over a writer and a
+/// read session alike: a timeout past hides a transient unless it is
+/// autoloaded or WordPress's own, and one stored as `false` is none.
+#[tokio::test]
+async fn peeks_transients_as_the_getters_answer() {
+    use hyscribe_config::{Database, Mode};
+
+    let _saves = crate::tests::SAVES.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let writer = hyscribe_db::Writer::open(&db, Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let past = Value::Int(now() - 10);
+    for (name, expiration) in [("fresh", 3600), ("gone", -60), ("kept", 0), ("falsy", 3600)] {
+        set_transient(&mut write, name, &text("v"), expiration)
+            .await
+            .unwrap();
+    }
+    add_option(
+        &mut write,
+        "_transient_timeout_kept",
+        &past,
+        Some(Autoload::Off),
+    )
+    .await
+    .unwrap();
+    update_option(
+        &mut write,
+        "_transient_timeout_falsy",
+        &Value::Bool(false),
+        None,
+    )
+    .await
+    .unwrap();
+    for (name, expiration) in [("fresh", 3600), ("gone", -60), ("update_plugins", -60)] {
+        set_site_transient(&mut write, name, &text("v"), expiration)
+            .await
+            .unwrap();
+    }
+    write.commit().await.unwrap();
+    let reads = hyscribe_db::Db::connect(&db).await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let (v, none) = (text("v"), Value::Bool(false));
+    let cases = [
+        ("fresh", false, &v),
+        ("gone", false, &none),
+        ("kept", false, &v),
+        ("falsy", false, &v),
+        ("missing", false, &none),
+        ("fresh", true, &v),
+        ("gone", true, &none),
+        ("update_plugins", true, &v),
+        ("missing", true, &none),
+    ];
+    for (name, site, want) in cases {
+        let by_write = peek_transient(&mut write, name, site).await.unwrap();
+        assert_eq!(&by_write, want, "{name} {site}");
+        let by_read = peek_transient_in(&reads, name, site).await.unwrap();
+        assert_eq!(&by_read, want, "{name} {site} by a read session");
+    }
+    assert!(
+        write
+            .option_value("_transient_gone")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        write
+            .option_value("_site_transient_gone")
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
 #[tokio::test]
 async fn deletes_and_keeps_site_transients() {
     let setup = async |write: &mut Write<'_>| {

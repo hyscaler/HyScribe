@@ -19,6 +19,8 @@ struct Fake {
     role: &'static str,
     /// Whether an extension adds the top level page `my-page`.
     extension_page: bool,
+    /// The media templates an extension's `wp_enqueue_media()` adds.
+    media: &'static str,
 }
 
 impl MenuUser for Fake {
@@ -88,6 +90,9 @@ impl Urls for Fake {
 }
 
 impl PageSite for Fake {
+    fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
+        self.media.into()
+    }
     fn entity_modules(&self) -> Vec<String> {
         Vec::new()
     }
@@ -601,4 +606,23 @@ fn a_class_is_listed_once() {
         admin_notice("m", "", "notice  updated updated", false),
         "<div class=\"notice updated\">m</div>"
     );
+}
+
+/// An extension's `wp_enqueue_media()` adds its templates, unless the screen
+/// enqueued the media library first, as the library's grid does.
+#[test]
+fn the_first_media_enqueue_wins() {
+    let site = Fake {
+        media: "<script id=\"tmpl-extension-media\"></script>",
+        ..site()
+    };
+    let html = render(&site, &page(&[], "", ""));
+    assert!(html.contains("tmpl-extension-media"));
+    let data = [("media-views", String::from("var _wpMediaViewsL10n = {};"))];
+    let own = Page {
+        script_data: &data,
+        ..page(&[], "", "")
+    };
+    let html = render(&site, &own);
+    assert!(!html.contains("tmpl-extension-media"));
 }

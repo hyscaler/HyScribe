@@ -313,10 +313,15 @@ fn transient_options(name: &str, site: bool) -> (String, String) {
     (format!("{kind}{name}"), format!("{kind}timeout_{name}"))
 }
 
+/// Whether a timeout option holding `timeout` is a time already past; a
+/// missing one, or one stored as `false`, never is.
+fn lapsed(timeout: &Value) -> bool {
+    *timeout != Value::Bool(false) && timeout.to_int() < now()
+}
+
 /// Whether the timeout option `timeout` holds a time already past.
 async fn expired(write: &mut Write<'_>, timeout: &str) -> Result<bool, DbError> {
-    let timeout = get_option(write, timeout).await?;
-    Ok(timeout != Value::Bool(false) && timeout.to_int() < now())
+    Ok(lapsed(&get_option(write, timeout).await?))
 }
 
 /// `get_transient( $name )` without an object cache: one not autoloaded
@@ -343,7 +348,7 @@ fn peeked(
     (name, site): (&str, bool),
     (autoload, timeout, value): (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>),
 ) -> Value {
-    let past = timeout.is_some_and(|timeout| stored(&timeout).to_int() < now());
+    let past = timeout.is_some_and(|timeout| lapsed(&stored(&timeout)));
     // A transient autoloaded has its timeout ignored, and a site transient
     // of WordPress's update checks has none.
     let ignored = match site {
@@ -359,18 +364,14 @@ fn peeked(
 /// [`peeked`] over the options `write` reads: a read that writes nothing.
 pub async fn peek_transient(write: &mut Write<'_>, name: &str, site: bool) -> Result<Value, Error> {
     let (option, timeout) = transient_options(name, site);
-    let autoload = write.option_autoload(&option).await?;
-    let timeout = write.option_value(&timeout).await?;
-    let value = write.option_value(&option).await?;
+    let (autoload, timeout, value) = write.option_pair(&option, &timeout).await?;
     Ok(peeked((name, site), (autoload, timeout, value)))
 }
 
 /// [`peeked`] over the options a read session reads.
 pub async fn peek_transient_in(db: &Db, name: &str, site: bool) -> Result<Value, Error> {
     let (option, timeout) = transient_options(name, site);
-    let autoload = db.option_autoload(&option).await?;
-    let timeout = db.option(&timeout).await?;
-    let value = db.option(&option).await?;
+    let (autoload, timeout, value) = db.option_pair(&option, &timeout).await?;
     Ok(peeked((name, site), (autoload, timeout, value)))
 }
 

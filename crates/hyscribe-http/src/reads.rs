@@ -279,6 +279,11 @@ impl RenderSite for Reads<'_> {
         running.map_or_else(Vec::new, |running| running.request.block_templates())
     }
 
+    fn registers_parts_of(&self, theme: &[u8]) -> bool {
+        let running = self.site.running.as_ref();
+        running.is_some_and(|running| running.request.registers_parts_of(theme))
+    }
+
     fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.request.block_template_parts())

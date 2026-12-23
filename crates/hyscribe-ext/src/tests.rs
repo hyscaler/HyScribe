@@ -4200,6 +4200,9 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
     let extensions = Arc::new(Extensions::new(vec![one.clone(), two]));
     let request = Request::new(&host, &extensions, site.clone());
     assert_eq!(request.block_template_parts(), parts);
+    assert!(request.registers_parts_of(b"hyscribe-test/hyscribe-test"));
+    assert!(!request.registers_parts_of(b"hyscribe-test"));
+    assert!(!request.registers_parts_of(b"other/other"));
     one.disabled.store(true, Ordering::Relaxed);
     let only = Arc::new(Extensions::new(vec![one]));
     assert!(
@@ -4207,5 +4210,6 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
             .block_template_parts()
             .is_empty()
     );
+    assert!(!Request::new(&host, &only, site).registers_parts_of(b"hyscribe-test/hyscribe-test"));
     Ok(())
 }

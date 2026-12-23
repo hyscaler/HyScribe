@@ -334,13 +334,30 @@ fn shortcode_tags_stay_inside_the_media_script() {
         fn action(&self, _: &str, _: &[Value]) {}
 
         fn shortcode_tags(&self) -> Vec<String> {
-            vec!["a\"b".into(), "</script>".into(), "x\\y".into()]
+            [
+                "a\"b",
+                "</script>",
+                "x\\y",
+                "gallery",
+                "123",
+                "0123",
+                "-5",
+                "-0",
+                "0",
+                "+1",
+                "9223372036854775808",
+                "123",
+                "a/b",
+                "",
+            ]
+            .map(String::from)
+            .to_vec()
         }
     }
 
     let dispatch: Arc<dyn Dispatch> = Arc::new(Tags);
     assert_eq!(
         scoped(&dispatch, mce_view_data),
-        r#"var mceViewL10n = {"shortcodes":["wp_caption","caption","gallery","playlist","audio","video","embed","a\"b","\u003C\/script\u003E","x\\y"]};"#
+        r#"var mceViewL10n = {"shortcodes":["wp_caption","caption","gallery","playlist","audio","video","embed","a\"b","\u003C/script\u003E","x\\y",123,"0123",-5,"-0",0,"+1","9223372036854775808","a/b",""]};"#
     );
 }

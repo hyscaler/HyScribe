@@ -728,6 +728,20 @@ impl Db {
         .transpose()
     }
 
+    /// [`Write::option_pair`] for a read session.
+    pub async fn option_pair(
+        &self,
+        option: &str,
+        timeout: &str,
+    ) -> Result<write::OptionPair, DbError> {
+        let rows = Sql::new(write::OPTION_PAIR)
+            .and(option)
+            .and(timeout)
+            .all(self)
+            .await?;
+        Ok(write::option_pair(&rows, option, timeout))
+    }
+
     /// The autoload of option `name`, none for no such option.
     pub async fn option_autoload(&self, name: &str) -> Result<Option<String>, DbError> {
         let sql = Sql::new("SELECT autoload FROM {prefix}options WHERE option_name = ? LIMIT 1");
@@ -3220,6 +3234,6 @@ pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::Column;
 pub use write::{
-    CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, PostFields, TermRow,
-    Unapproved, UserFields, Write, Writer,
+    CommentFields, DB_VERSION, DB_VERSION_BEFORE, DB_VERSIONS, Meta, OptionPair, PostFields,
+    TermRow, Unapproved, UserFields, Write, Writer,
 };

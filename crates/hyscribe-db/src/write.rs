@@ -155,6 +155,29 @@ fn text(row: &Record, name: &str) -> String {
     String::from_utf8_lossy(&bytes(row, name)).into_owned()
 }
 
+/// An option's autoload and value, then its timeout option's value.
+pub type OptionPair = (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// The two options of a transient, whichever of them exist.
+pub(crate) const OPTION_PAIR: &str =
+    "SELECT option_name, option_value, autoload FROM {prefix}options WHERE option_name IN (?, ?)";
+
+/// [`OPTION_PAIR`]'s rows as the option's autoload, then the timeout's
+/// value, then the option's value.
+pub(crate) fn option_pair(rows: &[Record], option: &str, timeout: &str) -> OptionPair {
+    let mut pair = (None, None, None);
+    for row in rows {
+        let name = text(row, "option_name");
+        if name.eq_ignore_ascii_case(timeout) {
+            pair.1 = Some(bytes(row, "option_value"));
+        } else if name.eq_ignore_ascii_case(option) {
+            pair.0 = Some(text(row, "autoload"));
+            pair.2 = Some(bytes(row, "option_value"));
+        }
+    }
+    pair
+}
+
 /// A text column's bytes.
 fn bytes(row: &Record, name: &str) -> Vec<u8> {
     let value = row.cell(name).ok().and_then(|(_, value)| value);
@@ -1383,6 +1406,19 @@ impl<'w> Write<'w> {
             c.finish(value)
         })
         .transpose()
+    }
+
+    /// A transient's autoload and value, and its timeout's value, read by
+    /// one statement so they are one consistent snapshot, as WordPress's
+    /// `wp_prime_option_caches()` reads them; none for a missing row.
+    pub async fn option_pair(
+        &mut self,
+        option: &str,
+        timeout: &str,
+    ) -> Result<OptionPair, DbError> {
+        let query = self.sql(OPTION_PAIR);
+        let rows = self.rows(query.bind(option).bind(timeout)).await?;
+        Ok(option_pair(&rows, option, timeout))
     }
 
     /// The names and values of the options whose names start with `prefix`,

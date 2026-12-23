@@ -2205,6 +2205,65 @@ fn too_many_entries(what: &str) -> Result<(), SdkError> {
     )))
 }
 
+/// What an extension hands a theme call as JSON is refused by its bytes and
+/// its entries before it is decoded.
+#[test]
+fn crossed_json_is_bounded_before_it_decodes() {
+    use crate::value::Kind;
+
+    let list = |entries: usize| {
+        let items = vec!["0"; entries].join(",");
+        (Kind::Json, 0, 0.0, format!("[{items}]"))
+    };
+    assert_eq!(crossed_within(&[&list(MAX_LIST)], "a list"), Ok(()));
+    assert_eq!(
+        crossed_within(&[&list(MAX_LIST + 1)], "a list"),
+        too_many_entries("a list")
+    );
+    let ints: Vec<String> = (1..=40_000).map(|n| n.to_string()).collect();
+    let flood = (Kind::Json, 0, 0.0, format!("[{}]", ints.join(",")));
+    assert!(flood.3.len() < MAX_ARGS);
+    assert_eq!(
+        crossed_within(&[&flood], "a flood"),
+        too_many_entries("a flood")
+    );
+    // Entries add up over the arguments of one call.
+    let (half, rest) = (list(MAX_LIST / 2), list(MAX_LIST / 2 + 1));
+    assert_eq!(
+        crossed_within(&[&half, &rest], "arguments"),
+        too_many_entries("arguments")
+    );
+    // Commas and quotes inside strings are not entries.
+    let text = r#"["a,b,\"c,d", "e"]"#;
+    let quoted = (Kind::Json, 0, 0.0, text.to_string());
+    assert_eq!(crossed_within(&[&quoted], "a string"), Ok(()));
+    let commas = (Kind::Json, 0, 0.0, format!("\"{}\"", ",".repeat(1000)));
+    assert_eq!(crossed_within(&[&commas], "commas"), Ok(()));
+    // Only JSON is scanned; text of a kind that is not JSON is bytes only.
+    let plain = (Kind::Text, 0, 0.0, ",".repeat(1000));
+    assert_eq!(crossed_within(&[&plain], "text"), Ok(()));
+    let big = (Kind::Text, 0, 0.0, "x".repeat(MAX_ARGS + 1));
+    assert_eq!(crossed_within(&[&big], "text"), too_long("text", MAX_ARGS));
+
+    let mut store = in_init();
+    let state = store.data_mut();
+    assert_eq!(
+        theme_image_size(state, ("s".into(), 1, 1, flood.clone())),
+        too_many_entries("an image size's crop")
+    );
+    assert_eq!(
+        supported(state, "x".into(), vec![flood.clone()]),
+        too_many_entries("a theme support's arguments")
+    );
+    assert_eq!(
+        with_args(state, vec![flood], |args| ThemeCall::AddSupport(
+            "x".into(),
+            args
+        )),
+        too_many_entries("a theme call's arguments").map(|()| Value::Null)
+    );
+}
+
 /// A route's namespace, path, arguments and methods are bounded.
 #[test]
 fn route_lengths_are_capped() {

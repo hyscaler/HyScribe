@@ -2268,7 +2268,7 @@ fn crossed_json_is_bounded_before_it_decodes() {
         too_many_entries("a flood")
     );
     // Entries add up over the arguments of one call.
-    let (half, rest) = (list(MAX_LIST / 2), list(MAX_LIST / 2 + 1));
+    let (half, rest) = (list(MAX_LIST / 2), list(MAX_LIST / 2 + 2));
     assert_eq!(
         crossed_within(&[&half, &rest], "arguments"),
         too_many_entries("arguments")

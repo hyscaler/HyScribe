@@ -4232,7 +4232,7 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
     one.disabled.store(true, Ordering::Relaxed);
     let only = Arc::new(Extensions::new(vec![one]));
     assert!(
-        Request::new(&host, &only, site)
+        Request::new(&host, &only, site.clone())
             .block_template_parts()
             .is_empty()
     );

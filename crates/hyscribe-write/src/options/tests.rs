@@ -355,14 +355,11 @@ async fn peeks_transients_as_the_getters_answer() {
     )
     .await
     .unwrap();
-    update_option(
-        &mut write,
-        "_transient_timeout_falsy",
-        &Value::Bool(false),
-        None,
-    )
-    .await
-    .unwrap();
+    // Stored by a writer outside WordPress: a serialized `false`.
+    write
+        .update_option("_transient_timeout_falsy", b"b:0;")
+        .await
+        .unwrap();
     for (name, expiration) in [("fresh", 3600), ("gone", -60), ("update_plugins", -60)] {
         set_site_transient(&mut write, name, &text("v"), expiration)
             .await

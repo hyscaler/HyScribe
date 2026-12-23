@@ -104,6 +104,9 @@ impl Acting for Unread {
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
+    fn own_post_types(&self) -> Vec<String> {
+        vec!["ext_product".into()]
+    }
     fn constants(&self) -> Constants {
         self.0
     }

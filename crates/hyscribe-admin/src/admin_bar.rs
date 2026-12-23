@@ -60,6 +60,8 @@ pub trait BarSite: MenuUser {
     fn names(&self) -> (String, String);
     /// `get_avatar( $user_id, $size )`.
     fn avatar(&self, size: i64) -> String;
+    /// `get_post_type_archive_link( $post_type )` of an extension's type.
+    fn archive_link(&self, post_type: &str) -> Option<String>;
     /// `get_site_icon_url( $size )`, `None` for no icon.
     fn site_icon(&self, _size: i64) -> Option<Vec<u8>> {
         None
@@ -540,7 +542,7 @@ impl Bar {
 
     /// `wp_admin_bar_new_content_menu()`: what the user may add.
     fn new_content_menu(&mut self, site: &dyn BarSite) {
-        let actions: Vec<(&str, &str, &str)> = [
+        let core = [
             ("post-new.php", "Post", "new-post", "edit_posts"),
             ("media-new.php", "Media", "new-media", "upload_files"),
             ("link-add.php", "Link", "new-link", "manage_links"),
@@ -550,12 +552,28 @@ impl Bar {
                 "new-page",
                 "edit_pages",
             ),
-            ("user-new.php", "User", "new-user", "create_users"),
-        ]
-        .into_iter()
-        .filter(|(_, _, _, cap)| site.can(cap))
-        .map(|(link, title, id, _)| (link, title, id))
-        .collect();
+        ];
+        let action = |(link, title, id, cap): (&str, &str, &str, &str)| {
+            site.can(cap)
+                .then(|| (link.to_string(), title.to_string(), id.to_string()))
+        };
+        let mut actions: Vec<(String, String, String)> =
+            core.into_iter().filter_map(action).collect();
+        for kind in site.own_types() {
+            if kind.in_admin_bar && site.can(&kind.cap("create_posts")) {
+                // Not the parent node's ID, for a type named `content`.
+                let id = match kind.name.as_str() {
+                    "content" => "add-new-content".into(),
+                    name => format!("new-{name}"),
+                };
+                actions.push((
+                    format!("post-new.php?post_type={}", kind.name),
+                    esc_html(kind.labels.name_admin_bar.as_bytes()),
+                    id,
+                ));
+            }
+        }
+        actions.extend(action(("user-new.php", "User", "new-user", "create_users")));
         if let Some((first, _, _)) = actions.first() {
             let title = "<span class=\"ab-label\">New</span>".to_string();
             let meta = Meta {
@@ -568,7 +586,7 @@ impl Bar {
                 self.add(
                     id,
                     "new-content",
-                    (*title).into(),
+                    title.clone(),
                     site.admin_url(link),
                     Meta::default(),
                 );
@@ -693,9 +711,20 @@ pub struct BarView<'a> {
     pub title: &'a str,
     /// Its link.
     pub href: &'a str,
-    /// A draft's ID: the item is then `preview`, opened in the window
+    /// Which item it is.
+    pub about: About,
+}
+
+/// Which item of `wp_admin_bar_edit_menu()` a [`BarView`] is.
+#[derive(Clone, Copy)]
+pub enum About {
+    /// `view`: what the screen edits.
+    View,
+    /// `preview`: the draft of this ID, opened in the window
     /// `wp-preview-<ID>`.
-    pub preview: Option<u64>,
+    Preview(u64),
+    /// `archive`: the posts a list screen lists.
+    Archive,
 }
 
 impl<'a> BarView<'a> {
@@ -704,7 +733,7 @@ impl<'a> BarView<'a> {
         BarView {
             title,
             href,
-            preview: None,
+            about: About::View,
         }
     }
 }
@@ -735,9 +764,10 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -
     bar.extensions(&mut pending, 80);
     // wp_admin_bar_edit_menu().
     if let Some(view) = view {
-        let (id, target) = match view.preview {
-            Some(post) => ("preview", format!("wp-preview-{post}")),
-            None => ("view", String::new()),
+        let (id, target) = match view.about {
+            About::View => ("view", String::new()),
+            About::Preview(post) => ("preview", format!("wp-preview-{post}")),
+            About::Archive => ("archive", String::new()),
         };
         let meta = Meta {
             target,

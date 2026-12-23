@@ -346,6 +346,7 @@ pub fn site_editor_page(
         enqueued: None,
         assets: Some(&more),
         footer: None,
+        late: None,
     };
     let page = Page {
         screen: Screen {

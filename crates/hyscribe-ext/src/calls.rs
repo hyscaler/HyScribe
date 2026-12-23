@@ -1086,7 +1086,52 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
-/// The most post types an extension registers.
+/// The post types WordPress core registers, which an extension cannot take.
+const CORE_POST_TYPES: [&str; 16] = [
+    "post",
+    "page",
+    "attachment",
+    "revision",
+    "nav_menu_item",
+    "custom_css",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+    "wp_block",
+    "wp_template",
+    "wp_template_part",
+    "wp_global_styles",
+    "wp_navigation",
+    "wp_font_family",
+    "wp_font_face",
+];
+
+/// The taxonomies WordPress core registers.
+const CORE_TAXONOMIES: [&str; 8] = [
+    "category",
+    "post_tag",
+    "nav_menu",
+    "link_category",
+    "post_format",
+    "wp_theme",
+    "wp_template_part_area",
+    "wp_pattern_category",
+];
+
+/// A name as `sanitize_key()` leaves it, that no core name matches in any
+/// case: rows of a core type would meet an extension's under a database
+/// collation that ignores case.
+fn own_name(name: &str, what: &str, core: &[&str]) -> Result<(), SdkError> {
+    let canonical = hyscribe_kses::sanitize_key(name.as_bytes()) == name;
+    if !canonical || core.iter().any(|core| core.eq_ignore_ascii_case(name)) {
+        return Err(SdkError::Invalid(format!(
+            "{what} names are lower case letters, digits, _ and -, and none is a core name."
+        )));
+    }
+    Ok(())
+}
+
+/// The most post types, and the most taxonomies, an extension registers.
 const MAX_TYPES: usize = 64;
 
 /// A shop may register a taxonomy, a rule and a query var per attribute.
@@ -1200,6 +1245,7 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
         return state.dropped();
     }
     named(&name, "Post type", 20)?;
+    own_name(&name, "Post type", &CORE_POST_TYPES)?;
     let args = registration_args(&args, "a post type's arguments")?;
     let registered = state.registering()?;
     if let Some(kept) = registered
@@ -1237,6 +1283,7 @@ fn register_taxonomy(
     }
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
+    own_name(&name, "Taxonomy", &CORE_TAXONOMIES)?;
     let args = registration_args(&args, "a taxonomy's arguments")?;
     let registered = state.registering()?;
     let taxonomy = Taxonomy {

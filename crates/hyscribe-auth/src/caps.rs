@@ -66,17 +66,92 @@ pub trait CapabilityData {
 }
 
 /// The capability names of a post type or taxonomy.
-struct Caps {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeCaps {
     map_meta_cap: bool,
     /// The singular base of its capability names.
     capability_type: String,
     cap: HashMap<String, String>,
 }
 
+impl TypeCaps {
+    /// Get the capabilities of a registered post type, including
+    /// WP_Post_Type::set_props()'s default for map_meta_cap.
+    pub fn registered(args: &Value) -> Self {
+        let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+        let base = args.get_str("capability_type");
+        let (singular, plural) = match base {
+            Some(pair @ Value::Array(_)) => (
+                pair.get_str("0").map(text).unwrap_or_default(),
+                pair.get_str("1").map(text).unwrap_or_default(),
+            ),
+            _ => {
+                let single = base.map_or_else(|| "post".into(), text);
+                let plural = format!("{single}s");
+                (single, plural)
+            }
+        };
+        let given = args.get_str("capabilities");
+        let map_meta_cap = match args.get_str("map_meta_cap") {
+            None | Some(Value::Null) => {
+                given.is_none_or(Value::is_empty)
+                    && matches!(
+                        base.map(Value::as_bytes),
+                        None | Some(Some(b"post" | b"page"))
+                    )
+            }
+            Some(value) => !value.is_empty(),
+        };
+        let mut cap = HashMap::from([
+            ("edit_post".into(), format!("edit_{singular}")),
+            ("read_post".into(), format!("read_{singular}")),
+            ("delete_post".into(), format!("delete_{singular}")),
+            ("edit_posts".into(), format!("edit_{plural}")),
+            ("edit_others_posts".into(), format!("edit_others_{plural}")),
+            ("delete_posts".into(), format!("delete_{plural}")),
+            ("publish_posts".into(), format!("publish_{plural}")),
+            (
+                "read_private_posts".into(),
+                format!("read_private_{plural}"),
+            ),
+        ]);
+        if map_meta_cap {
+            cap.insert("read".into(), "read".into());
+            for verb in [
+                "delete_private",
+                "delete_published",
+                "delete_others",
+                "edit_private",
+                "edit_published",
+            ] {
+                cap.insert(format!("{verb}_posts"), format!("{verb}_{plural}"));
+            }
+        }
+        for (key, value) in given.and_then(Value::as_array).unwrap_or_default() {
+            let name = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+            cap.insert(name, text(value));
+        }
+        if !isset(given.and_then(|caps| caps.get_str("create_posts"))) {
+            let edit = cap.get("edit_posts").cloned().unwrap_or_default();
+            cap.insert("create_posts".into(), edit);
+        }
+        Self {
+            map_meta_cap,
+            capability_type: singular,
+            cap,
+        }
+    }
+
+    /// The registered name of a capability by its core key.
+    pub fn name(&self, key: &str) -> String {
+        self.cap.get(key).cloned().unwrap_or_default()
+    }
+}
+
 struct Registry {
-    post_types: HashMap<String, Caps>,
+    post_types: HashMap<String, TypeCaps>,
     post_type_meta_caps: HashMap<String, String>,
-    taxonomies: HashMap<String, Caps>,
+    taxonomies: HashMap<String, TypeCaps>,
     statuses: HashMap<String, (bool, bool)>,
 }
 
@@ -99,7 +174,7 @@ fn registry() -> &'static Registry {
                         .get_str("cap")
                         .and_then(Value::as_array)
                         .unwrap_or_default();
-                    let caps = Caps {
+                    let caps = TypeCaps {
                         map_meta_cap: value.get_str("map_meta_cap") == Some(&Value::Bool(true)),
                         capability_type: value
                             .get_str("capability_type")
@@ -138,7 +213,7 @@ pub fn post_type_exists(name: &str) -> bool {
 /// `None` for a post type not registered.
 pub fn post_type_cap(post_type: &str, name: &str) -> Option<String> {
     let caps = registry().post_types.get(post_type)?;
-    Some(caps.cap.get(name).cloned().unwrap_or_default())
+    Some(caps.name(name))
 }
 
 /// `get_post_status_object( $status )`'s `public` and `private` flags,
@@ -151,7 +226,7 @@ pub fn post_status_flags(status: &str) -> Option<(bool, bool)> {
 /// on), `None` for a taxonomy not registered.
 pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
     let tax = registry().taxonomies.get(taxonomy)?;
-    Some(tax.cap.get(name).cloned().unwrap_or_default())
+    Some(tax.name(name))
 }
 
 /// A stored option or meta value, unserialized.
@@ -189,9 +264,12 @@ pub fn roles_with(data: &dyn CapabilityData, prefix: &str, cap: &str) -> Vec<Str
 }
 
 /// A user's capabilities, as `WP_User` loads them for the site.
+#[derive(Default)]
 pub struct User {
     id: u64,
     allcaps: Vec<(Key, Value)>,
+    post_types: HashMap<String, TypeCaps>,
+    post_type_meta_caps: HashMap<String, String>,
 }
 
 impl User {
@@ -199,10 +277,7 @@ impl User {
     /// its own capabilities over them. No user has none.
     pub fn load(data: &dyn CapabilityData, prefix: &str, id: u64) -> User {
         if id == 0 || !data.user_exists(id) {
-            return User {
-                id: 0,
-                allcaps: Vec::new(),
-            };
+            return User::default();
         }
         let roles = stored(data.option(&format!("{prefix}user_roles")));
         let caps = match stored(data.user_meta(id, &format!("{prefix}capabilities"))) {
@@ -222,7 +297,29 @@ impl User {
             merge(&mut allcaps, granted);
         }
         merge(&mut allcaps, &caps);
-        User { id, allcaps }
+        User {
+            id,
+            allcaps,
+            ..User::default()
+        }
+    }
+
+    /// Keep the request's post types and their meta capability aliases
+    /// separate from the built-in registry shared by every site.
+    pub fn register_post_type(&mut self, name: &str, caps: TypeCaps) {
+        if caps.map_meta_cap {
+            for key in ["edit_post", "read_post", "delete_post"] {
+                self.post_type_meta_caps.insert(caps.name(key), key.into());
+            }
+        }
+        self.post_types.insert(name.into(), caps);
+    }
+
+    fn post_type(&self, name: &str) -> Option<&TypeCaps> {
+        registry()
+            .post_types
+            .get(name)
+            .or_else(|| self.post_types.get(name))
     }
 
     /// `$user->allcaps`.
@@ -374,7 +471,7 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             }
         }
         "delete_post" | "delete_page" | "edit_post" | "edit_page" => {
-            post_caps(data, user_id, cap, args)
+            post_caps(data, user, cap, args)
         }
         "read_post" | "read_page" => {
             let Some(post) = arg_post(data, args) else {
@@ -388,20 +485,19 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             } else {
                 post
             };
-            let Some(post_type) = registry.post_types.get(&post.post_type) else {
+            let Some(post_type) = user.post_type(&post.post_type) else {
                 return one("edit_others_posts");
             };
-            let type_cap = |name: &str| post_type.cap.get(name).cloned().unwrap_or_default();
             if !post_type.map_meta_cap {
-                return vec![type_cap(cap)];
+                return vec![post_type.name(cap)];
             }
             let Some(&(public, private)) = registry.statuses.get(&post_status(data, &post)) else {
                 return one("edit_others_posts");
             };
             if public || post.author != 0 && i64::try_from(post.author) == Ok(user_id) {
-                vec![type_cap("read")]
+                vec![post_type.name("read")]
             } else if private {
-                vec![type_cap("read_private_posts")]
+                vec![post_type.name("read_private_posts")]
             } else {
                 map_meta_cap(
                     data,
@@ -415,14 +511,8 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             let Some(post) = arg_post(data, args) else {
                 return deny();
             };
-            match registry.post_types.get(&post.post_type) {
-                Some(post_type) => vec![
-                    post_type
-                        .cap
-                        .get("publish_posts")
-                        .cloned()
-                        .unwrap_or_default(),
-                ],
+            match user.post_type(&post.post_type) {
+                Some(post_type) => vec![post_type.name("publish_posts")],
                 None => one("edit_others_posts"),
             }
         }
@@ -577,7 +667,7 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             let edit = u64::try_from(id)
                 .ok()
                 .and_then(|id| data.post(id))
-                .and_then(|post| registry.post_types.get(&post.post_type))
+                .and_then(|post| user.post_type(&post.post_type))
                 .map(|post_type| {
                     if post_type.map_meta_cap {
                         "edit_post".to_string()
@@ -591,7 +681,11 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             }
         }
         _ => {
-            if let Some(meta) = registry.post_type_meta_caps.get(cap) {
+            let meta = user
+                .post_type_meta_caps
+                .get(cap)
+                .or_else(|| registry.post_type_meta_caps.get(cap));
+            if let Some(meta) = meta {
                 map_meta_cap(data, user, meta, args)
             } else {
                 let blocks = [
@@ -618,7 +712,7 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
 }
 
 /// `delete_post`, `delete_page`, `edit_post` and `edit_page`.
-fn post_caps(data: &dyn CapabilityData, user_id: i64, cap: &str, args: &[Value]) -> Vec<String> {
+fn post_caps(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value]) -> Vec<String> {
     let delete = cap.starts_with("delete_");
     let Some(post) = arg_post(data, args) else {
         return deny();
@@ -637,17 +731,17 @@ fn post_caps(data: &dyn CapabilityData, user_id: i64, cap: &str, args: &[Value])
     {
         return vec!["manage_options".into()];
     }
-    let Some(post_type) = registry().post_types.get(&post.post_type) else {
+    let Some(post_type) = user.post_type(&post.post_type) else {
         return vec!["edit_others_posts".into()];
     };
-    let type_cap = |name: &str| post_type.cap.get(name).cloned().unwrap_or_default();
+    let type_cap = |name: &str| post_type.name(name);
     if !post_type.map_meta_cap {
         return vec![type_cap(cap)];
     }
     let verb = if delete { "delete" } else { "edit" };
     let published = |status: &str| matches!(status, "publish" | "future");
     let mut caps = Vec::new();
-    if post.author != 0 && i64::try_from(post.author) == Ok(user_id) {
+    if post.author != 0 && post.author == user.id {
         let trashed = stored(data.post_meta(post.id, "_wp_trash_meta_status"));
         let was_published =
             post.status == "trash" && published(&String::from_utf8_lossy(&trashed.to_php_string()));

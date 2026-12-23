@@ -4863,6 +4863,8 @@ mod clients;
 /// what the page cache keeps of them.
 mod downloads;
 mod headers;
+mod lists;
+
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test
 /// extension, against PHP's (`reference/plugins/users-golden.sh`).
 mod users;

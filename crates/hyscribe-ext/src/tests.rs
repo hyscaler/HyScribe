@@ -1610,7 +1610,10 @@ fn registers_in_init_only() -> Result<(), Fault> {
             accepted_args: 2,
         }]
     );
-    let public = Value::Array(vec![(Key::String("public".into()), Value::Bool(true))]);
+    let public = Value::Array(vec![
+        (Key::String("public".into()), Value::Bool(true)),
+        (Key::String("show_in_menu".into()), Value::Bool(false)),
+    ]);
     let supports = ["title", "editor", "revisions"]
         .iter()
         .enumerate()
@@ -3894,7 +3897,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     ];
     assert_eq!(round(&request, "ext_posts"), expected.join(" "));
     let logged = site.logged();
-    let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true} []"#;
+    let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true,"show_in_menu":false} []"#;
     assert!(logged.contains(&inserted.to_string()));
     let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind", "ext_cat", "ext_odd"]"#;
     assert!(logged.contains(&updated.to_string()), "{logged:?}");

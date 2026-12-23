@@ -92,7 +92,15 @@ pub(super) fn plan(
     };
     // The lists read the settings before the header syncs them.
     let list = matches!(path, "/hs-admin/edit" | "/hs-admin/edit-comments");
-    let mode = get.get_str("mode").filter(|mode| list && !mode.is_empty());
+    // `edit.php` sends its own form back to the list before the list reads
+    // the mode.
+    let sent_back = path == "/hs-admin/edit"
+        && get
+            .get_str("_wp_http_referer")
+            .is_some_and(|referer| !referer.is_empty());
+    let mode = get
+        .get_str("mode")
+        .filter(|mode| list && !sent_back && !mode.is_empty());
     let synced = sync(&found, mode.map(Value::to_php_string).as_deref(), now);
     let read = synced
         .mode

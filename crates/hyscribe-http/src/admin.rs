@@ -27,6 +27,7 @@ use hyscribe_admin::media::{
     AttachmentArgs, LibraryArgs, MediaSite, NewArgs, attachment_edit, media_new, upload,
 };
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
@@ -53,7 +54,7 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
-use hyscribe_render::permalinks::home_path;
+use hyscribe_render::permalinks::{self, home_path};
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -302,7 +303,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        Admin {
+        let mut admin = Admin {
             caps,
             reads,
             site,
@@ -324,7 +325,11 @@ impl<'a> Admin<'a> {
             files: RefCell::default(),
             made: RefCell::default(),
             shared: None,
+        };
+        for kind in admin.own_types() {
+            admin.caps.register_post_type(&kind.name, kind.caps);
         }
+        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.
@@ -505,6 +510,24 @@ impl ActionSite for Admin<'_> {
 impl MenuUser for Admin<'_> {
     fn can(&self, cap: &str) -> bool {
         self.caps.has_cap(self, cap, &[])
+    }
+    fn own_types(&self) -> Vec<OwnType> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let taxonomies = running.request.taxonomies();
+        let types = running.request.post_types();
+        types
+            .into_iter()
+            .map(|(name, args)| {
+                let own = taxonomies
+                    .iter()
+                    .filter(|taxonomy| taxonomy.object_types.contains(&name))
+                    .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
+                    .collect();
+                OwnType::registered(&name, &args, own)
+            })
+            .collect()
     }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
@@ -714,6 +737,10 @@ impl BarSite for Admin<'_> {
         let avatar =
             hyscribe_render::user_avatar(&|name| self.reads.reads.option(name), &self.user, size);
         String::from_utf8_lossy(&avatar).into_owned()
+    }
+    fn archive_link(&self, post_type: &str) -> Option<String> {
+        let link = permalinks::post_type_archive_link(&self.reads.reads, post_type)?;
+        Some(String::from_utf8_lossy(&link).into_owned())
     }
     fn site_icon(&self, size: i64) -> Option<Vec<u8>> {
         hyscribe_admin::media::site_icon_url(self, size)
@@ -938,7 +965,7 @@ impl PostsSite for Admin<'_> {
         self.caps.has_cap(self, cap, &[Value::Int(id)])
     }
     fn permalink(&self, post: &Post) -> String {
-        let link = hyscribe_render::permalinks::permalink(&self.reads.reads, post);
+        let link = permalinks::permalink(&self.reads.reads, post);
         String::from_utf8_lossy(&link).into_owned()
     }
     fn clock(&self) -> (Zone, i64) {
@@ -1795,6 +1822,14 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut named = 0;
     let mut alone = false;
     let mut vars = HashMap::new();
+    // The extensions' taxonomies, which `WP_Query` filters by through their
+    // query variable, or `taxonomy` with `term`.
+    let own: Vec<OwnTaxonomy> = admin
+        .own_types()
+        .into_iter()
+        .flat_map(|kind| kind.taxonomies)
+        .collect();
+    let mut chosen: Vec<(String, String)> = Vec::new();
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
@@ -1804,7 +1839,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                 list.status = String::from_utf8(value.clone()).ok()?;
             }
             (Key::String(key), Value::String(value)) if key == b"post_type" => {
-                list.post_type = PostType::named(value)?;
+                list.post_type = PostType::named(value, admin.own_types())?;
                 alone = true;
             }
             (Key::String(key), Value::String(value)) if key == b"mode" => {
@@ -1835,6 +1870,29 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                         }
                         vars.insert(name, value);
                     }
+                }
+            }
+            // `taxonomy` with `term`, which `WP_Query` filters by.
+            (Key::String(key), Value::String(value)) if key == b"taxonomy" || key == b"term" => {
+                let value = String::from_utf8(value.clone()).ok()?;
+                vars.insert(String::from_utf8_lossy(key).into_owned(), value);
+            }
+            // An extension taxonomy's query variable: one slug; lists and
+            // paths of terms are not ported.
+            (Key::String(key), Value::String(value))
+                if own
+                    .iter()
+                    .any(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key)) =>
+            {
+                let value = String::from_utf8(value.clone()).ok()?;
+                if value.contains(['+', ',', '/']) {
+                    return None;
+                }
+                if !is_empty_string(value.as_bytes()) {
+                    let taxonomy = own
+                        .iter()
+                        .find(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key))?;
+                    chosen.push((taxonomy.name.clone(), value));
                 }
             }
             (Key::String(key), Value::String(value)) if key == b"orderby" || key == b"order" => {
@@ -1887,6 +1945,19 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         }
     }
     list.base = named == 0 || named == 1 && alone;
+    // `taxonomy` with `term` of an extension's taxonomy filters as its query
+    // variable does.
+    let own_taxonomy = vars
+        .get("taxonomy")
+        .cloned()
+        .filter(|taxonomy| own.iter().any(|t| t.name == *taxonomy));
+    if let Some(taxonomy) = own_taxonomy {
+        vars.remove("taxonomy");
+        let term = vars.remove("term").unwrap_or_default();
+        if !is_empty_string(term.as_bytes()) {
+            chosen.push((taxonomy, term));
+        }
+    }
     if !vars.is_empty() {
         let (query, resolved) = admin
             .reads
@@ -1911,6 +1982,30 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         {
             list.cat = term.id.to_string();
         }
+    }
+    for (taxonomy, slug) in chosen {
+        let terms = admin.reads.reads.wait(admin.site.db.find_terms(
+            &[(
+                taxonomy.clone(),
+                hyscribe_render::formatting::sanitize_title(slug.as_bytes()),
+            )],
+            &[],
+        ));
+        let found = terms.into_iter().map(|(_, term)| term.id).collect();
+        // `include_children` of a hierarchical taxonomy.
+        let found = match own.iter().find(|t| t.name == taxonomy) {
+            Some(own) if own.hierarchical => {
+                let tree = admin.site.options.get(&format!("{taxonomy}_children"));
+                let tree = tree.and_then(|tree| hyscribe_phpser::decode(tree).ok());
+                crate::query::with_children(&tree.unwrap_or(Value::Null), found)
+            }
+            _ => found,
+        };
+        list.filters.terms.push(hyscribe_model::TermFilter {
+            taxonomy,
+            terms: found,
+            exclude: false,
+        });
     }
     Some(list)
 }

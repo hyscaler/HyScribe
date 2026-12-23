@@ -26,6 +26,9 @@ struct Fake {
 }
 
 impl MenuUser for Fake {
+    fn own_types(&self) -> Vec<crate::own_types::OwnType> {
+        Vec::new()
+    }
     fn can(&self, cap: &str) -> bool {
         Role(if self.role.is_empty() {
             "administrator"
@@ -59,6 +62,9 @@ impl MenuUser for Fake {
 }
 
 impl BarSite for Fake {
+    fn archive_link(&self, _: &str) -> Option<String> {
+        None
+    }
     fn home_url(&self) -> String {
         format!("{}/", self.home)
     }

@@ -583,13 +583,12 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
     for call in calls {
         assert!(logged.contains(&call), "{call} {logged:?}");
     }
-    let kept = r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}} as {"public":true} ["ext_cat [5,\"Shoes\"]"]"#;
+    let kept = r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}} as {"public":true,"show_in_menu":false} ["ext_cat [5,\"Shoes\"]"]"#;
     assert!(logged.contains(&kept.to_string()), "{logged:?}");
     // A user who may not assign its terms inserts the post without them.
     site.set_option("ext_hooks", "visitor");
     shop_round(&request);
-    let skipped =
-        r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}} as {"public":true} []"#;
+    let skipped = r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}} as {"public":true,"show_in_menu":false} []"#;
     assert!(site.logged().contains(&skipped.to_string()));
     Ok(())
 }

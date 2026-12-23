@@ -2,6 +2,8 @@
 
 //! `WP_List_Table`: the parts every admin list shares.
 
+use std::borrow::Cow;
+
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
@@ -33,22 +35,48 @@ pub fn views(heading: &str, views: &[View]) -> String {
     )
 }
 
-/// A view's link as `get_views_links()` makes it.
-fn view_link(view: &View) -> String {
-    let current = if view.current {
-        " class=\"current\" aria-current=\"page\""
-    } else {
-        ""
-    };
+/// Each of `views` as `get_views()` answers it: its class and its link.
+pub fn view_links(views: &[View]) -> Vec<(String, String)> {
+    views
+        .iter()
+        .map(|view| {
+            let current = if view.current {
+                " class=\"current\" aria-current=\"page\""
+            } else {
+                ""
+            };
+            (
+                view.class.clone(),
+                format!(
+                    "<a href=\"{}\"{current}>{}</a>",
+                    esc_link(&view.url),
+                    view.label
+                ),
+            )
+        })
+        .collect()
+}
+
+/// `views()` of `links` by their classes, as the filter on them left them,
+/// with its screen reader `heading`; nothing for none.
+pub fn view_items(heading: &str, links: &[(String, String)]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
     format!(
-        "<a href=\"{}\"{current}>{}</a>",
-        esc_link(&view.url),
-        view.label
+        "<h2 class='screen-reader-text'>{}</h2>{}",
+        esc_html(heading.as_bytes()),
+        view_ul(links)
     )
 }
 
-/// The `<li>` of each of `links`, keyed by class, in their list.
-fn list_of(links: &[(String, String)]) -> String {
+/// The links of `views()`, in their list.
+pub fn view_list(views: &[View]) -> String {
+    view_ul(&view_links(views))
+}
+
+/// `links` by their classes in the list of `views()`.
+fn view_ul(links: &[(String, String)]) -> String {
     let items: Vec<String> = links
         .iter()
         .map(|(class, link)| format!("\t<li class='{class}'>{link}"))
@@ -57,15 +85,6 @@ fn list_of(links: &[(String, String)]) -> String {
         "<ul class='subsubsub'>\n{}</li>\n</ul>",
         items.join(" |</li>\n")
     )
-}
-
-/// The links of `views()`, in their list.
-pub fn view_list(views: &[View]) -> String {
-    let links: Vec<(String, String)> = views
-        .iter()
-        .map(|view| (view.class.clone(), view_link(view)))
-        .collect();
-    list_of(&links)
 }
 
 /// The string entries of a filter's answer that is a list, each key as the
@@ -95,11 +114,11 @@ pub(crate) fn listed_strings(answer: Value) -> Option<Vec<(String, String)>> {
 /// them: nothing when the filter leaves none.
 pub fn filtered_views(screen: &str, heading: &str, views: &[View]) -> String {
     let links = Value::Array(
-        views
-            .iter()
-            .map(|view| {
-                let class = Key::String(view.class.clone().into_bytes());
-                (class, Value::String(view_link(view).into_bytes()))
+        view_links(views)
+            .into_iter()
+            .map(|(class, link)| {
+                let class = Key::String(class.into_bytes());
+                (class, Value::String(link.into_bytes()))
             })
             .collect(),
     );
@@ -110,11 +129,7 @@ pub fn filtered_views(screen: &str, heading: &str, views: &[View]) -> String {
     );
     match listed_strings(answer) {
         None => self::views(heading, views),
-        Some(links) if links.is_empty() => String::new(),
-        Some(links) => format!(
-            "<h2 class='screen-reader-text'>{heading}</h2>{}",
-            list_of(&links)
-        ),
+        Some(links) => view_items(heading, &links),
     }
 }
 
@@ -184,7 +199,8 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
     }
     let id = esc_attr(format!("{input_id}-search-input").as_bytes());
     out.push_str(&format!(
-        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{label}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        esc_html(label.as_bytes()),
         esc_attr(query.as_bytes()),
         esc_attr(label.as_bytes())
     ));
@@ -194,23 +210,57 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
 /// `bulk_actions( $which )`: `actions` are values and labels; the bottom
 /// copy names its fields with a `2`.
 pub fn bulk_actions(which: &str, actions: &[(&str, &str)]) -> String {
+    let items: Vec<Bulk> = actions
+        .iter()
+        .map(|(value, label)| Bulk::Item((*value).into(), (*label).into()))
+        .collect();
+    bulk_menu(which, &items)
+}
+
+/// An entry of a bulk actions menu: an action, or a group of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bulk {
+    /// A value and its label.
+    Item(String, String),
+    /// An `optgroup`: its label and the actions in it.
+    Group(String, Vec<(String, String)>),
+}
+
+/// [`bulk_actions`] of entries that may be grouped, as `bulk_actions()` of
+/// `WP_List_Table` prints them.
+pub fn bulk_menu(which: &str, actions: &[Bulk]) -> String {
     if actions.is_empty() {
         return String::new();
     }
     let two = if which == "bottom" { "2" } else { "" };
-    let mut out = format!(
-        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
-    );
-    for (value, label) in actions {
-        let class = if *value == "edit" {
+    let option = |value: &str, label: &str| {
+        let class = if value == "edit" {
             " class=\"hide-if-no-js\""
         } else {
             ""
         };
-        out.push_str(&format!(
+        format!(
             "\t<option value=\"{}\"{class}>{label}</option>\n",
             esc_attr(value.as_bytes())
-        ));
+        )
+    };
+    let mut out = format!(
+        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
+    );
+    for action in actions {
+        match action {
+            Bulk::Item(value, label) => out.push_str(&option(value, label)),
+            Bulk::Group(label, items) => {
+                out.push_str(&format!(
+                    "\t<optgroup label=\"{}\">\n",
+                    esc_attr(label.as_bytes())
+                ));
+                for (value, label) in items {
+                    out.push_str(&option(value, label));
+                }
+                out.push_str("\t</optgroup>\n");
+            }
+        }
     }
     out.push_str(&format!(
         "</select>\n<input type=\"submit\" name=\"bulk_action\" id=\"doaction{two}\" class=\"button action button-compact\" value=\"Apply\"  />\n"
@@ -316,7 +366,8 @@ pub fn months_dropdown(months: &[(u32, u32)], m: &str, filter_label: &str) -> St
         return String::new();
     }
     let mut out = format!(
-        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{filter_label}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        esc_html(filter_label.as_bytes()),
         selected("0" == m)
     );
     for (year, month) in months {
@@ -367,7 +418,10 @@ pub fn pagination(
     let more = pages > 1;
     let mut out = String::new();
     if which == "top" && more {
-        out.push_str(&format!("<h2 class='screen-reader-text'>{heading}</h2>"));
+        out.push_str(&format!(
+            "<h2 class='screen-reader-text'>{}</h2>",
+            esc_html(heading.as_bytes())
+        ));
     }
     let items = if total == 1 { "item" } else { "items" };
     let page_url = |page: Option<u64>| {
@@ -454,13 +508,13 @@ pub struct Column {
 /// `abbr` and caption, and its order in the initial view if sorted by it.
 pub struct Sort {
     /// The `orderby` value.
-    pub orderby: &'static str,
+    pub orderby: Cow<'static, str>,
     /// Sorted descending first.
     pub desc_first: bool,
     /// The heading's `abbr`.
-    pub abbr: &'static str,
+    pub abbr: Cow<'static, str>,
     /// The table's caption when sorted by it.
-    pub caption: &'static str,
+    pub caption: Cow<'static, str>,
     /// `asc` or `desc` when the initial view sorts by it.
     pub initial: Option<&'static str>,
 }
@@ -484,7 +538,7 @@ fn current<'a>(columns: &'a [Column], order: &Order<'a>) -> (&'a str, &'a str) {
         None => columns
             .iter()
             .filter_map(|column| column.sort.as_ref())
-            .find_map(|sort| sort.initial.map(|initial| (sort.orderby, initial)))
+            .find_map(|sort| sort.initial.map(|initial| (sort.orderby.as_ref(), initial)))
             .unwrap_or(("", direction)),
     }
 }
@@ -588,7 +642,9 @@ pub fn table_description(columns: &[Column], order: &Order) -> String {
     columns
         .iter()
         .filter_map(|column| column.sort.as_ref())
-        .find(|sort| sort.orderby == current && !sort.caption.is_empty())
+        // A column without a caption ends the search, as in PHP.
+        .find(|sort| sort.caption.is_empty() || sort.orderby == current)
+        .filter(|sort| !sort.caption.is_empty())
         .map_or_else(String::new, |sort| {
             let direction = if direction == "asc" {
                 "Ascending."
@@ -632,7 +688,7 @@ const SPECIAL_COLUMNS: [&str; 8] = [
 ];
 
 /// `render_screen_options()` of a list: a box for each column but the
-/// special and primary ones, `hidden` ones unchecked, the number per
+/// special and unnamed ones, `hidden` ones unchecked, the number per
 /// page saved as `option`, then `view_mode`'s fields.
 pub fn screen_options(
     columns: &[Column],
@@ -644,7 +700,8 @@ pub fn screen_options(
 ) -> String {
     let labels: String = columns
         .iter()
-        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()) && !column.primary)
+        .filter(|column| !SPECIAL_COLUMNS.contains(&column.key.as_str()))
+        .filter(|column| !hyscribe_phpser::is_empty_string(column.label.as_bytes()))
         .map(|column| {
             let key = column.key.as_str();
             let checked = if hidden.iter().any(|h| h == key) {

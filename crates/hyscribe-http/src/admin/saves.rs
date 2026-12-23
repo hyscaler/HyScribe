@@ -121,6 +121,8 @@ pub(crate) trait Acting: ActionSite {
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
     }
+    /// The names of the post types the extensions registered.
+    fn own_post_types(&self) -> Vec<String>;
     /// The form of a widget of the class `base` with its number and
     /// instance, or the class's template; none where it is not ported.
     fn widget_form(
@@ -153,6 +155,10 @@ impl Acting for Admin<'_> {
         running
             .map(|running| running.theme.registered().1)
             .unwrap_or_default()
+    }
+    fn own_post_types(&self) -> Vec<String> {
+        let own = hyscribe_admin::menu::MenuUser::own_types(self);
+        own.into_iter().map(|kind| kind.name).collect()
     }
     fn widget_form(
         &self,
@@ -418,8 +424,8 @@ fn post_row(admin: &Admin, asked: &Asked, id: u64) -> String {
     let fresh = Admin::new(&reads, site, admin.user.clone());
     let field = |name| lookup(asked.post, name).map_or_else(Vec::new, Value::to_php_string);
     let kind = match &field("screen")[..] {
-        b"edit-page" => PAGE,
-        _ => POST,
+        b"edit-page" => &PAGE,
+        _ => &POST,
     };
     let filter = text(&field("post_status"));
     let excerpt = field("post_view") == b"excerpt";

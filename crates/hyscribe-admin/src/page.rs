@@ -454,6 +454,10 @@ pub struct Extras<'a> {
     /// What the screen prints after the footer scripts, in place of the
     /// emoji detection script it removes.
     pub footer: Option<&'a str>,
+    /// The screen's options and markup, made after the header's hooks have
+    /// run, as the screen's own file builds them after `admin-header.php`,
+    /// in place of the page's.
+    pub late: Option<&'a dyn Fn() -> (String, String)>,
 }
 
 /// [`admin_page`] with what `extras` adds.
@@ -463,6 +467,17 @@ pub fn admin_page_with(
     browser: &Browser,
     extras: &Extras,
 ) -> Option<String> {
+    let menu = page_menu(site, &page.screen)?;
+    Some(page_with_menu(site, page, browser, extras, menu))
+}
+
+/// The menu that admitted this screen, kept so its hooks run only once.
+pub(crate) struct PageMenu {
+    look: Look,
+    html: String,
+}
+
+pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu> {
     // A missing child of an embedded theme has its parent's `theme.json`.
     let parent = site.template() == site.active_theme().slug();
     let look = if has_block_theme(site) {
@@ -470,7 +485,17 @@ pub fn admin_page_with(
     } else {
         Look::Classic(parent)
     };
-    let menu = admin_menu(site, &page.screen, look)?;
+    let html = admin_menu(site, screen, look)?;
+    Some(PageMenu { look, html })
+}
+
+pub(crate) fn page_with_menu(
+    site: &dyn PageSite,
+    page: &Page,
+    browser: &Browser,
+    extras: &Extras,
+    PageMenu { look, html: menu }: PageMenu,
+) -> String {
     let urls: &dyn Urls = site;
     let scheme = scheme(&site.admin_color().unwrap_or_default());
     let mut assets = Assets::new();
@@ -579,7 +604,13 @@ pub fn admin_page_with(
     html.push_str("<div id=\"wpcontent\">\n\n\t\t");
     html.push_str(&admin_bar(site, browser, page.view));
     html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
-    html.push_str(&screen_meta(page));
+    let late = extras.late.map(|late| late());
+    let (options, content) = late
+        .as_ref()
+        .map_or((page.screen_options, page.content), |(options, content)| {
+            (options.as_str(), content.as_str())
+        });
+    html.push_str(&screen_meta(page, options));
     for hook in ["admin_notices", "all_admin_notices"] {
         html.push_str(&String::from_utf8_lossy(&do_action_printing(
             hook,
@@ -587,9 +618,9 @@ pub fn admin_page_with(
             Vec::new(),
         )));
     }
-    html.push_str(page.content);
+    html.push_str(content);
     html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
-    Some(clean_links(&html))
+    clean_links(&html)
 }
 
 /// The styles `wp_prefetch_admin_assets()` fetches ahead for the block
@@ -974,7 +1005,7 @@ fn body(
 }
 
 /// `WP_Screen::render_screen_meta()`, with the screen's own options.
-fn screen_meta(page: &Page) -> String {
+fn screen_meta(page: &Page, screen_options: &str) -> String {
     let mut out = format!(
         "\t\t<div id=\"screen-meta\" class=\"metabox-prefs\">\n\n\t\t\t<div id=\"contextual-help-wrap\" class=\"{}\" tabindex=\"-1\" aria-label=\"Contextual Help Tab\">\n\t\t\t\t<div id=\"contextual-help-back\"></div>\n\t\t\t\t<div id=\"contextual-help-columns\">\n\t\t\t\t\t<div class=\"contextual-help-tabs\">\n\t\t\t\t\t\t<ul>\n\t\t\t\t\t\t",
         if page.sidebar.is_empty() {
@@ -1013,13 +1044,13 @@ fn screen_meta(page: &Page) -> String {
         classes = "help-tab-content";
     }
     out.push_str("\t\t\t\t\t</div>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t");
-    out.push_str(page.screen_options);
+    out.push_str(screen_options);
     out.push_str("\t\t</div>\n\t\t");
-    if page.help.is_empty() && page.screen_options.is_empty() {
+    if page.help.is_empty() && screen_options.is_empty() {
         return out;
     }
     out.push_str("\t\t<div id=\"screen-meta-links\">\n\t\t");
-    if !page.screen_options.is_empty() {
+    if !screen_options.is_empty() {
         out.push_str("\t\t\t<div id=\"screen-options-link-wrap\" class=\"hide-if-no-js screen-meta-toggle\">\n\t\t\t<button type=\"button\" id=\"show-settings-link\" class=\"button button-compact show-settings\" aria-controls=\"screen-options-wrap\" aria-expanded=\"false\">Screen Options</button>\n\t\t\t</div>\n\t\t\t");
     }
     if !page.help.is_empty() {

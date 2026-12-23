@@ -481,7 +481,10 @@ pub fn grants() -> Grants {
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename",
+             cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
+             manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
+             manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
+             bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
@@ -493,7 +496,9 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts",
+             comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts \
+             manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
+             restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box",
         ),
         sensitive: names(
             "map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment",
@@ -505,7 +510,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
-            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc",
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon",
         ),
         core_posts: names("page"),
         post_writes: names("rest page"),

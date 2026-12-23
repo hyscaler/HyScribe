@@ -8,6 +8,8 @@ Last updated: 2026-12-23
 
 **The MVP is met (9.1, 2026-11-20, at `54a73e35`, [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).** Every criterion of GOALS.md passes, and CI ran them all on that commit (checks, coverage, package, switch-back, screenshots, fuzz). CI now runs for a release tag and by hand; the same gates run before every merge.
 
+- [x] Plugin post lists use the registered capabilities for access, private rows and counts, row actions and Add New in the list, menu and toolbar. [Extensions](docs/EXTENSIONS.md) lists the actions hs-admin refuses.
+
 **Block templates from extensions (2026-12-22).** A plugin's `register_block_template()` (SDK 0.9, a grant of its own, at most 64 templates of 256 KiB each, in its own namespace) adds templates a block theme serves after the site's saved templates and the theme's files, and the template routes list and answer them as PHP does (docs/EXTENSIONS.md). Not built: saving one as the site's own and the block template filters. A plugin's own template parts have a call of their own, `register_part`, with a separate permission, shown by `core/template-part` of its theme and in the template parts routes.
 
 **Personal data requests (2026-12-22).** Export Personal Data and Erase Personal Data carry a request out: core's exporters and its comments eraser page by page, the export file as WordPress 7.2 writes it, its link or mail, the completed status and the notice of an erasure, matched against 54 recorded steps of PHP with their rows, mails and files. Not built: adding, resending, completing by hand and deleting a request from the screens.

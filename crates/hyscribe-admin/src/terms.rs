@@ -506,12 +506,12 @@ fn editable_slug(slug: &[u8]) -> String {
 /// The list's columns, sorted as `get_sortable_columns()` sorts them; the
 /// name's caption says whether a tree is listed.
 fn columns(tree: bool) -> Vec<Column> {
-    let sort = |orderby, abbr, caption, initial| {
+    let sort = |orderby: &'static str, abbr: &'static str, caption: &'static str, initial| {
         Some(Sort {
-            orderby,
+            orderby: orderby.into(),
             desc_first: false,
-            abbr,
-            caption,
+            abbr: abbr.into(),
+            caption: caption.into(),
             initial,
         })
     };

@@ -104,6 +104,17 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Kept the REST template response's `plugin` lookup by slug: PHP 7.2's controller uses `WP_Block_Templates_Registry::get_by_slug()` for registered objects too, so two registrations of a slug name the first in that field
 - A request builds its registered block template list once and shares it through `Arc`, rather than cloning every template's content for each theme file, saved post and response field. Answers are unchanged
 
+## 2026-12-22: Permissions on plugin post lists
+
+- hs-admin checks each type's registered capabilities for the list, private items and counts, row actions and Add New. A role with only the type's permissions can open its list. An editor or administrator without them cannot.
+
+## 2026-12-22: The list screens of a plugin's post types
+
+- hs-admin now serves `edit.php?post_type=<type>` for a post type a plugin registers with a screen of its own (`show_ui`), and adds its menu after Comments or at its `menu_position`, as `wp-admin/menu.php` does, and the toolbar has its item under New and the link to its archive; its labels, supports, taxonomies and capability type decide the heading, links, columns, Quick Edit and Bulk Edit fields as in `WP_Posts_List_Table`. The term screens of a plugin's taxonomies are not served, so their menu links are left out
+- The list's hooks reach plugins under their WordPress names: `manage_posts_columns`, `manage_pages_columns`, `manage_{$post_type}_posts_columns`, `manage_edit-{$post_type}_columns`, `manage_{$post_type}_posts_custom_column`, `manage_edit-{$post_type}_sortable_columns`, `list_table_primary_column`, `post_row_actions`, `page_row_actions`, `bulk_actions-edit-{$post_type}`, `views_edit-{$post_type}`, `restrict_manage_posts`, `manage_posts_extra_tablenav`, `disable_months_dropdown`, `quick_edit_custom_box` and `bulk_edit_custom_box`. A column or action key that could leave its attribute is dropped
+- The Quick Edit and Bulk Edit rows of every list, posts and pages too, are now made from one port of `inline_edit()`
+- Tests: the lists of the test extension's types with and without its hooks, against PHP (`reference/admin-lists/golden.sh`)
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

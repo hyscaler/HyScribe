@@ -331,7 +331,7 @@ const PER_PAGE: [&str; 8] = [
 pub(super) fn options<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
-    _: &'a dyn Acting,
+    acting: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
         let form = lookup(asked.post, "wp_screen_options");
@@ -343,7 +343,7 @@ pub(super) fn options<'a>(
         let kind = name.replace("edit_", "").replace("_per_page", "");
         let (key, mapped) = if taxonomy_cap(&kind, "edit_terms").is_some() {
             (name.clone(), "edit_tags_per_page".to_string())
-        } else if post_type_exists(&kind) {
+        } else if post_type_exists(&kind) || acting.own_post_types().contains(&kind) {
             (name.clone(), "edit_per_page".to_string())
         } else {
             (name.replace('-', "_"), name.replace('-', "_"))

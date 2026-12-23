@@ -120,7 +120,7 @@ add_action(
 );
 // No links to the screens hs-admin answers 501 for (Add Theme, the Customizer,
 // a classic theme's site editor, its block widgets editor, menus, background
-// and header): the toolbar's nodes and the Appearance submenu's items, which
+// and header, and the term screens of a plugin's taxonomies): the toolbar's nodes and the Appearance submenu's items, which
 // the Themes screen's buttons are made from. The welcome panel's Customizer
 // link is printed whatever the filters say; its goldens leave it out in Rust.
 add_action(
@@ -143,6 +143,14 @@ add_action(
 			$block_widgets  = 'widgets.php' === $item[2] && wp_use_widgets_block_editor();
 			if ( $classic_editor || $block_widgets || in_array( $item[2], array( 'site-editor.php?p=/pattern', 'nav-menus.php', 'custom-header', 'custom-background' ), true ) || str_starts_with( $item[2], 'customize.php' ) ) {
 				unset( $submenu['themes.php'][ $at ] );
+			}
+		}
+		// Nor to the term screens of a plugin's taxonomies.
+		foreach ( $submenu as $parent => $items ) {
+			foreach ( $items as $at => $item ) {
+				if ( str_starts_with( $item[2], 'edit-tags.php?taxonomy=' ) && str_contains( $item[2], '&amp;post_type=' ) ) {
+					unset( $submenu[ $parent ][ $at ] );
+				}
 			}
 		}
 	},

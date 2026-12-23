@@ -2789,7 +2789,18 @@ async fn search_feeds_are_not_sorted_by_relevance() {
 /// cache, including when the first page is short enough to give the count.
 #[tokio::test]
 async fn a_repeated_search_reads_both_statements_from_the_cache() {
-    let site = fixture_site(None).await;
+    // The hits are counted for the database's site, which every test of the
+    // fixture shares: a scratch database held for the test is its own.
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let db = Db::connect(&config).await.unwrap();
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
     let _cache = hyscribe_testkit::cache::on(&site.db).await;
     let query = HashMap::from([("s".to_string(), "hello".to_string())]);
     let posts = post_query(&site, &query, false, vec![], false);

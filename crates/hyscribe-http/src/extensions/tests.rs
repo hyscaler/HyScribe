@@ -2768,7 +2768,8 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         None,
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
-    assert_eq!(next.await.unwrap(), None);
+    // Without a writer the `cron` option is read on the read connection.
+    assert_eq!(next.await.unwrap(), Some(4_102_444_800));
 }
 
 /// The cron, with the test extension active, runs its events as PHP's

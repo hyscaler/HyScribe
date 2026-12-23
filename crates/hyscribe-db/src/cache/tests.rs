@@ -1196,3 +1196,45 @@ fn a_hold_is_over_at_its_end() {
     edge::set(1_000_000_000 + HOLD);
     assert!(!service.waiting(posts));
 }
+
+/// A table is held while its count is over 0 and its end is ahead, and
+/// never for longer than a hold from now.
+#[test]
+fn a_table_is_held_only_while_counted_and_ahead() {
+    let now = 5_000;
+    let held = |count, end| {
+        let mut counts = Pending::default();
+        counts[0] = entry(count, end);
+        until_of(&counts, now)[0]
+    };
+    assert_eq!(held(1, now + 1), now + 1);
+    assert_eq!(held(1, now), 0);
+    assert_eq!(held(1, now - 1), 0);
+    assert_eq!(held(0, now + 1), 0);
+    assert_eq!(held(0, now), 0);
+    assert_eq!(held(1, now + HOLD + 1), now + HOLD);
+    assert_eq!(held(1, now + HOLD), now + HOLD);
+    assert_eq!(until_of(&Pending::default(), now), Until::default());
+}
+
+/// A stamp longer than the counts is of an unknown length, even though its
+/// first bytes could be read: every table is held for a hold from now.
+#[test]
+fn a_stamp_of_another_length_holds_every_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    let now = 7_000;
+    let size = size_of::<Pending>();
+    let mut counts = Pending::default();
+    counts[0] = entry(1, now + 1);
+    let mut bytes = counts.as_flattened().to_vec();
+    bytes.push(0);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(observe(&path, now).1, [now + HOLD; Table::ALL.len()]);
+    std::fs::write(&path, &bytes[..size - 1]).unwrap();
+    assert_eq!(observe(&path, now).1, [now + HOLD; Table::ALL.len()]);
+    std::fs::write(&path, &bytes[..size]).unwrap();
+    let until = observe(&path, now).1;
+    assert_eq!(until[0], now + 1);
+    assert_eq!(until[1], 0);
+}

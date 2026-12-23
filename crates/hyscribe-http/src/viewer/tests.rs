@@ -11,7 +11,7 @@ use crate::tests::private_views::site;
 async fn a_status_an_extension_registered_shows_a_post_to_nobody() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

@@ -10,7 +10,7 @@ use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
 use crate::actions::do_action;
-use crate::{Error, now};
+use crate::{Error, Read, now};
 
 mod meta;
 mod sanitize;
@@ -73,32 +73,7 @@ fn option_name(name: &str) -> Result<Option<&str>, Error> {
 /// the site URL, the URL options lose their trailing slashes, and `home`
 /// and `siteurl` are the configuration's when it sets them (`WP_HOME`).
 pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbError> {
-    if let Some(url) = write.configured(name) {
-        return Ok(Value::String(url.as_bytes().to_vec()));
-    }
-    let raw = match write.option_value(name).await? {
-        Some(raw) if name == "home" && raw.is_empty() => write.option_value("siteurl").await?,
-        raw => raw,
-    };
-    let Some(mut raw) = raw else {
-        return Ok(Value::Bool(false));
-    };
-    if [
-        "siteurl",
-        "home",
-        "category_base",
-        "tag_base",
-        "wp_random_base",
-    ]
-    .contains(&name)
-    {
-        let end = raw
-            .iter()
-            .rposition(|b| !b"/\\".contains(b))
-            .map_or(0, |i| i + 1);
-        raw.truncate(end);
-    }
-    Ok(stored(&raw))
+    Read::Action(write).get_option(name).await
 }
 
 /// `get_user_option( $option, $user )`: the user's meta under the site's
@@ -109,16 +84,55 @@ pub async fn get_user_option(
     user: u64,
     option: &str,
 ) -> Result<Value, DbError> {
-    if write.user(user).await?.is_none() {
-        return Ok(Value::Bool(false));
-    }
-    for key in [format!("{}{option}", write.prefix()), option.to_string()] {
-        let values = get_metadata(write, Meta::User, user, &key).await?;
-        if let Some(value) = values.into_iter().next() {
-            return Ok(value);
+    Read::Action(write).get_user_option(user, option).await
+}
+
+impl Read<'_, '_> {
+    /// The option as WordPress returns it, including URL normalization.
+    pub async fn get_option(&mut self, name: &str) -> Result<Value, DbError> {
+        if let Self::Action(write) = self
+            && let Some(url) = write.configured(name)
+        {
+            return Ok(Value::String(url.as_bytes().to_vec()));
         }
+        let raw = match self.option_value(name).await? {
+            Some(raw) if name == "home" && raw.is_empty() => self.option_value("siteurl").await?,
+            raw => raw,
+        };
+        let Some(mut raw) = raw else {
+            return Ok(Value::Bool(false));
+        };
+        if [
+            "siteurl",
+            "home",
+            "category_base",
+            "tag_base",
+            "wp_random_base",
+        ]
+        .contains(&name)
+        {
+            let end = raw
+                .iter()
+                .rposition(|b| !b"/\\".contains(b))
+                .map_or(0, |i| i + 1);
+            raw.truncate(end);
+        }
+        Ok(stored(&raw))
     }
-    Ok(Value::Bool(false))
+
+    /// The site-specific user option, falling back to the global one.
+    pub async fn get_user_option(&mut self, user: u64, option: &str) -> Result<Value, DbError> {
+        if !self.user_exists(user).await? {
+            return Ok(Value::Bool(false));
+        }
+        for key in [format!("{}{option}", self.prefix()), option.to_string()] {
+            let values = self.get_metadata(Meta::User, user, &key).await?;
+            if let Some(value) = values.into_iter().next() {
+                return Ok(value);
+            }
+        }
+        Ok(Value::Bool(false))
+    }
 }
 
 /// `update_user_option( $user, $option, $value, $global )`: the meta under

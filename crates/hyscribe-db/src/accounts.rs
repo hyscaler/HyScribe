@@ -337,6 +337,7 @@ impl Accounts {
                 let db = Db {
                     pool,
                     prefix,
+                    charset: self.config.charset.clone(),
                     site: crate::cache::Site::of(&self.config),
                     killer,
                 };

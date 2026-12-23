@@ -453,13 +453,13 @@ impl Host {
         if let Some((_, reason)) = origin.and_then(|origin| origin.revoked) {
             return Err(Fault::Revoked(reason));
         }
-        let (component, pre) = Component::new(&self.engine, package.wasm)
-            .and_then(|component| {
-                let pre = self.linker.instantiate_pre(&component);
-                pre.map(|pre| (component, pre))
-            })
-            .map_err(refused)?;
+        let component = Component::new(&self.engine, package.wasm).map_err(refused)?;
         let types = component.component_type();
+        let names = types.imports(&self.engine).map(|(name, _)| name);
+        if let Some(fault) = newer_sdk(names, package.sdk) {
+            return Err(fault);
+        }
+        let pre = self.linker.instantiate_pre(&component).map_err(refused)?;
         let mut imports = types.imports(&self.engine).map(|(name, _)| name);
         if let Some(name) = imports.find(|name| !of_sdk(name, package.sdk)) {
             return Err(Fault::Refused(format!(
@@ -621,6 +621,35 @@ impl Prepared {
 /// An SDK import's interface and version.
 fn sdk_import(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix(SDK).and_then(|name| name.split_once('@'))
+}
+
+/// Wasmtime has validated the import names. Print only the numeric version,
+/// never an interface name or build metadata supplied by the component.
+pub(crate) fn newer_sdk<'a>(imports: impl Iterator<Item = &'a str>, sdk: &str) -> Option<Fault> {
+    let release = |version: &str| {
+        let mut parts = version.split('.');
+        Some((
+            parts.next()?.parse::<u64>().ok()?,
+            parts.next()?.parse::<u64>().ok()?,
+        ))
+    };
+    let versions = imports.filter_map(|name| {
+        let (_, version) = sdk_import(name)?;
+        let mut parts = version.split(['.', '-', '+']);
+        let patch = parts.nth(2)?.parse::<u64>().ok()?;
+        Some((release(version)?, patch))
+    });
+    let (built, patch) = versions.max()?;
+    let latest = crate::manifest::SDK.last()?;
+    let version = format!("{}.{}.{patch}", built.0, built.1);
+    let why = if built > release(latest)? {
+        format!("built for SDK {version}, this HyScribe supports up to SDK {latest}")
+    } else if built > release(sdk)? {
+        format!("built for SDK {version}, the manifest declares SDK {sdk}")
+    } else {
+        return None;
+    };
+    Some(Fault::Refused(why))
 }
 
 /// Whether an import is the SDK's interface `interface`, any version.

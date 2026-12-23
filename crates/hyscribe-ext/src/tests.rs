@@ -522,6 +522,10 @@ impl Site for TestSite {
     fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
         self.note(format!("asset {call:?}"));
         match call {
+            hyscribe_ext::AssetCall::Localize(_, _, data) => {
+                assert!(matches!(data, Value::Object { .. }));
+                Ok(Value::Bool(true))
+            }
             hyscribe_ext::AssetCall::Is(_, handle, _) => {
                 fails(handle)?;
                 Ok(Value::Bool(handle == "ext-a"))
@@ -2981,11 +2985,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     let Err(Fault::Refused(why)) = host.load(package) else {
         panic!("a 0.6 component loaded as 0.1");
     };
-    assert!(why.starts_with("hyscribe:sdk/"), "{why}");
-    assert!(
-        why.ends_with("@0.9.0 is not of SDK 0.1, which its manifest names"),
-        "{why}"
-    );
+    assert_eq!(why, "built for SDK 0.9.0, the manifest declares SDK 0.1");
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks@0.20.0", "0.2"));
     assert!(!extension::of_sdk("hyscribe:sdk/hooks", "0.2"));
@@ -2993,9 +2993,51 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     Ok(())
 }
 
+#[test]
+fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().unwrap();
+    let refusal = |version, sdk| {
+        let wasm = importing(version, "unknown");
+        let package = Package {
+            kind: manifest::Kind::Plugin,
+            sdk,
+            slug: "ext",
+            wasm: &wasm,
+            grants: Grants::default(),
+            limits: Limits::default(),
+            folder: folder.path(),
+        };
+        host.load(package).err()
+    };
+    for version in ["0.10.1", "1.0.0"] {
+        let why = format!("built for SDK {version}, this HyScribe supports up to SDK 0.9");
+        assert_eq!(refusal(version, "0.9"), Some(Fault::Refused(why)));
+    }
+    let why = "built for SDK 0.9.0, the manifest declares SDK 0.8";
+    assert_eq!(refusal("0.9.0", "0.8"), Some(Fault::Refused(why.into())));
+    let other = refusal("0.9.0", "0.9");
+    assert!(matches!(other, Some(Fault::Refused(why)) if !why.contains("built for SDK")));
+    let imports = [
+        "other:sdk/api@1.0.0",
+        "hyscribe:sdk/api",
+        "hyscribe:sdk/api@0.10.1",
+        "hyscribe:sdk/api@0.11.0",
+        "hyscribe:sdk/api@0.9.2",
+    ];
+    let why = "built for SDK 0.11.0, this HyScribe supports up to SDK 0.9";
+    let newer = extension::newer_sdk(imports.into_iter(), "0.9");
+    assert_eq!(newer, Some(Fault::Refused(why.into())));
+    let patch = ["hyscribe:sdk/api@0.9.1"];
+    assert_eq!(extension::newer_sdk(patch.into_iter(), "0.9"), None);
+    let old = ["hyscribe:sdk/api@0.8.0"];
+    assert_eq!(extension::newer_sdk(old.into_iter(), "0.9"), None);
+    Ok(())
+}
+
 /// A component that imports `name`, a function of no arguments answering
 /// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
-fn importing(version: &str, name: &str) -> Vec<u8> {
+pub(crate) fn importing(version: &str, name: &str) -> Vec<u8> {
     let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
     let text = |text: &str| sized(text.as_bytes());
     let case = |name| [text(name), vec![1, 0x73, 0]].concat();

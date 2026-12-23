@@ -53,21 +53,28 @@ impl JsonError {
 
 /// [`json_decode`], or the error PHP's scanner and parser stop at first.
 pub fn json_decode_checked(json: &[u8]) -> Result<Value, JsonError> {
-    decode_with(json, false)
+    decode_with(json, false, false)
+}
+
+/// Decodes JSON objects as `stdClass` so encoding the value preserves even
+/// an empty object and an object with consecutive numeric property names.
+pub fn json_decode_objects(json: &[u8]) -> Option<Value> {
+    decode_with(json, false, true).ok()
 }
 
 /// `json_decode( $json, null, 512, JSON_OBJECT_AS_ARRAY | JSON_INVALID_UTF8_SUBSTITUTE )`:
 /// as [`json_decode_checked`], a byte of a string that is not part of a valid
 /// UTF-8 sequence becoming U+FFFD, each byte on its own.
 pub fn json_decode_substituting(json: &[u8]) -> Result<Value, JsonError> {
-    decode_with(json, true)
+    decode_with(json, true, false)
 }
 
-fn decode_with(json: &[u8], substitute: bool) -> Result<Value, JsonError> {
+fn decode_with(json: &[u8], substitute: bool, objects: bool) -> Result<Value, JsonError> {
     let mut parser = Parser {
         src: json,
         pos: 0,
         substitute,
+        objects,
     };
     parser.whitespace();
     let value = parser.value(0)?;
@@ -87,6 +94,7 @@ struct Parser<'a> {
     pos: usize,
     /// `JSON_INVALID_UTF8_SUBSTITUTE`.
     substitute: bool,
+    objects: bool,
 }
 
 impl Parser<'_> {
@@ -136,7 +144,17 @@ impl Parser<'_> {
     fn value(&mut self, depth: usize) -> Parsed<Value> {
         match self.peek() {
             Some(b'{' | b'[') if depth + 1 >= JSON_MAX_DEPTH => Err(JsonError::DEPTH),
-            Some(b'{') => self.object(depth + 1),
+            Some(b'{') => {
+                let properties = self.object(depth + 1)?;
+                Ok(if self.objects {
+                    Value::Object {
+                        class: b"stdClass".to_vec(),
+                        properties,
+                    }
+                } else {
+                    Value::Array(properties)
+                })
+            }
             Some(b'[') => self.array(depth + 1),
             Some(b'"') => self.string().map(Value::String),
             Some(b't') => self.literal(b"true", Value::Bool(true)),
@@ -184,14 +202,14 @@ impl Parser<'_> {
         Ok(Value::Array(items))
     }
 
-    fn object(&mut self, depth: usize) -> Parsed<Value> {
+    fn object(&mut self, depth: usize) -> Parsed<Vec<(Key, Value)>> {
         self.pos += 1;
         self.whitespace();
         let mut entries: Vec<(Key, Value)> = Vec::new();
         // Where each key sits, so repeated keys stay linear.
         let mut index: HashMap<Key, usize> = HashMap::new();
         if self.peek() == Some(b'}') || self.peek() == Some(b']') {
-            return self.closes(b'}', b']').map(|_| Value::Array(entries));
+            return self.closes(b'}', b']').map(|_| entries);
         }
         // Every entry consumes input; the bound only rules out a hang.
         for _ in 0..self.src.len() {
@@ -199,7 +217,12 @@ impl Parser<'_> {
             if self.peek() != Some(b'"') {
                 return Err(self.unexpected());
             }
-            let key = Key::from_php_string(self.string()?);
+            let name = self.string()?;
+            let key = if self.objects {
+                Key::String(name)
+            } else {
+                Key::from_php_string(name)
+            };
             self.whitespace();
             if !self.eat(b':') {
                 return Err(self.unexpected());
@@ -216,7 +239,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(Value::Array(entries))
+        Ok(entries)
     }
 
     /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
@@ -576,6 +599,16 @@ fn encode_string(text: &[u8], flags: Flags, out: &mut Vec<u8>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_decoding_preserves_numeric_properties_and_empty_objects() {
+        let input = br#"[{},{"0":{"0":null},"1":[],"0":{"0":1}}]"#;
+        let value = json_decode_objects(input).unwrap();
+        let expected = br#"[{},{"0":{"0":1},"1":[]}]"#;
+        assert_eq!(json_encode(&value).unwrap(), expected);
+        assert_eq!(json_decode_objects(b"{"), None);
+        assert_eq!(json_decode_objects(b"0"), Some(Value::Int(0)));
+    }
 
     fn decode(json: &str) -> Option<Value> {
         json_decode(json.as_bytes())

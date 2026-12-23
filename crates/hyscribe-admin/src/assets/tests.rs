@@ -277,6 +277,28 @@ fn dependents_are_every_script_that_needs_a_handle() {
     assert!(assets.scripts.dependents("dashicons").is_empty());
 }
 
+#[test]
+fn localized_objects_keep_their_keys_and_script_escaping() {
+    let mut assets = Assets::new();
+    for (name, json) in [
+        ("nested", r#"{"0":{"0":null}}"#),
+        ("empty", "{}"),
+        ("list", r#"[{},[],{"0":"</script>"}]"#),
+        ("data", r#"{"0":true,"1":2,"2":"&amp;","3":[false]}"#),
+    ] {
+        let value = hyscribe_phpser::json_decode_objects(json.as_bytes()).unwrap();
+        assert!(assets.localize_script("jquery", name, &value));
+    }
+    let data = assets.scripts.data("jquery-core", "data").unwrap();
+    assert_eq!(
+        data.to_php_string(),
+        br#"var nested = {"0":{"0":null}};
+var empty = {};
+var list = [{},[],{"0":"\u003C/script\u003E"}];
+var data = {"0":"1","1":"2","2":"&","3":[false]};"#
+    );
+}
+
 /// An extension's helpers over the screen's queues (SDK 0.8): `jquery`'s
 /// data goes to `jquery-core`, localizing twice keeps the first data first,
 /// an unregistered script is refused, a registered handle of the request is
@@ -285,9 +307,10 @@ fn dependents_are_every_script_that_needs_a_handle() {
 #[test]
 fn helpers_answer_over_the_screen_s_queues() {
     let mut assets = Assets::new();
-    assert!(!assets.localize_script("unregistered", "o", &[]));
-    assert!(assets.localize_script("jquery", "first", &[]));
-    assert!(assets.localize_script("jquery", "second", &[]));
+    let list = Value::Array(Vec::new());
+    assert!(!assets.localize_script("unregistered", "o", &list));
+    assert!(assets.localize_script("jquery", "first", &list));
+    assert!(assets.localize_script("jquery", "second", &list));
     let data = assets.scripts.data("jquery-core", "data").unwrap();
     let data = String::from_utf8(data.to_php_string()).unwrap();
     assert!(data.starts_with("var first = "), "{data}");

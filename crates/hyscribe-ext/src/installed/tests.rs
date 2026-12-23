@@ -197,6 +197,21 @@ fn lists_only_plugins_in_their_own_folders() {
 }
 
 #[test]
+fn installing_a_newer_component_names_both_sdks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let component = crate::tests::importing("0.10.0", "unknown");
+    let bytes = zip(&[
+        (manifest::FILE, MANIFEST.as_bytes(), false),
+        (COMPONENT, &component, false),
+    ]);
+    let error = install((&plugins, &packages), &bytes, Vouch::Unsigned).unwrap_err();
+    assert!(error.contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9"));
+    assert_eq!(entries(&plugins), [LOCK]);
+    assert!(!packages.exists());
+}
+
+#[test]
 fn refuses_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (plugins, packages) = folders(dir.path());

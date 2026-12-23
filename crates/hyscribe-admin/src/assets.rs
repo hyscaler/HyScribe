@@ -484,7 +484,7 @@ impl Assets {
     /// `wp_localize_script( $handle, $object_name, $l10n )` of an array:
     /// its scalars decoded as `html_entity_decode()` does, the script's
     /// data gaining `var $object_name = …;`; false for an unregistered handle.
-    pub fn localize_script(&mut self, handle: &str, name: &str, l10n: &[(Key, Value)]) -> bool {
+    pub fn localize_script(&mut self, handle: &str, name: &str, l10n: &Value) -> bool {
         let handle = if handle == "jquery" {
             "jquery-core"
         } else {
@@ -493,14 +493,20 @@ impl Assets {
         if self.scripts.item(handle).is_none() {
             return false;
         }
-        let decode = |value: &Value| match value {
-            Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_) => {
-                Value::String(html_entity_decode_quotes(&value.to_php_string()))
+        let mut decoded = l10n.clone();
+        if let Value::Array(entries)
+        | Value::Object {
+            properties: entries,
+            ..
+        } = &mut decoded
+        {
+            for (_, value) in entries {
+                if let Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_) = value {
+                    *value = Value::String(html_entity_decode_quotes(&value.to_php_string()));
+                }
             }
-            other => other.clone(),
-        };
-        let decoded = l10n.iter().map(|(key, value)| (key.clone(), decode(value)));
-        let json = json_encode_localized(&Value::Array(decoded.collect())).unwrap_or_default();
+        }
+        let json = json_encode_localized(&decoded).unwrap_or_default();
         let mut script = format!("var {name} = ").into_bytes();
         script.extend(json);
         script.push(b';');

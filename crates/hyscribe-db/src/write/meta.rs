@@ -271,16 +271,43 @@ impl Write<'_> {
     ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
         let query = self.sql(meta.statements().object_meta).bind(object);
         let rows = self.rows(query).await?;
-        rows.iter()
-            .map(|row| {
-                let mut c = Columns::new(row);
-                let key = c.bytes("meta_key");
-                let value = row
-                    .cell("meta_value")
-                    .map(|(_, value)| value.map(<[u8]>::to_vec));
-                let value = c.keep(value);
-                c.finish((key, value))
-            })
-            .collect()
+        metadata(&rows)
     }
+}
+
+impl crate::Db {
+    /// The metadata cache rows in ID order, including NULLs. A user's
+    /// complete set can include secrets, so keep it out of the shared cache.
+    pub async fn object_meta(
+        &self,
+        meta: Meta,
+        object: u64,
+    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>, DbError> {
+        let sql = Sql::new(meta.statements().object_meta).and(object);
+        let rows = self.fetch(sql, false).await?;
+        metadata(&rows)
+    }
+
+    /// The autoload flag that determines whether a transient can expire.
+    pub async fn option_autoload(&self, name: &str) -> Result<Option<String>, DbError> {
+        let sql = Sql::new("SELECT autoload FROM {prefix}options WHERE option_name = ? LIMIT 1");
+        let row = sql.and(name).optional(self).await?;
+        Ok(row.map(|row| super::text(&row, "autoload")))
+    }
+}
+
+type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+
+fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let key = c.bytes("meta_key");
+            let value = row
+                .cell("meta_value")
+                .map(|(_, value)| value.map(<[u8]>::to_vec));
+            let value = c.keep(value);
+            c.finish((key, value))
+        })
+        .collect()
 }

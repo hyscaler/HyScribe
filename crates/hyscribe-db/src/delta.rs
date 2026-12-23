@@ -1044,6 +1044,13 @@ fn charset_collate(charset: &str) -> String {
     }
 }
 
+impl crate::Db {
+    /// The configured character set and collation on a read session.
+    pub fn charset_collate(&self) -> String {
+        charset_collate(&self.charset)
+    }
+}
+
 impl Writer {
     /// `$wpdb->get_charset_collate()` for the configured `DB_CHARSET`.
     pub fn charset_collate(&self) -> String {

@@ -403,6 +403,7 @@ fn post(row: &Record) -> Result<Post, DbError> {
 pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
+    charset: String,
     site: std::sync::Arc<cache::Site>,
     /// Where a statement past its time is killed from: `pool` itself, or an
     /// extension account's watchdog connection (ADR 0025).
@@ -419,6 +420,7 @@ impl Db {
             killer: pool.clone(),
             pool,
             prefix: config.prefix.clone(),
+            charset: config.charset.clone(),
             site: cache::Site::of(config),
         })
     }

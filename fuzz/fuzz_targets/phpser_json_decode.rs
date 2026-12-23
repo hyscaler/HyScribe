@@ -8,7 +8,10 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    if let Some(value) = hyscribe_phpser::json_decode(data) {
+    let objects = hyscribe_phpser::json_decode_objects(data);
+    let arrays = hyscribe_phpser::json_decode(data);
+    assert_eq!(objects.is_some(), arrays.is_some());
+    if let Some(value) = arrays {
         let encoded = hyscribe_phpser::encode(&value);
         // unserialize stops at a shallower depth than json_decode.
         if let Ok(decoded) = hyscribe_phpser::decode(&encoded) {

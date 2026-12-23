@@ -49,6 +49,16 @@ pub(crate) async fn update_term_count(
     post_count(write, tt_ids, Taxonomy::counted(taxonomy)).await
 }
 
+/// `wp_update_term_count()` of an extension's taxonomy, for the terms a
+/// post's status change counts.
+pub(crate) async fn update_registered_term_count(
+    write: &mut Write<'_>,
+    tt_ids: &[u64],
+    taxonomy: &Registered,
+) -> Result<(), DbError> {
+    count(write, tt_ids, TaxonomyRef::from(taxonomy)).await
+}
+
 /// `wp_update_term_count_now( $tt_ids, $taxonomy )`: the extension's
 /// `update_count_callback` where the taxonomy names one, else
 /// `_update_post_term_count()`.

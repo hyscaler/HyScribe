@@ -323,8 +323,8 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
-        let public = NewPost::Own(json(r#"{"public":true}"#), Vec::new());
-        let queried = NewPost::Own(json(r#"{"query_var":"x"}"#), Vec::new());
+        let public = NewPost::Own(json(r#"{"public":true}"#), Vec::new(), Vec::new());
+        let queried = NewPost::Own(json(r#"{"query_var":"x"}"#), Vec::new(), Vec::new());
         let posts = [
             online.insert_post(&draft, &queried),
             online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
@@ -341,7 +341,12 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let own = OwnType {
             name: "ext_item".into(),
             args: json(r#"{"public":true}"#),
-            taxonomies: vec!["ext_kind".into()],
+            taxonomies: vec![OwnTaxonomy {
+                name: "ext_kind".into(),
+                hierarchical: true,
+                object_types: vec!["ext_item".into()],
+                counter: None,
+            }],
             statuses: Vec::new(),
         };
         let id = *posts[2].as_ref().unwrap();
@@ -516,7 +521,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         statuses: Vec::new(),
     };
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
-    let new = NewPost::Own(own.args.clone(), Vec::new());
+    let new = NewPost::Own(own.args.clone(), own.taxonomies.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);

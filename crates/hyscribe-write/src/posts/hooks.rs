@@ -10,6 +10,7 @@ use hyscribe_phpser::{Value, unserialize};
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
 use super::{Context, Error, Kind, PostArgs, Result, date, fired, link, truthy};
+use crate::terms::Registered;
 use crate::{actions, cron};
 
 /// The ID `wp_get_post_parent_id()` gives, 0 for none.
@@ -148,6 +149,7 @@ pub(super) async fn transition(
     kind: Kind,
     (new, old): (&str, &str),
     (id, value): (u64, &Value),
+    own: &[Registered],
 ) -> Result<()> {
     let post = super::existing(write, id).await?;
     let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
@@ -167,6 +169,11 @@ pub(super) async fn transition(
             let terms = write.object_terms(id, name).await?;
             let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
             crate::terms::update_term_count(write, &tt_ids, name).await?;
+        }
+        for taxonomy in own {
+            let terms = write.object_terms(id, &taxonomy.name).await?;
+            let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
+            crate::terms::update_registered_term_count(write, &tt_ids, taxonomy).await?;
         }
     }
     // _wp_auto_add_pages_to_menu().

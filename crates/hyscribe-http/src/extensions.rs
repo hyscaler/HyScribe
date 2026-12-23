@@ -749,7 +749,7 @@ fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
 /// The post type an extension registered, as the post writes take it.
 fn own_type(own: &OwnType) -> Result<PostType, String> {
     let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
-    let post_type = post_type.with_taxonomies(own.taxonomies.clone());
+    let post_type = post_type.with_taxonomies(own.taxonomies.iter().map(registered).collect());
     Ok(post_type.with_statuses(own.statuses.clone()))
 }
 
@@ -1597,12 +1597,14 @@ impl hyscribe_ext::Site for Live {
         given(postarr, &mut args);
         let meta = meta_input(postarr);
         let post_type = match new {
-            NewPost::Own(registered, terms) => {
+            NewPost::Own(registered, taxonomies, terms) => {
                 let terms = terms
                     .iter()
                     .map(|(own, given)| (self::registered(own), given.clone()));
                 args.registered_terms = terms.collect();
-                Some(PostType::registered(&args.post_type, registered).map_err(failed)?)
+                let post_type = PostType::registered(&args.post_type, registered);
+                let taxonomies = taxonomies.iter().map(self::registered).collect();
+                Some(post_type.map_err(failed)?.with_taxonomies(taxonomies))
             }
             NewPost::Page => None,
         };

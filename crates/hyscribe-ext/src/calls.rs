@@ -1584,7 +1584,7 @@ fn own_type(
     Ok(OwnType {
         name: name.to_string(),
         args: args.clone(),
-        taxonomies: taxonomies.map(|taxonomy| taxonomy.name.clone()).collect(),
+        taxonomies: taxonomies.map(own_taxonomy_of).collect(),
         statuses: statuses.map(|(status, _)| status.clone()).collect(),
     })
 }
@@ -1627,10 +1627,8 @@ fn ported(
     if lookup(args, "default_term").is_some_and(|term| !term.is_empty()) {
         return unported("a taxonomy with a default term");
     }
-    let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
-    let counter = counter.map(|counter| counter.to_php_string());
-    let counter = counter.filter(|counter| counter != b"_update_post_term_count");
-    let counter = counter.map(|name| String::from_utf8_lossy(&name).into_owned());
+    let own = own_taxonomy_of(taxonomy);
+    let counter = own.counter.clone();
     // The callable's name is the action its callback is added on.
     let added = |name: &str| hooks.iter().any(|hook| hook.action && hook.hook == name);
     if counter.as_deref().is_some_and(|name| !added(name)) {
@@ -1646,13 +1644,22 @@ fn ported(
     let caps = lookup(args, "capabilities").and_then(Value::as_array);
     let assign = caps.and_then(|caps| lookup(caps, "assign_terms"));
     let assign = assign.map_or(b"edit_posts".to_vec(), Value::to_php_string);
-    let own = OwnTaxonomy {
+    Ok((own, String::from_utf8_lossy(&assign).into_owned()))
+}
+
+/// A taxonomy the extension registered as its term writes read it, its
+/// `update_count_callback` where it is not core's own.
+fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
+    let args = taxonomy.args.as_array().unwrap_or_default();
+    let counter = lookup(args, "update_count_callback").filter(|counter| !counter.is_empty());
+    let counter = counter.map(|counter| counter.to_php_string());
+    let counter = counter.filter(|counter| counter != b"_update_post_term_count");
+    OwnTaxonomy {
         name: taxonomy.name.clone(),
         hierarchical: lookup(args, "hierarchical").is_some_and(|value| !value.is_empty()),
         object_types: taxonomy.object_types.clone(),
-        counter,
-    };
-    Ok((own, String::from_utf8_lossy(&assign).into_owned()))
+        counter: counter.map(|name| String::from_utf8_lossy(&name).into_owned()),
+    }
 }
 
 /// A taxonomy of `tax_input` that is left out, as PHP leaves out one it does
@@ -1754,7 +1761,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         served(state, site.as_ref())?;
         meta_input(state, entries)?;
         let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
-        let new = NewPost::Own(own.args, terms);
+        let new = NewPost::Own(own.args, own.taxonomies, terms);
         wrote(state);
         return site.insert_post(&postarr, &new).map_err(failed);
     }

@@ -53,7 +53,7 @@ pub struct OwnType {
     /// `$args`, decoded.
     pub args: Value,
     /// The taxonomies whose `$object_type` names it.
-    pub taxonomies: Vec<String>,
+    pub taxonomies: Vec<OwnTaxonomy>,
     /// The post statuses the extension registered, which its posts may have.
     pub statuses: Vec<String>,
 }
@@ -76,9 +76,10 @@ pub struct OwnTaxonomy {
 /// The new post a `posts.insert` writes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NewPost {
-    /// Of a type the extension registered, with `$args`, and the terms of
-    /// its own taxonomies `tax_input` gives that the user may assign.
-    Own(Value, Vec<(OwnTaxonomy, Value)>),
+    /// Of a type the extension registered, with `$args`, the taxonomies
+    /// registered for it, and the terms of its own taxonomies `tax_input`
+    /// gives that the user may assign.
+    Own(Value, Vec<OwnTaxonomy>, Vec<(OwnTaxonomy, Value)>),
     /// A page, under `[capabilities] core_posts`.
     Page,
 }

@@ -648,7 +648,15 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
     // Only the status changed, as PHP changes it on the post it read.
     let status = (("publish", post.status.as_str()), post.post_type.as_str());
     let value = fired::saved_post(write, id, status, None).await?;
-    hooks::transition(write, ctx, kind, ("publish", &post.status), (id, &value)).await?;
+    hooks::transition(
+        write,
+        ctx,
+        kind,
+        ("publish", &post.status),
+        (id, &value),
+        &[],
+    )
+    .await?;
     fired::post_action(write, "edit_post", (id, &value), &[]);
     fired::saved(write, (id, &value), &post.post_type, true);
     fired::after_insert(write, (id, &value), true, Some(&post)).await?;
@@ -1030,7 +1038,8 @@ async fn store(
     }
     let status = (fields.status.as_str(), previous.as_str());
     let post = fired::saved_post(write, id, (status, &fields.post_type), template).await?;
-    hooks::transition(write, ctx, kind, status, (id, &post)).await?;
+    let own = registered.as_ref().map_or(&[][..], PostType::taxonomies);
+    hooks::transition(write, ctx, kind, status, (id, &post), own).await?;
     let update = before.is_some();
     if let Some(before) = &before {
         fired::post_action(write, "edit_post", (id, &post), &[]);

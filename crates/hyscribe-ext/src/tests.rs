@@ -629,7 +629,7 @@ impl Site for TestSite {
         let json = |value| String::from_utf8(hyscribe_phpser::json_encode(value).unwrap()).unwrap();
         let postarr = json(postarr);
         match new {
-            NewPost::Own(registered, terms) => {
+            NewPost::Own(registered, _, terms) => {
                 let terms = terms
                     .iter()
                     .map(|(own, terms)| format!("{} {}", own.name, json(terms)));
@@ -691,10 +691,8 @@ impl Site for TestSite {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
         let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
-        self.note(format!(
-            "update {postarr} of {} {:?}",
-            own.name, own.taxonomies
-        ));
+        let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
+        self.note(format!("update {postarr} of {} {kinds:?}", own.name));
         Ok(70)
     }
 

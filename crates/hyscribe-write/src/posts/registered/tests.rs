@@ -13,11 +13,21 @@ fn args(json: &str) -> Value {
     json_decode(json.as_bytes()).unwrap()
 }
 
+/// A flat taxonomy of the extension's, counted as core counts.
+fn taxonomy(name: &str) -> Registered {
+    Registered {
+        name: name.into(),
+        hierarchical: false,
+        object_types: Vec::new(),
+        counter: None,
+    }
+}
+
 /// Every database call of both steps can fail, and ends the insert.
 #[tokio::test]
 async fn database_errors_end_every_step() {
     let post_type = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
-    let post_type = post_type.with_taxonomies(vec!["ext_kind".into()]);
+    let post_type = post_type.with_taxonomies(vec![taxonomy("ext_kind")]);
     crate::tests::fails_at_each_step(
         async |_| (),
         async |w, ()| {
@@ -364,7 +374,7 @@ async fn registered_posts_change_as_their_own_type() {
     ));
     // Post 1 has a category, as a post of a type with that taxonomy.
     let post = PostType::registered("post", &args("{}")).unwrap();
-    let categorized = post.with_taxonomies(vec!["post_tag".into(), "category".into()]);
+    let categorized = post.with_taxonomies(vec![taxonomy("post_tag"), taxonomy("category")]);
     let termed = rolled_back(async |w, ctx| {
         wp_remove_registered_post(w, ctx, 1, Removal::Delete(true), &categorized).await
     });
@@ -433,4 +443,71 @@ async fn registered_terms_come_from_texts_and_lists() {
     })
     .await;
     assert_eq!(counted.unwrap(), (2, 2));
+}
+
+/// Records the count callbacks it is asked to run.
+#[derive(Default)]
+struct Counts(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Counts {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push(format!("{taxonomy} {callback} {}", tt_ids.len()));
+        true
+    }
+}
+
+/// A published insert counts the terms it set a second time as its status
+/// moves to publish, each taxonomy of the type by its own callback in the
+/// order registered, and one with no terms counts nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_counts_the_terms_of_each_taxonomy_of_the_type() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let seen = std::sync::Arc::new(Counts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    let kind = |name: &str, counter: Option<&str>| Registered {
+        name: name.into(),
+        hierarchical: false,
+        object_types: vec!["ext_item".into()],
+        counter: counter.map(Into::into),
+    };
+    let (first, second, empty) = (
+        kind("ext_first", Some("count_first")),
+        kind("ext_second", Some("count_second")),
+        kind("ext_empty", Some("count_empty")),
+    );
+    let post_type = PostType::registered("ext_item", &args("{}")).unwrap();
+    let post_type = post_type.with_taxonomies(vec![first.clone(), second.clone(), empty]);
+    hyscribe_model::hooks::within(Some(dispatch), async {
+        rolled_back(async |w, ctx| {
+            let mut given = item("publish", b"Counted");
+            let red = Value::String(b"Red".to_vec());
+            given.registered_terms = vec![(first, red.clone()), (second, red)];
+            let prepared = wp_insert_post_data(w, ctx, given, &post_type).await?;
+            wp_insert_registered_post(w, ctx, prepared, &[]).await
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+    let told = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(
+        told,
+        [
+            "ext_first count_first 1",
+            "ext_second count_second 1",
+            "ext_first count_first 1",
+            "ext_second count_second 1",
+        ]
+    );
 }

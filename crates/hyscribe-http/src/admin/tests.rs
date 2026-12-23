@@ -4256,7 +4256,7 @@ async fn export_holds_an_extension_s_post_types() {
 async fn the_admin_takes_the_modules_of_the_running_extension() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

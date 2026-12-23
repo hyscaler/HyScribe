@@ -160,8 +160,59 @@ pub fn get_term(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
 }
 
 /// `get_terms( $args )`, `$args` as JSON: `taxonomy` (`category`,
-/// `post_tag` or `post_format`), `hide_empty`, `number` from 1 to 1000,
-/// `offset`, `orderby`, `order` and `fields` (`all` or `ids`).
+/// `post_tag`, `post_format` or one an extension registered, each under
+/// `[taxonomies] read`), `hide_empty`, `number` from 1 to 1000, `offset`,
+/// `orderby`, `order`, `parent`, `include` (at most 1000 term IDs) and
+/// `fields` (`all` or `ids`).
 pub fn get_terms(args: &str) -> Result<Value, SdkError> {
     context::get("get_terms", &[Value::Json(args.into())])
+}
+
+/// An answer that is a `bool`.
+fn flag(answer: Result<Value, SdkError>) -> Result<bool, SdkError> {
+    match answer? {
+        Value::Bool(flag) => Ok(flag),
+        other => Err(SdkError::Failed(format!("{other:?} is no bool"))),
+    }
+}
+
+/// `taxonomy_exists( $taxonomy )` of a taxonomy under `[taxonomies] read`.
+pub fn taxonomy_exists(taxonomy: &str) -> Result<bool, SdkError> {
+    flag(context::get("taxonomy_exists", &[taxonomy.into()]))
+}
+
+/// `get_taxonomy( $taxonomy )` of a taxonomy under `[taxonomies] read`: its
+/// `name`, `label`, `singular_name`, `object_type`, `hierarchical`,
+/// `publicly_queryable` and `_builtin`, or `Value::Bool( false )` for none.
+pub fn get_taxonomy(taxonomy: &str) -> Result<Value, SdkError> {
+    context::get("get_taxonomy", &[taxonomy.into()])
+}
+
+/// `get_taxonomies( $args, $output )`, `$args` as JSON, of the taxonomies
+/// under `[taxonomies] read` and its own: filtered by `object_type` (a
+/// list of post types), `hierarchical`, `publicly_queryable` and
+/// `_builtin`; `output` is `names` (an object of each name by itself, as
+/// PHP's array is keyed) or `objects`, which [`get_taxonomy`] describes, by
+/// name.
+pub fn get_taxonomies(args: &str, output: &str) -> Result<Value, SdkError> {
+    let args = [Value::Json(args.into()), output.into()];
+    context::get("get_taxonomies", &args)
+}
+
+/// `get_object_taxonomies( $object_type, $output )`: the taxonomies of a
+/// post type under `[taxonomies] read` and its own: a list of names, or the
+/// objects [`get_taxonomies`] gives, by name.
+pub fn get_object_taxonomies(object_type: &str, output: &str) -> Result<Value, SdkError> {
+    context::get(
+        "get_object_taxonomies",
+        &[object_type.into(), output.into()],
+    )
+}
+
+/// `get_term_by( $field, $value, $taxonomy )` of `slug` (a string) or `id`
+/// (a term ID): the term as [`get_term`] gives it, `Value::Bool( false )`
+/// for none.
+pub fn get_term_by(field: &str, value: &Value, taxonomy: &str) -> Result<Value, SdkError> {
+    let args = [field.into(), value.clone(), taxonomy.into()];
+    context::get("get_term_by", &args)
 }

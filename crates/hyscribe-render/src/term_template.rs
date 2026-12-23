@@ -142,6 +142,13 @@ fn term_args(archive: Option<&Archive>, query: &Value) -> Option<TermArgs> {
     Some(args)
 }
 
+/// `is_taxonomy_hierarchical()` for a taxonomy an extension registered.
+fn registered_hierarchical(site: &dyn Site, taxonomy: &str) -> bool {
+    let own = site.taxonomies().iter();
+    own.into_iter()
+        .any(|own| own.name == taxonomy && own.hierarchical)
+}
+
 /// `is_taxonomy_hierarchical()` for the taxonomies core registers.
 fn hierarchical(taxonomy: &str) -> bool {
     taxonomy == "category"
@@ -178,7 +185,8 @@ pub fn get_terms(site: &dyn Site, args: &TermArgs) -> Vec<Term> {
 /// [`get_terms`] with each term's key in PHP's array: a hierarchical query
 /// keeps the list's keys where it drops unused terms or cuts to `number`.
 pub fn keyed_terms(site: &dyn Site, args: &TermArgs) -> Vec<(usize, Term)> {
-    let hierarchical = hierarchical(&args.taxonomy);
+    let hierarchical =
+        hierarchical(&args.taxonomy) || registered_hierarchical(site, &args.taxonomy);
     // A negative parent or `child_of` is in no `_get_term_hierarchy()`, or
     // no term's parent; one without children finds none below.
     // 'parent' overrides 'child_of'.

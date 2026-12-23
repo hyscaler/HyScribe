@@ -168,6 +168,12 @@ add_action(
 		}
 		if ( get_option( 'ext_catalog' ) ) {
 			hyscribe_test_catalog();
+		} elseif ( isset( $_GET['ext_reads'] ) ) {
+			// The taxonomies the extension registers in its `init`, listed
+			// by the reads (`ext_reads`) only, as other requests do not ask.
+			register_taxonomy( 'ext_kind', 'ext_item' );
+			register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
+			register_taxonomy( 'ext_odd', 'ext_item', array( 'default_term' => 'none' ) );
 		}
 		if ( 'taxonomies' === get_option( 'ext_init' ) ) {
 			hyscribe_test_init_taxonomies();
@@ -3130,7 +3136,139 @@ function hyscribe_test_reads( $group ) {
 		);
 		return array_map( 'url_to_postid', $urls );
 	}
+	// The taxonomies the extension's manifest reads, as the host lists them.
+	$readable = function ( $taxonomies ) {
+		$own = array( 'ext_kind', 'ext_kind_named_far_too_long_for_wp', 'ext_product_cat', 'ext_product_tag', 'ext_cat_plain', 'ext_cat_off', 'ext_flat_path', 'ext_cat', 'ext_odd' );
+		return array_intersect_key( $taxonomies, array_flip( array_merge( array( 'category', 'post_tag' ), $own ) ) );
+	};
+	$taxonomy = function ( $taxonomy ) {
+		return $taxonomy instanceof WP_Taxonomy ? array(
+			'name'               => $taxonomy->name,
+			'label'              => $taxonomy->label,
+			'singular_name'      => $taxonomy->labels->singular_name,
+			'object_type'        => $taxonomy->object_type,
+			'hierarchical'       => $taxonomy->hierarchical,
+			'publicly_queryable' => $taxonomy->publicly_queryable,
+			'_builtin'           => $taxonomy->_builtin,
+		) : false;
+	};
+	$by = function ( $field, $value, $taxonomy ) {
+		$term = get_term_by( $field, $value, $taxonomy );
+		return $term instanceof WP_Term ? hyscribe_test_terms( array( $term ) )[0] : false;
+	};
 	switch ( $group ) {
+		case 'taxonomies':
+			return array(
+				'exists'       => taxonomy_exists( 'category' ),
+				'tag'          => $taxonomy( get_taxonomy( 'post_tag' ) ),
+				'all'          => $readable( get_taxonomies() ),
+				'hierarchical' => $readable( get_taxonomies( array( 'hierarchical' => true ) ) ),
+				'builtin'      => array_map(
+					$taxonomy,
+					$readable(
+						get_taxonomies(
+							array(
+								'_builtin'    => true,
+								'object_type' => array( 'post' ),
+							),
+							'objects'
+						)
+					)
+				),
+				'own'          => $taxonomy( get_taxonomy( 'ext_product_cat' ) ),
+				'own_exists'   => taxonomy_exists( 'ext_product_tag' ),
+				'own_by_slug'  => $by( 'slug', 'child', 'ext_product_cat' ),
+				'of_post'      => array_values( array_intersect( get_object_taxonomies( 'post' ), array( 'category', 'post_tag' ) ) ),
+				'of_page'      => array_values( array_intersect( get_object_taxonomies( 'page' ), array( 'category', 'post_tag' ) ) ),
+				'of_product'   => array_values( array_intersect( get_object_taxonomies( 'ext_product' ), array( 'ext_product_cat', 'ext_product_tag', 'ext_cat_plain', 'ext_cat_off', 'ext_flat_path' ) ) ),
+				'by_slug'      => $by( 'slug', 'child', 'category' ),
+				'by_slug_up'   => $by( 'slug', 'CHILD', 'category' ),
+				'by_slug_pad'  => $by( 'slug', 'Child ', 'category' ),
+				'by_slug_none' => $by( 'slug', '', 'category' ),
+				'by_name'      => $by( 'name', 'Child', 'category' ),
+				'by_name_low'  => $by( 'name', 'child', 'category' ),
+				'by_name_up'   => $by( 'name', 'ALPHA', 'post_tag' ),
+				'by_name_spc'  => $by( 'name', 'Nope', 'category' ),
+				'by_name_kind' => $by( 'name', 'alpha', 'category' ),
+				'by_name_none' => $by( 'name', '', 'category' ),
+				'by_id'        => $by( 'id', 821, 'post_tag' ),
+				'by_id_up'     => $by( 'ID', 821, 'post_tag' ),
+				'by_term_id'   => $by( 'term_id', 812, 'category' ),
+				'unknown'      => $by( 'nope', 812, 'category' ),
+				'field_case'   => $by( 'Slug', 'child', 'category' ),
+				'field_case_id' => $by( 'Id', 812, 'category' ),
+				'other_kind'   => $by( 'id', 821, 'category' ),
+				'no_term'      => $by( 'slug', 'nope', 'category' ),
+				'included'     => $listed(
+					array(
+						'taxonomy'   => 'post_tag',
+						'hide_empty' => false,
+						'number'     => 10,
+						'include'    => array( 822, 821 ),
+						'orderby'    => 'include',
+					)
+				),
+			);
+		// What the manifest does not let it read: the host refuses each of
+		// these, a taxonomy that is none as one that is not named, so that
+		// no answer shows which taxonomies a site has.
+		case 'taxonomies-private':
+			return array(
+				'exists'        => taxonomy_exists( 'nav_menu' ),
+				'object'        => $taxonomy( get_taxonomy( 'nav_menu' ) ),
+				'by_slug'       => $by( 'slug', 'a', 'nav_menu' ),
+				'terms'         => $listed( array( 'taxonomy' => 'nav_menu' ) ),
+				'none_exists'   => taxonomy_exists( 'nope' ),
+				'none_object'   => $taxonomy( get_taxonomy( 'nope' ) ),
+				'none_by_slug'  => $by( 'slug', 'child', 'nope' ),
+			);
+		case 'capabilities':
+			return array(
+				'admin'          => user_can( 1, 'manage_options' ),
+				'administrator'  => user_can( 1, 'administrator' ),
+				'upper'          => user_can( 1, 'MANAGE_OPTIONS' ),
+				'author'         => user_can( 801, 'manage_options' ),
+				'writes'         => user_can( 801, 'edit_posts' ),
+				'reader'         => user_can( 802, 'edit_posts' ),
+				'reads'          => user_can( 802, 'read' ),
+				'editor'         => user_can( 803, 'manage_options' ),
+				'editor_others'  => user_can( 803, 'edit_others_posts' ),
+				'no_user'        => user_can( 999, 'read' ),
+				'user_zero'      => user_can( 0, 'read' ),
+				'own_post'       => user_can( 801, 'edit_post', 831 ),
+				'others_post'    => user_can( 802, 'edit_post', 831 ),
+				'admin_post'     => user_can( 1, 'delete_post', 831 ),
+				'editor_edit'    => user_can( 803, 'edit_post', 831 ),
+				'editor_delete'  => user_can( 803, 'delete_post', 831 ),
+				'editor_publish' => user_can( 803, 'publish_post', 831 ),
+				'editor_page'    => user_can( 803, 'edit_page', 834 ),
+				'author_page'    => user_can( 801, 'edit_page', 834 ),
+				'author_delete'  => user_can( 801, 'delete_post', 831 ),
+				'author_admins'  => user_can( 801, 'edit_post', 832 ),
+				'reader_read'    => user_can( 802, 'read_post', 831 ),
+				'reader_delete'  => user_can( 802, 'delete_post', 831 ),
+				'no_user_post'   => user_can( 999, 'edit_post', 831 ),
+				'no_post'        => user_can( 1, 'edit_post', 999 ),
+				'no_post_delete' => user_can( 1, 'delete_post', 999 ),
+				'no_post_read'   => user_can( 802, 'read_post', 999 ),
+				'edit_user'      => user_can( 1, 'edit_user', 801 ),
+				'edit_self'      => user_can( 801, 'edit_user', 801 ),
+				'edit_other'     => user_can( 801, 'edit_user', 802 ),
+				'editor_user'    => user_can( 803, 'edit_user', 802 ),
+				'delete_user'    => user_can( 1, 'delete_user', 802 ),
+				'delete_self'    => user_can( 801, 'delete_user', 801 ),
+				'promote_user'   => user_can( 1, 'promote_user', 802 ),
+				'promote_author' => user_can( 801, 'promote_user', 802 ),
+				'edit_no_user'   => user_can( 1, 'edit_user', 999 ),
+			);
+		// What PHP answers true and the host does not tell an extension: a
+		// post a visitor does not see, and the user's own words for it.
+		case 'capabilities-hidden':
+			return array(
+				'draft'     => user_can( 1, 'edit_post', 3 ),
+				'private'   => user_can( 1, 'read_post', 833 ),
+				'own_secret' => user_can( 801, 'edit_post', 833 ),
+			);
 		case 'links':
 			return array(
 				'post'       => get_permalink( 1 ),

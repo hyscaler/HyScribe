@@ -1110,6 +1110,12 @@ const NOT_HANDLED_TITLE: &str = "Not handled by HyScribe";
 /// Its message, HTML.
 const NOT_HANDLED: &str = "<p>HyScribe does not handle this request yet, so it changed nothing.</p><p>PHP WordPress handles it over the same database. See <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/not-supported.md\">what HyScribe does not support yet</a>.</p>";
 
+/// The page of a request HyScribe does not handle, in `wp_die()`'s look;
+/// an extension's `not_handled()` sends it too.
+pub(crate) fn not_handled_page() -> Vec<u8> {
+    hyscribe_admin::die::page_with_back_link(false, NOT_HANDLED_TITLE, NOT_HANDLED)
+}
+
 /// A `501` with nothing to say, the answer to what HyScribe does not
 /// handle yet, as a page in `wp_die()`'s look that says so, never cached
 /// (`nocache_headers()`): a browser shows it, where it saves an empty
@@ -1128,7 +1134,7 @@ async fn not_handled(request: axum::extract::Request, next: axum::middleware::Ne
     if scripts || response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
         return response;
     }
-    let page = hyscribe_admin::die::page_with_back_link(false, NOT_HANDLED_TITLE, NOT_HANDLED);
+    let page = not_handled_page();
     let headers = response.headers_mut();
     headers.remove(header::CONTENT_LENGTH);
     headers.insert(

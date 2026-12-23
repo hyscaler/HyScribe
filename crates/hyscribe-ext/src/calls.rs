@@ -4022,10 +4022,42 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             let site = state.site()?;
             read_grants(state, &name, &args)?;
             let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+            let listing = matches!(name.as_str(), "get_taxonomies" | "get_object_taxonomies");
             let call = ContextCall::Get(name, args);
-            site.context(&call, &readable).map_err(failed)
+            let answer = site.context(&call, &readable).map_err(failed)?;
+            Ok(match listing {
+                true => readable_taxonomies(state, answer),
+                false => answer,
+            })
         }
     }
+}
+
+/// The taxonomies of a list `get_taxonomies()` answers, a name each or
+/// their fields by name, that the manifest lets the extension read.
+fn readable_taxonomies(state: &State, answer: Value) -> Value {
+    let Value::Array(entries) = answer else {
+        return answer;
+    };
+    let named = |(key, value): &(Key, Value)| {
+        let name = match key {
+            Key::String(name) => name.clone(),
+            Key::Int(_) => value.to_php_string(),
+        };
+        let name = String::from_utf8_lossy(&name).into_owned();
+        state.grants.read_taxonomy(&name).is_ok()
+    };
+    let kept = entries.iter().filter(|entry| named(entry)).cloned();
+    // A list of names is renumbered, as `array_values()` keeps it a list.
+    let mut next = 0_i64;
+    let renumbered = kept.map(|(key, value)| match key {
+        Key::Int(_) => {
+            next += 1;
+            (Key::Int(next - 1), value)
+        }
+        key => (key, value),
+    });
+    Value::Array(renumbered.collect())
 }
 
 /// `plugins_url( $path, __FILE__ )`, `plugin_dir_url( __FILE__ )`,
@@ -4104,6 +4136,11 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
+        "taxonomy_exists" | "get_taxonomy" => taxonomy(args.first()),
+        "get_term_by" => taxonomy(args.get(2)),
+        // Each answer lists only the taxonomies it may read.
+        "get_taxonomies" | "get_object_taxonomies" => Ok(()),
+        "user_can" => state.grants.user_capabilities().map_err(denied),
         "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
             Some(b"login") => state.grants.users(true).map_err(denied),
             Some(b"email") if !state.grants.database.personal => {
@@ -4156,6 +4193,7 @@ const SIGNED: usize = 8 << 10;
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
 const UNGRANTED: &[&str] = &[
+    "not_handled_page",
     "get_permalink",
     "get_post_type_archive_link",
     "the_title_attribute",

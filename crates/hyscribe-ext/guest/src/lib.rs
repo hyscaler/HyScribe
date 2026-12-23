@@ -3644,6 +3644,11 @@ fn front_round() -> Answer {
 
 type Read = Result<Value, SdkError>;
 
+/// A bool as the JSON a line prints.
+fn boolean(is: bool) -> Value {
+    Value::Json(is.to_string())
+}
+
 /// A link, `false` for none as PHP answers it.
 fn linked(link: Result<Option<String>, SdkError>) -> Read {
     link.map(|link| link.map_or(Value::Bool(false), Value::Text))
@@ -3795,6 +3800,122 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ),
             ),
         ],
+        // The taxonomies the manifest reads (`category` and `post_tag`),
+        // and any user's capabilities, as `reference/plugins/hyscribe-test`
+        // prints them.
+        "taxonomies" => {
+            let by = |field: &str, value: Value, taxonomy: &str| {
+                reads::get_term_by(field, &value, taxonomy)
+            };
+            let text = |text: &str| Value::Text(text.into());
+            let mut lines = vec![
+                ("exists", reads::taxonomy_exists("category").map(boolean)),
+                ("tag", reads::get_taxonomy("post_tag")),
+                ("all", reads::get_taxonomies("{}", "names")),
+                ("hierarchical", reads::get_taxonomies(r#"{"hierarchical":true}"#, "names")),
+                ("builtin", reads::get_taxonomies(r#"{"_builtin":true,"object_type":["post"]}"#, "objects")),
+                ("own", reads::get_taxonomy("ext_product_cat")),
+                ("own_exists", reads::taxonomy_exists("ext_product_tag").map(boolean)),
+                ("own_by_slug", reads::get_term_by("slug", &text("child"), "ext_product_cat")),
+                ("of_post", reads::get_object_taxonomies("post", "names")),
+                ("of_page", reads::get_object_taxonomies("page", "names")),
+                ("of_product", reads::get_object_taxonomies("ext_product", "names")),
+            ];
+            let found = [
+                ("by_slug", by("slug", text("child"), "category")),
+                ("by_slug_up", by("slug", text("CHILD"), "category")),
+                ("by_slug_pad", by("slug", text("Child "), "category")),
+                ("by_slug_none", by("slug", text(""), "category")),
+                ("by_name", by("name", text("Child"), "category")),
+                ("by_name_low", by("name", text("child"), "category")),
+                ("by_name_up", by("name", text("ALPHA"), "post_tag")),
+                ("by_name_spc", by("name", text("Nope"), "category")),
+                ("by_name_kind", by("name", text("alpha"), "category")),
+                ("by_name_none", by("name", text(""), "category")),
+                ("by_id", by("id", Value::Int(821), "post_tag")),
+                ("by_id_up", by("ID", Value::Int(821), "post_tag")),
+                ("by_term_id", by("term_id", Value::Int(812), "category")),
+                ("unknown", by("nope", Value::Int(812), "category")),
+                ("field_case", by("Slug", text("child"), "category")),
+                ("field_case_id", by("Id", Value::Int(812), "category")),
+                ("other_kind", by("id", Value::Int(821), "category")),
+                ("no_term", by("slug", text("nope"), "category")),
+            ];
+            lines.extend(found);
+            lines.push((
+                "included",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":false,"number":10,"include":[822,821],"orderby":"include"}"#,
+                ),
+            ));
+            lines
+        }
+        // What the manifest does not let it read: PHP answers all of these.
+        "taxonomies-private" => vec![
+            ("exists", reads::taxonomy_exists("nav_menu").map(boolean)),
+            ("object", reads::get_taxonomy("nav_menu")),
+            ("by_slug", reads::get_term_by("slug", &Value::Text("a".into()), "nav_menu")),
+            ("terms", reads::get_terms(r#"{"taxonomy":"nav_menu"}"#)),
+            ("none_exists", reads::taxonomy_exists("nope").map(boolean)),
+            ("none_object", reads::get_taxonomy("nope")),
+            ("none_by_slug", reads::get_term_by("slug", &Value::Text("child".into()), "nope")),
+        ],
+        "capabilities" => {
+            let can = |user, capability: &str, args: &[Value]| {
+                hyscribe_sdk::users::user_can(user, capability, args).map(boolean)
+            };
+            let post = |id| [Value::Int(id)];
+            vec![
+                ("admin", can(1, "manage_options", &[])),
+                ("administrator", can(1, "administrator", &[])),
+                ("upper", can(1, "MANAGE_OPTIONS", &[])),
+                ("author", can(801, "manage_options", &[])),
+                ("writes", can(801, "edit_posts", &[])),
+                ("reader", can(802, "edit_posts", &[])),
+                ("reads", can(802, "read", &[])),
+                ("editor", can(803, "manage_options", &[])),
+                ("editor_others", can(803, "edit_others_posts", &[])),
+                ("no_user", can(999, "read", &[])),
+                ("user_zero", can(0, "read", &[])),
+                ("own_post", can(801, "edit_post", &post(831))),
+                ("others_post", can(802, "edit_post", &post(831))),
+                ("admin_post", can(1, "delete_post", &post(831))),
+                ("editor_edit", can(803, "edit_post", &post(831))),
+                ("editor_delete", can(803, "delete_post", &post(831))),
+                ("editor_publish", can(803, "publish_post", &post(831))),
+                ("editor_page", can(803, "edit_page", &post(834))),
+                ("author_page", can(801, "edit_page", &post(834))),
+                ("author_delete", can(801, "delete_post", &post(831))),
+                ("author_admins", can(801, "edit_post", &post(832))),
+                ("reader_read", can(802, "read_post", &post(831))),
+                ("reader_delete", can(802, "delete_post", &post(831))),
+                ("no_user_post", can(999, "edit_post", &post(831))),
+                ("no_post", can(1, "edit_post", &post(999))),
+                ("no_post_delete", can(1, "delete_post", &post(999))),
+                ("no_post_read", can(802, "read_post", &post(999))),
+                ("edit_user", can(1, "edit_user", &post(801))),
+                ("edit_self", can(801, "edit_user", &post(801))),
+                ("edit_other", can(801, "edit_user", &post(802))),
+                ("editor_user", can(803, "edit_user", &post(802))),
+                ("delete_user", can(1, "delete_user", &post(802))),
+                ("delete_self", can(801, "delete_user", &post(801))),
+                ("promote_user", can(1, "promote_user", &post(802))),
+                ("promote_author", can(801, "promote_user", &post(802))),
+                ("edit_no_user", can(1, "edit_user", &post(999))),
+            ]
+        }
+        // Posts a visitor does not see: PHP answers true to the administrator,
+        // and the host answers as it does for no post at all.
+        "capabilities-hidden" => {
+            let can = |user, capability: &str, id| {
+                hyscribe_sdk::users::user_can(user, capability, &[Value::Int(id)]).map(boolean)
+            };
+            vec![
+                ("draft", can(1, "edit_post", 3)),
+                ("private", can(1, "read_post", 833)),
+                ("own_secret", can(801, "edit_post", 833)),
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -4054,6 +4175,18 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &hyscribe_sdk::users::get_user_by_slug("a"),
         &hyscribe_sdk::users::get_user_by_login("a"),
         &hyscribe_sdk::users::get_user_by_email("a"),
+        &reads::taxonomy_exists("category"),
+        &reads::taxonomy_exists("nav_menu"),
+        &reads::get_taxonomy("ext_kind"),
+        &reads::get_taxonomy("nav_menu"),
+        &reads::get_term_by("slug", &Value::Text("a".into()), "category"),
+        &reads::get_term_by("slug", &Value::Text("a".into()), "nav_menu"),
+        &context::get("get_term_by", &[]),
+        &reads::get_taxonomies("{}", "names"),
+        &reads::get_taxonomies("{}", "objects"),
+        &reads::get_object_taxonomies("post", "names"),
+        &reads::get_object_taxonomies("text", "names"),
+        &hyscribe_sdk::users::user_can(1, "edit_posts", &[]),
     ])
 }
 

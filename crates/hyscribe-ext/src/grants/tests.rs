@@ -38,6 +38,7 @@ fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        capabilities_of_users: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         user_writes: set(&["nickname", "description"]),
         login_write: true,
@@ -883,7 +884,8 @@ fn lists_what_it_asks_for() {
         named(&listed, "Reads of users"),
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
-            "sign in names"
+            "sign in names",
+            "what any user may do"
         ]
     );
     assert_eq!(
@@ -1961,4 +1963,30 @@ fn no_grant_reaches_the_personal_data_requests() {
             assert_eq!(ours.is_ok(), open, "{key}: {ours:?}");
         }
     }
+}
+
+/// What a user other than the current one may do needs `[users]
+/// capabilities`, which no other grant of users gives.
+#[test]
+fn other_users_capabilities_need_their_grant() {
+    let with = Grants {
+        capabilities_of_users: true,
+        ..Grants::default()
+    };
+    assert_eq!(with.user_capabilities(), Ok(()));
+    let others = Grants {
+        profiles: true,
+        logins: true,
+        ..Grants::default()
+    };
+    let missing = Err("[users] capabilities is not in the manifest".to_string());
+    assert_eq!(others.user_capabilities(), missing);
+    assert_eq!(Grants::default().user_capabilities(), missing);
+    // The listing names it among the reads of users.
+    let listed = with.listed();
+    let users = listed
+        .iter()
+        .find(|(heading, _)| *heading == "Reads of users");
+    let words = vec!["what any user may do".to_string()];
+    assert_eq!(users.map(|(_, items)| items.clone()), Some(words));
 }

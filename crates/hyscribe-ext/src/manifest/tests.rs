@@ -598,6 +598,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[users]\ncapabilities = true\n",
+            "[users] capabilities",
+            ("0.8", "0.9"),
+        ),
+        (
             "[request]\nset_cookies = ['cart']\n",
             "[request] set_cookies",
             ("0.8", "0.9"),
@@ -774,4 +779,20 @@ fn init_reads_are_a_flag_of_sdk_0_9() {
     );
     let other = sdk(&plugin("[init]\nwrites = true\n"), "sdk = \"0.9\"");
     assert!(refused(&other).contains("writes"));
+}
+
+/// `[users] capabilities` is the grant `user_can()` of another user needs.
+#[test]
+fn users_capabilities_is_a_flag() {
+    let text = plugin("[users]\ncapabilities = true\n").replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(manifest.grants.capabilities_of_users);
+    assert!(!manifest.grants.profiles);
+    let text = plugin("").replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert!(
+        !Manifest::parse(text.as_bytes())
+            .unwrap()
+            .grants
+            .capabilities_of_users
+    );
 }

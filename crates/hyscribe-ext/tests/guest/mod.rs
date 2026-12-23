@@ -502,6 +502,7 @@ pub fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        capabilities_of_users: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         user_writes: names("user_nicename user_url first_name last_name nickname description"),
         login_write: true,

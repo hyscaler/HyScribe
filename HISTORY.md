@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Extensions discover taxonomies, check any user's capabilities and send the not handled page
+
+- Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug, name or ID, and finds none for any other field, as PHP does. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000
+- `user_can( $user_id, $capability )` answers for any user under a new grant, `[users] capabilities`, which the Permissions screen shows as a careful item, since what a user may do is private to them. It answers a yes or a no, false for a user that does not exist, and takes a post's ID for the post capabilities, answering as PHP does for a published post of a type the plugin may read and false, as for no post, for any other, so the answer never shows a draft, a private post or a post of another type is there, and a user's ID for `edit_user` and its kin; other capabilities that take an object are refused
+- `rewrite::not_handled()` and `ajax::not_handled()` end the request with HyScribe's own "Not handled by HyScribe" page as a never cached `501`, drawn by the host so its design can change without a port changing, for a script or a page alike
+- All three are SDK 0.9, which has not shipped, so the version stays; the WIT is unchanged
+- Tests: each call over the default install and over taxonomies a plugin registered, the grants and their refusals, the bounds, the grant's item and manifest version, and the page the host sends. The recordings against PHP of the new calls (`reference/reads/golden.sh`, groups `taxonomies` and `capabilities`) are made on a build machine with Docker
+
 ## 2026-12-22: Extensions insert comments of their own types and hear the user actions
 
 - An extension inserts a comment of a type its manifest lists under `[comments] types` (`comments.insert`, as `wp_insert_comment()` stores it) or a new one (`comments.new`, as `wp_new_comment()` takes it: the same duplicate and flood checks, the same sanitizing, held for moderation as PHP holds it), where its own post writes are served

@@ -69,6 +69,7 @@ fn every_grant_is_an_item() {
         "users.profiles",
         "users.logins",
         "users.queries",
+        "users.capabilities",
         "users.meta:ext_title",
         "users.write:nickname",
         "users.login_write",
@@ -217,6 +218,7 @@ fn marked() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        capabilities_of_users: true,
         user_meta: one(),
         user_writes: one(),
         login_write: true,
@@ -485,6 +487,10 @@ fn every_item_is_described() {
         ("Reads of users", "sign in names".into())
     );
     assert_eq!(
+        said("users.capabilities"),
+        ("Reads of users", "what any user may do".into())
+    );
+    assert_eq!(
         said("users.write:nickname"),
         ("User fields it writes", "nickname of any user".into())
     );
@@ -572,6 +578,7 @@ fn the_cautious_items() {
         "users.queries",
         "users.write:nickname",
         "users.login_write",
+        "users.capabilities",
         "database.personal",
         "templates.pages:ext_shop_page",
         "database.write:postmeta",
@@ -618,6 +625,7 @@ fn named_items_are_those_of_names() {
     assert!(!named("roles.editable:administrator"));
     assert!(named("roles.editable"));
     assert!(named("users.logins"));
+    assert!(named("users.capabilities"));
     assert!(named(HOOKS));
     assert!(named(LIMITS));
     assert!(!named("capabilities.options"));

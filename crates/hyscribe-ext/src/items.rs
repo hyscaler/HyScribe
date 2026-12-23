@@ -91,6 +91,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.logins", |g| &mut g.logins),
     ("users.queries", |g| &mut g.user_queries),
     ("users.login_write", |g| &mut g.login_write),
+    ("users.capabilities", |g| &mut g.capabilities_of_users),
     ("database.personal", |g| &mut g.database.personal),
     ("templates.theme_part", |g| &mut g.theme_part),
 ];
@@ -184,6 +185,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
     ("users.queries", "Lists of all users"),
+    ("users.capabilities", "Reads of users"),
     ("users.meta", "User meta it reads"),
     ("users.write", "User fields it writes"),
     ("users.login_write", "Sign in names it changes"),
@@ -244,6 +246,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+        "users.capabilities" => "what any user may do".into(),
         }
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
@@ -294,7 +297,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "hooks.sensitive" | "http.hosts" | "templates.pages" | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
-        "users.queries" | "users.write" | "users.login_write" => true,
+        "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "database.write" => crate::tables::core(name),
         "roles.copy_from" => {
             name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
@@ -469,6 +472,7 @@ fn every_field(grants: Grants, tables: Tables) {
         page_ids: _,
         theme_part: _,
         user_queries: _,
+        capabilities_of_users: _,
         user_meta: _,
         user_writes: _,
         login_write: _,

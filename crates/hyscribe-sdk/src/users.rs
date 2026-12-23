@@ -71,6 +71,20 @@ pub fn update_login(id: u64, login: &str) -> Result<Result<u64, alloc::string::S
     crate::sys::users::update_login(id, login)
 }
 
+/// `user_can( $user_id, $capability, ...$args )` for any user, under
+/// `[users] capabilities`: false for no such user. `args` is empty, or a
+/// post's ID for `edit_post`, `delete_post`, `read_post`, `publish_post`
+/// and the same of pages, of a post type the extension may read.
+pub fn user_can(user: u64, capability: &str, args: &[Value]) -> Result<bool, SdkError> {
+    let id = i64::try_from(user).unwrap_or(i64::MAX);
+    let mut asked = alloc::vec![Value::Int(id), Value::from(capability)];
+    asked.extend_from_slice(args);
+    match context::get("user_can", &asked)? {
+        Value::Bool(can) => Ok(can),
+        other => Err(SdkError::Failed(alloc::format!("{other:?} is no bool"))),
+    }
+}
+
 /// `wp_rand( $min, $max )`, each bound at most 4294967295 from 0.
 pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
     match context::get("wp_rand", &[Value::Int(min), Value::Int(max)])? {

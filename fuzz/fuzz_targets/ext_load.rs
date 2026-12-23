@@ -187,12 +187,6 @@ impl Site for Empty {
     fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn script_module(&self, _: &str, _: &ScriptModule) -> Result<(), String> {
-        Err("read only".into())
-    }
-    fn enqueue_script_module(&self, _: &str) -> Result<(), String> {
-        Err("read only".into())
-    }
     fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
         Err("read only".into())
     }

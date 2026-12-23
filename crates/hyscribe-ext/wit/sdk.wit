@@ -1380,6 +1380,7 @@ interface main-query {
     /// `posts_orderby`'s `ORDER BY` in place of core's, on it or
     /// `posts_clauses`: each column ascending when its flag is set.
     set-orderby: func(columns: list<tuple<string, bool>>) -> result<_, sdk-error>;
+}
 
 /// A file of a folder the manifest's `[capabilities] serve_folders` names,
 /// sent as the answer (0.9), as WooCommerce's download handler streams a
@@ -1402,6 +1403,7 @@ interface files {
     /// granted, `invalid` for one that is not a plain file there or a
     /// name or type with a line break or over 255 bytes.
     serve: func(path: string, filename: string, content-type: option<string>, inline: bool) -> result<_, sdk-error>;
+}
 
 /// `wp_get_image_editor()` (0.9), behind the manifest's `[capabilities]
 /// images`: the host reads a picture, makes the steps on it in order and

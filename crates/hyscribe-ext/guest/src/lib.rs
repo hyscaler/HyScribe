@@ -5508,8 +5508,6 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
 const FILTERS: &[(&str, Cb, i32, u32)] = &[
-
-const FILTERS: [(&str, Cb, i32, u32); 84] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),

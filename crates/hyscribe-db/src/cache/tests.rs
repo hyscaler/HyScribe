@@ -1116,3 +1116,84 @@ fn a_clock_set_back_holds_no_longer() {
     service.refresh();
     assert!(!service.unsettled());
 }
+
+/// The count and end of each table's mark in the stamp, in [`Table::ALL`]'s
+/// order.
+fn marks(dir: &Path) -> Vec<(u32, u64)> {
+    let bytes = std::fs::read(dir.join("stamp")).unwrap();
+    bytes
+        .chunks_exact(12)
+        .map(|mark| {
+            let mark: &[u8; 12] = mark.try_into().unwrap();
+            (count_of(mark), end_of(mark))
+        })
+        .collect()
+}
+
+/// The mark of the posts table in the stamp.
+fn posts_mark(dir: &Path) -> (u32, u64) {
+    let marks = marks(dir);
+    let at = Table::ALL
+        .iter()
+        .position(|t| posts_changes().tables.contains(*t));
+    marks[at.unwrap()]
+}
+
+wall!(counting);
+
+/// A mark made while the table is held counts one more and holds for the
+/// hold from the new mark; one made exactly when the hold ends starts again
+/// at 1.
+#[test]
+fn a_mark_while_held_counts_and_one_at_its_end_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, writer) = pair(dir.path(), counting::now);
+    let changes = posts_changes();
+    let start = 1_000_000_000;
+    writer.sending(&changes).unwrap();
+    assert_eq!(posts_mark(dir.path()), (1, start + HOLD));
+    counting::set(start + 1);
+    writer.sending(&changes).unwrap();
+    assert_eq!(posts_mark(dir.path()), (2, start + 1 + HOLD));
+    counting::set(start + 1 + HOLD);
+    writer.sending(&changes).unwrap();
+    assert_eq!(posts_mark(dir.path()), (1, start + 1 + 2 * HOLD));
+}
+
+wall!(healing);
+
+/// A stamp that cannot be told holds every table for the hold from the
+/// look that found it, and the tables a commit leaves alone keep that.
+#[test]
+fn an_unknown_stamp_holds_the_other_tables_for_the_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, writer) = pair(dir.path(), healing::now);
+    std::fs::write(dir.path().join("stamp"), "short").unwrap();
+    let changes = posts_changes();
+    writer.sending(&changes).unwrap();
+    let start = 1_000_000_000;
+    let marks = marks(dir.path());
+    assert_eq!(marks.len(), Table::ALL.len());
+    for (table, mark) in Table::ALL.into_iter().zip(marks) {
+        let held = changes.tables.contains(table);
+        assert_eq!(mark, (if held { 2 } else { 1 }, start + HOLD), "{table:?}");
+    }
+}
+
+wall!(edge);
+
+/// A hold counts as over at the instant it ends: a look at that instant
+/// waits for nothing, though the site last looked before.
+#[test]
+fn a_hold_is_over_at_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, writer) = pair(dir.path(), edge::now);
+    let posts = Tables::NONE.with(Table::Posts);
+    writer.sending(&posts_changes()).unwrap();
+    service.refresh();
+    assert!(service.waiting(posts));
+    edge::set(1_000_000_000 + HOLD - 1);
+    assert!(service.waiting(posts));
+    edge::set(1_000_000_000 + HOLD);
+    assert!(!service.waiting(posts));
+}

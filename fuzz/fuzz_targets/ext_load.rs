@@ -14,8 +14,8 @@ use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, ContextCall, DateCall, Extensions,
     Fault, Found, Grants, Host, Incoming, Kept, KeptCall, Limits, Message, NewPost, NotDone,
-    ObjectKind, Opened, Outgoing, OwnType, Package, Post, Removal, Request, SignedOn,
-    Site, Store, Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
+    ObjectKind, Opened, Outgoing, OwnType, Package, Post, Removal, Request, SignedOn, Site, Store,
+    Superglobals, TermCall, Termed, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;

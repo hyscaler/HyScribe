@@ -8080,16 +8080,11 @@ impl Plugin for Guest {
             let hierarchical = r#"{"hierarchical":true}"#;
             content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical)
                 .map_err(why)?;
-            // Taxonomies whose counts the extension's own callbacks make, as
-            // the plugin registers them in the activation that counts.
-            if switched().as_deref() == Some("counts") {
-                let tally = r#"{"update_count_callback":"ext_tally_count"}"#;
-                content::register_taxonomy("ext_tally", &["ext_note".into()], tally)
-                    .map_err(why)?;
-                let set = r#"{"update_count_callback":"ext_tally_set"}"#;
-                content::register_taxonomy("ext_tally_set", &["ext_note".into()], set)
-                    .map_err(why)?;
-            }
+            // Taxonomies whose counts the extension's own callbacks make.
+            let tally = r#"{"update_count_callback":"ext_tally_count"}"#;
+            content::register_taxonomy("ext_tally", &["ext_note".into()], tally).map_err(why)?;
+            let set = r#"{"update_count_callback":"ext_tally_set"}"#;
+            content::register_taxonomy("ext_tally_set", &["ext_note".into()], set).map_err(why)?;
             // One whose term writes are not ported, for its `tax_input`.
             let odd = r#"{"default_term":"none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;

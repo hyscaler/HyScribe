@@ -193,6 +193,8 @@ add_action(
 			// by the reads (`ext_reads`) only, as other requests do not ask.
 			register_taxonomy( 'ext_kind', 'ext_item' );
 			register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
+			register_taxonomy( 'ext_tally', 'ext_note', array( 'update_count_callback' => 'ext_tally_count' ) );
+			register_taxonomy( 'ext_tally_set', 'ext_note', array( 'update_count_callback' => 'ext_tally_set' ) );
 			register_taxonomy( 'ext_odd', 'ext_item', array( 'default_term' => 'none' ) );
 		}
 		if ( 'taxonomies' === get_option( 'ext_init' ) ) {

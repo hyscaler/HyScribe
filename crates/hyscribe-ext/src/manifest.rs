@@ -177,6 +177,7 @@ impl Manifest {
         let mut uploads = taken("uploads");
         let mut headers = taken("headers");
         let mut widgets = taken("widgets");
+        let mut post_statuses = taken("post_statuses");
         let mut templates = taken("templates");
         let mut init = taken("init");
         let mut comments = taken("comments");
@@ -277,6 +278,7 @@ impl Manifest {
                 hash_schemes: capabilities.names("hash_schemes"),
                 image_sizes: capabilities.names("image_sizes"),
                 widgets: widgets.names("registers"),
+                post_statuses: post_statuses.names("registers"),
                 templates: templates.names("own"),
                 template_pages: templates.names("pages"),
                 page_ids: std::collections::BTreeMap::new(),
@@ -323,6 +325,7 @@ impl Manifest {
             uploads,
             headers,
             widgets,
+            post_statuses,
             templates,
             init,
             comments,
@@ -413,6 +416,11 @@ impl Manifest {
             ("[comments] types", &self.grants.comment_types, COMMENTS),
             ("[users] write", &self.grants.user_writes, USER_WRITES),
             ("[widgets] registers", &self.grants.widgets, HEADERS),
+            (
+                "[post_statuses] registers",
+                &self.grants.post_statuses,
+                HEADERS,
+            ),
             ("[templates] own", &self.grants.templates, HEADERS),
             (
                 "[capabilities] block_templates",

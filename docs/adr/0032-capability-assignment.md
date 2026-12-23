@@ -87,6 +87,7 @@ Each item, refused:
 | `capabilities.images` | Each call of the image editor (SDK 0.9) answers `denied`; nothing is read or written |
 | `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `widgets.registers` | `widgets::register` of the `id_base` answers success and drops the registration; every saved `id_base-N` is skipped by `dynamic_sidebar()`, as PHP skips the widgets of a plugin that is not active |
+| `post_statuses.registers` | `content::register_post_status` of the name answers success and drops the registration, as PHP without the plugin has no such status |
 | `templates.own` | `plugin_templates::add` of the file answers success and drops it, so a `template_include` answer naming it leaves the theme's template, as PHP's loader includes the theme's when the plugin is not active |
 | `templates.theme_part` | `plugin_templates::theme_part` answers `denied`; a template that includes the theme's header and footer prints without them |
 | `capabilities.block_templates` | `register_block_template()` of the slug answers success and the template is not registered, so the theme's own template of the slug, or the next of the hierarchy, is served |

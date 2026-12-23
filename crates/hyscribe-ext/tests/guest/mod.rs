@@ -334,6 +334,9 @@ impl Site for Quiet {
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Ok(false)
     }
+    fn untrash_page(&self, _: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -487,7 +490,7 @@ pub fn grants() -> Grants {
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php \
@@ -515,7 +518,7 @@ pub fn grants() -> Grants {
         core_posts: names("page"),
         post_writes: names("rest page"),
         taxonomies: names(
-            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden",
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden ext_tally ext_tally_set",
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1 ext/store ext-batch/v1"),
@@ -579,6 +582,7 @@ pub fn grants() -> Grants {
         widgets: names(
             "ext_widget ext_w1 ext_w2 ext_w3 ext_w4 ext_w5 ext_w6 ext_w7 ext_w8 ext_w9 ext_w10 ext_w11 ext_w12 ext_w13 ext_w14 ext_w15 ext_w16",
         ),
+        post_statuses: names("ext_hold ext_closed"),
         templates: names("templates/ext-archive.php"),
         template_pages: names("ext_shop_page"),
         page_ids: std::collections::BTreeMap::new(),

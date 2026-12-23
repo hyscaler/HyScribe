@@ -183,6 +183,16 @@ pub async fn wp_untrash_post(
     untrash(write, ctx, (id, previous), None).await
 }
 
+/// `wp_untrash_post( $id )` of a page, to a draft: false for no such page;
+/// a post of another type is refused, as an extension's write of one is.
+pub async fn wp_untrash_page(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    match write.post(id).await? {
+        None => Ok(false),
+        Some(post) if post.post_type != "page" => Err(Error::Refused("invalid_post_type")),
+        Some(_) => untrash(write, ctx, (id, false), None).await,
+    }
+}
+
 /// [`wp_untrash_post`] of a post of a type `registered` describes where an
 /// extension registered it.
 pub(super) async fn untrash(
@@ -218,10 +228,22 @@ pub(super) async fn untrash(
         status_action(write, "untrashed_post", id, &trashed_from);
         return Ok(true);
     }
+    // Meta is writable by an extension: only a comment of this post that
+    // its trash left post-trashed comes back.
+    let trashed: Vec<u64> = write
+        .post_comments(id)
+        .await?
+        .into_iter()
+        .filter(|(_, approved)| approved == "post-trashed")
+        .map(|(comment, _)| comment)
+        .collect();
     let mut groups: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
     for (comment, status) in statuses.as_array().unwrap_or_default() {
         let comment = Value::String(comment.to_php_string()).to_int();
         let comment = u64::try_from(comment).unwrap_or(0);
+        if !trashed.contains(&comment) {
+            continue;
+        }
         let status = match status.to_php_string() {
             status if status == b"post-trashed" => b"0".to_vec(),
             status => status,

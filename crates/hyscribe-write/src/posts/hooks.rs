@@ -10,6 +10,7 @@ use hyscribe_phpser::{Value, unserialize};
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
 use super::{Context, Error, Kind, PostArgs, Result, date, fired, link, truthy};
+use crate::terms::Registered;
 use crate::{actions, cron};
 
 /// The ID `wp_get_post_parent_id()` gives, 0 for none.
@@ -83,8 +84,12 @@ fn one() -> Value {
     Value::String(b"1".to_vec())
 }
 
-/// `_delete_option_fresh_site()`.
-async fn fresh_site_is_used(write: &mut Write<'_>) -> Result<()> {
+/// `_delete_option_fresh_site()` on `hook` (`publish_post` or
+/// `publish_page`), unless an extension took it off there.
+async fn fresh_site_is_used(write: &mut Write<'_>, hook: &str) -> Result<()> {
+    if hyscribe_model::hooks::core_removed(hook, "_delete_option_fresh_site", 0) {
+        return Ok(());
+    }
     let zero = Value::String(b"0".to_vec());
     update_option(write, "fresh_site", &zero, Some(Autoload::Off)).await?;
     Ok(())
@@ -144,6 +149,7 @@ pub(super) async fn transition(
     kind: Kind,
     (new, old): (&str, &str),
     (id, value): (u64, &Value),
+    own: &[Registered],
 ) -> Result<()> {
     let post = super::existing(write, id).await?;
     let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
@@ -164,6 +170,11 @@ pub(super) async fn transition(
             let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
             crate::terms::update_term_count(write, &tt_ids, name).await?;
         }
+        for taxonomy in own {
+            let terms = write.object_terms(id, &taxonomy.name).await?;
+            let tt_ids: Vec<u64> = terms.into_iter().map(|(_, tt_id)| tt_id).collect();
+            crate::terms::update_registered_term_count(write, &tt_ids, taxonomy).await?;
+        }
     }
     // _wp_auto_add_pages_to_menu().
     if kind == Kind::Page
@@ -182,10 +193,10 @@ pub(super) async fn transition(
     actions::do_action(write, &typed, vec![id_value, value.clone(), text(old)]);
     match (new, kind) {
         ("publish", Kind::Post) => {
-            fresh_site_is_used(write).await?;
+            fresh_site_is_used(write, "publish_post").await?;
             publish_post(write, ctx, id, &post).await
         }
-        ("publish", Kind::Page) => fresh_site_is_used(write).await,
+        ("publish", Kind::Page) => fresh_site_is_used(write, "publish_page").await,
         // _future_post_hook().
         ("future", _) => {
             cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;

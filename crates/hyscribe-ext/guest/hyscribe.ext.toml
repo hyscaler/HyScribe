@@ -48,7 +48,7 @@ actions = [
   "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after", "comment_post",
+  "comment_form_logged_in_after", "comment_post", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
   "manage_ext_product_posts_custom_column", "manage_ext_coupon_posts_custom_column",
   "restrict_manage_posts", "quick_edit_custom_box", "bulk_edit_custom_box",
   "restrict_manage_users", "pre_get_posts",
@@ -88,6 +88,9 @@ sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_in
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]
 
+[post_statuses]
+registers = ["ext_hold", "ext_closed"]
+
 [templates]
 own = ["templates/ext-archive.php"]
 pages = ["ext_shop_page"]
@@ -113,7 +116,7 @@ read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
-write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd", "ext_brand", "ext_label", "ext_private", "ext_hidden"]
+write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd", "ext_brand", "ext_label", "ext_private", "ext_hidden", "ext_tally", "ext_tally_set"]
 
 [rest]
 namespaces = ["ext/v1", "ext/store", "ext-batch/v1"]

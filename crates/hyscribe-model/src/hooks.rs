@@ -62,6 +62,12 @@ pub trait Dispatch: Send + Sync {
     fn core_removed(&self, _hook: &str, _function: &str, _priority: i32) -> bool {
         false
     }
+    /// `call_user_func( $taxonomy->update_count_callback, $terms, $taxonomy )`
+    /// of `callback`, which the extension that registered `taxonomy` named:
+    /// whether it ran.
+    fn term_count(&self, _taxonomy: &str, _callback: &str, _tt_ids: &[u64]) -> bool {
+        false
+    }
     /// The shortcode tags extensions added and still have, in the order added.
     fn shortcode_tags(&self) -> Vec<String> {
         Vec::new()
@@ -442,6 +448,12 @@ pub fn widget_type(id_base: &str) -> Option<ExtWidget> {
 /// What an extension's widget `id_base` prints for `$args` and `$instance`.
 pub fn render_widget(id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
     current().and_then(|dispatch| dispatch.render_widget(id_base, args))
+}
+
+/// An extension's `update_count_callback` for `taxonomy` over the term
+/// taxonomy IDs `tt_ids`: whether it ran.
+pub fn term_count(taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+    current().is_some_and(|dispatch| dispatch.term_count(taxonomy, callback, tt_ids))
 }
 
 /// `has_filter( $hook )` of the extensions' callbacks.

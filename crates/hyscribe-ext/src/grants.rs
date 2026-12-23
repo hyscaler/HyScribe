@@ -146,6 +146,9 @@ pub struct Grants {
     /// `[widgets] registers`: the `id_base` of each widget it registers with
     /// `register_widget()` (SDK 0.9).
     pub widgets: BTreeSet<String>,
+    /// `[post_statuses] registers`: the names of the post statuses it
+    /// registers with `register_post_status()` (SDK 0.9).
+    pub post_statuses: BTreeSet<String>,
     /// `[templates] own`: the template files of its package the template
     /// loader may include in place of the theme's (SDK 0.9).
     pub templates: BTreeSet<String>,
@@ -662,6 +665,39 @@ pub(crate) const LOGIN_WRITE: &str =
 /// The longest `id_base` of a widget.
 pub const MAX_WIDGET_BASE: usize = 64;
 
+/// The most post statuses an extension registers.
+pub const MAX_POST_STATUSES: usize = 16;
+
+/// The statuses core registers or reserves, which no extension registers:
+/// `register_post_status()` would replace a core status of the name.
+const CORE_STATUSES: [&str; 14] = [
+    "publish",
+    "future",
+    "draft",
+    "pending",
+    "private",
+    "trash",
+    "auto-draft",
+    "inherit",
+    "request-pending",
+    "request-confirmed",
+    "request-failed",
+    "request-completed",
+    "new",
+    "any",
+];
+
+/// Whether `name` is a status an extension may register: what
+/// `sanitize_key()` leaves, at most the 20 bytes of `post_status`, and not
+/// core's.
+pub(crate) fn post_status_name(name: &str) -> bool {
+    (1..=20).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && !CORE_STATUSES.contains(&name)
+}
+
 /// Whether `name` is a widget's `id_base`: lowercase letters, digits, `_`
 /// and `-`.
 pub(crate) fn widget_base(name: &str) -> bool {
@@ -1033,7 +1069,7 @@ impl Grants {
             ("Roles it copies", self.copy_from.iter().cloned().collect()),
             ("Reads of roles", editable_roles.into_iter().collect()),
             (
-                "WordPress posts it creates on activation and upgrade",
+                "WordPress posts it creates, or restores from the trash, on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
             ),
             (
@@ -1143,6 +1179,10 @@ impl Grants {
             (
                 "Widgets it registers",
                 self.widgets.iter().cloned().collect(),
+            ),
+            (
+                "Post statuses it registers",
+                self.post_statuses.iter().cloned().collect(),
             ),
             (
                 "Page templates it may take over",
@@ -1340,6 +1380,20 @@ impl Grants {
         if let Some(id_base) = self.widgets.iter().find(|name| !widget_base(name)) {
             return Err(format!(
                 "[widgets] registers {id_base} is not an id_base: at most {MAX_WIDGET_BASE} of a-z, 0-9, _ and -"
+            ));
+        }
+        if self.post_statuses.len() > MAX_POST_STATUSES {
+            return Err(format!(
+                "[post_statuses] registers names at most {MAX_POST_STATUSES} statuses"
+            ));
+        }
+        if let Some(name) = self
+            .post_statuses
+            .iter()
+            .find(|name| !post_status_name(name))
+        {
+            return Err(format!(
+                "[post_statuses] registers {name} is not a status name: at most 20 of a-z, 0-9, _ and -, and not one of core's"
             ));
         }
         if let Some(file) = self.templates.iter().find(|file| !template_file(file)) {
@@ -2177,6 +2231,14 @@ impl Grants {
     pub(crate) fn widget(&self, id_base: &str) -> Result<(), String> {
         allow(self.widgets.contains(id_base), || {
             format!("widget {id_base} is not in the manifest")
+        })
+    }
+
+    /// `register_post_status()` of the status `name`, which the manifest
+    /// names.
+    pub(crate) fn post_status(&self, name: &str) -> Result<(), String> {
+        allow(self.post_statuses.contains(name), || {
+            format!("post status {name} is not in the manifest")
         })
     }
 

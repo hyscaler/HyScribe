@@ -44,6 +44,7 @@ const LISTS: &[(&str, List)] = &[
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
     ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("widgets.registers", |g| &mut g.widgets),
+    ("post_statuses.registers", |g| &mut g.post_statuses),
     ("templates.own", |g| &mut g.templates),
     ("capabilities.block_templates", |g| &mut g.block_templates),
     ("capabilities.block_template_parts", |g| {
@@ -182,7 +183,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("roles.editable", "Reads of roles"),
     (
         "capabilities.core_posts",
-        "WordPress posts it creates on activation and upgrade",
+        "WordPress posts it creates, or restores from the trash, on activation and upgrade",
     ),
     (
         "capabilities.post_writes",
@@ -224,6 +225,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.hash_schemes", "Signs with its schemes"),
     ("capabilities.image_sizes", "Image sizes it adds"),
     ("widgets.registers", "Widgets it registers"),
+    ("post_statuses.registers", "Post statuses it registers"),
     ("templates.own", "Page templates it may take over"),
     ("templates.pages", "Pages whose template it may take over"),
     (
@@ -557,6 +559,7 @@ fn every_field(grants: Grants, tables: Tables) {
         profiles: _,
         logins: _,
         widgets: _,
+        post_statuses: _,
         templates: _,
         template_pages: _,
         page_ids: _,

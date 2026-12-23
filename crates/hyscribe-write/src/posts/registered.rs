@@ -7,6 +7,8 @@
 use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
 
+use crate::terms::Registered;
+
 use super::{
     Context, Error, Kind, PostArgs, Result, existing, hooks, prepare, store, trash, update_args,
 };
@@ -33,7 +35,10 @@ pub struct PostType {
     /// `rewrite` is not `false`.
     rewrite: bool,
     /// The taxonomies registered for it, whose terms its writes leave unported.
-    taxonomies: Vec<String>,
+    taxonomies: Vec<Registered>,
+    /// The post statuses the extension registered, besides core's draft,
+    /// publish and future, which its posts may have.
+    statuses: Vec<String>,
 }
 
 impl PostType {
@@ -73,13 +78,32 @@ impl PostType {
             query_var,
             rewrite: lookup(entries, "rewrite") != Some(&Value::Bool(false)),
             taxonomies: Vec::new(),
+            statuses: Vec::new(),
         })
+    }
+
+    /// The taxonomies registered for it, in the order registered.
+    pub(super) fn taxonomies(&self) -> &[Registered] {
+        &self.taxonomies
     }
 
     /// The type with the taxonomies registered for it.
     #[must_use]
-    pub fn with_taxonomies(self, taxonomies: Vec<String>) -> PostType {
+    pub fn with_taxonomies(self, taxonomies: Vec<Registered>) -> PostType {
         PostType { taxonomies, ..self }
+    }
+
+    /// The type with the post statuses its extension registered.
+    #[must_use]
+    pub fn with_statuses(self, statuses: Vec<String>) -> PostType {
+        PostType { statuses, ..self }
+    }
+
+    /// Whether the type's posts may have `status`: a draft, published or
+    /// scheduled, or one its extension registered.
+    pub(super) fn serves(&self, status: &str) -> bool {
+        ["draft", "publish", "future"].contains(&status)
+            || self.statuses.iter().any(|s| s == status)
     }
 
     /// Whether post `id` is there to write, refused when it is of another
@@ -93,7 +117,7 @@ impl PostType {
             return Err(Error::Refused("invalid_post_type"));
         }
         for taxonomy in &self.taxonomies {
-            if !write.object_terms(id, taxonomy).await?.is_empty() {
+            if !write.object_terms(id, &taxonomy.name).await?.is_empty() {
                 return Err(Error::Unported(
                     "a post with terms of an extension's taxonomy",
                 ));

@@ -42,14 +42,15 @@ use hyscribe_write::options::{
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_untrash_page,
+    wp_update_post_data,
 };
 use hyscribe_write::roles::{
     add_role, add_role_from, editable_roles, get_role, remove_role, set_cap, sync_role,
 };
 use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
-    wp_set_object_terms, wp_update_term,
+    wp_set_object_terms, wp_update_post_term_count, wp_update_term,
 };
 use hyscribe_write::users::{UserData, update_login, wp_update_user};
 
@@ -783,6 +784,7 @@ fn registered(own: &OwnTaxonomy) -> Registered {
         hierarchical: own.hierarchical,
         object_types: own.object_types.clone(),
         default_term: false,
+        counter: own.counter.clone(),
     }
 }
 
@@ -896,6 +898,14 @@ async fn write_terms(write: &mut Write<'_>, call: TermCall) -> Result<Termed, Te
             let set = wp_set_object_terms(write, object, &terms, &taxonomy, append).await;
             termed(set, Termed::Set)
         }
+        TermCall::Count(own, tt_ids) => {
+            let counted = wp_update_post_term_count(write, &registered(&own), &tt_ids).await;
+            termed(counted.map_err(TermError::Db), |()| Termed::Counted)
+        }
+        TermCall::SetCount(tt_id, count) => {
+            let set = write.set_term_count(tt_id, count).await;
+            termed(set.map_err(TermError::Db), |_| Termed::Counted)
+        }
     }
 }
 
@@ -916,7 +926,8 @@ fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
 /// The post type an extension registered, as the post writes take it.
 fn own_type(own: &OwnType) -> Result<PostType, String> {
     let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
-    Ok(post_type.with_taxonomies(own.taxonomies.clone()))
+    let post_type = post_type.with_taxonomies(own.taxonomies.iter().map(registered).collect());
+    Ok(post_type.with_statuses(own.statuses.clone()))
 }
 
 /// A failure as the text the host's calls answer with: a database error or
@@ -1868,12 +1879,12 @@ impl hyscribe_ext::Site for Live {
         given(postarr, &mut args);
         let meta = meta_input(postarr);
         let post_type = match new {
-            NewPost::Own(registered, terms) => {
+            NewPost::Own(own, terms) => {
                 let terms = terms
                     .iter()
                     .map(|(own, given)| (self::registered(own), given.clone()));
                 args.registered_terms = terms.collect();
-                Some(PostType::registered(&args.post_type, registered).map_err(failed)?)
+                Some(own_type(own)?)
             }
             NewPost::Page => None,
         };
@@ -1936,6 +1947,16 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move {
                 let ctx = posting.context(write).await?;
                 wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
+            })
+        }))
+    }
+
+    fn untrash_page(&self, id: u64) -> Result<bool, String> {
+        let posting = self.posting()?;
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_untrash_page(write, &ctx, id).await
             })
         }))
     }

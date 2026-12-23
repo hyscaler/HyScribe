@@ -222,6 +222,9 @@ impl Site for Empty {
     fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
         Err("read only".into())
     }
+    fn untrash_page(&self, _: u64) -> Result<bool, String> {
+        Err("read only".into())
+    }
     fn date(&self, _: &DateCall) -> Result<Value, String> {
         Err("read only".into())
     }

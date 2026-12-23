@@ -716,3 +716,104 @@ async fn deletes_a_registered_terms_for_its_default_term() {
     })
     .await;
 }
+
+/// Records the count callbacks it is asked to run.
+#[derive(Default)]
+struct Counts(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Counts {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+
+    fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push(format!("{taxonomy} {callback} {}", tt_ids.len()));
+        callback != "ext_faults"
+    }
+}
+
+/// A count callback that does not run to its end fails the assignment, so
+/// its relationship is not committed with a stale count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_callback_that_faults_fails_the_write() {
+    let seen = std::sync::Arc::new(Counts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen;
+    rolled_back(async |write| {
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            let faulty = Registered {
+                name: "ext_kind".into(),
+                hierarchical: false,
+                object_types: vec!["post".into()],
+                counter: Some("ext_faults".into()),
+            };
+            let red = [TermRef::Text(b"Red")];
+            let set = wp_set_object_terms(write, 1, &red, &faulty, false).await;
+            assert!(matches!(set, Err(TermError::Unported(_))), "{set:?}");
+        })
+        .await;
+    })
+    .await;
+}
+
+/// A taxonomy with a count callback of its own has it run in place of core's
+/// count, over the terms set and removed; one without keeps core's, and
+/// `wp_update_post_term_count()` counts the posts as core's does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
+    let seen = std::sync::Arc::new(Counts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            let kind = |counter: Option<&str>| Registered {
+                name: "ext_kind".into(),
+                hierarchical: false,
+                object_types: vec!["post".into()],
+                counter: counter.map(Into::into),
+            };
+            let told = |seen: &Counts| seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let red = [TermRef::Text(b"Red")];
+            let counted = kind(Some("ext_count"));
+            let ids = wp_set_object_terms(write, 1, &red, &counted, false)
+                .await
+                .unwrap();
+            assert_eq!(told(&seen), ["ext_kind ext_count 1"]);
+            // The terms taken off again are counted too.
+            wp_set_object_terms(write, 1, &[], &counted, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                told(&seen),
+                ["ext_kind ext_count 1", "ext_kind ext_count 1"]
+            );
+            // Core's count of a taxonomy with no callback runs no callback.
+            let plain = kind(None);
+            wp_set_object_terms(write, 1, &red, &plain, false)
+                .await
+                .unwrap();
+            assert_eq!(told(&seen).len(), 2);
+            let again = wp_set_object_terms(write, 1, &red, &plain, false)
+                .await
+                .unwrap();
+            assert_eq!(again, ids);
+            wp_update_post_term_count(write, &plain, &ids)
+                .await
+                .unwrap();
+            let posts = write.term_post_count(ids[0], &["publish"], &["post"]);
+            assert_eq!(posts.await.unwrap(), 1);
+        })
+        .await;
+    })
+    .await;
+}

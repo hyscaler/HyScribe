@@ -180,6 +180,20 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
     });
 }
 
+/// An extension's `update_count_callback` of `taxonomy` over `tt_ids`, run
+/// as [`do_action`] runs callbacks: whether it ran.
+pub(crate) fn count_callback(
+    write: &mut Write<'_>,
+    (taxonomy, callback): (&str, &str),
+    tt_ids: &[u64],
+) -> bool {
+    let (taxonomy, callback, tt_ids) =
+        (taxonomy.to_string(), callback.to_string(), tt_ids.to_vec());
+    in_write(write, move || {
+        hooks::term_count(&taxonomy, &callback, &tt_ids)
+    })
+}
+
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its
 /// callbacks run as [`do_action`] runs them: the value they leave. The
 /// caller checks that the hook is [`fired`] first.

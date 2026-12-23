@@ -515,6 +515,10 @@ fn activation_asks_the_shape_of_a_table() -> Result<(), Fault> {
     Ok(())
 }
 
+/// What a count write outside its taxonomy's callback is refused with.
+const OUTSIDE: &str =
+    "counts are written by the taxonomy's own update_count_callback, of the terms it was given";
+
 /// What the `ext_db` filter's shop round answers.
 fn shop_round(request: &Request) -> String {
     let answered = request.filter("ext_db", text("shop"), &[]);
@@ -569,10 +573,13 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
         "Ok(7)".into(),
         invalid("post_author is not served"),
         failed("a page is inserted in activate and upgrade only"),
+        denied(OUTSIDE),
+        denied(OUTSIDE),
+        failed("a page is untrashed in activate and upgrade only"),
     ];
     assert_eq!(shop_round(&request), expected.join(" "));
     let logged = site.logged();
-    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"] }"#;
+    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"], counter: None }"#;
     let calls = [
         format!(r#"Insert({own}, [116, 97, 107, 101, 110], Array([]))"#),
         format!("Update({own}, 9, Array([]))"),
@@ -655,6 +662,120 @@ fn comment_inserts_and_what_their_grants_refuse() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A taxonomy's `update_count_callback` runs the extension's action of that
+/// name in an instance of its own, and may count or set the counts of the
+/// term taxonomy IDs it was handed and no others.
+#[test]
+fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let own = |counter: &str, name: &str| {
+        format!(
+            r#"OwnTaxonomy {{ name: "{name}", hierarchical: false, object_types: ["ext_note"], counter: Some("{counter}") }}"#
+        )
+    };
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5, 6]));
+    let counted = format!("Count({}, [5, 6])", own("ext_tally_count", "ext_tally"));
+    assert!(site.logged().contains(&counted), "{:?}", site.logged());
+    assert!(request.term_count("ext_tally_set", "ext_tally_set", &[5]));
+    let set = "SetCount(5, 7)".to_string();
+    assert!(site.logged().contains(&set));
+    assert_eq!(
+        site.option("ext_ran"),
+        Some(text("ext_tally:2;ext_tally_set:1;"))
+    );
+    // A callback the taxonomy does not name, a taxonomy no extension has.
+    assert!(!request.term_count("ext_tally", "ext_other", &[5]));
+    assert!(!request.term_count("ext_cat", "ext_tally_count", &[5]));
+    assert!(!request.term_count("nothing", "ext_tally_count", &[5]));
+    // Only the two calls above entered a callback of the extension.
+    let entered = |tag: &str| site.logged().iter().filter(|line| *line == tag).count();
+    assert_eq!(entered("ext:tallied"), 1);
+    assert_eq!(entered("ext:set"), 1);
+    Ok(())
+}
+
+/// A term handed to the count callback is counted once, however often the
+/// callback passes it.
+#[test]
+fn a_count_callback_counts_a_term_once() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "repeat");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let counts: Vec<String> = site
+        .logged()
+        .into_iter()
+        .filter(|call| call.starts_with("Count"))
+        .collect();
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert!(counts[0].ends_with(", [5])"), "{counts:?}");
+    Ok(())
+}
+
+/// The callback is handed the registered taxonomy: its name, post types and
+/// whether it is hierarchical, with the arguments it was registered with.
+#[test]
+fn a_count_callback_is_handed_the_registered_taxonomy() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "object");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let expected = r#"{"update_count_callback":"ext_tally_count","name":"ext_tally","object_type":["ext_note"],"hierarchical":false}"#;
+    assert_eq!(site.option("ext_locale"), Some(text(expected)));
+    Ok(())
+}
+
+/// The latest registration of a taxonomy owns its counts, as PHP keeps the
+/// latest, and a disabled extension owns none.
+#[test]
+fn the_latest_registration_of_a_taxonomy_counts_it() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let entered = |who: &str| site.logged().contains(&format!("{who}:tallied"));
+    assert!(entered("ext-b") && !entered("ext"));
+    let later = &loaded.extensions.list[1];
+    later
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    assert!(entered("ext"));
+    Ok(())
+}
+
+/// A count callback counts neither a term it was not handed, nor another
+/// taxonomy's, nor sets the counts its own taxonomy's callback does not.
+#[test]
+fn a_count_callback_counts_no_other_term() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "stray");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let denied = format!("Err(SdkError::Denied({OUTSIDE:?}))");
+    let other = r#"Err(SdkError::Denied("taxonomy category is not in the manifest"))"#;
+    // Its own taxonomy's term it was handed may be set.
+    let expected = format!("[{denied}, {denied}, Ok(()), {other}]");
+    assert_eq!(site.option("ext_ran"), None);
+    assert!(
+        !site.logged().iter().any(|call| call.starts_with("Count")),
+        "{:?}",
+        site.logged()
+    );
+    assert_eq!(site.option("ext_locale"), Some(text(&expected)));
+    Ok(())
+}
+
 /// A `tax_input` taxonomy whose term writes are not ported fails the insert,
 /// where an unknown one is left out.
 #[test]
@@ -700,6 +821,50 @@ fn activation_opens_a_shop() -> Result<(), Fault> {
     assert_eq!(request.uninstall(0), Ok(()));
     let refused = r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#;
     assert_eq!(site.option("ext_locale"), Some(text(refused)));
+    Ok(())
+}
+
+/// Activation takes a page out of the trash, as an installer reuses the
+/// page it made; no page of that ID answers false.
+#[test]
+fn activation_untrashes_a_page() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    for (probe, answer) in [("45", "true"), ("46", "false")] {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", "untrash");
+        site.set_option("ext_probe", probe);
+        assert_eq!(loaded.request(&site).activate(0), Ok(()));
+        assert_eq!(site.option("ext_locale"), Some(text(answer)));
+        let logged = site.logged();
+        assert_eq!(
+            logged.contains(&"UntrashPage 45".to_string()),
+            answer == "true",
+            "{logged:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Activation takes core's `fresh_site` callback off both publish hooks
+/// before it publishes its page, for the request it runs in.
+#[test]
+fn activation_keeps_the_site_fresh() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "fresh");
+    let request = loaded.request(&site);
+    let fresh = "_delete_option_fresh_site";
+    assert!(!request.core_removed("publish_page", fresh, 0));
+    assert_eq!(request.activate(0), Ok(()));
+    assert!(request.core_removed("publish_page", fresh, 0));
+    assert!(request.core_removed("publish_post", fresh, 0));
+    assert!(!request.core_removed("publish_post", fresh, 10));
+    let logged = site.logged();
+    assert!(
+        logged.iter().any(|call| call.starts_with("insert page")),
+        "{logged:?}"
+    );
     Ok(())
 }
 
@@ -960,5 +1125,24 @@ fn declared_indexes_follow_the_lifecycle() -> Result<(), Fault> {
         ))
     );
     assert_eq!(site.logged(), ["begin ext", "rollback Transaction"]);
+    Ok(())
+}
+
+/// The post statuses an extension registers in `init` are the request's to
+/// know, and no others.
+#[test]
+fn registered_post_statuses_are_known_to_the_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    let names: Vec<&str> = extension
+        .post_statuses()
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, ["ext_hold", "ext_closed"]);
+    let request = loaded.request(&TestSite::new());
+    assert!(request.post_status_registered("ext_hold"));
+    assert!(request.post_status_registered("ext_closed"));
+    assert!(!request.post_status_registered("publish"));
     Ok(())
 }

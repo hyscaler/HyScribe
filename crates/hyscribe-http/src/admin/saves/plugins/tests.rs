@@ -13,13 +13,14 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::{Autoload, Meta, delete_option, update_metadata, update_option};
+use hyscribe_write::posts::wp_trash_post;
 
 use super::super::tests::unread::Unread;
 use super::super::tests::{SITE, acted, asked, fields, turn, writer};
 use super::super::{act, handler};
 use super::*;
 
-use crate::admin::saves::posts::tests::unnonced;
+use crate::admin::saves::posts::tests::{admin, unnonced};
 use crate::extensions::tests::{FILE, MANIFEST, install};
 
 mod at_once;
@@ -104,6 +105,14 @@ async fn in_uploads(
         if golden.ends_with("-own") {
             let (locale, any) = (Value::String(b"tlh".to_vec()), Value::String(Vec::new()));
             update_metadata(&mut write, Meta::User, 1, "locale", &locale, &any)
+                .await
+                .unwrap();
+        }
+        // The Sample Page in the trash, which the extension takes out again.
+        if golden.ends_with("-untrash") {
+            wp_trash_post(&mut write, &admin(), 2).await.unwrap();
+            let id = Value::Int(2);
+            update_option(&mut write, "ext_probe", &id, None)
                 .await
                 .unwrap();
         }
@@ -529,6 +538,22 @@ async fn an_activation_inserts_reviews_as_php() {
         Some(dir.path()),
     )
     .await;
+}
+
+/// An activation writing terms whose counts the extension's callbacks make,
+/// posts of a status of its own, a page out of the trash and no change to
+/// the fresh site flag writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_counts_and_holds_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let activate = (b"activate".as_slice(), "activate");
+    for state in ["counts", "statuses", "untrash", "fresh"] {
+        let golden = format!("activate-{state}");
+        let given = (&[][..], None, Some(state));
+        case(&writer, &golden, given, activate, Some(dir.path())).await;
+    }
 }
 
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.

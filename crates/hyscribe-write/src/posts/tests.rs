@@ -362,6 +362,34 @@ async fn every_status(w: &mut Write<'_>, ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// An update writes the GUID as `get_post_field( 'guid' )` gives it, in
+/// the display context: `esc_url()`'s `&#038;` for an ampersand.
+#[tokio::test]
+async fn an_update_keeps_the_guid_as_esc_url_gives_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let guids = rolled_back(async |w, ctx| {
+        let id = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        let mut guids = Vec::new();
+        for guid in [
+            &b"http://example.test/?post_type=a&p=1"[..],
+            b"urn:oracle:custom",
+            b"",
+        ] {
+            w.set_post_guid(id, guid).await?;
+            wp_update_post(w, ctx, id, &|args| args.title = guid.to_vec()).await?;
+            guids.push(w.post(id).await?.map(|post| post.guid));
+        }
+        Ok(guids)
+    })
+    .await
+    .unwrap();
+    let url = Some(b"http://example.test/?post_type=a&#038;p=1".to_vec());
+    assert_eq!(
+        guids,
+        [url, Some(b"urn:oracle:custom".to_vec()), Some(Vec::new())]
+    );
+}
+
 #[tokio::test]
 async fn guids_under_pretty_permalinks_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -2010,6 +2038,48 @@ async fn rare_values_are_kept_as_php_keeps_them() {
 }
 
 #[tokio::test]
+async fn untrash_restores_only_the_posts_own_post_trashed_comments() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let comment_of = |post_id, approved: &str| CommentFields {
+        post_id,
+        author: Vec::new(),
+        author_email: Vec::new(),
+        author_url: Vec::new(),
+        author_ip: Vec::new(),
+        date: "2026-01-01 00:00:00".into(),
+        date_gmt: "2026-01-01 00:00:00".into(),
+        content: b"A comment.".to_vec(),
+        karma: 0,
+        approved: approved.into(),
+        agent: Vec::new(),
+        comment_type: "comment".into(),
+        parent: 0,
+        user_id: 0,
+    };
+    let seen = rolled_back(async |w, ctx| {
+        let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let other = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let own = w.insert_comment(&comment_of(id, "1")).await?;
+        let foreign = w.insert_comment(&comment_of(other, "1")).await?;
+        wp_trash_post(w, ctx, id).await?;
+        // A comment moderated while the post was trashed is not post-trashed.
+        let moderated = w.insert_comment(&comment_of(id, "spam")).await?;
+        let list =
+            format!("a:3:{{i:{own};s:1:\"1\";i:{foreign};s:4:\"spam\";i:{moderated};s:1:\"1\";}}");
+        let forged = hyscribe_phpser::unserialize(list.as_bytes()).unwrap_or_default();
+        let key = "_wp_trash_meta_comments_status";
+        let none = Value::Null;
+        update_metadata(w, Meta::Post, id, key, &forged, &none).await?;
+        wp_untrash_post(w, ctx, id, false).await?;
+        let mut seen = w.post_comments(id).await?;
+        seen.extend(w.post_comments(other).await?);
+        Ok(seen.into_iter().map(|(_, s)| s).collect::<Vec<_>>())
+    })
+    .await;
+    assert_eq!(seen.unwrap(), ["1", "spam", "1"]);
+}
+
+#[tokio::test]
 async fn long_encoded_slugs_are_cut_on_a_character() {
     let _one = ONE_AT_A_TIME.lock().await;
     let encoded = |prefix: &str| PostArgs {
@@ -2915,4 +2985,55 @@ async fn a_trashed_suffix_ends_with_each_database_error() {
         async |w, _, id| slug::suffix_trashed(w, id).await.map(drop),
     )
     .await;
+}
+
+/// Takes core's `fresh_site` callback off the hooks named.
+struct Keeping(&'static [&'static str]);
+
+impl hyscribe_model::hooks::Dispatch for Keeping {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        self.0.contains(&hook) && function == "_delete_option_fresh_site" && priority == 0
+    }
+}
+
+/// Publishing a post or a page ends the site being fresh, unless an
+/// extension took core's callback off that hook.
+#[tokio::test(flavor = "multi_thread")]
+async fn publishing_ends_a_fresh_site_unless_its_callback_is_off() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let fresh = async |w: &mut Write<'_>| w.option_value("fresh_site").await.unwrap();
+    for (off, page, ends) in [
+        (&[][..], false, true),
+        (&["publish_post"][..], false, false),
+        (&["publish_page"][..], false, true),
+        (&["publish_page"][..], true, false),
+        (&["publish_post"][..], true, true),
+    ] {
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Keeping(off));
+        let kept = rolled_back(async |w, ctx| {
+            let one = Some(b"1".to_vec());
+            assert_eq!(fresh(w).await, one);
+            let post = PostArgs {
+                post_type: if page { "page" } else { "post" }.into(),
+                ..oracle_post("publish")
+            };
+            hyscribe_model::hooks::within(Some(dispatch), wp_insert_post(w, ctx, post)).await?;
+            Ok(fresh(w).await)
+        })
+        .await
+        .unwrap();
+        let expected = if ends { b"0" } else { b"1" };
+        assert_eq!(kept, Some(expected.to_vec()), "{off:?} {page}");
+    }
 }

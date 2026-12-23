@@ -8,8 +8,8 @@ use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
-use super::{Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
-use crate::actions::{do_action, fired};
+use super::{Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
+use crate::actions::{count_callback, do_action, fired};
 use crate::steps::{Steps, step};
 
 /// A term as the PHP functions take one: an ID, or a text matched as a
@@ -46,11 +46,82 @@ pub(crate) async fn update_term_count(
     tt_ids: &[u64],
     taxonomy: &str,
 ) -> Result<(), DbError> {
-    count(write, tt_ids, Taxonomy::counted(taxonomy)).await
+    post_count(write, tt_ids, Taxonomy::counted(taxonomy)).await
+}
+
+/// Why a count failed: the database, or an `update_count_callback` that did
+/// not run to its end, which fails the write as PHP's fatal error does.
+#[derive(Debug)]
+pub(crate) enum CountError {
+    Db(DbError),
+    Callback,
+}
+
+impl From<DbError> for CountError {
+    fn from(err: DbError) -> CountError {
+        CountError::Db(err)
+    }
+}
+
+impl From<CountError> for TermError {
+    fn from(err: CountError) -> TermError {
+        match err {
+            CountError::Db(err) => TermError::Db(err),
+            CountError::Callback => TermError::Unported(CALLBACK_FAILED),
+        }
+    }
+}
+
+const CALLBACK_FAILED: &str = "an update_count_callback that did not run";
+
+/// `wp_update_term_count()` of an extension's taxonomy, for the terms a
+/// post's status change counts.
+pub(crate) async fn update_registered_term_count(
+    write: &mut Write<'_>,
+    tt_ids: &[u64],
+    taxonomy: &Registered,
+) -> Result<(), TermError> {
+    Ok(count(write, tt_ids, TaxonomyRef::from(taxonomy)).await?)
+}
+
+/// `wp_update_term_count_now( $tt_ids, $taxonomy )`: the extension's
+/// `update_count_callback` where the taxonomy names one, else
+/// `_update_post_term_count()`.
+async fn count(
+    write: &mut Write<'_>,
+    tt_ids: &[u64],
+    taxonomy: TaxonomyRef<'_>,
+) -> Result<(), CountError> {
+    // `wp_update_term_count()` counts nothing for no terms.
+    if tt_ids.is_empty() {
+        return Ok(());
+    }
+    if let TaxonomyRef::Registered(Registered {
+        counter: Some(callback),
+        name,
+        ..
+    }) = taxonomy
+    {
+        return match count_callback(write, (name, callback), tt_ids) {
+            true => Ok(()),
+            false => Err(CountError::Callback),
+        };
+    }
+    Ok(post_count(write, tt_ids, &taxonomy.counted()).await?)
+}
+
+/// `_update_post_term_count( $tt_ids, $taxonomy )` of an extension's
+/// taxonomy, which its own `update_count_callback` may run.
+pub async fn wp_update_post_term_count(
+    write: &mut Write<'_>,
+    taxonomy: &Registered,
+    tt_ids: &[u64],
+) -> Result<(), DbError> {
+    post_count(write, tt_ids, &TaxonomyRef::from(taxonomy).counted()).await
 }
 
 /// `_update_post_term_count()` of `tt_ids`: the published posts of `types`.
-async fn count(write: &mut Write<'_>, tt_ids: &[u64], types: &[&str]) -> Result<(), DbError> {
+async fn post_count(write: &mut Write<'_>, tt_ids: &[u64], types: &[&str]) -> Result<(), DbError> {
     for &tt_id in tt_ids {
         let count = write.term_post_count(tt_id, &["publish"], types).await?;
         write.set_term_count(tt_id, count).await?;
@@ -109,9 +180,7 @@ pub(super) async fn set_object_terms(
             added.push(tt_id);
         }
     }
-    steps
-        .run(async |w| count(w, &added, &taxonomy.counted()).await)
-        .await;
+    steps.run(async |w| count(w, &added, taxonomy).await).await;
     let old_tt_ids: Vec<Value> = old.iter().map(|&(_, tt_id)| id_value(tt_id)).collect();
     let gone = old.into_iter().filter(|(_, tt_id)| !tt_ids.contains(tt_id));
     let gone: Vec<TermRef<'_>> = gone.map(|(id, _)| TermRef::Id(id)).collect();
@@ -178,9 +247,7 @@ pub(super) async fn remove_object_terms(
         return false;
     }
     let deleted = step!(steps, remove_relationships(object, &tt_ids));
-    steps
-        .run(async |w| count(w, &tt_ids, &taxonomy.counted()).await)
-        .await;
+    steps.run(async |w| count(w, &tt_ids, taxonomy).await).await;
     deleted > 0
 }
 

@@ -122,6 +122,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The Quick Edit and Bulk Edit rows of every list, posts and pages too, are now made from one port of `inline_edit()`
 - Tests: the lists of the test extension's types with and without its hooks, against PHP (`reference/admin-lists/golden.sh`)
 
+## 2026-12-22: Extensions run count callbacks, register post statuses, untrash pages and keep the site fresh
+
+- A taxonomy an extension registers with an `update_count_callback` of its own is served: the callback runs where PHP runs it, in the write that changed the terms, and counts with `terms::count_posts` or stores a count with `terms::set_count`, for the terms it was handed only
+- `register_post_status()` (`[post_statuses] registers`, at most 16, never a status of core's): an extension's own posts may have such a status; the host shows no post by it to anyone, which is never more than PHP shows
+- `posts::untrash` of a page, in `activate` and `upgrade` under the page grant, takes a page out of the trash to a draft as `wp_untrash_post()` does
+- `hooks::remove_core` takes core's `_delete_option_fresh_site` off `publish_post` and `publish_page` for the request, so an activation that publishes a page leaves `fresh_site` as it was
+- Checked against PHP's rows in four activation goldens; SDK stays 0.9
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

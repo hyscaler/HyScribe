@@ -153,6 +153,7 @@ fn registers_in_init_only() {
     assert_eq!(hooks::on_action("x", Cb::Append, 10, 1), denied);
     assert_eq!(content::register_post_type("book", "{}"), denied);
     assert_eq!(content::register_taxonomy("genre", &[], "{}"), denied);
+    assert_eq!(content::register_post_status("hold", "{}"), denied);
     assert_eq!(meta::register(ObjectKind::Post, "post", "_k", "{}"), denied);
     let route = rest::route("demo/v1", "/x", &["GET"], Cb::Append, Cb::Count, "{}");
     assert_eq!(route, denied);
@@ -166,6 +167,7 @@ fn registers_in_init_only() {
     );
     let types = ["book".to_string()];
     assert_eq!(content::register_taxonomy("genre", &types, "{}"), Ok(()));
+    assert_eq!(content::register_post_status("hold", "{}"), Ok(()));
     assert_eq!(meta::register(ObjectKind::User, "", "_k", "{}"), Ok(()));
     assert_eq!(
         rest::route(
@@ -198,6 +200,7 @@ fn registers_in_init_only() {
             state.taxonomies,
             [("genre".into(), vec!["book".into()], "{}".into())]
         );
+        assert_eq!(state.post_statuses, [("hold".into(), "{}".into())]);
         let key = [String::new(), "_k".into(), "{}".into()];
         assert_eq!(state.meta_keys, [(ObjectKind::User, key)]);
         let route = state.routes.first().cloned();
@@ -610,12 +613,16 @@ fn term_writes_are_kept() {
         terms::set_object_terms(7, "[1]", "ext_cat", true),
         Ok(Ok(vec![4]))
     );
+    assert_eq!(terms::count_posts("ext_cat", &[4, 5]), Ok(()));
+    assert_eq!(terms::set_count("ext_cat", 4, 9), Ok(()));
     host.state(|state| {
         let terms = [
             "insert ext_cat Shoes {}",
             "update ext_cat 4 {}",
             "delete ext_cat 4",
             "set 7 [1] ext_cat true",
+            "count ext_cat [4, 5]",
+            "set-count ext_cat 4 9",
         ];
         assert_eq!(state.terms, terms);
         state.fails.insert("terms");

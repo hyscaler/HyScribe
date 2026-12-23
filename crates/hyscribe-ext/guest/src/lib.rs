@@ -219,6 +219,8 @@ hyscribe_sdk::callbacks! {
         PageTemplate => page_template,
         TemplateInclude => template_include,
         PartRound => part_round,
+        Tally => tally,
+        TallySet => tally_set,
         Whoami => whoami_route,
         Tokens => tokens_route,
         StoreNonce => store_nonce,
@@ -297,7 +299,129 @@ fn core_round(_: Vec<Value>) -> Answer {
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 5),
         &hooks::restore_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 0),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 0),
+        &hooks::remove_core("publish_page", "_delete_option_fresh_site", 10),
+        &hooks::remove_core("publish_post", "_delete_option_fresh_site", 0),
+        &hooks::restore_core("publish_page", "_delete_option_fresh_site", 0),
     ])
+}
+
+/// The term taxonomy IDs a count callback is handed, from the JSON list.
+fn handed(args: &[Value]) -> Vec<u64> {
+    match args.first() {
+        Some(Value::Json(list)) => list
+            .trim_matches(['[', ']'])
+            .split(',')
+            .filter_map(|id| id.trim().parse().ok())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a count callback ran for, appended to `ext_ran`.
+fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
+    let ran = match options::get("ext_ran")? {
+        Some(Value::Text(ran)) => ran,
+        _ => String::new(),
+    };
+    options::set(
+        "ext_ran",
+        &Value::Text(format!("{ran}{taxonomy}:{};", ids.len())),
+        None,
+    )
+    .map(drop)
+}
+
+/// `ext_tally`'s `update_count_callback`: core's count of the posts.
+fn tally(args: Vec<Value>) -> Answer {
+    i18n::translate("tallied");
+    let ids = handed(&args);
+    // The taxonomy object it was handed, as JSON.
+    if switched().as_deref() == Some("object") {
+        let object = match args.get(1) {
+            Some(Value::Json(object)) => object.clone(),
+            _ => String::new(),
+        };
+        options::add("ext_locale", &Value::Text(object), None).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    // The one term it was handed, counted three times over.
+    if switched().as_deref() == Some("repeat") {
+        let first = ids.first().copied().unwrap_or_default();
+        terms::count_posts("ext_tally", &[first, first, first]).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    // A term it was not handed, and another taxonomy's, as its callback must not count.
+    if switched().as_deref() == Some("stray") {
+        let strays = [
+            terms::count_posts("ext_tally", &[9_999]),
+            terms::count_posts("ext_tally_set", &ids),
+            terms::set_count("ext_tally", ids.first().copied().unwrap_or_default(), 1),
+            terms::count_posts("category", &ids),
+        ];
+        options::add("ext_locale", &Value::Text(format!("{strays:?}")), None).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    terms::count_posts("ext_tally", &ids).map_err(why)?;
+    ran_for("ext_tally", &ids).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `ext_tally_set`'s `update_count_callback`: a count of its own, as
+/// WooCommerce writes its recounted totals.
+fn tally_set(args: Vec<Value>) -> Answer {
+    i18n::translate("set");
+    let ids = handed(&args);
+    for id in &ids {
+        terms::set_count("ext_tally_set", *id, 7).map_err(why)?;
+    }
+    ran_for("ext_tally_set", &ids).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The writes of the `counts` state: terms written and set on a post of
+/// taxonomies whose counts the extension's callbacks make.
+fn count_terms() -> Result<(), SdkError> {
+    let note = posts::insert(
+        r#"{"post_type":"ext_note","post_status":"publish","post_title":"Counted","tax_input":{"ext_tally":["Red"],"ext_tally_set":["Blue"]}}"#,
+    )?;
+    terms::set_object_terms(note, r#"["Green"]"#, "ext_tally", true)?;
+    terms::set_object_terms(note, "[]", "ext_tally_set", false)?;
+    let (term, _) =
+        terms::insert("ext_tally", "Gone", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    terms::delete("ext_tally", term).map(drop)
+}
+
+/// The writes of the `statuses` state: a post of a status the extension
+/// registered, moved to another and back to the trash and out of it.
+fn hold_note() -> Result<(), SdkError> {
+    let note =
+        posts::insert(r#"{"post_type":"ext_note","post_status":"ext_hold","post_title":"Held"}"#)?;
+    posts::update(&format!(r#"{{"ID":{note},"post_status":"ext_closed"}}"#))?;
+    posts::trash(note)?;
+    let untrashed = posts::untrash(note)?;
+    options::add("ext_locale", &Value::Text(untrashed.to_string()), None).map(drop)
+}
+
+/// The page of `ext_probe` taken out of the trash, as an installer reuses
+/// the page it made before.
+fn untrash_page() -> Result<(), SdkError> {
+    let id = match options::get("ext_probe")? {
+        Some(Value::Text(id)) => id.parse().unwrap_or_default(),
+        Some(Value::Int(id)) => u64::try_from(id).unwrap_or_default(),
+        _ => 0,
+    };
+    let done = posts::untrash(id)?;
+    options::add("ext_locale", &Value::Text(done.to_string()), None).map(drop)
+}
+
+/// Core's `fresh_site` flag, left as the activation finds it: its callback
+/// taken off both publish hooks, then a page published.
+fn keep_fresh() -> Result<(), SdkError> {
+    hooks::remove_core("publish_post", "_delete_option_fresh_site", 0)?;
+    hooks::remove_core("publish_page", "_delete_option_fresh_site", 0)?;
+    shop_page("shop", "Shop", "").map(drop)
 }
 
 fn trap(_: Vec<Value>) -> Answer {
@@ -533,13 +657,21 @@ fn shape_round(args: &[Value]) -> Answer {
     let indexes = match db::indexes(&table) {
         Ok(indexes) => {
             let shown = |(name, columns, unique): (String, Vec<String>, bool)| {
-                format!("{name}({}){}", columns.join(","), if unique { "U" } else { "N" })
+                format!(
+                    "{name}({}){}",
+                    columns.join(","),
+                    if unique { "U" } else { "N" }
+                )
             };
             indexes.into_iter().map(shown).collect::<Vec<_>>().join(";")
         }
         Err(error) => format!("error:{}", why(error)),
     };
-    text(format!("{}\t{}\t{indexes}", flag(db::table_exists(&table)), flag(db::column_exists(&table, &column))))
+    text(format!(
+        "{}\t{}\t{indexes}",
+        flag(db::table_exists(&table)),
+        flag(db::column_exists(&table, &column))
+    ))
 }
 
 /// What `init` reads of its own data: `taxonomies` registers a taxonomy for
@@ -1036,6 +1168,9 @@ fn shop_round() -> Answer {
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"category":[1]}}"#),
         &posts::insert(r#"{"post_type":"ext_item","post_author":1}"#),
         &posts::insert(r#"{"post_type":"page"}"#),
+        &terms::count_posts("ext_tally", &[5]),
+        &terms::set_count("ext_tally_set", 5, 7),
+        &posts::untrash(45),
     ])
 }
 
@@ -1164,7 +1299,10 @@ fn modules() -> Result<(), SdkError> {
     let module = |id: &str, src: &str, deps: &[(&str, bool)], version: Option<&str>| ScriptModule {
         id: id.into(),
         src: src.into(),
-        deps: deps.iter().map(|(dep, dynamic)| ((*dep).into(), *dynamic)).collect(),
+        deps: deps
+            .iter()
+            .map(|(dep, dynamic)| ((*dep).into(), *dynamic))
+            .collect(),
         version: version.map(Into::into),
         in_footer: false,
         fetchpriority: "auto".into(),
@@ -1173,7 +1311,11 @@ fn modules() -> Result<(), SdkError> {
     assets::register_module(&base)?;
     // A module registered again keeps its first registration.
     assets::register_module(&module("ext/base", "js/other.js", &[], Some("9.0")))?;
-    let deps = [("ext/base", false), ("ext/lazy", true), ("@wordpress/interactivity", false)];
+    let deps = [
+        ("ext/base", false),
+        ("ext/lazy", true),
+        ("@wordpress/interactivity", false),
+    ];
     let view = ScriptModule {
         fetchpriority: "high".into(),
         ..module("ext/view", "js/view.js", &deps, Some("2.0"))
@@ -1184,10 +1326,20 @@ fn modules() -> Result<(), SdkError> {
     let footer = ScriptModule {
         in_footer: true,
         fetchpriority: "low".into(),
-        ..module("ext/footer", "js/footer.js", &[("ext/bare", false)], Some("3.0"))
+        ..module(
+            "ext/footer",
+            "js/footer.js",
+            &[("ext/bare", false)],
+            Some("3.0"),
+        )
     };
     assets::register_module(&footer)?;
-    assets::register_module(&module("ext/broken", "js/broken.js", &[("ext/nowhere", false)], None))?;
+    assets::register_module(&module(
+        "ext/broken",
+        "js/broken.js",
+        &[("ext/nowhere", false)],
+        None,
+    ))?;
     assets::register_module(&module("ext/alias", "", &[], None))?;
     let classic = Asset {
         kind: AssetKind::Script,
@@ -1199,9 +1351,21 @@ fn modules() -> Result<(), SdkError> {
     };
     assets::register(&classic)?;
     let wanted = r#"["ext/lazy",{"id":"ext/bare"},"ext/missing",7]"#;
-    assets::add_data(AssetKind::Script, "ext-classic", "module_dependencies", wanted)?;
+    assets::add_data(
+        AssetKind::Script,
+        "ext-classic",
+        "module_dependencies",
+        wanted,
+    )?;
     assets::enqueue(AssetKind::Script, "ext-classic")?;
-    for id in ["ext/view", "ext/footer", "ext/broken", "ext/alias", "ext/unknown", "@wordpress/a11y"] {
+    for id in [
+        "ext/view",
+        "ext/footer",
+        "ext/broken",
+        "ext/alias",
+        "ext/unknown",
+        "@wordpress/a11y",
+    ] {
         assets::enqueue_module(id)?;
     }
     Ok(())
@@ -3543,12 +3707,24 @@ fn basic_write() -> Basics {
         }),
     );
     let change = format!(r#"{{"ID":{b},"post_title":"C","post_status":"draft"}}"#);
-    push("updated", posts::update(&change).and_then(|id| then(b, id == b)));
+    push(
+        "updated",
+        posts::update(&change).and_then(|id| then(b, id == b)),
+    );
     push("trashed", posts::trash(b).and_then(|done| then(b, done)));
-    push("untrashed", posts::untrash(b).and_then(|done| then(b, done)));
-    push("deleted", posts::delete(b, true).and_then(|done| then(b, done)));
+    push(
+        "untrashed",
+        posts::untrash(b).and_then(|done| then(b, done)),
+    );
+    push(
+        "deleted",
+        posts::delete(b, true).and_then(|done| then(b, done)),
+    );
     let a = a.unwrap_or_default();
-    push("deleted_draft", posts::delete(a, false).and_then(|done| then(a, done)));
+    push(
+        "deleted_draft",
+        posts::delete(a, false).and_then(|done| then(a, done)),
+    );
     steps
 }
 
@@ -4411,12 +4587,18 @@ fn names() -> Result<String, SdkError> {
         ("is_tax", &[Text("ext_product_cat"), Int(952)]),
         ("is_tax", &[Text("ext_product_cat"), Int(951)]),
         ("is_tax", &[Text("ext_product_cat"), Text("clothing")]),
-        ("is_tax", &[Text("ext_product_cat"), List(&["clothing", "shirts"])]),
+        (
+            "is_tax",
+            &[Text("ext_product_cat"), List(&["clothing", "shirts"])],
+        ),
         ("is_tax", &[Text("ext_product_cat"), Text("0")]),
         ("is_tax", &[Text("ext_product_tag"), Text("blue")]),
         ("is_tax", &[Text("ext_product_tag"), Text("Blue")]),
         ("is_tax", &[Text("ext_product_cat"), Text("blue")]),
-        ("is_tax", &[List(&["ext_product_cat", "ext_product_tag"]), Text("blue")]),
+        (
+            "is_tax",
+            &[List(&["ext_product_cat", "ext_product_tag"]), Text("blue")],
+        ),
         ("is_tax", &[Text("post_format"), Text("post-format-aside")]),
         ("is_tax", &[Text("post_format"), Int(960)]),
         ("is_tax", &[Text("post_format"), Text("post-format-gallery")]),
@@ -4432,7 +4614,11 @@ fn names() -> Result<String, SdkError> {
     for (name, args) in tags {
         let values: Vec<Value> = args.iter().map(Named::value).collect();
         let shown: Vec<String> = args.iter().map(Named::shown).collect();
-        lines.push(format!("{name}({})={}", shown.join(","), context::is(name, &values)?));
+        lines.push(format!(
+            "{name}({})={}",
+            shown.join(","),
+            context::is(name, &values)?
+        ));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -5563,12 +5749,17 @@ fn page_template(args: Vec<Value>) -> Answer {
     };
     let head = part(plugin_templates::ThemePartKind::Header);
     let foot = part(plugin_templates::ThemePartKind::Footer);
-    text(format!("{head}<main class=\"ext-template\">{file}</main>{foot}"))
+    text(format!(
+        "{head}<main class=\"ext-template\">{file}</main>{foot}"
+    ))
 }
 
 /// The theme's parts as an extension that is not in a page asks for them.
 fn part_round(_: Vec<Value>) -> Answer {
-    use plugin_templates::{ThemePartKind::{Footer, Header}, theme_part};
+    use plugin_templates::{
+        ThemePartKind::{Footer, Header},
+        theme_part,
+    };
     rounds(&[
         &theme_part(Header, None),
         &theme_part(Header, Some("bytes")),
@@ -5595,12 +5786,28 @@ fn block_template_list() -> Result<(), SdkError> {
     use hyscribe_sdk::block_templates::{self, TemplateArgs};
     macro_rules! file {
         ($slug:literal) => {
-            include_bytes!(concat!("../../../../reference/plugins/hyscribe-test/templates/", $slug, ".html"))
+            include_bytes!(concat!(
+                "../../../../reference/plugins/hyscribe-test/templates/",
+                $slug,
+                ".html"
+            ))
         };
     }
     let templates: [(&str, &str, &str, &[&str], &[u8]); 6] = [
-        ("single-ext_product", "Single Product", "Displays a single product.", &[], file!("single-ext_product")),
-        ("archive-ext_product", "Product Catalog", "Displays the products.", &[], file!("archive-ext_product")),
+        (
+            "single-ext_product",
+            "Single Product",
+            "Displays a single product.",
+            &[],
+            file!("single-ext_product"),
+        ),
+        (
+            "archive-ext_product",
+            "Product Catalog",
+            "Displays the products.",
+            &[],
+            file!("archive-ext_product"),
+        ),
         (
             "taxonomy-ext_product_cat",
             "Products by Category",
@@ -5608,9 +5815,27 @@ fn block_template_list() -> Result<(), SdkError> {
             &[],
             file!("taxonomy-ext_product_cat"),
         ),
-        ("page-ext-cart", "Page: Cart", "The cart.", &["page"], file!("page-ext-cart")),
-        ("404", "Shop 404", "Not shown: the theme has its own.", &[], file!("404")),
-        ("ext-landing", "Landing", "A landing page.", &["page", "ext_product"], file!("ext-landing")),
+        (
+            "page-ext-cart",
+            "Page: Cart",
+            "The cart.",
+            &["page"],
+            file!("page-ext-cart"),
+        ),
+        (
+            "404",
+            "Shop 404",
+            "Not shown: the theme has its own.",
+            &[],
+            file!("404"),
+        ),
+        (
+            "ext-landing",
+            "Landing",
+            "A landing page.",
+            &["page", "ext_product"],
+            file!("ext-landing"),
+        ),
     ];
     for (slug, title, description, post_types, content) in templates {
         let args = TemplateArgs {
@@ -5699,13 +5924,26 @@ fn life(hook: &str) -> Answer {
     // What each hook lets it answer with, shown as the host answers.
     if mode == "answers" {
         let body = format!("{:?}", rewrite::respond(200, &[], b""));
-        let moved = format!("{:?}", rewrite::redirect("/ext-life-moved", 302, "HyScribe Test"));
+        let moved = format!(
+            "{:?}",
+            rewrite::redirect("/ext-life-moved", 302, "HyScribe Test")
+        );
         let line = format!("{before}{hook} {body} {moved}\n");
         options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
         return Ok(Value::Null);
     }
-    let names = ["wp_loaded", "parse_request", "send_headers", "wp", "template_redirect", "shutdown"];
-    let seen: Vec<String> = names.iter().map(|name| hooks::did_action(name).to_string()).collect();
+    let names = [
+        "wp_loaded",
+        "parse_request",
+        "send_headers",
+        "wp",
+        "template_redirect",
+        "shutdown",
+    ];
+    let seen: Vec<String> = names
+        .iter()
+        .map(|name| hooks::did_action(name).to_string())
+        .collect();
     let line = format!("{before}{hook} {}\n", seen.join(","));
     options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
     if mode == "loaded" && hook == "wp_loaded" || mode == "wp" && hook == "wp" {
@@ -5766,7 +6004,10 @@ fn life_wp(_: Vec<Value>) -> Answer {
 /// `shutdown` at priority 0, as WooCommerce sends its cart cookies from it:
 /// only the `send-` modes act here, the log is the other callback's.
 fn life_shutdown0(_: Vec<Value>) -> Answer {
-    match rewrite::query_var("ext_life").as_deref().and_then(|mode| mode.strip_prefix("send-")) {
+    match rewrite::query_var("ext_life")
+        .as_deref()
+        .and_then(|mode| mode.strip_prefix("send-"))
+    {
         Some(sending) => life_send("shutdown0", sending),
         None => Ok(Value::Null),
     }
@@ -6640,6 +6881,10 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"meta_query":[{"key":5}]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":"x"}"#)),
         &ids(raw_query::posts(r#"{"meta_key":"_thumbnail_id"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"ext_hold"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
         &post(1),
         &post(3),
         &post(9),
@@ -6839,9 +7084,8 @@ fn in_init() -> String {
     let post = ObjectKind::Post;
     let long_type = "ext_item_named_too_long";
     let long_taxonomy = "ext_kind_named_far_too_long_for_wp";
-    let page = |slug, parent| {
-        admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
-    };
+    let page =
+        |slug, parent| admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None);
     let steps: &[&dyn Debug] = &[
         &posts::insert("{}"),
         &clock::time(),
@@ -6895,6 +7139,9 @@ fn in_init() -> String {
         &content::register_taxonomy("category", &[], "{}"),
         &content::register_taxonomy("ext_kind", &["page".into()], "{}"),
         &content::register_taxonomy("ext_kind", &["ext_item".into()], "{"),
+        &content::register_post_status("publish", "{}"),
+        &content::register_post_status("ext_hold", "{"),
+        &content::register_post_status("ext_hold", r#"{"public":1}"#),
         &meta::register(ObjectKind::Post, "ext_item", "_wp_x", "{}"),
         &meta::register(ObjectKind::Post, "ext_item", "_ext", "{"),
         &shortcodes::register("gallery", Cb::Shortcode),
@@ -7005,6 +7252,9 @@ Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("taxonomy category is not in the manifest"))
 Err(SdkError::Denied("post type page is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
+Err(SdkError::Denied("post status publish is not in the manifest"))
+Err(SdkError::Invalid("not JSON"))
+Err(SdkError::Invalid("public is of another type"))
 Err(SdkError::Denied("meta key _wp_x is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("shortcode gallery is not in the manifest"))
@@ -7687,6 +7937,11 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        hooks::on_action("ext_tally_count", Cb::Tally, 10, 2).map_err(why)?;
+        hooks::on_action("ext_tally_set", Cb::TallySet, 10, 2).map_err(why)?;
+        let held = r#"{"label":"Held","public":false,"exclude_from_search":true,"show_in_admin_all_list":false,"show_in_admin_status_list":false,"label_count":["Held (%s)","Held (%s)"]}"#;
+        content::register_post_status("ext_hold", held).map_err(why)?;
+        content::register_post_status("ext_closed", r#"{"label":"Closed"}"#).map_err(why)?;
         hooks::on_action("ext_event", Cb::Event, 10, 1).map_err(why)?;
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
@@ -7715,11 +7970,23 @@ impl Plugin for Guest {
             ("admin_notices", Cb::AdminNotices),
             ("all_admin_notices", Cb::AllAdminNotices),
             ("admin_footer", Cb::AdminFooter),
-            ("admin_print_styles-toplevel_page_hyscribe-test-top", Cb::PageStyles),
-            ("admin_print_scripts-toplevel_page_hyscribe-test-top", Cb::PageScripts),
+            (
+                "admin_print_styles-toplevel_page_hyscribe-test-top",
+                Cb::PageStyles,
+            ),
+            (
+                "admin_print_scripts-toplevel_page_hyscribe-test-top",
+                Cb::PageScripts,
+            ),
             ("admin_head-toplevel_page_hyscribe-test-top", Cb::PageHead),
-            ("admin_print_footer_scripts-toplevel_page_hyscribe-test-top", Cb::PageFooterScripts),
-            ("admin_footer-toplevel_page_hyscribe-test-top", Cb::PageFooter),
+            (
+                "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
+                Cb::PageFooterScripts,
+            ),
+            (
+                "admin_footer-toplevel_page_hyscribe-test-top",
+                Cb::PageFooter,
+            ),
             ("admin_head-plugins.php", Cb::CoreHead),
             ("admin_footer-plugins.php", Cb::CoreFooter),
         ] {
@@ -7813,6 +8080,11 @@ impl Plugin for Guest {
             let hierarchical = r#"{"hierarchical":true}"#;
             content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical)
                 .map_err(why)?;
+            // Taxonomies whose counts the extension's own callbacks make.
+            let tally = r#"{"update_count_callback":"ext_tally_count"}"#;
+            content::register_taxonomy("ext_tally", &["ext_note".into()], tally).map_err(why)?;
+            let set = r#"{"update_count_callback":"ext_tally_set"}"#;
+            content::register_taxonomy("ext_tally_set", &["ext_note".into()], set).map_err(why)?;
             // One whose term writes are not ported, for its `tax_input`.
             let odd = r#"{"default_term":"none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
@@ -7829,7 +8101,10 @@ impl Plugin for Guest {
         front_routes().map_err(why)?;
         image_size_list().map_err(why)?;
         widget_and_template().map_err(why)?;
-        if let Ok(Some(Value::Text(mode))) = options::get("ext_probe") {
+        // Other values of the option are the page the `untrash` state reuses.
+        if let Ok(Some(Value::Text(mode))) = options::get("ext_probe")
+            && matches!(mode.as_str(), "widgets" | "templates")
+        {
             return Err(probe(&mode));
         }
         if matches!(options::get("ext_templates"), Ok(Some(_))) {
@@ -7950,6 +8225,10 @@ impl Plugin for Guest {
                     Some("images") => edit_images().map_err(why),
                     Some("shop") => open_shop().map_err(why),
                     Some("reviews") => open_reviews().map_err(why),
+                    Some("counts") => count_terms().map_err(why),
+                    Some("statuses") => hold_note().map_err(why),
+                    Some("untrash") => untrash_page().map_err(why),
+                    Some("fresh") => keep_fresh().map_err(why),
                     // The lifecycle's refusals: a page that is not a draft or
                     // published, or with fields the grants do not reach.
                     Some("page-refusals") => {
@@ -7974,7 +8253,9 @@ impl Plugin for Guest {
                     // What the introspection calls answer where an action asks.
                     Some("shape") => {
                         let shape = shape_round(&[Value::Null, "ext_fields".into(), "v5".into()]);
-                        options::add("ext_locale", &shape?, None).map(drop).map_err(why)
+                        options::add("ext_locale", &shape?, None)
+                            .map(drop)
+                            .map_err(why)
                     }
                     // A statement first holds what `dbDelta()` would wait on.
                     Some("late") => {

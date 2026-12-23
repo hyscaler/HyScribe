@@ -37,7 +37,7 @@ pub use registered::{
 };
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
-    wp_trash_post, wp_untrash_post,
+    wp_trash_post, wp_untrash_page, wp_untrash_post,
 };
 
 /// Who writes and where: what the PHP functions read from the request and
@@ -653,7 +653,15 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
     // Only the status changed, as PHP changes it on the post it read.
     let status = (("publish", post.status.as_str()), post.post_type.as_str());
     let value = fired::saved_post(write, id, status, None).await?;
-    hooks::transition(write, ctx, kind, ("publish", &post.status), (id, &value)).await?;
+    hooks::transition(
+        write,
+        ctx,
+        kind,
+        ("publish", &post.status),
+        (id, &value),
+        &[],
+    )
+    .await?;
     fired::post_action(write, "edit_post", (id, &value), &[]);
     fired::saved(write, (id, &value), &post.post_type, true);
     fired::after_insert(write, (id, &value), true, Some(&post)).await?;
@@ -808,10 +816,9 @@ async fn prepare(
     };
     // An extension's post goes to the trash from an update only.
     let trashed = status == "trash" && before.is_some();
-    let served = ["draft", "publish", "future"].contains(&status.as_str()) || trashed;
-    if registered.is_some() && !served {
+    if registered.is_some_and(|post_type| !post_type.serves(&status)) && !trashed {
         return Err(Error::Unported(
-            "an extension's post neither a draft nor published",
+            "an extension's post of a status the extension did not register",
         ));
     }
     let kept = ["inherit", "private", "trash", "auto-draft"];
@@ -916,7 +923,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => post.guid.clone(),
+            Some(post) => hyscribe_kses::esc_url(&post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };
@@ -1045,7 +1052,8 @@ async fn store(
     }
     let status = (fields.status.as_str(), previous.as_str());
     let post = fired::saved_post(write, id, (status, &fields.post_type), template).await?;
-    hooks::transition(write, ctx, kind, status, (id, &post)).await?;
+    let own = registered.as_ref().map_or(&[][..], PostType::taxonomies);
+    hooks::transition(write, ctx, kind, status, (id, &post), own).await?;
     let update = before.is_some();
     if let Some(before) = &before {
         fired::post_action(write, "edit_post", (id, &post), &[]);

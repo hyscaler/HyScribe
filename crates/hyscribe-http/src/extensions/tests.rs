@@ -353,8 +353,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
-        let public = NewPost::Own(json(r#"{"public":true}"#), Vec::new());
-        let queried = NewPost::Own(json(r#"{"query_var":"x"}"#), Vec::new());
+        let own = |args: &str| OwnType {
+            name: "ext_item".into(),
+            args: json(args),
+            taxonomies: Vec::new(),
+            statuses: Vec::new(),
+        };
+        let public = NewPost::Own(own(r#"{"public":true}"#), Vec::new());
+        let queried = NewPost::Own(own(r#"{"query_var":"x"}"#), Vec::new());
         let posts = [
             online.insert_post(&draft, &queried),
             online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
@@ -371,7 +377,13 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let own = OwnType {
             name: "ext_item".into(),
             args: json(r#"{"public":true}"#),
-            taxonomies: vec!["ext_kind".into()],
+            taxonomies: vec![OwnTaxonomy {
+                name: "ext_kind".into(),
+                hierarchical: true,
+                object_types: vec!["ext_item".into()],
+                counter: None,
+            }],
+            statuses: Vec::new(),
         };
         let id = *posts[2].as_ref().unwrap();
         let terms = term_writes(&online, id);
@@ -543,9 +555,10 @@ async fn a_request_writes_its_posts_as_its_user() {
         name: "ext_item".into(),
         args: json(r#"{"public":true}"#),
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
-    let new = NewPost::Own(own.args.clone(), Vec::new());
+    let new = NewPost::Own(own.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
@@ -564,7 +577,20 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.log_in(1, true);
     let id = insert(&draft, &new).await.unwrap();
     assert_eq!(read(id).await.unwrap().unwrap().author, 1);
-    // So is a REST route's, and the other writes follow.
+    // A status the extension registered is served on an insert, and one it
+    // did not register is not.
+    let on_hold = json(r#"{"post_type":"ext_item","post_title":"A","post_status":"ext_hold"}"#);
+    let refused = insert(&on_hold, &new).await.unwrap_err();
+    assert!(refused.contains("did not register"), "{refused}");
+    let registered = OwnType {
+        statuses: vec!["ext_hold".into()],
+        ..own.clone()
+    };
+    let kept = insert(&on_hold, &NewPost::Own(registered, Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(read(kept).await.unwrap().unwrap().status, "ext_hold");
+    // A REST route's user writes too, and the other writes follow.
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
@@ -589,6 +615,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         name: "ext_kind".into(),
         hierarchical: true,
         object_types: Vec::new(),
+        counter: None,
     };
     let terms = asked(&page, move |live| {
         live.write_terms(&TermCall::Delete(kind, 1))
@@ -603,6 +630,7 @@ fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {
         name: "ext_cat".into(),
         hierarchical: true,
         object_types: vec!["ext_item".into()],
+        counter: None,
     };
     let args = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let insert = |name: &str, given: &str| TermCall::Insert(own.clone(), name.into(), args(given));
@@ -1075,6 +1103,7 @@ fn what_is_not_served_yet() {
         name: "ext_cat".into(),
         hierarchical: true,
         object_types: Vec::new(),
+        counter: None,
     };
     let delete = hyscribe_ext::TermCall::Delete(own, 1);
     let unwritten = unserved
@@ -1088,6 +1117,7 @@ fn what_is_not_served_yet() {
         name: "ext_item".into(),
         args: Value::Null,
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
     let removed = live.remove_post(1, &own, Removal::Trash);
@@ -2423,6 +2453,7 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
         name: "ext_item".into(),
         args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
         taxonomies: Vec::new(),
+        statuses: Vec::new(),
     };
     let failed = asked(&live, move |live| {
         let none = Value::Null;

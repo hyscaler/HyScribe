@@ -54,6 +54,7 @@ fn grants() -> Grants {
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
+        post_statuses: set(&["wpcf7_hold"]),
         templates: set(&["templates/form.php"]),
         template_pages: set(&["wpcf7"]),
         page_ids: BTreeMap::new(),
@@ -827,7 +828,7 @@ fn lists_what_it_asks_for() {
             "Capabilities of its roles that reach past content",
             "Roles it copies",
             "Reads of roles",
-            "WordPress posts it creates on activation and upgrade",
+            "WordPress posts it creates, or restores from the trash, on activation and upgrade",
             "Requests it writes its posts in",
             "Sends requests to",
             "Sends requests to hosts the site names",
@@ -854,6 +855,7 @@ fn lists_what_it_asks_for() {
             "Signs with its schemes",
             "Image sizes it adds",
             "Widgets it registers",
+            "Post statuses it registers",
             "Page templates it may take over",
             "Pages whose template it may take over",
             "Page templates with the theme's header and footer",
@@ -943,6 +945,7 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(named(&listed, "Image sizes it adds"), ["wpcf7_thumb"]);
     assert_eq!(named(&listed, "Widgets it registers"), ["wpcf7_widget"]);
+    assert_eq!(named(&listed, "Post statuses it registers"), ["wpcf7_hold"]);
     assert_eq!(
         named(&listed, "Page templates it may take over"),
         ["templates/form.php"]
@@ -996,7 +999,7 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(
             &listed,
-            "WordPress posts it creates on activation and upgrade"
+            "WordPress posts it creates, or restores from the trash, on activation and upgrade"
         ),
         ["page"]
     );
@@ -2013,6 +2016,28 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+#[test]
+fn registered_post_statuses_are_counted_and_named() {
+    let statuses = |count: usize| {
+        let mut named = grants();
+        named.post_statuses = (0..count).map(|n| format!("ext_s{n}")).collect();
+        named.check()
+    };
+    assert_eq!(statuses(MAX_POST_STATUSES), Ok(()));
+    assert_eq!(
+        statuses(MAX_POST_STATUSES + 1),
+        Err("[post_statuses] registers names at most 16 statuses".into())
+    );
+    for name in ["ext-hold", "ext_hold9", "a"] {
+        assert!(post_status_name(name), "{name}");
+    }
+    for name in [
+        "", "Ext", "ext hold", "ext.hold", "ext?hold", "ext+hold", "publish",
+    ] {
+        assert!(!post_status_name(name), "{name}");
+    }
 }
 
 /// `[init] reads` is listed before activation and is the one grant that

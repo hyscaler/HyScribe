@@ -22,11 +22,11 @@ mod fired;
 mod objects;
 
 pub use edit::{Deletion, wp_delete_term, wp_insert_term, wp_update_term};
-pub(crate) use objects::update_term_count;
 pub use objects::{
     TermList, TermRef, wp_remove_object_terms, wp_set_object_terms, wp_set_post_categories,
-    wp_set_post_terms,
+    wp_set_post_terms, wp_update_post_term_count,
 };
+pub(crate) use objects::{update_registered_term_count, update_term_count};
 
 /// A core taxonomy whose terms these functions write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +100,9 @@ pub struct Registered {
     pub object_types: Vec<String>,
     /// Whether it has a `default_term`, kept in `default_term_<name>`.
     pub default_term: bool,
+    /// Its `update_count_callback`, when it is not `_update_post_term_count()`:
+    /// the name of a callback of the extension's own.
+    pub counter: Option<String>,
 }
 
 /// The taxonomy a term write is of: a core one, or one an extension

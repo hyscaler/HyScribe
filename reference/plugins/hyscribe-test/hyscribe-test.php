@@ -791,6 +791,33 @@ register_activation_hook(
 		if ( 'reviews' === get_option( 'ext_hooks' ) ) {
 			hyscribe_test_open_reviews();
 		}
+		if ( 'counts' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_count_terms();
+		}
+		if ( 'statuses' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_hold_note();
+		}
+		// A page of the trash taken out again, as an installer reuses the page it made.
+		if ( 'untrash' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', wp_untrash_post( (int) get_option( 'ext_probe' ) ) ? 'true' : 'false' );
+		}
+		// The fresh site flag left as it is: core's callback off both publish hooks.
+		if ( 'fresh' === get_option( 'ext_hooks' ) ) {
+			remove_action( 'publish_post', '_delete_option_fresh_site', 0 );
+			remove_action( 'publish_page', '_delete_option_fresh_site', 0 );
+			wp_insert_post(
+				array(
+					'post_status'    => 'publish',
+					'post_type'      => 'page',
+					'post_author'    => 1,
+					'post_name'      => 'shop',
+					'post_title'     => 'Shop',
+					'post_content'   => '',
+					'post_parent'    => 0,
+					'comment_status' => 'closed',
+				)
+			);
+		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -936,6 +963,82 @@ add_action(
 	},
 	1
 );
+
+// What a count callback ran for, appended to `ext_ran`.
+function hyscribe_test_ran( $taxonomy, $terms ) {
+	update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $taxonomy . ':' . count( $terms ) . ';' );
+}
+
+// `ext_tally`'s `update_count_callback`: core's count of the posts.
+function ext_tally_count( $terms, $taxonomy ) {
+	_update_post_term_count( $terms, $taxonomy );
+	hyscribe_test_ran( 'ext_tally', $terms );
+}
+
+// `ext_tally_set`'s `update_count_callback`: a count of its own.
+function ext_tally_set( $terms, $taxonomy ) {
+	global $wpdb;
+	foreach ( $terms as $term ) {
+		$wpdb->update( $wpdb->term_taxonomy, array( 'count' => 7 ), array( 'term_taxonomy_id' => $term ) );
+	}
+	hyscribe_test_ran( 'ext_tally_set', $terms );
+}
+
+// The `counts` state's writes: terms set on a post of taxonomies whose counts
+// the callbacks above make.
+function hyscribe_test_count_terms() {
+	register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+	register_taxonomy( 'ext_tally', 'ext_note', array( 'update_count_callback' => 'ext_tally_count' ) );
+	register_taxonomy( 'ext_tally_set', 'ext_note', array( 'update_count_callback' => 'ext_tally_set' ) );
+	$note = wp_insert_post(
+		array(
+			'post_type'   => 'ext_note',
+			'post_status' => 'publish',
+			'post_title'  => 'Counted',
+			'tax_input'   => array(
+				'ext_tally'     => array( 'Red' ),
+				'ext_tally_set' => array( 'Blue' ),
+			),
+		)
+	);
+	wp_set_object_terms( $note, array( 'Green' ), 'ext_tally', true );
+	wp_set_object_terms( $note, array(), 'ext_tally_set', false );
+	$gone = wp_insert_term( 'Gone', 'ext_tally' );
+	wp_delete_term( $gone['term_id'], 'ext_tally' );
+}
+
+// The `statuses` state's writes: a post of a status of its own, moved to
+// another, to the trash and out of it.
+function hyscribe_test_hold_note() {
+	register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+	register_post_status(
+		'ext_hold',
+		array(
+			'label'                     => 'Held',
+			'public'                    => false,
+			'exclude_from_search'       => true,
+			'show_in_admin_all_list'    => false,
+			'show_in_admin_status_list' => false,
+			'label_count'               => array( 'Held (%s)', 'Held (%s)' ),
+		)
+	);
+	register_post_status( 'ext_closed', array( 'label' => 'Closed' ) );
+	$note = wp_insert_post(
+		array(
+			'post_type'   => 'ext_note',
+			'post_status' => 'ext_hold',
+			'post_title'  => 'Held',
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'          => $note,
+			'post_status' => 'ext_closed',
+		)
+	);
+	wp_trash_post( $note );
+	add_option( 'ext_locale', wp_untrash_post( $note ) ? 'true' : 'false' );
+}
 
 // The posts activation writes and edits in the `edits` state, as the
 // extension writes them: revisions, slugs, the trash and deletes.

@@ -421,6 +421,7 @@ impl Site for TestSite {
             1 => Ok(Some(post(1, "post"))),
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
+            45 => Ok(Some(post(45, "page"))),
             72 => Ok(Some(post(72, "ext_item_named_too_long"))),
             41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
@@ -778,7 +779,7 @@ impl Site for TestSite {
                 let terms: Vec<String> = terms.collect();
                 self.note(format!(
                     "insert {postarr} as {} {terms:?}",
-                    json(registered)
+                    json(&registered.args)
                 ));
             }
             NewPost::Page => self.note(format!("insert page {postarr}")),
@@ -886,10 +887,8 @@ impl Site for TestSite {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
         let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
-        self.note(format!(
-            "update {postarr} of {} {:?}",
-            own.name, own.taxonomies
-        ));
+        let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
+        self.note(format!("update {postarr} of {} {kinds:?}", own.name));
         Ok(70)
     }
 
@@ -899,6 +898,11 @@ impl Site for TestSite {
         }
         self.note(format!("{removal:?} {id} of {}", own.name));
         Ok(true)
+    }
+
+    fn untrash_page(&self, id: u64) -> Result<bool, String> {
+        self.note(format!("UntrashPage {id}"));
+        Ok(id != 0)
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
@@ -1004,6 +1008,7 @@ impl Site for TestSite {
             TermCall::SetObject(_, _, terms, _) if terms.is_empty() => Ok(Termed::Ids(5, 6)),
             TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
+            TermCall::Count(..) | TermCall::SetCount(..) => Ok(Termed::Counted),
         }
     }
 
@@ -1592,6 +1597,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "block_type_metadata_settings",
             "ext_gone",
             "load-options-permalink.php",
+            "publish_page",
+            "publish_post",
             "sanitize_option_ext_title"
         ]
     );
@@ -1644,6 +1651,22 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 args: Value::Array(vec![(
                     Key::String("hierarchical".into()),
                     Value::Bool(true)
+                )]),
+            },
+            Taxonomy {
+                name: "ext_tally".into(),
+                object_types: vec!["ext_note".into()],
+                args: Value::Array(vec![(
+                    Key::String("update_count_callback".into()),
+                    text("ext_tally_count")
+                )]),
+            },
+            Taxonomy {
+                name: "ext_tally_set".into(),
+                object_types: vec!["ext_note".into()],
+                args: Value::Array(vec![(
+                    Key::String("update_count_callback".into()),
+                    text("ext_tally_set")
                 )]),
             },
             Taxonomy {
@@ -1867,6 +1890,12 @@ fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
         "Ok(false)".to_string(),
         "Ok(false)".to_string(),
         invalid("adjacent_posts_rel_link_wp_head", 10, "wp_head"),
+        // The fresh site flag's callback: off both publish hooks at priority 0 only.
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        invalid("_delete_option_fresh_site", 10, "publish_page"),
+        "Ok(true)".to_string(),
+        "Ok(true)".to_string(),
     ];
     assert_eq!(round(&request, "ext_core"), expected.join(" "));
     Ok(())
@@ -1927,6 +1956,8 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
+    let unserved =
+        r#"Err(SdkError::Failed("a query by a status an extension registered is not served"))"#;
     let expected = [
         "Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -1941,6 +1972,10 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
         r#"Err(SdkError::Invalid("a meta key is a string"))"#,
         "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        unserved,
+        unserved,
+        unserved,
         "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -2432,9 +2467,17 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         .collect();
     assert_eq!(
         names,
-        ["ext_item", "ext_note", "ext_kind", "ext_cat", "ext_odd"]
+        [
+            "ext_item",
+            "ext_note",
+            "ext_kind",
+            "ext_cat",
+            "ext_tally",
+            "ext_tally_set",
+            "ext_odd"
+        ]
     );
-    let rules = rewritten.get(5..).unwrap_or_default();
+    let rules = rewritten.get(7..).unwrap_or_default();
     assert_eq!(rules.len(), 6);
     let bottom = Rule {
         regex: "([^/]+)-ext$".into(),

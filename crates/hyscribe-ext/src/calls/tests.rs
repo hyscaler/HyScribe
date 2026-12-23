@@ -159,6 +159,7 @@ fn granting(names: &[String]) -> wasmtime::Store<State> {
     let grants = crate::Grants {
         post_types: names.iter().cloned().collect(),
         taxonomies: names.iter().cloned().collect(),
+        post_statuses: names.iter().cloned().collect(),
         ..crate::Grants::default()
     };
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
@@ -1131,6 +1132,7 @@ fn declared() -> crate::Grants {
         capabilities: names(&["ext_c", "ext_d"]),
         copy_from: names(&["author"]),
         image_sizes: names(&["img"]),
+        post_statuses: names(&["s"]),
         database: crate::Tables {
             own: names(&["log"]),
             ..crate::Tables::default()
@@ -1182,6 +1184,11 @@ fn a_withheld_registration_is_dropped() {
     assert_eq!(register_route(state, route("ns/v1")), Ok(()));
     assert_eq!(add_shortcode(state, ("s".into(), 1)), Ok(()));
     assert_eq!(register_post_type(state, ("t".into(), "{}".into())), Ok(()));
+    assert_eq!(
+        register_post_status(state, ("s".into(), "{}".into())),
+        Ok(())
+    );
+    assert!(state.registered.post_statuses.is_empty());
     let taxonomy = ("x".into(), vec!["t".into()], "{}".into());
     assert_eq!(register_taxonomy(state, taxonomy), Ok(()));
     let meta = (ObjectKind::Post, "post".into(), "m".into(), "{}".into());
@@ -1241,6 +1248,69 @@ fn a_withheld_registration_is_dropped() {
         me: 0,
     };
     assert_eq!(add(state, hook("a")), Err(SdkError::Denied(IN_INIT.into())));
+}
+
+/// An extension registers at most 16 post statuses, each with the
+/// arguments `register_post_status()` takes that the host serves; a name
+/// registered again keeps its place.
+#[test]
+fn post_statuses_are_bounded_and_checked() {
+    let names: Vec<String> = (0..17).map(|n| format!("s{n}")).collect();
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let status = |state: &mut State, name: &str, args: &str| {
+        register_post_status(state, (name.into(), args.into()))
+    };
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    assert_eq!(status(state, "s0", "{"), invalid("not JSON"));
+    assert_eq!(
+        status(state, "s0", "1"),
+        invalid("the arguments are an object")
+    );
+    assert_eq!(
+        status(state, "s0", r#"{"nope":1}"#),
+        invalid("nope is not served")
+    );
+    let long = format!(r#"{{"label":"{}"}}"#, "x".repeat(201));
+    for (args, key) in [
+        (r#"{"label":1}"#, "label"),
+        (&long, "label"),
+        (r#"{"label_count":["a"]}"#, "label_count"),
+        (r#"{"label_count":["a",1]}"#, "label_count"),
+        (r#"{"label_count":"a"}"#, "label_count"),
+        (r#"{"public":"yes"}"#, "public"),
+        (r#"{"exclude_from_search":1}"#, "exclude_from_search"),
+        (
+            r#"{"show_in_admin_all_list":null}"#,
+            "show_in_admin_all_list",
+        ),
+        (
+            r#"{"show_in_admin_status_list":[]}"#,
+            "show_in_admin_status_list",
+        ),
+    ] {
+        let why = format!("{key} is of another type");
+        assert_eq!(status(state, "s0", args), invalid(&why), "{args}");
+    }
+    let given = r#"{"label":"Held","label_count":["Held (%s)","Held (%s)"],"public":false,"exclude_from_search":true,"show_in_admin_all_list":false,"show_in_admin_status_list":false}"#;
+    assert_eq!(status(state, "s0", given), Ok(()));
+    for name in &names[1..16] {
+        assert_eq!(status(state, name, "{}"), Ok(()));
+    }
+    let many = invalid("an extension registers at most 16 post statuses");
+    assert_eq!(status(state, "s16", "{}"), many);
+    assert_eq!(status(state, "s3", r#"{"label":"Three"}"#), Ok(()));
+    let registered = &state.registered.post_statuses;
+    assert_eq!(registered.len(), 16);
+    assert_eq!(registered[3].0, "s3");
+    assert_eq!(
+        json_encode(&registered[3].1),
+        Some(br#"{"label":"Three"}"#.to_vec())
+    );
+    let denied = Err(SdkError::Denied(
+        "post status other is not in the manifest".into(),
+    ));
+    assert_eq!(status(state, "other", "{}"), denied);
 }
 
 /// A taxonomy granted for a withheld post type is registered without it;
@@ -1612,10 +1682,11 @@ fn taxonomies_whose_term_writes_are_ported() {
         name: "ext_cat".into(),
         hierarchical,
         object_types: vec!["ext_item".into()],
+        counter: None,
     };
-    let types = ["ext_item"];
+    let types = (&["ext_item"][..], &[][..]);
     assert_eq!(
-        ported(&taxonomy(vec![]), &types),
+        ported(&taxonomy(vec![]), types),
         Ok((own(false), "edit_posts".into()))
     );
     let caps = Value::Array(vec![(
@@ -1628,25 +1699,44 @@ fn taxonomies_whose_term_writes_are_ported() {
         ("update_count_callback", text("_update_post_term_count")),
         ("capabilities", caps),
     ]);
-    assert_eq!(ported(&given, &types), Ok((own(true), "ext_assign".into())));
+    assert_eq!(ported(&given, types), Ok((own(true), "ext_assign".into())));
     let empty = taxonomy(vec![("update_count_callback", text(""))]);
-    assert_eq!(
-        ported(&empty, &types),
-        Ok((own(false), "edit_posts".into()))
-    );
+    assert_eq!(ported(&empty, types), Ok((own(false), "edit_posts".into())));
     let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
     let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
     assert_eq!(
-        ported(&defaulted, &types),
+        ported(&defaulted, types),
         unported("a taxonomy with a default term")
     );
     let counted = taxonomy(vec![("update_count_callback", text("_shop_term_recount"))]);
     assert_eq!(
-        ported(&counted, &types),
-        unported("a count callback of its own")
+        ported(&counted, types),
+        unported("a count callback the extension did not add as an action")
+    );
+    let hook = |action| Hook {
+        hook: "_shop_term_recount".into(),
+        action,
+        callback: 1,
+        priority: 10,
+        accepted_args: 2,
+    };
+    let own_counted = OwnTaxonomy {
+        counter: Some("_shop_term_recount".into()),
+        ..own(false)
+    };
+    let counts = (types.0, &[hook(true)][..]);
+    assert_eq!(
+        ported(&counted, counts),
+        Ok((own_counted, "edit_posts".into()))
+    );
+    // A filter of that name is no action to run.
+    let filtered = (types.0, &[hook(false)][..]);
+    assert_eq!(
+        ported(&counted, filtered),
+        unported("a count callback the extension did not add as an action")
     );
     assert_eq!(
-        ported(&taxonomy(vec![]), &["ext_note"]),
+        ported(&taxonomy(vec![]), (&["ext_note"], &[])),
         unported("a taxonomy of post types the extension did not register")
     );
 }
@@ -1697,6 +1787,7 @@ fn tax_input_leaves_out_what_php_leaves_out() {
         name: "ext_cat".into(),
         hierarchical: false,
         object_types: vec![],
+        counter: None,
     };
     let found = (own(), "edit_posts".to_string());
     assert_eq!(left_out(Ok(found.clone())), Ok(Some(found)));

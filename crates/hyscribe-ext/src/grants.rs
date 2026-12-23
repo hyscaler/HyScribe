@@ -1083,6 +1083,8 @@ impl Grants {
             (
                 "Folders whose files it sends",
                 self.serve_folders.iter().cloned().collect(),
+            ),
+            (
                 "Files it keeps from requests of",
                 self.upload_handle.iter().cloned().collect(),
             ),

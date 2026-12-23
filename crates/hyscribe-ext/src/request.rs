@@ -1520,7 +1520,7 @@ impl Shared {
         // A text always crosses.
         let crossing = lower_all(&args).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
-        let budget = Shared::budget(extension, ledger);
+        let budget = self.budget(extension, ledger);
         let export = extension.invoke();
         let ran = self.run::<Args<'_>, Answered>(
             (extension, *ext),
@@ -1734,7 +1734,7 @@ fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
         let (positions, name) = match &next {
             Rewritten::PostType(name, _) => (&mut types, name),
             Rewritten::Taxonomy(taxonomy) => (&mut taxonomies, &taxonomy.name),
-            Rewritten::Rule(_) => {
+            Rewritten::Rule(_) | Rewritten::Endpoint(_) | Rewritten::Tag(_) => {
                 kept.push(next);
                 continue;
             }

@@ -4359,7 +4359,8 @@ async fn the_extension_s_statements_run_end_to_end() {
             .map(|cell| Value::String(cell.as_bytes().to_vec()))
             .collect();
         let answered = filter("ext_db", "shape", args).await;
-        let answered = answered.replace("wordpress_saves.", "wordpress.");
+        let scratch = format!("{}.", hyscribe_testkit::saves::name());
+        let answered = answered.replace(&scratch, "wordpress.");
         let golden = php.next().unwrap();
         let (name, shown) = golden.split_once('\t').unwrap();
         assert_eq!((cells[0], answered.as_str()), (name, shown));

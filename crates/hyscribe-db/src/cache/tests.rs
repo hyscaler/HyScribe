@@ -463,6 +463,14 @@ async fn another_process_s_write_is_counted_with_the_cache_off() {
     assert_eq!(db.outside_writes(), 1);
     db.site.changed(&options);
     assert_eq!(db.outside_writes(), 1);
+    // An action over the same site counts the same.
+    other.changed(&options);
+    let config = hyscribe_testkit::fixture_database();
+    let opened = crate::write::Writer::open(&config, hyscribe_config::Mode::Primary).await;
+    let mut writer = opened.unwrap().unwrap();
+    writer.site = Arc::clone(&db.site);
+    assert_eq!(writer.begin().await.unwrap().outside_writes(), 2);
+    assert_eq!(db.outside_writes(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

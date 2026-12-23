@@ -434,6 +434,20 @@ impl Site for Quiet {
     ) -> Result<(), String> {
         Ok(())
     }
+    fn handle_upload(
+        &self,
+        _: &hyscribe_ext::UploadAsk,
+        _: &str,
+    ) -> Result<Result<hyscribe_ext::Stored, String>, hyscribe_ext::Unkept> {
+        Ok(Err("Specified file failed upload test.".into()))
+    }
+    fn media_handle_upload(
+        &self,
+        _: &hyscribe_ext::UploadAsk,
+        _: u64,
+    ) -> Result<Result<u64, String>, hyscribe_ext::Unkept> {
+        Ok(Err("Specified file failed upload test.".into()))
+    }
 }
 
 pub fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -453,7 +467,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_reads ext_db ext_sql ext_fields \
+             document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_uploads ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
@@ -525,6 +539,7 @@ pub fn grants() -> Grants {
         upload_folders: names("ext_uploads ext-logs"),
         serve_folders: names("ext_downloads ext_uploads"),
         comment_types: names("review ext_review"),
+        upload_handle: names("users visitors"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

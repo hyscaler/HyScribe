@@ -833,6 +833,34 @@ fn the_extension_given_to_wp_unique_filename_is_pathinfo_s() {
     }
 }
 
+/// A file kept in a folder of its own, as `upload_dir` moves it, takes the
+/// folder instead of the year and month, under the same checks and numbering.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_kept_in_the_folder_it_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let keep = |name: &str, bytes: Bytes| {
+        uploads.handle_in(&site, sent(name, bytes), time, (false, Some("logs/2026")))
+    };
+    let handled = keep("a.jpg", corpus("small.jpg")).unwrap();
+    assert_eq!(handled.file, "logs/2026/a.jpg");
+    assert_eq!(
+        handled.url,
+        b"http://127.0.0.1:8081/wp-content/uploads/logs/2026/a.jpg"
+    );
+    assert!(dir.path().join("logs/2026/a.jpg").exists());
+    assert_eq!(
+        keep("a.jpg", corpus("small.jpg")).unwrap().file,
+        "logs/2026/a-1.jpg"
+    );
+    // The checks of the media library run there too.
+    let refused = keep("a.php", Bytes::from_static(b"<?php"));
+    assert_eq!(refused.unwrap_err(), Refused::Message(NOT_ALLOWED.into()));
+    assert!(!dir.path().join("logs/2026/a.php").exists());
+}
+
 /// Hooks whose `wp_handle_upload` keeps the file it is given and moves it.
 #[derive(Default)]
 struct Moves(std::sync::Mutex<String>);

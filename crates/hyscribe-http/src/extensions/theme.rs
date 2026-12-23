@@ -493,7 +493,7 @@ impl Theme {
     }
 
     /// The request's site, where one is read.
-    fn site_handle(&self) -> Result<(Arc<Site>, Handle), &'static str> {
+    pub(super) fn site_handle(&self) -> Result<(Arc<Site>, Handle), &'static str> {
         let site = lock(&self.0).site.clone();
         let (site, handle) = site.ok_or(NO_SITE)?;
         Ok((site.upgrade().ok_or(NO_SITE)?, handle))

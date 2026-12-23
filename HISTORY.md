@@ -181,6 +181,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A page, feed or fragment shown to a visitor with the cookie is never kept in the page cache, served from it or sent with public cache headers, and extensions never receive the cookie
 - Tests: the submit's answers over 39 cases and the pages, feeds, embeds and REST answers of a protected post and page with no, a wrong, a plain and the right cookie, against PHP's (`reference/postpass/golden.sh`), and the caches
 - The cookie is also `HttpOnly` and `SameSite=Lax`, which PHP's is not
+## 2026-12-22: Extensions keep the files of a request
+
+- An extension keeps a file sent with the request it serves in the uploads folder (`uploads::handle_upload`, as `wp_handle_upload()` does) and can make an attachment of it (`media_handle_upload`, with its sizes and metadata, as `media_handle_upload()` does), by the file's `tmp_name` alone
+- Both run the checks of the media library's own upload: the error and size, the real type against the name, `upload_mimes`, no type that runs, the rules for SVG and HTML, a sanitized unique name, the prefilters, and the store on disk or in the bucket; PHP's messages come back as the error. A folder is the year and month one, or one of the extension's own `[uploads] folders`
+- `[uploads] handle` names whose files it keeps: `users`, signed in users who may upload files, and `visitors`, anyone; the visitors' permission is shown unchecked with a warning. A request keeps at most 10 files and 16 MiB of them, and a page that kept a file is never cached
+- Tests: PHP's `wp_handle_upload()` and `media_handle_upload()` arrays, errors, numbered names, attachments and metadata over the test extension (`reference/upload-api/golden.sh`), and each refusal
 
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 

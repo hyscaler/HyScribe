@@ -803,6 +803,23 @@ pub trait Site: Send + Sync {
     /// `bytes`, a file of the extension's package, written as `target`
     /// within the uploads folder where no file is there: whether it was.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;
+    /// `wp_handle_upload()` of the file of the request that arrived as
+    /// `tmp_name`, kept in `folder` of the uploads folder (the media
+    /// library's own year and month folder when empty), once the request's
+    /// bounds and the user are checked against `who`: PHP's `error` as the
+    /// inner error.
+    fn handle_upload(
+        &self,
+        ask: &UploadAsk,
+        folder: &str,
+    ) -> Result<Result<Stored, String>, Unkept>;
+    /// `media_handle_upload()` of that file attached to post `post`, 0 for
+    /// none: the attachment's ID, or the `WP_Error`'s message.
+    fn media_handle_upload(
+        &self,
+        ask: &UploadAsk,
+        post: u64,
+    ) -> Result<Result<u64, String>, Unkept>;
     /// `wp_insert_attachment( $attachment, $file )` of `file` within the
     /// uploads folder, the fields checked: the attachment's ID.
     fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String>;
@@ -899,6 +916,45 @@ pub struct Kept {
     pub size: u64,
     /// Whether a removal deleted a file.
     pub removed: bool,
+}
+
+/// Whose files of a request an extension keeps (`[uploads] handle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uploaders {
+    /// Those of signed in users who may upload files.
+    pub users: bool,
+    /// Anyone's, visitors included.
+    pub visitors: bool,
+}
+
+/// A file of the request to keep, and who the extension may keep files of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadAsk {
+    /// `$_FILES`' `tmp_name` of the file.
+    pub tmp_name: String,
+    /// Whose files the manifest lets it keep.
+    pub who: Uploaders,
+}
+
+/// What `wp_handle_upload()` answers of a file it kept: where it is within
+/// the uploads folder, its URL and its type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stored {
+    /// `file`, relative to the uploads folder.
+    pub file: String,
+    /// `url`.
+    pub url: String,
+    /// `type`.
+    pub mime: String,
+}
+
+/// Why a file of the request was not kept, whatever PHP says of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unkept {
+    /// What the request or the user may not do (`sdk-error.denied`).
+    Denied(String),
+    /// What could not be done (`sdk-error.failed`).
+    Failed(String),
 }
 
 /// A call of the `attachments` interface, its arguments checked.

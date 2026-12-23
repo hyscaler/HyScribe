@@ -82,6 +82,9 @@ pub const USER_QUERIES: &str = "0.9";
 
 /// The first SDK with `[users] capabilities`: `user_can()` for any user.
 pub const USER_CAN: &str = "0.9";
+/// The first SDK with `[uploads] handle`: a request's files kept in the
+/// uploads folder.
+pub const HANDLE_UPLOADS: &str = "0.9";
 
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
@@ -250,6 +253,7 @@ impl Manifest {
                 upload_folders: uploads.names("folders"),
                 serve_folders: capabilities.names("serve_folders"),
                 comment_types: comments.names("types"),
+                upload_handle: uploads.names("handle"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -441,6 +445,11 @@ impl Manifest {
             ),
             ("[users] create", &self.grants.user_creates, USER_WRITES),
             ("[users] own", &self.grants.own_writes, USER_WRITES),
+            (
+                "[uploads] handle",
+                &self.grants.upload_handle,
+                HANDLE_UPLOADS,
+            ),
         ];
         let early = keys
             .iter()

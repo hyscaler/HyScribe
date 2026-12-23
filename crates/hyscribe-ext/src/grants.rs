@@ -10,6 +10,7 @@ pub(crate) use hyscribe_sqlcheck::secret_user_meta;
 use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 
 use crate::Tables;
+use crate::site::Uploaders;
 
 /// The folder of the personal data exports in the uploads folder.
 const EXPORTS: &str = "wp-personal-data-exports";
@@ -190,6 +191,11 @@ pub struct Grants {
     /// files it sends as its answers, one step, never a folder of core's
     /// (SDK 0.9).
     pub serve_folders: BTreeSet<String>,
+    /// `[uploads] handle`: whose files of the request it keeps in the
+    /// uploads folder, as `wp_handle_upload()` and `media_handle_upload()`
+    /// do (SDK 0.9): `users` for those of signed in users who may upload
+    /// files, `visitors` for anyone's.
+    pub upload_handle: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
     /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
@@ -689,6 +695,9 @@ pub(crate) const LOG_OUT: &str = "ends the current user's session";
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
 
+/// What `[uploads] handle` may name: whose files of a request it keeps.
+const UPLOAD_HANDLERS: [&str; 2] = ["users", "visitors"];
+
 /// What `[capabilities] post_writes` may name: the requests an extension's
 /// post writes are served in.
 const POST_WRITES: [&str; 3] = ["rest", "page", "admin"];
@@ -1074,6 +1083,8 @@ impl Grants {
             (
                 "Folders whose files it sends",
                 self.serve_folders.iter().cloned().collect(),
+                "Files it keeps from requests of",
+                self.upload_handle.iter().cloned().collect(),
             ),
             (
                 "Cookies it sets",
@@ -1341,6 +1352,15 @@ impl Grants {
         {
             return Err(format!(
                 "[templates] pages {option} is not an option of its own: name it in [capabilities] options"
+            ));
+        }
+        if let Some(who) = self
+            .upload_handle
+            .iter()
+            .find(|who| !UPLOAD_HANDLERS.contains(&who.as_str()))
+        {
+            return Err(format!(
+                "[uploads] handle {who} is not one of users and visitors"
             ));
         }
         self.check_headers()?;
@@ -2112,6 +2132,38 @@ impl Grants {
             })
     }
 
+    /// Whose files of the request it keeps, `[uploads] handle`: denied
+    /// without either.
+    pub(crate) fn upload_handlers(&self) -> Result<Uploaders, String> {
+        let who = Uploaders {
+            users: self.upload_handle.contains("users"),
+            visitors: self.upload_handle.contains("visitors"),
+        };
+        allow(who.users || who.visitors, || {
+            "files of a request are not kept: not in the manifest's [uploads] handle".into()
+        })?;
+        Ok(who)
+    }
+
+    /// The folder `folder` a request's file is kept in: none for the media
+    /// library's own (`wp_upload_dir()`'s year and month), else a folder
+    /// `[uploads] folders` names or one below it.
+    pub(crate) fn upload_target(&self, folder: &str) -> Result<(), String> {
+        let inside = |granted: &String| {
+            folder == granted
+                || folder
+                    .strip_prefix(granted.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let granted = folder.is_empty() || self.upload_folders.iter().any(inside);
+        let bounded =
+            folder.len() <= MAX_UPLOAD_PATH && folder.split('/').count() <= MAX_UPLOAD_STEPS;
+        allow(
+            (folder.is_empty() || uploaded(folder)) && granted && bounded,
+            || format!("{folder} is not a folder the manifest's [uploads] grants"),
+        )
+    }
+
     /// A folder of its own, `[uploads] folders`.
     pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
         allow(self.upload_folders.contains(folder), || {
@@ -2292,6 +2344,11 @@ fn servable(folder: &str) -> bool {
     let year = folder.bytes().all(|b| b.is_ascii_digit());
     uploaded(folder) && !folder.contains('/') && !year && !reserved(folder)
 }
+
+/// The longest path, in bytes, and the most folders deep, a kept file's
+/// folder may be, so a call cannot make thousands of directories.
+const MAX_UPLOAD_PATH: usize = 200;
+const MAX_UPLOAD_STEPS: usize = 8;
 
 /// A path within the uploads folder an extension may name: relative, no
 /// hidden step, so `.htaccess` stays the host's.

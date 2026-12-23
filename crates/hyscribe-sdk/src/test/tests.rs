@@ -2508,6 +2508,48 @@ fn uploads_are_placed_by_the_host() {
     assert_eq!(refused, Err(failed("uploads.protect-folder")));
 }
 
+/// A file of the request is kept by its `tmp_name` only, in its folder.
+#[test]
+fn files_of_the_request_are_kept_by_the_host() {
+    let host = host();
+    host.state(|state| {
+        state
+            .uploads
+            .insert("hyscribe-upload-1".into(), b"notes".to_vec());
+    });
+    let kept = uploads::handle_upload("hyscribe-upload-1", "logs").unwrap();
+    let json =
+        r#"{"file":"logs/hyscribe-upload-1","url":"/logs/hyscribe-upload-1","type":"text\/plain"}"#;
+    assert_eq!(kept, Ok(json.to_string()));
+    assert_eq!(
+        uploads::media_handle_upload("hyscribe-upload-1", 4),
+        Ok(Ok(2))
+    );
+    let gone = "Specified file failed upload test.".to_string();
+    assert_eq!(
+        uploads::handle_upload("/etc/passwd", ""),
+        Ok(Err(gone.clone()))
+    );
+    assert_eq!(
+        uploads::media_handle_upload("/etc/passwd", 0),
+        Ok(Err(gone))
+    );
+    let calls = host.state(|state| state.placed.clone());
+    let expected = [
+        "handle hyscribe-upload-1 logs",
+        "media hyscribe-upload-1 4",
+        "handle /etc/passwd ",
+        "media /etc/passwd 0",
+    ];
+    assert_eq!(calls, expected);
+    host.state(|state| state.fails.insert("uploads.handle-upload"));
+    let refused = uploads::handle_upload("hyscribe-upload-1", "");
+    assert_eq!(refused, Err(failed("uploads.handle-upload")));
+    host.state(|state| state.fails.insert("uploads.media-handle-upload"));
+    let refused = uploads::media_handle_upload("hyscribe-upload-1", 0);
+    assert_eq!(refused, Err(failed("uploads.media-handle-upload")));
+}
+
 /// `db::transaction()` of `work`.
 fn unit(
     work: impl FnOnce(db::Begun) -> Result<db::Begun, SdkError> + 'static,

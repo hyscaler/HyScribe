@@ -90,6 +90,8 @@ fn every_grant_is_an_item() {
         "comments.types:review",
         "uploads.files:ext-placeholder.png",
         "uploads.folders:ext_uploads",
+        "uploads.handle:users",
+        "uploads.handle:visitors",
         "database.own:ext_log",
         "database.read:users",
         "database.write:postmeta",
@@ -267,6 +269,7 @@ fn marked() -> Grants {
         upload_folders: one(),
         serve_folders: one(),
         comment_types: one(),
+        upload_handle: one(),
         set_cookies: one(),
         script_cookies: one(),
         read_headers: one(),
@@ -651,6 +654,23 @@ fn every_item_is_described() {
         said("http.hosts:api.test"),
         ("Sends requests to", "api.test".into())
     );
+    let kept = "Files it keeps from requests of";
+    assert_eq!(
+        said("uploads.handle:users"),
+        (
+            kept,
+            "files sent by signed in users who may upload files".into()
+        )
+    );
+    assert_eq!(
+        said("uploads.handle:visitors"),
+        (
+            kept,
+            "files sent by anyone, visitors included, kept in the uploads folder and, through the media library call, added to the media library"
+                .into()
+        )
+    );
+    assert_eq!(said("uploads.handle:others"), (kept, "others".into()));
     // A capability that reaches past content says so; any other is its name.
     let (heading, words) = said("roles.core_capabilities:level_9");
     assert_eq!(heading, "WordPress capabilities its roles hold");
@@ -700,6 +720,7 @@ fn the_cautious_items() {
         "database.personal",
         "templates.pages:ext_shop_page",
         "database.write:postmeta",
+        "uploads.handle:visitors",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
         "rest.own_nonce:ext/store",
@@ -715,6 +736,7 @@ fn the_cautious_items() {
         "users.profiles",
         "database.write:ext_fields",
         "database.read:posts",
+        "uploads.handle:users",
         "roles.copy_from:author",
         "roles.editable",
     ] {

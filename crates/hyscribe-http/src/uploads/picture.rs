@@ -82,7 +82,7 @@ impl Uploads {
             unfiltered_html: false,
             unfiltered_upload: false,
         };
-        let written = self.write_file(option, time, name.as_bytes(), &edited.bytes, nobody);
+        let written = self.write_file(option, (time, None), name.as_bytes(), &edited.bytes, nobody);
         let (file, url) = written.map_err(|_| format!("{name} was not written"))?;
         Ok(Handled {
             file,

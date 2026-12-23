@@ -284,14 +284,29 @@ impl Uploads {
     pub(crate) async fn complete(
         &self,
         site: &Site,
-        mut actions: Actions<'_>,
+        actions: Actions<'_>,
         ctx: &Context,
         prepared: &Prepared,
     ) -> Result<u64, Refused> {
+        let (id, later) = self.complete_kept(site, actions, ctx, prepared).await?;
+        later.map_or(Ok(id), Err)
+    }
+
+    /// [`Uploads::complete`] for a caller that keeps the attachment whatever
+    /// became of its sizes and metadata, as `media_handle_upload()` does: the
+    /// ID, and why what followed the insert failed.
+    pub(crate) async fn complete_kept(
+        &self,
+        site: &Site,
+        mut actions: Actions<'_>,
+        ctx: &Context,
+        prepared: &Prepared,
+    ) -> Result<(u64, Option<Refused>), Refused> {
         let id = self.insert(&mut actions, ctx, prepared).await?;
-        self.finish(site, &mut actions, ctx, &prepared.handled, id)
-            .await?;
-        Ok(id)
+        let later = self
+            .finish(site, &mut actions, ctx, &prepared.handled, id)
+            .await;
+        Ok((id, later.err()))
     }
 
     /// The attachment of `prepared` inserted in one action and announced as

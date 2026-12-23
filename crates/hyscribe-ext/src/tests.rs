@@ -1091,7 +1091,8 @@ impl Site for TestSite {
     }
 
     /// Attachment 1 has a URL, a size and metadata, 41 is hidden, 43
-    /// fails, 5's metadata is no UTF-8; any post's thumbnail is the next ID.
+    /// fails, 5's metadata is no UTF-8; 9 is a kept file and any post's
+    /// thumbnail is the next ID.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
         let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or_default());
         Ok(match call {
@@ -1100,6 +1101,7 @@ impl Site for TestSite {
                 return Err(Unread::Failed(FAIL.into()));
             }
             AttachmentCall::Url(1) => text("http://x/a.jpg"),
+            AttachmentCall::Url(9) => text("http://x/kept.txt"),
             AttachmentCall::ImageSrc(1, _) => Value::Array(vec![
                 (Key::Int(0), text("http://x/a-150x150.jpg")),
                 (Key::Int(1), Value::Int(150)),
@@ -1192,6 +1194,47 @@ impl Site for TestSite {
             KeptCall::Remove(..) => kept.removed = true,
         }
         Ok(kept)
+    }
+
+    /// The call kept in the log; the file `denied` is refused, `failed`
+    /// fails and `refused` gets PHP's error.
+    fn handle_upload(
+        &self,
+        ask: &UploadAsk,
+        folder: &str,
+    ) -> Result<Result<Stored, String>, Unkept> {
+        let (name, who) = (&ask.tmp_name, ask.who);
+        held(&self.log).push(format!(
+            "handle {name} {folder} {}{}",
+            who.users, who.visitors
+        ));
+        match name.as_str() {
+            "denied" => Err(Unkept::Denied("no".into())),
+            "failed" => Err(Unkept::Failed(FAIL.into())),
+            "refused" => Ok(Err(
+                "Sorry, you are not allowed to upload this file type.".into()
+            )),
+            _ => Ok(Ok(Stored {
+                file: format!("{folder}/{name}"),
+                url: format!("http://x.test/{folder}/{name}"),
+                mime: "text/plain".into(),
+            })),
+        }
+    }
+
+    fn media_handle_upload(
+        &self,
+        ask: &UploadAsk,
+        post: u64,
+    ) -> Result<Result<u64, String>, Unkept> {
+        let name = &ask.tmp_name;
+        held(&self.log).push(format!("media {name} {post}"));
+        match name.as_str() {
+            "denied" => Err(Unkept::Denied("no".into())),
+            "failed" => Err(Unkept::Failed(FAIL.into())),
+            "refused" => Ok(Err("File is empty.".into())),
+            _ => Ok(Ok(9)),
+        }
     }
 
     /// The URL's length, or a failure for one ending in `fail`.
@@ -4776,6 +4819,46 @@ fn a_constant_with_a_login_is_not_given() -> Result<(), Fault> {
     let loaded = load_on(host, &["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     assert!(round(&request, "ext_constants").starts_with("Ok(None) Ok(Some(Int(41)))"));
+    Ok(())
+}
+
+/// The files of a request are kept through the site as the plugin's modes
+/// ask, each call logged with whom the manifest keeps files of.
+#[test]
+fn a_requests_files_are_kept_through_the_site() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let file = Value::Array(vec![(
+        Key::String(b"tmp_name".to_vec()),
+        text("hyscribe-upload-1"),
+    )]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        files: Value::Array(vec![(Key::String(b"f".to_vec()), file)]),
+        ..Superglobals::default()
+    });
+    let request = loaded.request(&site);
+    let kept = |mode: &str| match request.filter("ext_uploads", text(mode), &[]) {
+        Value::String(text) => String::from_utf8_lossy(&text).into_owned(),
+        other => format!("{other:?}"),
+    };
+    let json = r#"{"file":"/hyscribe-upload-1","url":"http://x.test//hyscribe-upload-1","type":"text/plain"}"#;
+    assert_eq!(kept("keep"), json);
+    let folder = r#"{"file":"ext_uploads/hyscribe-upload-1","url":"http://x.test/ext_uploads/hyscribe-upload-1","type":"text/plain"}"#;
+    assert_eq!(kept("keep-folder"), folder);
+    assert_eq!(kept("keep-media"), "media http://x/kept.txt ");
+    let log = held(&site.log).clone();
+    assert!(
+        log.contains(&"handle hyscribe-upload-1  truetrue".to_string()),
+        "{log:?}"
+    );
+    assert!(
+        log.contains(&"handle hyscribe-upload-1 ext_uploads truetrue".to_string()),
+        "{log:?}"
+    );
+    assert!(
+        log.contains(&"media hyscribe-upload-1 0".to_string()),
+        "{log:?}"
+    );
     Ok(())
 }
 

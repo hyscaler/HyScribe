@@ -2795,6 +2795,121 @@ fn command_line_mail_uses_the_effective_home() {
     assert_eq!(command_home(stored, None), stored);
 }
 
+/// A refused upload answers as PHP words it: its message as the error, what
+/// is not ported or failed as a failure.
+#[test]
+fn a_refused_upload_answers_in_php_s_words() {
+    use crate::uploads::Refused;
+    let error = |message: &str| Ok(Err(message.to_string()));
+    let failed = |why: &str| Err(Unkept::Failed(why.into()));
+    assert_eq!(refusal::<u64>(Refused::Message("m".into())), error("m"));
+    assert_eq!(
+        refusal::<u64>(Refused::Error("code", "text", 400)),
+        error("text")
+    );
+    assert_eq!(refusal::<u64>(Refused::Unported), failed(UNSERVED));
+    assert_eq!(refusal::<u64>(Refused::Failed("f".into())), failed("f"));
+    assert_eq!(refusal::<u64>(Refused::Invalid("i".into())), failed("i"));
+}
+
+/// A file of `$_FILES` is found by its `tmp_name`, whatever else is there.
+#[test]
+fn a_file_is_found_by_its_tmp_name() {
+    let files =
+        b"f[name]=a.txt&f[type]=text%2Fplain&f[tmp_name]=t1&g[name]=b&g[tmp_name]=t2&n[x]=1&k=1";
+    let files = hyscribe_phpser::parse_str(files);
+    let found = |tmp| sent_entry(&files, tmp);
+    assert_eq!(
+        found("t1"),
+        Some((b"a.txt".to_vec(), b"text/plain".to_vec()))
+    );
+    assert_eq!(found("t2"), Some((b"b".to_vec(), Vec::new())));
+    assert_eq!(found("t3"), None);
+    assert_eq!(sent_entry(&Value::Null, "t1"), None);
+}
+
+/// Without a request's site, a file of it is kept nowhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_kept_only_in_a_request() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let who = hyscribe_ext::Uploaders {
+        users: true,
+        visitors: true,
+    };
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who,
+    };
+    let kept = asked(&live, move |live| {
+        (
+            live.handle_upload(&ask, ""),
+            live.media_handle_upload(&ask, 0),
+        )
+    });
+    let (handled, made) = kept.await;
+    assert!(matches!(handled, Err(Unkept::Failed(_))), "{handled:?}");
+    assert!(matches!(made, Err(Unkept::Failed(_))), "{made:?}");
+}
+
+/// A site that cannot write keeps no file: nothing is written before the
+/// refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_site_keeps_no_file() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = Arc::new(site.with_uploads(crate::Uploads::new(dir.path().into(), 1 << 20, limits)));
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let kept = asked(&live, move |live| {
+        (
+            live.handle_upload(&ask, "").map(drop),
+            live.media_handle_upload(&ask, 0).map(drop),
+        )
+    });
+    let read_only = Err(Unkept::Failed(READ_ONLY.into()));
+    assert_eq!(kept.await, (read_only.clone(), read_only));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// The attachment of `media_handle_upload` is written on connections of its
+/// own, so it is refused inside a transaction an extension holds open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_media_upload_is_refused_inside_a_transaction() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let ask = UploadAsk {
+        tmp_name: "hyscribe-upload-1".into(),
+        who: hyscribe_ext::Uploaders {
+            users: true,
+            visitors: true,
+        },
+    };
+    let begun = asked(&live, |live| live.begin("hyscribe-test"))
+        .await
+        .unwrap();
+    let refused = asked(&live, {
+        let ask = ask.clone();
+        move |live| live.media_handle_upload(&ask, 0)
+    });
+    assert_eq!(refused.await, Err(Unkept::Failed(IN_TRANSACTION.into())));
+    asked(&live, move |live| live.commit(begun)).await.unwrap();
+    let after = asked(&live, move |live| live.media_handle_upload(&ask, 0)).await;
+    assert_ne!(after, Err(Unkept::Failed(IN_TRANSACTION.into())));
+}
+
 /// A request header sent twice is listed once, its values joined as PHP's
 /// server interface joins them.
 #[test]

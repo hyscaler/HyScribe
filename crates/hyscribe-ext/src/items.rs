@@ -82,6 +82,7 @@ const LISTS: &[(&str, List)] = &[
     ("comments.types", |g| &mut g.comment_types),
     ("uploads.files", |g| &mut g.upload_files),
     ("uploads.folders", |g| &mut g.upload_folders),
+    ("uploads.handle", |g| &mut g.upload_handle),
     ("database.own", |g| &mut g.database.own),
     ("database.read", |g| &mut g.database.read),
     ("database.write", |g| &mut g.database.write),
@@ -200,6 +201,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("comments.types", "Comment types it inserts"),
     ("uploads.files", "Files it places in the uploads folder"),
     ("uploads.folders", "Its folders in the uploads folder"),
+    ("uploads.handle", "Files it keeps from requests of"),
     ("request.set_cookies", "Cookies it sets"),
     ("request.script_cookies", "Cookies it lets scripts read"),
     ("headers.read", "Request headers it reads"),
@@ -302,6 +304,11 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             Some(what) => what.into(),
             None => name.into(),
         },
+        "uploads.handle" => match name {
+            "users" => "files sent by signed in users who may upload files".into(),
+            "visitors" => "files sent by anyone, visitors included, kept in the uploads folder and, through the media library call, added to the media library".into(),
+            other => other.into(),
+        },
         "database.read" => match crate::tables::shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.into(),
@@ -334,6 +341,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     match key {
         "hooks.sensitive" | HOSTS | DYNAMIC_HOSTS | "templates.pages" | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
+        "uploads.handle" => name == "visitors",
         "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
@@ -575,6 +583,7 @@ fn every_field(grants: Grants, tables: Tables) {
         upload_folders: _,
         serve_folders: _,
         comment_types: _,
+        upload_handle: _,
         set_cookies: _,
         script_cookies: _,
         read_headers: _,

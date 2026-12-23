@@ -457,7 +457,6 @@ fn term_item(site: &dyn MenusSite, term: &Term, taxonomy: &str) -> Item {
         _ => (b"0".to_vec(), Vec::new()),
     };
     Item {
-        id: term.id,
         node,
         parent: b"0".to_vec(),
         object_id: id,

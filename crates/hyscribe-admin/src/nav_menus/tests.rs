@@ -3,6 +3,7 @@
 //! The Menus screen against what PHP answers the requests of
 //! `reference/menus/cases.list`, over the site `reference/menus/*.sql` make.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -157,6 +158,20 @@ fn read(dump: &Dump) -> Content {
     }
 }
 
+thread_local! {
+    /// The queries the screen has asked the site for on this thread.
+    static ASKED: RefCell<(Vec<PostQuery>, Vec<TermQuery>)> =
+        const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// What `run` makes of a request, with the posts and terms it asked the site for.
+fn asking<R>(run: impl FnOnce() -> R) -> (R, Vec<PostQuery>, Vec<TermQuery>) {
+    ASKED.with(|asked| asked.take());
+    let result = run();
+    let (posts, terms) = ASKED.with(|asked| asked.take());
+    (result, posts, terms)
+}
+
 /// A variant `m48...` of `reference/menus/variants.php` over the states of
 /// `reference/menus/*.sql`, as `m48two+content+many`.
 #[derive(Clone, Debug)]
@@ -230,6 +245,31 @@ impl Menus {
                 }),
             );
         }
+        if self.has("unpublished") {
+            for post in &mut posts {
+                post.status = "draft".into();
+            }
+        }
+        if self.has("gaps") {
+            // The items are kept in the reverse of their ids.
+            for post in posts
+                .iter_mut()
+                .filter(|post| post.post_type == "nav_menu_item")
+            {
+                post.menu_order = 1000 - i64::try_from(post.id).unwrap();
+            }
+        }
+        if self.has("ghost") {
+            // A type that is not registered, which holds a post.
+            posts.push(Post {
+                id: 960,
+                author: 1,
+                title: b"Hello ghost".to_vec(),
+                status: "publish".into(),
+                post_type: "ghost".into(),
+                ..Post::default()
+            });
+        }
         if self.has("added") {
             // An item for a term holds its description, as saved.
             let (_, news) = added.terms.iter().find(|(_, term)| term.id == 904).unwrap();
@@ -302,6 +342,15 @@ impl Menus {
         if self.has("content") {
             terms.extend(added.terms.clone());
         }
+        if self.has("ghost") {
+            let term = Term {
+                id: 961,
+                name: b"Ghost term".to_vec(),
+                slug: b"ghost-term".to_vec(),
+                ..Term::default()
+            };
+            terms.push(("ghost".into(), term));
+        }
         if self.has("lone") {
             terms.retain(|(taxonomy, term)| taxonomy != "nav_menu" || term.id == 901);
         }
@@ -338,6 +387,7 @@ impl Menus {
 
     /// `get_terms()` of `query`.
     pub(crate) fn list_terms(&self, query: &TermQuery) -> Vec<Term> {
+        ASKED.with(|asked| asked.borrow_mut().1.push(query.clone()));
         let lower = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_lowercase();
         let mut found: Vec<Term> = self
             .terms()
@@ -392,6 +442,7 @@ impl Menus {
 
     /// `WP_Query` of `query`, as the posts' tests' site has it.
     pub(crate) fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64) {
+        ASKED.with(|asked| asked.borrow_mut().0.push(query.clone()));
         let lower = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_lowercase();
         let mut found: Vec<Post> = self
             .posts()
@@ -1169,4 +1220,246 @@ fn a_search_without_a_hit_says_so() {
     assert!(search("zzzzqq").contains(none));
     let hit = search("sample");
     assert!(!hit.contains(none) && hit.contains("Sample Page"), "{hit}");
+}
+
+/// `_wp_ajax_menu_quick_search()` of the form `query` as the administrator.
+fn ajax_found(user: &Role, query: &str) -> String {
+    let post = entries(query);
+    let get = entries("");
+    let asked = Asked {
+        get: &get,
+        post: &post,
+        referer: None,
+        uri: b"/hs-admin/admin-ajax",
+        home: SITE,
+        user: 1,
+        now: 1_794_500_000,
+        ip: b"127.0.0.1",
+        agent: b"",
+    };
+    quick_search(user, &asked)
+}
+
+/// The box of a post type lists its posts by title, fifty to a page from the
+/// page asked for, and its fifteen newest.
+#[test]
+fn a_post_type_box_asks_for_its_posts_as_php_does() {
+    let user = role("m48two+content", "administrator");
+    let main = PostQuery {
+        post_types: vec!["post".into()],
+        order: vec![(OrderBy::Title, true)],
+        limit: 50,
+        ..PostQuery::default()
+    };
+    let recent = PostQuery {
+        order: vec![(OrderBy::Date, false)],
+        limit: 15,
+        ..main.clone()
+    };
+    let (_, posts, _) = asking(|| page_of(&user, "menu=901"));
+    assert!(posts.contains(&main), "{posts:?}");
+    assert!(posts.contains(&recent), "{posts:?}");
+    let (_, posts, _) = asking(|| page_of(&user, "menu=901&post-tab=all&paged=3"));
+    let third = PostQuery {
+        offset: 100,
+        ..main
+    };
+    assert!(posts.contains(&third), "{posts:?}");
+    // The pages go by their order in the tree first.
+    let (_, posts, _) = asking(|| page_of(&user, "menu=901"));
+    let pages: Vec<&PostQuery> = posts.iter().filter(|q| q.post_types == ["page"]).collect();
+    let order = vec![(OrderBy::MenuOrder, true), (OrderBy::Title, true)];
+    assert!(pages.iter().any(|q| q.limit == 50 && q.order == order));
+    let newest = vec![(OrderBy::Date, false)];
+    assert!(pages.iter().any(|q| q.limit == 15 && q.order == newest));
+}
+
+/// A post type box's search finds its type only, five newest first, as a
+/// logged in user.
+#[test]
+fn a_post_type_box_searches_as_php_does() {
+    let user = role("m48two+content", "administrator");
+    let query = "menu=901&post-tab=search&quick-search-posttype-post=foo";
+    let (_, posts, _) = asking(|| page_of(&user, query));
+    let found = posts.iter().find(|q| q.limit == 5).unwrap();
+    assert_eq!(found.post_types, ["post"]);
+    assert_eq!(found.order, [(OrderBy::Date, false)]);
+    assert_eq!(found.search, ["foo"]);
+    assert!(found.logged_in);
+}
+
+/// A taxonomy box lists its terms by name, fifty to a page from the page
+/// asked for, its ten most used, and the searched ones by use.
+#[test]
+fn a_taxonomy_box_asks_for_its_terms_as_php_does() {
+    let user = role("m48two+content+many", "administrator");
+    let query = "menu=901&post_tag-tab=all&paged=2&quick-search-taxonomy-post_tag=tag";
+    let (_, _, terms) = asking(|| page_of(&user, query));
+    let of = |query: TermQuery| TermQuery {
+        taxonomy: "post_tag".into(),
+        ..query
+    };
+    let all = of(TermQuery {
+        order: Some((TermOrder::Name, false)),
+        limit: Some(50),
+        offset: 50,
+        ..TermQuery::default()
+    });
+    let used = of(TermQuery {
+        order: Some((TermOrder::Count, true)),
+        nonempty: true,
+        limit: Some(10),
+        ..TermQuery::default()
+    });
+    let found = of(TermQuery {
+        order: Some((TermOrder::Count, true)),
+        name_like: Some("tag".into()),
+        nonempty: true,
+        ..TermQuery::default()
+    });
+    for expected in [all, used, found] {
+        assert!(terms.contains(&expected), "{expected:?} in {terms:?}");
+    }
+}
+
+/// The quick search asks for ten titles, the phrase first when there is one,
+/// and for ten terms by name.
+#[test]
+fn the_quick_search_asks_as_php_does() {
+    let user = role("m48two+content", "administrator");
+    let posts = |form: &str| {
+        let (_, posts, _) = asking(|| ajax_found(&user, form));
+        posts
+            .into_iter()
+            .filter(|q| q.limit == 10)
+            .collect::<Vec<_>>()
+    };
+    let kind = "action=menu-quick-search&type=quick-search-posttype";
+    let words = posts(&format!("{kind}-post&q=hello+world"));
+    assert!(!words.is_empty());
+    let query = &words[0];
+    assert_eq!(query.post_types, ["post"]);
+    assert_eq!(query.search_columns, ["post_title"]);
+    assert_eq!(
+        query.order,
+        [(OrderBy::Relevance, false), (OrderBy::Date, false)]
+    );
+    assert_eq!(query.limit, 10);
+    assert!(query.logged_in);
+    let empty = posts(&format!("{kind}-post&q="));
+    assert!(!empty.is_empty());
+    assert_eq!(empty[0].order, [(OrderBy::Date, false)]);
+    let pages = posts(&format!("{kind}-page&q=sample"));
+    assert_eq!(
+        pages[0].order,
+        [(OrderBy::MenuOrder, false), (OrderBy::Title, false)]
+    );
+    let form = "action=menu-quick-search&type=quick-search-taxonomy-category&q=new";
+    let (_, _, terms) = asking(|| ajax_found(&user, form));
+    let expected = TermQuery {
+        taxonomy: "category".into(),
+        order: Some((TermOrder::Name, false)),
+        name_like: Some("new".into()),
+        limit: Some(10),
+        ..TermQuery::default()
+    };
+    assert!(terms.contains(&expected), "{terms:?}");
+}
+
+/// A term asked for by its ID is looked up alone.
+#[test]
+fn a_term_is_looked_up_by_its_id() {
+    let user = role("m48two+content", "administrator");
+    let form = "action=menu-quick-search&type=get-post-item&object_type=category&ID=904";
+    let (found, _, terms) = asking(|| ajax_found(&user, form));
+    assert!(found.contains("\"ID\":904"), "{found}");
+    let expected = TermQuery {
+        taxonomy: "category".into(),
+        include: vec![904],
+        ..TermQuery::default()
+    };
+    assert!(terms.contains(&expected), "{terms:?}");
+}
+
+/// A type or taxonomy that is not registered finds nothing, though rows hold its name.
+#[test]
+fn the_quick_search_finds_registered_types_only() {
+    let user = role("m48two+content+ghost", "administrator");
+    let form = "action=menu-quick-search&type=quick-search-";
+    assert_eq!(
+        ajax_found(&user, &format!("{form}posttype-ghost&q=hello")),
+        ""
+    );
+    assert_eq!(
+        ajax_found(&user, &format!("{form}taxonomy-ghost&q=ghost")),
+        ""
+    );
+}
+
+/// A menu's items are numbered in the order they come in, whatever their stored order.
+#[test]
+fn the_items_of_a_menu_are_numbered_in_their_order() {
+    let user = role("m48two+content+gaps", "administrator");
+    let (page, posts, _) = asking(|| page_of(&user, "menu=901"));
+    let items = posts.iter().filter(|q| q.post_types == ["nav_menu_item"]);
+    assert!(items.count() >= 1, "{posts:?}");
+    let positions: Vec<(u64, i64)> = page
+        .split("name=\"menu-item-position[")
+        .skip(1)
+        .map(|part| {
+            let (id, rest) = part.split_once("]\" value=\"").unwrap();
+            let position = rest.split('"').next().unwrap();
+            (id.parse().unwrap(), position.parse().unwrap())
+        })
+        .collect();
+    assert!(positions.len() > 2, "{positions:?}");
+    let mut ids: Vec<u64> = positions.iter().map(|(id, _)| *id).collect();
+    ids.sort_by(|a, b| b.cmp(a));
+    for (id, position) in positions {
+        let rank = ids.iter().position(|&known| known == id).unwrap() + 1;
+        assert_eq!(position, i64::try_from(rank).unwrap(), "{id}");
+    }
+}
+
+/// The screen is the one chosen by an action, whatever was edited last, when
+/// no menu is asked for.
+#[test]
+fn a_menu_an_action_chose_stays_selected() {
+    let user = role("m48two+content+front", "administrator");
+    let done = Done {
+        selected: 901,
+        ..Done::default()
+    };
+    assert_eq!(
+        viewed(&user, "", Some(done), |view, _, _| view.selected),
+        901
+    );
+    assert_eq!(viewed(&user, "", None, |view, _, _| view.selected), 902);
+}
+
+/// The first menu is made on a page of the site, and a site with none sent to
+/// the screen that adds a menu.
+#[test]
+fn a_site_with_no_published_page_adds_its_first_menu_by_redirect() {
+    let user = role("m48one+unpublished", "administrator");
+    let get = entries("menu=999");
+    let asked = Asked {
+        get: &get,
+        post: &[],
+        referer: None,
+        uri: b"/hs-admin/nav-menus?menu=999",
+        home: SITE,
+        user: 1,
+        now: 1_794_500_000,
+        ip: b"127.0.0.1",
+        agent: b"",
+    };
+    let done = Done {
+        selected: 999,
+        ..Done::default()
+    };
+    match view(&user, &asked, done) {
+        Shown::Redirect(to) => assert!(to.contains("action=edit&menu=0"), "{to}"),
+        Shown::View(_) => panic!("a view"),
+    }
 }

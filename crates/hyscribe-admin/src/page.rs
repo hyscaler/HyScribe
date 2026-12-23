@@ -150,9 +150,7 @@ pub trait PageSite: BarSite + Urls {
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
     /// The script modules the extensions registered and the ids they
     /// enqueued, which the footer prints with the screen's own.
-    fn extension_modules(&self) -> (Vec<PageModule>, Vec<String>) {
-        (Vec::new(), Vec::new())
-    }
+    fn extension_modules(&self) -> (Vec<PageModule>, Vec<String>);
     /// The script modules of the entity actions and fields the user may use
     /// (`wp_get_all_registered_entity_action_modules()` and the fields'), in
     /// the order the editor script declares them.

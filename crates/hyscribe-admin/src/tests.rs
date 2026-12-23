@@ -1076,6 +1076,9 @@ impl Urls for Role {
 }
 
 impl PageSite for Role {
+    fn extension_modules(&self) -> (Vec<hyscribe_render::head::PageModule>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
     /// The oracle's install has Akismet in its plugins folder.
     fn plugin_files(&self) -> Vec<String> {
         vec!["akismet/akismet.php".into()]
@@ -2478,13 +2481,4 @@ fn a_back_link_follows_the_message() {
     let back = "<div class=\"wp-die-message\"><p>m</p></div>\n<p><a href='javascript:history.back()'>&laquo; Back</a></p></body>";
     assert!(page.contains(back), "{page}");
     assert!(page.contains("<title>T</title>"));
-}
-
-/// A page site that registers no extension has no script modules: the
-/// default answers neither modules nor a queue.
-#[test]
-fn a_site_without_extensions_has_no_script_modules() {
-    let (modules, queue) = PageSite::extension_modules(&Role("administrator"));
-    assert!(modules.is_empty());
-    assert!(queue.is_empty());
 }

@@ -6,6 +6,7 @@
 use hyscribe_html::{TagProcessor, TextClass};
 use hyscribe_kses::wp_strip_all_tags;
 use hyscribe_model::Post;
+use hyscribe_model::hooks::{apply_filters, has_filter};
 use hyscribe_phpser::{Value, php_trim};
 
 use crate::autop::wpautop;
@@ -14,6 +15,7 @@ use crate::content::{get_the_content, replace_insecure_home_url};
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::{prepared, render};
 use crate::formatting::{contains, convert_chars, wptexturize};
+use crate::interactivity::list;
 use crate::shortcode::strip_shortcodes;
 use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
@@ -96,6 +98,10 @@ impl Renderer<'_> {
         if !php_trim(&post.excerpt).is_empty() {
             return post.excerpt.clone();
         }
+        if self.making_excerpt {
+            return Vec::new();
+        }
+        self.making_excerpt = true;
         let content = get_the_content(self, post, false);
         let content = strip_shortcodes(&content, &Tags::now().all());
         let content = self.excerpt_remove_blocks(&content);
@@ -104,6 +110,7 @@ impl Renderer<'_> {
         // `wp_trim_excerpt()` takes off.
         let content = self.apply_the_content(&content, &[8, 10, 11, 20]);
         let content = replace(&content, b"]]>", b"]]&gt;");
+        self.making_excerpt = false;
         wp_trim_words(&content, length, more)
     }
 
@@ -112,17 +119,24 @@ impl Renderer<'_> {
         if !contains(content, b"<!-- wp:") {
             return content.to_vec();
         }
+        let wrappers = WRAPPER_BLOCKS.map(|name| Some(name.to_string()));
+        let wrappers = filtered("excerpt_allowed_wrapper_blocks", wrappers.into());
+        let inner = INNER_BLOCKS.map(|name| name.map(str::to_string));
+        let names = inner.into_iter().chain(wrappers.iter().cloned()).collect();
+        let allowed = filtered("excerpt_allowed_blocks", names);
         let mut out = Vec::new();
         for block in parse_blocks(content).iter().filter(|b| visible(b)) {
-            let name = block.name.as_deref();
-            if name.is_some_and(|n| WRAPPER_BLOCKS.contains(&n)) && !block.inner_blocks.is_empty() {
-                out.extend(self.excerpt_inner_blocks(block));
+            if !allowed.contains(&block.name) {
+                continue;
+            }
+            if wrappers.contains(&block.name) && !block.inner_blocks.is_empty() {
+                out.extend(self.excerpt_inner_blocks(block, &allowed));
                 continue;
             }
             let plain = block.inner_blocks.iter().all(|inner| {
                 INNER_BLOCKS.contains(&inner.name.as_deref()) && inner.inner_blocks.is_empty()
             });
-            if allowed(name) && plain {
+            if plain {
                 out.extend(self.block(block));
             }
         }
@@ -130,26 +144,47 @@ impl Renderer<'_> {
     }
 
     /// `_excerpt_render_inner_blocks()`.
-    fn excerpt_inner_blocks(&mut self, parent: &Block) -> Vec<u8> {
+    fn excerpt_inner_blocks(&mut self, parent: &Block, allowed: &[Option<String>]) -> Vec<u8> {
         let mut out = Vec::new();
         for block in parent.inner_blocks.iter().filter(|b| visible(b)) {
-            let name = block.name.as_deref();
-            if !allowed(name) {
+            if !allowed.contains(&block.name) {
                 continue;
             }
             if block.inner_blocks.is_empty() {
                 out.extend(self.block(block));
             } else {
-                out.extend(self.excerpt_inner_blocks(block));
+                out.extend(self.excerpt_inner_blocks(block, allowed));
             }
         }
         out
     }
 }
 
-/// `excerpt_allowed_blocks`: inner and wrapper blocks.
-fn allowed(name: Option<&str>) -> bool {
-    INNER_BLOCKS.contains(&name) || name.is_some_and(|n| WRAPPER_BLOCKS.contains(&n))
+/// A PHP array of block names, with `null` for free text. Keep the
+/// original list if the answer is malformed or too large.
+fn filtered(hook: &str, names: Vec<Option<String>>) -> Vec<Option<String>> {
+    if !has_filter(hook) {
+        return names;
+    }
+    let values = names.iter().map(|name| match name {
+        Some(name) => Value::String(name.as_bytes().to_vec()),
+        None => Value::Null,
+    });
+    let answer = apply_filters(hook, Value::Array(list(values.collect())), &[]);
+    block_names(&answer).unwrap_or(names)
+}
+
+fn block_names(answer: &Value) -> Option<Vec<Option<String>>> {
+    let entries = answer.as_array()?;
+    if entries.len() > 256 {
+        return None;
+    }
+    let name = |(_, value): &(_, Value)| match value {
+        Value::Null => Some(None),
+        Value::String(bytes) => Some(Some(std::str::from_utf8(bytes).ok()?.to_string())),
+        _ => None,
+    };
+    entries.iter().map(name).collect()
 }
 
 /// Not hidden with `metadata.blockVisibility` set to `false`.

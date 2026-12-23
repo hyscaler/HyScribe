@@ -40,10 +40,17 @@ async fn an_extension_s_public_type_makes_its_authors_listed() {
         .unwrap()
         .with_extensions(&plugins, &plugins);
     let running = crate::extensions::request(&extended, false).unwrap();
+    let dispatch = crate::extensions::dispatch(&running);
     let extended = Arc::new(Site {
         running: Some(running),
         ..extended
     });
+    assert_eq!(extended.option("blog_public"), "1");
+    let file = hyscribe_model::hooks::scoped(&dispatch, || robots(&extended));
+    assert_eq!(
+        file,
+        b"User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\n"
+    );
     let with = links(users(&extended, 1).await.unwrap());
     assert_eq!(with, ["http://127.0.0.1:8081/?author=1", author]);
 }

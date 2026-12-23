@@ -858,10 +858,23 @@ async fn a_callback_s_panic_ends_the_write() {
 #[test]
 fn secrets_never_reach_an_extension() {
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    for name in ["auth_key", "nonce_salt", "secret_key"] {
+    for name in [
+        "auth_key",
+        "nonce_salt",
+        "secret_key",
+        "recovery_keys",
+        "MAILSERVER_PASS",
+        "wp_User_Roles",
+        "abc_paused_extensions",
+    ] {
+        for prefix in ["add_option_", "update_option_", "delete_option_"] {
+            assert_eq!(redacted(&format!("{prefix}{name}"), vec![text("x")]), None);
+        }
         let args = vec![text(name), text("a"), text("b")];
         assert_eq!(redacted("updated_option", args), None);
     }
+    let invalid = Value::String(vec![0xff]);
+    assert_eq!(redacted("added_option", vec![invalid]), None);
     let meta = |hook: &str, key: &str| {
         redacted(
             hook,
@@ -1008,6 +1021,8 @@ async fn sanitize_option_ends_with_its_filter() {
             ("blogname", "a & b"),
             ("siteurl", "nope"),
             ("auth_key", "k"),
+            ("wp_user_roles", "roles"),
+            ("mailserver_pass", "pass"),
         ] {
             let value = crate::options::sanitize_option(&mut write, option, text(given));
             sanitized.push(value.await.unwrap().value.to_php_string());
@@ -1020,6 +1035,167 @@ async fn sanitize_option_ends_with_its_filter() {
         .unwrap()
         .to_php_string();
     let siteurl = format!("{}|siteurl|nope|Stored", String::from_utf8_lossy(&siteurl));
-    let expected = ["a &amp; b|blogname|a & b|Stored", &siteurl, "k"];
+    let expected = [
+        "a &amp; b|blogname|a & b|Stored",
+        &siteurl,
+        "k",
+        "roles",
+        "pass",
+    ];
     assert_eq!(sanitized, expected.map(|s| s.as_bytes().to_vec()));
+}
+
+#[derive(Default)]
+struct OptionHooks {
+    seen: Mutex<Vec<String>>,
+    change: Mutex<Option<Job>>,
+}
+
+impl Dispatch for OptionHooks {
+    fn attached(&self, hook: &str) -> bool {
+        hook.contains("_option")
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        self.seen.lock().unwrap().push(hook.into());
+        let job = self.change.lock().unwrap().take();
+        if let Some(job) = job {
+            assert!(matches!(hook, "add_option" | "update_option"));
+            assert!(run_in_firing_write(job).is_ok());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_option_fires_before_the_database_compares_the_bytes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Arc::new(OptionHooks::default());
+    for (name, raw, value) in [
+        ("ext_int", "1", Value::Int(1)),
+        ("ext_false", "", Value::Bool(false)),
+        ("ext_null", "", Value::Null),
+        ("category_base", "news/", Value::String(b"news/".to_vec())),
+    ] {
+        write
+            .add_option(name, raw.as_bytes(), "auto")
+            .await
+            .unwrap();
+        let update = update_option(&mut write, name, &value, None);
+        assert!(!hooks::within(Some(hooks.clone()), update).await.unwrap());
+        assert_eq!(*hooks.seen.lock().unwrap(), ["update_option"]);
+        hooks.seen.lock().unwrap().clear();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_write_uses_the_row_its_callback_left() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Arc::new(OptionHooks::default());
+    let name = "ext_saved";
+    let value = Value::String(b"new".to_vec());
+    let take = || std::mem::take(&mut *hooks.seen.lock().unwrap());
+    let change = |job: Job| *hooks.change.lock().unwrap() = Some(job);
+    change(Box::new(|w| {
+        Box::pin(async move {
+            let value = Value::String(b"new".to_vec());
+            assert!(add_option(w, "ext_saved", &value, None).await.unwrap());
+        })
+    }));
+    let add = add_option(&mut write, name, &value, None);
+    assert!(!hooks::within(Some(hooks.clone()), add).await.unwrap());
+    assert_eq!(
+        take(),
+        [
+            "add_option",
+            "add_option",
+            "add_option_ext_saved",
+            "added_option"
+        ]
+    );
+
+    write.add_option(name, b"old", "auto-off").await.unwrap();
+    change(Box::new(|w| {
+        Box::pin(async move {
+            w.update_option_autoload("ext_saved", b"old", "off")
+                .await
+                .unwrap();
+        })
+    }));
+    let update = update_option(&mut write, name, &value, None);
+    assert!(hooks::within(Some(hooks.clone()), update).await.unwrap());
+    assert_eq!(
+        take(),
+        ["update_option", "update_option_ext_saved", "updated_option"]
+    );
+    assert_eq!(write.option_autoload(name).await.unwrap().unwrap(), "off");
+    assert_eq!(get_option(&mut write, name).await.unwrap(), value);
+
+    write.update_option(name, b"old").await.unwrap();
+    change(Box::new(|w| {
+        Box::pin(async move {
+            let value = Value::String(b"new".to_vec());
+            assert!(update_option(w, "ext_saved", &value, None).await.unwrap());
+        })
+    }));
+    let update = update_option(&mut write, name, &value, None);
+    assert!(!hooks::within(Some(hooks.clone()), update).await.unwrap());
+    assert_eq!(
+        take(),
+        [
+            "update_option",
+            "update_option",
+            "update_option_ext_saved",
+            "updated_option"
+        ]
+    );
+
+    write.update_option(name, b"old").await.unwrap();
+    change(Box::new(|w| {
+        Box::pin(async move {
+            w.delete_option("ext_saved").await.unwrap();
+        })
+    }));
+    let update = update_option(&mut write, name, &value, None);
+    assert!(!hooks::within(Some(hooks.clone()), update).await.unwrap());
+    assert_eq!(take(), ["update_option"]);
+    assert_eq!(write.option_value(name).await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn add_option_replaces_a_callback_row_when_any_column_differs() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let hooks = Arc::new(OptionHooks::default());
+    for (name, bytes, load) in [
+        ("EXT_SAVED", "new", "auto"),
+        ("ext_saved", "old", "auto"),
+        ("ext_saved", "new", "off"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let job: Job = Box::new(move |w| {
+            Box::pin(async move {
+                w.add_option(name, bytes.as_bytes(), load).await.unwrap();
+            })
+        });
+        *hooks.change.lock().unwrap() = Some(job);
+        let value = Value::String(b"new".to_vec());
+        let add = add_option(&mut write, "ext_saved", &value, None);
+        assert!(hooks::within(Some(hooks.clone()), add).await.unwrap());
+        assert_eq!(
+            std::mem::take(&mut *hooks.seen.lock().unwrap()),
+            ["add_option", "add_option_ext_saved", "added_option"]
+        );
+        assert_eq!(
+            write.option_for_update("ext_saved").await.unwrap(),
+            Some(("ext_saved".into(), b"new".to_vec(), "auto".into()))
+        );
+    }
 }

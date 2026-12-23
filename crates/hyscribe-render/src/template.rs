@@ -264,6 +264,8 @@ pub(crate) struct Renderer<'a> {
     pub(crate) playlist_instances: u64,
     /// `wp_unique_prefixed_id()`'s counters, by prefix.
     pub(crate) prefixed_ids: HashMap<Vec<u8>, u64>,
+    /// A dynamic block allowed in an excerpt must not generate another.
+    pub(crate) making_excerpt: bool,
     /// The shortcodes being run inside one another.
     pub(crate) shortcode_depth: usize,
     /// `_restore_wpautop_hook()` has added `wpautop()` back after content
@@ -359,6 +361,7 @@ impl<'a> Renderer<'a> {
             video_instances: 0,
             playlist_instances: 0,
             prefixed_ids: HashMap::new(),
+            making_excerpt: false,
             shortcode_depth: 0,
             autop_restored: false,
             without_theme_json: false,

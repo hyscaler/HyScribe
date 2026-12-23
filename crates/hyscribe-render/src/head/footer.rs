@@ -4,6 +4,7 @@
 //! the footer scripts, and the emoji detection script.
 
 use hyscribe_kses::esc_url_raw;
+use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_phpser::{Key, Value};
 
 use super::{
@@ -23,11 +24,15 @@ const COMMENT_REPLY: &str = "/wp-includes/js/comment-reply.min.js";
 /// What `wp_footer()` prints after the template.
 pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let siteurl = siteurl(site);
-    let mut out = playlist_templates(assets);
-    out.extend(footer_actions(site, &siteurl, assets, false));
-    out.extend(footer_scripts(site, assets));
-    out.extend(a11y_container(site, &siteurl, assets));
-    out
+    let core = vec![
+        Core::late(0, || playlist_templates(assets)),
+        Core::at(10, || speculation_rules(site, &siteurl)),
+        Core::at(10, || assets.footer.clone()),
+        Core::late(10, || block_markup(site, &siteurl, assets, false)),
+        Core::at(20, || footer_scripts(site, assets)),
+        Core::late(20, || a11y_container(site, &siteurl, assets)),
+    ];
+    do_action_printing("wp_footer", &[], core)
 }
 
 /// `wp_underscore_playlist_templates()`, which `wp_playlist_scripts()` adds
@@ -74,19 +79,25 @@ pub(crate) fn footer_actions(
     assets: &Assets,
     classic: bool,
 ) -> Vec<u8> {
-    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
     let mut out = speculation_rules(site, siteurl);
     out.extend_from_slice(&assets.footer);
+    out.extend(block_markup(site, siteurl, assets, classic));
+    out
+}
+
+/// The callbacks added after plugins load, at priority 10.
+fn block_markup(site: &dyn Site, siteurl: &str, assets: &Assets, classic: bool) -> Vec<u8> {
+    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
     let modules = Modules {
         registry: &registry,
         queue: &queue,
         imports: &imports,
     };
-    out.extend(if classic {
+    let mut out = if classic {
         modules.all()
     } else {
         modules.footer()
-    });
+    };
     let seeded = site.extension_interactivity();
     let config = array_replace_recursive(assets.config.clone(), seeded.config);
     let state = array_replace_recursive(assets.state.clone(), seeded.state);
@@ -432,6 +443,51 @@ mod tests {
         assert!(scripts.contains("/wp-playlist.min.js"), "{scripts}");
         let ajax = r#"{"ajax":{"url":"/wp/hs-admin/admin-ajax.php"}}"#;
         assert!(scripts.contains(ajax), "{scripts}");
+    }
+
+    struct Plugin;
+
+    impl hyscribe_model::hooks::Dispatch for Plugin {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "wp_footer"
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn printing(
+            &self,
+            _: &str,
+            _: &[Value],
+            core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+        ) -> Vec<u8> {
+            assert!(core(Some(9)).is_empty());
+            let mut out = core(Some(10));
+            out.extend_from_slice(b"[plugin]");
+            out.extend(core(None));
+            out
+        }
+    }
+
+    #[test]
+    fn duotone_prints_before_plugins_at_ten_and_the_overlay_after() {
+        use hyscribe_model::hooks::{Dispatch, scoped};
+        use std::sync::Arc;
+
+        let plugin: Arc<dyn Dispatch> = Arc::new(Plugin);
+        let assets = Assets {
+            footer: b"<svg/>".to_vec(),
+            overlay: Some(b"[overlay]".to_vec()),
+            ..Assets::default()
+        };
+        let actual = scoped(&plugin, || wp_footer(&Child, &assets));
+        let mut expected = speculation_rules(&Child, &siteurl(&Child));
+        expected.extend_from_slice(b"<svg/>[plugin][overlay]");
+        expected.extend(footer_scripts(&Child, &assets));
+        assert_eq!(actual, expected);
     }
 
     #[test]

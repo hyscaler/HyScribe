@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use hyscribe_db::DbError;
 use hyscribe_kses::esc_url;
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
 use hyscribe_model::{OrderBy, PostQuery, UserQuery};
 use hyscribe_phpser::{Value, is_empty_string, lookup};
 use hyscribe_render::date::{self, Zone};
@@ -120,15 +120,41 @@ pub(crate) fn robots(site: &Site) -> Vec<u8> {
     let path = after_scheme
         .split_once('/')
         .map_or(String::new(), |(_, path)| format!("/{path}"));
-    let mut text = format!(
+    let text = format!(
         "User-agent: *\nDisallow: {path}/wp-admin/\nAllow: {path}/wp-admin/admin-ajax.php\n"
     );
-    // `add_robots()` is added with sitemaps on, and adds for a public site.
-    if enabled(site) && !is_empty_string(site.option("blog_public").as_bytes()) {
+    let public = !is_empty_string(site.option("blog_public").as_bytes());
+    let sitemap = if enabled(site) && public {
         let index = esc_url(sitemap_url(site, "index", "", 1).as_bytes());
-        text.push_str(&format!("\nSitemap: {}\n", String::from_utf8_lossy(&index)));
+        format!("\nSitemap: {}\n", String::from_utf8_lossy(&index))
+    } else {
+        String::new()
+    };
+    if has_filter("robots_txt") {
+        tokio::task::block_in_place(|| robots_txt(text, &sitemap, public))
+    } else {
+        (text + &sitemap).into_bytes()
     }
-    text.into_bytes()
+}
+
+/// `WP_Sitemaps::add_robots()` joins at init, after plugins at priority
+/// zero and before priority one. An oversized answer leaves core's file.
+fn robots_txt(text: String, sitemap: &str, public: bool) -> Vec<u8> {
+    let append = |value: Value| {
+        let mut bytes = value.to_php_string();
+        bytes.extend_from_slice(sitemap.as_bytes());
+        Value::String(bytes)
+    };
+    let answer = apply_filters_among(
+        "robots_txt",
+        Value::String(text.as_bytes().to_vec()),
+        &[&public],
+        vec![(1, Box::new(append))],
+    );
+    match answer {
+        Value::String(bytes) if bytes.len() <= 64 * 1024 => bytes,
+        _ => (text + sitemap).into_bytes(),
+    }
 }
 
 /// `WP_Sitemaps_Index::get_sitemap_list()`: each page of each sitemap.

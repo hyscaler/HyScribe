@@ -140,6 +140,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "wp_handle_upload",
         // It hands the extension what each page sends on a timer.
         "heartbeat_received",
+        "login_head",
+        "login_footer",
     ];
     for hook in around {
         let mut named = grants();

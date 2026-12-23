@@ -2674,22 +2674,28 @@ fn render_page(
         if let Some(theme) = theme {
             theme.rendered();
         }
+        let head = wp_head(&site.theme, &reads, request, &assets, title);
         let classes = body_class(
             &reads,
             request,
             (site.theme.template_slug(), site.theme.slug()),
         );
-        let head = wp_head(&site.theme, &reads, request, &assets, title);
+        let mut toolbar_read = Ok(());
+        let bar = hyscribe_model::hooks::Core::at(0, || {
+            let id = format!("{}//{}", site.theme.slug(), lossy(&slug));
+            let built = toolbar.map(|viewer| admin::toolbar::toolbar(site, &viewer, request, &id));
+            let built = built.transpose();
+            let html = built.as_ref().ok().and_then(Option::as_ref);
+            let bytes = html.map_or_else(Vec::new, |html| html.as_bytes().to_vec());
+            toolbar_read = built.map(drop);
+            bytes
+        });
+        let open = hyscribe_model::hooks::do_action_printing("wp_body_open", &[], vec![bar]);
+        let bar = lossy(&open);
         let footer = wp_footer(&reads, &assets);
-        extensions_read = theme.map_or(Ok(()), |theme| theme.finish());
-        // wp_admin_bar_render() on wp_body_open.
-        let id = format!("{}//{}", site.theme.slug(), lossy(&slug));
-        let built = toolbar.map(|viewer| admin::toolbar::toolbar(site, &viewer, request, &id));
-        let built = built.transpose();
-        let shown = built.as_ref().ok().and_then(Option::as_ref);
-        let bar = shown.cloned().unwrap_or_default();
-        // A failed read of the toolbar fails the page, as any other.
-        extensions_read = extensions_read.and(built.map(drop));
+        extensions_read = theme
+            .map_or(Ok(()), |theme| theme.finish())
+            .and(toolbar_read);
         layout(
             &lossy(&head),
             &format!(

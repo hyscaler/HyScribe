@@ -31,6 +31,10 @@ const USER_WRITES: [&str; 4] = [
 /// meta as `[users] meta` names it. None where it is not told at all: a
 /// change of user meta it does not read.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
+    if let Some(name) = hyscribe_model::hooks::saved_option(hook, args) {
+        grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
+        return Some(Cow::Borrowed(args));
+    }
     if USER_WRITES.contains(&hook) {
         let args = args.iter().map(|arg| user(grants, arg.clone(), false));
         return Some(Cow::Owned(args.collect()));

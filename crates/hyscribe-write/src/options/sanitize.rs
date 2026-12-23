@@ -12,7 +12,7 @@ use hyscribe_render::formatting::{is_email, sanitize_email};
 use hyscribe_render::kses::wp_kses_data;
 
 use crate::Error;
-use crate::actions::{apply_filters, fired, secret_option};
+use crate::actions::{apply_filters, fired};
 
 use super::get_option;
 
@@ -108,7 +108,7 @@ pub async fn sanitize_option(
     value: Value,
 ) -> Result<Sanitized, Error> {
     let hook = format!("sanitize_option_{option}");
-    let filtered = fired(&hook) && !secret_option(option.as_bytes());
+    let filtered = fired(&hook) && !hyscribe_sqlcheck::secret_option(option);
     let original = filtered.then(|| value.clone());
     let string = |bytes: Vec<u8>| Value::String(bytes);
     let mut error = None;

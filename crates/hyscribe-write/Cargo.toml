@@ -18,6 +18,7 @@ hyscribe-kses.workspace = true
 hyscribe-model.workspace = true
 hyscribe-phpser.workspace = true
 hyscribe-render.workspace = true
+hyscribe-sqlcheck.workspace = true
 tokio = { version = "1", features = ["rt", "sync"] }
 
 [dev-dependencies]

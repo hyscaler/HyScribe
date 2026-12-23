@@ -33,6 +33,13 @@ pub trait Dispatch: Send + Sync {
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value;
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
     fn action(&self, hook: &str, args: &[Value]);
+    /// The inclusive priority range of an action split around a core callback.
+    /// Dispatchers without priorities run their callbacks at the default 10.
+    fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
+        if (from..=to).contains(&10) && self.attached(hook) {
+            self.action(hook, args);
+        }
+    }
     /// [`Dispatch::action`] of an action that prints: before the callbacks
     /// of each priority, `core( Some( $priority ) )` prints core's up to it,
     /// and `core( None )` the rest after the last; what all print, in order.
@@ -351,6 +358,18 @@ fn read_back(value: &mut dyn Any, answer: Value) {
     }
 }
 
+/// The option named by a save action. On `update_option_{$option}` the
+/// first argument is the old value, so use the suffix for named actions.
+pub fn saved_option<'a>(hook: &'a str, args: &'a [Value]) -> Option<&'a [u8]> {
+    match hook {
+        "add_option" | "added_option" | "update_option" | "updated_option" | "delete_option"
+        | "deleted_option" => args.first()?.as_bytes(),
+        _ => ["add_option_", "update_option_", "delete_option_"]
+            .iter()
+            .find_map(|prefix| hook.strip_prefix(prefix).map(str::as_bytes)),
+    }
+}
+
 /// `apply_filters( $hook, $value, ...$args )`.
 pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) -> T {
     let Some(dispatch) = attached(hook) else {
@@ -494,6 +513,14 @@ pub fn do_action(hook: &str, args: &[&dyn Any]) {
         .collect::<Option<Vec<_>>>();
     if let (Some(dispatch), Some(given)) = (attached(hook), given) {
         dispatch.action(hook, &given);
+    }
+}
+
+/// One part of an action with a core callback. The first part counts the
+/// action even when only the nested hooks have listeners.
+pub fn do_action_between(hook: &str, args: &[Value], priorities: (i32, i32)) {
+    if let Some(dispatch) = current() {
+        dispatch.action_between(hook, args, priorities);
     }
 }
 

@@ -875,3 +875,48 @@ fn a_dispatcher_with_no_count_callback_runs_none() {
     let (_, dispatch) = fixed(Value::Null);
     assert!(!dispatch.term_count("ext_kind", "yes", &[1]));
 }
+
+/// The option a save action names: the first argument of the actions that
+/// pass it, the suffix of the ones named for it, none for any other hook.
+#[test]
+fn a_save_action_names_its_option() {
+    let args = [text("blogname"), text("old")];
+    for hook in [
+        "add_option",
+        "added_option",
+        "update_option",
+        "updated_option",
+        "delete_option",
+        "deleted_option",
+    ] {
+        assert_eq!(saved_option(hook, &args), Some(&b"blogname"[..]), "{hook}");
+        assert_eq!(saved_option(hook, &[]), None, "{hook}");
+        assert_eq!(saved_option(hook, &[Value::Int(1)]), None, "{hook}");
+    }
+    for (hook, name) in [
+        ("add_option_theme", "theme"),
+        ("update_option_theme", "theme"),
+        ("delete_option_theme", "theme"),
+    ] {
+        assert_eq!(saved_option(hook, &args), Some(name.as_bytes()), "{hook}");
+    }
+    for hook in ["save_post", "option_blogname", "updated_option_x", ""] {
+        assert_eq!(saved_option(hook, &args), None, "{hook}");
+    }
+}
+
+#[test]
+fn ordinary_callbacks_run_once_at_ten_when_an_action_is_split() {
+    let (log, dispatch) = fixed(Value::Null);
+    do_action_between("user_register", &[], (i32::MIN, i32::MAX));
+    scoped(&dispatch, || {
+        do_action_between("user_register", &[], (i32::MIN, 9));
+        do_action_between("user_register", &[Value::Int(2)], (10, 10));
+        do_action_between("user_register", &[], (11, i32::MAX));
+        do_action_between("unattached", &[], (10, 10));
+    });
+    assert_eq!(
+        seen(&log),
+        [("user_register".into(), Value::Null, vec![Value::Int(2)])]
+    );
+}

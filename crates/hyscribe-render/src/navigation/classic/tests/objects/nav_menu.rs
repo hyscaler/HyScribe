@@ -913,3 +913,42 @@ fn item_args_answers_are_read_back_for_the_item() {
     let wrong = [("nav_menu_item_args", string("x"))];
     assert_eq!(printed(hooked(&site, MENU_ARGS, &wrong).0), plain);
 }
+
+/// The item's arguments are the menu's own while no extension has a
+/// callback on `nav_menu_item_args`, and what one answers as an array, kept
+/// in the object's class, once one has.
+#[test]
+fn item_args_are_taken_only_from_an_extension() {
+    use crate::navigation::classic::nav_menu::item_args;
+    use crate::site::NavMenuItem;
+    use hyscribe_phpser::Key;
+
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: vec![(Key::String(b"menu".to_vec()), Value::Int(2))],
+    };
+    let item = NavMenuItem::default();
+    let depth = Value::Int(0);
+    assert!(item_args(&object, &item, &depth).is_none());
+    let answer = Value::Array(vec![(Key::String(b"menu".to_vec()), Value::Int(3))]);
+    let (taken, _) = hyscribe_testkit::hooks::recorded(&[("nav_menu_item_args", answer)], || {
+        item_args(&object, &item, &depth)
+    });
+    let (_, kept) = taken.unwrap();
+    assert_eq!(
+        kept,
+        Value::Object {
+            class: b"stdClass".to_vec(),
+            properties: vec![(Key::String(b"menu".to_vec()), Value::Int(3))],
+        }
+    );
+    // An answer that is no array is not taken: the arguments stay.
+    let (same, _) =
+        hyscribe_testkit::hooks::recorded(&[("nav_menu_item_args", Value::Int(1))], || {
+            item_args(&object, &item, &depth)
+        });
+    assert_eq!(same.unwrap().1, object);
+    let (plain, _) =
+        hyscribe_testkit::hooks::recorded(&[], || item_args(&Value::Null, &item, &depth));
+    assert!(plain.is_none());
+}

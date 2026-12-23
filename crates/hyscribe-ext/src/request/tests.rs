@@ -640,3 +640,52 @@ fn a_count_callback_s_taxonomy_object_states_its_own_name_types_and_hierarchy() 
         );
     }
 }
+
+#[test]
+fn option_actions_count_only_for_extensions_that_can_read_the_option() -> Result<(), Fault> {
+    let mut loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let first = Arc::get_mut(&mut extensions.list[0]).unwrap();
+    Arc::make_mut(&mut first.grants)
+        .read_options
+        .insert("admin_email".into());
+    let request = loaded.request(&TestSite::new());
+    let did = |hook: &str| [0, 1].map(|ext| request.0.did_action(ext, hook));
+    for verb in ["add", "update", "delete"] {
+        let hook = format!("{verb}_option_admin_email");
+        request.action(&hook, &[Value::String(b"blogname".to_vec())]);
+        assert_eq!(did(&hook), [1, 0]);
+        let hook = format!("{verb}_option_wp_user_roles");
+        request.action(&hook, &[]);
+        assert_eq!(did(&hook), [0, 0]);
+        let hook = format!("{verb}_option");
+        for name in ["admin_email", "users_can_register", "mailserver_pass"] {
+            request.action(&hook, &[Value::String(name.into())]);
+        }
+        assert_eq!(did(&hook), [2, 1]);
+    }
+    request.action("updated_option", &[Value::String(b"admin_email".to_vec())]);
+    assert_eq!(did("updated_option"), [1, 0]);
+    request.action("shutdown", &[]);
+    assert_eq!(did("shutdown"), [1, 1]);
+    Ok(())
+}
+
+#[test]
+fn a_split_action_counts_from_the_start_even_without_a_listener() -> Result<(), Fault> {
+    use hyscribe_model::hooks::{Dispatch, do_action_between, scoped};
+
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = Arc::new(loaded.request(&TestSite::new()));
+    let dispatch: Arc<dyn Dispatch> = request.clone();
+    let hook = "user_register";
+    assert!(!request.attached(hook));
+    scoped(&dispatch, || {
+        assert_eq!(request.0.did_action(0, hook), 0);
+        do_action_between(hook, &[], (i32::MIN, 9));
+        assert_eq!(request.0.did_action(0, hook), 1);
+        do_action_between(hook, &[], (10, i32::MAX));
+        assert_eq!(request.0.did_action(0, hook), 1);
+    });
+    Ok(())
+}

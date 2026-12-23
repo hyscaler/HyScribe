@@ -11,11 +11,13 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 
-use hyscribe_db::Write;
+use hyscribe_db::{DbError, Write};
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
+
+use crate::steps::Steps;
 
 /// Database work of an extension's callback, run in the firing write.
 pub type Job =
@@ -60,27 +62,6 @@ pub fn firing() -> bool {
 /// only then.
 pub fn fired(hook: &str) -> bool {
     hooks::has_action(hook)
-}
-
-/// Options whose values are secrets: core's keys and salts, and the key
-/// `wp_salt()` keeps for a plugin's scheme.
-const SECRET_OPTIONS: [&str; 9] = [
-    "auth_key",
-    "secure_auth_key",
-    "logged_in_key",
-    "nonce_key",
-    "auth_salt",
-    "secure_auth_salt",
-    "logged_in_salt",
-    "nonce_salt",
-    "secret_key",
-];
-
-/// Whether the option `name` holds a secret, which no extension is handed.
-pub(crate) fn secret_option(name: &[u8]) -> bool {
-    SECRET_OPTIONS
-        .iter()
-        .any(|secret| name == secret.as_bytes())
 }
 
 /// Fields of a post, comment or user an action never hands an extension:
@@ -144,12 +125,14 @@ const EXPORT_META: [&[u8]; 5] = [
 /// withheld fields.
 pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let text = |n: usize| args.get(n).and_then(Value::as_bytes).unwrap_or_default();
-    let option = matches!(hook, "added_option" | "updated_option" | "deleted_option");
-    if option && secret_option(text(0)) {
+    let option = hooks::saved_option(hook, &args);
+    if let Some(name) = option
+        && hyscribe_sqlcheck::secret_option(std::str::from_utf8(name).ok()?)
+    {
         return None;
     }
     let key = text(2);
-    let user_meta = hook.ends_with("_user_meta");
+    let user_meta = option.is_none() && hook.ends_with("_user_meta");
     let secret_key = key == b"session_tokens"
         || key == b"_application_passwords"
         || key.ends_with(b"capabilities")
@@ -192,6 +175,35 @@ pub(crate) fn count_callback(
     in_write(write, move || {
         hooks::term_count(&taxonomy, &callback, &tt_ids)
     })
+}
+
+/// `do_action( $hook, ...$args )` as a step of a write.
+pub(crate) async fn fire<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    args: Vec<Value>,
+) {
+    let fire = async |w: &mut Write<'_>| {
+        do_action(w, hook, args);
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
+}
+
+/// Runs the extension callbacks around a core user count update.
+pub(crate) async fn fire_between<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &'static str,
+    args: Vec<Value>,
+    priorities: (i32, i32),
+) {
+    let fire = async |w: &mut Write<'_>| {
+        in_write(w, move || {
+            hooks::do_action_between(hook, &args, priorities);
+        });
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
 }
 
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its

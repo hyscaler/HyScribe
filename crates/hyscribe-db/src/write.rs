@@ -1430,6 +1430,27 @@ impl<'w> Write<'w> {
             .await
     }
 
+    /// The stored name, bytes and autoload after the before-save action.
+    /// Lock the row through the write because the driver counts matched rows.
+    pub async fn option_for_update(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<(String, Vec<u8>, String)>, DbError> {
+        let query = self.sql(
+            "SELECT option_name, option_value, autoload FROM {prefix}options \
+             WHERE option_name = ? FOR UPDATE",
+        );
+        let row = self.optional(query.bind(name)).await?;
+        row.map(|row| {
+            let mut c = Columns::new(&row);
+            let name = c.text("option_name");
+            let value = c.bytes("option_value");
+            let autoload = c.text("autoload");
+            c.finish((name, value, autoload))
+        })
+        .transpose()
+    }
+
     /// `get_option()`'s value of option `name`, read inside the action.
     pub async fn option_value(&mut self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
         let query =

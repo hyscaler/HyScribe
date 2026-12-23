@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-23: Option access and save action order
+
+- Option save callbacks and `did_action()` use the same read grants. Secret options follow the database grant rules.
+- `update_option` fires before the row comparison. Adds and updates compare the row left by callbacks, including its autoload setting.
+- WordPress updates `user_count` inside `user_register` and `deleted_user`. HyScribe now runs the same callback at priority 10 before plugins at that priority.
+- Excerpts use the block names in filtered arrays regardless of their keys. Duotone SVG filters print after speculation rules and before plugins at priority 10.
+
 ## 2026-12-22: Extensions discover taxonomies, check any user's capabilities and send the not handled page
 
 - Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug, name or ID, and finds none for any other field, as PHP does. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000

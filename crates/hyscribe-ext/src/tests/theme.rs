@@ -221,7 +221,7 @@ fn callbacks_print_what_they_answer_on_an_action_that_prints() -> Result<(), Fau
     // A hook no callback is on prints core's only, and counts as fired.
     let printed = request.printing("wp_body_open", &[], &mut |_| b"core".to_vec());
     assert_eq!(printed, b"core");
-    assert_eq!(request.0.did_action("wp_body_open"), 1);
+    assert_eq!(request.0.did_action(0, "wp_body_open"), 1);
     // An answer that is no string, or none, prints nothing.
     let plugins = load(&["ext"], Limits::default())?;
     let request = plugins.request(&TestSite::new());

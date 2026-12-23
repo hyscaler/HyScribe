@@ -16,6 +16,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
+use crate::actions::{fire, fire_between, fired, redacted};
 use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
@@ -209,8 +210,10 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
         ("show_admin_bar_front", &data.show_admin_bar_front),
         ("locale", &data.locale),
     ];
-    let id = (data.id != 0).then(|| Value::Int(data.id.cast_signed()));
-    let mut given: Vec<_> = id.map(|id| ("ID".to_string(), id)).into_iter().collect();
+    let mut given = Vec::new();
+    if data.id != 0 {
+        given.push(("ID".to_string(), Value::Int(data.id.cast_signed())));
+    }
     for (key, field) in fields {
         let field = field.as_ref().map(|value| Value::String(value.clone()));
         given.extend(field.map(|value| (key.to_string(), value)));
@@ -229,33 +232,16 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
 /// on it.
 const PROFILE_UPDATE: &str = "profile_update";
 
-/// Fires [`PROFILE_UPDATE`] for user `id`, `before` as `get_userdata()`
-/// read it before the update.
-async fn profile_update(
-    steps: &mut Steps<'_, '_, Error>,
-    id: u64,
-    before: Option<Value>,
-    raw: Vec<(String, Value)>,
-) {
-    let Some(before) = before else { return };
-    let args = vec![Value::Int(id.cast_signed()), before, array(raw)];
-    fire(steps, PROFILE_UPDATE, args).await;
-}
-
-/// `$userdata` as an action takes it.
-fn array(raw: Vec<(String, Value)>) -> Value {
-    let raw = raw.into_iter();
-    let raw = raw.map(|(key, value)| (Key::String(key.into_bytes()), value));
-    Value::Array(raw.collect())
-}
-
-/// `do_action( $hook, ...$args )` as a step of the action.
-async fn fire(steps: &mut Steps<'_, '_, Error>, hook: &str, args: Vec<Value>) {
-    let fire = async |w: &mut Write<'_>| {
-        crate::actions::do_action(w, hook, args);
-        Ok::<(), Error>(())
-    };
-    steps.run(fire).await;
+/// The raw fields given to `wp_insert_user()`, after the ID and, for
+/// an update, the previous user.
+fn saved_args(id: u64, before: Option<Value>, raw: Vec<(String, Value)>) -> Vec<Value> {
+    let raw = raw
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.into_bytes()), value));
+    let mut args = vec![Value::Int(id.cast_signed())];
+    args.extend(before);
+    args.push(Value::Array(raw.collect()));
+    args
 }
 
 /// `get_userdata()` of the user `found` before an update, while an
@@ -458,12 +444,9 @@ async fn insert(
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
     if old.is_none() {
-        // `do_action( 'user_register', $user_id, $userdata )`.
-        let args = vec![Value::Int(id.cast_signed()), array(raw)];
-        fire(steps, "user_register", args).await;
-        update_user_count(steps).await;
-    } else {
-        profile_update(steps, id, before, raw).await;
+        counted(steps, "user_register", || saved_args(id, None, raw)).await;
+    } else if before.is_some() {
+        fire(steps, PROFILE_UPDATE, saved_args(id, before, raw)).await;
     }
     Ok(id)
 }
@@ -478,6 +461,25 @@ fn merge(mut meta: Vec<(String, Value)>, more: &[(String, Value)]) -> Vec<(Strin
         }
     }
     meta
+}
+
+/// Core registers `wp_maybe_update_user_counts` at 10 before plugins load.
+async fn counted(
+    steps: &mut Steps<'_, '_, Error>,
+    hook: &'static str,
+    args: impl FnOnce() -> Vec<Value>,
+) {
+    if !hyscribe_model::hooks::has_dispatch() {
+        return update_user_count(steps).await;
+    }
+    let args = if fired(hook) {
+        redacted(hook, args()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    fire_between(steps, hook, args.clone(), (i32::MIN, 9)).await;
+    update_user_count(steps).await;
+    fire_between(steps, hook, args, (10, i32::MAX)).await;
 }
 
 /// `wp_maybe_update_user_counts()` after a user is added or deleted: the
@@ -678,7 +680,9 @@ async fn rename(
     steps
         .run(async |_| end_sessions().map_err(Error::Sessions))
         .await;
-    profile_update(steps, id, before, raw).await;
+    if before.is_some() {
+        fire(steps, PROFILE_UPDATE, saved_args(id, before, raw)).await;
+    }
     Ok(true)
 }
 
@@ -926,12 +930,16 @@ async fn delete(
     let Some((login, row)) = step!(steps, user(id)) else {
         return Ok(false);
     };
-    // `do_action( 'delete_user', $id, $reassign, $user )` and, once the user
-    // and its meta are gone, `deleted_user`.
-    let heir = reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed()));
-    let user = wp_user(id, &login, &row);
-    let args = vec![Value::Int(id.cast_signed()), heir, user];
-    fire(steps, "delete_user", args.clone()).await;
+    let args = || {
+        vec![
+            Value::Int(id.cast_signed()),
+            reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed())),
+            wp_user(id, &login, &row),
+        ]
+    };
+    if fired("delete_user") {
+        fire(steps, "delete_user", args()).await;
+    }
     if let Some(heir) = reassign {
         step!(steps, reassign_posts(id, heir));
         step!(steps, reassign_links(id, heir));
@@ -951,8 +959,7 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
         .await;
     step!(steps, delete_user(id));
-    fire(steps, "deleted_user", args).await;
-    update_user_count(steps).await;
+    counted(steps, "deleted_user", args).await;
     Ok(true)
 }
 

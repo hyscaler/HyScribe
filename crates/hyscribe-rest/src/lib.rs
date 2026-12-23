@@ -401,9 +401,18 @@ pub(crate) struct Context<'a> {
     /// The `Content-Type` header and the body, which an extension's route
     /// is given.
     pub(crate) given: (Option<&'a [u8]>, &'a [u8]),
+    /// The registered types and taxonomies, read once for the request, so
+    /// a check and the answer it allows are of the same registrations.
+    catalog: std::sync::OnceLock<own_types::Catalog>,
 }
 
 impl Context<'_> {
+    /// Every registered post type and taxonomy, as of the first call.
+    pub(crate) fn catalog(&self) -> &own_types::Catalog {
+        self.catalog
+            .get_or_init(|| own_types::Catalog::over(self.site))
+    }
+
     /// `current_user_can( $cap )`.
     pub(crate) fn can(&self, cap: &str) -> bool {
         self.site.can(self.user, cap, &[])
@@ -620,6 +629,7 @@ pub enum Preloaded {
 /// the order core adds them to the editor script's module dependencies.
 pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<String> {
     let context = Context {
+        catalog: Default::default(),
         site,
         user,
         head: false,
@@ -658,6 +668,7 @@ pub fn preload(
         ..Params::default()
     };
     let context = Context {
+        catalog: Default::default(),
         site,
         user,
         head: false,
@@ -830,6 +841,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         ..Params::default()
     };
     let context = Context {
+        catalog: Default::default(),
         site,
         user,
         head: method == "HEAD",

@@ -12,6 +12,7 @@ fn json(text: &str) -> Value {
 
 fn context(oracle: &Oracle, user: u64) -> Context<'_> {
     Context {
+        catalog: Default::default(),
         site: oracle,
         user,
         head: false,

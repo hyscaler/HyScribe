@@ -6,13 +6,17 @@
 use hyscribe_phpser::{Key, Value, lookup};
 
 use crate::response::{list, object, text};
-use crate::{Registered, Site};
+use crate::{Context, Registered, Site};
 
 /// Every registered object, core's first, then the active extensions' in
 /// registration order. An object not shown in REST has `false` for fields.
 pub(crate) struct Catalog {
     pub(crate) types: Vec<(Key, Value)>,
     pub(crate) taxonomies: Vec<(Key, Value)>,
+    /// The capabilities extensions' post types map to `edit_post`,
+    /// `read_post` and `delete_post` (`$post_type_meta_caps`), which need a
+    /// post to be checked and so are refused without one.
+    meta_caps: Vec<String>,
 }
 
 struct Associated {
@@ -24,6 +28,7 @@ struct Associated {
 impl Catalog {
     pub(crate) fn over(site: &dyn Site) -> Catalog {
         let mut types = crate::types::post_types().to_vec();
+        let mut meta_caps = Vec::new();
         let mut taxonomies: Vec<Associated> = crate::taxonomies::taxonomies()
             .iter()
             .map(|(name, fields)| Associated {
@@ -35,6 +40,7 @@ impl Catalog {
         for next in site.registered() {
             match next {
                 Registered::PostType { name, args } => {
+                    meta_caps.extend(meta_capabilities(&args));
                     put(&mut types, &name, post_type(&name, &args));
                     for taxonomy in strings(args.get_str("taxonomies")) {
                         associate(&mut taxonomies, &taxonomy, &name);
@@ -88,8 +94,31 @@ impl Catalog {
                 (taxonomy.name, taxonomy.fields)
             })
             .collect();
-        Catalog { types, taxonomies }
+        Catalog {
+            types,
+            taxonomies,
+            meta_caps,
+        }
     }
+
+    /// `current_user_can( $cap )` for a capability a type or taxonomy names.
+    pub(crate) fn allows(&self, context: &Context, cap: &str) -> bool {
+        !self.meta_caps.iter().any(|meta| meta == cap) && context.can(cap)
+    }
+}
+
+/// What `_post_type_meta_capabilities()` records of a post type's
+/// arguments: its names for the meta capabilities, if it maps them.
+fn meta_capabilities(args: &Value) -> Vec<String> {
+    let (capabilities, mapped) = post_capabilities(args);
+    if !mapped {
+        return Vec::new();
+    }
+    ["edit_post", "read_post", "delete_post"]
+        .iter()
+        .filter_map(|name| capabilities.get_str(name))
+        .map(|cap| String::from_utf8_lossy(&cap.to_php_string()).into_owned())
+        .collect()
 }
 
 fn associate(taxonomies: &mut [Associated], taxonomy: &str, post_type: &str) {
@@ -200,7 +229,7 @@ fn post_type(name: &str, args: &Value) -> Value {
     let lock = raw(args, "template_lock", Value::Bool(false));
     let flag = |name, fallback| Value::Bool(!inherited(args, name, fallback).is_empty());
     Value::Array(vec![
-        (key("capabilities"), post_capabilities(args)),
+        (key("capabilities"), post_capabilities(args).0),
         (key("description"), raw(args, "description", text(""))),
         (key("hierarchical"), hierarchical),
         (
@@ -251,7 +280,8 @@ fn post_type(name: &str, args: &Value) -> Value {
     ])
 }
 
-fn post_capabilities(args: &Value) -> Value {
+/// The capabilities of a post type, and whether it maps its meta ones.
+fn post_capabilities(args: &Value) -> (Value, bool) {
     let custom = args.get_str("capabilities");
     let capability_type = raw(args, "capability_type", text("post"));
     let special =
@@ -327,7 +357,7 @@ fn post_capabilities(args: &Value) -> Value {
             .unwrap_or_default();
         put(&mut capabilities, "create_posts", edit);
     }
-    Value::Array(capabilities)
+    (Value::Array(capabilities), map_meta_cap)
 }
 
 fn post_supports(supports: Option<&Value>) -> Value {

@@ -1124,7 +1124,17 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
     );
     assert_eq!(status, 200);
     assert_eq!(keys(&filtered), ["labels", "slug", "_links"]);
-    assert_eq!(keys(filtered.get_str("labels").unwrap()), ["name"]);
+    // PHP holds the labels as an object, which `_fields` keeps whole.
+    let labels = keys(filtered.get_str("labels").unwrap());
+    assert!(labels.len() > 10 && labels.contains(&"name".to_string()));
+    let (_, capabilities) = get(
+        &plain,
+        "administrator",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit&_fields=capabilities.edit_posts",
+    );
+    let capabilities = keys(capabilities.get_str("capabilities").unwrap());
+    assert!(capabilities.contains(&"edit_posts".to_string()));
+    assert!(capabilities.contains(&"delete_posts".to_string()));
     assert_eq!(
         keys(filtered.get_str("_links").unwrap()),
         ["collection", "wp:items", "curies"]
@@ -1187,4 +1197,82 @@ fn links_fields_context_embed_and_envelope_work_like_core() {
         pretty_tax.get_path(&["_links", "wp:items", "0", "href"]),
         Some(&text("http://127.0.0.1:8081/wp-json/shop/v1/genres"))
     );
+}
+
+/// A request reads the registrations once: the check that allows an answer
+/// and the answer are of the same snapshot, whatever happens to the
+/// extensions meanwhile.
+#[test]
+fn a_request_reads_the_registrations_once() {
+    let site = with_caps(
+        vec![
+            post_type("ext_book", r#"{"show_in_rest":true}"#),
+            taxonomy("genre", &["ext_book"], r#"{"show_in_rest":true}"#),
+        ],
+        &[],
+    );
+    let reads = || {
+        site.registered_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let routes = [
+        "/?rest_route=/wp/v2/types",
+        "/?rest_route=/wp/v2/types/ext_book&context=edit",
+        "/?rest_route=/wp/v2/taxonomies&context=edit",
+        "/?rest_route=/wp/v2/taxonomies/genre&context=edit",
+    ];
+    for route in routes {
+        let before = reads();
+        assert_eq!(ask(&site, "administrator", "GET", route).status, 200);
+        assert_eq!(reads() - before, 1, "{route}");
+    }
+}
+
+/// A capability a type maps to `edit_post` (`$post_type_meta_caps`) needs a
+/// post, so a type or taxonomy naming it as its own check refuses a user
+/// who holds it; where the type does not map its meta capabilities, it is
+/// an ordinary one.
+#[test]
+fn a_mapped_meta_capability_is_no_collection_capability() {
+    let mapped = |map: &str| {
+        let args = format!(
+            r#"{{"show_in_rest":true,"capability_type":"book","map_meta_cap":{map},"capabilities":{{"edit_posts":"edit_book"}}}}"#
+        );
+        with_caps(
+            vec![
+                post_type("ext_book", &args),
+                taxonomy(
+                    "genre",
+                    &["ext_book"],
+                    r#"{"show_in_rest":true,"capabilities":{"assign_terms":"edit_book"}}"#,
+                ),
+            ],
+            &["edit_book"],
+        )
+    };
+    let edit = ["/?rest_route=/wp/v2/types/ext_book&context=edit"];
+    let tax = ["/?rest_route=/wp/v2/taxonomies/genre&context=edit"];
+    let on = mapped("true");
+    for route in edit.iter().chain(&tax) {
+        assert_eq!(
+            ask(&on, "administrator", "GET", route).status,
+            403,
+            "{route}"
+        );
+    }
+    let (status, _) = get(
+        &on,
+        "administrator",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert_eq!(status, 200);
+    let (_, body) = get(
+        &on,
+        "administrator",
+        "/?rest_route=/wp/v2/types&context=edit",
+    );
+    assert!(!keys(&body).contains(&"ext_book".to_string()));
+    let off = mapped("false");
+    assert_eq!(ask(&off, "administrator", "GET", edit[0]).status, 200);
+    assert_eq!(ask(&off, "administrator", "GET", tax[0]).status, 200);
 }

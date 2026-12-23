@@ -28,6 +28,7 @@ fn oracle(pretty: bool) -> Oracle {
 
 fn context(oracle: &Oracle) -> Context<'_> {
     Context {
+        catalog: Default::default(),
         site: oracle,
         user: 1,
         head: false,

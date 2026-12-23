@@ -50,6 +50,8 @@ pub(crate) struct Oracle {
     plugins: Option<&'static dyn Plugins>,
     /// The active extensions' post types and taxonomies, if any.
     registered: Vec<Registered>,
+    /// How many times the registrations were read.
+    registered_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Oracle {
@@ -70,6 +72,7 @@ impl Oracle {
             salts: true,
             plugins: None,
             registered: Vec::new(),
+            registered_reads: Default::default(),
         }
     }
 }
@@ -131,6 +134,8 @@ impl Site for Oracle {
         self.plugins
     }
     fn registered(&self) -> Vec<Registered> {
+        self.registered_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.registered.clone()
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -735,6 +740,7 @@ fn settings_are_read_as_get_option_reads_them() {
 fn links_are_served_as_from_url_reads_them() {
     let oracle = Oracle::over(content::default_install(), false);
     let context = Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 0,
         head: false,
@@ -896,6 +902,7 @@ fn arguments_are_registered_as_php_registers_them() {
 fn self_links_hint_what_their_route_allows() {
     let oracle = Oracle::over(content::default_install(), false);
     let context = Context {
+        catalog: Default::default(),
         site: &oracle,
         user: 0,
         head: false,

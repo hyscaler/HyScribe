@@ -170,6 +170,71 @@ fn types_are_bounded_and_registered_again_in_place() {
     );
 }
 
+/// The arguments of a type or taxonomy are bounded where they are
+/// registered: their size, their nesting and the entries of a list, each
+/// at its edge.
+#[test]
+fn registration_arguments_are_bounded() {
+    let names = ["a".to_string()];
+    let mut store = granting(&names);
+    let state = store.data_mut();
+    let nested = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    let supports = |count: usize| {
+        let each: Vec<String> = (0..count).map(|n| format!("\"f{n}\"")).collect();
+        format!(r#"{{"supports":[{}]}}"#, each.join(","))
+    };
+    let template = |levels: usize| format!(r#"{{"template":{}}}"#, nested(levels));
+    let padded = |len: usize| {
+        let head = r#"{"description":""#;
+        let fill = len - head.len() - 2;
+        format!(r#"{head}{}"}}"#, "x".repeat(fill))
+    };
+    let refused = |what: &str| Err(SdkError::Invalid(what.into()));
+    let size = "the arguments of a post type or taxonomy are at most 32 KiB";
+    let shape = "the arguments of a post type or taxonomy nest at most 16 levels and hold at most 256 entries in a list";
+    let fits = [supports(256), template(15), padded(MAX_ARGS)];
+    for args in fits {
+        assert_eq!(
+            register_post_type(state, ("a".into(), args.clone())),
+            Ok(())
+        );
+        let tax = register_taxonomy(state, ("a".into(), Vec::new(), args));
+        assert_eq!(tax, Ok(()));
+    }
+    let past = [
+        (supports(257), shape),
+        (template(16), shape),
+        (padded(MAX_ARGS + 1), size),
+    ];
+    for (args, error) in past {
+        let kind = register_post_type(state, ("a".into(), args.clone()));
+        assert_eq!(kind, refused(error));
+        let tax = register_taxonomy(state, ("a".into(), Vec::new(), args));
+        assert_eq!(tax, refused(error));
+    }
+}
+
+/// A post type's name is `sanitize_key()`'d as PHP does, and the grant is
+/// for the name that results; a taxonomy's is kept as given.
+#[test]
+fn a_post_type_name_is_sanitized_before_the_grant() {
+    let mut store = granting(&["extbook".to_string(), "Ext.Tax".to_string()]);
+    let state = store.data_mut();
+    assert_eq!(
+        register_post_type(state, ("Ext.Book".into(), "{}".into())),
+        Ok(())
+    );
+    assert_eq!(state.registered.post_types[0].0, "extbook");
+    let tax = register_taxonomy(state, ("Ext.Tax".into(), Vec::new(), "{}".into()));
+    assert_eq!(tax, Ok(()));
+    assert_eq!(state.registered.taxonomies[0].name, "Ext.Tax");
+    let mut store = granting(&["Ext.Book".to_string()]);
+    let state = store.data_mut();
+    let kind = register_post_type(state, ("Ext.Book".into(), "{}".into()));
+    assert!(kind.is_err());
+    assert!(state.registered.post_types.is_empty());
+}
+
 /// A slug is plain: a rewrite slug and a string `has_archive` that hold
 /// regex syntax, or run past 128 bytes, are refused; the paths shops use,
 /// with rewrite tags and non-Latin letters, are not.

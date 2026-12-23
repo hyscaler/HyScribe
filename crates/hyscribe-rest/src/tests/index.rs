@@ -115,6 +115,7 @@ fn local_hosts_are_secure_contexts() {
     ];
     for (host, secure) in hosts {
         let context = Context {
+            catalog: Default::default(),
             site: &oracle,
             user: 0,
             head: false,

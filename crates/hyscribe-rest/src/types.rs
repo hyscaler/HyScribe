@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::fields::{
-    Properties, fields_for_response, filter_by_context, is_field_included, links_wanted,
+    Properties, as_objects, fields_for_response, filter_by_context, is_field_included, links_wanted,
 };
-use crate::own_types::{Catalog, items_route as own_items_route};
+use crate::own_types::items_route as own_items_route;
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, object, text};
 use crate::{Context, Endpoint};
@@ -55,13 +55,6 @@ pub(crate) fn shown_in_rest() -> impl Iterator<Item = (&'static Key, &'static Va
         .map(|(name, fields)| (name, fields))
 }
 
-fn field<'a>(fields: &'a Value, name: &str) -> &'a [u8] {
-    fields
-        .get_path(&[name])
-        .and_then(Value::as_bytes)
-        .unwrap_or_default()
-}
-
 /// The fields of the post type `name` in the edit context, if shown in
 /// REST.
 pub(crate) fn post_type(name: &str) -> Option<&'static Value> {
@@ -78,25 +71,19 @@ pub(crate) fn viewable(name: &str) -> bool {
 /// `rest_get_route_for_post_type_items()`: the route of a post type shown
 /// in REST.
 pub(crate) fn items_route(name: &str) -> Option<String> {
-    let found = shown_in_rest().find(|(key, _)| key.to_php_string() == name.as_bytes());
-    found.map(|(_, fields)| {
-        format!(
-            "/{}/{}",
-            String::from_utf8_lossy(field(fields, "rest_namespace")),
-            String::from_utf8_lossy(field(fields, "rest_base"))
-        )
-    })
+    post_type(name).map(own_items_route)
 }
 
-/// `current_user_can( $type->cap->edit_posts )`, of a post type shown in REST.
+/// The `edit_posts` capability of a post type shown in REST.
+fn edit_cap(fields: &Value) -> Option<String> {
+    let cap = fields.get_path(&["capabilities", "edit_posts"])?;
+    Some(String::from_utf8_lossy(&cap.to_php_string()).into_owned())
+}
+
+/// `current_user_can( $type->cap->edit_posts )`, of a post type shown in
+/// REST, over the registrations of the request.
 fn can_edit(context: &Context, fields: &Value) -> bool {
-    let Some(cap) = fields
-        .get_path(&["capabilities", "edit_posts"])
-        .map(Value::to_php_string)
-    else {
-        return false;
-    };
-    context.can(&String::from_utf8_lossy(&cap))
+    edit_cap(fields).is_some_and(|cap| context.catalog().allows(context, &cap))
 }
 
 fn wants_edit(params: &Params) -> bool {
@@ -172,13 +159,14 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 /// any post type shown in REST, as the editors' registries check: the first
 /// is the post type `post`'s own.
 pub(crate) fn can_edit_any(context: &Context) -> bool {
-    shown_in_rest().any(|(_, fields)| can_edit(context, fields))
+    shown_in_rest().any(|(_, fields)| edit_cap(fields).is_some_and(|cap| context.can(&cap)))
 }
 
 /// `get_items_permissions_check()`.
 fn items_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     if !wants_edit(params)
-        || Catalog::over(context.site)
+        || context
+            .catalog()
             .types
             .iter()
             .any(|(_, fields)| can_edit(context, fields))
@@ -193,12 +181,13 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
-    let data = Catalog::over(context.site)
+    let data = context
+        .catalog()
         .types
-        .into_iter()
+        .iter()
         .filter(|(_, fields)| matches!(fields, Value::Array(_)))
         .filter(|(_, fields)| !wants_edit(params) || can_edit(context, fields))
-        .map(|(name, fields)| (name, prepare(context, params, &fields).into_data()))
+        .map(|(name, fields)| (name.clone(), prepare(context, params, fields).into_data()))
         .collect();
     Ok(Response::new(Value::Array(data), 200))
 }
@@ -206,8 +195,8 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
     let name = params.text("type");
-    let catalog = Catalog::over(context.site);
-    let Some((_, fields)) = catalog
+    let Some((_, fields)) = context
+        .catalog()
         .types
         .iter()
         .find(|(key, _)| key.to_php_string() == name)
@@ -242,11 +231,9 @@ fn prepare(context: &Context, params: &Params, fields: &Value) -> Response {
         })
         .cloned()
         .collect();
-    let shown = params.context();
-    let mut response = Response::new(
-        Value::Array(filter_by_context(data, PROPERTIES, &shown)),
-        200,
-    );
+    let mut data = filter_by_context(data, PROPERTIES, &params.context());
+    as_objects(&mut data, &["labels", "capabilities"]);
+    let mut response = Response::new(Value::Array(data), 200);
     if links_wanted(&wanted) {
         response.add_link("collection", context.rest_url("/wp/v2/types"));
         let items = own_items_route(fields);

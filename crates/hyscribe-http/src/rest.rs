@@ -201,7 +201,11 @@ impl hyscribe_rest::Site for Rest<'_> {
             self.caps
                 .get_or_init(|| Capabilities::load(&self.reads, self.site.db.prefix(), self.user))
         };
-        user != 0 && caps().has_cap(&self.reads, cap, args)
+        // Everyone exists, a visitor too (`WP_User::has_cap()`).
+        if user == 0 {
+            return cap == "exist";
+        }
+        caps().has_cap(&self.reads, cap, args)
     }
 
     fn public_users(&self) -> bool {

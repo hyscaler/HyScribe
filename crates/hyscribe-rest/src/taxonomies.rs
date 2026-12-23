@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, links_wanted};
-use crate::own_types::{Catalog, items_route};
+use crate::own_types::items_route;
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, object, text};
 use crate::types::context_arg;
@@ -69,13 +69,9 @@ pub(crate) fn field(fields: &Value, path: &[&str]) -> String {
 
 /// `current_user_can( $taxonomy->cap->assign_terms )`, of a taxonomy shown in REST.
 fn can_assign(context: &Context, fields: &Value) -> bool {
-    let Some(cap) = fields
-        .get_path(&["capabilities", "assign_terms"])
-        .map(Value::to_php_string)
-    else {
-        return false;
-    };
-    context.can(&String::from_utf8_lossy(&cap))
+    let cap = fields.get_path(&["capabilities", "assign_terms"]);
+    cap.map(|cap| String::from_utf8_lossy(&cap.to_php_string()).into_owned())
+        .is_some_and(|cap| context.catalog().allows(context, &cap))
 }
 
 fn wants_edit(params: &Params) -> bool {
@@ -88,14 +84,15 @@ fn cannot_manage(code: &'static str, context: &Context) -> RestError {
 }
 
 /// The taxonomies `type` names, `get_object_taxonomies()`, or all.
-fn of_type(context: &Context, params: &Params) -> Vec<(Key, Value)> {
+fn of_type<'a>(context: &'a Context, params: &Params) -> Vec<&'a (Key, Value)> {
     let ty = params
         .get("type")
         .map(Value::to_php_string)
         .filter(|ty| !Value::String(ty.clone()).is_empty());
-    Catalog::over(context.site)
+    context
+        .catalog()
         .taxonomies
-        .into_iter()
+        .iter()
         .filter(|(_, fields)| {
             let types = fields.get_str("types").and_then(Value::as_array);
             ty.as_ref().is_none_or(|ty| {
@@ -163,7 +160,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
         .into_iter()
         .filter(|(_, fields)| is_shown(fields))
         .filter(|(_, fields)| !wants_edit(params) || can_assign(context, fields))
-        .map(|(name, fields)| (name, prepare(context, params, &fields).into_data()))
+        .map(|(name, fields)| (name.clone(), prepare(context, params, fields).into_data()))
         .collect();
     if data.is_empty() {
         let empty = Value::Object {
@@ -175,19 +172,20 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     Ok(Response::new(Value::Array(data), 200))
 }
 
-fn requested(context: &Context, params: &Params) -> Option<(Key, Value)> {
+fn requested<'a>(context: &'a Context, params: &Params) -> Option<&'a (Key, Value)> {
     let name = params.text("taxonomy");
-    Catalog::over(context.site)
+    context
+        .catalog()
         .taxonomies
-        .into_iter()
+        .iter()
         .find(|(key, _)| key.to_php_string() == name)
 }
 
 /// `get_item_permissions_check()`.
 fn item_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     match requested(context, params) {
-        Some((_, fields)) if !is_shown(&fields) => Err(forbidden(context)),
-        Some((_, fields)) if wants_edit(params) && !can_assign(context, &fields) => {
+        Some((_, fields)) if !is_shown(fields) => Err(forbidden(context)),
+        Some((_, fields)) if wants_edit(params) && !can_assign(context, fields) => {
             Err(cannot_manage("rest_forbidden_context", context))
         }
         _ => Ok(()),
@@ -209,7 +207,7 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
             404,
         ));
     };
-    Ok(prepare(context, params, &fields))
+    Ok(prepare(context, params, fields))
 }
 
 /// `prepare_item_for_response()`.

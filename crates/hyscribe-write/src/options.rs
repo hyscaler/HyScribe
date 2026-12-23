@@ -327,37 +327,45 @@ fn transient_options(name: &str, site: bool) -> (String, String) {
     (format!("{kind}{name}"), format!("{kind}timeout_{name}"))
 }
 
-/// Whether the timeout option `timeout` holds a time already past.
-async fn expired(write: &mut Write<'_>, timeout: &str) -> Result<bool, DbError> {
-    let timeout = get_option(write, timeout).await?;
-    Ok(timeout != Value::Bool(false) && timeout.to_int() < now())
+impl Read<'_, '_> {
+    /// Both forms of transient expire on a read. Only a writer can remove the rows.
+    pub async fn transient(&mut self, name: &str, site: bool) -> Result<Value, Error> {
+        let (option, timeout) = transient_options(name, site);
+        let permanent = if site {
+            NO_TIMEOUT.contains(&name)
+        } else {
+            let autoload = match self {
+                Self::Shadow(db) => db.option_autoload(&option).await?,
+                Self::Action(write) => write.option_autoload(&option).await?,
+            };
+            autoload.is_some_and(|flag| AUTOLOADED.contains(&flag.as_str()))
+        };
+        if !permanent {
+            let expires = self.get_option(&timeout).await?;
+            if expires != Value::Bool(false) && expires.to_int() < now() {
+                if let Self::Action(write) = self {
+                    delete_option(write, &option).await?;
+                    delete_option(write, &timeout).await?;
+                }
+                return Ok(Value::Bool(false));
+            }
+        }
+        Ok(self.get_option(&option).await?)
+    }
 }
 
 /// `get_transient( $name )` without an object cache: one not autoloaded
 /// may have a timeout, and once it is past both options are deleted and
 /// it answers `false`.
 pub async fn get_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    let (option, timeout) = transient_options(name, false);
-    let autoload = write.option_autoload(&option).await?;
-    let loaded = autoload.is_some_and(|autoload| AUTOLOADED.contains(&autoload.as_str()));
-    if !loaded && expired(write, &timeout).await? {
-        delete_option(write, &option).await?;
-        delete_option(write, &timeout).await?;
-        return Ok(Value::Bool(false));
-    }
-    Ok(get_option(write, &option).await?)
+    Read::Action(write).transient(name, false).await
 }
 
 /// `get_site_transient( $name )` on a single site: past its timeout, both
 /// options are deleted and it answers `false`; WordPress's update checks
 /// never expire.
 pub async fn get_site_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    let (option, timeout) = transient_options(name, true);
-    if !NO_TIMEOUT.contains(&name) && expired(write, &timeout).await? {
-        expire_site_transient(write, name).await?;
-        return Ok(Value::Bool(false));
-    }
-    Ok(get_option(write, &option).await?)
+    Read::Action(write).transient(name, true).await
 }
 
 /// `set_site_transient( $name, $value, $expiration )` on a single site

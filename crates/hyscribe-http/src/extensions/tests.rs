@@ -872,6 +872,13 @@ async fn extension_reads_without_a_writer() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (_, primary) = scratch(Theme::new(false), Some(posting())).await;
     let shadow = reading(Viewer::default(), Some(posting()), None).await;
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    shadow.2.read_from(&site);
+    let missing = Posting {
+        user: 999999,
+        ..posting()
+    };
+    let unknown = reading(Viewer::default(), Some(missing), None).await;
     asked(&primary, move |live| {
         let value = listed(&[text("a"), Value::Int(2)]);
         let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
@@ -881,6 +888,25 @@ async fn extension_reads_without_a_writer() {
         assert_eq!(shadow.delete_option("ext_option"), Err(READ_ONLY.into()));
         assert_eq!(shadow.database(), live.database());
         assert!(shadow.user_can("list_users", &[]));
+        assert_eq!(shadow.shown_users(), Ok(Readers::All));
+        let term = context_get(&shadow, "get_term", &[Value::Int(1), text("category")]).unwrap();
+        assert_eq!(term.get_str("term_id"), Some(&Value::Int(1)));
+        let terms =
+            hyscribe_phpser::json_decode(br#"{"taxonomy":"category","number":1,"fields":"ids"}"#)
+                .unwrap();
+        assert_eq!(
+            context_get(&shadow, "get_terms", &[terms]),
+            Ok(listed(&[Value::Int(1)]))
+        );
+        let user = context_get(&shadow, "get_user_by", &[text("id"), Value::Int(1)]).unwrap();
+        assert_eq!(user.get_str("ID"), Some(&Value::Int(1)));
+        assert_eq!(user.get_str("user_pass"), None);
+        let users =
+            hyscribe_phpser::json_decode(br#"{"has_published_posts":true,"number":1}"#).unwrap();
+        assert_eq!(
+            context_get(&shadow, "get_users", &[users]),
+            Ok(listed(&[user]))
+        );
         let caps = [("read".to_string(), true)];
         live.add_role("ext_manager", "Manager", &caps).unwrap();
         assert_eq!(shadow.role("ext_manager"), Ok(Some(caps.to_vec())));
@@ -918,6 +944,24 @@ async fn extension_reads_without_a_writer() {
             .unwrap();
         assert_eq!(shadow.user_option("ext_key"), Ok(Some(text("local"))));
         assert_eq!(shadow.user_option("ext_missing"), Ok(None));
+        live.add_meta(ObjectKind::User, 999999, "ext_key", text("orphan"), false)
+            .unwrap();
+        assert_eq!(unknown.user_option("ext_key"), Ok(None));
+        assert!(!unknown.user_can("list_users", &[]));
+        assert_eq!(shadow.edits_user(1), Some(true));
+        let year = DateCall::WpDate("Y".into(), Some(1_700_000_000));
+        assert_eq!(shadow.date(&year), Ok(text("2023")));
+        assert_eq!(
+            shadow.set_transient("ext_new", text("x"), 0, false),
+            Err(READ_ONLY.into())
+        );
+        live.set_transient("ext_kept", text("ok"), 0, false)
+            .unwrap();
+        assert!(set("_transient_timeout_ext_kept", text("1")));
+        assert_eq!(
+            shadow.get_transient("ext_kept", false),
+            Ok(Some(text("ok")))
+        );
         let args = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
         let found = shadow.query(&args).unwrap();
         assert_eq!((found.total, found.max_pages), (1, 1));

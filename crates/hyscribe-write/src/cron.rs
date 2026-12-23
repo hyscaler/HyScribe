@@ -325,7 +325,18 @@ fn remove(crons: &mut Crons, at: Option<i64>, hook: &str, key: &Key) -> u32 {
 
 /// `_get_cron_array()`.
 async fn _get_cron_array(write: &mut Write<'_>) -> Result<Crons> {
-    crons_of(&write.option_value("cron").await?.unwrap_or_default())
+    crate::Read::Action(write).crons().await
+}
+
+impl crate::Read<'_, '_> {
+    async fn crons(&mut self) -> Result<Crons> {
+        crons_of(&self.option_value("cron").await?.unwrap_or_default())
+    }
+
+    /// The first matching scheduled event in this session.
+    pub async fn next_scheduled(&mut self, hook: &str, args: &Value) -> Result<Option<i64>> {
+        Ok(next_scheduled(&self.crons().await?, hook, args))
+    }
 }
 
 /// The events of the stored `cron` option, as `_get_cron_array()` reads it.
@@ -354,7 +365,7 @@ pub async fn wp_next_scheduled(
     hook: &str,
     args: &Value,
 ) -> Result<Option<i64>> {
-    Ok(next_scheduled(&_get_cron_array(write).await?, hook, args))
+    crate::Read::Action(write).next_scheduled(hook, args).await
 }
 
 /// [`wp_next_scheduled`] in `crons`.

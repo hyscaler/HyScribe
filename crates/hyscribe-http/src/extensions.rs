@@ -30,19 +30,19 @@ use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
-    delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, get_user_option, sanitize_option, set_site_transient, set_transient,
+    delete_site_transient, delete_transient, sanitize_option, set_site_transient, set_transient,
     update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_page_data,
     wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
-use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
+use hyscribe_write::roles::{add_role, add_role_from, remove_role, set_cap, sync_role};
 use hyscribe_write::terms::{
     Deletion, Registered, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
     wp_set_object_terms, wp_update_term,
@@ -811,6 +811,10 @@ type Work<T, E> = Box<
         + Send,
 >;
 
+type ReadWork<T, E> = Box<
+    dyn for<'a, 'w> FnOnce(Read<'a, 'w>) -> Pin<Box<dyn Future<Output = Result<T, E>> + 'a>> + Send,
+>;
+
 fn lock<T>(slot: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -863,12 +867,12 @@ fn record(post: hyscribe_model::Post) -> Post {
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
 /// them: none counted when it found no post or was told not to, every
 /// post found without paging.
-async fn found_posts(write: &mut Write<'_>, asked: query::Asked) -> Result<Found, DbError> {
-    let posts = write.query_posts(&asked.query).await?;
+async fn found_posts(read: &mut Read<'_, '_>, asked: query::Asked) -> Result<Found, DbError> {
+    let posts = read.posts(&asked.query).await?;
     let (total, max_pages) = match asked.per_page {
         _ if !asked.counted || posts.is_empty() => (0, 0),
         Some(per_page) => {
-            let total = write.count_query_posts(&asked.query).await?;
+            let total = read.count_posts(&asked.query).await?;
             let pages = total.div_ceil(per_page.into());
             (total, u32::try_from(pages).unwrap_or(u32::MAX))
         }
@@ -902,6 +906,20 @@ fn wp_mail_args(message: &Message) -> Option<Mail> {
 }
 
 impl Live {
+    /// An action reads its own writes, even when it fires on a request's thread.
+    fn read<T: Send + 'static, E: std::fmt::Debug + 'static>(
+        &self,
+        work: ReadWork<T, E>,
+    ) -> Result<T, String> {
+        if let Through::Own(None, db, _, handle) = &self.0
+            && !hyscribe_write::actions::firing()
+        {
+            return tokio::task::block_in_place(|| handle.block_on(work(Read::Shadow(db))))
+                .map_err(failed);
+        }
+        self.ask(Box::new(move |write| work(Read::Action(write))))
+    }
+
     /// `work`'s answer, run where this site's database calls run.
     fn ask<T: Send + 'static, E: std::fmt::Debug + 'static>(
         &self,
@@ -1035,9 +1053,9 @@ impl Live {
 
     /// `wp_timezone()`.
     fn timezone(&self) -> Result<Zone, String> {
-        let zone: Work<_, _> =
-            Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
-        self.ask(zone)
+        self.read(Box::new(|mut read| {
+            Box::pin(async move { read.timezone().await })
+        }))
     }
 
     /// `get_current_user_id()` of the user options: the REST route's user, an
@@ -1060,9 +1078,9 @@ impl Live {
             return Ok(self.4.logged_in());
         };
         let (user, constants) = (posting.user, posting.constants);
-        self.ask(Box::new(move |write| {
+        self.read(Box::new(move |mut read| {
             Box::pin(async move {
-                let caps = UserCaps::load(write, user, None, constants).await;
+                let caps = read.caps(user, constants).await;
                 caps.map(|caps| (user, caps.can("list_users", &[])))
             })
         }))
@@ -1086,9 +1104,10 @@ impl hyscribe_ext::Site for Live {
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {
         let name = name.to_string();
-        let got: Work<_, _> =
-            Box::new(move |write| Box::pin(async move { get_option(write, &name).await }));
-        self.ask(got).map(found)
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.get_option(&name).await })
+        }))
+        .map(found)
     }
 
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
@@ -1120,16 +1139,10 @@ impl hyscribe_ext::Site for Live {
 
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
         let name = name.to_string();
-        let got: Work<_, _> = Box::new(move |write| {
-            Box::pin(async move {
-                if site {
-                    get_site_transient(write, &name).await
-                } else {
-                    get_transient(write, &name).await
-                }
-            })
-        });
-        self.ask(got).map(found)
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.transient(&name, site).await })
+        }))
+        .map(found)
     }
 
     fn set_transient(
@@ -1195,8 +1208,8 @@ impl hyscribe_ext::Site for Live {
 
     fn role(&self, role: &str) -> Result<Option<Caps>, String> {
         let role = role.to_string();
-        self.ask(Box::new(move |write| {
-            Box::pin(async move { get_role(write, &role).await })
+        self.read(Box::new(move |read| {
+            Box::pin(async move { read.role(&role).await })
         }))
     }
 
@@ -1252,8 +1265,8 @@ impl hyscribe_ext::Site for Live {
 
     fn get_meta(&self, kind: ObjectKind, id: u64, key: &str) -> Result<Vec<Value>, String> {
         let key = key.to_string();
-        self.ask(Box::new(move |write| {
-            Box::pin(async move { get_metadata(write, meta(kind), id, &key).await })
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.get_metadata(meta(kind), id, &key).await })
         }))
     }
 
@@ -1319,8 +1332,8 @@ impl hyscribe_ext::Site for Live {
             authors: vec![id],
             ..PostQuery::default()
         };
-        self.ask(Box::new(move |write| {
-            Box::pin(async move { write.count_query_posts(&query).await.map(|n| n > 0) })
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.count_posts(&query).await.map(|n| n > 0) })
         }))
     }
 
@@ -1352,19 +1365,19 @@ impl hyscribe_ext::Site for Live {
             private_pages: self.4.can("read_private_pages", &[]),
         };
         let args = args.clone();
-        let asked: Work<_, _> = Box::new(move |write| {
+        let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
-                let per_page = get_option(write, "posts_per_page").await?;
-                let sticky = get_option(write, "sticky_posts").await?;
-                let tree = get_option(write, "category_children").await?;
+                let per_page = read.get_option("posts_per_page").await?;
+                let sticky = read.get_option("sticky_posts").await?;
+                let tree = read.get_option("category_children").await?;
                 let per_page = per_page.to_php_string();
                 match query::wp_query(&args, &asker, (&per_page, &sticky, &tree)) {
-                    Some(asked) => found_posts(write, asked).await.map(Some),
+                    Some(asked) => found_posts(&mut read, asked).await.map(Some),
                     None => Ok(None),
                 }
             })
         });
-        self.ask(asked)
+        self.read(asked)
             .and_then(|found| found.ok_or(UNSERVED.to_string()))
     }
 
@@ -1380,10 +1393,10 @@ impl hyscribe_ext::Site for Live {
             limit: 1,
             ..PostQuery::default()
         };
-        let got: Work<_, _> =
-            Box::new(move |write| Box::pin(async move { write.query_posts(&query).await }));
-        self.ask(got)
-            .map(|posts| posts.into_iter().next().map(record))
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.posts(&query).await })
+        }))
+        .map(|posts| posts.into_iter().next().map(record))
     }
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
@@ -1427,10 +1440,11 @@ impl hyscribe_ext::Site for Live {
     /// `wp_next_scheduled()`: none where the `cron` option does not read.
     fn next_scheduled(&self, hook: &str, args: &[Value]) -> Option<i64> {
         let (hook, args) = (hook.to_string(), listed(args));
-        let next: Work<_, _> = Box::new(move |write| {
-            Box::pin(async move { cron::wp_next_scheduled(write, &hook, &args).await })
-        });
-        self.ask(next).ok().flatten()
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.next_scheduled(&hook, &args).await })
+        }))
+        .ok()
+        .flatten()
     }
 
     /// `wp_mail()` through the site's transport, waiting for the relay as
@@ -1460,9 +1474,9 @@ impl hyscribe_ext::Site for Live {
         if let Some(posting) = &self.6 {
             let (user, constants) = (posting.user, posting.constants);
             let (capability, args) = (capability.to_string(), args.to_vec());
-            let can = self.ask(Box::new(move |write| {
+            let can = self.read(Box::new(move |mut read| {
                 Box::pin(async move {
-                    let caps = UserCaps::load(write, user, None, constants).await;
+                    let caps = read.caps(user, constants).await;
                     caps.map(|caps| caps.can(&capability, &args))
                 })
             }));
@@ -1717,10 +1731,10 @@ impl hyscribe_ext::Site for Live {
 
     fn user_option(&self, name: &str) -> Result<Option<Value>, String> {
         let (user, name) = (self.current(), name.to_string());
-        let got: Work<_, _> = Box::new(move |write| {
-            Box::pin(async move { get_user_option(write, user, &name).await })
-        });
-        self.ask(got).map(found)
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move { read.get_user_option(user, &name).await })
+        }))
+        .map(found)
     }
 
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
@@ -1819,11 +1833,8 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn database(&self) -> Result<(String, String), String> {
-        self.ask(Box::new(move |write| {
-            Box::pin(async move {
-                let collate = write.writer().charset_collate();
-                Ok::<_, DbError>((write.prefix().to_string(), collate))
-            })
+        self.read(Box::new(|read| {
+            Box::pin(async move { Ok::<_, DbError>(read.database()) })
         }))
     }
 

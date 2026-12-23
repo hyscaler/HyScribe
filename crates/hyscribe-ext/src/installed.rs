@@ -510,7 +510,7 @@ fn install_at(
         folder: &staging,
     };
     let loaded = Host::new().and_then(|host| host.load(package));
-    loaded.map_err(|fault| format!("the component does not load: {fault:?}"))?;
+    loaded.map_err(load_error)?;
     let kept = packages.join(format!("{id}-{}.hyx", manifest.version));
     let signature = kept.with_extension("hyx.minisig");
     let origin = Origin {

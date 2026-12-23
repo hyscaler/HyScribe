@@ -90,11 +90,38 @@ impl Read<'_, '_> {
     }
 
     async fn user_exists(&mut self, user: u64) -> Result<bool, DbError> {
-        let found = match self {
-            Self::Shadow(db) => db.user(user).await?,
-            Self::Action(write) => write.user(user).await?,
+        Ok(match self {
+            Self::Shadow(db) => db.user(user).await?.is_some(),
+            Self::Action(write) => write.user(user).await?.is_some(),
+        })
+    }
+
+    /// Posts selected by the extension's query, including sticky posts.
+    pub async fn posts(
+        &mut self,
+        query: &hyscribe_model::PostQuery,
+    ) -> Result<Vec<hyscribe_model::Post>, DbError> {
+        match self {
+            Self::Shadow(db) => db.posts(query).await,
+            Self::Action(write) => write.query_posts(query).await,
+        }
+    }
+
+    /// The same selection without the page limit.
+    pub async fn count_posts(&mut self, query: &hyscribe_model::PostQuery) -> Result<u64, DbError> {
+        match self {
+            Self::Shadow(db) => db.count_posts(query).await,
+            Self::Action(write) => write.count_query_posts(query).await,
+        }
+    }
+
+    /// The table prefix and SQL character set clause for this site.
+    pub fn database(&self) -> (String, String) {
+        let collate = match self {
+            Self::Shadow(db) => db.charset_collate(),
+            Self::Action(write) => write.writer().charset_collate(),
         };
-        Ok(found.is_some())
+        (self.prefix().to_string(), collate)
     }
 
     /// The site's time zone from the same session as its options.

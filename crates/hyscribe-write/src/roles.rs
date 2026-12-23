@@ -7,16 +7,16 @@
 use hyscribe_db::Write;
 use hyscribe_phpser::{Key, Value, is_empty_string, isset};
 
-use crate::Error;
 use crate::options::{get_option, update_option};
+use crate::{Error, Read};
 
 /// A role's capabilities, each granted or denied, in their stored order.
 pub type Caps = Vec<(String, bool)>;
 
 /// The roles as stored, and the option holding them.
-async fn load(write: &mut Write<'_>) -> Result<(String, Vec<(Key, Value)>), Error> {
-    let option = format!("{}user_roles", write.prefix());
-    let roles = match get_option(write, &option).await? {
+async fn load(mut read: Read<'_, '_>) -> Result<(String, Vec<(Key, Value)>), Error> {
+    let option = format!("{}user_roles", read.prefix());
+    let roles = match read.get_option(&option).await? {
         Value::Array(roles) => roles,
         _ => Vec::new(),
     };
@@ -65,17 +65,24 @@ fn capabilities(role: &mut Value) -> Option<&mut Vec<(Key, Value)>> {
 
 /// `get_role( $role )->capabilities`: none for no such role.
 pub async fn get_role(write: &mut Write<'_>, role: &str) -> Result<Option<Caps>, Error> {
-    let (_, mut roles) = load(write).await?;
-    let caps = find(&mut roles, role).map(|found| {
-        let caps = found.get_str("capabilities").and_then(Value::as_array);
-        let caps = caps.unwrap_or_default().iter();
-        caps.map(|(cap, grant)| {
-            let cap = String::from_utf8_lossy(&cap.to_php_string()).into_owned();
-            (cap, !grant.is_empty())
-        })
-        .collect()
-    });
-    Ok(caps)
+    Read::Action(write).role(role).await
+}
+
+impl Read<'_, '_> {
+    /// The capabilities granted to a role in this session.
+    pub async fn role(self, role: &str) -> Result<Option<Caps>, Error> {
+        let (_, mut roles) = load(self).await?;
+        let caps = find(&mut roles, role).map(|found| {
+            let caps = found.get_str("capabilities").and_then(Value::as_array);
+            let caps = caps.unwrap_or_default().iter();
+            caps.map(|(cap, grant)| {
+                let cap = String::from_utf8_lossy(&cap.to_php_string()).into_owned();
+                (cap, !grant.is_empty())
+            })
+            .collect()
+        });
+        Ok(caps)
+    }
 }
 
 /// `add_role( $role, $display_name, $capabilities )`: false, writing
@@ -86,7 +93,7 @@ pub async fn add_role(
     display_name: &str,
     caps: &[(String, bool)],
 ) -> Result<bool, Error> {
-    let (option, mut roles) = load(write).await?;
+    let (option, mut roles) = load(Read::Action(write)).await?;
     if is_empty_string(role.as_bytes()) || find(&mut roles, role).is_some() {
         return Ok(false);
     }
@@ -120,7 +127,7 @@ pub async fn add_role_from(
     from: &str,
     only: Option<&[String]>,
 ) -> Result<bool, Error> {
-    let (option, mut roles) = load(write).await?;
+    let (option, mut roles) = load(Read::Action(write)).await?;
     let Some(copied) = find(&mut roles, from)
         .and_then(capabilities)
         .map(|caps| caps.clone())
@@ -153,7 +160,7 @@ pub async fn sync_role(
     from: &str,
     only: Option<&[String]>,
 ) -> Result<bool, Error> {
-    let (option, mut roles) = load(write).await?;
+    let (option, mut roles) = load(Read::Action(write)).await?;
     let Some(source) = find(&mut roles, from)
         .and_then(capabilities)
         .map(|caps| caps.clone())
@@ -182,7 +189,7 @@ pub async fn sync_role(
 /// `remove_role( $role )`: the role gone, and `default_role` back to
 /// `subscriber` when it named it; false for no such role.
 pub async fn remove_role(write: &mut Write<'_>, role: &str) -> Result<bool, Error> {
-    let (option, mut roles) = load(write).await?;
+    let (option, mut roles) = load(Read::Action(write)).await?;
     let name = key(role);
     let before = roles.len();
     roles.retain(|(held, _)| *held != name);
@@ -205,7 +212,7 @@ pub async fn set_cap(
     cap: &str,
     grant: Option<bool>,
 ) -> Result<bool, Error> {
-    let (option, mut roles) = load(write).await?;
+    let (option, mut roles) = load(Read::Action(write)).await?;
     let Some(caps) = find(&mut roles, role).and_then(capabilities) else {
         return Ok(false);
     };

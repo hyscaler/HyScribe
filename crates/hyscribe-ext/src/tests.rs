@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_testkit::hyx::importing;
 
 use hyscribe_model::image_sizes::AddedSize;
 
@@ -3032,32 +3033,16 @@ fn newer_sdk_imports_are_explained_before_linking() -> Result<(), Fault> {
     assert_eq!(extension::newer_sdk(patch.into_iter(), "0.9"), None);
     let old = ["hyscribe:sdk/api@0.8.0"];
     assert_eq!(extension::newer_sdk(old.into_iter(), "0.9"), None);
+    let absent = [
+        "other:sdk/api@1.0.0",
+        "hyscribe:sdk/api@1.0",
+        "hyscribe:sdk/api@1.0.x",
+    ];
+    assert_eq!(extension::newer_sdk(absent.into_iter(), "0.9"), None);
+    let metadata = format!("hyscribe:sdk/api@0.11.0+{}", "abc".repeat(200));
+    let newer = extension::newer_sdk(std::iter::once(metadata.as_str()), "0.9");
+    assert_eq!(newer, Some(Fault::Refused(why.into())));
     Ok(())
-}
-
-/// A component that imports `name`, a function of no arguments answering
-/// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
-pub(crate) fn importing(version: &str, name: &str) -> Vec<u8> {
-    let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
-    let text = |text: &str| sized(text.as_bytes());
-    let case = |name| [text(name), vec![1, 0x73, 0]].concat();
-    let cases = [case("denied"), case("invalid"), case("failed")].concat();
-    let instance = [
-        // An instance type of five declarations: the variant, its name, the
-        // result, the function's type and the function.
-        &[1, 0x42, 5, 1, 0x71, 3][..],
-        &cases,
-        &[4, 0],
-        &text("sdk-error"),
-        &[3, 0, 0, 1, 0x6a, 0, 1, 1, 1, 0x40, 0, 0, 2, 4, 0],
-        &text(name),
-        &[1, 3],
-    ]
-    .concat();
-    let interface = text(&format!("hyscribe:sdk/rewrite@{version}"));
-    let import = [&[1, 0][..], &interface, &[5, 0]].concat();
-    let header = b"\0asm\x0d\0\x01\0";
-    [header, &[7][..], &sized(&instance), &[10], &sized(&import)].concat()
 }
 
 /// A package built when `rewrite`'s `set-not-found` was `set-404` still

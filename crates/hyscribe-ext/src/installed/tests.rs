@@ -197,10 +197,18 @@ fn lists_only_plugins_in_their_own_folders() {
 }
 
 #[test]
+fn a_component_error_fits_on_one_line() {
+    let reason = format!("line\n\u{1b}{}", "é".repeat(400));
+    let error = load_error(crate::Fault::Refused(reason));
+    assert!(error.starts_with(r#"the component does not load: Refused("line\n\u{1b}"#));
+    assert_eq!(error.chars().count(), 300);
+}
+
+#[test]
 fn installing_a_newer_component_names_both_sdks() {
     let dir = tempfile::tempdir().unwrap();
     let (plugins, packages) = folders(dir.path());
-    let component = crate::tests::importing("0.10.0", "unknown");
+    let component = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
     let bytes = zip(&[
         (manifest::FILE, MANIFEST.as_bytes(), false),
         (COMPONENT, &component, false),

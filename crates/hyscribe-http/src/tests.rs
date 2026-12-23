@@ -2904,8 +2904,17 @@ async fn robots_txt_takes_the_filtered_answer() {
         String::from_utf8(answered).unwrap(),
         format!("Custom\n{line}")
     );
+    // The limit counts the sitemap line core adds: 64 KiB is kept, one
+    // byte more is not.
+    let room = 64 * 1024 - line.len();
+    let (edge, _) = hyscribe_testkit::hooks::recorded(
+        &[("robots_txt", Value::String(vec![b'x'; room]))],
+        || sitemaps::robots(&site),
+    );
+    assert_eq!(edge.len(), 64 * 1024);
+    assert!(edge.starts_with(b"xxxx"));
     let (oversized, _) = hyscribe_testkit::hooks::recorded(
-        &[("robots_txt", Value::String(vec![b'x'; 64 * 1024 + 1]))],
+        &[("robots_txt", Value::String(vec![b'x'; room + 1]))],
         || sitemaps::robots(&site),
     );
     assert_eq!(oversized, plain);

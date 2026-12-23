@@ -90,7 +90,7 @@ pub trait Dispatch: Send + Sync {
         None
     }
     /// The widget an extension registered with `register_widget()` as
-    /// `id_base`, the first registered of a base: none for any other.
+    /// `id_base`, the last registered of a base: none for any other.
     fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
         None
     }

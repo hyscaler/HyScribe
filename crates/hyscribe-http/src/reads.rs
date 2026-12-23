@@ -9,8 +9,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
 
 use hyscribe_db::DbError;
+use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::{
     CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermQuery, User,
 };
@@ -40,6 +42,8 @@ pub(crate) struct Reads<'a> {
     term: ByPost<Option<Term>>,
     meta: ByPost<Option<Vec<u8>>>,
     date_counts: RefCell<HashMap<Period, Vec<DateCount>>>,
+    /// The extensions' registered block templates, built once and shared.
+    registered_templates: RefCell<Option<Arc<Vec<RegisteredTemplate>>>>,
     /// The meta and terms of posts a list read, as `update_post_caches()`
     /// primes WordPress's object cache with them.
     primed: RefCell<HashMap<u64, Primed>>,
@@ -68,6 +72,7 @@ impl<'a> Reads<'a> {
             term: RefCell::default(),
             meta: RefCell::default(),
             date_counts: RefCell::default(),
+            registered_templates: RefCell::new(None),
             primed: RefCell::default(),
             viewer: None,
             toolbar: false,
@@ -302,9 +307,15 @@ impl RenderSite for Reads<'_> {
         self.site.added_image_sizes()
     }
 
-    fn registered_templates(&self) -> Vec<hyscribe_model::block_templates::RegisteredTemplate> {
-        let running = self.site.running.as_ref();
-        running.map_or_else(Vec::new, |running| running.request.block_templates())
+    fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
+        let mut held = self.registered_templates.borrow_mut();
+        held.get_or_insert_with(|| {
+            let running = self.site.running.as_ref();
+            let templates =
+                running.map_or_else(Vec::new, |running| running.request.block_templates());
+            Arc::new(templates)
+        })
+        .clone()
     }
 
     fn registered_parts(&self) -> Vec<hyscribe_model::block_templates::RegisteredPart> {

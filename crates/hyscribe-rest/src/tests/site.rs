@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::{Comment, OrderBy, Post, PostQuery, Term, User};
@@ -285,8 +285,8 @@ impl hyscribe_render::site::Hooks for Declined {
 }
 
 impl Site for Fixture {
-    fn registered_templates(&self) -> Vec<RegisteredTemplate> {
-        REGISTERED.with_borrow(Clone::clone)
+    fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
+        Arc::new(REGISTERED.with_borrow(Clone::clone))
     }
 
     fn registered_parts(&self) -> Vec<RegisteredPart> {

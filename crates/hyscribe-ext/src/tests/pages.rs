@@ -66,6 +66,18 @@ fn an_extension_registers_a_widget_and_serves_it() -> Result<(), Fault> {
     Ok(())
 }
 
+/// As in PHP's widget factory and global registry, the last registration of
+/// an `id_base` supplies its display callback.
+#[test]
+fn the_last_widget_registration_of_a_base_wins() -> Result<(), Fault> {
+    let loaded = load(&["ext", "other"], Limits::default())?;
+    assert_eq!(
+        loaded.extensions.widget_names.get("ext_widget"),
+        Some(&(1, 0))
+    );
+    Ok(())
+}
+
 /// A widget no callback of a stopped extension answers is not printed.
 #[test]
 fn a_widget_of_a_stopped_extension_is_skipped() -> Result<(), Fault> {
@@ -208,6 +220,29 @@ fn a_disabled_extension_takes_no_template() -> Result<(), Fault> {
         .disabled
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let own = queried(Some("ext_item"), None);
+    assert_eq!(request.template_include("single.php", &own), None);
+    Ok(())
+}
+
+/// A template name is taken only from the extension whose callback answered
+/// it, never from another extension that owns a template of the same name.
+#[test]
+fn a_template_name_belongs_to_the_extension_that_answered() -> Result<(), Fault> {
+    let mut loaded = load(&["ext", "other"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).expect("the only extensions reference");
+    let first = Arc::get_mut(&mut extensions.list[0]).expect("the only extension reference");
+    first.registered.post_types.clear();
+    first.registered.taxonomies.clear();
+    let second = Arc::get_mut(&mut extensions.list[1]).expect("the only extension reference");
+    second
+        .registered
+        .hooks
+        .retain(|hook| hook.hook != "template_include");
+    let site = TestSite::new();
+    site.set_option("ext_template", "templates/ext-archive.php");
+    let own = queried(Some("ext_item"), None);
+    assert!(second.owns(&own));
+    let request = loaded.request(&site);
     assert_eq!(request.template_include("single.php", &own), None);
     Ok(())
 }

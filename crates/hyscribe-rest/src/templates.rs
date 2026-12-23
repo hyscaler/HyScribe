@@ -335,11 +335,11 @@ pub(crate) fn author_text(context: &Context, template: &Template) -> Vec<u8> {
         "plugin" => {
             let registered = context.site.reads().registered_templates();
             let plugin = template.plugin.as_deref();
-            let named = registered.into_iter().find(|registered| {
+            let named = registered.iter().find(|registered| {
                 Some(registered.plugin.as_bytes()) == plugin && !registered.author.is_empty()
             });
             let fallback = || plugin.unwrap_or(&template.theme).to_vec();
-            named.map_or_else(fallback, |registered| registered.author)
+            named.map_or_else(fallback, |registered| registered.author.clone())
         }
         _ => context
             .site

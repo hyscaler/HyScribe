@@ -6,6 +6,8 @@
 //! `get_block_templates()`, `get_block_template()` and
 //! `resolve_block_template()` find them.
 
+use std::sync::Arc;
+
 use hyscribe_model::Post;
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate, by_slug, part_of};
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
@@ -251,7 +253,7 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
 }
 
 /// The templates the active extensions registered.
-fn registered(context: &Context) -> Vec<RegisteredTemplate> {
+fn registered(context: &Context) -> Arc<Vec<RegisteredTemplate>> {
     context.site.reads().registered_templates()
 }
 

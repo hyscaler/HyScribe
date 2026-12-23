@@ -30,11 +30,8 @@ use crate::extension::{
 use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::images;
-use crate::manifest::replaced_folder;
-
-use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::lists::{self, Unlisted, UserList};
+use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};

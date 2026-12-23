@@ -2736,7 +2736,7 @@ fn a_guest_nonce_session_is_granted_checked_and_kept_to_its_actions() {
     assert_eq!(guest(state, "ext_gues"), None);
     assert_eq!(guest(state, "wp_rest"), None);
     let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
-    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    let get = |name: &str, args: Vec<Lifted>| lifted_context(state, name.into(), args);
     let referer = get(
         "check_admin_referer",
         vec![text("ext_guest_cart"), text("n")],
@@ -2764,7 +2764,7 @@ fn salt_hmacs_need_their_grant_and_a_bound() {
     use crate::value::Kind;
     let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
     let (store, _request, _site) = live_store(crate::Grants::default());
-    let asked = context_get(store.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    let asked = lifted_context(store.data(), "hmac_sha256_salt".into(), vec![text("d")]);
     let denied = SdkError::Denied("[capabilities] salt_hmac is not in the manifest".into());
     assert_eq!(asked, Err(denied));
     let granted = crate::Grants {
@@ -2773,13 +2773,13 @@ fn salt_hmacs_need_their_grant_and_a_bound() {
     };
     let (store, _request, _site) = live_store(granted.clone());
     let state = store.data();
-    let get = |data: String| context_get(state, "hmac_sha256_salt".into(), vec![text(&data)]);
+    let get = |data: String| lifted_context(state, "hmac_sha256_salt".into(), vec![text(&data)]);
     let signed = "0a".repeat(32).into_bytes();
     assert_eq!(get("d".repeat(8 << 10)), Ok(Value::String(signed)));
     let long = SdkError::Invalid("hmac_sha256_salt signs at most 8192 bytes".into());
     assert_eq!(get("d".repeat((8 << 10) + 1)), Err(long));
     let json = (Kind::Json, 0, 0.0, "[1]".to_string());
-    let array = context_get(state, "hmac_sha256_salt".into(), vec![json]);
+    let array = lifted_context(state, "hmac_sha256_salt".into(), vec![json]);
     assert_eq!(
         array,
         Err(SdkError::Invalid("hmac_sha256_salt takes text".into()))
@@ -2788,7 +2788,7 @@ fn salt_hmacs_need_their_grant_and_a_bound() {
     let (grants, slug) = (Arc::new(granted), Arc::from("ext"));
     let clock = crate::clock::machine();
     let init = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
-    let asked = context_get(init.data(), "hmac_sha256_salt".into(), vec![text("d")]);
+    let asked = lifted_context(init.data(), "hmac_sha256_salt".into(), vec![text("d")]);
     assert_eq!(asked, Err(SdkError::Failed(IN_REQUEST.into())));
 }
 
@@ -3202,4 +3202,9 @@ fn a_media_type_is_two_tokens() {
     ] {
         assert!(!media_type(kind), "{kind:?}");
     }
+}
+
+/// `context.get` with the arguments as they cross the guest's boundary.
+fn lifted_context(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, SdkError> {
+    lifted_all(args).and_then(|args| context_get(state, name, args))
 }

@@ -214,9 +214,9 @@ fn registration_arguments_are_bounded() {
         format!(r#"{head}{}"}}"#, "x".repeat(fill))
     };
     let refused = |what: &str| Err(SdkError::Invalid(what.into()));
-    let size = |what: &str| format!("{what} is at most {MAX_ARGS} bytes");
+    let size = |what: &str| format!("{what} is at most {MAX_TYPE_ARGS} bytes");
     let shape = "the arguments of a post type or taxonomy nest at most 16 levels and hold at most 256 entries in a list";
-    let fits = [supports(256), template(15), padded(MAX_ARGS)];
+    let fits = [supports(256), template(15), padded(MAX_TYPE_ARGS)];
     for args in fits {
         assert_eq!(
             register_post_type(state, ("a".into(), args.clone())),
@@ -229,7 +229,7 @@ fn registration_arguments_are_bounded() {
         (supports(257), shape.to_string(), shape.to_string()),
         (template(16), shape.to_string(), shape.to_string()),
         (
-            padded(MAX_ARGS + 1),
+            padded(MAX_TYPE_ARGS + 1),
             size("a post type's arguments"),
             size("a taxonomy's arguments"),
         ),
@@ -2385,13 +2385,13 @@ fn registration_lengths_are_capped() {
         past
     );
 
-    let past = too_long("a post type's arguments", MAX_ARGS);
+    let past = too_long("a post type's arguments", MAX_TYPE_ARGS);
     assert_eq!(
         register_post_type(state, ("book".into(), args.clone())),
         past
     );
     let taxonomy = |types: Vec<String>, args: &str| ("genre".to_string(), types, args.to_string());
-    let past = too_long("a taxonomy's arguments", MAX_ARGS);
+    let past = too_long("a taxonomy's arguments", MAX_TYPE_ARGS);
     assert_eq!(register_taxonomy(state, taxonomy(vec![], &args)), past);
     let types = vec!["post".to_string(); MAX_LIST + 1];
     assert_eq!(
@@ -2447,6 +2447,7 @@ fn route_lengths_are_capped() {
         callback: 1,
         permission: 2,
         args: args.into(),
+        allow_batch: false,
     };
     let past = too_long("a route's namespace and path", MAX_NAME);
     assert_eq!(register_route(state, route(&over, "/p", 1, "{}")), past);

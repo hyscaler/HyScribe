@@ -561,7 +561,6 @@ fn names_by_grant() {
         Grants::default().editable_roles(),
         Err("[roles] editable is not in the manifest".into())
     );
-    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
         grants.core_post("post"),

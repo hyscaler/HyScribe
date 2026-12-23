@@ -29,11 +29,8 @@ use crate::extension::{
 };
 use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
-use crate::manifest::replaced_folder;
-
-use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::images;
+use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
@@ -1099,7 +1096,7 @@ pub(crate) fn slugs_checked(args: &Value) -> Result<(), SdkError> {
 }
 
 /// The longest arguments of a post type or taxonomy, as JSON text.
-const MAX_ARGS: usize = 32 << 10;
+const MAX_TYPE_ARGS: usize = 32 << 10;
 
 /// The deepest nesting, and the most entries in one array, of the
 /// arguments of a post type or taxonomy.
@@ -1122,7 +1119,7 @@ fn within_bounds(value: &Value, depth: usize) -> bool {
 /// serve them back to anyone, so their size, nesting and entry counts are
 /// bounded where they are registered.
 fn registration_args(text: &str, what: &str) -> Result<Value, SdkError> {
-    within(MAX_ARGS, what, &[text])?;
+    within(MAX_TYPE_ARGS, what, &[text])?;
     let args = json(text)?;
     if !within_bounds(&args, 0) {
         return Err(SdkError::Invalid(
@@ -3130,16 +3127,16 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
 }
 
 /// The longest name or type a served file is given.
-const MAX_NAME: usize = 255;
+const MAX_SERVED_NAME: usize = 255;
 
 /// The longest path and the most steps one may hold, bounded before the host
 /// walks or collects any of them.
 const MAX_PATH: usize = 4096;
 const MAX_PATH_STEPS: usize = 64;
 
-/// Whether `text` is of at most [`MAX_NAME`] bytes with no control byte.
+/// Whether `text` is of at most [`MAX_SERVED_NAME`] bytes with no control byte.
 fn plain(text: &str) -> bool {
-    text.len() <= MAX_NAME && !text.chars().any(char::is_control)
+    text.len() <= MAX_SERVED_NAME && !text.chars().any(char::is_control)
 }
 
 /// Whether `kind` is a media type, `type/subtype` of the characters a

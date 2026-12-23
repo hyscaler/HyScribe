@@ -251,11 +251,6 @@ fn the_content_s_block_styles_are_on_the_page() {
     assert!(!queue.is_enqueued("wp-block-library"));
 }
 
-/// The footer prints the content's core block styles, in the registry's
-/// order, inlined, after the block library's, which the buffer moves up.
-#[test]
-fn the_footer_hoists_the_content_s_block_styles_after_the_library() {}
-
 /// A site whose extensions queue `@wordpress/a11y`.
 struct WithA11y;
 

@@ -3164,3 +3164,44 @@ async fn search_costs() {
         .await
         .unwrap();
 }
+
+/// The metadata cache rows of a user, in ID order, as the writer reads them.
+#[tokio::test]
+async fn object_meta_reads_a_users_rows() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let meta = db.object_meta(crate::write::Meta::User, 1).await.unwrap();
+    assert_eq!(meta[0], (b"nickname".to_vec(), Some(b"admin".to_vec())));
+    assert_eq!(meta.len(), 16);
+    assert!(
+        db.object_meta(crate::write::Meta::User, 999_999)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The autoload flag of an option that exists, and none for one that does not.
+#[tokio::test]
+async fn option_autoload_reads_the_flag() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let flag = db.option_autoload("blogname").await.unwrap().unwrap();
+    assert!(["on", "yes"].contains(&flag.as_str()), "{flag}");
+    assert_eq!(db.option_autoload("hyscribe_none").await.unwrap(), None);
+}
+
+/// `$wpdb->get_charset_collate()` of the configured `DB_CHARSET`.
+#[tokio::test]
+async fn charset_collate_follows_the_configuration() {
+    let with = async |charset: &str| {
+        let config = Database {
+            charset: charset.into(),
+            ..fixture_config()
+        };
+        Db::connect(&config).await.unwrap().charset_collate()
+    };
+    assert_eq!(
+        with("utf8mb4").await,
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci"
+    );
+    assert_eq!(with("latin1").await, "DEFAULT CHARACTER SET latin1");
+}

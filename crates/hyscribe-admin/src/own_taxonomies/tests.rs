@@ -203,3 +203,20 @@ fn the_menu_item_is_under_each_post_type_of_the_taxonomy() {
     let outside = screen("ext_outside", &["post"], r#"{"show_in_menu":false}"#);
     assert_eq!(outside.menu_item("post"), None);
 }
+
+/// Only an `update_count_callback` of the extension's own is kept: core's
+/// own, an empty one and none leave the count to core.
+#[test]
+fn the_count_callback_is_kept_only_when_it_is_the_extension_s() {
+    let counter = |json: &str| screen("ext_count", &["post"], json).counter;
+    assert_eq!(
+        counter(r#"{"update_count_callback":"ext_tally_count"}"#),
+        Some("ext_tally_count".to_string())
+    );
+    assert_eq!(
+        counter(r#"{"update_count_callback":"_update_post_term_count"}"#),
+        None
+    );
+    assert_eq!(counter(r#"{"update_count_callback":""}"#), None);
+    assert_eq!(counter("{}"), None);
+}

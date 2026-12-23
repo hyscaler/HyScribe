@@ -3032,12 +3032,40 @@ fn term_arguments_are_read_as_given() {
     );
 }
 
+/// The writes every extension made in this process and the table changes:
+/// the counters init's loads follow.
+fn shared_writes() -> u64 {
+    let writes: u64 = lock(&WRITES).values().sum();
+    writes + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How far the shared counters move in each step of a pass of
+/// [`init_loads_of_a_pass`] when no other test writes: only the two actions
+/// count.
+const OWN_WRITES: [u64; 7] = [0, 0, 0, 1, 0, 0, 1];
+
 /// A row changed without another stamp makes a second run of init visible.
+/// A write of any test running beside this one counts for every extension,
+/// as a site's own would, so only a pass whose counters moved by this test's
+/// own writes is judged, and any other is run anew.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outside_write_reloads_init_once_across_actions_and_views() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let expected = [false, true, true, true, false, false, true];
+    for _ in 0..100 {
+        let (seen, moved) = init_loads_of_a_pass().await;
+        if moved == OWN_WRITES {
+            assert_eq!(seen, expected);
+            return;
+        }
+    }
+    panic!("another test wrote while each of 100 passes ran");
+}
+
+/// What each step of the scenario saw: whether init loaded the stored type.
+async fn init_loads_of_a_pass() -> ([bool; 7], Vec<u64>) {
     use crate::tests::private_views::execute;
 
-    let _saves = crate::admin::tests::SAVES.lock().await;
     let config = content_reads(include_str!("../../../../reference/plugins/init.sql")).await;
     execute(&config, "DELETE FROM wp_ext_log").await;
     let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
@@ -3089,20 +3117,35 @@ async fn an_outside_write_reloads_init_once_across_actions_and_views() {
         std::fs::rename(&replaced, &stamp).unwrap();
     };
     let row = "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')";
-    assert!(!page().await);
+    let mut moved = Vec::new();
+    let mut step = shared_writes();
+    let mut note = || {
+        let now = shared_writes();
+        moved.push(now - step);
+        step = now;
+    };
+    let first = page().await;
+    note();
     execute(&config, row).await;
     outside();
-    assert!(page().await);
+    let second = page().await;
+    note();
     execute(&config, "DELETE FROM wp_ext_log").await;
-    assert!(page().await);
-    assert!(action().await);
+    let third = page().await;
+    note();
+    let fourth = action().await;
+    note();
     // The action's end counts as a write, so the next view loads again.
-    assert!(!page().await);
+    let fifth = page().await;
+    note();
     execute(&config, row).await;
-    assert!(!page().await);
+    let sixth = page().await;
+    note();
     outside();
-    assert!(action().await);
+    let seventh = action().await;
+    note();
     db.configure_cache(None);
+    ([first, second, third, fourth, fifth, sixth, seventh], moved)
 }
 
 #[tokio::test(flavor = "multi_thread")]

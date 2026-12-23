@@ -142,6 +142,9 @@ pub struct TaxonomyScreen {
     /// `default_term` is set: `default_term_<name>` holds a term deleting
     /// others hands to the objects left without one.
     pub default_term: bool,
+    /// Its `update_count_callback` where it is not `_update_post_term_count`:
+    /// the name of a callback of the extension's own.
+    pub counter: Option<String>,
     /// Its labels.
     pub labels: TaxLabels,
 }
@@ -178,6 +181,10 @@ impl TaxonomyScreen {
             delete_terms: cap("delete_terms", "manage_categories"),
             assign_terms: cap("assign_terms", "edit_posts"),
             default_term: truthy(args, "default_term", false),
+            counter: given(args, "update_count_callback")
+                .filter(|callback| !callback.is_empty())
+                .map(|callback| text(&callback.to_php_string()))
+                .filter(|callback| callback != "_update_post_term_count"),
             labels: TaxLabels::registered(hierarchical, args),
         }
     }

@@ -3812,7 +3812,7 @@ function hyscribe_test_reads( $group ) {
 	}
 	// The taxonomies the extension's manifest reads, as the host lists them.
 	$readable = function ( $taxonomies ) {
-		$own = array( 'ext_kind', 'ext_kind_named_far_too_long_for_wp', 'ext_product_cat', 'ext_product_tag', 'ext_cat_plain', 'ext_cat_off', 'ext_flat_path', 'ext_cat', 'ext_odd' );
+		$own = array( 'ext_kind', 'ext_kind_named_far_too_long_for_wp', 'ext_product_cat', 'ext_product_tag', 'ext_cat_plain', 'ext_cat_off', 'ext_flat_path', 'ext_cat', 'ext_tally', 'ext_tally_set', 'ext_odd' );
 		return array_intersect_key( $taxonomies, array_flip( array_merge( array( 'category', 'post_tag' ), $own ) ) );
 	};
 	$taxonomy = function ( $taxonomy ) {

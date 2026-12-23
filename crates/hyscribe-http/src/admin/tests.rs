@@ -2277,6 +2277,63 @@ async fn the_posts_list_reads_its_arguments() {
     .unwrap();
 }
 
+/// The posts list filtered by a term of an extension's taxonomy takes the
+/// term's children from `<taxonomy>_children` where the taxonomy is
+/// hierarchical, and only the term where it is flat, whatever the option
+/// holds for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    // Term 9801 has the child 9802 in the hierarchical `ext_cat`; the flat
+    // `ext_kind` holds a tree of its own for its term 9803.
+    let mut sql = String::from(
+        "INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES
+           (9801, 'Top', 'top', 0), (9802, 'Low', 'low', 0), (9803, 'Kind', 'kind', 0);
+         INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, count) VALUES
+           (9801, 9801, 'ext_cat', '', 0, 0), (9802, 9802, 'ext_cat', '', 9801, 0),
+           (9803, 9803, 'ext_kind', '', 0, 0);
+         INSERT INTO wp_options (option_name, option_value, autoload) VALUES
+           ('ext_cat_children', 'a:1:{i:9801;a:1:{i:0;i:9802;}}', 'auto'),
+           ('ext_kind_children', 'a:1:{i:9803;a:1:{i:0;i:9802;}}', 'auto');",
+    );
+    sql.push_str(TEST_PLUGIN_ACTIVE);
+    hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let chosen = |taxonomy: &str, term: &str| {
+            let uri = format!("/hs-admin/edit?taxonomy={taxonomy}&term={term}");
+            let args = list_args(&admin, &uri).unwrap();
+            let [filter] = &args.filters.terms[..] else {
+                panic!("{taxonomy}: {:?}", args.filters.terms);
+            };
+            assert_eq!(filter.taxonomy, taxonomy);
+            let mut terms = filter.terms.clone();
+            terms.sort_unstable();
+            terms
+        };
+        assert_eq!(chosen("ext_cat", "top"), [9801, 9802]);
+        assert_eq!(chosen("ext_cat", "low"), [9802]);
+        assert_eq!(chosen("ext_kind", "kind"), [9803]);
+    })
+    .await
+    .unwrap();
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}
+
 /// `method` on `uri` with `cookie` and a body of `content_type`.
 pub(crate) async fn send(
     site: &Arc<Site>,
@@ -3201,7 +3258,7 @@ async fn a_saved_notice_shows_once() {
 async fn a_list_sent_back_saves_no_mode() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

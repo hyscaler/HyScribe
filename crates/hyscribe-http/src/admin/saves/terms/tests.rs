@@ -510,3 +510,26 @@ async fn term_saves_show_to_the_next_read() {
     let (was, now) = through(&saves.db, names, edited).await;
     assert!(was.contains(&b"Uncategorized".to_vec()) && now.contains(&b"Renamed".to_vec()));
 }
+
+/// A taxonomy of an extension with its own count callback is written with
+/// that callback, as PHP runs it, and one without keeps core's count.
+#[test]
+fn an_extension_s_taxonomy_is_written_with_its_count_callback() {
+    let screen = |name: &str, json: &str| {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        TaxonomyScreen::registered(name, &["ext_note".to_string()], &args)
+    };
+    let own = [
+        screen(
+            "ext_tally",
+            r#"{"update_count_callback":"ext_tally_count"}"#,
+        ),
+        screen("ext_plain", "{}"),
+    ];
+    let counter = |name: &[u8]| match written(name, &own, None).unwrap().0 {
+        Written::Own(registered) => registered.counter,
+        Written::Core(_) => panic!("{name:?}"),
+    };
+    assert_eq!(counter(b"ext_tally"), Some("ext_tally_count".to_string()));
+    assert_eq!(counter(b"ext_plain"), None);
+}

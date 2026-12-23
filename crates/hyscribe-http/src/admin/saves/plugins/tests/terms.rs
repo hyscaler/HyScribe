@@ -15,7 +15,7 @@ async fn term_site(
     dir: &Path,
 ) -> (Arc<crate::Site>, String, tempfile::TempDir) {
     let manifest = MANIFEST.replacen("post_types = [", r#"post_types = ["post", "#, 1);
-    served_with("wordpress_saves", writer, dir, &manifest).await
+    served_with(hyscribe_testkit::saves::name(), writer, dir, &manifest).await
 }
 
 /// User 1 as `role`, as `reference/admin-menu/as-role.php` makes them.
@@ -40,11 +40,10 @@ fn screen_of(location: &str) -> String {
 
 /// Each screen of `extension-terms.tsv` as its role.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "golden to be recorded"]
 async fn the_extension_s_term_screens_are_php_s() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -107,7 +106,7 @@ async fn the_extension_s_term_screens_are_php_s() {
 async fn brand_saves_check_the_nonce_and_the_taxonomy_capability() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)

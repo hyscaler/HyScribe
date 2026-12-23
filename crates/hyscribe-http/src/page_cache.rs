@@ -491,6 +491,13 @@ impl PageCache {
         }
     }
 
+    /// Drops a pending second purge, for tests that fill the cache right
+    /// after a write without waiting `REPURGE_AFTER`.
+    #[cfg(test)]
+    pub(crate) fn clear_repurge(&self) {
+        self.lock().repurge = None;
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Index> {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }

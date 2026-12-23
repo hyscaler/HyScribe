@@ -221,7 +221,11 @@ async fn site_in(sessions: &Path, uploads: &Path) -> Arc<Site> {
     // PHP's run had no `DISALLOW_UNFILTERED_HTML`.
     site.constants.disallow_unfiltered_html = false;
     let limits = hyscribe_config::ImageLimits::default();
-    Arc::new(site.with_uploads(crate::Uploads::new(uploads.into(), 2 << 20, limits)))
+    // Large image turns and subsizes can take past the 30s default here.
+    let site = site
+        .with_time_limit(std::time::Duration::from_secs(300))
+        .with_uploads(crate::Uploads::new(uploads.into(), 2 << 20, limits));
+    Arc::new(site)
 }
 
 /// A request of `login`, or a visitor, to `target`.

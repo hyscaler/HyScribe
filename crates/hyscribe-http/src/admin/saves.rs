@@ -116,9 +116,7 @@ pub(crate) trait Acting: ActionSite {
         Vec::new()
     }
     /// The names of the post types the extensions registered.
-    fn own_post_types(&self) -> Vec<String> {
-        Vec::new()
-    }
+    fn own_post_types(&self) -> Vec<String>;
 }
 
 /// An answer once the action's mails were sent: changed only by mails it

@@ -126,6 +126,16 @@ async fn the_extension_s_lists_are_php_s() {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
     }
+    // Its per page option is saved as core's are, another type's is not.
+    let nonce = session_nonce(&site, &cookies, "screen-options-nonce").await;
+    for (name, status) in [("ext_product", 302), ("ext_other", 501)] {
+        let body = format!(
+            "wp_screen_options%5Boption%5D=edit_{name}_per_page&wp_screen_options%5Bvalue%5D=50&screenoptionnonce={nonce}"
+        );
+        let uri = format!("/hs-admin/edit?post_type={name}");
+        let response = posted(&site, &uri, &cookies, body).await;
+        assert_eq!(response.status(), status, "{name}");
+    }
     // An author may edit their own product without edit_others_posts.
     crate::admin::media::tests::as_role(&config, "author").await;
     let uri = "/hs-admin/edit?post_type=ext_product";

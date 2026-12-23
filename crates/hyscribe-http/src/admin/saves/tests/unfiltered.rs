@@ -91,6 +91,9 @@ impl Acting for Unfiltered {
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()
     }
+    fn own_post_types(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn constants(&self) -> hyscribe_config::Constants {
         hyscribe_config::Constants {
             disallow_unfiltered_html: false,

@@ -1743,8 +1743,8 @@ async fn a_request_s_user_writes_are_bounded_and_not_kept() {
 /// stored once and again over an empty value. A core scheme is never signed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_s_scheme_signs_under_the_stored_key() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     let (writer, live) = scratch(Theme::new(false), None).await;
     let hash = |scheme: &'static str| {
         let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), scheme.into());

@@ -747,3 +747,45 @@ fn illegal_logins_read_as_php_reads_them() {
     // With no extension attached nothing is listed.
     assert!(!illegal_user_login(b"admin"));
 }
+
+/// The messages of the errors `wp_insert_user()` and `wp_update_user()`
+/// return, each as `wp-includes/user.php` words it; any other code has none.
+#[test]
+fn insert_errors_have_the_messages_of_wp_insert_user() {
+    for (code, message) in [
+        ("invalid_user_id", "Invalid user ID."),
+        (
+            "empty_user_login",
+            "Cannot create a user with an empty login name.",
+        ),
+        (
+            "user_login_too_long",
+            "Username may not be longer than 60 characters.",
+        ),
+        (
+            "existing_user_login",
+            "Sorry, that username already exists!",
+        ),
+        ("invalid_username", "Sorry, that username is not allowed."),
+        (
+            "empty_user_nicename",
+            "Cannot create a user with an empty nicename.",
+        ),
+        (
+            "user_nicename_too_long",
+            "Nicename may not be longer than 50 characters.",
+        ),
+        (
+            "existing_user_email",
+            "Sorry, that email address is already used!",
+        ),
+        (
+            "user_url_too_long",
+            "User URL may not be longer than 100 characters.",
+        ),
+    ] {
+        assert_eq!(insert_error_message(code), Some(message), "{code}");
+    }
+    assert_eq!(insert_error_message("another_code"), None);
+    assert_eq!(insert_error_message(""), None);
+}

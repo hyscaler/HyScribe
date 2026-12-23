@@ -541,17 +541,25 @@ enum Mark {
     Sending,
     Answered,
     Keep,
+    /// Forgets the counts: no commit is outstanding any more.
+    Clear,
 }
 
+/// The counts of the stamp: none when it cannot be read or is of a length
+/// that is neither empty nor [`Pending`]'s, which holds every table.
 fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
     let mut counts = Pending::default();
-    if stamp.is_some_and(|(_, len, _)| len == size_of::<Pending>() as u64) {
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, no_follow());
-        let mut file = options.open(path).ok()?;
-        file.read_exact(counts.as_flattened_mut()).ok()?;
+    match stamp {
+        Some((_, 0, _)) | None => {}
+        Some((_, len, _)) if len != size_of::<Pending>() as u64 => return None,
+        Some(_) => {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, no_follow());
+            let mut file = options.open(path).ok()?;
+            file.read_exact(counts.as_flattened_mut()).ok()?;
+        }
     }
     Some(counts)
 }
@@ -566,18 +574,27 @@ fn marked(counts: Pending) -> Tables {
     tables
 }
 
-/// On a race with replacement or a read error, wait for the next stamp.
-fn held(path: &Path, stamp: Observed) -> Tables {
+/// The stamp of `path` and the tables it holds. On a race with
+/// replacement, a read error or a stamp of an unknown length, every table
+/// is held; a stamp of the right length that could not be read is not
+/// taken as seen, so the next look reads it again.
+fn observe(path: &Path) -> (Observed, Tables) {
+    let stamp = stamp_of(path);
     let counts = stamp.ok().and_then(|stamp| pending(path, stamp));
-    counts.map_or(Tables::ALL, marked)
+    let unread = stamp
+        .ok()
+        .flatten()
+        .is_some_and(|(_, len, _)| len == size_of::<Pending>() as u64);
+    let seen = if counts.is_none() && unread {
+        Err(std::io::ErrorKind::Other)
+    } else {
+        stamp
+    };
+    (seen, counts.map_or(Tables::ALL, marked))
 }
 
 fn initial(path: Option<&Path>) -> (Observed, Tables) {
-    let Some(path) = path else {
-        return (Ok(None), Tables::NONE);
-    };
-    let stamp = stamp_of(path);
-    (stamp, held(path, stamp))
+    path.map_or((Ok(None), Tables::NONE), observe)
 }
 
 /// Replaces the stamp file, written beside it and renamed: the version it
@@ -729,14 +746,21 @@ impl Site {
         let mut seen = lock(&self.stamp);
         let turn = writers_turn(path)?;
         let last = stamp_of(path).ok()?;
-        let mut counts = pending(path, last)?;
+        let mut counts = match pending(path, last) {
+            Some(counts) => counts,
+            None if matches!(mark, Mark::Clear) => Pending::default(),
+            None => return None,
+        };
         for (table, count) in Table::ALL.into_iter().zip(&mut counts) {
             if changes.tables.contains(table) {
                 let n = u32::from_le_bytes(*count);
                 *count = match mark {
                     Mark::Sending => n.checked_add(1)?,
-                    Mark::Answered => n.checked_sub(1)?,
+                    // Zero when the stamp was deleted meanwhile: the new
+                    // stamp still tells the other processes.
+                    Mark::Answered => n.saturating_sub(1),
                     Mark::Keep => n,
+                    Mark::Clear => 0,
                 }
                 .to_le_bytes();
             }
@@ -777,6 +801,19 @@ impl Site {
                 }
             }
             None => self.forget(changes),
+        }
+    }
+
+    /// Forgets everything here and in the other processes, and clears the
+    /// marks of commits that never got an answer.
+    pub(crate) fn flushed(&self) {
+        let path = self.settings().stamp.clone();
+        match path {
+            Some(path)
+                if self
+                    .publish(&path, &Changes::everything(), Mark::Clear)
+                    .is_some() => {}
+            _ => self.forget(&Changes::everything()),
         }
     }
 
@@ -852,11 +889,11 @@ impl Site {
             return;
         };
         let mut seen = lock(&self.stamp);
-        let now = stamp_of(&path);
+        let (now, held) = observe(&path);
         if *seen != now {
             self.hold();
             *seen = now;
-            self.pending.store(held(&path, now).0, Ordering::SeqCst);
+            self.pending.store(held.0, Ordering::SeqCst);
             drop(seen);
             self.forget(&Changes::everything());
             self.settle();
@@ -1002,7 +1039,7 @@ impl Site {
 /// without HyScribe's writer: the listeners and the other HyScribe
 /// processes hear of every table.
 pub fn flush(config: &Database) {
-    Site::of(config).changed(&Changes::everything());
+    Site::of(config).flushed();
 }
 
 #[cfg(test)]

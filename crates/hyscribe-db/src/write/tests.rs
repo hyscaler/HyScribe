@@ -2301,7 +2301,7 @@ async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
     };
     let result = carried(Box::pin(lost), Arc::clone(&writer), posts_changed()).await;
     assert!(result.is_err());
-    tokio::time::sleep(UNANSWERED * 5).await;
+    tokio::time::sleep(UNANSWERED - Duration::from_secs(1)).await;
     assert!(!kept(&writer, 2, writer.before(posts)));
     drop(writer);
     service.changed(&Changes::everything());
@@ -2314,6 +2314,42 @@ async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
         site.store(key(), options, site.before(options), Arc::from([]));
         assert!(site.lookup(&key(), options).is_some());
     }
+    // The hold is bounded: the mark is cleared, and every process forgets.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for site in [&*service, &restarted] {
+        site.refresh();
+        assert!(!site.unsettled());
+        assert!(kept(site, 4, site.before(posts)));
+    }
+}
+
+/// A commit whose mark could not be made was never sent: nothing is told.
+#[tokio::test]
+async fn a_mark_that_fails_announces_nothing() {
+    use crate::cache::{Settings, Site};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "blocked").unwrap();
+    let site = Arc::new(Site::new(Settings {
+        stamp: Some(file.join("stamp")),
+        on: true,
+        track_commits: true,
+        ..Settings::environment()
+    }));
+    let told = Arc::new(std::sync::Mutex::new(0));
+    let heard = Arc::clone(&told);
+    site.listen(Box::new(move |_: &crate::cache::Changes| {
+        *heard.lock().unwrap() += 1;
+    }));
+    let result = carried(
+        Box::pin(async { Ok(()) }),
+        Arc::clone(&site),
+        posts_changed(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(*told.lock().unwrap(), 0);
 }
 
 /// An exit leaves no task to announce the end. Another writer finishing

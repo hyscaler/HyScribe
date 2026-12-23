@@ -859,3 +859,106 @@ fn the_writers_lock_does_not_follow_a_link() {
     assert!(writers_turn(&path).is_some());
     assert!(writers_turn(&path).is_some());
 }
+
+fn posts_changes() -> Changes {
+    let mut changes = Changes::default();
+    changes.unnamed(Table::Posts);
+    changes
+}
+
+/// A stamp of a length that is neither empty nor the counts' holds every
+/// table, as one that cannot be read.
+#[test]
+fn a_stamp_of_an_unknown_length_holds_every_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    std::fs::write(&path, "short").unwrap();
+    assert_eq!(observe(&path).1, Tables::ALL);
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(observe(&path).1, Tables::NONE);
+    let site = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    std::fs::write(&path, "short").unwrap();
+    assert!(site.sending(&posts_changes()).is_err());
+    site.flushed();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+}
+
+/// A commit answered after the stamp was deleted still writes a stamp, so
+/// the other processes forget.
+#[test]
+fn an_answer_after_the_stamp_was_deleted_is_still_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    let settings = Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    };
+    let (service, writer) = (Site::new(settings.clone()), Site::new(settings));
+    let changes = posts_changes();
+    let marked = writer.sending(&changes).unwrap().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    service.refresh();
+    assert!(!service.unsettled());
+    writer.answered(&changes, &marked);
+    assert!(path.exists());
+    let before = service.generation(Tables::NONE.with(Table::Posts));
+    service.refresh();
+    assert_eq!(
+        service.generation(Tables::NONE.with(Table::Posts)),
+        before + 1
+    );
+}
+
+/// A flush clears the marks of commits that never got an answer.
+#[test]
+fn a_flush_clears_the_marks() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = Settings {
+        stamp: Some(dir.path().join("stamp")),
+        ..settings(true)
+    };
+    let (service, writer) = (Site::new(shared.clone()), Site::new(shared));
+    writer.sending(&posts_changes()).unwrap();
+    service.refresh();
+    assert!(service.unsettled());
+    writer.flushed();
+    service.refresh();
+    assert!(!service.unsettled());
+    let off = Site::new(Settings {
+        stamp: None,
+        ..settings(true)
+    });
+    off.flushed();
+}
+
+/// A stamp that cannot be read is read again at the next look.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_stamp_is_read_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stamp");
+    let site = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    site.sending(&posts_changes()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&path).is_ok() {
+        return;
+    }
+    let other = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    assert_eq!(other.pending.load(Ordering::SeqCst), Tables::ALL.0);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    other.refresh();
+    assert_eq!(
+        other.pending.load(Ordering::SeqCst),
+        Tables::NONE.with(Table::Posts).0
+    );
+}

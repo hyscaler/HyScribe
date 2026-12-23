@@ -309,9 +309,11 @@ async fn carried(mut commit: Committing, site: Arc<Site>, changes: Changes) -> R
             changes,
             state,
             unanswered: false,
+            sent: false,
             mark: None,
         };
         end.mark = end.site.sending(&end.changes)?;
+        end.sent = true;
         end.unanswered = true;
         let committed = match tokio::time::timeout(UNANSWERED, &mut commit).await {
             Ok(committed) => committed,
@@ -335,6 +337,9 @@ struct End {
     state: Arc<Mutex<Commit>>,
     /// Whether the server did not answer the commit, which may still land.
     unanswered: bool,
+    /// Whether the commit was sent: a mark that could not be made leaves
+    /// nothing to announce.
+    sent: bool,
     /// The stamp marked before sending, if the installation caches reads.
     mark: Option<std::path::PathBuf>,
 }
@@ -365,7 +370,17 @@ impl Drop for End {
         };
         match &self.mark {
             Some(path) if !self.unanswered => self.site.answered(&self.changes, path),
-            _ => self.site.changed(&self.changes),
+            _ if self.sent => self.site.changed(&self.changes),
+            _ => {}
+        }
+        if let (true, Some(path)) = (self.unanswered, self.mark.clone()) {
+            // The mark of a commit with no answer is cleared after the
+            // hold, and every process forgets with it.
+            let (site, changes) = (Arc::clone(&self.site), self.changes.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(UNANSWERED).await;
+                site.answered(&changes, &path);
+            });
         }
         if self.unanswered && self.mark.is_none() {
             // Without an installation stamp only the local hold applies.

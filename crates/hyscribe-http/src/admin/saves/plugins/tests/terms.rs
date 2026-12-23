@@ -40,7 +40,6 @@ fn screen_of(location: &str) -> String {
 
 /// Each screen of `extension-terms.tsv` as its role.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a term's View link prints & where PHP prints &#038;"]
 async fn the_extension_s_term_screens_are_php_s() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {

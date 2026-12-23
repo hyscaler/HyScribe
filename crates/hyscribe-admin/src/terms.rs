@@ -484,9 +484,7 @@ impl Listing<'_> {
                 "view",
                 format!(
                     "<a href=\"{}\" aria-label=\"{}\">View</a>",
-                    crate::text(&esc_url(
-                        self.site.term_link(term, &self.taxonomy.name).as_bytes()
-                    )),
+                    attribute_safe(&self.site.term_link(term, &self.taxonomy.name)),
                     esc_attr(format!("View &#8220;{name}&#8221; archive").as_bytes())
                 ),
             ));
@@ -610,6 +608,16 @@ fn ajax_row(
     };
     let level = level.unwrap_or_else(|| ancestors(&listing.by_id, term).len());
     listing.row(term, level)
+}
+
+/// A link as the terms list prints `get_term_link()`: unescaped, its
+/// ampersands as they are, with the characters that would end the
+/// attribute or open a tag percent-encoded.
+fn attribute_safe(link: &str) -> String {
+    link.replace('"', "%22")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace('\'', "%27")
 }
 
 /// `wp_ajax_inline_save_tax()`'s answer: the row of the term saved, at

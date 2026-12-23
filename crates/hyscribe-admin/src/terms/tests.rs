@@ -468,3 +468,30 @@ fn only_the_tags_list_notes_the_converter() {
     let reader = Role("subscriber");
     assert_eq!(notes(&reader, &Taxonomy::post_tag(), &[]), "");
 }
+
+/// A term's View link is printed as `get_term_link()` answers it, as the
+/// terms list does: an ampersand stays one, a quote cannot end the attribute.
+#[test]
+fn the_view_link_is_printed_as_php_prints_it() {
+    let saved = Role("t2saved:administrator");
+    let terms = crate::posts::PostsSite::terms(&saved, "post_tag");
+    let mut term = terms.into_iter().find(|term| term.id == 801).unwrap();
+    let view = |slug: &[u8], term: &mut hyscribe_model::Term| {
+        term.slug = slug.to_vec();
+        let row = saved_row(&saved, &Taxonomy::post_tag(), term, "");
+        let end = row.find("\" aria-label=\"View").unwrap();
+        let head = row.get(..end).unwrap();
+        let start = head.rfind("<a href=\"").unwrap() + "<a href=\"".len();
+        head.get(start..).unwrap().to_string()
+    };
+    assert!(view(b"a&b", &mut term).ends_with("?tag=a&b"));
+    assert!(view(b"a\"b", &mut term).ends_with("?tag=a%22b"));
+}
+
+/// The line break before the Quick Edit form is the form's own, as
+/// `inline_edit()` prints it: without the right to edit, none is left over.
+#[test]
+fn the_quick_edit_form_brings_its_own_line_break() {
+    assert!(regions(PAGE, false).ends_with("%focus%"));
+    assert!(regions(PAGE, true).contains("%focus%\n\t\t<form method=\"get\">"));
+}

@@ -37,7 +37,8 @@ async fn shop(
     }
     hyscribe_db::cache::flush(&config);
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
-    let (site, cookies, plugins) = served_with("wordpress_saves", writer, dir, manifest).await;
+    let (site, cookies, plugins) =
+        served_with(hyscribe_testkit::saves::name(), writer, dir, manifest).await;
     assert_eq!(act(&site, &cookies, "activate").await, 302);
     (site, cookies, plugins, config)
 }
@@ -133,7 +134,7 @@ async fn users_are_listed_only_for_who_may_list_them() {
     let folder = plugins.path();
     let runtime = Arc::new(hyscribe_ext::Runtime::new(folder, folder));
     let mut write = writer.begin().await.unwrap();
-    let given = (hyscribe_config::Constants::default(), None);
+    let given = (hyscribe_config::Constants::default(), None, None);
     let cron = crate::extensions::cron_extensions(&mut write, runtime, given);
     let cron = cron.await.unwrap();
     cron.fire(&mut write, "ext_event", Vec::new())

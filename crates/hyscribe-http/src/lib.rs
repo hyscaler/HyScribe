@@ -417,7 +417,7 @@ impl Site {
             extensions: self.extensions.clone(),
             registry: self.registry.clone(),
             browser_install: self.browser_install.clone(),
-            running: None,
+            running: self.running.clone(),
             install: Arc::clone(&self.install),
             fetch: self.fetch.clone(),
             feed_hosts: Arc::clone(&self.feed_hosts),

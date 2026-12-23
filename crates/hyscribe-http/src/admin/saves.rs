@@ -112,6 +112,11 @@ pub(crate) trait Acting: ActionSite {
     fn made_accounts(&self) -> Vec<String>;
     /// The names of the image sizes themes and extensions added.
     fn added_image_names(&self) -> Vec<String>;
+    /// The slugs `get_page_templates()` lists for `post_type`, where the
+    /// site knows them.
+    fn page_template_slugs(&self, _post_type: &str) -> Option<Vec<Vec<u8>>> {
+        None
+    }
     /// The sidebars the request's active theme registered.
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         Vec::new()
@@ -164,6 +169,15 @@ impl Acting for Admin<'_> {
     }
     fn feed_link(&self, url: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         hyscribe_render::feed_link(&self.reads.reads, url, self.reads.now)
+    }
+    fn page_template_slugs(&self, post_type: &str) -> Option<Vec<Vec<u8>>> {
+        let listed = read(|| hyscribe_admin::posts::PostsSite::page_templates(self, post_type));
+        Some(
+            listed
+                .into_iter()
+                .map(|(slug, _)| slug.into_bytes())
+                .collect(),
+        )
     }
     fn constants(&self) -> Constants {
         self.site.constants

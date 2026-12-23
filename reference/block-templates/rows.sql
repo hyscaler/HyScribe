@@ -1,0 +1,5 @@
+posts	SELECT CONCAT_WS('\t', ID, post_author, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_parent, guid, menu_order, post_type, post_mime_type, comment_count, HEX(post_title), HEX(post_excerpt), HEX(post_content), HEX(post_content_filtered)) FROM wp_posts WHERE ID >= 2001 ORDER BY ID
+meta	SELECT CONCAT_WS('\t', meta_id, post_id, meta_key, HEX(meta_value)) FROM wp_postmeta WHERE meta_key NOT IN ('_wp_trash_meta_time', '_edit_lock') AND (meta_id >= 2001 OR (post_id IN (2, 981, 982) AND meta_key IN ('_wp_page_template', '_edit_last'))) ORDER BY meta_id
+relationships	SELECT CONCAT_WS('\t', object_id, term_taxonomy_id, term_order) FROM wp_term_relationships WHERE object_id >= 2001 ORDER BY object_id, term_taxonomy_id
+taxonomy	SELECT CONCAT_WS('\t', term_taxonomy_id, term_id, taxonomy, HEX(description), parent, count) FROM wp_term_taxonomy WHERE taxonomy = 'wp_theme' ORDER BY term_taxonomy_id
+terms	SELECT CONCAT_WS('\t', term_id, name, slug, term_group) FROM wp_terms WHERE term_id IN (SELECT term_id FROM wp_term_taxonomy WHERE taxonomy = 'wp_theme') ORDER BY term_id

@@ -472,13 +472,6 @@ fn registered_templates_are_answered() {
             "/?rest_route=/wp/v2/template-parts/twentytwentyfive//nothing",
         );
         assert_eq!(none.status, 404);
-        // Saving one as the site's own is not ported.
-        let saved = ask(
-            content,
-            "POST",
-            "/?rest_route=/wp/v2/templates/twentytwentyfive//single-product",
-        );
-        assert_eq!(saved.status, 501);
     });
 }
 

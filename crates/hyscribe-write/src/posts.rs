@@ -110,9 +110,13 @@ pub struct PostArgs {
     pub import_id: u64,
     /// `edit_date`: `wp_update_post()` keeps a draft's date only with it.
     pub edit_date: bool,
-    /// `page_template`: `default`, or empty for none given; the theme's own
-    /// templates are not ported.
+    /// `page_template`: `default`, or empty for none given.
     pub page_template: Vec<u8>,
+    /// The slugs of `get_page_templates()` for the post, which a caller that
+    /// knows them gives: a `page_template` not among them is stored as
+    /// `default`, as PHP stores it. Without them only a template the post
+    /// keeps is ported.
+    pub listed_templates: Option<Vec<Vec<u8>>>,
     /// `tax_input`: the terms of a flat taxonomy as `wp_set_post_terms()`
     /// takes them, slashed; the caller passes only taxonomies whose terms
     /// the user may assign.
@@ -363,6 +367,7 @@ async fn update_args(
         import_id: 0,
         edit_date: false,
         page_template: Vec::new(),
+        listed_templates: None,
         tax_input: Vec::new(),
         registered_terms: Vec::new(),
         meta_input: Vec::new(),
@@ -1018,14 +1023,23 @@ async fn store(
     }
     let template = truthy(&args.page_template).then_some(args.page_template);
     if let Some(template) = &template {
-        // A template the post keeps is written again as it is.
-        if template != b"default" {
-            let kept = get_metadata(write, Meta::Post, id, "_wp_page_template").await?;
-            if !kept.contains(&Value::String(template.clone())) {
-                return Err(Error::Unported("a page template of the theme"));
+        let known = template == b"default";
+        let stored = match &args.listed_templates {
+            // An invalid template is stored as `default`.
+            Some(listed) if !known && !listed.contains(template) => b"default".to_vec(),
+            Some(_) => template.clone(),
+            None => {
+                // A template the post keeps is written again as it is.
+                if !known {
+                    let kept = get_metadata(write, Meta::Post, id, "_wp_page_template").await?;
+                    if !kept.contains(&Value::String(template.clone())) {
+                        return Err(Error::Unported("a page template of the theme"));
+                    }
+                }
+                template.clone()
             }
-        }
-        let template = Value::String(template.clone());
+        };
+        let template = Value::String(stored);
         let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_page_template", &template, &any).await?;
     }

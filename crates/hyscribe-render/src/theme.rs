@@ -789,7 +789,7 @@ fn string<'v>(value: &'v Value, key: &str) -> Option<&'v [u8]> {
 /// `post_type`, by title.
 fn custom_templates(custom: &[(Key, Value)], post_type: &str) -> Vec<(String, String)> {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    let mut templates: Vec<(String, String)> = custom
+    let templates: Vec<(String, String)> = custom
         .iter()
         .filter(|(_, template)| match template.get_str("postTypes") {
             Some(Value::Array(types)) => types
@@ -802,10 +802,15 @@ fn custom_templates(custom: &[(Key, Value)], post_type: &str) -> Vec<(String, St
             Some((text(name), text(string(template, "title").unwrap_or(name))))
         })
         .collect();
-    // `array_flip()` keeps the last template of a title; `ksort()` compares
-    // numeric titles as numbers.
+    by_title(templates)
+}
+
+/// `templates`, each a slug and its title, as the page template dropdowns
+/// list them: `array_flip()` keeps the last template of a title; `ksort()`
+/// compares numeric titles as numbers.
+pub(crate) fn by_title(templates: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut kept: Vec<(String, String)> = Vec::new();
-    for template in templates.drain(..).rev() {
+    for template in templates.into_iter().rev() {
         if !kept.iter().any(|(_, title)| *title == template.1) {
             kept.push(template);
         }

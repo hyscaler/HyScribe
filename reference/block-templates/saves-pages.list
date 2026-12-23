@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The pages reference/block-templates/golden.sh views after a step of
+# saves.list flagged `pages`: a product, the products' archive, the cart
+# page, the landing page and the sample page.
+/?ext_product=blue-shirt
+/?post_type=ext_product
+/?page_id=981
+/?page_id=982
+/?page_id=2

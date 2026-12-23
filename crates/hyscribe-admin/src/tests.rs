@@ -2402,10 +2402,7 @@ impl crate::posts::PostsSite for Role {
         self.posts().into_iter().find(|post| post.id == id)
     }
     fn page_templates(&self, post_type: &str) -> Vec<(String, String)> {
-        if post_type != "page" {
-            return Vec::new();
-        }
-        vec![("page-no-title".into(), "Page No Title".into())]
+        self.active_theme().page_templates(post_type)
     }
     /// `EMPTY_TRASH_DAYS` is 0 in the `e0` variants, as the
     /// `hyscribe_empty_trash` cookie asks PHP.

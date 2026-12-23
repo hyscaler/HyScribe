@@ -1042,7 +1042,13 @@ impl PostsSite for Admin<'_> {
         self.full_post(id)
     }
     fn page_templates(&self, post_type: &str) -> Vec<(String, String)> {
-        self.site.theme.page_templates(post_type)
+        let listed = self.site.theme.page_templates(post_type);
+        hyscribe_render::site_templates::extension_page_templates(
+            &self.site.theme,
+            &self.reads.reads,
+            listed,
+            post_type,
+        )
     }
     fn uses_trash(&self) -> bool {
         self.site.constants.empty_trash_days != 0

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The steps reference/block-templates/golden.sh runs in order, each after the
+# one before, over the state `saved` (the plugin the test extension stands in
+# for active, its templates registered, the shop's pages and posts, and
+# reference/rest/users.sql): step, who (administrator or editor), kind,
+# method, route (or SQL, or the template of a page), body, flags; `-` for
+# nothing. Kinds: `rest` (the route's answer, with `_fields` added), `quick`
+# (Quick Edit of page 2 with the page template of the route column),
+# `choices` (the page template choices of the post type in the route
+# column) and `sql`. Flags: `pages` views the pages of saves-pages.list after
+# the step; `ours501` marks a step PHP answers and HyScribe does not port.
+# Every step records the rows of rows.sql after it.
+editor-refused	editor	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"content":"Not by an editor."}	-
+revert-unsaved	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//archive-ext_product	{"source":"theme"}	ours501
+save	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"content":"<!-- wp:paragraph -->\n<p>Saved single.</p>\n<!-- /wp:paragraph -->"}	pages
+choices-saved-page	administrator	choices	GET	page	-	-
+choices-saved-product	administrator	choices	GET	ext_product	-	-
+read-saved	administrator	rest	GET	/wp/v2/templates/twentytwentyfive//single-ext_product?context=edit	-	-
+read-plugin	administrator	rest	GET	/wp/v2/templates/twentytwentyfive//single-ext_product?context=edit&source=plugin	-	-
+list-saved	administrator	rest	GET	/wp/v2/templates?post_type=ext_product	-	-
+update	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"title":"Mine","description":"Mine described"}	pages
+editor-revert-refused	editor	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"source":"theme"}	-
+revert	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"source":"theme"}	pages
+read-reverted	administrator	rest	GET	/wp/v2/templates/twentytwentyfive//single-ext_product?context=edit	-	-
+save-whole	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//archive-ext_product	{"title":"Shop catalog","description":"The shop.","content":"<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Catalog saved.</p>\n<!-- /wp:paragraph -->"}	pages
+trash	administrator	rest	DELETE	/wp/v2/templates/twentytwentyfive//archive-ext_product	-	pages
+read-trashed	administrator	rest	GET	/wp/v2/templates/twentytwentyfive//archive-ext_product?context=edit	-	-
+save-again	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//archive-ext_product	{"content":"<!-- wp:post-title /-->"}	pages
+delete	administrator	rest	DELETE	/wp/v2/templates/twentytwentyfive//archive-ext_product?force=true	-	pages
+choices-page	administrator	choices	GET	page	-	-
+choices-post	administrator	choices	GET	post	-	-
+choices-product	administrator	choices	GET	ext_product	-	-
+page-template	administrator	rest	POST	/wp/v2/pages/981	{"template":"ext-landing"}	pages
+page-template-cart	administrator	rest	POST	/wp/v2/pages/981	{"template":"page-ext-cart"}	pages
+page-template-unlisted	administrator	rest	POST	/wp/v2/pages/981	{"template":"ext-nope"}	-
+page-template-not-for-posts	administrator	rest	POST	/wp/v2/posts/1	{"template":"ext-landing"}	-
+page-template-reset	administrator	rest	POST	/wp/v2/pages/981	{"template":""}	pages
+quick-edit	administrator	quick	POST	ext-landing	-	pages
+quick-edit-unlisted	administrator	quick	POST	ext-nope	-	pages
+quick-edit-default	administrator	quick	POST	default	-	pages
+save-kept	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"content":"<!-- wp:paragraph -->\n<p>Kept after the plugin.</p>\n<!-- /wp:paragraph -->"}	pages
+deactivated	administrator	sql	POST	UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'	-	pages
+read-kept	administrator	rest	GET	/wp/v2/templates/twentytwentyfive//single-ext_product?context=edit	-	-
+list-kept	administrator	rest	GET	/wp/v2/templates?post_type=ext_product	-	-
+choices-kept-page	administrator	choices	GET	page	-	-
+choices-kept-post	administrator	choices	GET	post	-	-
+quick-edit-kept	administrator	quick	POST	single-ext_product	-	pages
+revert-kept	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"source":"theme"}	ours501

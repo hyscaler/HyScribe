@@ -2625,6 +2625,26 @@ async fn list_actions_match_php() {
     })
     .await;
     assert!(kept.is_ok(), "{kept:?}");
+    // With the templates `get_page_templates()` lists, one of them is
+    // stored and another is stored as `default`, as is `default`.
+    for (given, stored) in [
+        ("themed", "themed"),
+        ("other", "default"),
+        ("default", "default"),
+    ] {
+        let result = rolled_back(async |w, ctx| {
+            let template = |args: &mut PostArgs| {
+                args.page_template = given.as_bytes().to_vec();
+                args.listed_templates = Some(vec![b"themed".to_vec()]);
+            };
+            wp_update_post(w, ctx, 2, &template).await?;
+            let kept = crate::options::get_metadata(w, Meta::Post, 2, "_wp_page_template").await;
+            Ok(kept?)
+        })
+        .await;
+        let stored = Value::String(stored.as_bytes().to_vec());
+        assert_eq!(result.unwrap(), vec![stored], "{given}");
+    }
     let listed = rolled_back(async |w, _| {
         set(w, "sticky_posts", b"none").await?;
         unstick_post(w, 1).await?;

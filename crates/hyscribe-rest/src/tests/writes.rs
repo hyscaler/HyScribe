@@ -7,7 +7,7 @@
 //! where a case needs it.
 
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Term, TermQuery, User, UserQuery};
-use hyscribe_phpser::parse_str;
+use hyscribe_phpser::{Value, parse_str};
 use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
@@ -766,8 +766,7 @@ fn templates_naming_foreign_patterns_are_not_ported() {
     assert!(plan.is_some());
 }
 
-/// Saving a theme's file template as the site's own is planned: only an
-/// extension's template is refused as not ported.
+/// Saving a theme's file template as the site's own is planned.
 #[test]
 fn theme_templates_are_saved() {
     let site = oracle("administrator", &[]);
@@ -776,6 +775,75 @@ fn theme_templates_are_saved() {
     let asked = Asked::new("administrator", "POST", target, body);
     let (plan, served) = on(&site, &asked, Outcome::Written(1));
     assert!(plan.is_some(), "{served:?}");
+}
+
+/// An extension's template is saved as the site's own as a theme file's is,
+/// with the origin `plugin`, the fields it had and the active theme's term.
+/// Reverting it deletes the saved post, which needs a saved post and
+/// something to fall back to, its extension's template or a theme file.
+#[test]
+fn extension_templates_are_saved_and_reverted() {
+    use hyscribe_model::block_templates::RegisteredTemplate;
+    let registered = |slug: &str| RegisteredTemplate {
+        plugin: "shop".into(),
+        slug: slug.into(),
+        title: b"Product".to_vec(),
+        description: b"Product described".to_vec(),
+        content: b"Plain".to_vec(),
+        post_types: vec!["product".into()],
+        author: b"Shop".to_vec(),
+    };
+    site::REGISTERED.set(vec![registered("single-product"), registered("both")]);
+    let target = |slug: &str| format!("/wp/v2/templates/twentytwentyfive//{slug}");
+    let save = plan("administrator", "POST", &target("single-product"), "{}");
+    assert_eq!(save.post_type, "wp_template");
+    assert_eq!(save.slug, Some(b"single-product".to_vec()));
+    assert_eq!(save.title, Some(b"Product".to_vec()));
+    assert_eq!(save.excerpt, Some(b"Product described".to_vec()));
+    assert_eq!(save.content, Some(b"Plain".to_vec()));
+    assert_eq!(save.tax_input, [("wp_theme", b"twentytwentyfive".to_vec())]);
+    let origin = Value::String(b"plugin".to_vec());
+    assert_eq!(save.meta_input, [("origin", origin)]);
+    let revert = r#"{"source":"theme"}"#;
+    let asked = |slug: &str| Asked::new("administrator", "POST", &target(slug), revert);
+    // Nothing saved to delete.
+    let unsaved = on(
+        &oracle("administrator", &[]),
+        &asked("single-product"),
+        Outcome::Written(1),
+    );
+    assert_eq!(unsaved.1.status, 501);
+    let saved = |slug: &str, id: u64| {
+        format!(
+            "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n\
+             INSERT INTO `wp_term_taxonomy` VALUES (761,761,'wp_theme','',0,1);\n\
+             INSERT INTO `wp_posts` VALUES ({id},1,'2026-11-10 10:00:00','2026-11-10 10:00:00','x','Saved','','publish','closed','closed','','{slug}','','','2026-11-10 10:00:00','2026-11-10 10:00:00','',0,'',0,'wp_template','',0);\n\
+             INSERT INTO `wp_term_relationships` VALUES ({id},761,0);\n\
+             INSERT INTO `wp_postmeta` VALUES (761,{id},'origin','plugin');\n"
+        )
+    };
+    let over = |slug: &str, id: u64| Oracle {
+        role: "administrator",
+        fixture: super::content::default_install_with(&saved(slug, id))
+            .reads
+            .unwrap()[0],
+        deny: &[],
+    };
+    // Saved over its extension's template, which shows again after.
+    let (plan, _) = on(
+        &over("single-product", 762),
+        &asked("single-product"),
+        Outcome::Written(762),
+    );
+    assert!(matches!(
+        plan.map(|plan| plan.write),
+        Some(Write::Delete(762))
+    ));
+    // Saved, but its extension and its theme file are gone.
+    let (plan, served) = on(&over("gone", 763), &asked("gone"), Outcome::Written(763));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 501);
+    site::REGISTERED.set(Vec::new());
 }
 
 /// A template the theme's custom templates cannot be listed past answers

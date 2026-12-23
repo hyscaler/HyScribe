@@ -274,6 +274,57 @@ pub(crate) fn plugin_part(
     ))
 }
 
+/// `get_page_templates( null, $post_type )` once the extensions' block
+/// templates are in `listed`, the theme's own: the templates they registered
+/// that name `post_type` (those the theme has a file of, or the site saved,
+/// left out), and the site's saved custom templates of no theme file, among
+/// them its copies of the extensions', which a template without post types,
+/// as a saved one is, lists for every type. Each as its slug and title, by
+/// title.
+pub fn extension_page_templates(
+    theme: &Theme,
+    site: &dyn Site,
+    listed: Vec<(String, String)>,
+    post_type: &str,
+) -> Vec<(String, String)> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let has_file = |slug: &str| theme.template(&[slug.to_string()]).is_some();
+    let meta = |post: &Post, key: &str| site.post_meta(post.id, key);
+    let saved: Vec<Post> = theme_posts(site, theme, "wp_template", &[])
+        .into_iter()
+        .filter(|post| meta(post, "is_wp_suggestion").is_none_or(|value| is_empty_string(&value)))
+        .filter(|post| theme_default_type(theme, &post.name).is_none())
+        .filter(|post| !has_file(&text(&post.name)))
+        .collect();
+    let registered = site.registered_templates();
+    let mut list = listed;
+    let mut put = |slug: String, title: String| {
+        list.retain(|(known, _)| *known != slug);
+        list.push((slug, title));
+    };
+    for template in &registered {
+        let named = template.post_types.iter().any(|name| name == post_type);
+        let shadowed = has_file(&template.slug)
+            || saved
+                .iter()
+                .any(|post| post.name == template.slug.as_bytes());
+        if named && !shadowed {
+            put(template.slug.clone(), text(&template.title));
+        }
+    }
+    for post in &saved {
+        let slug = text(&post.name);
+        let untitled = is_empty_string(&post.title) || post.title == post.name;
+        let registered = registered.iter().find(|template| template.slug == slug);
+        let title = match registered {
+            Some(template) if untitled => &template.title,
+            _ => &post.title,
+        };
+        put(slug, text(title));
+    }
+    crate::theme::by_title(list)
+}
+
 /// `candidates` with the `_wp_page_template` template first of its type's
 /// own (after `front-page` and `privacy-policy`), unless they repeat it.
 pub fn with_page_template(

@@ -25,6 +25,7 @@ fn on(bytes: usize) -> Settings {
         stamp: None,
         track_commits: true,
         clock: Instant::now,
+        wall: std::time::SystemTime::now,
     }
 }
 

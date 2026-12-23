@@ -254,9 +254,9 @@ impl Tx<'_> {
     }
 }
 
-/// How long the local hold lasts. This is no bound on when the server
-/// can commit. The installation's stamp stays marked until an answer.
-const UNANSWERED: Duration = Duration::from_secs(60);
+/// How long a commit's hold lasts, here and in the installation's stamp.
+/// This is no bound on when the server can commit.
+pub(crate) const UNANSWERED: Duration = Duration::from_secs(60);
 
 /// Where an action's caller and the task carrying its commit meet.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -372,15 +372,6 @@ impl Drop for End {
             Some(path) if !self.unanswered => self.site.answered(&self.changes, path),
             _ if self.sent => self.site.changed(&self.changes),
             _ => {}
-        }
-        if let (true, Some(path)) = (self.unanswered, self.mark.clone()) {
-            // The mark of a commit with no answer is cleared after the
-            // hold, and every process forgets with it.
-            let (site, changes) = (Arc::clone(&self.site), self.changes.clone());
-            tokio::spawn(async move {
-                tokio::time::sleep(UNANSWERED).await;
-                site.answered(&changes, &path);
-            });
         }
         if self.unanswered && self.mark.is_none() {
             // Without an installation stamp only the local hold applies.

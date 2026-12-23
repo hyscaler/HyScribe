@@ -21,6 +21,7 @@ pub fn settings(stamp: Option<PathBuf>) -> Settings {
         stamp,
         track_commits: true,
         clock: Instant::now,
+        wall: std::time::SystemTime::now,
     }
 }
 

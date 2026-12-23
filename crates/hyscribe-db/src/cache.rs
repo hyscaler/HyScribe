@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -209,6 +209,9 @@ pub struct Settings {
     pub stamp: Option<PathBuf>,
     /// The time, which tests set.
     pub clock: fn() -> Instant,
+    /// The wall clock, which the marks of the stamp file are dated by and
+    /// tests set.
+    pub wall: fn() -> SystemTime,
 }
 
 impl Settings {
@@ -222,6 +225,7 @@ impl Settings {
             ttl: Duration::from_secs(config.ttl_seconds.into()),
             stamp,
             clock: Instant::now,
+            wall: SystemTime::now,
         }
     }
 
@@ -533,9 +537,13 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
     file.lock().ok().map(|()| file)
 }
 
-/// One little-endian count per core table, in table order. The idle
-/// stamp is empty, as it was before commits were marked.
-type Pending = [[u8; 4]; Table::ALL.len()];
+/// One entry per core table, in table order: a little-endian count of the
+/// commits marked and not answered, then the time in milliseconds since the
+/// epoch their hold ends. The idle stamp is empty.
+type Pending = [[u8; 12]; Table::ALL.len()];
+
+/// How long a mark holds its table, in milliseconds.
+const HOLD: u64 = crate::write::UNANSWERED.as_millis() as u64;
 
 enum Mark {
     Sending,
@@ -545,8 +553,33 @@ enum Mark {
     Clear,
 }
 
+fn count_of(entry: &[u8; 12]) -> u32 {
+    u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]])
+}
+
+fn end_of(entry: &[u8; 12]) -> u64 {
+    let mut end = [0; 8];
+    end.copy_from_slice(&entry[4..]);
+    u64::from_le_bytes(end)
+}
+
+fn entry(count: u32, end: u64) -> [u8; 12] {
+    let mut entry = [0; 12];
+    entry[..4].copy_from_slice(&count.to_le_bytes());
+    entry[4..].copy_from_slice(&end.to_le_bytes());
+    entry
+}
+
+/// `time` in milliseconds since the epoch.
+fn millis(time: SystemTime) -> u64 {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    })
+}
+
 /// The counts of the stamp: none when it cannot be read or is of a length
-/// that is neither empty nor [`Pending`]'s, which holds every table.
+/// that is neither empty nor [`Pending`]'s.
 fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
     let mut counts = Pending::default();
     match stamp {
@@ -564,21 +597,17 @@ fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
     Some(counts)
 }
 
-fn marked(counts: Pending) -> Tables {
-    let mut tables = Tables::NONE;
-    for (table, count) in Table::ALL.into_iter().zip(counts) {
-        if u32::from_le_bytes(count) != 0 {
-            tables = tables.with(table);
-        }
-    }
-    tables
-}
+/// When each table's hold ends, in milliseconds, none for a table not held
+/// (see [`observe`]).
+type Until = [u64; Table::ALL.len()];
 
-/// The stamp of `path` and the tables it holds. On a race with
-/// replacement, a read error or a stamp of an unknown length, every table
-/// is held; a stamp of the right length that could not be read is not
-/// taken as seen, so the next look reads it again.
-fn observe(path: &Path) -> (Observed, Tables) {
+/// The stamp of `path` and what it holds at `now`: a table is held while
+/// its count is over 0 and its end is ahead, and never for longer than
+/// [`HOLD`] from now, whatever the clock was when it was marked. On a race
+/// with replacement, a read error or a stamp of an unknown length, every
+/// table is held for [`HOLD`]; a stamp of the right length that could not
+/// be read is not taken as seen, so the next look reads it again.
+fn observe(path: &Path, now: u64) -> (Observed, Until) {
     let stamp = stamp_of(path);
     let counts = stamp.ok().and_then(|stamp| pending(path, stamp));
     let unread = stamp
@@ -590,11 +619,21 @@ fn observe(path: &Path) -> (Observed, Tables) {
     } else {
         stamp
     };
-    (seen, counts.map_or(Tables::ALL, marked))
+    let until = counts.map_or([now + HOLD; Table::ALL.len()], |counts| {
+        until_of(&counts, now)
+    });
+    (seen, until)
 }
 
-fn initial(path: Option<&Path>) -> (Observed, Tables) {
-    path.map_or((Ok(None), Tables::NONE), observe)
+fn until_of(counts: &Pending, now: u64) -> Until {
+    counts.map(|held| match count_of(&held) > 0 && end_of(&held) > now {
+        true => end_of(&held).min(now + HOLD),
+        false => 0,
+    })
+}
+
+fn initial(path: Option<&Path>, now: u64) -> (Observed, Until) {
+    path.map_or((Ok(None), Until::default()), |path| observe(path, now))
 }
 
 /// Replaces the stamp file, written beside it and renamed: the version it
@@ -633,8 +672,9 @@ pub(crate) struct Site {
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
     stamp: Mutex<Observed>,
-    /// The tables whose commits have no answer in the shared stamp.
-    pending: AtomicU16,
+    /// Until when each table is held by commits with no answer in the
+    /// shared stamp, in milliseconds, 0 for none.
+    until: [AtomicU64; Table::ALL.len()],
     /// The commits whose end was not seen, any of which may still land:
     /// while one is, no answer is kept.
     unsettled: AtomicUsize,
@@ -674,14 +714,14 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Site {
     pub(crate) fn new(settings: Settings) -> Site {
-        let (stamp, pending) = initial(settings.stamp.as_deref());
+        let (stamp, until) = initial(settings.stamp.as_deref(), millis((settings.wall)()));
         Site {
             settings: RwLock::new(settings),
             generations: Default::default(),
             listeners: Mutex::default(),
             store: Mutex::default(),
             stamp: Mutex::new(stamp),
-            pending: AtomicU16::new(pending.0),
+            until: until.map(AtomicU64::new),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
@@ -746,23 +786,33 @@ impl Site {
         let mut seen = lock(&self.stamp);
         let turn = writers_turn(path)?;
         let last = stamp_of(path).ok()?;
-        let mut counts = match pending(path, last) {
-            Some(counts) => counts,
-            None if matches!(mark, Mark::Clear) => Pending::default(),
-            None => return None,
+        let now = millis((self.settings().wall)());
+        // A stamp that cannot be told is replaced by one that holds every
+        // table for a while, so the site heals by itself.
+        let healed = [entry(1, now + HOLD); Table::ALL.len()];
+        let mut counts = match (pending(path, last), &mark) {
+            (Some(counts), _) => counts,
+            (None, Mark::Clear) => Pending::default(),
+            (None, _) => healed,
         };
-        for (table, count) in Table::ALL.into_iter().zip(&mut counts) {
+        for (table, held) in Table::ALL.into_iter().zip(&mut counts) {
             if changes.tables.contains(table) {
-                let n = u32::from_le_bytes(*count);
-                *count = match mark {
-                    Mark::Sending => n.checked_add(1)?,
+                let n = count_of(held);
+                *held = match mark {
+                    // A hold that has run out starts again at 1.
+                    Mark::Sending => match end_of(held) > now {
+                        true => entry(n.checked_add(1)?, now + HOLD),
+                        false => entry(1, now + HOLD),
+                    },
                     // Zero when the stamp was deleted meanwhile: the new
                     // stamp still tells the other processes.
-                    Mark::Answered => n.saturating_sub(1),
-                    Mark::Keep => n,
-                    Mark::Clear => 0,
-                }
-                .to_le_bytes();
+                    Mark::Answered => match n.saturating_sub(1) {
+                        0 => entry(0, 0),
+                        n => entry(n, end_of(held)),
+                    },
+                    Mark::Keep => *held,
+                    Mark::Clear => entry(0, 0),
+                };
             }
         }
         let other = Ok(last) != *seen;
@@ -771,7 +821,7 @@ impl Site {
         // purged their entries. Keep it out of both caches until they have.
         self.hold();
         *seen = Ok(Some(version));
-        self.pending.store(marked(counts).0, Ordering::SeqCst);
+        self.hold_until(until_of(&counts, now));
         drop(turn);
         drop(seen);
         if other {
@@ -836,8 +886,17 @@ impl Site {
     }
 
     fn waiting(&self, tables: Tables) -> bool {
-        self.unsettled.load(Ordering::SeqCst) > 0
-            || self.pending.load(Ordering::SeqCst) & tables.0 != 0
+        let now = millis((self.settings().wall)());
+        let mut held = self.until.iter().zip(Table::ALL);
+        let held =
+            held.any(|(until, table)| tables.contains(table) && until.load(Ordering::SeqCst) > now);
+        self.unsettled.load(Ordering::SeqCst) > 0 || held
+    }
+
+    fn hold_until(&self, until: Until) {
+        for (slot, until) in self.until.iter().zip(until) {
+            slot.store(until, Ordering::SeqCst);
+        }
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -868,9 +927,9 @@ impl Site {
 
     /// Runs with `settings` from now on, holding nothing kept before.
     fn reset(&self, settings: Settings) {
-        let (stamp, pending) = initial(settings.stamp.as_deref());
+        let (stamp, until) = initial(settings.stamp.as_deref(), millis((settings.wall)()));
         *lock(&self.stamp) = stamp;
-        self.pending.store(pending.0, Ordering::SeqCst);
+        self.hold_until(until);
         *self
             .settings
             .write()
@@ -888,15 +947,32 @@ impl Site {
         let Some(path) = self.settings().stamp.clone() else {
             return;
         };
+        let now = millis((self.settings().wall)());
         let mut seen = lock(&self.stamp);
-        let (now, held) = observe(&path);
-        if *seen != now {
+        let (stamp, until) = observe(&path, now);
+        if *seen != stamp {
             self.hold();
-            *seen = now;
-            self.pending.store(held.0, Ordering::SeqCst);
+            *seen = stamp;
+            self.hold_until(until);
             drop(seen);
             self.forget(&Changes::everything());
             self.settle();
+            return;
+        }
+        drop(seen);
+        // A hold that ran out leaves what was cached before its commit,
+        // which may have landed: forgotten here, once.
+        let mut ran_out = false;
+        for slot in &self.until {
+            let end = slot.load(Ordering::SeqCst);
+            ran_out |= end != 0
+                && end <= now
+                && slot
+                    .compare_exchange(end, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok();
+        }
+        if ran_out {
+            self.forget(&Changes::everything());
         }
     }
 

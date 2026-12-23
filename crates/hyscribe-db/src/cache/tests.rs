@@ -11,6 +11,7 @@ fn settings(on: bool) -> Settings {
         stamp: None,
         track_commits: true,
         clock: Instant::now,
+        wall: std::time::SystemTime::now,
     }
 }
 
@@ -867,21 +868,39 @@ fn posts_changes() -> Changes {
 }
 
 /// A stamp of a length that is neither empty nor the counts' holds every
-/// table, as one that cannot be read.
+/// table, as one that cannot be read, and the next commit replaces it.
 #[test]
-fn a_stamp_of_an_unknown_length_holds_every_table() {
+fn a_stamp_of_an_unknown_length_holds_every_table_until_a_write_heals_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("stamp");
+    let options = Tables::NONE.with(Table::Options);
+    let at = |path: &Path| {
+        let settings = Settings {
+            stamp: Some(path.to_path_buf()),
+            ..settings(true)
+        };
+        Site::new(settings).waiting(options)
+    };
     std::fs::write(&path, "short").unwrap();
-    assert_eq!(observe(&path).1, Tables::ALL);
+    assert!(at(&path));
     std::fs::write(&path, "").unwrap();
-    assert_eq!(observe(&path).1, Tables::NONE);
+    assert!(!at(&path));
     let site = Site::new(Settings {
         stamp: Some(path.clone()),
         ..settings(true)
     });
     std::fs::write(&path, "short").unwrap();
-    assert!(site.sending(&posts_changes()).is_err());
+    let marked = site.sending(&posts_changes()).unwrap().unwrap();
+    assert!(
+        Site::new(Settings {
+            stamp: Some(path.clone()),
+            ..settings(true)
+        })
+        .waiting(options)
+    );
+    site.answered(&posts_changes(), &marked);
+    let len = std::fs::metadata(&path).unwrap().len();
+    assert!(len > 5, "a valid stamp of its own");
     site.flushed();
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
 }
@@ -954,11 +973,115 @@ fn an_unreadable_stamp_is_read_again() {
         stamp: Some(path.clone()),
         ..settings(true)
     });
-    assert_eq!(other.pending.load(Ordering::SeqCst), Tables::ALL.0);
+    let options = Tables::NONE.with(Table::Options);
+    assert!(other.waiting(options));
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     other.refresh();
-    assert_eq!(
-        other.pending.load(Ordering::SeqCst),
-        Tables::NONE.with(Table::Posts).0
+    assert!(!other.waiting(options));
+}
+
+/// A wall clock a test moves, one for each test.
+macro_rules! wall {
+    ($name:ident) => {
+        mod $name {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            use std::time::{Duration, SystemTime};
+            static AT: AtomicU64 = AtomicU64::new(1_000_000_000);
+            pub fn now() -> SystemTime {
+                SystemTime::UNIX_EPOCH + Duration::from_millis(AT.load(Ordering::SeqCst))
+            }
+            pub fn set(millis: u64) {
+                AT.store(millis, Ordering::SeqCst);
+            }
+        }
+    };
+}
+
+/// Two sites of one stamp on the wall clock `now`.
+fn pair(dir: &Path, now: fn() -> SystemTime) -> (Site, Site) {
+    let settings = Settings {
+        stamp: Some(dir.join("stamp")),
+        wall: now,
+        ..settings(true)
+    };
+    (Site::new(settings.clone()), Site::new(settings))
+}
+
+fn keep(site: &Site, n: u64) -> bool {
+    let tables = Tables::NONE.with(Table::Posts);
+    let key = || Key::new("SELECT", &[Bind::Int(n)]);
+    site.store(key(), tables, site.before(tables), Arc::from(Vec::new()));
+    site.lookup(&key(), tables).is_some()
+}
+
+wall!(ending);
+
+/// A mark holds its table for the hold only, and the first look past it
+/// forgets what was cached before the commit, which may have landed.
+#[test]
+fn a_mark_ends_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, writer) = pair(dir.path(), ending::now);
+    let hold = HOLD;
+    let start = 1_000_000_000;
+    assert!(keep(&service, 1));
+    writer.sending(&posts_changes()).unwrap();
+    service.refresh();
+    assert!(service.unsettled());
+    assert!(!keep(&service, 2));
+    ending::set(start + hold - 1);
+    service.refresh();
+    assert!(service.unsettled());
+    ending::set(start + hold);
+    service.refresh();
+    assert!(!service.unsettled());
+    assert!(
+        service
+            .lookup(
+                &Key::new("SELECT", &[Bind::Int(1)]),
+                Tables::NONE.with(Table::Posts)
+            )
+            .is_none()
     );
+    assert!(keep(&service, 3));
+    let restarted = Site::new(Settings {
+        stamp: Some(dir.path().join("stamp")),
+        wall: ending::now,
+        ..settings(true)
+    });
+    assert!(!restarted.unsettled());
+}
+
+wall!(restarting);
+
+/// A mark made after the hold ran out starts the count again at 1, so one
+/// answer settles it.
+#[test]
+fn a_mark_after_the_hold_starts_at_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, writer) = pair(dir.path(), restarting::now);
+    let changes = posts_changes();
+    writer.sending(&changes).unwrap();
+    restarting::set(1_000_000_000 + HOLD + 1);
+    let path = writer.sending(&changes).unwrap().unwrap();
+    writer.answered(&changes, &path);
+    service.refresh();
+    assert!(!service.unsettled());
+}
+
+wall!(behind);
+
+/// A clock set back leaves no hold longer than the hold from the first look.
+#[test]
+fn a_clock_set_back_holds_no_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, writer) = pair(dir.path(), behind::now);
+    writer.sending(&posts_changes()).unwrap();
+    let back = 1_000_000_000 - 100 * HOLD;
+    behind::set(back);
+    service.refresh();
+    assert!(service.unsettled());
+    behind::set(back + HOLD);
+    service.refresh();
+    assert!(!service.unsettled());
 }

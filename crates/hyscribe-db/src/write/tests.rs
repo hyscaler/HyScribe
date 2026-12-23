@@ -2131,6 +2131,7 @@ fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
         stamp: None,
         track_commits: true,
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
     }));
     let told = Arc::new(std::sync::Mutex::new(0));
     let heard = Arc::clone(&told);
@@ -2279,6 +2280,11 @@ async fn a_server_s_answer_settles_a_commit() {
 async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
     use crate::cache::{Key, Settings, Site, Tables};
 
+    static AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000_000);
+    fn wall() -> std::time::SystemTime {
+        let millis = AT.load(std::sync::atomic::Ordering::SeqCst);
+        std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
+    }
     let dir = tempfile::tempdir().unwrap();
     let settings = Settings {
         stamp: Some(dir.path().join("object-cache.stamp")),
@@ -2287,6 +2293,7 @@ async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
         bytes: 1 << 20,
         ttl: Duration::from_secs(600),
         clock: std::time::Instant::now,
+        wall,
     };
     let service = Arc::new(Site::new(settings.clone()));
     let writer = Arc::new(Site::new(settings.clone()));
@@ -2316,6 +2323,7 @@ async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
     }
     // The hold is bounded: the mark is cleared, and every process forgets.
     tokio::time::sleep(Duration::from_secs(2)).await;
+    AT.store(1_000_000_000 + 61_000, std::sync::atomic::Ordering::SeqCst);
     for site in [&*service, &restarted] {
         site.refresh();
         assert!(!site.unsettled());

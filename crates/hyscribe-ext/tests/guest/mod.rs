@@ -99,6 +99,9 @@ impl Site for Quiet {
     fn get_transient(&self, _: &str, _: bool) -> Result<Option<Value>, String> {
         Ok(None)
     }
+    fn peek_transient(&self, _: &str, _: bool) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
     fn set_transient(&self, _: &str, _: Value, _: i64, _: bool) -> Result<bool, String> {
         Ok(false)
     }

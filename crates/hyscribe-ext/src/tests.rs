@@ -157,6 +157,10 @@ impl Site for TestSite {
             .map(|(value, _)| value.clone()))
     }
 
+    fn peek_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        self.get_transient(name, site)
+    }
+
     fn set_transient(
         &self,
         name: &str,

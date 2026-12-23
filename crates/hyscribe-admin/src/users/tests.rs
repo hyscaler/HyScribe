@@ -73,6 +73,7 @@ fn listed(f: &[&str]) -> (String, String) {
     let recorded = String::from_utf8(unhex(f[2])).unwrap();
     match ours {
         Answer::Page(page) => (hs_admin_page(&recorded), page),
+        Answer::Again(_) => unreachable!("the users list shows no form again"),
         Answer::Denied(message)
         | Answer::Died(message)
         | Answer::Missing(message)

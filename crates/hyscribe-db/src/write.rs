@@ -1227,6 +1227,13 @@ impl<'w> Write<'w> {
         self.change(Table::Users, query.bind(id)).await
     }
 
+    /// `wp_signon()`'s `$wpdb->update()`: user `id`'s `user_activation_key`
+    /// emptied, with no other column or hook.
+    pub async fn clear_activation_key(&mut self, id: u64) -> Result<u64, DbError> {
+        let query = self.sql("UPDATE {prefix}users SET user_activation_key = '' WHERE ID = ?");
+        self.change(Table::Users, query.bind(id)).await
+    }
+
     /// A login change as the Change Username plugin makes it: `user_login`
     /// from `old` to `new`, `display_name` to `new` and `user_nicename` to
     /// `nicename` where they equal `old`, each as the column's collation

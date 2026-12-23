@@ -543,7 +543,7 @@ async fn keeps_a_password_reset_key() {
         setup_user(write, user).await
     };
     check("admin-send-password-reset", setup, async |write, id| {
-        let key = get_password_reset_key(write, id).await.unwrap();
+        let key = get_password_reset_key(write, id).await.unwrap().unwrap();
         assert!(key.key.len() == 20 && key.key.bytes().all(|b| b.is_ascii_alphanumeric()));
     })
     .await;
@@ -1265,6 +1265,84 @@ async fn a_listed_login_is_refused_by_the_registration() {
         }
         let run = register_new_user(write, (b"allowed", b"allowed@example.test"), LOGIN_URL);
         assert!(listing(names(&["blocked"]), run).await.0.unwrap().is_ok());
+    })
+    .await;
+}
+
+/// The `illegal_user_logins` answers one after another, the last for each
+/// later ask, counting the asks.
+struct Asked {
+    answers: Vec<Value>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl hyscribe_model::hooks::Dispatch for Asked {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "illegal_user_logins"
+    }
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        let at = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let last = self.answers.len().saturating_sub(1);
+        self.answers.get(at.min(last)).cloned().unwrap_or_default()
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `run` with `illegal_user_logins` answering `answers` in turn.
+async fn answering<T>(answers: Vec<Value>, run: impl std::future::Future<Output = T>) -> T {
+    let asked = Asked {
+        answers,
+        asked: 0.into(),
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(asked);
+    hyscribe_model::hooks::within(Some(dispatch), run).await
+}
+
+/// A reset key for a user whose login the filter lists later is PHP's
+/// `WP_Error` from `wp_update_user()`, not a failure: the key is not kept,
+/// the lost password form and the registration answer it, and the login's
+/// clearing of a reset key never asks the filter.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_key_of_a_listed_login_is_a_refusal() {
+    rolled_back(async |write| {
+        let id = insert_ok(write, new_user("later-banned")).await;
+        let banned = names(&["Later-Banned"]);
+        let refusal = answering(vec![banned.clone()], get_password_reset_key(write, id))
+            .await
+            .unwrap()
+            .unwrap_err();
+        let message = "Sorry, that username is not allowed.";
+        assert_eq!(
+            (refusal.code, refusal.message),
+            ("invalid_username", message)
+        );
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(row.activation_key, "");
+        // The lost password form returns the same refusal.
+        let lost = retrieve_password(write, b"later-banned");
+        let lost = answering(vec![banned.clone()], lost).await.unwrap();
+        assert_eq!(lost.unwrap_err().code, "invalid_username");
+        // The registration lists the login only once its user is made.
+        let made = register_new_user(write, (b"fresh-one", b"fresh@example.test"), LOGIN_URL);
+        let listed = vec![
+            Value::Array(vec![]),
+            Value::Array(vec![]),
+            names(&["fresh-one"]),
+        ];
+        let made = answering(listed, made).await.unwrap().unwrap_err();
+        assert_eq!(codes(&made), ["invalid_username"]);
+        // Clearing the key is a plain update of the column.
+        let kept = UserData {
+            id,
+            user_activation_key: some("1:key"),
+            ..UserData::default()
+        };
+        wp_update_user(write, &kept).await.unwrap();
+        answering(vec![banned], clear_activation_key(write, id))
+            .await
+            .unwrap();
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(row.activation_key, "");
     })
     .await;
 }

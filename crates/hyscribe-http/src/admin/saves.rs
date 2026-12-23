@@ -96,6 +96,10 @@ pub(crate) trait Acting: ActionSite {
     /// uploads folder) to delete once the action is committed; false
     /// without an uploads folder.
     fn delete_files(&self, files: Vec<(Vec<u8>, Vec<u8>)>) -> bool;
+    /// Whether the profile form can be shown again after a refused save.
+    fn form_renders(&self) -> bool {
+        true
+    }
     /// Deletes the files kept, once the action is `committed`, or forgets them.
     fn settle_files(&self, _committed: bool) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
@@ -147,6 +151,9 @@ pub(super) trait Mailed {
 }
 
 impl Acting for Admin<'_> {
+    fn form_renders(&self) -> bool {
+        self.form_shown
+    }
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
     }

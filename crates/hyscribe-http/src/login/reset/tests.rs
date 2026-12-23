@@ -353,7 +353,9 @@ async fn a_login_rehashes_old_passwords_and_clears_reset_keys() {
     // Writes refused at an unsupported database version, and a write the
     // database fails.
     let version = "UPDATE wp_options SET option_value = '1' WHERE option_name = 'db_version'";
-    for broken in [version, "DROP TABLE wp_usermeta"] {
+    let refuses = "CREATE TRIGGER refuse_users BEFORE UPDATE ON wp_users FOR EACH ROW \
+                   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
+    for broken in [version, refuses] {
         let db = loaded(&format!("{keyed}; {broken}")).await;
         let (site, refused) = login(&db, admin).await;
         assert_eq!(

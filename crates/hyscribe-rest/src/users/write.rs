@@ -10,7 +10,7 @@
 
 use hyscribe_model::UserQuery;
 use hyscribe_phpser::{Key, Value, json_decode, lookup};
-use hyscribe_render::formatting::{illegal_user_login, sanitize_user_strict};
+use hyscribe_render::formatting::{illegal_user_login, insert_error_message, sanitize_user_strict};
 
 use super::{ITEM, ME, PREFERENCES, ROUTE, as_me, get_user, prepare};
 use crate::Context;
@@ -430,28 +430,15 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     ))
 }
 
-/// The message of a `WP_Error` `wp_insert_user()` gives.
-fn insert_error(code: &str) -> &'static str {
-    match code {
-        "empty_user_login" => "Cannot create a user with an empty login name.",
-        "user_login_too_long" => "Username may not be longer than 60 characters.",
-        "existing_user_login" => "Sorry, that username already exists!",
-        "invalid_username" => "Sorry, that username is not allowed.",
-        "empty_user_nicename" => "Cannot create a user with an empty nicename.",
-        "user_nicename_too_long" => "Nicename may not be longer than 50 characters.",
-        "existing_user_email" => "Sorry, that email address is already used!",
-        "user_url_too_long" => "User URL may not be longer than 100 characters.",
-        _ => "Invalid user ID.",
-    }
-}
-
 /// What PHP answers where it refused a write: `wp_insert_user()`'s
 /// error, or for a delete `rest_cannot_delete`.
 fn refusal(plan: &Plan, outcome: Outcome) -> RestError {
     if let (Outcome::Refused(code), Write::User(_)) = (outcome, &plan.write) {
         RestError {
             code,
-            message: insert_error(code).into(),
+            message: insert_error_message(code)
+                .unwrap_or("Invalid user ID.")
+                .into(),
             data: Value::Null,
         }
     } else {

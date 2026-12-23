@@ -3,6 +3,7 @@
 //! Add User, Edit User, the profile and the user's Ajax writes against the
 //! write oracle, answering as `reference/admin-saves/golden.sh` recorded.
 
+use axum::http::StatusCode;
 use hyscribe_db::Connection;
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
@@ -14,6 +15,9 @@ use super::super::tests::{
 };
 use super::super::{Ajax, ajax_handler};
 use super::*;
+use crate::admin::tests::{
+    SAVES, logged_in, masked, page_of, send_host, session_nonce, with_values,
+};
 use crate::mail::tests::{failing, mailed, php_mails, printed};
 
 fn request<'q>(screen: &'q str, action: &'q [u8], post: &'q str) -> Request<'q> {
@@ -40,7 +44,7 @@ async fn ajax(
         .unwrap()
 }
 
-/// What PHP cannot go on with, or shows again: not ported.
+/// What PHP cannot go on with: not ported.
 async fn unported(writer: &hyscribe_db::Writer, conn: &mut Connection, request: &Request<'_>) {
     let answer = answered(writer, conn, request).await;
     assert!(
@@ -50,9 +54,16 @@ async fn unported(writer: &hyscribe_db::Writer, conn: &mut Connection, request: 
     );
 }
 
+/// A form with errors as `user-new.php` and `user-edit.php` leave it: the
+/// errors, to be shown again, writing nothing.
+async fn shown_again(writer: &hyscribe_db::Writer, conn: &mut Connection, request: &Request<'_>) {
+    let answer = answered(writer, conn, request).await;
+    assert!(matches!(answer, Ok(Answer::Again(_))), "{}", request.post);
+}
+
 /// `user-new.php` makes PHP's users, told of their account or not, and
-/// sends one who may list users to the list; a login PHP refuses, or a
-/// form with errors, is not ported.
+/// sends one who may list users to the list; a login PHP refuses answers
+/// with the errors, an array as a field is not ported.
 #[tokio::test]
 async fn new_users_are_php_s() {
     let _turn = turn().await;
@@ -62,9 +73,18 @@ async fn new_users_are_php_s() {
             "user_login={}&email=long%40example.test&pass1=a&pass2=a",
             "a".repeat(61)
         );
+        unported(
+            &writer,
+            conn,
+            &request(
+                "user-new",
+                b"createuser",
+                "user_login[]=x&email=x%40example.test&pass1=a&pass2=a",
+            ),
+        )
+        .await;
         for post in [
             long.as_str(),
-            "user_login[]=x&email=x%40example.test&pass1=a&pass2=a",
             "user_login=&email=x%40example.test&pass1=a&pass2=a",
             "email=x%40example.test&pass1=a&pass2=a",
             "user_login=bad%21login&email=x%40example.test&pass1=a&pass2=a",
@@ -74,7 +94,7 @@ async fn new_users_are_php_s() {
             "user_login=x&email=admin%40default-install.test&pass1=a&pass2=a",
             "user_login=admin&email=x%40example.test&pass1=a&pass2=a",
         ] {
-            unported(&writer, conn, &request("user-new", b"createuser", post)).await;
+            shown_again(&writer, conn, &request("user-new", b"createuser", post)).await;
         }
         let php = php_answer("user-new-create").1;
         let php = php.rsplit_once('=').unwrap().0;
@@ -156,7 +176,8 @@ async fn new_users_of_one_who_cannot_list_them_are_php_s() {
 
 /// `user-edit.php` saves every field of another user as PHP does, and
 /// sends them back to the user's screen with the referer; a role no one
-/// may give dies, and a form with errors is not ported.
+/// may give dies, a form with errors answers with them, and an array as a
+/// field is not ported.
 #[tokio::test]
 async fn edited_users_are_php_s() {
     let _turn = turn().await;
@@ -167,12 +188,16 @@ async fn edited_users_are_php_s() {
     let action = async |conn: &mut Connection, id: u64| {
         let user = format!("user_id={id}&email=e%40example.test&nickname=Nick&pass1=&pass2=");
         for post in [
-            format!("user_id={id}&email=e%40example.test&nickname=&pass1=&pass2="),
             format!("{user}&first_name[]=x"),
             format!("{user}&wp_http_referer[]=x"),
-            format!("{user}&pass1=a"),
         ] {
             unported(&writer, conn, &request("user-edit", b"update", &post)).await;
+        }
+        for post in [
+            format!("user_id={id}&email=e%40example.test&nickname=&pass1=&pass2="),
+            format!("{user}&pass1=a"),
+        ] {
+            shown_again(&writer, conn, &request("user-edit", b"update", &post)).await;
         }
         let died = answered(
             &writer,
@@ -465,6 +490,216 @@ async fn the_profile_save_hooks_fire_with_the_user() {
     tx.rollback().await.unwrap();
 }
 
+/// A dispatch for the recorded Edit User pages: the recording ran with
+/// `reference/admin-menu/as-role.php`, whose `user_has_cap` filter answers
+/// with the administrator's capabilities for every user queried, so the
+/// form of the editor it edited holds the rows such capabilities grant.
+/// `map_meta_cap`, the filter `has_cap()` consults, grants the same to
+/// every user but the current one, which keeps every check on the current
+/// user as it is. Everything else is `inner`'s.
+struct AsRole {
+    inner: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>,
+}
+
+impl hyscribe_model::hooks::Dispatch for AsRole {
+    /// `map_meta_cap`, and whatever `inner` is attached to.
+    fn attached(&self, hook: &str) -> bool {
+        hook == "map_meta_cap" || self.inner.attached(hook)
+    }
+
+    /// Every capability of a user other than the current one is granted.
+    fn filter(
+        &self,
+        hook: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let other = matches!(args.get(1), Some(hyscribe_phpser::Value::Int(id)) if *id != 1);
+        if hook == "map_meta_cap" && other {
+            return hyscribe_phpser::Value::Array(vec![(
+                hyscribe_phpser::Key::Int(0),
+                hyscribe_phpser::Value::String(b"exist".to_vec()),
+            )]);
+        }
+        self.inner.filter(hook, value, args)
+    }
+
+    /// `inner`'s action.
+    fn action(&self, hook: &str, args: &[hyscribe_phpser::Value]) {
+        self.inner.action(hook, args);
+    }
+
+    /// `inner`'s printing of an action.
+    fn printing(
+        &self,
+        hook: &str,
+        args: &[hyscribe_phpser::Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        self.inner.printing(hook, args, core)
+    }
+}
+
+/// The page with the profile's own Sessions row and its leading tabs
+/// taken out, as the Profile cases below were recorded with no session
+/// to list. Panics when the row is not there: the replay's real login
+/// always renders it.
+fn without_sessions_row(page: String) -> String {
+    const ROW: &str = "<tr class=\"user-sessions-wrap hide-if-no-js\">";
+    let (before, after) = page.split_once(ROW).expect("the profile's Sessions row");
+    let (_, after) = after.split_once("</tr>\n").expect("the Sessions row's end");
+    format!("{}{}", before.trim_end_matches('\t'), after)
+}
+
+/// A refused Add User, Edit User and Profile save as
+/// `reference/user-form-errors/golden.sh` recorded it over the users of
+/// `reference/users-list/content.sql`: the form again with its typed values
+/// and the errors, writing nothing. The `banned` variant answers
+/// `illegal_user_logins` with the list the must-use plugin gives PHP.
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_user_forms_are_shown_again_as_php() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    // The users the Edit cases write against, 601 among them.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(include_str!(
+        "../../../../../../reference/users-list/content.sql"
+    )))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    drop(conn);
+    for prefix in ["wp_", "broken_"] {
+        hyscribe_db::cache::flush(&hyscribe_config::Database {
+            name: hyscribe_testkit::saves::name().into(),
+            prefix: hyscribe_config::Prefix::new(prefix).unwrap(),
+            ..fixture_database()
+        });
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
+    let site_writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = std::sync::Arc::new(
+        std::sync::Arc::try_unwrap(site)
+            .ok()
+            .unwrap()
+            .with_writer(site_writer)
+            // The golden's pages hold the bar's View User item, which
+            // author archives answer.
+            .with_author_archives(true),
+    );
+    let banned = hyscribe_phpser::Value::Array(vec![
+        (
+            hyscribe_phpser::Key::Int(0),
+            hyscribe_phpser::Value::String(b"banned".to_vec()),
+        ),
+        (
+            hyscribe_phpser::Key::Int(1),
+            hyscribe_phpser::Value::String(b"EDITOR1".to_vec()),
+        ),
+    ]);
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[("illegal_user_logins", banned)], &[]);
+    let hooks: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    // The Edit pages were recorded under [`AsRole`]'s rule, the recording's
+    // must-use plugin: the form of the editor 601 holds the Syntax
+    // Highlighting row. The other screens show user 1, whose own
+    // capabilities the rule leaves as they are.
+    let as_role = |inner: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>| {
+        let role = AsRole { inner };
+        std::sync::Arc::new(role) as std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>
+    };
+    let role = as_role(hyscribe_testkit::hooks::Recorder::new(&[], &[]));
+    let role_banned = as_role(hooks.clone());
+    let golden = include_str!("../../../../../hyscribe-admin/tests/golden/user-form-errors.tsv");
+    assert_eq!(golden.lines().count(), 34);
+    let mut differences = Vec::new();
+    for row in golden.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        let (case, file, body, variant, status) = (f[0], f[1], f[2], f[3], f[4]);
+        // The screen's URL and the nonce's action and field, as its form
+        // sends them: the user id travels in the body, as PHP received it.
+        let (path, action, field) = match file {
+            "user-new.php" => ("/hs-admin/user-new", "create-user", "_wpnonce_create-user"),
+            "user-edit.php" => ("/hs-admin/user-edit", "update-user_601", "_wpnonce"),
+            _ => ("/hs-admin/profile", "update-user_1", "_wpnonce"),
+        };
+        let nonce = session_nonce(&site, &cookies, action).await;
+        let body = format!("{body}&{field}={nonce}");
+        // The page was recorded through a port forward answering as this
+        // Host, which `wp_admin_canonical_url()` prints into the canonical
+        // link while every other URL follows the site's own 8081.
+        let posted = send_host(
+            &site,
+            "POST",
+            path,
+            &cookies,
+            Some(("application/x-www-form-urlencoded", &body)),
+            "127.0.0.1:8845",
+        );
+        let response = match (file, variant) {
+            ("user-edit.php", "banned") => {
+                hyscribe_model::hooks::within(Some(role_banned.clone()), posted).await
+            }
+            ("user-edit.php", _) => hyscribe_model::hooks::within(Some(role.clone()), posted).await,
+            (_, "banned") => hyscribe_model::hooks::within(Some(hooks.clone()), posted).await,
+            _ => posted.await,
+        };
+        if response.status().as_u16().to_string() != status {
+            differences.push(format!(
+                "{case} status left: {status} right: {}",
+                response.status()
+            ));
+            continue;
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(f[5])).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let page = masked(&page_of(response).await);
+        // The Profile rows (profile-mismatch, profile-no-id-no-nickname,
+        // profile-backslash, profile-several, profile-referer) were
+        // recorded through the sessionless magic cookie, so PHP had no
+        // session to list. The replay is logged in for real, and its one
+        // live session renders the Sessions row PHP shows a user in this
+        // state: that row is ours, so it is taken out for these cases
+        // and everything else stays byte for byte.
+        let page = if file == "profile.php" {
+            without_sessions_row(page)
+        } else {
+            page
+        };
+        let shown = with_values(&php, &page);
+        if shown != page {
+            let at = shown.bytes().zip(page.bytes()).position(|(a, b)| a != b);
+            let near = |s: &str| match at {
+                Some(from) => String::from_utf8_lossy(
+                    s.as_bytes()
+                        .get(from.saturating_sub(90)..(from + 90).min(s.len()))
+                        .unwrap_or_default(),
+                )
+                .to_string(),
+                None => String::new(),
+            };
+            differences.push(format!("{case} page at {at:?} left: {:?}", near(&shown)));
+            differences.push(format!("{case} ours right: {:?}", near(&page)));
+        }
+    }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+}
+
 /// How many of the users the listed-login test makes exist.
 async fn made(conn: &mut Connection) -> i64 {
     let count = "SELECT COUNT(*) FROM wp_users WHERE user_login IN ('Blocked', 'allowed')";
@@ -472,8 +707,8 @@ async fn made(conn: &mut Connection) -> i64 {
 }
 
 /// Add User refuses a login `illegal_user_logins` lists, in any case, as
-/// it does a login its form would show again with an error: nothing is
-/// written; a login not listed is added.
+/// it does a login its form shows again with an error: nothing is written;
+/// a login not listed is added.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listed_login_is_not_added() {
     let _turn = turn().await;
@@ -502,7 +737,7 @@ async fn a_listed_login_is_not_added() {
         let (blocked, allowed) = (post("Blocked"), post("allowed"));
         let refuse = async {
             let request = request("user-new", b"createuser", &blocked);
-            unported(&writer, conn, &request).await;
+            shown_again(&writer, conn, &request).await;
         };
         hyscribe_model::hooks::within(Some(dispatch.clone()), refuse).await;
         assert_eq!(made(conn).await, 0);
@@ -516,4 +751,175 @@ async fn a_listed_login_is_not_added() {
         assert!(fired.iter().any(|(hook, ..)| hook == "illegal_user_logins"));
     }
     tx.rollback().await.unwrap();
+}
+
+/// `wordpress_saves` loaded with the fixture, `reference/users-list/content.sql`
+/// and `sql`, a site over it answering as `url` with a writer, and the
+/// administrator's cookies.
+async fn refusing_site(
+    sql: &str,
+    url: &str,
+    dir: &std::path::Path,
+) -> (std::sync::Arc<crate::Site>, String) {
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let users = include_str!("../../../../../../reference/users-list/content.sql");
+    for statement in [users, sql].into_iter().filter(|sql| !sql.is_empty()) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.to_string()))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    drop(conn);
+    hyscribe_db::cache::flush(&config);
+    let (site, cookies) =
+        crate::admin::tests::logged_in_at(hyscribe_testkit::saves::name(), dir, url).await;
+    let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    (std::sync::Arc::new(site.with_writer(writer)), cookies)
+}
+
+/// A refused save answers the form again whatever else its request carries:
+/// the action and nonce in the address, an unknown argument there, and
+/// `user_id` as an array, which `absint()` reads as 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_form_is_shown_with_the_whole_request() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = refusing_site("", "http://127.0.0.1:8081", dir.path()).await;
+    let host = "127.0.0.1:8081";
+    let kind = "application/x-www-form-urlencoded";
+    let post = async |path: &str, action: &str, field: &str, body: &str| {
+        let nonce = session_nonce(&site, &cookies, action).await;
+        let body = format!("{body}&{field}={nonce}");
+        let response = send_host(&site, "POST", path, &cookies, Some((kind, &body)), host);
+        let response = response.await;
+        (response.status(), page_of(response).await)
+    };
+    let edit = "action=update&email=ed%40example.test&nickname=&display_name=Ed&pass1=&pass2=";
+    let new = "user_login=n05&email=bad&pass1=a&pass2=a&action=createuser&role=author&createuser=Add+User";
+    let nickname = "<strong>Error:</strong> Please enter a nickname.";
+    let email = "<strong>Error:</strong> The email address is not correct.";
+    let cases = [
+        (
+            "/hs-admin/user-edit?action=update",
+            "update-user_601",
+            "_wpnonce",
+            format!("user_id=601&{edit}"),
+            nickname,
+        ),
+        (
+            "/hs-admin/user-edit?_wpnonce=x&other=1",
+            "update-user_601",
+            "_wpnonce",
+            format!("user_id=601&{edit}"),
+            nickname,
+        ),
+        (
+            "/hs-admin/profile?action=update",
+            "update-user_1",
+            "_wpnonce",
+            format!("user_id=1&{edit}"),
+            nickname,
+        ),
+        (
+            "/hs-admin/user-new?action=createuser",
+            "create-user",
+            "_wpnonce_create-user",
+            new.to_string(),
+            email,
+        ),
+        (
+            "/hs-admin/user-new?_wpnonce_create-user=x&other=1",
+            "create-user",
+            "_wpnonce_create-user",
+            new.to_string(),
+            email,
+        ),
+        // An array reads as user 1, whose form the errors are shown in.
+        (
+            "/hs-admin/user-edit",
+            "update-user_1",
+            "_wpnonce",
+            format!("user_id[]=601&{edit}"),
+            nickname,
+        ),
+    ];
+    for (path, action, field, body, error) in cases {
+        let (status, page) = post(path, action, field, &body).await;
+        assert_eq!(status, StatusCode::OK, "{path} {body}");
+        assert!(page.contains(error), "{path} {body}");
+    }
+    let (_, page) = post(
+        "/hs-admin/user-edit",
+        "update-user_1",
+        "_wpnonce",
+        &format!("user_id[]=601&{edit}"),
+    )
+    .await;
+    assert!(
+        page.contains("name=\"user_id\" id=\"user_id\" value=\"1\""),
+        "{page}"
+    );
+}
+
+/// A form that cannot be shown again writes and mails nothing: the address
+/// change of a user's own save is not kept where stored application
+/// passwords PHP would repair stop the profile, on an HTTPS site.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unshowable_refused_form_writes_nothing() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let broken = "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) \
+                  VALUES (1, '_application_passwords', 'a:1:{i:0;a:0:{}}')";
+    let url = "https://127.0.0.1:8081";
+    let (site, cookies) = refusing_site(broken, url, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, "update-user_1").await;
+    let body = format!(
+        "action=update&user_id=1&email=new%40example.test&nickname=&display_name=admin\
+         &pass1=&pass2=&_wpnonce={nonce}"
+    );
+    let kind = "application/x-www-form-urlencoded";
+    let sent = send_host(
+        &site,
+        "POST",
+        "/hs-admin/profile",
+        &cookies,
+        Some((kind, &body)),
+        "127.0.0.1:8081",
+    );
+    assert_eq!(sent.await.status(), StatusCode::NOT_IMPLEMENTED);
+    let kept: Option<String> = {
+        let config = fixture_database();
+        let config = hyscribe_config::Database {
+            name: hyscribe_testkit::saves::name().into(),
+            ..config
+        };
+        let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut write = writer.begin().await.unwrap();
+        let value = write
+            .meta_value(hyscribe_db::Meta::User, 1, "_new_email")
+            .await
+            .unwrap();
+        value.map(|value| String::from_utf8_lossy(&value).into_owned())
+    };
+    assert_eq!(kept, None);
 }

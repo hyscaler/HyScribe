@@ -23,7 +23,9 @@ use hyscribe_auth::{create_nonce, nonce_tick};
 use hyscribe_model::{Credentials, UserField, hooks};
 use hyscribe_phpser::{Value, addslashes, md5, parse_str, rawurlencode, urldecode, urlencode};
 use hyscribe_render::site::Site as RenderSite;
-use hyscribe_write::users::{UserData, wp_set_password, wp_update_user, wp_user};
+use hyscribe_write::users::{
+    UserData, clear_activation_key, wp_set_password, wp_update_user, wp_user,
+};
 use tokio::runtime::Handle;
 
 use crate::comment_post::Unnamed;
@@ -1182,14 +1184,7 @@ fn signon_writes(
             Some((id, password)) => wp_set_password(&mut write, &password, id)
                 .await
                 .map(|pass| user.pass = pass.into_bytes()),
-            None => {
-                let cleared = UserData {
-                    id: user.id,
-                    user_activation_key: Some(Vec::new()),
-                    ..UserData::default()
-                };
-                wp_update_user(&mut write, &cleared).await.map(drop)
-            }
+            None => clear_activation_key(&mut write, user.id).await,
         };
         // A statement that failed fails the commit.
         write.commit().await?;

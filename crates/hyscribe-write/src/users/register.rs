@@ -187,5 +187,6 @@ pub async fn register_new_user(
     ask_new_password(&mut steps, created).await;
     do_action("register_new_user", &[&created]);
     steps.finish(Ok(()))?;
-    get_password_reset_key(write, created).await.map(Ok)
+    let key = get_password_reset_key(write, created).await?;
+    Ok(key.map_err(|refusal| vec![rejected(refusal.code, refusal.message)]))
 }

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The refused saves of Add User, Edit User and the profile that reference/user-form-errors/golden.sh
+# sends as user 1, an administrator, with a valid nonce: case, file, body, nonce action,
+# nonce field and the variant (banned: the site bans the logins Banned and editor1).
+new-empty	user-new.php	user_login=&email=&first_name=&last_name=&url=&pass1=&pass2=&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-taken-login	user-new.php	user_login=admin&email=n02%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-invalid-login	user-new.php	user_login=bad+login%21%3Cb%3E&email=n03%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-banned-login	user-new.php	user_login=Banned&email=n04%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	banned
+new-invalid-email	user-new.php	user_login=n05&email=not-an-email&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-taken-email	user-new.php	user_login=n06&email=admin%40default-install.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-no-password	user-new.php	user_login=n07&email=n07%40example.test&pass1=&pass2=&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-mismatch	user-new.php	user_login=n08&email=n08%40example.test&pass1=a&pass2=b&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-backslash	user-new.php	user_login=n09&email=n09%40example.test&pass1=a%5Cb&pass2=a%5Cb&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-markup	user-new.php	user_login=%3Cb%3E%22x%27%26amp%3B&first_name=%22%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&last_name=%27%3E%3Cimg+src%3Dx%3E&email=a%22%3E%40example.test&url=javascript%3Aalert%281%29%22%3E&pass1=secret&pass2=other&action=createuser&role=editor&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-long-login	user-new.php	user_login=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&email=n11%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-long-url	user-new.php	user_login=n12&email=n12%40example.test&url=http%3A%2F%2Fexample.test%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-dash-login	user-new.php	user_login=-&email=n13%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-no-button	user-new.php	user_login=n14&email=n14%40example.test&first_name=Typed&pass1=a&pass2=b&action=createuser&role=author&send_user_notification=1	create-user	_wpnonce_create-user	-
+new-no-login	user-new.php	email=n15%40example.test&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-several	user-new.php	user_login=admin&email=bad&pass1=a&pass2=b&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-backslash-mismatch	user-new.php	user_login=n17&email=n17%40example.test&pass1=a%5C&pass2=&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+new-no-email	user-new.php	user_login=n18&pass1=a&pass2=a&action=createuser&role=author&send_user_notification=1&createuser=Add+User	create-user	_wpnonce_create-user	-
+edit-no-nickname	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=&display_name=Ed+Itor&pass1=&pass2=	update-user_601	_wpnonce	-
+edit-mismatch	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=editor1&display_name=Ed+Itor&pass1=a&pass2=b	update-user_601	_wpnonce	-
+edit-backslash	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=editor1&display_name=Ed+Itor&pass1=a%5Cb&pass2=a%5Cb	update-user_601	_wpnonce	-
+edit-invalid-email	user-edit.php	action=update&user_id=601&email=not-an-email&nickname=editor1&display_name=Ed+Itor&pass1=&pass2=	update-user_601	_wpnonce	-
+edit-taken-email	user-edit.php	action=update&user_id=601&email=ann%40example.test&nickname=editor1&display_name=Ed+Itor&pass1=&pass2=	update-user_601	_wpnonce	-
+edit-banned-login	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=editor1&display_name=Ed+Itor&pass1=&pass2=	update-user_601	_wpnonce	banned
+edit-several	user-edit.php	action=update&user_id=601&email=bad&nickname=&display_name=Ed+Itor&pass1=a&pass2=b	update-user_601	_wpnonce	-
+edit-typed-not-kept	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=&display_name=Ed+Itor&pass1=&pass2=&first_name=%3Cb%3EX%3C%2Fb%3E&last_name=Y&url=http%3A%2F%2Fx.test&description=%22d%22	update-user_601	_wpnonce	-
+edit-referer	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=&display_name=Ed+Itor&pass1=&pass2=&wp_http_referer=%2Fwp-admin%2Fusers.php%3Frole%3Deditor%26update%3Dx	update-user_601	_wpnonce	-
+edit-long-url	user-edit.php	action=update&user_id=601&email=ed%40example.test&nickname=editor1&display_name=Ed+Itor&pass1=&pass2=&url=http%3A%2F%2Fexample.test%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	update-user_601	_wpnonce	-
+edit-no-email	user-edit.php	action=update&user_id=601&nickname=editor1&display_name=Ed+Itor&pass1=&pass2=	update-user_601	_wpnonce	-
+profile-mismatch	profile.php	action=update&user_id=1&email=admin%40default-install.test&nickname=admin&display_name=admin&pass1=a&pass2=b	update-user_1	_wpnonce	-
+profile-no-id-no-nickname	profile.php	action=update&email=admin%40default-install.test&nickname=&display_name=admin&pass1=&pass2=	update-user_1	_wpnonce	-
+profile-backslash	profile.php	action=update&user_id=1&email=admin%40default-install.test&nickname=admin&display_name=admin&pass1=a%5Cb&pass2=a%5Cb	update-user_1	_wpnonce	-
+profile-several	profile.php	action=update&user_id=1&email=admin%40default-install.test&nickname=&display_name=admin&pass1=a&pass2=b	update-user_1	_wpnonce	-
+profile-referer	profile.php	action=update&user_id=1&email=admin%40default-install.test&nickname=admin&display_name=admin&pass1=a&pass2=b&wp_http_referer=%2Fwp-admin%2Fusers.php	update-user_1	_wpnonce	-

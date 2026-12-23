@@ -1160,8 +1160,27 @@ pub fn lists_login(answer: &Value, login: &[u8]) -> bool {
     };
     match answer {
         Value::Array(entries) => entries.iter().any(|(_, entry)| names(entry)),
+        // `(array) null` is the empty list.
+        Value::Null => false,
         other => names(other),
     }
+}
+
+/// The message of the `WP_Error` of `code` that `wp_insert_user()` and
+/// `wp_update_user()` return.
+pub fn insert_error_message(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "invalid_user_id" => "Invalid user ID.",
+        "empty_user_login" => "Cannot create a user with an empty login name.",
+        "user_login_too_long" => "Username may not be longer than 60 characters.",
+        "existing_user_login" => "Sorry, that username already exists!",
+        "invalid_username" => "Sorry, that username is not allowed.",
+        "empty_user_nicename" => "Cannot create a user with an empty nicename.",
+        "user_nicename_too_long" => "Nicename may not be longer than 50 characters.",
+        "existing_user_email" => "Sorry, that email address is already used!",
+        "user_url_too_long" => "User URL may not be longer than 100 characters.",
+        _ => return None,
+    })
 }
 
 /// `sanitize_user( $username, true )`: as [`sanitize_user`], keeping only

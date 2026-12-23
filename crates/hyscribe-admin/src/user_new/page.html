@@ -3,7 +3,7 @@
 Add User</h1>
 
 %notice%
-<div id="ajax-response"></div>
+%errors%<div id="ajax-response"></div>
 
 <p>Create a brand new user and add them to this site.</p>
 <form method="post" name="createuser" id="createuser" class="validate" novalidate="novalidate"
@@ -12,23 +12,23 @@ Add User</h1>
 	%nonce%	<table class="form-table" role="presentation">
 	<tr class="form-field form-required">
 		<th scope="row"><label for="user_login">Username <span class="description">(required)</span></label></th>
-		<td><input name="user_login" type="text" id="user_login" class="ltr" value="" aria-required="true" autocapitalize="none" autocorrect="off" autocomplete="off" maxlength="60" /></td>
+		<td><input name="user_login" type="text" id="user_login" class="ltr" value="%login%" aria-required="true" autocapitalize="none" autocorrect="off" autocomplete="off" maxlength="60" /></td>
 	</tr>
 	<tr class="form-field form-required">
 		<th scope="row"><label for="email">Email <span class="description">(required)</span></label></th>
-		<td><input name="email" type="email" id="email" value="" /></td>
+		<td><input name="email" type="email" id="email" value="%email%" /></td>
 	</tr>
 		<tr class="form-field">
 		<th scope="row"><label for="first_name">First Name </label></th>
-		<td><input name="first_name" type="text" id="first_name" value="" /></td>
+		<td><input name="first_name" type="text" id="first_name" value="%first_name%" /></td>
 	</tr>
 	<tr class="form-field">
 		<th scope="row"><label for="last_name">Last Name </label></th>
-		<td><input name="last_name" type="text" id="last_name" value="" /></td>
+		<td><input name="last_name" type="text" id="last_name" value="%last_name%" /></td>
 	</tr>
 	<tr class="form-field">
 		<th scope="row"><label for="url">Website</label></th>
-		<td><input name="url" type="url" id="url" class="code" value="" /></td>
+		<td><input name="url" type="url" id="url" class="code" value="%url%" /></td>
 	</tr>
 			<tr class="form-field form-required user-pass1-wrap">
 		<th scope="row">
@@ -69,7 +69,7 @@ Add User</h1>
 	<tr>
 		<th scope="row">Send User Notification</th>
 		<td>
-			<input type="checkbox" name="send_user_notification" id="send_user_notification" value="1"  checked='checked' />
+			<input type="checkbox" name="send_user_notification" id="send_user_notification" value="1" %notify% />
 			<label for="send_user_notification">Send the new user an email about their account</label>
 		</td>
 	</tr>

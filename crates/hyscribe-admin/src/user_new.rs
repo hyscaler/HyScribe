@@ -3,7 +3,7 @@
 //! The Add User screen, `user-new.php`, on a single site.
 
 use hyscribe_kses::esc_attr;
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
 
 use crate::list_table::{fill, wp_nonce_field};
 use crate::menu::Screen;
@@ -20,26 +20,48 @@ const HELP_ROLES: &str = "<p>Here is a basic overview of the different user role
 
 const HELP_SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/users-add-new-screen/\">Documentation on Adding New Users</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";
 
+/// A save of the form that `edit_user()` refused: its error messages in
+/// HTML and the `$_POST` the form shows again.
+pub type Refused<'a> = (&'a [String], &'a [(Key, Value)]);
+
 /// `user-new.php`'s form to create a user, the role `default_role` names
 /// chosen, after the `update` it is sent back with; `wp_die()` for one who
 /// may not create users. A `user_id`, read on multisite only, still goes to
-/// the user-profile script.
+/// the user-profile script. A refused save shows its errors above the form
+/// and keeps the login, names, address, website, role and notification the
+/// button `createuser` sent, never a password.
 pub fn user_new(
     site: &dyn ProfileSite,
     (update, user_id): (Option<&str>, Option<&str>),
     request: &Request,
+    refused: Option<Refused>,
 ) -> Answer {
     if !site.can("create_users") {
         return Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to create users.</p>",
         );
     }
+    // `$creating = isset( $_POST['createuser'] )`: the values the form
+    // loads, else its defaults.
+    let post = refused.map_or(&[][..], |(_, post)| post);
+    let creating = lookup(post, "createuser").is_some();
+    let typed = |name: &str| {
+        let value = lookup(post, name).filter(|_| creating);
+        esc_attr(&value.map(Value::to_php_string).unwrap_or_default())
+    };
+    let notify = !creating || lookup(post, "send_user_notification").is_some();
     let role = if site.can("promote_users") {
         let roles = role_names(&site.user_roles().unwrap_or_default());
-        let default = site.option("default_role").unwrap_or_default();
+        let chosen = lookup(post, "role").filter(|_| creating);
+        let chosen = chosen.map(Value::to_php_string).unwrap_or_default();
+        let selected = if is_empty_string(&chosen) {
+            site.option("default_role").unwrap_or_default()
+        } else {
+            chosen
+        };
         format!(
             "\t<tr class=\"form-field\">\n\t\t<th scope=\"row\"><label for=\"role\">Role</label></th>\n\t\t<td><select name=\"role\" id=\"role\">\n\t\t\t{}\t\t\t</select>\n\t\t</td>\n\t</tr>\n\t\t",
-            dropdown_roles(&roles, &String::from_utf8_lossy(&default))
+            dropdown_roles(&roles, &String::from_utf8_lossy(&selected))
         )
     } else {
         "\t".into()
@@ -54,6 +76,19 @@ pub fn user_new(
                 } else {
                     String::new()
                 },
+            ),
+            (
+                "errors",
+                errors(refused.map_or(&[][..], |(messages, _)| messages)),
+            ),
+            ("login", typed("user_login")),
+            ("email", typed("email")),
+            ("first_name", typed("first_name")),
+            ("last_name", typed("last_name")),
+            ("url", typed("url")),
+            (
+                "notify",
+                if notify { " checked='checked'" } else { "" }.into(),
             ),
             (
                 "nonce",
@@ -106,4 +141,16 @@ pub fn user_new(
         admin_head: "",
     };
     Answer::from_page(admin_page(site, &page, request.browser))
+}
+
+/// The notice `user-new.php` prints for `$add_user_errors`: each message in
+/// a paragraph of its own, after the `Add User` heading's notices.
+fn errors(messages: &[String]) -> String {
+    if messages.is_empty() {
+        return String::new();
+    }
+    let paragraphs: String = messages.iter().map(|m| format!("<p>{m}</p>\n")).collect();
+    // `settings_errors()` ends at its closing `div`, the template's
+    // `ajax-response` div following on the same line.
+    wp_admin_notice(&paragraphs, "", "error", false, "")
 }

@@ -34,7 +34,9 @@ use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
     Answer, BULK, ListArgs, PostType, PostsSite, edit, kept_ids, sorted_ids,
 };
-use hyscribe_admin::profile::{EditArgs, ProfileSite, profile, user_edit};
+use hyscribe_admin::profile::{
+    EditArgs, ProfileSite, Refusal as ProfileRefusal, profile, user_edit,
+};
 use hyscribe_admin::settings::{SettingsSite, general, reading, writing};
 use hyscribe_admin::settings_more;
 use hyscribe_admin::site_health::{EnvFile, Environment, HealthSite, Install, info, status};
@@ -281,6 +283,21 @@ pub(crate) struct Admin<'a> {
     /// The site, shared with what outlives the request's thread: the body
     /// of an export download. Set for a request the router answers.
     shared: Option<Arc<Site>>,
+    /// The user form whose save was refused, shown again with its errors.
+    again: Option<Again>,
+    /// Whether the profile form of the user a save is for can be shown again,
+    /// read before the save runs.
+    form_shown: bool,
+}
+
+/// A refused save of Add User, Edit User or the profile, which PHP answers
+/// with the form again: the errors, and the request's `$_POST`, `user_id`
+/// and `wp_http_referer`, which the form reads back.
+struct Again {
+    messages: Vec<String>,
+    post: Vec<(Key, Value)>,
+    user_id: Option<String>,
+    referer: Option<String>,
 }
 
 impl<'a> Admin<'a> {
@@ -326,6 +343,8 @@ impl<'a> Admin<'a> {
             files: RefCell::default(),
             made: RefCell::default(),
             shared: None,
+            again: None,
+            form_shown: true,
         };
         for kind in admin.own_types() {
             admin.caps.register_post_type(&kind.name, kind.caps);
@@ -1613,7 +1632,7 @@ fn delete_args(query: &str) -> Option<DeleteArgs> {
 
 /// The arguments of `user-edit.php` and `profile.php` ported so far;
 /// `None` for others.
-fn edit_args(query: &str) -> Option<EditArgs> {
+fn edit_args(admin: &Admin, query: &str) -> Option<EditArgs> {
     let mut args = EditArgs::default();
     for (key, value) in query_strings(query)? {
         let value = Some(value);
@@ -1622,9 +1641,16 @@ fn edit_args(query: &str) -> Option<EditArgs> {
             "wp_http_referer" => args.referer = value,
             "updated" => args.updated = true,
             "error" => args.error = value,
+            // The refused save's own request, which the form shown again reads.
+            _ if admin.again.is_some() => {}
             _ => return None,
         }
     }
+    args.refusal = admin.again.as_ref().map(|again| ProfileRefusal {
+        user_id: again.user_id.clone(),
+        referer: again.referer.clone(),
+        messages: again.messages.clone(),
+    });
     Some(args)
 }
 
@@ -2442,19 +2468,23 @@ fn screen(
         }
         "/hs-admin/site-editor" => hyscribe_admin::site_editor::site_editor(query, request_uri)
             .or_else(|| site_editor_page(admin, query, &request))?,
-        "/hs-admin/profile" => profile(admin, &edit_args(query)?, &request)?,
-        "/hs-admin/user-edit" => user_edit(admin, &edit_args(query)?, &request)?,
+        "/hs-admin/profile" => profile(admin, &edit_args(admin, query)?, &request)?,
+        "/hs-admin/user-edit" => user_edit(admin, &edit_args(admin, query)?, &request)?,
         "/hs-admin/user-new" => {
             let (mut update, mut user_id) = (None, None);
             for (key, value) in query_strings(query)? {
                 match key.as_str() {
                     "update" => update = Some(value),
                     "user_id" => user_id = Some(value),
+                    // The refused save's own request, which the form shown again reads.
+                    _ if admin.again.is_some() => {}
                     _ => return None,
                 }
             }
             let args = (update.as_deref(), user_id.as_deref());
-            hyscribe_admin::user_new::user_new(admin, args, &request)
+            let again = admin.again.as_ref();
+            let again = again.map(|again| (&again.messages[..], &again.post[..]));
+            hyscribe_admin::user_new::user_new(admin, args, &request, again)
         }
         // Past its checks, the deletion asks for its confirmation.
         "/hs-admin/users" if is_deletion(query) => {
@@ -2594,6 +2624,9 @@ fn served(admin: &Admin, answer: Answer) -> Response {
             let headers = redirecting(screen_headers(), to.as_bytes());
             response(StatusCode::INTERNAL_SERVER_ERROR, headers, body)
         }
+        // Only the handlers of the user forms ask for one, and `save()`
+        // shows the form where it can.
+        Answer::Again(_) => not_ported(),
     }
 }
 
@@ -2616,26 +2649,57 @@ fn died(admin: &Admin, status: StatusCode, message: &str) -> Response {
     response(status, screen_headers(), body)
 }
 
+/// What an action past its checks came to.
+enum Saved {
+    /// The answer.
+    Done(Response),
+    /// A user form refused: the screen is shown again, as in `admin.again`.
+    Again,
+}
+
 /// The answer to an action past its checks: 501 without a handler, shadow
 /// mode's `wp_die()` without a writer, else the handler's in one action.
-fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Response {
+fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
     let action = hyscribe_admin::actions::action(screen, asked);
     let Some(handler) = saves::handler(screen, &action) else {
-        return not_ported();
+        return Saved::Done(not_ported());
     };
     let Some(writer) = &admin.site.writer else {
-        return denied(admin, READ_ONLY);
+        return Saved::Done(denied(admin, READ_ONLY));
     };
+    if matches!(screen, "user-edit" | "profile") {
+        // Read before the action's transaction, which a form that cannot be
+        // shown again must not commit.
+        let user = asked.request("user_id").filter(|id| !id.is_empty());
+        let user = user.map_or(0, hyscribe_phpser::absint);
+        let user = if user == 0 { asked.user } else { user };
+        admin.form_shown = hyscribe_admin::profile::form_renders(admin, user);
+    }
     let act = |admin: &Admin| {
         let begun = async { saves::act(writer.begin().await, handler, asked, admin).await };
         Handle::current().block_on(begun)
     };
     if action == b"post-quickdraft-save" {
-        return quick_draft(admin, writer, asked, act);
+        return Saved::Done(quick_draft(admin, writer, asked, act));
     }
     match act(admin) {
-        Ok(answer) => served(admin, answer),
-        Err(err) => failed(admin, err),
+        Ok(Answer::Again(messages)) => {
+            let text = |name| {
+                let value = asked.request(name).map(Value::to_php_string);
+                value.map(|value| String::from_utf8_lossy(&value).into_owned())
+            };
+            // `absint( $_REQUEST['user_id'] )`, which an array makes 1.
+            let user = asked.request("user_id").filter(|id| !id.is_empty());
+            admin.again = Some(Again {
+                messages,
+                post: asked.post.to_vec(),
+                user_id: user.map(|id| hyscribe_phpser::absint(id).to_string()),
+                referer: text("wp_http_referer"),
+            });
+            Saved::Again
+        }
+        Ok(answer) => Saved::Done(served(admin, answer)),
+        Err(err) => Saved::Done(failed(admin, err)),
     }
 }
 
@@ -2997,11 +3061,14 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         if !post
                             && name == "users"
                             && is_deletion(uri.query().unwrap_or_default()) => {}
-                    Some(Ok(())) => {
-                        let saved = save(&mut admin, name, &asked);
-                        let renewed = renewed_cookies(&reads, &names, logged_in, https);
-                        return with_cookies(saved, renewed);
-                    }
+                    Some(Ok(())) => match save(&mut admin, name, &asked) {
+                        Saved::Done(saved) => {
+                            let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                            return with_cookies(saved, renewed);
+                        }
+                        // The screen, with the errors, as a view of it.
+                        Saved::Again => {}
+                    },
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -3052,8 +3119,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     return with_cookies(answer, renewed);
                 }
                 let render = |admin: &Admin| {
-                    // A POST no action claims is an extension's page's alone.
-                    let answered = match post {
+                    // A POST no action claims is an extension's page's alone; a
+                    // refused user form is its screen again.
+                    let answered = match post && admin.again.is_none() {
                         true => posted(admin, uri.path(), &requested, (&url, &origin, &browser)),
                         false => screen(admin, uri.path(), &requested, &url, &origin, &browser),
                     };

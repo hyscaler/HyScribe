@@ -11,7 +11,8 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, md5, php_trim, stripslashes};
 use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::formatting::{
-    lists_login, sanitize_email, sanitize_title, sanitize_user, sanitize_user_strict,
+    insert_error_message, lists_login, sanitize_email, sanitize_title, sanitize_user,
+    sanitize_user_strict,
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
@@ -723,8 +724,13 @@ const NO_ACCOUNT: &str =
 
 /// `get_password_reset_key()` of the user `id`: a new key's fast hash
 /// stored after the time as its `user_activation_key`, with the actions
-/// `retrieve_password` and `retrieve_password_key`.
-pub async fn get_password_reset_key(write: &mut Write<'_>, id: u64) -> Result<ResetKey, Error> {
+/// `retrieve_password` and `retrieve_password_key`; the `WP_Error` of the
+/// update where `wp_update_user()` refuses it, as for a login
+/// `illegal_user_logins` lists.
+pub async fn get_password_reset_key(
+    write: &mut Write<'_>,
+    id: u64,
+) -> Result<Result<ResetKey, Refusal>, Error> {
     let mut steps = Steps::new(write);
     let (login, user) = step!(steps, user(id)).unwrap_or_default();
     do_action("retreive_password", &[&login]);
@@ -737,14 +743,23 @@ pub async fn get_password_reset_key(write: &mut Write<'_>, id: u64) -> Result<Re
         user_activation_key: Some(hashed.into_bytes()),
         ..UserData::default()
     };
-    steps.run(async |w| wp_update_user(w, &data).await).await;
+    let save = async |w: &mut Write<'_>| match wp_update_user(w, &data).await {
+        Ok(_) => Ok(None),
+        Err(Error::Refused(code)) => Ok(Some(code)),
+        Err(err) => Err(err),
+    };
+    let refused = steps.run(save).await;
+    if let Some(code) = refused {
+        let message = insert_error_message(code).unwrap_or(code);
+        return steps.finish(Ok(Err(Refusal { code, message })));
+    }
     let email = user.email;
-    steps.finish(Ok(ResetKey {
+    steps.finish(Ok(Ok(ResetKey {
         id,
         login,
         email,
         key,
-    }))
+    })))
 }
 
 /// `retrieve_password( $user_login )` up to its mail, the login slashed as
@@ -791,8 +806,16 @@ pub async fn retrieve_password(
             code: "invalidcombo",
             message: NO_ACCOUNT,
         })),
-        (None, Some(id)) => get_password_reset_key(write, id).await.map(Ok),
+        (None, Some(id)) => get_password_reset_key(write, id).await,
     }
+}
+
+/// `wp_signon()`'s clearing of a user's `user_activation_key` after a
+/// login: one `UPDATE` of the column, with no `wp_update_user()` checks
+/// or hooks.
+pub async fn clear_activation_key(write: &mut Write<'_>, id: u64) -> Result<(), Error> {
+    write.clear_activation_key(id).await?;
+    Ok(())
 }
 
 /// `wp_set_password( $password, $user_id )`: the password's hash stored and

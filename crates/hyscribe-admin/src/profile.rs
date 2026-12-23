@@ -268,6 +268,19 @@ pub struct EditArgs {
     pub updated: bool,
     /// `error`, the save's failure, if given.
     pub error: Option<String>,
+    /// A save of the form that was refused, shown again with its errors.
+    pub refusal: Option<Refusal>,
+}
+
+/// A refused save of the form: what `$_REQUEST` held of the user and the
+/// referer, where `$_GET` did not, and the messages `edit_user()` gave.
+pub struct Refusal {
+    /// `$_REQUEST['user_id']`.
+    pub user_id: Option<String>,
+    /// `$_REQUEST['wp_http_referer']`.
+    pub referer: Option<String>,
+    /// `$errors->get_error_messages()`, in HTML.
+    pub messages: Vec<String>,
 }
 
 /// What the form is asked: its cleaned `wp_http_referer`, `(int)
@@ -341,7 +354,18 @@ fn notices(site: &dyn ProfileSite, args: &EditArgs, edit: &Edit, uri: &str) -> S
         };
         out.push_str(&wp_admin_notice(message, "", "notice-error", true, ""));
     }
+    if let Some(refusal) = &args.refusal {
+        let message = refusal.messages.join("</p>\n<p>");
+        out.push_str(&wp_admin_notice(&message, "", "error", true, ""));
+    }
     out
+}
+
+/// Whether the profile form of user `id` can be shown: not when stored
+/// application passwords of an HTTPS site are ones PHP would repair or warn of.
+pub fn form_renders(site: &dyn ProfileSite, id: u64) -> bool {
+    let https = Urls::site_url(site).starts_with("https://");
+    apps::section(site, id, https).is_some()
 }
 
 /// `profile.php`: the current user's profile, or the user `args` name's.
@@ -369,7 +393,14 @@ fn user_form(
             .filter(|value| !value.is_empty())
     };
     let me = site.user_id();
-    let asked = given(&args.user_id).map_or(0, |id| absint(&id));
+    // `$_REQUEST`, which a refused save's POST fills.
+    let requested = args
+        .refusal
+        .as_ref()
+        .map_or((&args.user_id, &args.referer), |refusal| {
+            (&refusal.user_id, &refusal.referer)
+        });
+    let asked = given(requested.0).map_or(0, |id| absint(&id));
     let profile = profile_page || asked == me;
     // The current user's own profile is not looked up first.
     let own = asked == 0 && profile;
@@ -384,10 +415,16 @@ fn user_form(
             "Sorry, you are not allowed to edit this user.",
         ));
     }
-    // `sanitize_url()`, then without the arguments of an update.
-    let referer = given(&args.referer).map_or_else(Vec::new, |referer| {
+    // `sanitize_url()`, then without the arguments of an update, then under
+    // hs-admin's folder: a posted `wp-admin` path names the very screen the
+    // form is shown on, and the page's links lose its `.php` (ADR 0008).
+    let referer = given(requested.1).map_or_else(Vec::new, |referer| {
         let referer = esc_url_raw(&referer.to_php_string());
-        remove_query_arg(&[b"update", b"delete_count", b"user_id"], &referer)
+        let referer = remove_query_arg(&[b"update", b"delete_count", b"user_id"], &referer);
+        match referer.strip_prefix(b"/wp-admin/".as_slice()) {
+            Some(file) => [b"/hs-admin/".as_slice(), file].concat(),
+            None => referer,
+        }
     });
     let script_id = args
         .user_id

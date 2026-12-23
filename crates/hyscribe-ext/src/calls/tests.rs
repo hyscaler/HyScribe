@@ -2212,6 +2212,39 @@ fn too_many_entries(what: &str) -> Result<(), SdkError> {
     )))
 }
 
+/// A block template's post types are at most [`MAX_LIST`] entries, empty
+/// strings included, before the template is registered.
+#[test]
+fn a_block_templates_post_types_are_counted() {
+    let engine = wasmtime::Engine::default();
+    let grants = Arc::new(crate::Grants {
+        block_templates: ["t".to_string()].into(),
+        ..crate::Grants::default()
+    });
+    let mut store = State::store(
+        &engine,
+        (&grants, &Arc::from("ext")),
+        Phase::Init,
+        1 << 20,
+        &crate::clock::machine(),
+    );
+    let state = store.data_mut();
+    let with = |count: usize| TemplateArgs {
+        post_types: vec![String::new(); count],
+        ..sized_template_args(None, 1)
+    };
+    let past = register_block_template(state, ("ext//t".into(), with(MAX_LIST + 1)));
+    assert_eq!(
+        past,
+        Err(SdkError::Invalid(format!(
+            "a template's post types holds at most {MAX_LIST} entries"
+        )))
+    );
+    assert!(state.registered.block_templates.is_empty());
+    let edge = register_block_template(state, ("ext//t".into(), with(MAX_LIST)));
+    assert_eq!(edge, Ok(()));
+}
+
 /// What an extension hands a theme call as JSON is refused by its bytes and
 /// its entries before it is decoded.
 #[test]

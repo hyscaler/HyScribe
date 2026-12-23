@@ -86,10 +86,13 @@ case "${1:-}" in
     # wait on the disk.
     data=()
     [ "${HYSCRIBE_DB_TMPFS:-4g}" = off ] || data=(--tmpfs "/var/lib/mysql:rw,size=${HYSCRIBE_DB_TMPFS:-4g}")
+    # Many servers at once use up the kernel's asynchronous requests
+    # (fs.aio-max-nr), and data in memory gains nothing from them.
+    server=(--innodb-use-native-aio=0)
     "$DOCKER" run -d --name "$NAME" --network "$NETWORK" --network-alias db -p "127.0.0.1:$PORT:3306" \
       -v "$SOCKETS:/run/mysqld" "${data[@]}" \
       -e "${ENVS}_ROOT_PASSWORD=reference-only" -e "${ENVS}_DATABASE=wordpress" \
-      -e "${ENVS}_USER=wordpress" -e "${ENVS}_PASSWORD=reference-only" "$IMAGE" "${tls[@]}" ${SERVER[@]+"${SERVER[@]}"} >/dev/null
+      -e "${ENVS}_USER=wordpress" -e "${ENVS}_PASSWORD=reference-only" "$IMAGE" "${server[@]}" "${tls[@]}" ${SERVER[@]+"${SERVER[@]}"} >/dev/null
     # Over TCP: the image's first, initialising server listens on the socket only.
     # Five minutes at most, then the server's log says why it did not start.
     tries=0

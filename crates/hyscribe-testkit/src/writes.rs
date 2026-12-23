@@ -752,7 +752,7 @@ pub async fn check_writes<T>(
     }
 }
 
-fn options(db: &hyscribe_config::Database) -> MySqlConnectOptions {
+pub(crate) fn options(db: &hyscribe_config::Database) -> MySqlConnectOptions {
     MySqlConnectOptions::new()
         .host(&db.host)
         .port(db.port)

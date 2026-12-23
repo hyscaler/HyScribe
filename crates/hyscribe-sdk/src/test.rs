@@ -138,12 +138,9 @@ pub const NOT_SERVED: &str = "not served by this host yet";
 /// The calls the running host does not serve yet, by interface and function
 /// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
 /// as that host does.
-pub const UNSERVED: [&str; 7] = [
+pub const UNSERVED: [&str; 4] = [
     "theme-setup.register-block-style",
     "theme-setup.register-block-pattern",
-    "theme-setup.get-mod",
-    "theme-setup.set-mod",
-    "theme-setup.remove-mod",
     "customize.add",
     "customize.remove",
 ];
@@ -208,6 +205,8 @@ pub struct State {
     pub modules: Vec<RegisteredModule>,
     /// Enqueued script modules.
     pub module_queue: Vec<String>,
+    /// `admin.enqueue-media`'s post, once it was called.
+    pub media: Option<Option<u64>>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.
@@ -244,6 +243,8 @@ pub struct State {
     pub user: u64,
     /// The current user's capabilities.
     pub caps: BTreeSet<String>,
+    /// The visitor's session `auth::set_guest_nonce_subject` named.
+    pub guest: Option<String>,
     /// `map_meta_cap`: each own capability and what it maps to.
     pub meta_caps: BTreeMap<String, Vec<String>>,
     /// Transients by site flag and name: value and expiration.
@@ -289,6 +290,8 @@ pub struct State {
     pub image_sizes: Vec<(String, u32, u32, Value)>,
     /// Block templates registered: name and arguments.
     pub block_templates: Vec<(String, crate::block_templates::TemplateArgs)>,
+    /// Block template parts registered: name and arguments.
+    pub block_template_parts: Vec<(String, crate::block_templates::PartArgs)>,
     /// `set_post_thumbnail_size()`.
     pub thumbnail: Option<(u32, u32, Value)>,
     /// Editor styles.
@@ -311,6 +314,10 @@ pub struct State {
     pub sections: Vec<Section>,
     /// `add_settings_field()`s.
     pub fields: Vec<Field>,
+    /// `wp_add_dashboard_widget()`s (SDK 0.9).
+    pub dashboard_widgets: Vec<Widget>,
+    /// `add_node()`s of the admin bar (SDK 0.9).
+    pub bar_nodes: Vec<BarNode>,
     /// What `do_settings_sections( $page )` prints, by page, in the host's
     /// pieces; `settings_fields( $group )` answers `printed`'s
     /// `settings_fields[<group>]`.
@@ -393,6 +400,23 @@ pub struct State {
     pub attachments: BTreeMap<u64, Attachment>,
     /// Each post's thumbnail.
     pub thumbnails: BTreeMap<u64, u64>,
+    /// The main query `main-query` reads and changes.
+    pub main_query: MainQuery,
+}
+
+/// The main query as the `main-query` calls leave it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MainQuery {
+    /// The vars, as `set` leaves them.
+    pub vars: BTreeMap<String, Value>,
+    /// The conditional tags that hold.
+    pub flags: BTreeSet<String>,
+    /// Each join: table, alias, key column, columns and whether `LEFT`.
+    pub joins: Vec<(String, String, String, Vec<String>, bool)>,
+    /// Each condition: column, comparison and value.
+    pub wheres: Vec<(String, String, Value)>,
+    /// The order set, if any.
+    pub orderby: Option<Vec<(String, bool)>>,
 }
 
 /// An attachment as the `attachments` calls read it.
@@ -446,6 +470,42 @@ pub struct Section {
     pub callback: Option<u32>,
     /// `$page`.
     pub page: String,
+}
+
+/// `wp_add_dashboard_widget()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    /// `$widget_id`.
+    pub id: String,
+    /// `$widget_name`.
+    pub name: String,
+    /// `$callback`.
+    pub callback: u32,
+    /// The capability a user needs to see it.
+    pub capability: String,
+    /// `$context`.
+    pub context: String,
+    /// `$priority`.
+    pub priority: String,
+}
+
+/// `WP_Admin_Bar::add_node()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarNode {
+    /// `id`.
+    pub id: String,
+    /// `parent`.
+    pub parent: String,
+    /// `title`.
+    pub title: String,
+    /// `href`.
+    pub href: String,
+    /// The capability a user needs to see it.
+    pub capability: String,
+    /// `front`, `admin` or `both`.
+    pub screens: String,
+    /// The priority of the `admin_bar_menu` callback.
+    pub priority: i32,
 }
 
 /// `add_settings_field()`.

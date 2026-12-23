@@ -497,6 +497,52 @@ fn widget_areas() {
     assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
+/// The main query (SDK 0.9): `get` and `is` read what the test host holds,
+/// and what the other calls give is kept.
+#[test]
+fn main_query_calls_are_kept() {
+    use crate::main_query;
+    let host = host();
+    host.state(|state| {
+        state.main_query.flags.insert("is_home".into());
+        state.main_query.vars.insert("paged".into(), Value::Int(2));
+    });
+    assert_eq!(main_query::get("paged"), Ok(Value::Int(2)));
+    assert_eq!(main_query::get("s"), Ok(text("")));
+    assert_eq!(main_query::is("is_home"), Ok(true));
+    assert_eq!(main_query::is("is_search"), Ok(false));
+    assert_eq!(main_query::set("posts_per_page", &Value::Int(4)), Ok(()));
+    let columns = ["min_price"];
+    assert_eq!(
+        main_query::add_join("lookup", "l", "product_id", &columns, true),
+        Ok(())
+    );
+    assert_eq!(
+        main_query::add_where("l.min_price", ">=", &Value::Float(1.5)),
+        Ok(())
+    );
+    assert_eq!(main_query::set_orderby(&[("l.min_price", false)]), Ok(()));
+    host.state(|state| {
+        let held = &state.main_query;
+        assert_eq!(held.vars.get("posts_per_page"), Some(&Value::Int(4)));
+        let join = (
+            "lookup".into(),
+            "l".into(),
+            "product_id".into(),
+            vec!["min_price".into()],
+            true,
+        );
+        assert_eq!(held.joins, [join]);
+        assert_eq!(
+            held.wheres,
+            [("l.min_price".into(), ">=".into(), Value::Float(1.5))]
+        );
+        assert_eq!(held.orderby, Some(vec![("l.min_price".into(), false)]));
+    });
+    host.state(|state| state.fails.insert("main-query.get"));
+    assert_eq!(main_query::get("paged"), Err(failed("main-query.get")));
+}
+
 /// The own tables (SDK 0.7): what each call was given is kept, and a
 /// plugin's `upgrade` and `uninstall` do nothing unless it says.
 #[test]
@@ -763,6 +809,8 @@ fn users_translations_roles_and_requests() {
     assert_eq!(auth::verify_nonce("nonce-x", "save"), 0);
     host.state(|state| state.fails.insert("auth.create-nonce"));
     assert_eq!(auth::verify_nonce("", "save"), 0);
+    assert_eq!(auth::set_guest_nonce_subject("t_1"), Ok(()));
+    assert_eq!(host.state(|state| state.guest.clone()), Some("t_1".into()));
     assert_eq!(i18n::translate("Hi"), "Hi");
     assert_eq!(i18n::translate_with_context("Post", "noun"), "Post");
     assert_eq!(i18n::plural("item", "items", 1), "item");
@@ -1006,13 +1054,11 @@ fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     assert_eq!(style, Err(not_served.clone()));
     let pattern = theme::register_block_pattern("demo/hero", "{}");
     assert_eq!(pattern, Err(not_served.clone()));
+    // The theme's own mods are served.
+    assert_eq!(theme::set_mod("color", &text("red")), Ok(true));
     let read = theme::get_mod("color", Some(&text("blue")));
-    assert_eq!(read, Err(not_served.clone()));
-    assert_eq!(
-        theme::set_mod("color", &text("red")),
-        Err(not_served.clone())
-    );
-    assert_eq!(theme::remove_mod("color"), Err(not_served.clone()));
+    assert_eq!(read, Ok(Some(text("red"))));
+    assert_eq!(theme::remove_mod("color"), Ok(true));
     let added = customize::add(CustomizeKind::Setting, "links", "{}", &[]);
     assert_eq!(added, Err(not_served));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
@@ -1325,6 +1371,22 @@ fn admin_pages_and_settings() {
     assert_eq!(admin::settings_errors("two"), b"<notice>".to_vec());
     assert_eq!(admin::settings_errors(""), b"<notice>".to_vec());
     assert_eq!(admin::settings_errors("three"), Vec::<u8>::new());
+}
+
+/// `admin::enqueue_media` (SDK 0.9): once a request, in a request only, and
+/// a failure the test sets.
+#[test]
+fn enqueue_media_is_once_in_a_request() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.registering = false);
+    host.state(|state| state.fails.insert("admin.enqueue-media"));
+    assert!(admin::enqueue_media(None).is_err());
+    host.state(|state| state.fails.clear());
+    assert_eq!(admin::enqueue_media(Some(7)), Ok(()));
+    host.state(|state| assert_eq!(state.media, Some(Some(7))));
+    assert!(admin::enqueue_media(None).is_err());
 }
 
 /// A route's answers (SDK 0.5): a response of a status, headers and data,
@@ -2272,5 +2334,107 @@ fn block_templates_are_registered_in_init() {
             state.block_templates,
             [("shop//page-cart".into(), args.clone())]
         );
+    });
+}
+
+/// A plugin's template parts: registered in `init` only.
+#[test]
+fn block_template_parts_are_registered_in_init() {
+    use crate::block_templates::{self, PartArgs};
+    let host = host();
+    let args = PartArgs {
+        title: Some("Checkout Header".into()),
+        area: Some("header".into()),
+        content: b"<!-- wp:site-title /-->".to_vec(),
+        ..PartArgs::default()
+    };
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        block_templates::register_part("shop//checkout-header", &args),
+        Ok(())
+    );
+    host.state(|state| {
+        assert_eq!(
+            state.block_template_parts,
+            [("shop//checkout-header".into(), args.clone())]
+        );
+    });
+}
+
+/// A token's HMAC crosses as hex, read back as its bytes; what is not hex,
+/// or not whole bytes, fails.
+#[test]
+fn salt_hmacs_cross_as_hex() {
+    let host = host();
+    let values = [
+        ("hmac_sha256_salt[Text(\"a\")]", text("00ff1a9B")),
+        ("hmac_sha256_salt[Text(\"b\")]", text("0g")),
+        ("hmac_sha256_salt[Text(\"c\")]", text("abc")),
+        ("hmac_sha256_salt[Text(\"d\")]", Value::Int(1)),
+        ("hmac_sha256_salt[Text(\"e\")]", text("g0")),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(format::hmac_sha256_salt("a"), Ok(vec![0, 255, 26, 155]));
+    let not_hex = |hex: &str| Err(SdkError::Failed(format!("{hex} is not hex")));
+    assert_eq!(format::hmac_sha256_salt("b"), not_hex("0g"));
+    assert_eq!(format::hmac_sha256_salt("c"), not_hex("abc"));
+    assert_eq!(format::hmac_sha256_salt("e"), not_hex("g0"));
+    let not_text = SdkError::Failed("Int(1) is not text".into());
+    assert_eq!(format::hmac_sha256_salt("d"), Err(not_text));
+}
+
+/// Dashboard widgets and admin bar items (SDK 0.9) are kept as given, in
+/// `init` only.
+#[test]
+fn dashboard_widgets_and_bar_nodes() {
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("", "")),
+        denied
+    );
+    assert_eq!(
+        admin::add_admin_bar_node(("n", ""), ("N", "/"), "", ("both", 5)),
+        denied
+    );
+    host.state(|state| state.registering = true);
+    let added = [
+        admin::add_dashboard_widget("w", "W", Cb::Append, "read", ("side", "high")),
+        admin::add_admin_bar_node(
+            ("n", "site-name"),
+            ("N", "/n/"),
+            "edit_posts",
+            ("front", 31),
+        ),
+    ];
+    assert!(added.iter().all(Result::is_ok));
+    host.state(|state| {
+        let widget = crate::test::Widget {
+            id: "w".into(),
+            name: "W".into(),
+            callback: Cb::Append as u32,
+            capability: "read".into(),
+            context: "side".into(),
+            priority: "high".into(),
+        };
+        assert_eq!(state.dashboard_widgets, [widget]);
+        let node = crate::test::BarNode {
+            id: "n".into(),
+            parent: "site-name".into(),
+            title: "N".into(),
+            href: "/n/".into(),
+            capability: "edit_posts".into(),
+            screens: "front".into(),
+            priority: 31,
+        };
+        assert_eq!(state.bar_nodes, [node]);
     });
 }

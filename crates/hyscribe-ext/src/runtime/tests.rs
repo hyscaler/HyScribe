@@ -735,6 +735,123 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
     assert!(runtime.request(&active, None, on).1.is_empty());
 }
 
+/// The folder, runtime and site of a load, and its first request's answer.
+type Loaded = (
+    tempfile::TempDir,
+    Runtime,
+    Arc<TestSite>,
+    (Option<Request>, Vec<Report>),
+);
+
+/// A request over `site` with the option `ext_init` set to `from`.
+fn loaded_from(from: &str, refuse: bool) -> Loaded {
+    let (dir, _, runtime) = installed();
+    approve(&runtime);
+    if refuse {
+        let found = installed::find(runtime.plugins(), FILE).unwrap();
+        let refuse = std::collections::BTreeSet::from(["init.reads".to_string()]);
+        let approve = &items::of(&found.manifest) - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    }
+    let site = TestSite::new();
+    site.update_option("ext_init", text(from), None).unwrap();
+    let on: Arc<dyn Site> = site.clone();
+    let first = runtime.request(&files(&[FILE]), None, on);
+    (dir, runtime, site, first)
+}
+
+/// The statements the site ran.
+fn statements(site: &TestSite) -> usize {
+    let log = site.log.lock().unwrap();
+    log.iter()
+        .filter(|line| line.starts_with("statement"))
+        .count()
+}
+
+/// A transient `init` read, as WooCommerce reads the one holding its
+/// attribute rows, registers what it names and loads again once it
+/// changes, is deleted or runs out; and the same without `[init] reads`
+/// is refused as a call in `init` always was.
+#[test]
+fn a_transient_init_read_loads_it_again_when_it_changes() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("transient", false);
+    assert_eq!(reports, Vec::new());
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let first = first.unwrap();
+    assert!(!types(&first).contains(&"ext_stored".to_string()));
+    site.set_transient("ext_cache", text("ext_stored"), 0, false)
+        .unwrap();
+    let stored = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(types(&stored).contains(&"ext_stored".to_string()));
+    let same = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(set_of(&stored), set_of(&same));
+    site.delete_transient("ext_cache", false).unwrap();
+    let gone = runtime.request(&active, None, on).0.unwrap();
+    assert!(!types(&gone).contains(&"ext_stored".to_string()));
+}
+
+/// A transient read in `init` answers as before where the site withheld
+/// `[init] reads`.
+#[test]
+fn a_transient_init_read_is_refused_without_its_grant() {
+    let (_dir, _, _, (request, reports)) = loaded_from("transient", true);
+    assert!(request.is_none());
+    let said = format!("{reports:?}");
+    assert!(said.contains("runs in a request, not in init"), "{said}");
+}
+
+/// A `SELECT` of its own table in `init` runs once and again after a write
+/// of the host's, never a write nor another table.
+#[test]
+fn a_statement_init_read_loads_it_again_after_a_write() {
+    let (_dir, runtime, site, (first, reports)) = loaded_from("rows", false);
+    assert_eq!(reports, Vec::new());
+    let first = first.unwrap();
+    assert!(types(&first).contains(&"ext_stored".to_string()));
+    assert_eq!(statements(&site), 2);
+    let kept = &first.0.extensions.list[0].init_reads;
+    let kept = kept
+        .iter()
+        .filter(|read| matches!(read, InitRead::Writes(..)));
+    assert_eq!(kept.count(), 1);
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let again = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!((set_of(&first), statements(&site)), (set_of(&again), 2));
+    site.writes
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let after = runtime.request(&active, None, on).0.unwrap();
+    assert_ne!(set_of(&again), set_of(&after));
+    assert_eq!(statements(&site), 4);
+}
+
+/// Neither a write of its own table nor a read of another is let through
+/// in `init`.
+#[test]
+fn a_statement_in_init_reads_only_its_own_tables() {
+    for (from, kept) in [
+        ("write", "ext_doc"),
+        ("posts", "ext_gadget"),
+        ("lock", "ext_gadget"),
+    ] {
+        let (_dir, _, site, (request, reports)) = loaded_from(from, false);
+        assert_eq!(reports, Vec::new());
+        assert!(
+            types(&request.unwrap()).contains(&kept.to_string()),
+            "{from}"
+        );
+        assert_eq!(statements(&site), 0, "{from}");
+    }
+}
+
 /// The cron fires a hook to the approved active extensions that name it
 /// as an action, never a sensitive one they do not.
 #[test]
@@ -747,6 +864,38 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!hooks.answers("ext_cron"));
     assert!(!hooks.answers("wp_version_check"));
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
+}
+
+/// The comment types a plugin keeps private are those of its manifest for
+/// as long as it is active, approved or not, and follow the manifest when
+/// it changes.
+#[test]
+fn the_private_comment_types_are_the_active_plugins_manifest_types() {
+    let (_dir, folder, runtime) = installed();
+    let active = files(&[FILE, "missing/missing.php"]);
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
+    // Asked again, it answers from what it kept: a manifest of the same
+    // size and time, rewritten, is not read again.
+    let path = folder.join(manifest::FILE);
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let same = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_privatf");
+    std::fs::write(&path, same).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
+    assert!(runtime.private_comment_types(&[]).is_empty());
+    assert!(
+        runtime
+            .private_comment_types(&files(&["missing/missing.php"]))
+            .is_empty()
+    );
+    // Read again when the manifest changes, and once more when it goes back.
+    let changed = String::from_utf8_lossy(MANIFEST).replace("ext_private", "ext_other");
+    std::fs::write(folder.join(manifest::FILE), format!("{changed}\n")).unwrap();
+    assert_eq!(runtime.private_comment_types(&active), ["ext_other"]);
+    std::fs::write(folder.join(manifest::FILE), MANIFEST).unwrap();
+    assert_eq!(runtime.private_comment_types(&active), ["ext_private"]);
 }
 
 /// Each permission of the test extension refused alone: no call of its
@@ -932,4 +1081,139 @@ fn a_page_template_is_checked_and_bounded() {
         invalid("at most 128 page templates an extension"),
     ];
     assert!(said.contains(&expected.join(" ")), "{said}");
+}
+
+/// The widgets, items and Permalinks sections of the `ext_admin` state
+/// (SDK 0.9): what is registered, in the order added, what a widget and
+/// the sections print, and nothing without the state.
+#[test]
+fn the_admin_surfaces_follow_ext_admin() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let active = files(&[FILE]);
+    let bare = runtime.request(&active, None, site()).0.unwrap();
+    assert!(bare.dashboard_widgets().is_empty() && bare.bar_nodes().is_empty());
+    assert!(bare.settings_sections("permalink").is_empty());
+    assert!(bare.settings_fields("permalink", "optional").is_empty());
+    let on = TestSite::new();
+    on.set_option("ext_admin", "1");
+    let site: Arc<dyn Site> = on.clone();
+    let request = runtime.request(&active, None, site).0.unwrap();
+    let widgets: Vec<_> = request
+        .dashboard_widgets()
+        .into_iter()
+        .map(|(ext, w)| (ext, w.id, w.title, w.capability, w.context, w.priority))
+        .collect();
+    let widget = |id: &str, title: &str, cap: &str, context: &str, priority: &str| {
+        let (id, title, cap) = (id.to_string(), title.to_string(), cap.to_string());
+        (0, id, title, cap, context.to_string(), priority.to_string())
+    };
+    assert_eq!(
+        widgets,
+        [
+            widget("ext_widget", "Ext Widget", "edit_posts", "normal", "core"),
+            widget(
+                "ext_widget_side",
+                "Ext <em>Side</em>",
+                "edit_posts",
+                "side",
+                "high"
+            ),
+            widget(
+                "ext_widget_late",
+                "Ext Late",
+                "manage_options",
+                "normal",
+                "low"
+            ),
+        ]
+    );
+    let body = "<p class=\"ext-widget\" id=\"ext_widget_side-body\">Widget ext_widget_side</p>";
+    assert_eq!(request.widget(0, "ext_widget_side"), body.as_bytes());
+    assert!(request.widget(0, "nope").is_empty() && request.widget(5, "ext_widget").is_empty());
+    let nodes: Vec<_> = request
+        .bar_nodes()
+        .into_iter()
+        .map(|(_, n)| (n.id, n.parent, n.capability, n.screens, n.priority))
+        .collect();
+    let node = |id: &str, parent: &str, cap: &str, screens: &str, priority: i32| {
+        let (id, parent, cap) = (id.to_string(), parent.to_string(), cap.to_string());
+        (id, parent, cap, screens.to_string(), priority)
+    };
+    assert_eq!(
+        nodes,
+        [
+            node("ext-bar", "", "edit_posts", "both", 90),
+            node("ext-bar-child", "ext-bar", "", "both", 90),
+            node("ext-bar-late", "site-name", "", "front", 31),
+            node("ext-bar-admin", "", "manage_options", "admin", 5),
+        ]
+    );
+    let field = |name: &str| {
+        format!(
+            "<input name=\"{name}\" id=\"{name}\" type=\"text\" value=\"\" class=\"regular-text\" />"
+        )
+    };
+    let sections = String::from_utf8(request.settings_sections("permalink")).unwrap();
+    assert!(sections.starts_with("<h2 id=\"wp-settings-section-ext_permalink-"));
+    let tail = format!(
+        ">Ext permalinks</h2>\n<p class=\"ext-permalink-section\">Ext permalink settings</p><table class=\"form-table\" role=\"presentation\"><tr><th scope=\"row\"><label for=\"ext_permalink_tag\">Ext tag</label></th><td>{}</td></tr></table>",
+        field("ext_permalink_tag")
+    );
+    assert!(sections.ends_with(&tail), "{sections}");
+    let rows = String::from_utf8(request.settings_fields("permalink", "optional")).unwrap();
+    let row = format!(
+        "<tr><th scope=\"row\">Ext base</th><td>{}</td></tr>",
+        field("ext_permalink_base")
+    );
+    assert_eq!(rows, row);
+    assert!(request.settings_fields("permalink", "other").is_empty());
+    assert!(request.settings_sections("general").is_empty());
+    on.set_option("ext_admin", "limit");
+    assert_eq!(request.widget(0, "ext_widget"), vec![b'x'; 256 << 10]);
+    on.set_option("ext_admin", "large");
+    assert!(request.widget(0, "ext_widget").is_empty());
+    assert!(request.reports().is_empty());
+}
+
+/// Each item of the admin surfaces refused alone leaves the others and the
+/// extension running with no fault.
+#[test]
+fn a_withheld_admin_surface_is_left_out() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let all = items::of(&found.manifest);
+    let withheld = [
+        ("admin.dashboard_widgets:ext_widget_side", "widget"),
+        ("admin.bar_nodes:ext-bar-late", "node"),
+        ("admin.core_settings:permalink", "screen"),
+    ];
+    for (item, what) in withheld {
+        let refuse = std::collections::BTreeSet::from([item.to_string()]);
+        let approve = &all - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+        let on = TestSite::new();
+        on.set_option("ext_admin", "1");
+        let site: Arc<dyn Site> = on;
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site);
+        assert!(reports.is_empty(), "{item}: {reports:?}");
+        let request = request.unwrap();
+        let widgets = request.dashboard_widgets().len();
+        let nodes = request.bar_nodes().len();
+        let printed = request.settings_sections("permalink").len()
+            + request.settings_fields("permalink", "optional").len();
+        let expected = match what {
+            "widget" => (2, 4, true),
+            "node" => (3, 3, true),
+            _ => (3, 4, false),
+        };
+        assert_eq!((widgets, nodes, printed > 0), expected, "{item}");
+    }
 }

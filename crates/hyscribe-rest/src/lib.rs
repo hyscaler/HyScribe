@@ -68,6 +68,7 @@ pub use request::is_json_media_type;
 pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};
+pub use widgets::update::{Updating, update_widget, widget_feed_url};
 
 /// What the REST API reads from the site.
 pub trait Site {
@@ -81,9 +82,10 @@ pub trait Site {
     }
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
-    /// `wp_verify_nonce( $nonce, 'wp_rest' )` for the logged in cookie's
-    /// user, or a visitor without one.
-    fn verify_nonce(&self, nonce: &[u8]) -> bool;
+    /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's
+    /// user, or a visitor without one: `wp_rest`, or an extension's own
+    /// nonce for the routes of its `[rest] own_nonce`.
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool;
     /// `wp_create_nonce( 'wp_rest' )` for the same user.
     fn create_nonce(&self) -> String;
     /// `wp_create_nonce( $action )` for the same user.
@@ -219,6 +221,9 @@ pub struct Request<'a> {
     pub origin: Option<&'a [u8]>,
     /// The `X-WP-Nonce` header.
     pub nonce: Option<&'a [u8]>,
+    /// The `Nonce` header: an extension's own nonce, which keeps the logged
+    /// in user on the routes of its `[rest] own_nonce` (SDK 0.9).
+    pub own_nonce: Option<&'a [u8]>,
     /// `$_SERVER['REMOTE_ADDR']`, empty for none.
     pub remote_addr: &'a [u8],
     /// A `wp-postpass_` cookie was sent.
@@ -246,10 +251,69 @@ impl Request<'_> {
         sent.cloned().or_else(header)
     }
 
+    /// The route asked for, its trailing slashes trimmed: `/` for none.
+    fn path(&self) -> &[u8] {
+        let end = self.route.iter().rposition(|b| !matches!(b, b'/' | b'\\'));
+        let route = self.route.get(..end.map_or(0, |end| end + 1));
+        let route = route.unwrap_or_default();
+        if is_empty_string(route) { b"/" } else { route }
+    }
+
+    /// The method asked for, upper case: `_method`'s, else the override
+    /// header's, else the request's, and whether the header overrode it;
+    /// none for a `_method` that is no string.
+    fn method(&self) -> Option<(String, bool)> {
+        let (method, overridden) = match (lookup(self.get, "_method"), self.method_override) {
+            (Some(Value::String(method)), _) => (method.to_ascii_uppercase(), false),
+            (Some(_), _) => return None,
+            (None, Some(method)) => (method.to_ascii_uppercase(), true),
+            (None, None) => (self.method.as_bytes().to_vec(), false),
+        };
+        Some((String::from_utf8_lossy(&method).into_owned(), overridden))
+    }
+
+    /// Who the request is (`rest_cookie_check_errors()`) and how its
+    /// `wp_rest` nonce checked, none where it gave none: the cookie's user
+    /// when a nonce is given, else a visitor, a nonce that is not theirs
+    /// refused. On an extension's route of `[rest] own_nonce`, which no
+    /// core route answers first, core's check does not run, as its
+    /// plugin's `rest_authentication_errors` skips it there, and the user is
+    /// the cookie's only while its own nonce, sent as `Nonce`, or core's, sent
+    /// as `X-WP-Nonce`, verifies: a request without either is a visitor's, never the
+    /// logged in user's that its plugin keeps in PHP, so no other site can
+    /// read or write as them.
+    fn identity(&self, site: &dyn Site) -> (u64, Option<bool>) {
+        let nonce = self.given_nonce();
+        let verify = |nonce: Option<&[u8]>, action: &str| {
+            nonce.is_some_and(|nonce| site.verify_nonce(nonce, action))
+        };
+        let core = |nonce: &Value| verify(nonce.as_bytes(), "wp_rest");
+        let own = self.method().and_then(|(method, _)| {
+            let path = self.path();
+            let plugins = site
+                .plugins()
+                .filter(|_| routes::match_request(&method, path).is_none());
+            plugins.and_then(|plugins| plugins::own_nonce(plugins, (&method, path)))
+        });
+        match own {
+            Some(action) => {
+                // Both from their headers: core's `_wpnonce` parameter, which
+                // addresses and forms carry, is read by the check skipped here.
+                let kept = verify(self.own_nonce, &action) || verify(self.nonce, "wp_rest");
+                (if kept { self.cookie_user } else { 0 }, None)
+            }
+            None => (
+                nonce.as_ref().map_or(0, |_| self.cookie_user),
+                nonce.as_ref().map(core),
+            ),
+        }
+    }
+
     /// The request's user: the cookie's when a nonce is given, else a
-    /// visitor. A nonce that is not theirs is refused.
-    pub fn user(&self) -> u64 {
-        self.given_nonce().map_or(0, |_| self.cookie_user)
+    /// visitor; on an extension's route of `[rest] own_nonce`, the cookie's
+    /// when its own nonce or core's verifies ([`Request::identity`]).
+    pub fn user(&self, site: &dyn Site) -> u64 {
+        self.identity(site).0
     }
 }
 
@@ -749,22 +813,10 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         served.body = encode(&error, false);
         return Answer::Served(served);
     }
-    let end = request
-        .route
-        .iter()
-        .rposition(|b| !matches!(b, b'/' | b'\\'));
-    let route = request
-        .route
-        .get(..end.map_or(0, |end| end + 1))
-        .unwrap_or_default();
-    let route: &[u8] = if is_empty_string(route) { b"/" } else { route };
-    let (method, overridden) = match (get("_method"), request.method_override) {
-        (Some(Value::String(method)), _) => (method.to_ascii_uppercase(), false),
-        (Some(_), _) => return Answer::Served(Served::not_ported()),
-        (None, Some(method)) => (method.to_ascii_uppercase(), true),
-        (None, None) => (request.method.as_bytes().to_vec(), false),
+    let route = request.path();
+    let Some((method, overridden)) = request.method() else {
+        return Answer::Served(Served::not_ported());
     };
-    let method = String::from_utf8_lossy(&method).into_owned();
     let named = |hook: &str, core: &[&str]| match site.plugins() {
         Some(plugins) => plugins.cors(hook, core).join(", "),
         None => core.join(", "),
@@ -779,13 +831,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     );
     // `rest_cookie_check_errors()`: without a nonce the request is a
     // visitor's, and a nonce must be the user's.
-    let nonce = request.given_nonce();
-    let user = request.user();
-    let verified = nonce.map(|nonce| {
-        nonce
-            .as_bytes()
-            .is_some_and(|nonce| site.verify_nonce(nonce))
-    });
+    let (user, verified) = request.identity(site);
     let (json, post) = body_params(request, &method);
     // `_oembed_rest_pre_serve_request()` serves an oEmbed GET for XML.
     let format = json.as_ref().ok().and_then(|json| lookup(json, "format"));

@@ -63,7 +63,7 @@ pub(crate) async fn connect(db: &hyscribe_config::Database) -> sqlx::MySqlConnec
 /// `wordpress_saves` afresh with the fixture and the media's content.
 pub(crate) async fn loaded() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -101,7 +101,7 @@ async fn site_within(
     trash: bool,
     limits: hyscribe_config::ImageLimits,
 ) -> (Arc<Site>, String) {
-    let (site, cookies) = logged_in("wordpress_saves", dir).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let writer = Writer::open(db, Mode::Primary).await.unwrap();
     let constants = hyscribe_config::Constants {
         media_trash: trash,
@@ -313,7 +313,7 @@ async fn states_and_file_sizes() {
     let scalar = format!("action=save-attachment-compat&id=803&{nonce}&attachments=x");
     assert_eq!(sent(&site, &cookies, &scalar).await.status().as_u16(), 501);
     // Without an uploads folder a file's size is not known.
-    let (bare, bare_cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let (bare, bare_cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let read = sent(&bare, &bare_cookies, "action=get-attachment&id=802").await;
     assert_eq!(read.status().as_u16(), 501);
 }
@@ -592,7 +592,7 @@ async fn the_image_preview_is_streamed_as_php_streams_it() {
     assert_eq!(status, 200);
     assert_ne!(body, b"-1".to_vec());
     // Without an uploads folder there is no file to read.
-    let (bare, bare_cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let (bare, bare_cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let response = previewed(&bare, &bare_cookies, 801, "").await;
     assert_eq!(response.status().as_u16(), 501);
     // The nonce is the attachment's own, checked first.

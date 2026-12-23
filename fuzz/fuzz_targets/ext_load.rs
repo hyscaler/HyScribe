@@ -96,10 +96,10 @@ impl Site for Empty {
     fn user_can(&self, _: &str, _: &[Value]) -> bool {
         false
     }
-    fn create_nonce(&self, _: &str) -> String {
+    fn create_nonce(&self, _: &str, _: Option<&str>) -> String {
         String::new()
     }
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
+    fn verify_nonce(&self, _: &str, _: &str, _: Option<&str>) -> u8 {
         0
     }
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {
@@ -171,13 +171,22 @@ impl Site for Empty {
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+    fn add_role_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+    fn sync_role(&self, _: &str, _: &str, _: Option<&[String]>) -> Result<bool, String> {
         Err("read only".into())
     }
     fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn enqueue_media(&self, _: Option<u64>) -> Result<(), String> {
         Err("read only".into())
     }
     fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
@@ -209,6 +218,14 @@ impl Site for Empty {
     }
     fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
         Ok(None)
+    }
+    fn main_query_var(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        Ok(())
     }
     fn url_to_postid(&self, _: &str) -> Result<u64, String> {
         Ok(0)
@@ -270,6 +287,9 @@ impl Site for Empty {
     }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
+    }
+    fn writes(&self, _: &str) -> u64 {
+        0
     }
     fn begin(&self, _: &str) -> Result<Begun, String> {
         Err(String::new())

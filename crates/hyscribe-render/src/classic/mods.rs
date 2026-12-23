@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A classic theme's mods as `get_theme_mods()` reads them, which
+//! `get_theme_mod()` answers and `set_theme_mod()` and `remove_theme_mod()`
+//! change (ADR 0023). The request keeps them once read, and what it
+//! writes.
+
+use hyscribe_model::hooks::apply_filters;
+use hyscribe_phpser::{Key, Maybe, Value, lookup, maybe_unserialize};
+
+use super::Unserved;
+use crate::formatting::sprintf;
+use crate::site::Site;
+
+/// A theme's mods as `get_theme_mods()` reads them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mods {
+    entries: Vec<(Key, Value)>,
+    /// `get_template_directory_uri()` and `get_stylesheet_directory_uri()`.
+    uris: (Vec<u8>, Vec<u8>),
+}
+
+impl Mods {
+    /// `get_theme_mods()` of the theme `template` and `stylesheet`. A
+    /// theme whose mods are kept under its name, as before WordPress 3.4,
+    /// is not ported.
+    pub fn read(site: &dyn Site, (template, stylesheet): (&str, &str)) -> Result<Mods, Unserved> {
+        let uris = (
+            directory_uri(site, template, "template_directory_uri"),
+            directory_uri(site, stylesheet, "stylesheet_directory_uri"),
+        );
+        let stored = site.option(&format!("theme_mods_{stylesheet}"));
+        let mods = stored.as_deref().map_or(Value::Bool(false), unserialized);
+        // Without `current_theme` PHP looks under the name in the theme's
+        // headers, which are not read: such mods are not found.
+        let name = site
+            .option("current_theme")
+            .filter(|_| mods == Value::Bool(false));
+        let legacy = name.map(|name| [&b"mods_"[..], &name].concat());
+        if legacy.is_some_and(|legacy| site.option(&String::from_utf8_lossy(&legacy)).is_some()) {
+            return Err(Unserved);
+        }
+        let entries = match mods {
+            Value::Array(entries) => entries,
+            _ => Vec::new(),
+        };
+        Ok(Mods { entries, uris })
+    }
+
+    /// `get_theme_mods()`.
+    pub fn entries(&self) -> &[(Key, Value)] {
+        &self.entries
+    }
+
+    /// Takes `entries` as the mods, once written.
+    pub fn written(&mut self, entries: Vec<(Key, Value)>) {
+        self.entries = entries;
+    }
+
+    /// `get_theme_mod( $name, $default )`: a `default` with a `sprintf()`
+    /// pattern gets the theme's directory URIs.
+    pub fn get(&self, site: &dyn Site, name: &str, default: Value) -> Result<Value, Unserved> {
+        let hook = format!("theme_mod_{name}");
+        if let Some(value) = lookup(&self.entries, name).filter(|value| **value != Value::Null) {
+            return Ok(apply_filters(
+                &hook,
+                core_mod(site, name, value.clone()),
+                &[],
+            ));
+        }
+        let default = match default {
+            Value::String(pattern) if has_pattern(&pattern) => {
+                let pattern = without_last_percent(pattern);
+                let uris: [&[u8]; 2] = [&self.uris.0, &self.uris.1];
+                Value::String(sprintf(&pattern, &uris).ok_or(Unserved)?)
+            }
+            other => other,
+        };
+        Ok(apply_filters(&hook, core_mod(site, name, default), &[]))
+    }
+
+    /// `set_theme_mod( $name, $value )`: what the mods are with `value`,
+    /// through `pre_set_theme_mod_{$name}`, for the caller to write. The
+    /// custom logo, which core also writes to `site_logo`, is not ported.
+    pub fn set(&self, name: &str, value: Value) -> Result<Vec<(Key, Value)>, Unserved> {
+        if name == "custom_logo" {
+            return Err(Unserved);
+        }
+        let mut mods = self.entries.clone();
+        let old = lookup(&mods, name).cloned().unwrap_or(Value::Bool(false));
+        let value = apply_filters(&format!("pre_set_theme_mod_{name}"), value, &[&old]);
+        let key = Key::from_php_string(name.as_bytes().to_vec());
+        match mods.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, held)) => *held = value,
+            None => mods.push((key, value)),
+        }
+        Ok(mods)
+    }
+
+    /// `remove_theme_mod( $name )`: what the mods are without it, for the
+    /// caller to write, `None` when it is not set. The custom logo, and the
+    /// last mod of a theme that supports one (`logo`), are not ported, as
+    /// core deletes `site_logo` with them.
+    pub fn remove(&self, name: &str, logo: bool) -> Result<Option<Vec<(Key, Value)>>, Unserved> {
+        if !hyscribe_phpser::isset(lookup(&self.entries, name)) {
+            return Ok(None);
+        }
+        let key = Key::from_php_string(name.as_bytes().to_vec());
+        let mut mods = self.entries.clone();
+        mods.retain(|(known, _)| *known != key);
+        if name == "custom_logo" || mods.is_empty() && logo {
+            return Err(Unserved);
+        }
+        Ok(Some(mods))
+    }
+
+    /// Whether `body_class()` adds `custom-background`: the background
+    /// color differs from the theme's default color, or there is an image,
+    /// given the theme's default color and image.
+    pub fn custom_background(
+        &self,
+        site: &dyn Site,
+        (color_default, image_default): (Value, Value),
+    ) -> Result<bool, Unserved> {
+        let color = self.get(site, "background_color", color_default.clone())?;
+        let image = self.get(site, "background_image", image_default)?;
+        Ok(color != color_default || !image.is_empty())
+    }
+}
+
+/// An option's stored value as `get_option()` answers it.
+fn unserialized(stored: &[u8]) -> Value {
+    match maybe_unserialize(stored) {
+        Maybe::Plain(plain) => Value::String(plain.to_vec()),
+        Maybe::Value(value) => value,
+        Maybe::Invalid(_) => Value::Bool(false),
+    }
+}
+
+/// Core's own filter of a mod: `_override_custom_logo_theme_mod()` puts
+/// the `site_logo` option before the custom logo.
+fn core_mod(site: &dyn Site, name: &str, value: Value) -> Value {
+    match site.option("site_logo").filter(|_| name == "custom_logo") {
+        Some(logo) => unserialized(&logo),
+        None => value,
+    }
+}
+
+/// `get_theme_root_uri()` and the theme `slug`'s folder in it, through
+/// the `theme_root_uri` filter and `hook`.
+fn directory_uri(site: &dyn Site, slug: &str, hook: &str) -> Vec<u8> {
+    let siteurl = site.option("siteurl").unwrap_or_default();
+    let root = [&siteurl[..], b"/wp-content/themes"].concat();
+    let encoded = hyscribe_phpser::rawurlencode(slug.as_bytes());
+    let slug = String::from_utf8_lossy(&encoded).replace("%2F", "/");
+    let root = apply_filters("theme_root_uri", root, &[&siteurl, &slug]);
+    let uri = [&root[..], b"/", slug.as_bytes()].concat();
+    apply_filters(hook, uri, &[&slug, &root])
+}
+
+/// `preg_replace( '#(?<!%)%$#', '', $default )`: one `%` at the end, or
+/// before a line feed there, is dropped.
+fn without_last_percent(pattern: Vec<u8>) -> Vec<u8> {
+    let (body, line) = match pattern.strip_suffix(b"\n") {
+        Some(body) => (body, &b"\n"[..]),
+        None => (&pattern[..], &b""[..]),
+    };
+    match body.strip_suffix(b"%") {
+        Some(kept) if !kept.ends_with(b"%") => [kept, line].concat(),
+        _ => pattern,
+    }
+}
+
+/// `preg_match( '#(?<!%)%(?:\d+\$?)?s#', $default )`.
+fn has_pattern(text: &[u8]) -> bool {
+    let mut before = None;
+    text.iter().enumerate().any(|(at, &byte)| {
+        let escaped = before == Some(b'%');
+        before = Some(byte);
+        if byte != b'%' || escaped {
+            return false;
+        }
+        let rest = text.get(at + 1..).unwrap_or_default();
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let rest = rest.get(digits..).unwrap_or_default();
+        let rest = match rest.strip_prefix(b"$") {
+            Some(after) if digits > 0 => after,
+            _ => rest,
+        };
+        rest.first() == Some(&b's')
+    })
+}
+
+#[cfg(test)]
+mod tests;

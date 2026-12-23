@@ -31,6 +31,24 @@ pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
     folder
 }
 
+/// The page `found`'s `ext_shop_page` item is approved for, as the
+/// Permissions screen binds the page its option holds.
+pub(crate) fn approve_page(found: &hyscribe_ext::installed::Installed, page: u64) {
+    use hyscribe_ext::decisions;
+    let item = format!("{}ext_shop_page", decisions::PAGES);
+    let approve = std::collections::BTreeSet::from([item.clone()]);
+    let asked = decisions::Asked {
+        approve: &approve,
+        refuse: &Default::default(),
+        seen: None,
+        user: 1,
+        at: decisions::now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    let pages = std::collections::BTreeMap::from([(item, page)]);
+    decisions::decide_pages(plugins, &found.manifest.id, asked, &pages).unwrap();
+}
+
 /// Every permission `found` asks for approved, as `hyscribe plugin grants
 /// --approve-all` approves them.
 pub(crate) fn approve_every(found: &hyscribe_ext::installed::Installed) {
@@ -75,9 +93,19 @@ async fn reader() -> hyscribe_db::Db {
     hyscribe_db::Db::connect(&saves()).await.unwrap()
 }
 
+/// A read connection to a site no other test shares, by its table prefix,
+/// so what its object cache hears of is this test's alone.
+async fn own_site() -> hyscribe_db::Db {
+    let config = Database {
+        prefix: hyscribe_config::Prefix::new("counted_").unwrap(),
+        ..saves()
+    };
+    hyscribe_db::Db::connect(&config).await.unwrap()
+}
+
 fn saves() -> Database {
     Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     }
 }
@@ -92,8 +120,8 @@ async fn autoloaded(writer: &Writer, name: &str) -> Option<String> {
 /// written as `get_option()` and its kin do, autoload as asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_view_s_calls_commit_each_on_its_own() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -294,8 +322,8 @@ fn postarr_fields_are_read_unslashed() {
 /// stop the insert, and `current_time()` reads the site's time zone.
 #[tokio::test(flavor = "multi_thread")]
 async fn posts_and_the_clock_go_through_wordpress_s_functions() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -647,8 +675,8 @@ fn term_writes_answer_php_s_errors() {
 /// functions do, site transients apart, meta of each kind of object.
 #[tokio::test(flavor = "multi_thread")]
 async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
-    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
@@ -1050,8 +1078,10 @@ fn what_is_not_served_yet() {
     assert_eq!(live.mail(&message), unserved.clone().map(|()| true));
     assert_eq!(live.current_user(), 0);
     assert!(!live.user_can("read", &[]));
-    assert_eq!(live.create_nonce("a"), "");
-    assert_eq!(live.verify_nonce("n", "a"), 0);
+    assert_eq!(live.create_nonce("a", Some("t")), "");
+    assert_eq!(live.verify_nonce("n", "a", Some("t")), 0);
+    let signed = context_get(&live, "hmac_sha256_salt", &[text("d")]);
+    assert_eq!(signed, Err(UNSERVED.into()));
     let asset = Asset {
         kind: AssetKind::Script,
         handle: "h".into(),
@@ -1187,6 +1217,10 @@ async fn an_action_s_extensions_report_their_faults() {
     assert!(matches!(activated, Some(Err(hyscribe_ext::Fault::Trap(_)))));
     let reports = acted.reports();
     assert!(matches!(reports.as_slice(), [Report { hook, .. }] if hook == "activate"));
+    // Its writes land when it ends, which counts as a table change.
+    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    drop(acted);
+    assert!(CHANGES.load(std::sync::atomic::Ordering::Relaxed) > before);
 }
 
 /// A panic in the extensions' thread is the action's.
@@ -1543,6 +1577,10 @@ async fn users_are_written_through_wordpress_s_functions() {
     assert_eq!(login(&live, "robert").await, Ok(Ok(1)));
     assert_eq!(sessions.count(1, crate::now()), 0);
     assert_eq!(read().await.0, b"robert");
+    // Sessions that cannot be ended fail the call, the login changed.
+    std::fs::create_dir(dir.path().join("1")).unwrap();
+    assert!(login(&live, "robert2").await.is_err());
+    assert_eq!(read().await.0, b"robert2");
 }
 
 /// Who may write a user through an extension: on a page, in a REST route and
@@ -1999,7 +2037,7 @@ async fn the_current_user_shows_its_login_when_asked() {
 async fn the_current_user_s_roles_are_the_defined_ones() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -2156,6 +2194,137 @@ async fn a_page_view_reads_on_the_read_session() {
             .iter()
             .any(|column| column.0 == "option_name")
     );
+}
+
+/// A statement that writes counts as a write of its extension, one that only
+/// reads does not, and a table change counts for every extension.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_writes_are_counted() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let live = Live(
+        Through::Own(None, own_site().await, None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    );
+    let own = BTreeSet::from(["ext_count".to_string()]);
+    let none = BTreeSet::new();
+    let scopes = hyscribe_ext::sql::Scopes::default();
+    let policy = hyscribe_ext::sql::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &none,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let bounds = Bounds {
+        time: std::time::Duration::from_secs(5),
+        rows: 10,
+        bytes: 1000,
+    };
+    let check = |sql: &str| {
+        let query = hyscribe_ext::sql::Prepared::raw(sql).unwrap();
+        hyscribe_ext::sql::check(policy, &query).unwrap()
+    };
+    let counted = |slug: &str| lock(&WRITES).get(slug).copied();
+    let live = Arc::new(live);
+    let read = check("SELECT 1 FROM wp_ext_count");
+    let locking = check("SELECT 1 FROM wp_ext_count FOR UPDATE");
+    let write = check("UPDATE wp_ext_count SET a = 1 WHERE b = 2");
+    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    let failed = asked(&live, move |live| {
+        let mut failed = vec![live.statement("count-read", &read, bounds).is_err()];
+        failed.push(live.statement("count-lock", &locking, bounds).is_err());
+        for _ in 0..3 {
+            failed.push(live.statement("count-write", &write, bounds).is_err());
+        }
+        failed.push(live.drop_table("ext_count").is_err());
+        failed.push(live.truncate_table("ext_count").is_err());
+        failed.push(live.delta("", &BTreeSet::new()).is_err());
+        failed
+    })
+    .await;
+    assert!(failed.iter().all(|failed| *failed), "no table, no writer");
+    assert_eq!(counted("count-read"), None);
+    assert_eq!(counted("count-lock"), Some(1));
+    assert_eq!(counted("count-write"), Some(3));
+    // A table change is counted for every extension: the three above.
+    // Read first, the count only growing while other tests run beside this.
+    let mine = live.writes("count-write");
+    let after = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(after >= before + 3);
+    assert!(mine >= 3 + before + 3 && mine <= 3 + after);
+    assert_eq!(counted("count-other"), None);
+    assert!(live.writes("count-other") >= before + 3);
+}
+
+/// A write another HyScribe process made, which the stamp file shows, counts
+/// for every extension, with the object cache off as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_writes_of_another_process_are_counted() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-writes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = dir.join("object-cache.stamp");
+    // The default install's site, which no other test gives a stamp file.
+    let db = hyscribe_db::Db::connect(&fixture_database()).await.unwrap();
+    let settings = hyscribe_db::cache::Settings {
+        on: false,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: Some(stamp.clone()),
+        clock: std::time::Instant::now,
+    };
+    db.configure_cache(Some(settings));
+    let live = Live(
+        Through::Own(None, db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    );
+    let counted = || live.writes("outside-write");
+    let before = counted();
+    let seen = db.outside_writes();
+    assert_eq!(db.outside_writes(), seen);
+    // Another process replaces the stamp file.
+    let replaced = dir.join("replacing");
+    std::fs::write(&replaced, "1").unwrap();
+    std::fs::rename(&replaced, &stamp).unwrap();
+    assert!(counted() > before);
+    assert_eq!(db.outside_writes(), seen + 1);
+    // An action's call has no database of its own to look at.
+    let action = Live(
+        Through::Action(mpsc::channel(1).0),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    );
+    // What the action's call lacks is what the stamp file told.
+    let told = db.outside_writes();
+    assert!(action.writes("outside-write") + told >= before);
+    db.configure_cache(None);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A post type whose arguments the writes do not port fails every post
@@ -2429,4 +2598,64 @@ fn term_arguments_are_read_as_given() {
         (none.name, none.slug, none.description, none.parent),
         (None, None, None, None)
     );
+}
+
+/// The media modal is enqueued on an hs-admin screen only.
+#[test]
+fn a_page_of_the_site_enqueues_no_media_modal() {
+    let refused = Theme::new(false).enqueue_media(None).unwrap_err();
+    assert_eq!(
+        refused,
+        "the media modal is enqueued on an hs-admin screen only"
+    );
+    assert_eq!(Theme::new(true).enqueue_media(None), Ok(()));
+}
+
+/// The comment types an active plugin's manifest keeps private reach the
+/// database layer on a request's reload, the comment answers leave them
+/// out, and they are free again once the plugin is not active.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_active_plugins_private_comment_types_are_left_out_of_comment_answers() {
+    use crate::tests::private_views::{execute, site};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = saves();
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let note = "INSERT INTO wp_comments (comment_post_ID, comment_author, comment_author_email, \
+                comment_author_url, comment_author_IP, comment_date, comment_date_gmt, \
+                comment_content, comment_karma, comment_approved, comment_agent, comment_type, \
+                comment_parent, user_id) VALUES (1, 'Shop', 's@example.test', '', '', \
+                '2026-10-28 08:08:15', '2026-10-28 08:08:15', 'private', 0, '1', '', \
+                'ext_private', 0, 0)";
+    execute(&config, note).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    install(&plugins);
+    let plain = Arc::into_inner(site(&config, dir.path(), "").await).unwrap();
+    plain.db.set_private_comment_types(&[]);
+    let extended = plain.with_extensions(&plugins, &plugins);
+    let shown = async |site: &Site| site.db.comments(1).await.unwrap().len();
+    assert_eq!(shown(&extended).await, 2);
+    // Not active yet: nothing kept private.
+    let extended = extended.reloaded().await.unwrap();
+    assert!(extended.db.private_comment_types().is_empty());
+    let active = "UPDATE wp_options SET option_value = \
+                  'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+                  WHERE option_name = 'active_plugins'";
+    execute(&config, active).await;
+    hyscribe_db::cache::flush(&config);
+    let extended = extended.reloaded().await.unwrap();
+    assert_eq!(extended.db.private_comment_types(), ["ext_private"]);
+    assert_eq!(shown(&extended).await, 1);
+    // A reload with the same types sets nothing new.
+    let extended = extended.reloaded().await.unwrap();
+    assert_eq!(extended.db.private_comment_types(), ["ext_private"]);
+    let inactive =
+        "UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'";
+    execute(&config, inactive).await;
+    hyscribe_db::cache::flush(&config);
+    let extended = extended.reloaded().await.unwrap();
+    assert!(extended.db.private_comment_types().is_empty());
+    assert_eq!(shown(&extended).await, 2);
 }

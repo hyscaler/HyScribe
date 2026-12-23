@@ -5,7 +5,7 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::USER_ORDERBY;
 use hyscribe_model::User;
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, apply_filters_taking_any, do_action_printing};
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, addslashes, is_empty_string, maybe_unserialize, php_trim,
     remove_query_arg, stripslashes, urlencode,
@@ -16,9 +16,9 @@ use hyscribe_render::{number_format, user_avatar};
 use crate::admin_bar::BarSite;
 use crate::dashboard::DashboardSite;
 use crate::list_table::{
-    Column, Order, Paging, Sort, View, bulk_actions, column_headers, fill, ordered_search_box,
-    pagenum, row_actions, screen_options, search_subtitle, slashed, table_description, views,
-    without_referer, wp_nonce_field,
+    Column, Order, Paging, Sort, View, bulk_actions, column_headers, fill, filtered_views,
+    listed_strings, ordered_search_box, pagenum, row_actions, screen_options, search_subtitle,
+    slashed, table_description, without_referer, wp_nonce_field,
 };
 use crate::menu::{Screen, link};
 use crate::page::{HelpTab, Page, Request, admin_notice, admin_page, wp_admin_notice};
@@ -519,6 +519,11 @@ impl Listing<'_> {
                 ),
             ));
         }
+        let actions = filter_actions(actions, id);
+        let actions: Vec<(&str, String)> = actions
+            .iter()
+            .map(|(class, link)| (class.as_str(), link.clone()))
+            .collect();
         let classes: Vec<&str> = roles.iter().map(|(role, _)| role.as_str()).collect();
         let names: Vec<&str> = roles.iter().map(|(_, name)| name.as_str()).collect();
         let avatar = text(&user_avatar(&|name| site.option(name), user, 32));
@@ -635,6 +640,31 @@ fn wanted_roles(role: &str) -> Vec<String> {
     wanted
 }
 
+/// `apply_filters( 'user_row_actions', $actions, $user_object )`: the links
+/// under a row as the extensions' callbacks leave them, with the user as its
+/// ID, as no `WP_User` crosses to an extension yet. A link that is no string
+/// is dropped, an answer that is no list leaves the links as they were, and
+/// the class of each is escaped.
+fn filter_actions(actions: Vec<(&str, String)>, id: u64) -> Vec<(String, String)> {
+    let links = Value::Array(
+        actions
+            .iter()
+            .map(|(class, link)| {
+                let class = Key::String(class.as_bytes().to_vec());
+                (class, Value::String(link.clone().into_bytes()))
+            })
+            .collect(),
+    );
+    let user = || vec![Value::Int(i64::try_from(id).unwrap_or(i64::MAX))];
+    let answer = apply_filters_taking_any("user_row_actions", links, user);
+    listed_strings(answer).unwrap_or_else(|| {
+        actions
+            .into_iter()
+            .map(|(class, link)| (class.to_string(), link))
+            .collect()
+    })
+}
+
 /// `get_views()`: All, each role with users and No role, `role` current.
 fn role_views(site: &dyn UsersSite, roles: &[(String, String)], role: &str) -> Vec<View> {
     let (count, avail) = count_users(site, roles);
@@ -697,14 +727,17 @@ impl Tablenav<'_> {
         };
         let change = if self.site.can("promote_users") && !self.empty {
             format!(
-                "<label class=\"screen-reader-text\" for=\"{id}\">\n\t\t\tChange role to&hellip;\t\t</label>\n\t\t<select name=\"{id}\" id=\"{id}\">\n\t\t\t<option value=\"\">Change role to&hellip;</option>\n\t\t\t{}\t\t\t<option value=\"none\">&mdash; No role for this site &mdash;</option>\n\t\t</select>\n\t\t\t<input type=\"submit\" name=\"{button}\" id=\"{button}\" class=\"button\" value=\"Change\"  />\t\t",
+                "\t\t<label class=\"screen-reader-text\" for=\"{id}\">\n\t\t\tChange role to&hellip;\t\t</label>\n\t\t<select name=\"{id}\" id=\"{id}\">\n\t\t\t<option value=\"\">Change role to&hellip;</option>\n\t\t\t{}\t\t\t<option value=\"none\">&mdash; No role for this site &mdash;</option>\n\t\t</select>\n\t\t\t<input type=\"submit\" name=\"{button}\" id=\"{button}\" class=\"button\" value=\"Change\"  />",
                 self.options
             )
         } else {
             String::new()
         };
+        // `restrict_manage_users( $which )`, after the menu, closing the actions.
+        let added = do_action_printing("restrict_manage_users", &[&which.to_string()], Vec::new());
+        let added = String::from_utf8_lossy(&added);
         format!(
-            "<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t\t<div class=\"alignleft actions\">\n\t\t\t\t{change}</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>",
+            "<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t\t<div class=\"alignleft actions\">\n\t\t{change}{added}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>",
             if self.empty { " hidden" } else { "" },
             bulk_actions(which, &self.actions),
             self.paging
@@ -830,7 +863,10 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
                 "heading_links",
                 format!("{add}{}", search_subtitle(&usersearch)),
             ),
-            ("views", views("Filter users list", &links)),
+            (
+                "views",
+                filtered_views("users", "Filter users list", &links),
+            ),
             ("search", search),
             ("role", role_field),
             (

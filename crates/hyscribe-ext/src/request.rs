@@ -8,26 +8,30 @@
 //! hooks the theme's callbacks answer; both share its budget.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use hyscribe_model::block_templates::RegisteredTemplate;
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::hooks::{ExtBlock, ExtWidget};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
+use crate::calls;
 use crate::clock::Times;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
+use crate::main_query::{
+    Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
+};
 use crate::told::told;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Setting, Site, Taxonomy,
-    TemplateFile,
+    AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, Hook, Host, Route,
+    Setting, Site, Taxonomy, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -227,6 +231,10 @@ pub(crate) struct Shared {
     rendering: AtomicBool,
     /// `$wp_settings_errors`: each extension's own entries, by its place.
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
+    /// The main query while its hooks run (ADR 0033).
+    pub(crate) main_query: Mutex<Option<MainQuery>>,
+    /// The conditions the main queries of the request took so far.
+    main_conditions: Arc<AtomicUsize>,
 }
 
 /// An `add_settings_error()` entry: the setting, the code, the message and
@@ -238,8 +246,17 @@ pub(crate) type SettingsError = (String, String, String, String);
 const MAX_SETTINGS_ERRORS: usize = 32;
 const MAX_SETTINGS_MESSAGE: usize = 4096;
 
+/// The most bytes a dashboard widget, or a section or field of a core
+/// Settings screen, prints.
+const MAX_OUTPUT: usize = 256 << 10;
+
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
+
+/// The filters of where an upload goes and what it is named (SDK 0.8's
+/// `[uploads] folders`), whose answers each extension's folders bound.
+const UPLOAD_DIR: &str = "upload_dir";
+const UNIQUE_FILENAME: &str = "wp_unique_filename";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -262,6 +279,11 @@ pub struct Queried {
     pub post_type: Option<String>,
     /// The taxonomy of a term's archive.
     pub taxonomy: Option<String>,
+    /// The ID of the published page a singular request is of.
+    pub page: Option<u64>,
+    /// The raw value of each option [`Request::page_options`] named, as
+    /// the request read it; an option that is not set is left out.
+    pub options: BTreeMap<String, Vec<u8>>,
 }
 
 /// An extension's page template that `template_include` named.
@@ -308,6 +330,8 @@ impl Request {
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
+            main_query: Mutex::default(),
+            main_conditions: Arc::default(),
         }))
     }
 
@@ -506,6 +530,20 @@ impl Request {
         all
     }
 
+    /// The block template parts the request's extensions registered, but a
+    /// disabled one's, in load order: one of a name registered again is
+    /// left out.
+    pub fn block_template_parts(&self) -> Vec<RegisteredPart> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        let mut all: Vec<RegisteredPart> = Vec::new();
+        for part in running.flat_map(|e| e.block_template_parts()) {
+            if !all.iter().any(|known| known.name() == part.name()) {
+                all.push(part.clone());
+            }
+        }
+        all
+    }
+
     /// The query vars the request's extensions added, but a disabled one's.
     pub fn query_vars(&self) -> Vec<String> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
@@ -534,6 +572,47 @@ impl Request {
         let entries: Vec<(usize, usize)> = chain.filter(within).copied().collect();
         self.0
             .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
+    }
+
+    /// The main query of a list page or a feed, its `vars` as
+    /// `WP_Query::parse_query()` leaves them and the conditional tags in
+    /// `flags` true, through `pre_get_posts` and the clause filters (ADR
+    /// 0033): what they changed. Nothing fires when no extension has a
+    /// callback on one.
+    pub fn main_query(&self, vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> Changed {
+        let hooks = [
+            PRE_GET_POSTS,
+            POSTS_WHERE,
+            POSTS_JOIN,
+            POSTS_ORDERBY,
+            POSTS_CLAUSES,
+        ];
+        if !hooks.iter().any(|hook| self.attached(hook)) {
+            return Changed::default();
+        }
+        *lock(&self.0.main_query) =
+            Some(MainQuery::new(vars, flags, self.0.main_conditions.clone()));
+        let argument = || {
+            let main = lock(&self.0.main_query);
+            main.as_ref().map_or(Value::Null, MainQuery::argument)
+        };
+        self.action(PRE_GET_POSTS, &[argument()]);
+        for hook in [POSTS_WHERE, POSTS_JOIN, POSTS_ORDERBY] {
+            self.filter(hook, Value::String(Vec::new()), &[argument()]);
+        }
+        self.filter(POSTS_CLAUSES, MainQuery::clause_texts(), &[argument()]);
+        let main = lock(&self.0.main_query).take().unwrap_or_default();
+        let (changed, refused) = main.changed();
+        if let Some((ext, why)) = refused {
+            let slug = self.0.extensions.list.get(ext).map(|e| e.slug.to_string());
+            lock(&self.0.reports).push(Report {
+                extension: slug.unwrap_or_default(),
+                hook: POSTS_CLAUSES.into(),
+                callback: None,
+                fault: Fault::Guest(format!("its clauses: {why}")),
+            });
+        }
+        changed
     }
 
     /// What an extension answered the request with so far, taken.
@@ -620,6 +699,17 @@ impl Request {
         theme.map(Extension::templates)
     }
 
+    /// The options of the active extensions' `[templates] pages` that hold
+    /// a page the administrator approved: what [`Queried::options`] is to
+    /// hold for a request of a page.
+    pub fn page_options(&self) -> BTreeSet<String> {
+        let list = self.0.extensions.list.iter();
+        let options = list
+            .filter(|extension| !extension.disabled())
+            .flat_map(|extension| extension.grants.page_options());
+        options.cloned().collect()
+    }
+
     /// `apply_filters( 'template_include', $template )` for the template
     /// file `picked`, which the template loader chose for a request of the
     /// post type or taxonomy `queried`: the page template of an extension
@@ -650,6 +740,20 @@ impl Request {
     /// rendering. A fault stops the extension for the rest of the request.
     pub fn render_template(&self, included: &Included) -> Result<Vec<u8>, Fault> {
         self.0.render_template(included)
+    }
+
+    /// Runs `then` with the instance for rendering of extension `ext` held,
+    /// as a template in the middle of printing holds it.
+    #[cfg(test)]
+    pub(crate) fn while_rendering<R>(&self, ext: usize, then: impl FnOnce() -> R) -> R {
+        let held = self
+            .0
+            .renders
+            .get(ext)
+            .and_then(|slot| slot.try_lock().ok());
+        let answered = then();
+        drop(held);
+        answered
     }
 
     /// The active theme's `render` of one of its template files, in its
@@ -712,6 +816,102 @@ impl Request {
             Some(Value::String(printed)) => printed,
             _ => Vec::new(),
         }
+    }
+
+    /// The active extensions' dashboard widgets (SDK 0.9): each with its
+    /// extension's place, in load order, then in the order added. A widget
+    /// whose id an extension before it took is left out.
+    pub fn dashboard_widgets(&self) -> Vec<(usize, DashboardWidget)> {
+        let list = self.0.extensions.list.iter().enumerate();
+        let widgets = list.flat_map(|(ext, extension)| {
+            let widgets = extension.dashboard_widgets().iter();
+            widgets.map(move |widget| (ext, widget.clone()))
+        });
+        let mut seen = BTreeSet::new();
+        widgets
+            .filter(|(_, widget)| seen.insert(widget.id.clone()))
+            .collect()
+    }
+
+    /// What the dashboard widget `id` of extension `ext` prints: its
+    /// callback's answer, nothing on a fault or past [`MAX_OUTPUT`] bytes.
+    pub fn widget(&self, ext: usize, id: &str) -> Vec<u8> {
+        let extension = self.0.extensions.list.get(ext);
+        let widget = extension
+            .and_then(|extension| extension.dashboard_widgets().iter().find(|w| w.id == id));
+        let Some(widget) = widget else {
+            return Vec::new();
+        };
+        let args = [
+            Value::String(Vec::new()),
+            Value::String(id.as_bytes().to_vec()),
+        ];
+        match self
+            .0
+            .call(ext, widget.callback, id, &args, Registered::Other)
+        {
+            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => printed,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The active extensions' admin bar items (SDK 0.9): each with its
+    /// extension's place, in load order, then in the order added. An item
+    /// whose id an extension before it took is left out.
+    pub fn bar_nodes(&self) -> Vec<(usize, BarNode)> {
+        let list = self.0.extensions.list.iter().enumerate();
+        let nodes = list.flat_map(|(ext, extension)| {
+            let nodes = extension.bar_nodes().iter();
+            nodes.map(move |node| (ext, node.clone()))
+        });
+        let mut seen = BTreeSet::new();
+        nodes
+            .filter(|(_, node)| seen.insert(node.id.clone()))
+            .collect()
+    }
+
+    /// `do_settings_sections( $page )` of a core Settings screen over the
+    /// sections the extensions added to it (SDK 0.9), their callbacks run
+    /// where PHP calls them.
+    pub fn settings_sections(&self, page: &str) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for (ext, extension) in self.0.extensions.list.iter().enumerate() {
+            let pieces = calls::section_pieces(&self.0, &extension.registered, page);
+            printed.extend(self.pieces(ext, page, pieces));
+        }
+        printed
+    }
+
+    /// `do_settings_fields( $page, $section )` of a core Settings screen
+    /// over the fields the extensions added (SDK 0.9).
+    pub fn settings_fields(&self, page: &str, section: &str) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for (ext, extension) in self.0.extensions.list.iter().enumerate() {
+            let pieces = calls::field_rows(&extension.registered, page, section);
+            printed.extend(self.pieces(ext, page, pieces));
+        }
+        printed
+    }
+
+    /// What `pieces` print for extension `ext`: the markup, and what each
+    /// callback answers within [`MAX_OUTPUT`] bytes.
+    pub(crate) fn pieces(&self, ext: usize, page: &str, pieces: Vec<calls::Piece>) -> Vec<u8> {
+        let mut printed = Vec::new();
+        for piece in pieces {
+            match piece {
+                calls::Piece::Markup(markup) => printed.extend(markup),
+                calls::Piece::Call((callback, arg)) => {
+                    let arg = hyscribe_phpser::json_decode(arg.as_bytes()).unwrap_or_default();
+                    let answer = self.0.call(ext, callback, page, &[arg], Registered::Other);
+                    if let Some(Value::String(text)) = answer
+                        && text.len() <= MAX_OUTPUT
+                    {
+                        printed.extend(text);
+                    }
+                }
+            }
+        }
+        printed
     }
 
     /// The active extensions' settings (`register_setting()`), in load
@@ -806,11 +1006,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
         let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
-        let extension = self.0.extensions.list.get(ext)?;
-        let widget = extension.registered.widgets.get(n)?;
-        let printed = self
-            .0
-            .call(ext, widget.render, id_base, &args, Registered::Other)?;
+        let widget = self.0.extensions.list.get(ext);
+        let widget = widget.and_then(|extension| extension.registered.widgets.get(n));
+        let printed = widget.and_then(|widget| {
+            self.0
+                .call(ext, widget.render, id_base, &args, Registered::Other)
+        })?;
         printed.as_bytes().map(<[u8]>::to_vec)
     }
 
@@ -881,6 +1082,9 @@ impl Shared {
             );
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
+                Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
+                    self.keeps_to_folders(ext, hook, args, answer.as_ref())
+                }
                 Fired::Filter => true,
                 Fired::Action => false,
                 Fired::Print => {
@@ -897,6 +1101,28 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// Whether an answer of extension `ext` to `upload_dir` or
+    /// `wp_unique_filename` is one its manifest's folders let it give.
+    fn keeps_to_folders(
+        &self,
+        ext: usize,
+        hook: &str,
+        args: &[Value],
+        answer: Option<&Value>,
+    ) -> bool {
+        let extension = self.extensions.list.get(ext);
+        let grants = extension.map(|extension| &extension.grants);
+        match (grants, answer, hook, args) {
+            (Some(grants), Some(answer), UPLOAD_DIR, [given, ..]) => {
+                grants.upload_dir(given, answer)
+            }
+            (Some(grants), Some(answer), _, [_, ext, dir, ..]) => {
+                grants.unique_filename(ext, dir, answer)
+            }
+            _ => false,
+        }
     }
 
     /// Whether `cap` is a capability of extension `ext`'s own.
@@ -1252,7 +1478,8 @@ impl Shared {
             return Err(Fault::Refused("stopped in this request".into()));
         }
         let args = [Value::String(file.clone().into_bytes())];
-        let crossing = lower_all(&args).ok_or(Fault::Value("a file name does not cross".into()))?;
+        // A text always crosses.
+        let crossing = lower_all(&args).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = Shared::budget(extension, ledger);
         let export = extension.invoke();

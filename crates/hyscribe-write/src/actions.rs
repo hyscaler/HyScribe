@@ -177,12 +177,7 @@ pub(crate) fn count_callback(
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its
 /// callbacks run as [`do_action`] runs them: the value they leave. The
 /// caller checks that the hook is [`fired`] first.
-pub(crate) fn apply_filters(
-    write: &mut Write<'_>,
-    hook: &str,
-    value: Value,
-    args: Vec<Value>,
-) -> Value {
+pub fn apply_filters(write: &mut Write<'_>, hook: &str, value: Value, args: Vec<Value>) -> Value {
     let hook = hook.to_string();
     in_write(write, move || {
         let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();

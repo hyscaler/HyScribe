@@ -340,6 +340,8 @@ pub fn permalink(site: &dyn SettingsSite, request: &Request) -> Answer {
             ("category_base", form_option(site, "category_base")),
             ("tag_base", form_option(site, "tag_base")),
             ("random", random_row(site)),
+            ("optional", site.extension_fields("permalink", "optional")),
+            ("sections", site.extension_sections("permalink")),
         ],
     );
     let help = [

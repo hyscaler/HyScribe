@@ -16,6 +16,8 @@
 # posts of reference/pages/authors.sql, added and deleted after, whose
 # requests carry _tags=authors.
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
+# HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
+# private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
 # (reference/pages/options.php); the plugins, reference/themes/own-callbacks.php
 # among them, are must-use plugins for the run, removed after. Needs reference/themes/pin.sh <slug> before php.sh up;
@@ -30,6 +32,8 @@ BASE="${HYSCRIBE_PHP_BASE:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/theme-tags-$SLUG.tsv"
 MU=/var/www/html/wp-content/mu-plugins
+HOSTH=()
+[ -z "${HYSCRIBE_PHP_HOST:-}" ] || HOSTH=(-H "Host: $HYSCRIBE_PHP_HOST")
 HEADERS=$(mktemp)
 BODY=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
@@ -58,7 +62,7 @@ record() {
     options=${line%%$'\t'*}
     path=${line#*$'\t'}
     options="$theme${options:+&$options}"
-    curl -g -s -D "$HEADERS" -o "$BODY" -H "X-HyScribe-Options: $options" "$BASE$path"
+    curl -g -s -D "$HEADERS" -o "$BODY" -H "X-HyScribe-Options: $options" "${HOSTH[@]}" "$BASE$path"
     status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)
     printf 'page\t%s\t%s\t%s\n' "$options" "$(printf '%s' "$path" | xxd -p | tr -d '\n')" "$status" >> "$OUT"
     # Only a page the loader reached prints the tags.

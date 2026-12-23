@@ -4,15 +4,19 @@
 //! theme location or by name, over the items `wp_get_nav_menu_items()` sets
 //! up and the classes of the page asked for. Its filters are handed the
 //! arguments as an object and each item as its `WP_Post`, a menu term in
-//! the arguments as `WP_Term` without `term_group` and `term_taxonomy_id`;
-//! `nav_menu_item_args` crosses to no extension yet. `fallback_cb` is
-//! `false` or `wp_page_menu`, which is not ported.
+//! the arguments as `WP_Term` without `term_group` and `term_taxonomy_id`.
+//! `nav_menu_item_args` is handed the arguments of each item and what it
+//! answers is what that item is printed with, the next item starting from
+//! the menu's again. `fallback_cb` is `false` or `wp_page_menu`, which is
+//! not ported.
 
 use std::any::Any;
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::Term;
-use hyscribe_model::hooks::{CoreFilter, apply_filters_among, apply_filters_among_with};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters_among, apply_filters_among_with, has_filter,
+};
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::{NotPorted, context, located_menu, menu_items, menu_object, menu_objects};
@@ -567,9 +571,10 @@ impl Walker<'_> {
 
     /// `Walker_Nav_Menu::start_el()`.
     fn start_el(&mut self, item: &NavMenuItem, depth: usize, out: &mut Vec<u8>) {
-        let args = self.args;
-        let object = self.object;
         let at = Value::Int(i64::try_from(depth).unwrap_or(i64::MAX));
+        let own = item_args(self.object, item, &at);
+        let args = own.as_ref().map_or(self.args, |(args, _)| args);
+        let object = own.as_ref().map_or(self.object, |(_, object)| object);
         // The item, the arguments and the depth, as most of its filters take them.
         let given = || vec![item_object(item), object.clone(), at.clone()];
         let own = format!("menu-item-{}", item.id).into_bytes();
@@ -669,6 +674,30 @@ impl Walker<'_> {
         let start = || vec![item_object(item), at.clone(), object.clone()];
         out.extend(text_with("walker_nav_menu_start_el", output, start));
     }
+}
+
+/// `apply_filters( 'nav_menu_item_args', $args, $menu_item, $depth )`: the
+/// arguments an extension answers, read back, and as the later filters are
+/// handed them. They cross as the array of their properties, which an
+/// extension answers as one. None while no extension has a callback, or when
+/// the answer is no array.
+fn item_args(object: &Value, item: &NavMenuItem, depth: &Value) -> Option<(NavMenuArgs, Value)> {
+    let (class, properties) = match object {
+        Value::Object { class, properties } if has_filter("nav_menu_item_args") => {
+            (class, properties)
+        }
+        _ => return None,
+    };
+    let given = || vec![item_object(item), depth.clone()];
+    let handed = Value::Array(properties.clone());
+    let answer = apply_filters_among_with("nav_menu_item_args", handed, given, Vec::new());
+    answer.as_array().map(|entries| {
+        let object = Value::Object {
+            class: class.clone(),
+            properties: entries.to_vec(),
+        };
+        (NavMenuArgs::read(entries.to_vec()), object)
+    })
 }
 
 /// A string filter of the walker's, with `args`.

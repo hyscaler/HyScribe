@@ -100,7 +100,12 @@ fn calls(_: Vec<Value>) -> Answer {
         &theme::set_mod("color", &bad),
         &theme::remove_mod("color"),
         &theme::remove_mod("color"),
-        &customize::add(CustomizeKind::Section, "links", "{}", &[("active_callback", 1)]),
+        &customize::add(
+            CustomizeKind::Section,
+            "links",
+            "{}",
+            &[("active_callback", 1)],
+        ),
         &customize::add(CustomizeKind::Setting, "links", "{", &[]),
         &customize::remove(CustomizeKind::Control, "x"),
         &customize::remove(CustomizeKind::Panel, "y"),
@@ -187,7 +192,10 @@ fn file(file: &str, name: Option<&str>, post_types: &[&str]) -> TemplateFile {
     TemplateFile {
         file: file.into(),
         name: name.map(String::from),
-        post_types: post_types.iter().map(|post_type| String::from(*post_type)).collect(),
+        post_types: post_types
+            .iter()
+            .map(|post_type| String::from(*post_type))
+            .collect(),
     }
 }
 
@@ -295,6 +303,15 @@ impl Theme for TestTheme {
                     let args = [Value::Json(args.into())];
                     page.extend(template::print("wp_nav_menu", &args).map_err(why)?);
                 }
+                // Asked to by a mod, it sets and removes its mods.
+                if theme::get_mod("oracle_write", None).map_err(why)? == Some(Value::Bool(true)) {
+                    let written = (
+                        theme::set_mod("color", &Value::Text("red".into())),
+                        theme::remove_mod("oracle_write"),
+                        theme::get_mod("color", None),
+                    );
+                    page.extend(format!(" {written:?}").into_bytes());
+                }
                 page.extend_from_slice(b"</body>");
                 Ok(page)
             }
@@ -303,7 +320,8 @@ impl Theme for TestTheme {
             "search.php" => {
                 let form = template::get_search_form::<TestTheme>(&[], |args| {
                     let prefix = [Value::Text("search-form-".into())];
-                    let id = template::get("wp_unique_id", &prefix).map_err(|e| format!("{e:?}"))?;
+                    let id =
+                        template::get("wp_unique_id", &prefix).map_err(|e| format!("{e:?}"))?;
                     let id = id.text().unwrap_or_default();
                     Ok(format!("<form id=\"{id}\" data-args='{args:?}'>").into_bytes())
                 })?;

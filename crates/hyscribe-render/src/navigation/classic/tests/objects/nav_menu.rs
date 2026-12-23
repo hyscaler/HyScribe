@@ -502,7 +502,7 @@ struct Objects(&'static str);
 
 fn property(item: &Value, name: &str) -> Value {
     match item {
-        Value::Object { properties, .. } => properties
+        Value::Object { properties, .. } | Value::Array(properties) => properties
             .iter()
             .find(|(key, _)| key.to_php_string() == name.as_bytes())
             .map_or(Value::Null, |(_, value)| value.clone()),
@@ -511,7 +511,7 @@ fn property(item: &Value, name: &str) -> Value {
 }
 
 fn set(item: &mut Value, name: &str, value: Value) {
-    let Value::Object { properties, .. } = item else {
+    let (Value::Object { properties, .. } | Value::Array(properties)) = item else {
         panic!("{item:?}");
     };
     let key = Key::String(name.as_bytes().to_vec());
@@ -537,7 +537,8 @@ impl hyscribe_model::hooks::Dispatch for Objects {
                 Value::Null => value,
                 own => string(&format!("{} [{}]", text(&value), text(&own))),
             },
-            "wp_nav_menu_objects" => self.objects(value, &args[0]),
+            "wp_nav_menu_objects" if !self.0.starts_with("args-") => self.objects(value, &args[0]),
+            "nav_menu_item_args" => self.item_args(value, &args[0], &args[1]),
             _ => value,
         }
     }
@@ -555,6 +556,28 @@ impl hyscribe_model::hooks::Dispatch for Objects {
 }
 
 impl Objects {
+    /// What the golden's `$item_args` callbacks do to the arguments.
+    fn item_args(&self, mut object: Value, item: &Value, depth: &Value) -> Value {
+        let string = |text: &str| Value::String(text.as_bytes().to_vec());
+        match self.0 {
+            "args-marks" => {
+                let after = format!("<u>{}</u>", text(&property(&object, "menu_class")));
+                set(
+                    &mut object,
+                    "before",
+                    string(&format!("<i>{}</i>", text(depth))),
+                );
+                set(&mut object, "link_before", string("<b>"));
+                let id = text(&property(item, "ID"));
+                set(&mut object, "link_after", string(&format!("[{id}]</b>")));
+                set(&mut object, "after", string(&after));
+            }
+            "args-depth" => set(&mut object, "depth", Value::Int(1)),
+            _ => {}
+        }
+        object
+    }
+
     fn objects(&self, items: Value, args: &Value) -> Value {
         let string = |text: &str| Value::String(text.as_bytes().to_vec());
         let mut all = items_of(&items);
@@ -680,7 +703,7 @@ fn objects_filtered_by_extensions_print_as_php_prints_them() {
         );
         cases += usize::from(!fields[4].is_empty());
     }
-    assert_eq!(cases, 9);
+    assert_eq!(cases, 13);
 }
 
 /// The filter gets the items as `wp_nav_menu()` sorted them, keyed by their
@@ -851,4 +874,42 @@ fn objects_answers_may_add_a_bounded_number_of_items() {
     };
     assert_eq!(with(4096), base.len() + 4096);
     assert_eq!(with(4097), base.len());
+}
+
+/// `nav_menu_item_args` is handed the menu's arguments, the item and its
+/// depth, before the filters of the item's own markup.
+#[test]
+fn item_args_are_handed_the_arguments_the_item_and_its_depth() {
+    let site = golden_site();
+    let (_, fired) = hooked(&site, MENU_ARGS, &[]);
+    let at = |name: &str| fired.iter().position(|(hook, ..)| hook == name).unwrap();
+    assert!(at("nav_menu_item_args") < at("nav_menu_css_class"));
+    let (_, object, given) = &fired[at("nav_menu_item_args")];
+    assert_eq!(
+        property(object, "theme_location"),
+        Value::String(b"menu-1".to_vec())
+    );
+    let [item, Value::Int(0)] = &given[..] else {
+        panic!("{given:?}");
+    };
+    assert_eq!(property(item, "menu_order"), Value::Int(1));
+}
+
+/// What an extension answers is what the item prints with, and the answer
+/// that is no array is not taken.
+#[test]
+fn item_args_answers_are_read_back_for_the_item() {
+    let site = golden_site();
+    let plain = printed(hooked(&site, MENU_ARGS, &[]).0);
+    assert!(!plain.contains("<b>Home</b></a>"));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let answer = Value::Array(vec![
+        (key("link_before"), string("<b>")),
+        (key("link_after"), string("</b>")),
+    ]);
+    let marked = printed(hooked(&site, MENU_ARGS, &[("nav_menu_item_args", answer)]).0);
+    assert!(marked.contains("<b>Home</b></a>"), "{marked}");
+    let wrong = [("nav_menu_item_args", string("x"))];
+    assert_eq!(printed(hooked(&site, MENU_ARGS, &wrong).0), plain);
 }

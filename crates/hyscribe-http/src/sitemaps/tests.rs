@@ -12,7 +12,7 @@ use crate::tests::private_views::{execute, site};
 async fn an_extension_s_public_type_makes_its_authors_listed() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

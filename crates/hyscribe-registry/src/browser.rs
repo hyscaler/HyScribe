@@ -10,15 +10,19 @@ use hyscribe_ext::hyx::{Hyx, MAX_TOTAL};
 use hyscribe_ext::installed::{self, Vouch, read_at_most};
 use hyscribe_ext::manifest::{self, Kind, Manifest};
 use hyscribe_ext::origin::Signer;
-use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey};
+use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey, Signature};
 
 use crate::index::Index;
 use crate::install::{Site, asks, fetched};
-use crate::local;
 use crate::remote::Remote;
+use crate::{kept, local};
 
 /// How long a staged package waits for its confirmation, in seconds.
 pub const STAGED_FOR: u64 = 3600;
+
+/// How long after its last fetch the kept key list still vouches for an
+/// upload a registry key signed, when it cannot be fetched again: a day.
+pub const FETCHED_WITHIN: u64 = 86_400;
 
 /// Where a staged package came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,15 +75,18 @@ pub fn listed(index: &Index) -> Vec<(&str, &str, &str)> {
     offered.collect()
 }
 
-/// Verifies an upload as `hyscribe plugin install <file>` does and stages it
-/// in place of what `user` staged before, which a refusal also removes.
-pub fn stage_upload(
+/// Verifies an upload as `hyscribe plugin install <file>` does, against a
+/// current key list, and stages it in place of what `user` staged before,
+/// which a refusal also removes.
+pub async fn stage_upload(
+    remote: Option<&Remote<'_>>,
     site: &Site<'_>,
     trusted: &[PublicKey],
     user: u64,
     (bytes, file): (&[u8], &[u8]),
 ) -> Result<Staged, String> {
     discard(site.home, user);
+    current(remote, site, trusted, file).await?;
     let (signer, key, claim) =
         local::vouched(site.home, (trusted, site.roots), (bytes, file), site.now)?;
     let manifest = Hyx::read(bytes)?.manifest;
@@ -125,8 +132,10 @@ pub async fn stage_registry(
 }
 
 /// Installs `user`'s staged package if its SHA-256 is `sha256`, verified
-/// again; the staged files are removed whatever the outcome.
-pub fn install_staged(
+/// again against a current key list; the staged files are removed
+/// whatever the outcome.
+pub async fn install_staged(
+    remote: Option<&Remote<'_>>,
     site: &Site<'_>,
     trusted: &[PublicKey],
     user: u64,
@@ -134,12 +143,13 @@ pub fn install_staged(
 ) -> Result<Manifest, String> {
     let packages = site.home.join("packages");
     let path = staged(&packages, user);
-    let done = staged_install(site, trusted, &path, sha256);
+    let done = staged_install(remote, site, trusted, &path, sha256).await;
     remove(&packages, user);
     done
 }
 
-fn staged_install(
+async fn staged_install(
+    remote: Option<&Remote<'_>>,
     site: &Site<'_>,
     trusted: &[PublicKey],
     path: &Path,
@@ -163,6 +173,7 @@ fn staged_install(
         );
     }
     let file = read(".minisig", MAX_BYTES).ok_or_else(gone)?;
+    current(remote, site, trusted, &file).await?;
     let (signer, key, _) =
         local::vouched(site.home, (trusted, site.roots), (&bytes, &file), site.now)?;
     let signer = match (from.0, signer) {
@@ -175,6 +186,41 @@ fn staged_install(
     let plugins = site.home.join("plugins");
     let vouch = Vouch::Signed(signer, &key, &file);
     installed::install_new((&plugins, &site.home.join("packages")), &bytes, vouch)
+}
+
+/// Before a registry key's signature `file` vouches for an upload, the key
+/// list and index its check reads (and their revocations) are fetched again
+/// when the site reaches the registry; if they cannot be, the kept ones serve
+/// only when fetched within [`FETCHED_WITHIN`], never when copied in by hand.
+/// A trusted key's signature, or one that does not read, needs neither.
+async fn current(
+    remote: Option<&Remote<'_>>,
+    site: &Site<'_>,
+    trusted: &[PublicKey],
+    file: &[u8],
+) -> Result<(), String> {
+    let Ok(read) = Signature::parse(file) else {
+        return Ok(());
+    };
+    if trusted.iter().any(|key| key.id() == read.key_id()) {
+        return Ok(());
+    }
+    let folder = site.home.join("registry");
+    let fetched = match remote {
+        Some(remote) => remote
+            .refresh(&folder, site.roots, site.now)
+            .await
+            .map(drop),
+        None => Err("the site does not fetch from the registry".into()),
+    };
+    let recent = |at: u64| at <= site.now && site.now - at <= FETCHED_WITHIN;
+    match fetched {
+        Err(_) if kept::checked(&folder).is_some_and(recent) => Ok(()),
+        Err(why) => Err(format!(
+            "the registry's key list, which its signature is checked against, was not fetched in the last 24 hours and cannot be fetched now: {why}"
+        )),
+        ok => ok,
+    }
 }
 
 /// Removes what `user` staged, if anything.

@@ -307,7 +307,7 @@ async fn quick_edit_writes_as_php() {
 async fn copy(sql: &str) -> hyscribe_config::Database {
     use sqlx::{Connection as _, Executor as _};
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -401,7 +401,7 @@ async fn the_lists_actions_answer_as_php() {
             panic!("{line}");
         };
         let config = copy(fields.get(7).copied().unwrap_or_default()).await;
-        let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+        let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
         let writer = Writer::open(&config, Mode::Primary).await.unwrap();
         let site = Arc::new(Arc::try_unwrap(site).ok().unwrap().with_writer(writer));
         let nonce = session_nonce(&site, &cookies, action).await;

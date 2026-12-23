@@ -87,20 +87,22 @@ struct Routes<'a> {
 impl hyscribe_rest::Plugins for Routes<'_> {
     fn routes(&self) -> Vec<hyscribe_rest::PluginRoute> {
         let routes = self.running.request.routes().into_iter();
-        let routes = routes.map(|(place, route)| hyscribe_rest::PluginRoute {
-            place,
-            route: route.full(),
-            namespace: route.namespace,
-            methods: route.methods,
-            permission: route.permission,
-            callback: route.callback,
-            args: route.args,
-            headers: self
-                .running
-                .request
-                .grants(place.0)
-                .map(|grants| grants.send_headers.iter().cloned().collect())
-                .unwrap_or_default(),
+        let routes = routes.map(|(place, route)| {
+            let grants = self.running.request.grants(place.0);
+            let headers = grants.map(|grants| grants.send_headers.iter().cloned().collect());
+            // Its own nonce, where its manifest keeps the user on it.
+            let own = grants.filter(|grants| grants.own_nonce.contains(&route.namespace));
+            hyscribe_rest::PluginRoute {
+                place,
+                route: route.full(),
+                namespace: route.namespace,
+                methods: route.methods,
+                permission: route.permission,
+                callback: route.callback,
+                args: route.args,
+                headers: headers.unwrap_or_default(),
+                nonce: own.and_then(|grants| grants.nonce_action.clone()),
+            }
         });
         routes.collect()
     }
@@ -155,8 +157,8 @@ impl hyscribe_rest::Site for Rest<'_> {
         String::from_utf8_lossy(&url).into_owned()
     }
 
-    fn verify_nonce(&self, nonce: &[u8]) -> bool {
-        self.reads.verify_nonce(nonce, "wp_rest")
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
+        self.reads.verify_nonce(nonce, action)
     }
 
     fn create_nonce(&self) -> String {
@@ -423,6 +425,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         cookie_user: user,
         origin: header("origin"),
         nonce: header("x-wp-nonce"),
+        own_nonce: header("nonce"),
         remote_addr: &remote,
         postpass,
         user_agent: header("user-agent"),
@@ -432,7 +435,8 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         host: header("host"),
         now,
     };
-    rest.reads.render_as(request.user());
+    let viewer = request.user(&rest);
+    rest.reads.render_as(viewer);
     let answered = hyscribe_rest::answer(&rest, &request);
     let unfiltered_upload = hyscribe_rest::Site::can(&rest, user, "unfiltered_upload", &[]);
     let Rest { reads, .. } = rest;

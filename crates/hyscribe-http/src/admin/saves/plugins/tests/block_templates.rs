@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The block templates the test extension registers (the SDK's
-//! `block_templates`) on a block theme's pages and in the template routes,
+//! The block templates and template parts the test extension registers (the
+//! SDK's `block_templates`) on a block theme's pages and in the template routes,
 //! against PHP's of the plugin it stands in for
 //! (`reference/block-templates/golden.sh`).
 
@@ -47,7 +47,7 @@ async fn sent(
 async fn the_extension_s_block_templates_are_served_as_php_s() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     let golden = include_str!("../../../../../tests/golden/block-templates.tsv");
@@ -65,19 +65,24 @@ async fn the_extension_s_block_templates_are_served_as_php_s() {
             "../../../../../../../reference/block-templates/content.sql"
         ))
         .await;
+        execute(include_str!(
+            "../../../../../../../reference/block-templates/parts.sql"
+        ))
+        .await;
         if state == "customised" {
             execute(include_str!(
                 "../../../../../../../reference/block-templates/customised.sql"
             ))
             .await;
         }
-        execute("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_templates', '1', 'auto')").await;
+        execute("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_templates', '1', 'auto'), ('ext_parts', '1', 'auto')").await;
         hyscribe_db::cache::flush(&config);
         let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+        let (site, cookies, _plugins) =
+            served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
         let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
         let uri = format!(
             "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

@@ -454,8 +454,16 @@ pub fn nonce_tick(now: i64) -> i64 {
     now.div_euclid(43_200) + i64::from(now.rem_euclid(43_200) != 0)
 }
 
-/// `wp_create_nonce( $action )` for the tick, signed with the `nonce` salt.
-pub fn create_nonce(salt: &[u8], tick: i64, action: &str, user: u64, token: &[u8]) -> String {
+/// `wp_create_nonce( $action )` for the tick, signed with the `nonce` salt:
+/// `user` is the user's ID, or for a visitor what `nonce_user_logged_out`
+/// answers in its place.
+pub fn create_nonce(
+    salt: &[u8],
+    tick: i64,
+    action: &str,
+    user: impl std::fmt::Display,
+    token: &[u8],
+) -> String {
     let data = [format!("{tick}|{action}|{user}|").as_bytes(), token].concat();
     hash_hmac_md5(&data, salt)
         .get(20..30)
@@ -470,7 +478,7 @@ pub fn verify_nonce(
     salt: &[u8],
     tick: i64,
     action: &str,
-    user: u64,
+    user: impl std::fmt::Display + Copy,
     token: &[u8],
 ) -> u8 {
     // An empty nonce, which PHP turns down first, never matches either.
@@ -487,6 +495,13 @@ pub fn verify_nonce(
     } else {
         0
     }
+}
+
+/// `hash_hmac( 'sha256', $data, '@' . wp_salt(), true )`: a plugin's
+/// tokens signed with the `auth` salt behind an `@`, as WooCommerce signs
+/// its cart tokens. The salt itself never leaves the host.
+pub fn salt_hmac(data: &[u8], salt: &[u8]) -> Vec<u8> {
+    hmac::<sha2::Sha256>(data, &[b"@", salt].concat(), 64)
 }
 
 #[cfg(test)]

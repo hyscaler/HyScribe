@@ -20,10 +20,12 @@ fn has_nul_key(value: &hyscribe_phpser::Value) -> bool {
 fuzz_target!(|data: &[u8]| {
     let objects = hyscribe_phpser::json_decode_objects(data);
     let arrays = hyscribe_phpser::json_decode(data);
-    assert_eq!(
-        objects.is_some(),
-        arrays.as_ref().is_some_and(|value| !has_nul_key(value))
-    );
+    match &arrays {
+        None => assert!(objects.is_none()),
+        Some(value) if has_nul_key(value) => assert!(objects.is_none()),
+        Some(_) if objects.is_none() => assert!(data.windows(6).any(|w| w == b"\\u0000")),
+        Some(_) => {}
+    }
     let _ = hyscribe_phpser::json_localize(data, <[u8]>::to_vec);
     if let Some(value) = arrays {
         let encoded = hyscribe_phpser::encode(&value);

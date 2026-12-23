@@ -660,6 +660,7 @@ mod tests {
         let allowed = br#"{"a\u0000b":"v","":"e"}"#;
         let decoded = json_decode_objects(allowed).unwrap();
         assert_eq!(json_encode(&decoded).unwrap(), allowed);
+        assert_eq!(json_decode_objects(b"\"\xff\""), None);
         assert_eq!(
             JsonError::INVALID_PROPERTY_NAME.message(),
             "The decoded property name is invalid"
@@ -674,10 +675,10 @@ mod tests {
             json_localize(object, mark).unwrap(),
             br#"{"\u0000k":"[a]","n":{"\u0000x":"b"},"0":{"0":null},"e":{},"l":[]}"#
         );
-        let scalars = br#"{"t":true,"i":2,"f":1.5,"z":null}"#;
+        let scalars = br#"{"t":true,"b":false,"i":2,"f":1.5,"z":null}"#;
         assert_eq!(
             json_localize(scalars, mark).unwrap(),
-            br#"{"t":"[1]","i":"[2]","f":"[1.5]","z":null}"#
+            br#"{"t":"[1]","b":"[]","i":"[2]","f":"[1.5]","z":null}"#
         );
         let list = br#"[true,2,1.5,"<a/b>",null,{"\u0000k":"v"}]"#;
         assert_eq!(
@@ -686,6 +687,7 @@ mod tests {
         );
         assert_eq!(json_localize(b"{", mark), None);
         assert_eq!(json_localize(b"1", mark), None);
+        assert_eq!(json_localize(b"[\"\xff\"]", mark), None);
         assert_eq!(json_localize(br#"{"a":[1e400]}"#, mark), None);
     }
 

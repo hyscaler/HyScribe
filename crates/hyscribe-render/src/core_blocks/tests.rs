@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use hyscribe_model::hooks::{Dispatch, scoped};
 use hyscribe_phpser::json_decode;
 use hyscribe_testkit::unhex;
 
@@ -1349,4 +1351,89 @@ fn avatars_follow_show_avatars_with_filters_attached() {
         default_avatar(&avatar_options(""), b"nobody", "mystery", 32)
     });
     assert!(shown.starts_with(b"<img"));
+}
+
+/// `get_avatar_url()` for a user builds the Gravatar URL from the user's
+/// address and name, and hands the user's ID to avatar filters.
+#[test]
+fn user_avatar_urls_use_the_user_name_and_id() {
+    let options = avatar_options("1");
+    let user = hyscribe_model::User {
+        id: 7,
+        email: b" A@b.test".to_vec(),
+        display_name: b"Ann Example".to_vec(),
+        ..hyscribe_model::User::default()
+    };
+    let base = "https://secure.gravatar.com/avatar";
+    let expected = format!("{base}/{A_B_HASH}?s=24&d=initials&r=g&initials=AE");
+    let plain = user_avatar_url(&options, &user, 24);
+    assert_eq!(String::from_utf8(plain).unwrap(), expected);
+    let (hooked, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || user_avatar_url(&options, &user, 24));
+    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    let (hook, data, args) = &fired[0];
+    assert_eq!(hook, "pre_get_avatar_data");
+    assert_eq!(args[0], Value::Int(7));
+    assert_eq!(data.get_str("force_default"), Some(&Value::Bool(false)));
+}
+
+/// `gravatar_default` turns into `false` in `get_avatar_data()` and drops
+/// the `d` query argument, with filters attached as without.
+#[test]
+fn gravatar_default_clears_the_default_argument_with_filters() {
+    let options = |name: &str| match name {
+        "avatar_default" => Some(b"gravatar_default".to_vec()),
+        "avatar_rating" => Some(b"G".to_vec()),
+        _ => None,
+    };
+    let expected = format!("https://secure.gravatar.com/avatar/{A_B_HASH}?s=24&r=g");
+    let plain = avatar_url(&options, b" A@b.test", b"", 24);
+    assert_eq!(String::from_utf8(plain).unwrap(), expected);
+    let (hooked, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || avatar_url(&options, b" A@b.test", b"", 24));
+    assert_eq!(String::from_utf8(hooked).unwrap(), expected);
+    let (hook, data, _) = &fired[0];
+    assert_eq!(hook, "pre_get_avatar_data");
+    assert_eq!(data.get_str("default"), Some(&Value::Bool(false)));
+}
+
+/// Only a callback on one of the five avatar filters sends avatars through
+/// the hooked path; with none, or another hook, the plain path runs.
+#[test]
+fn avatar_hooks_attach_only_on_the_five_filters() {
+    struct Only(&'static str);
+    impl Dispatch for Only {
+        fn attached(&self, hook: &str) -> bool {
+            hook == self.0
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    assert!(!avatar_hooks::attached());
+    let unrelated: Arc<dyn Dispatch> = Arc::new(Only("the_content"));
+    let user = avatar_user();
+    scoped(&unrelated, || {
+        assert!(!avatar_hooks::attached());
+        // The plain path checks `show_avatars` alone and stops before
+        // reading `avatar_rating`, unlike `avatar_hooks::get_avatar()`.
+        let no_rating = |name: &str| -> Option<Vec<u8>> {
+            assert_ne!(name, "avatar_rating");
+            (name == "show_avatars").then(Vec::new)
+        };
+        assert!(user_avatar(&no_rating, &user, 28).is_empty());
+    });
+    for hook in [
+        "pre_get_avatar",
+        "pre_get_avatar_data",
+        "get_avatar_data",
+        "get_avatar_url",
+        "get_avatar",
+    ] {
+        let one: Arc<dyn Dispatch> = Arc::new(Only(hook));
+        assert!(scoped(&one, avatar_hooks::attached), "{hook}");
+    }
 }

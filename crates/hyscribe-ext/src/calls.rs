@@ -1031,8 +1031,12 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
-/// The most post types, and the most taxonomies, an extension registers.
+/// The most post types an extension registers.
 const MAX_TYPES: usize = 64;
+
+/// A shop may register a taxonomy, a rule and a query var per attribute.
+/// Each list has its own allowance.
+const MAX_ATTRIBUTES: usize = 1024;
 
 /// The longest rewrite slug or archive slug of a post type or taxonomy.
 const MAX_SLUG: usize = 128;
@@ -1186,18 +1190,21 @@ fn register_taxonomy(
         args,
     };
     if let Some(kept) = registered
-        .taxonomies
-        .iter_mut()
-        .find(|kept| kept.name == taxonomy.name)
+        .taxonomy_positions
+        .get(&taxonomy.name)
+        .and_then(|&at| registered.taxonomies.get_mut(at))
     {
         *kept = taxonomy;
         return Ok(());
     }
-    if registered.taxonomies.len() >= MAX_TYPES {
-        return Err(SdkError::Invalid(
-            "an extension registers at most 64 taxonomies".into(),
-        ));
+    if registered.taxonomies.len() >= MAX_ATTRIBUTES {
+        return Err(SdkError::Invalid(format!(
+            "an extension registers at most {MAX_ATTRIBUTES} taxonomies"
+        )));
     }
+    registered
+        .taxonomy_positions
+        .insert(taxonomy.name.clone(), registered.taxonomies.len());
     registered.taxonomies.push(taxonomy);
     registered.order.push(Registered::Taxonomy);
     Ok(())
@@ -1672,10 +1679,10 @@ fn own_taxonomy(
 ) -> Result<(OwnTaxonomy, String), SdkError> {
     state.grants.taxonomy(name).map_err(denied)?;
     let registered = registered(shared, me);
-    let taxonomy = registered
-        .into_iter()
-        .flat_map(|registered| &registered.taxonomies)
-        .find(|taxonomy| taxonomy.name == name);
+    let taxonomy = registered.and_then(|registered| {
+        let at = registered.taxonomy_positions.get(name)?;
+        registered.taxonomies.get(*at)
+    });
     let taxonomy = taxonomy.ok_or(SdkError::Invalid(
         "a taxonomy the extension registered".into(),
     ))?;
@@ -2863,9 +2870,6 @@ fn route_args(args: &Value) -> Result<(), SdkError> {
     Ok(())
 }
 
-/// The rewrite rules an extension may add, and its query vars.
-const MAX_RULES: usize = 128;
-
 /// The endpoints an extension may add, and its rewrite tags (SDK 0.9).
 const MAX_ENDPOINTS: usize = 32;
 
@@ -2911,8 +2915,8 @@ fn add_rule(
         return invalid("a rule's query is index.php? and query vars, of at most 1024 bytes");
     }
     let registered = state.registering()?;
-    if registered.rules.len() >= MAX_RULES {
-        return invalid("an extension adds at most 128 rules");
+    if registered.rules.len() >= MAX_ATTRIBUTES {
+        return invalid(&format!("an extension adds at most {MAX_ATTRIBUTES} rules"));
     }
     registered.rules.push(Rule { regex, query, top });
     registered.order.push(Registered::Rule);
@@ -2934,13 +2938,15 @@ fn name_byte(b: u8) -> bool {
 
 /// `$wp->add_query_var( $name )`: a name once, at most 128 of them.
 fn query_var_added(registered: &mut Registrations, name: &str) -> Result<(), SdkError> {
-    if registered.query_vars.iter().any(|seen| seen == name) {
+    if registered.query_var_names.contains(name) {
         return Ok(());
     }
-    if registered.query_vars.len() >= MAX_RULES {
-        let why = "an extension adds at most 128 query vars";
-        return Err(SdkError::Invalid(why.into()));
+    if registered.query_vars.len() >= MAX_ATTRIBUTES {
+        return Err(SdkError::Invalid(format!(
+            "an extension adds at most {MAX_ATTRIBUTES} query vars"
+        )));
     }
+    registered.query_var_names.insert(name.into());
     registered.query_vars.push(name.into());
     Ok(())
 }

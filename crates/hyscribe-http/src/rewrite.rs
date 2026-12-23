@@ -4,12 +4,13 @@
 //! in `hyscribe_render::rewrite_rules`) compiled, and `WP::parse_request()`'s
 //! matching of a request's path against them.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{Site, lossy, page_exists};
 use hyscribe_db::DbError;
 use hyscribe_ext::Rewritten;
-use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
+use hyscribe_phpser::{Captures, Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::Permalinks;
 pub(crate) use hyscribe_render::rewrite_rules::{
     AddedRule, Endpoint, Registered, Settings, Tag, page_by_path, page_by_path_of, page_path,
@@ -55,11 +56,14 @@ pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
 impl Rewriter {
     /// A rewriter with plain permalinks and the extensions' types.
     pub(crate) fn of_types(post_types: Vec<PostType>, taxonomies: Vec<Taxonomy>) -> Rewriter {
-        Rewriter {
+        let mut rewriter = Rewriter {
             post_types,
-            taxonomies,
             ..Rewriter::default()
+        };
+        for taxonomy in taxonomies {
+            rewriter.add_taxonomy(taxonomy);
         }
+        rewriter
     }
 }
 
@@ -75,6 +79,38 @@ pub(crate) struct Rewriter {
     /// The extensions' post types and taxonomies, in the order registered.
     pub(crate) post_types: Vec<PostType>,
     pub(crate) taxonomies: Vec<Taxonomy>,
+    taxonomy_positions: HashMap<String, usize>,
+    /// The regexes the extensions wrote themselves, whose matching shares
+    /// one budget of steps in a request.
+    added: HashSet<String>,
+}
+
+/// The steps the extensions' own rules may take together matching one
+/// request: past it they match nothing, as a pattern past its own limit
+/// matches nothing, and core's rules go on.
+const ADDED_RULE_STEPS: usize = 1_000_000;
+
+/// The captures of the first of `raw` and `decoded` that `pattern` matches,
+/// each with the subject it matched. A pattern the extensions wrote spends
+/// from `budget`.
+fn first_match<'a>(
+    pattern: &Pattern,
+    own: bool,
+    budget: &mut usize,
+    subjects: [&'a [u8]; 2],
+) -> Option<(&'a [u8], Captures)> {
+    if own && *budget == 0 {
+        return None;
+    }
+    subjects.into_iter().find_map(|subject| {
+        let (found, steps) = if own {
+            pattern.captures_within(subject, *budget)
+        } else {
+            (pattern.captures(subject), 0)
+        };
+        *budget = budget.saturating_sub(steps);
+        found.map(|captures| (subject, captures))
+    })
 }
 
 /// The rule of the random base (`random/?$`), which `random_rewrite_rules()`
@@ -101,7 +137,10 @@ impl Rewriter {
         for registered in settings.registered {
             match registered {
                 Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
-                Registered::Taxonomy(taxonomy) => rewriter.taxonomies.push(taxonomy.clone()),
+                Registered::Taxonomy(taxonomy) => rewriter.add_taxonomy(taxonomy.clone()),
+                Registered::Rule(rule) => {
+                    rewriter.added.insert(rule.regex.clone());
+                }
                 _ => {}
             }
         }
@@ -114,11 +153,15 @@ impl Rewriter {
         types.find(|kind| kind.name == name && kind.viewable())
     }
 
+    fn add_taxonomy(&mut self, taxonomy: Taxonomy) {
+        self.taxonomy_positions
+            .insert(taxonomy.name.clone(), self.taxonomies.len());
+        self.taxonomies.push(taxonomy);
+    }
+
     /// An extension's taxonomy, by name.
     pub(crate) fn taxonomy(&self, name: &str) -> Option<&Taxonomy> {
-        self.taxonomies
-            .iter()
-            .find(|taxonomy| taxonomy.name == name)
+        self.taxonomies.get(*self.taxonomy_positions.get(name)?)
     }
 
     /// The query vars the extensions' post types and taxonomies add:
@@ -289,6 +332,7 @@ pub(crate) async fn parse_request(
     let empty = |s: &str| s.is_empty() || s == "0";
     if !empty(&requested_path) {
         let mut request_match = requested_path.clone();
+        let mut budget = ADDED_RULE_STEPS;
         for (regex, pattern, query) in &rewriter.rules {
             if !requested_file.is_empty()
                 && regex.starts_with(&requested_file)
@@ -298,10 +342,8 @@ pub(crate) async fn parse_request(
             }
             let raw = request_match.as_bytes();
             let decoded = urldecode(raw);
-            let Some((subject, captures)) = pattern
-                .captures(raw)
-                .map(|c| (raw, c))
-                .or_else(|| pattern.captures(&decoded).map(|c| (&decoded[..], c)))
+            let own = rewriter.added.contains(regex);
+            let Some((subject, captures)) = first_match(pattern, own, &mut budget, [raw, &decoded])
             else {
                 continue;
             };
@@ -407,7 +449,7 @@ impl Parsed {
     /// The query vars the path gives, where the request's query does not
     /// set them: the rule's public ones and those `added`, term names with
     /// their spaces back as '+', and `error=404` when no rule matched.
-    pub(crate) fn query_vars(&self, added: &[String]) -> Vec<(String, Vec<u8>)> {
+    pub(crate) fn query_vars(&self, added: &HashSet<String>) -> Vec<(String, Vec<u8>)> {
         let mut vars: Vec<(String, Vec<u8>)> = self
             .vars
             .iter()
@@ -531,7 +573,7 @@ mod tests {
             let get: Vec<String> = ours.iter().map(|(k, _)| k.clone()).collect();
             ours.extend(
                 parsed
-                    .query_vars(&[])
+                    .query_vars(&HashSet::new())
                     .into_iter()
                     .filter(|(k, _)| !get.contains(k)),
             );
@@ -604,7 +646,7 @@ mod tests {
             ..Parsed::default()
         };
         assert_eq!(
-            parsed.query_vars(&[]),
+            parsed.query_vars(&HashSet::new()),
             [
                 ("category_name".to_string(), b"a+b".to_vec()),
                 ("name".to_string(), b"a b".to_vec())
@@ -884,6 +926,78 @@ mod tests {
         assert_eq!(query(&dated, &format!("([0-9]{{4}})/ext-md{ep}")), None);
     }
 
+    #[test]
+    fn the_extensions_rules_share_one_budget_of_steps() {
+        let subject = "a".repeat(28);
+        let subjects = [subject.as_bytes(); 2];
+        let ordinary = Pattern::new("a+$").unwrap();
+        let mut budget = ADDED_RULE_STEPS;
+        let (matched, captures) = first_match(&ordinary, true, &mut budget, subjects).unwrap();
+        assert_eq!((matched, captures[0]), (subject.as_bytes(), Some((0, 28))));
+        assert!(budget > ADDED_RULE_STEPS - 1000);
+        // A thousand patterns that backtrack to their limits take it all.
+        let mut spent = Vec::new();
+        for n in 0..1024 {
+            let pattern = Pattern::new(&format!("(a+)+b{n}")).unwrap();
+            assert!(first_match(&pattern, true, &mut budget, subjects).is_none());
+            spent.push(budget);
+        }
+        assert_eq!(spent[1023], 0);
+        assert!(spent[0] < ADDED_RULE_STEPS - 1000);
+        // Past it their rules match nothing, even a plain one; core's go on.
+        assert!(first_match(&ordinary, true, &mut budget, subjects).is_none());
+        assert!(first_match(&ordinary, false, &mut budget, subjects).is_some());
+        assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn a_shop_can_route_by_its_last_attribute() {
+        let product = ["product".to_string()];
+        let mut registered = Vec::new();
+        for n in 0..1024 {
+            let name = format!("pa_{n}");
+            let taxonomy = Taxonomy::registered(&name, &product, &Value::Null);
+            registered.push(Registered::Taxonomy(taxonomy));
+            registered.push(Registered::Rule(AddedRule {
+                regex: format!("attr-{n}/?$"),
+                query: format!("index.php?{name}=blue"),
+                top: true,
+            }));
+        }
+        let rewriter = Rewriter::new(&Settings {
+            registered: &registered,
+            structure: "/%postname%/",
+            ..Settings::default()
+        });
+        let added: HashSet<_> = rewriter.type_query_vars().cloned().collect();
+        assert_eq!(added.len(), 1024);
+        assert_eq!(rewriter.taxonomy("pa_1023").unwrap().object_types, product);
+        assert!(rewriter.taxonomy("pa_1024").is_none());
+        let parsed = Parsed {
+            vars: vec![
+                ("pa_1023".into(), b"blue".to_vec()),
+                ("pa_1024".into(), b"red".to_vec()),
+            ],
+            ..Parsed::default()
+        };
+        assert_eq!(
+            parsed.query_vars(&added),
+            [("pa_1023".into(), b"blue".to_vec())]
+        );
+        let query = |pattern: &str| {
+            rewriter
+                .rules
+                .iter()
+                .find(|(regex, _, _)| regex == pattern)
+                .map(|(_, _, query)| query.as_str())
+        };
+        assert_eq!(query("attr-1023/?$"), Some("index.php?pa_1023=blue"));
+        assert_eq!(
+            query("pa_1023/([^/]+)/?$"),
+            Some("index.php?pa_1023=$matches[1]")
+        );
+    }
+
     /// Every setup of `reference/rewrite/golden.sh`.
     #[test]
     fn rules_match_php() {
@@ -909,7 +1023,7 @@ mod tests {
             assert_eq!(ours, expected, "{head}");
             setups += 1;
         }
-        assert_eq!(setups, 16);
+        assert_eq!(setups, 20);
         assert!(rules(&Settings::default()).is_empty());
         let under = rules(&Settings {
             structure: "/%postname%/",

@@ -154,7 +154,8 @@ impl<'a> Reads<'a> {
             primed.entry(id).or_default().meta.push((key, value));
         }
         for (id, taxonomy, term) in self.wait(self.site.db.objects_terms(&ids)) {
-            primed.entry(id).or_default().terms.push((taxonomy, term));
+            let post = primed.entry(id).or_default();
+            post.terms.entry(taxonomy).or_default().push(term);
         }
         self.primed.borrow_mut().extend(primed);
     }
@@ -181,8 +182,7 @@ impl<'a> Reads<'a> {
     fn primed_terms(&self, post_id: u64, taxonomy: &str) -> Option<Vec<Term>> {
         let primed = self.primed.borrow();
         let terms = &primed.get(&post_id)?.terms;
-        let of = terms.iter().filter(|(t, _)| t == taxonomy);
-        Some(of.map(|(_, term)| term.clone()).collect())
+        Some(terms.get(taxonomy).cloned().unwrap_or_default())
     }
 
     /// `key`'s entry in `cache`, read with `read` the first time.
@@ -205,7 +205,7 @@ impl<'a> Reads<'a> {
 #[derive(Default)]
 struct Primed {
     meta: Vec<(Vec<u8>, Vec<u8>)>,
-    terms: Vec<(String, Term)>,
+    terms: HashMap<String, Vec<Term>>,
 }
 
 impl Reads<'_> {
@@ -253,6 +253,10 @@ impl RenderSite for Reads<'_> {
 
     fn taxonomies(&self) -> &[hyscribe_render::types::Taxonomy] {
         &self.site.rewriter.taxonomies
+    }
+
+    fn registered_taxonomy(&self, name: &str) -> Option<&hyscribe_render::types::Taxonomy> {
+        self.site.rewriter.taxonomy(name)
     }
 
     fn update_post_meta(&self, post_id: u64, key: &str, value: &[u8]) {

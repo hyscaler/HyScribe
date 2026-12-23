@@ -501,7 +501,7 @@ async fn other_case(
                 .map_err(boxed)?;
         }
         "user-login" => {
-            crate::users::update_login(write, 1, b"oracle-admin")
+            crate::users::update_login(write, 1, b"oracle-admin", || Ok(()))
                 .await
                 .map_err(boxed)?;
         }

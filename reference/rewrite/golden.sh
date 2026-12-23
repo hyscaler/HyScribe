@@ -42,5 +42,9 @@ done <<'SETUPS'
 /%monthnum%/%day%/%year%/%post_id%/|||
 /%year%/%monthnum%/%day%/%hour%/%minute%/%second%/|||
 /%pagename%/|||
+/50%/%postname%/|||
+/%%postname%/|||
+/%é/%postname%/|||
+/%postname%/|%e3%82%ab||
 SETUPS
 wc -l "$OUT" "$LINKS"

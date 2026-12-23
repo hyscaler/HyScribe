@@ -182,7 +182,7 @@ fn links_match_php() {
         }
         assert_eq!(ours, expected, "{head}");
     }
-    assert_eq!(lines, 1072);
+    assert_eq!(lines, 1340);
 }
 
 /// Without pretty permalinks the comments feed of an attachment with no
@@ -237,6 +237,11 @@ fn plain_permalinks_have_no_pretty_links() {
     assert!(!Permalinks::new("/abcde.php/%postname%/", "", "").index());
     assert_eq!(tokens("/%year"), Vec::<&str>::new());
     assert_eq!(tokens("%%y%/%a%"), ["%%y%", "%a%"]);
+    // PCRE reads bytes, and its '.' is not a newline.
+    assert_eq!(tokens("/%\u{e9}/%a%"), ["%\u{e9}/%"]);
+    assert_eq!(tokens("%a\n%b%"), ["%b%"]);
+    assert_eq!(tokens("%\n%a%"), ["%a%"]);
+    assert_eq!(tokens("50%/%a%/"), ["%/%"]);
     assert_eq!(strip_paging("x/page/"), "x/page/");
     assert_eq!(strip_paging("x/page//"), "x/page//");
     // Attachments and types core does not register keep their plain link,

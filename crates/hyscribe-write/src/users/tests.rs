@@ -9,6 +9,8 @@ use crate::tests::{
     admin, check, connection, fails_at_each_step, nothing, rolled_back, text, writer,
 };
 
+const NOOP: fn() -> std::io::Result<()> = || Ok(());
+
 fn some(text: &str) -> Option<Vec<u8>> {
     Some(text.as_bytes().to_vec())
 }
@@ -883,25 +885,25 @@ async fn changes_a_login_as_php_does() {
             (1, "ADMIN", "existing_user_login"),
         ];
         for (id, login, code) in refusals {
-            let changed = update_login(write, id, login.as_bytes()).await;
+            let changed = update_login(write, id, login.as_bytes(), NOOP).await;
             assert!(refused(changed, code), "{login}");
         }
         // Three characters and sixty, counted as characters.
         let caf = "caf\u{e9}".repeat(15);
         assert!(refused(
-            update_login(write, 1, caf.as_bytes()).await,
+            update_login(write, 1, caf.as_bytes(), NOOP).await,
             "invalid_username"
         ));
-        assert!(!update_login(write, 1, b"admin").await.unwrap());
+        assert!(!update_login(write, 1, b"admin", NOOP).await.unwrap());
         let author = UserData {
             user_nicename: some("kept"),
             display_name: some("Kept Name"),
             ..new_user("oracle-old")
         };
         let author = insert_ok(write, author).await;
-        assert!(update_login(write, author, b"abc").await.unwrap());
+        assert!(update_login(write, author, b"abc", NOOP).await.unwrap());
         assert!(
-            update_login(write, 1, "a".repeat(60).as_bytes())
+            update_login(write, 1, "a".repeat(60).as_bytes(), NOOP)
                 .await
                 .unwrap()
         );
@@ -1011,7 +1013,7 @@ async fn a_login_the_filter_lists_is_refused() {
             std::sync::Arc::new(Illegal(answer));
         rolled_back(async |write| {
             let changed = hyscribe_model::hooks::within(Some(dispatch), async {
-                update_login(write, 1, login.as_bytes()).await
+                update_login(write, 1, login.as_bytes(), NOOP).await
             })
             .await;
             match code {
@@ -1024,10 +1026,87 @@ async fn a_login_the_filter_lists_is_refused() {
 }
 
 #[tokio::test]
+async fn only_a_changed_login_ends_its_users_sessions_in_the_write() {
+    rolled_back(async |write| {
+        let key = "session_tokens";
+        let other = insert_ok(write, new_user("oracle-other")).await;
+        for id in [1, 1, other] {
+            write
+                .add_meta(Meta::User, id, key, Some(b"a:0:{}"))
+                .await
+                .unwrap();
+        }
+        assert!(!update_login(write, 1, b"admin", NOOP).await.unwrap());
+        assert!(refused(
+            update_login(write, 1, b"ab", NOOP).await,
+            "user_login_too_short"
+        ));
+        assert_eq!(write.meta_ids(Meta::User, 1, key).await.unwrap().len(), 2);
+        assert!(update_login(write, 1, b"oracle-new", NOOP).await.unwrap());
+        assert!(write.meta_ids(Meta::User, 1, key).await.unwrap().is_empty());
+        assert_eq!(
+            write.meta_ids(Meta::User, other, key).await.unwrap().len(),
+            1
+        );
+    })
+    .await;
+}
+
+/// What `profile_update` and the ending of the caller's sessions did, in
+/// the order they ran.
+struct Ran(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl hyscribe_model::hooks::Dispatch for Ran {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "profile_update"
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {
+        self.0.lock().unwrap().push("profile_update");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profile_update_fires_only_once_the_sessions_ended() {
+    for (ends, ran) in [(true, vec!["end", "profile_update"]), (false, vec!["end"])] {
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Ran(log.clone()));
+        rolled_back(async |write| {
+            let end = || {
+                log.lock().unwrap().push("end");
+                if ends {
+                    Ok(())
+                } else {
+                    Err(std::io::ErrorKind::Other.into())
+                }
+            };
+            let done = hyscribe_model::hooks::within(Some(dispatch), async {
+                update_login(write, 1, b"oracle-new", end).await
+            })
+            .await;
+            assert_eq!(done.is_ok(), ends);
+            assert!(ends || matches!(done, Err(Error::Sessions(_))));
+        })
+        .await;
+        assert_eq!(*log.lock().unwrap(), ran);
+    }
+}
+
+#[tokio::test]
 async fn login_changes_return_each_database_error() {
-    let setup = async |write: &mut Write<'_>| insert_ok(write, new_user("oracle-change")).await;
+    let setup = async |write: &mut Write<'_>| {
+        let id = insert_ok(write, new_user("oracle-change")).await;
+        write
+            .add_meta(Meta::User, id, "session_tokens", Some(b"a:0:{}"))
+            .await
+            .unwrap();
+        id
+    };
     fails_at_each_step(setup, async |write, id| {
-        update_login(write, id, b"oracle-changed").await?;
+        update_login(write, id, b"oracle-changed", NOOP).await?;
         Ok(())
     })
     .await;
@@ -1048,7 +1127,11 @@ async fn a_following_nicename_is_made_as_a_new_user_s() {
             ("Bob Smith@x.com", "bob-smithx-com"),
             ("Oracle-Plain", "bob-smithx-com"),
         ] {
-            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            assert!(
+                update_login(write, id, login.as_bytes(), NOOP)
+                    .await
+                    .unwrap()
+            );
             let (_, row) = write.user(id).await.unwrap().unwrap();
             assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
         }
@@ -1057,13 +1140,17 @@ async fn a_following_nicename_is_made_as_a_new_user_s() {
             ("oracle-b", "Oracle-B2", "oracle-b2"),
         ] {
             let id = insert_ok(write, new_user(from)).await;
-            assert!(update_login(write, id, login.as_bytes()).await.unwrap());
+            assert!(
+                update_login(write, id, login.as_bytes(), NOOP)
+                    .await
+                    .unwrap()
+            );
             let (_, row) = write.user(id).await.unwrap().unwrap();
             assert_eq!(row.nicename, nicename.as_bytes(), "{login}");
         }
         // Nothing is left of it: refused, unless the nicename stays.
         let id = insert_ok(write, new_user("oracle-c")).await;
-        let empty = update_login(write, id, b"@@@").await;
+        let empty = update_login(write, id, b"@@@", NOOP).await;
         assert!(refused(empty, "empty_user_nicename"));
         assert_eq!(write.user(id).await.unwrap().unwrap().0, b"oracle-c");
         let kept = UserData {
@@ -1071,7 +1158,7 @@ async fn a_following_nicename_is_made_as_a_new_user_s() {
             ..new_user("oracle-d")
         };
         let id = insert_ok(write, kept).await;
-        assert!(update_login(write, id, b"@@@").await.unwrap());
+        assert!(update_login(write, id, b"@@@", NOOP).await.unwrap());
         assert_eq!(write.user(id).await.unwrap().unwrap().1.nicename, b"kept");
     })
     .await;

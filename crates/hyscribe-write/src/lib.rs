@@ -47,6 +47,8 @@ pub enum Error {
     Unported(&'static str),
     /// The kernel's random source failed, so no password was hashed.
     Random(std::io::Error),
+    /// The sessions of a user could not be ended.
+    Sessions(std::io::Error),
 }
 
 impl From<DbError> for Error {

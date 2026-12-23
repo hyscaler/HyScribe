@@ -612,17 +612,29 @@ async fn update(steps: &mut Steps<'_, '_, Error>, data: &UserData) -> Result<Upd
 /// `illegal_user_logins` filter's list and no user's yet, as the database
 /// compares names. Their nicename and display name follow where they were
 /// the old login, the nicename as `wp_insert_user()` makes one of a login,
-/// where the plugin stores the login as it is. Then [`PROFILE_UPDATE`] fires, given the user before and
-/// `ID` and `user_login`. Whether it changed: not when the login is the
-/// user's own already. The caller ends the sessions of a user it changed,
-/// which the old login signed.
-pub async fn update_login(write: &mut Write<'_>, id: u64, login: &[u8]) -> Result<bool, Error> {
+/// where the plugin stores the login as it is. A change ends the user's
+/// WordPress sessions, then `end_sessions` ends the ones the caller keeps;
+/// only then [`PROFILE_UPDATE`] fires, as after the meta of
+/// `wp_insert_user()`, given the user before and `ID` and `user_login`, so a
+/// failure leaves no action run. Whether it changed: not when the login is
+/// the user's own already.
+pub async fn update_login(
+    write: &mut Write<'_>,
+    id: u64,
+    login: &[u8],
+    end_sessions: impl FnOnce() -> std::io::Result<()>,
+) -> Result<bool, Error> {
     let mut steps = Steps::new(write);
-    let renamed = rename(&mut steps, id, login).await;
+    let renamed = rename(&mut steps, id, login, end_sessions).await;
     steps.finish(renamed)
 }
 
-async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Result<bool, Error> {
+async fn rename(
+    steps: &mut Steps<'_, '_, Error>,
+    id: u64,
+    login: &[u8],
+    end_sessions: impl FnOnce() -> std::io::Result<()>,
+) -> Result<bool, Error> {
     let found = step!(steps, user(id));
     let Some((old, row)) = &found else {
         return Err(Error::Refused("invalid_user_id"));
@@ -658,6 +670,13 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
         ("ID".to_string(), Value::Int(id.cast_signed())),
         ("user_login".to_string(), Value::String(login.to_vec())),
     ];
+    let end = async |w: &mut Write<'_>| {
+        delete_metadata(w, Meta::User, id, "session_tokens", &Value::Null, false).await
+    };
+    steps.run(end).await;
+    steps
+        .run(async |_| end_sessions().map_err(Error::Sessions))
+        .await;
     profile_update(steps, id, before, raw).await;
     Ok(true)
 }

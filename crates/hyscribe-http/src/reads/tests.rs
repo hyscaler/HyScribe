@@ -59,6 +59,7 @@ async fn a_query_primes_its_posts_meta_and_terms() {
         for post in &posts {
             let one = reads.wait(site.db.post_terms(post.id, "category"));
             assert_eq!(RenderSite::post_terms(&reads, post.id, "category"), one);
+            assert!(RenderSite::post_terms(&reads, post.id, "pa_colour").is_empty());
             let one = reads.wait(site.db.post_meta(post.id, "_wp_page_template"));
             assert_eq!(
                 RenderSite::post_meta(&reads, post.id, "_wp_page_template"),

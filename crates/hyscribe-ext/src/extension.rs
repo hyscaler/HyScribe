@@ -3,7 +3,7 @@
 //! A loaded extension: its component linked once into an `InstancePre`,
 //! what its `init` registered, and its fault record.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -419,6 +419,7 @@ pub(crate) struct Registrations {
     pub(crate) hooks: Vec<Hook>,
     pub(crate) post_types: Vec<(String, Value)>,
     pub(crate) taxonomies: Vec<Taxonomy>,
+    pub(crate) taxonomy_positions: HashMap<String, usize>,
     pub(crate) meta: Vec<MetaKey>,
     pub(crate) routes: Vec<Route>,
     pub(crate) shortcodes: Vec<(String, u32)>,
@@ -435,6 +436,7 @@ pub(crate) struct Registrations {
     /// registered in.
     pub(crate) order: Vec<Registered>,
     pub(crate) query_vars: Vec<String>,
+    pub(crate) query_var_names: HashSet<String>,
     /// The image sizes it added (SDK 0.8).
     pub(crate) image_sizes: Vec<AddedSize>,
     /// The block templates it registered (SDK 0.9).
@@ -687,6 +689,7 @@ impl Prepared {
             registered: Registrations {
                 block_templates,
                 block_template_parts,
+                query_var_names: HashSet::new(),
                 ..state.registered
             },
             block_types,
@@ -810,8 +813,7 @@ impl Extension {
                 .post_types
                 .iter()
                 .any(|(own, _)| own == name)
-        }) || taxonomy
-            .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+        }) || taxonomy.is_some_and(|name| self.registered.taxonomy_positions.contains_key(name))
             || self.grants.takes_page(queried)
     }
 

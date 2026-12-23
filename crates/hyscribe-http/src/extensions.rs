@@ -1892,19 +1892,29 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    /// The login's change, then every session of the user it changed ends;
-    /// refused where there are no sessions to end, in cron and `uninstall`.
+    /// The login and WordPress sessions change together. HyScribe's own
+    /// sessions are files (ADR 0011). If removal fails, undo the change
+    /// even inside an action or a transaction the extension may commit.
     fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
         self.writes_user()?;
         let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
         let login = login.as_bytes().to_vec();
-        let changed = self.ask(Box::new(move |write| {
-            Box::pin(async move { refused(update_login(write, id, &login).await) })
-        }))?;
-        if changed == Ok(true) {
-            sessions.destroy_all(id).map_err(failed)?;
-        }
-        Ok(changed.map(|_| id))
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                write.savepoint().await?;
+                let end = || sessions.destroy_all(id);
+                let changed = match update_login(write, id, &login, end).await {
+                    Err(hyscribe_write::Error::Sessions(err)) => {
+                        write.rollback_to().await?;
+                        return Ok(Err(err));
+                    }
+                    done => refused(done)?,
+                };
+                write.release().await?;
+                Ok::<_, hyscribe_write::Error>(Ok(changed.map(|_| id)))
+            })
+        }))?
+        .map_err(failed)
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {

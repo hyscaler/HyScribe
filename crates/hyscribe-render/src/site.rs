@@ -272,6 +272,11 @@ pub trait Site {
         &[]
     }
 
+    /// A registered taxonomy by name, for term links.
+    fn registered_taxonomy(&self, name: &str) -> Option<&crate::types::Taxonomy> {
+        self.taxonomies().iter().find(|t| t.name == name)
+    }
+
     /// Where embeds may fetch from: nowhere, as sites without a
     /// client fetch nothing.
     fn embed_hosts(&self) -> &EmbedHosts {

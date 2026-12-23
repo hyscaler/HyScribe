@@ -1086,3 +1086,275 @@ pagenum_link /2026/?x=1 1	http://127.0.0.1:8081/2026/?x=1
 pagenum_link /2026/?x=1 2	http://127.0.0.1:8081/2026/page/2/?x=1
 pagenum_link /index.php/hello-world/ 1	http://127.0.0.1:8081/hello-world/
 pagenum_link /index.php/hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+setup	/50%/%postname%/			
+permalink post 1	http://127.0.0.1:8081/50%/hello-world/
+permalink page 2	http://127.0.0.1:8081/sample-page/
+permalink draft page 3	http://127.0.0.1:8081/?page_id=3
+permalink future post	http://127.0.0.1:8081/?p=7
+permalink draft post	http://127.0.0.1:8081/?p=8
+permalink private post	http://127.0.0.1:8081/?p=9
+permalink nameless published	http://127.0.0.1:8081/50%/
+permalink unicode post	http://127.0.0.1:8081/50%/%e2%82%ac-price/
+permalink child page	http://127.0.0.1:8081/sample-page/child/
+post_comments_feed_link post 1	http://127.0.0.1:8081/50%/hello-world/feed/
+post_comments_feed_link post 1 atom	http://127.0.0.1:8081/50%/hello-world/feed/atom/
+post_comments_feed_link page 2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link page 2 rss2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link unattached 13	http://127.0.0.1:8081/feed/?attachment_id=13
+post_comments_feed_link unattached 13 atom	http://127.0.0.1:8081/feed/atom/?attachment_id=13
+term_link category 1	http://127.0.0.1:8081/50category/uncategorized/
+term_link tag	http://127.0.0.1:8081/50tag/a-tag/
+term_link tag child	http://127.0.0.1:8081/50tag/a-child-tag/
+term_link format	http://127.0.0.1:8081/50type/aside/
+term_feed_link category 1	http://127.0.0.1:8081/50category/uncategorized/feed/
+term_feed_link category 1 atom	http://127.0.0.1:8081/50category/uncategorized/feed/atom/
+year_link 2026	http://127.0.0.1:8081/502026/
+month_link 2026 3	http://127.0.0.1:8081/502026/03/
+day_link 2026 3 7	http://127.0.0.1:8081/502026/03/07/
+feed_link 	http://127.0.0.1:8081/feed/
+feed_link rss2	http://127.0.0.1:8081/feed/
+feed_link atom	http://127.0.0.1:8081/feed/atom/
+feed_link rdf	http://127.0.0.1:8081/feed/rdf/
+feed_link comments_rss2	http://127.0.0.1:8081/comments/feed/
+feed_link comments_atom	http://127.0.0.1:8081/comments/feed/atom/
+search_link hello	http://127.0.0.1:8081/search/hello/
+search_feed_link hello	http://127.0.0.1:8081/search/hello/feed/rss2/
+search_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/
+search_comments_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/?withcomments=1
+search_link a b/c	http://127.0.0.1:8081/search/a+b/c/
+search_feed_link a b/c	http://127.0.0.1:8081/search/a+b/c/feed/rss2/
+search_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/
+search_comments_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/?withcomments=1
+search_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/
+search_feed_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/feed/rss2/
+search_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/
+search_comments_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/?withcomments=1
+author_posts_url 1	http://127.0.0.1:8081/50author/admin/
+author_feed_link 1	http://127.0.0.1:8081/50author/admin/feed/
+post_embed_url post 1	http://127.0.0.1:8081/50%/hello-world/embed/
+post_embed_url page 2	http://127.0.0.1:8081/sample-page/embed/
+trackback_url post 1	http://127.0.0.1:8081/50%/hello-world/trackback/
+sitemap_url index	http://127.0.0.1:8081/wp-sitemap.xml
+sitemap_url posts post 2	http://127.0.0.1:8081/wp-sitemap-posts-post-2.xml
+sitemap_url taxonomies category	http://127.0.0.1:8081/wp-sitemap-taxonomies-category-1.xml
+sitemap_url users	http://127.0.0.1:8081/wp-sitemap-users-1.xml
+rest_url /	http://127.0.0.1:8081/wp-json/
+rest_url /wp/v2/posts/1	http://127.0.0.1:8081/wp-json/wp/v2/posts/1
+pagenum_link / 1	http://127.0.0.1:8081/
+pagenum_link / 2	http://127.0.0.1:8081/page/2/
+pagenum_link /hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+pagenum_link /category/uncategorized/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /category/uncategorized/page/3/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/page/3/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /?s=a&paged=2 1	http://127.0.0.1:8081/?s=a
+pagenum_link /?s=a&paged=2 2	http://127.0.0.1:8081/page/2/?s=a
+pagenum_link /2026/?x=1 1	http://127.0.0.1:8081/2026/?x=1
+pagenum_link /2026/?x=1 2	http://127.0.0.1:8081/2026/page/2/?x=1
+pagenum_link /index.php/hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /index.php/hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+setup	/%%postname%/			
+permalink post 1	http://127.0.0.1:8081/%hello-world/
+permalink page 2	http://127.0.0.1:8081/sample-page/
+permalink draft page 3	http://127.0.0.1:8081/?page_id=3
+permalink future post	http://127.0.0.1:8081/?p=7
+permalink draft post	http://127.0.0.1:8081/?p=8
+permalink private post	http://127.0.0.1:8081/?p=9
+permalink nameless published	http://127.0.0.1:8081/%/
+permalink unicode post	http://127.0.0.1:8081/%%e2%82%ac-price/
+permalink child page	http://127.0.0.1:8081/sample-page/child/
+post_comments_feed_link post 1	http://127.0.0.1:8081/%hello-world/feed/
+post_comments_feed_link post 1 atom	http://127.0.0.1:8081/%hello-world/feed/atom/
+post_comments_feed_link page 2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link page 2 rss2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link unattached 13	http://127.0.0.1:8081/feed/?attachment_id=13
+post_comments_feed_link unattached 13 atom	http://127.0.0.1:8081/feed/atom/?attachment_id=13
+term_link category 1	http://127.0.0.1:8081/category/uncategorized/
+term_link tag	http://127.0.0.1:8081/tag/a-tag/
+term_link tag child	http://127.0.0.1:8081/tag/a-child-tag/
+term_link format	http://127.0.0.1:8081/type/aside/
+term_feed_link category 1	http://127.0.0.1:8081/category/uncategorized/feed/
+term_feed_link category 1 atom	http://127.0.0.1:8081/category/uncategorized/feed/atom/
+year_link 2026	http://127.0.0.1:8081/2026/
+month_link 2026 3	http://127.0.0.1:8081/2026/03/
+day_link 2026 3 7	http://127.0.0.1:8081/2026/03/07/
+feed_link 	http://127.0.0.1:8081/feed/
+feed_link rss2	http://127.0.0.1:8081/feed/
+feed_link atom	http://127.0.0.1:8081/feed/atom/
+feed_link rdf	http://127.0.0.1:8081/feed/rdf/
+feed_link comments_rss2	http://127.0.0.1:8081/comments/feed/
+feed_link comments_atom	http://127.0.0.1:8081/comments/feed/atom/
+search_link hello	http://127.0.0.1:8081/search/hello/
+search_feed_link hello	http://127.0.0.1:8081/search/hello/feed/rss2/
+search_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/
+search_comments_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/?withcomments=1
+search_link a b/c	http://127.0.0.1:8081/search/a+b/c/
+search_feed_link a b/c	http://127.0.0.1:8081/search/a+b/c/feed/rss2/
+search_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/
+search_comments_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/?withcomments=1
+search_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/
+search_feed_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/feed/rss2/
+search_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/
+search_comments_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/?withcomments=1
+author_posts_url 1	http://127.0.0.1:8081/author/admin/
+author_feed_link 1	http://127.0.0.1:8081/author/admin/feed/
+post_embed_url post 1	http://127.0.0.1:8081/%hello-world/embed/
+post_embed_url page 2	http://127.0.0.1:8081/sample-page/embed/
+trackback_url post 1	http://127.0.0.1:8081/%hello-world/trackback/
+sitemap_url index	http://127.0.0.1:8081/wp-sitemap.xml
+sitemap_url posts post 2	http://127.0.0.1:8081/wp-sitemap-posts-post-2.xml
+sitemap_url taxonomies category	http://127.0.0.1:8081/wp-sitemap-taxonomies-category-1.xml
+sitemap_url users	http://127.0.0.1:8081/wp-sitemap-users-1.xml
+rest_url /	http://127.0.0.1:8081/wp-json/
+rest_url /wp/v2/posts/1	http://127.0.0.1:8081/wp-json/wp/v2/posts/1
+pagenum_link / 1	http://127.0.0.1:8081/
+pagenum_link / 2	http://127.0.0.1:8081/page/2/
+pagenum_link /hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+pagenum_link /category/uncategorized/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /category/uncategorized/page/3/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/page/3/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /?s=a&paged=2 1	http://127.0.0.1:8081/?s=a
+pagenum_link /?s=a&paged=2 2	http://127.0.0.1:8081/page/2/?s=a
+pagenum_link /2026/?x=1 1	http://127.0.0.1:8081/2026/?x=1
+pagenum_link /2026/?x=1 2	http://127.0.0.1:8081/2026/page/2/?x=1
+pagenum_link /index.php/hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /index.php/hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+setup	/%é/%postname%/			
+permalink post 1	http://127.0.0.1:8081/%é/hello-world/
+permalink page 2	http://127.0.0.1:8081/sample-page/
+permalink draft page 3	http://127.0.0.1:8081/?page_id=3
+permalink future post	http://127.0.0.1:8081/?p=7
+permalink draft post	http://127.0.0.1:8081/?p=8
+permalink private post	http://127.0.0.1:8081/?p=9
+permalink nameless published	http://127.0.0.1:8081/%é/
+permalink unicode post	http://127.0.0.1:8081/%é/%e2%82%ac-price/
+permalink child page	http://127.0.0.1:8081/sample-page/child/
+post_comments_feed_link post 1	http://127.0.0.1:8081/%é/hello-world/feed/
+post_comments_feed_link post 1 atom	http://127.0.0.1:8081/%é/hello-world/feed/atom/
+post_comments_feed_link page 2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link page 2 rss2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link unattached 13	http://127.0.0.1:8081/feed/?attachment_id=13
+post_comments_feed_link unattached 13 atom	http://127.0.0.1:8081/feed/atom/?attachment_id=13
+term_link category 1	http://127.0.0.1:8081/category/uncategorized/
+term_link tag	http://127.0.0.1:8081/tag/a-tag/
+term_link tag child	http://127.0.0.1:8081/tag/a-child-tag/
+term_link format	http://127.0.0.1:8081/type/aside/
+term_feed_link category 1	http://127.0.0.1:8081/category/uncategorized/feed/
+term_feed_link category 1 atom	http://127.0.0.1:8081/category/uncategorized/feed/atom/
+year_link 2026	http://127.0.0.1:8081/2026/
+month_link 2026 3	http://127.0.0.1:8081/2026/03/
+day_link 2026 3 7	http://127.0.0.1:8081/2026/03/07/
+feed_link 	http://127.0.0.1:8081/feed/
+feed_link rss2	http://127.0.0.1:8081/feed/
+feed_link atom	http://127.0.0.1:8081/feed/atom/
+feed_link rdf	http://127.0.0.1:8081/feed/rdf/
+feed_link comments_rss2	http://127.0.0.1:8081/comments/feed/
+feed_link comments_atom	http://127.0.0.1:8081/comments/feed/atom/
+search_link hello	http://127.0.0.1:8081/search/hello/
+search_feed_link hello	http://127.0.0.1:8081/search/hello/feed/rss2/
+search_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/
+search_comments_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/?withcomments=1
+search_link a b/c	http://127.0.0.1:8081/search/a+b/c/
+search_feed_link a b/c	http://127.0.0.1:8081/search/a+b/c/feed/rss2/
+search_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/
+search_comments_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/?withcomments=1
+search_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/
+search_feed_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/feed/rss2/
+search_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/
+search_comments_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/?withcomments=1
+author_posts_url 1	http://127.0.0.1:8081/author/admin/
+author_feed_link 1	http://127.0.0.1:8081/author/admin/feed/
+post_embed_url post 1	http://127.0.0.1:8081/%é/hello-world/embed/
+post_embed_url page 2	http://127.0.0.1:8081/sample-page/embed/
+trackback_url post 1	http://127.0.0.1:8081/%é/hello-world/trackback/
+sitemap_url index	http://127.0.0.1:8081/wp-sitemap.xml
+sitemap_url posts post 2	http://127.0.0.1:8081/wp-sitemap-posts-post-2.xml
+sitemap_url taxonomies category	http://127.0.0.1:8081/wp-sitemap-taxonomies-category-1.xml
+sitemap_url users	http://127.0.0.1:8081/wp-sitemap-users-1.xml
+rest_url /	http://127.0.0.1:8081/wp-json/
+rest_url /wp/v2/posts/1	http://127.0.0.1:8081/wp-json/wp/v2/posts/1
+pagenum_link / 1	http://127.0.0.1:8081/
+pagenum_link / 2	http://127.0.0.1:8081/page/2/
+pagenum_link /hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+pagenum_link /category/uncategorized/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /category/uncategorized/page/3/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/page/3/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /?s=a&paged=2 1	http://127.0.0.1:8081/?s=a
+pagenum_link /?s=a&paged=2 2	http://127.0.0.1:8081/page/2/?s=a
+pagenum_link /2026/?x=1 1	http://127.0.0.1:8081/2026/?x=1
+pagenum_link /2026/?x=1 2	http://127.0.0.1:8081/2026/page/2/?x=1
+pagenum_link /index.php/hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /index.php/hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+setup	/%postname%/	%e3%82%ab		
+permalink post 1	http://127.0.0.1:8081/hello-world/
+permalink page 2	http://127.0.0.1:8081/sample-page/
+permalink draft page 3	http://127.0.0.1:8081/?page_id=3
+permalink future post	http://127.0.0.1:8081/?p=7
+permalink draft post	http://127.0.0.1:8081/?p=8
+permalink private post	http://127.0.0.1:8081/?p=9
+permalink nameless published	http://127.0.0.1:8081/
+permalink unicode post	http://127.0.0.1:8081/%e2%82%ac-price/
+permalink child page	http://127.0.0.1:8081/sample-page/child/
+post_comments_feed_link post 1	http://127.0.0.1:8081/hello-world/feed/
+post_comments_feed_link post 1 atom	http://127.0.0.1:8081/hello-world/feed/atom/
+post_comments_feed_link page 2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link page 2 rss2	http://127.0.0.1:8081/sample-page/feed/
+post_comments_feed_link unattached 13	http://127.0.0.1:8081/feed/?attachment_id=13
+post_comments_feed_link unattached 13 atom	http://127.0.0.1:8081/feed/atom/?attachment_id=13
+term_link category 1	http://127.0.0.1:8081/%e3%82%ab/uncategorized/
+term_link tag	http://127.0.0.1:8081/tag/a-tag/
+term_link tag child	http://127.0.0.1:8081/tag/a-child-tag/
+term_link format	http://127.0.0.1:8081/type/aside/
+term_feed_link category 1	http://127.0.0.1:8081/%e3%82%ab/uncategorized/feed/
+term_feed_link category 1 atom	http://127.0.0.1:8081/%e3%82%ab/uncategorized/feed/atom/
+year_link 2026	http://127.0.0.1:8081/2026/
+month_link 2026 3	http://127.0.0.1:8081/2026/03/
+day_link 2026 3 7	http://127.0.0.1:8081/2026/03/07/
+feed_link 	http://127.0.0.1:8081/feed/
+feed_link rss2	http://127.0.0.1:8081/feed/
+feed_link atom	http://127.0.0.1:8081/feed/atom/
+feed_link rdf	http://127.0.0.1:8081/feed/rdf/
+feed_link comments_rss2	http://127.0.0.1:8081/comments/feed/
+feed_link comments_atom	http://127.0.0.1:8081/comments/feed/atom/
+search_link hello	http://127.0.0.1:8081/search/hello/
+search_feed_link hello	http://127.0.0.1:8081/search/hello/feed/rss2/
+search_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/
+search_comments_feed_link hello atom	http://127.0.0.1:8081/search/hello/feed/atom/?withcomments=1
+search_link a b/c	http://127.0.0.1:8081/search/a+b/c/
+search_feed_link a b/c	http://127.0.0.1:8081/search/a+b/c/feed/rss2/
+search_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/
+search_comments_feed_link a b/c atom	http://127.0.0.1:8081/search/a+b/c/feed/atom/?withcomments=1
+search_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/
+search_feed_link é&x	http://127.0.0.1:8081/search/%C3%A9%26x/feed/rss2/
+search_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/
+search_comments_feed_link é&x atom	http://127.0.0.1:8081/search/%C3%A9%26x/feed/atom/?withcomments=1
+author_posts_url 1	http://127.0.0.1:8081/author/admin/
+author_feed_link 1	http://127.0.0.1:8081/author/admin/feed/
+post_embed_url post 1	http://127.0.0.1:8081/hello-world/embed/
+post_embed_url page 2	http://127.0.0.1:8081/sample-page/embed/
+trackback_url post 1	http://127.0.0.1:8081/hello-world/trackback/
+sitemap_url index	http://127.0.0.1:8081/wp-sitemap.xml
+sitemap_url posts post 2	http://127.0.0.1:8081/wp-sitemap-posts-post-2.xml
+sitemap_url taxonomies category	http://127.0.0.1:8081/wp-sitemap-taxonomies-category-1.xml
+sitemap_url users	http://127.0.0.1:8081/wp-sitemap-users-1.xml
+rest_url /	http://127.0.0.1:8081/wp-json/
+rest_url /wp/v2/posts/1	http://127.0.0.1:8081/wp-json/wp/v2/posts/1
+pagenum_link / 1	http://127.0.0.1:8081/
+pagenum_link / 2	http://127.0.0.1:8081/page/2/
+pagenum_link /hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/
+pagenum_link /category/uncategorized/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /category/uncategorized/page/3/ 1	http://127.0.0.1:8081/category/uncategorized/
+pagenum_link /category/uncategorized/page/3/ 2	http://127.0.0.1:8081/category/uncategorized/page/2/
+pagenum_link /?s=a&paged=2 1	http://127.0.0.1:8081/?s=a
+pagenum_link /?s=a&paged=2 2	http://127.0.0.1:8081/page/2/?s=a
+pagenum_link /2026/?x=1 1	http://127.0.0.1:8081/2026/?x=1
+pagenum_link /2026/?x=1 2	http://127.0.0.1:8081/2026/page/2/?x=1
+pagenum_link /index.php/hello-world/ 1	http://127.0.0.1:8081/hello-world/
+pagenum_link /index.php/hello-world/ 2	http://127.0.0.1:8081/hello-world/page/2/

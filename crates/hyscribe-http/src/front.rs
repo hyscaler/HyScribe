@@ -3,7 +3,7 @@
 //! Front end URLs an extension answers (the SDK's `rewrite`): its hooks
 //! fired where PHP fires them, and its answer sent as PHP sends it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -14,25 +14,28 @@ use crate::{Site, redirect, rewrite};
 
 /// The query vars the active extensions added (`query_vars`), and those
 /// of their post types and taxonomies.
-pub(crate) fn query_vars(site: &Site) -> Vec<String> {
+pub(crate) fn query_vars(site: &Site) -> HashSet<String> {
     let running = site.running.as_ref();
-    let mut vars = running
-        .map(|running| running.request.query_vars())
-        .unwrap_or_default();
-    vars.extend(site.rewriter.type_query_vars().cloned());
-    vars
+    running
+        .into_iter()
+        .flat_map(|running| running.request.query_vars())
+        .chain(site.rewriter.type_query_vars().cloned())
+        .collect()
 }
 
 /// Gives `get_query_var()` the request's query vars, as `WP::parse_request()`
 /// fills the main query's before any hook of the page fires.
-pub(crate) fn set_query_vars(site: &Site, query: &HashMap<String, String>) {
+pub(crate) fn set_query_vars(
+    site: &Site,
+    query: &HashMap<String, String>,
+    added: &HashSet<String>,
+) {
     let Some(running) = site.running.as_ref() else {
         return;
     };
-    let added = query_vars(site);
     let vars: BTreeMap<String, String> = query
         .iter()
-        .filter(|(name, _)| rewrite::is_query_var(name) || added.contains(name))
+        .filter(|(name, _)| rewrite::is_query_var(name) || added.contains(name.as_str()))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     running.request.set_query_vars(vars);

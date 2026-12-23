@@ -85,7 +85,10 @@ pub(crate) async fn page_as(
     if refused.await.is_some() {
         return None;
     }
-    let (asked, query) = pretty_request(site, uri.clone(), query).await.unwrap();
+    let added = crate::front::query_vars(site);
+    let (asked, query) = pretty_request(site, uri.clone(), query, &added)
+        .await
+        .unwrap();
     let Ok((Outcome::Page(page), ..)) =
         outcome(site, (&asked, &uri), (&query, &headers), viewer, true).await
     else {

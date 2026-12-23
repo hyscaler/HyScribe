@@ -115,6 +115,7 @@ fn leaves_what_exif_read_data_reads_otherwise_unported() {
     }
     // No EXIF block, and a JPEG whose segments end before one.
     assert!(read(&corpus("small.jpg")).is_ok());
+    assert_eq!(exif_segment(b"\xFF\xD8"), None);
     assert_eq!(exif_segment(b"\xFF\xD8\xFF\xE0\x00\x10ab"), None);
     assert_eq!(exif_segment(b"\xFF\xD8\x00"), None);
     assert_eq!(exif_segment(b"\xFF\xD8\x00\x00"), None);

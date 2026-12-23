@@ -67,7 +67,7 @@ fn exif_range(b: &[u8]) -> Option<std::ops::Range<usize>> {
         let length = usize::from(u16::from_be_bytes([*b.get(at + 2)?, *b.get(at + 3)?]));
         // The TIFF block within its segment, as PHP reads it.
         let end = at + 2 + length;
-        let segment = b.get(at + 4..end).unwrap_or_default();
+        let segment = b.get(at + 4..end)?;
         if marker == 0xE1 && segment.starts_with(b"Exif\0\0") {
             return Some(at + 10..end);
         }

@@ -405,6 +405,23 @@ pub enum ContextCall {
     Hash(Vec<u8>, String),
 }
 
+/// A regular file opened for an extension's download answer.
+#[derive(Clone, Debug)]
+pub struct Opened {
+    /// The open handle, retained until the response has streamed it.
+    pub file: std::sync::Arc<std::fs::File>,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+impl PartialEq for Opened {
+    fn eq(&self, other: &Self) -> bool {
+        self.size == other.size && std::sync::Arc::ptr_eq(&self.file, &other.file)
+    }
+}
+
+impl Eq for Opened {}
+
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {
@@ -714,6 +731,9 @@ pub trait Site: Send + Sync {
         value: &Value,
         vars: &BTreeMap<String, Value>,
     ) -> Result<(), String>;
+    /// The regular file at `path` in a granted uploads folder, opened without
+    /// following a link and retained for its download answer.
+    fn open_upload(&self, path: &str) -> Option<Opened>;
     /// `bytes`, a file of the extension's package, written as `target`
     /// within the uploads folder where no file is there: whether it was.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;

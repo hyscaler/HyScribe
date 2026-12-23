@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use axum::http::header;
+use std::sync::Arc;
+
+use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_ext::Answer;
 
 use super::{response, sendable};
@@ -39,7 +41,7 @@ async fn an_answer_sends_the_headers_it_may() {
     ];
     let own = own.map(|(n, v)| (n.to_string(), v.to_string())).to_vec();
     let answer = Answer::Sent(410, own, b"gone".to_vec());
-    let sent = response(&site, answer, nocache()).unwrap();
+    let sent = response(&site, answer, nocache(), &HeaderMap::new()).unwrap();
     assert_eq!(sent.status(), 410);
     let header = |name| named(&sent, name);
     assert_eq!(header("content-type").unwrap(), "text/css; charset=UTF-8");
@@ -52,7 +54,13 @@ async fn an_answer_sends_the_headers_it_may() {
     let body = axum::body::to_bytes(sent.into_body(), 64).await.unwrap();
     assert_eq!(&body[..], b"gone");
     // Without headers of its own: PHP's type.
-    let plain = response(&site, Answer::Sent(200, Vec::new(), Vec::new()), Vec::new()).unwrap();
+    let plain = response(
+        &site,
+        Answer::Sent(200, Vec::new(), Vec::new()),
+        Vec::new(),
+        &HeaderMap::new(),
+    )
+    .unwrap();
     let html = plain.headers().get(header::CONTENT_TYPE).unwrap();
     assert_eq!(html, "text/html; charset=UTF-8");
 }
@@ -64,7 +72,7 @@ async fn a_redirect_stays_on_the_site() {
     let site = oracle_site().await;
     let to = |location: &str, status| {
         let answer = Answer::Redirect(location.into(), status, "HyScribe Test".into());
-        response(&site, answer, Vec::new()).unwrap()
+        response(&site, answer, Vec::new(), &HeaderMap::new()).unwrap()
     };
     let home = to("http://127.0.0.1:8081/ext-list.xml", 301);
     assert_eq!(home.status(), 301);
@@ -78,5 +86,55 @@ async fn a_redirect_stays_on_the_site() {
     let empty = to("", 301);
     assert_eq!(empty.status(), 200);
     assert_eq!(named(&empty, "location"), None);
-    assert!(response(&site, Answer::NotFound, Vec::new()).is_none());
+    assert!(response(&site, Answer::NotFound, Vec::new(), &HeaderMap::new()).is_none());
+}
+
+/// A file answer is the download, as the request's `Range` reads it, and
+/// never carries the answer's own headers or a cache's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_answer_is_a_download() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("dl")).unwrap();
+    std::fs::write(dir.path().join("dl/a.txt"), b"0123456789").unwrap();
+    let site = Arc::into_inner(oracle_site().await).unwrap();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, Default::default());
+    let site = site.with_uploads(uploads);
+    let file = |name: &str| {
+        let opened = site
+            .uploads
+            .as_ref()
+            .unwrap()
+            .open_served("dl/a.txt")
+            .unwrap();
+        Answer::File("dl/a.txt".into(), name.into(), None, false, opened)
+    };
+    let sent = vec![("x-own".parse().unwrap(), "no".to_string())];
+    let whole = response(&site, file("a.txt"), sent, &HeaderMap::new()).unwrap();
+    assert_eq!(whole.status(), 200);
+    assert_eq!(named(&whole, "x-own"), None);
+    assert_eq!(
+        named(&whole, "content-type").unwrap(),
+        "text/plain;charset=UTF-8"
+    );
+    assert!(named(&whole, "cache-control").unwrap().contains("no-store"));
+    let mut asked = HeaderMap::new();
+    asked.insert(header::RANGE, HeaderValue::from_static("bytes=2-4"));
+    let part = response(&site, file("a.txt"), Vec::new(), &asked).unwrap();
+    assert_eq!(part.status(), 206);
+    let body = axum::body::to_bytes(part.into_body(), 64).await.unwrap();
+    assert_eq!(&body[..], b"234");
+    // A header that is not text is no range.
+    let mut bad = HeaderMap::new();
+    bad.insert(
+        header::RANGE,
+        HeaderValue::from_bytes(b"bytes=\xff").unwrap(),
+    );
+    let whole = response(&site, file("a.txt"), Vec::new(), &bad).unwrap();
+    assert_eq!(whole.status(), 200);
+    // PHP's server interface joins two fields, whose two ranges are refused.
+    let mut twice = HeaderMap::new();
+    twice.append(header::RANGE, HeaderValue::from_static("bytes=0-1"));
+    twice.append(header::RANGE, HeaderValue::from_static("bytes=4-5"));
+    let refused = response(&site, file("a.txt"), Vec::new(), &twice).unwrap();
+    assert_eq!(refused.status(), 416);
 }

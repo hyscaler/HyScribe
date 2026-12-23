@@ -27,6 +27,30 @@ fn primary(extra: &[(&str, &str)]) -> Config {
     hyscribe_config::from_map(&values).unwrap()
 }
 
+/// The messages `pre_wp_mail` saw, who and what, as a relay would.
+#[derive(Default)]
+struct Relay(std::sync::Mutex<Vec<(String, String)>>);
+
+impl hyscribe_mail::Hooks for Relay {
+    fn pre_wp_mail(&self, atts: &hyscribe_mail::Mail) -> Option<bool> {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let seen = (text(&atts.to), text(&atts.subject));
+        self.0.lock().unwrap().push(seen);
+        Some(true)
+    }
+}
+
+/// A mailer that sends nothing and the relay that records what it was given.
+fn relay() -> (Arc<hyscribe_mail::Mailer>, Arc<Relay>) {
+    let mail = hyscribe_config::Mail {
+        smtp: None,
+        from: None,
+    };
+    let relay = Arc::new(Relay::default());
+    let (mailer, _) = hyscribe_mail::Mailer::new(&mail, b"http://127.0.0.1:8081", relay.clone());
+    (Arc::new(mailer), relay)
+}
+
 #[test]
 fn the_configuration_decides_whether_cron_runs() {
     let home = Path::new("/srv/hyscribe");
@@ -35,6 +59,13 @@ fn the_configuration_decides_whether_cron_runs() {
     let plain = plain.unwrap();
     assert_eq!(plain.uploads, home.join("uploads"));
     assert_eq!(plain.constants, hyscribe_config::Constants::default());
+    assert_eq!(plain.home_url, None);
+    let overridden = primary(&[("WP_HOME", "https://staging.example")]);
+    let configured = settings(&overridden, home).1.unwrap();
+    assert_eq!(
+        configured.home_url.as_deref(),
+        Some("https://staging.example")
+    );
     // An object cache beside an existing site's uploads.
     let site = tempfile::tempdir().unwrap();
     let uploads = site.path().join("uploads");
@@ -53,14 +84,15 @@ fn the_configuration_decides_whether_cron_runs() {
     // The service's task also stops for DISABLE_WP_CRON, which `cron run` ignores.
     let disabled = primary(&[("DISABLE_WP_CRON", "true")]);
     assert!(settings(&disabled, home).1.is_ok());
-    let (lines, task) = service(&disabled, home);
+    let (lines, task) = service(&disabled, home, relay().0);
     let line = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     assert_eq!((lines, task.is_none()), (vec![line.to_string()], true));
     let shadow = primary(&[("MODE", "shadow"), ("DISABLE_WP_CRON", "true")]);
-    let (lines, task) = service(&shadow, home);
+    let (lines, task) = service(&shadow, home, relay().0);
     assert_eq!(lines, [SHADOW]);
     assert!(task.is_none());
-    assert!(service(&primary(&[]), home).1.is_some());
+    let (_, task) = service(&primary(&[]), home, relay().0);
+    assert!(task.unwrap().mailer.is_some());
 }
 
 /// [`settings`] with the settings left out.
@@ -296,6 +328,60 @@ fn a_run_fires_the_active_extensions_events() {
         let mut write = writer.begin().await.unwrap();
         let ran = write.option_value("ext_ran").await.unwrap();
         assert_eq!(ran.as_deref(), Some(&b"none"[..]));
+    });
+}
+
+/// An extension's event mails through the cron's transport: its mail is
+/// sent when its callback has run, and the cron of `hyscribe cron run`,
+/// which has no site, makes its own.
+#[test]
+fn an_extension_s_event_mails_through_the_cron_s_transport() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("plugins/hyscribe-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = include_bytes!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    std::fs::write(
+        folder.join("extension.wasm"),
+        crate::tests::guest::component(),
+    )
+    .unwrap();
+    let file = "hyscribe-test/hyscribe-test.php";
+    let found = hyscribe_ext::installed::find(&home.path().join("plugins"), file).unwrap();
+    crate::tests::approve_every(&found);
+    let sql = [
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+         WHERE option_name = 'active_plugins'",
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'mail', 'yes')",
+    ];
+    saves_with(&sql.map(String::from));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let config = primary(&[]);
+    let mut settings = settings(&config, home.path()).1.unwrap();
+    let (mailer, relay) = relay();
+    settings.mailer = Some(mailer);
+    runtime.block_on(async {
+        let writer = Writer::open(&config.database, Mode::Primary).await;
+        let writer = writer.unwrap().unwrap();
+        let mut write = writer.begin().await.unwrap();
+        let none = hyscribe_phpser::Value::Array(Vec::new());
+        let at = (1_793_088_000, 1_793_088_000);
+        hyscribe_write::cron::wp_schedule_single_event(&mut write, at, "ext_event", &none)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let log = logged(&writer, &settings, PHP_LOCK + 61.0).await;
+        assert!(log.contains("cron: ext_event ran\n"), "{log}");
+        let mut seen = relay.0.lock().unwrap().clone();
+        seen.sort();
+        let sent = |n: usize| (format!("n{n}@example.test"), format!("Event {n}"));
+        assert_eq!(seen, [sent(0), sent(1)]);
     });
 }
 

@@ -357,6 +357,9 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+    fn open_upload(&self, _: &str) -> Option<hyscribe_ext::Opened> {
+        None
+    }
     fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
         Ok(false)
     }
@@ -460,6 +463,7 @@ pub fn grants() -> Grants {
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         upload_files: names("ext-placeholder.png"),
         upload_folders: names("ext_uploads ext-logs"),
+        serve_folders: names("ext_downloads"),
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),

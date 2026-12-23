@@ -50,6 +50,9 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         files,
         extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
+        mailer: None,
+        mail: config.mail.clone(),
+        home_url: config.home_url.clone(),
         health: hyscribe_http::HealthCron {
             home: home.to_path_buf(),
             home_url: config.home_url.clone(),
@@ -61,8 +64,16 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
 
 /// The service's cron task's settings, its log lines first: none when
 /// [`settings`] says so, in shadow mode, or with `DISABLE_WP_CRON`.
-pub(crate) fn service(config: &Config, home: &Path) -> (Vec<String>, Option<Settings>) {
+pub(crate) fn service(
+    config: &Config,
+    home: &Path,
+    mailer: Arc<hyscribe_mail::Mailer>,
+) -> (Vec<String>, Option<Settings>) {
     let (mut lines, settings) = settings(config, home);
+    let settings = settings.map(|settings| Settings {
+        mailer: Some(mailer),
+        ..settings
+    });
     let disabled = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     let settings = settings.and_then(|settings| match (config.mode, config.disable_wp_cron) {
         (Mode::Shadow, _) => Err(SHADOW.to_string()),
@@ -84,6 +95,13 @@ pub(crate) struct Settings {
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
     secret: Option<hyscribe_config::Secret>,
+    /// The mail transport an event's extensions mail through; none and their
+    /// mail is not served.
+    mailer: Option<Arc<hyscribe_mail::Mailer>>,
+    /// The mail settings, for a run with no `mailer` of the service's.
+    mail: hyscribe_config::Mail,
+    /// `WP_HOME`, whose host is a command-line run's default mail sender.
+    home_url: Option<String>,
     /// The host of the weekly Site Health check, which reads this machine.
     health: hyscribe_http::HealthCron,
 }
@@ -92,11 +110,20 @@ pub(crate) struct Settings {
 /// it does not read, which the run then reports.
 async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::Cron> {
     let mut write = writer.begin().await.ok()?;
-    let given = (settings.constants, settings.secret.clone());
+    let given = (
+        settings.constants,
+        settings.secret.clone(),
+        settings.mailer.clone(),
+    );
     let runtime = settings.extensions.clone();
-    hyscribe_http::cron_extensions(&mut write, runtime, given)
+    let cron = hyscribe_http::cron_extensions(&mut write, runtime, given)
         .await
-        .ok()
+        .ok()?;
+    // A run of the command line has no site's transport: its own is made.
+    Some(match settings.mailer {
+        Some(_) => cron,
+        None => cron.mailed_by(&settings.mail, settings.home_url.as_deref()),
+    })
 }
 
 /// One run at the time `clock` gives, its log lines written to `out`. A

@@ -47,7 +47,7 @@ pub use extension::{
     AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
     Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
 };
-pub use grants::{Grants, ROLE_CEILING};
+pub use grants::{Grants, ROLE_CEILING, reserved};
 
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).
@@ -66,9 +66,9 @@ pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, R
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
-    DateCall, Found, Incoming, Index, Message, NewPost, ObjectKind, Outgoing, OwnTaxonomy, OwnType,
-    Part, Post, Removal, ScriptModule, Site, Superglobals, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    DateCall, Found, Incoming, Index, Message, NewPost, ObjectKind, Opened, Outgoing, OwnTaxonomy,
+    OwnType, Part, Post, Removal, ScriptModule, Site, Superglobals, TermCall, Termed, ThemeCall,
+    Unmade, Unread,
 };
 pub use tables::Tables;
 

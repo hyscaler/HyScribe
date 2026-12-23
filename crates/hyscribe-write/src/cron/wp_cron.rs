@@ -141,6 +141,9 @@ pub async fn wp_cron<'a, 'w>(
             Ok(()) => write.commit().await.map_err(Into::into),
             Err(err) => Err(err),
         };
+        if let Some(extensions) = extensions {
+            extensions.settle(result.is_ok()).await;
+        }
         // A file goes only with a row that is gone.
         if let Some(files) = uploads.files {
             files.settle(result.is_ok());

@@ -59,6 +59,7 @@ fn grants() -> Grants {
         constants: set(&["WC_REMOVE_ALL_DATA"]),
         upload_files: set(&[]),
         upload_folders: set(&[]),
+        serve_folders: set(&["wpcf7_downloads"]),
         set_cookies: set(&["wpcf7_*"]),
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
@@ -817,6 +818,7 @@ fn lists_what_it_asks_for() {
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
+            "Folders whose files it sends",
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
@@ -858,6 +860,10 @@ fn lists_what_it_asks_for() {
         ["the client's address, user agent and referer"]
     );
     assert_eq!(named(&listed, "Constants it reads"), ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(
+        named(&listed, "Folders whose files it sends"),
+        ["wpcf7_downloads"]
+    );
     assert_eq!(named(&listed, "Cookies it sets"), ["wpcf7_*"]);
     assert_eq!(
         named(&listed, "Cookies it lets scripts read"),
@@ -1261,6 +1267,63 @@ fn unique_filenames_stay_plain_in_granted_folders() {
     let bad = Value::String(vec![0xff]);
     assert!(!grants.unique_filename(&text(""), &bad, &text("a")));
     assert!(!grants.unique_filename(&text(""), &text("/up/logs"), &bad));
+}
+
+/// A file it sends is below a folder `serve_folders` names, at any depth,
+/// never the folder itself, a hidden step or a path leading out; and a
+/// folder is one of its own, never core's.
+#[test]
+fn files_are_sent_from_the_folders_granted() {
+    let grants = Grants {
+        serve_folders: set(&["woocommerce_uploads", "other"]),
+        ..Grants::default()
+    };
+    for path in [
+        "woocommerce_uploads/a.pdf",
+        "woocommerce_uploads/2026/12/b.pdf",
+        "other/c",
+    ] {
+        assert_eq!(grants.serve(path), Ok(()), "{path}");
+    }
+    for path in [
+        "woocommerce_uploads",
+        "woocommerce_uploads/",
+        "woocommerce_uploads2/a.pdf",
+        "woocommerce_upload/a.pdf",
+        "woocommerce_uploads/../wp-config.php",
+        "woocommerce_uploads//a.pdf",
+        "woocommerce_uploads/.htaccess",
+        "woocommerce_uploads/.x/a.pdf",
+        "woocommerce_uploads\\a.pdf",
+        "2026/12/a.png",
+        "",
+    ] {
+        let why = format!("{path} is not in a folder the manifest's serve_folders grants");
+        assert_eq!(grants.serve(path), Err(why), "{path}");
+    }
+    let folder = |name: &str| Grants {
+        serve_folders: set(&[name]),
+        ..Grants::default()
+    };
+    assert_eq!(folder("woocommerce_uploads").check(), Ok(()));
+    for name in [
+        "2026",
+        "a/b",
+        "",
+        "..",
+        ".hidden",
+        "sites",
+        "SITES",
+        "wp-personal-data-exports",
+        "WP-PERSONAL-DATA-EXPORTS",
+    ] {
+        let why = format!(
+            "[capabilities] serve_folders {name} is not one folder of the uploads folder of its own"
+        );
+        assert_eq!(folder(name).check(), Err(why), "{name:?}");
+    }
+    // A name with digits and letters is its own: only a year is core's.
+    assert_eq!(folder("2026x").check(), Ok(()));
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one

@@ -31,6 +31,8 @@ filesystem = ["uploads/ext"]
 guest_nonces = ["ext_guest"]
 salt_hmac = true
 
+serve_folders = ["ext_downloads"]
+
 [hooks]
 actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "save_post_ext_item",

@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format, headers,
-    hooks, http, i18n, image_sizes, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    files, hooks, http, i18n, image_sizes, json, main_query, meta, options, plugin_templates, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
     urls, user_options, users, widgets,
 };
 
@@ -348,10 +348,39 @@ fn event(args: Vec<Value>) -> Answer {
     let ran = match switched().as_deref() {
         Some("unsent") => unsent(),
         Some("editable-roles") => Value::Text(format!("{:?}", roles::editable())),
+        Some(mode @ ("mail" | "mail-fault" | "mail-many" | "mail-big")) => event_mail(mode),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
+}
+
+/// What `wp_mail()` answers in a cron event, a line for each message: two
+/// messages, one and then a fault, sixty or one of three megabytes.
+fn event_mail(mode: &str) -> Value {
+    let message = |n: usize, body: String| Message {
+        to: vec![format!("n{n}@example.test")],
+        subject: format!("Event {n}"),
+        body,
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let count = match mode {
+        "mail" => 2,
+        "mail-many" => 60,
+        _ => 1,
+    };
+    let body = |n: usize| match mode {
+        "mail-big" => "x".repeat(3 << 20),
+        _ => format!("Body {n}"),
+    };
+    let sent: Vec<String> = (0..count)
+        .map(|n| format!("{:?}", mail::send(&message(n, body(n)))))
+        .collect();
+    if mode == "mail-fault" {
+        core::arch::wasm32::unreachable();
+    }
+    Value::Text(sent.join("\n"))
 }
 
 /// What a cookie, a header and `nocache_headers()` answer where no answer
@@ -3078,6 +3107,7 @@ fn parse_request(_: Vec<Value>) -> Answer {
     };
     let body = match early.as_str() {
         "round" => format!("{:?}", rewrite::set_404()),
+        "user" => format!("{} {}", auth::current_user(), auth::create_nonce("ext-parse")),
         _ => format!("early {early}"),
     };
     let plain = [("Content-Type", "text/plain; charset=UTF-8")];
@@ -3106,6 +3136,10 @@ fn front(_: Vec<Value>) -> Answer {
     if !ctx.is_empty() {
         request_context(&ctx).map_err(why)?;
         return Ok(Value::Null);
+    }
+    let file = var("ext_file");
+    if !file.is_empty() {
+        return download(&file);
     }
     if truthy(&var("ext_style")) {
         let headers = [
@@ -3217,6 +3251,44 @@ fn names() -> Result<String, SdkError> {
         lines.push(format!("{name}({})={}", shown.join(","), context::is(name, &values)?));
     }
     Ok(format!("{}\n", lines.join("\n")))
+}
+
+/// `ext_file`: a file of its `ext_downloads` folder sent as WooCommerce's
+/// download handler sends one, or what the host answered a call it refused.
+fn download(which: &str) -> Answer {
+    let kind = Some("application/x-ext");
+    let sent = match which {
+        "plain" => files::serve("ext_downloads/a.pdf", "a.pdf", None, false),
+        "inline" => files::serve("ext_downloads/a.pdf", "a.pdf", None, true),
+        "typed" => files::serve("ext_downloads/a.pdf", "a.pdf", kind, false),
+        "page" => files::serve("ext_downloads/a.pdf", "a.html", Some("text/html"), true),
+        "html" => files::serve("ext_downloads/manual.html", "manual.html", None, false),
+        "unknown" => files::serve("ext_downloads/a.unknown", "a.unknown", None, false),
+        "quote" => files::serve("ext_downloads/a.pdf", "a\"b\\c.pdf", None, false),
+        "empty" => files::serve("ext_downloads/empty.txt", "empty.txt", None, false),
+        "deep" => files::serve("ext_downloads/2026/12/deep.txt", "deep.txt", None, false),
+        "big" => files::serve("ext_downloads/big.bin", "big.bin", None, false),
+        "gone" => files::serve("ext_downloads/gone.pdf", "gone.pdf", None, false),
+        "link" => files::serve("ext_downloads/link.txt", "link.txt", None, false),
+        "folder" => files::serve("ext_downloads/2026", "2026", None, false),
+        "outside" => files::serve("other/a.pdf", "a.pdf", None, false),
+        "hidden" => files::serve("ext_downloads/.htaccess", "a.pdf", None, false),
+        "name" => files::serve("ext_downloads/a.pdf", "a\nb.pdf", None, false),
+        "type" => files::serve("ext_downloads/a.pdf", "a.pdf", Some("text"), false),
+        "twice" => {
+            let first = files::serve("ext_downloads/a.pdf", "a.pdf", None, false);
+            let again = format!("{:?}", files::serve("ext_downloads/a.pdf", "b.pdf", None, false));
+            options::set("ext_ran", &Value::Text(again), None).map_err(why)?;
+            first
+        }
+        _ => return Ok(Value::Null),
+    };
+    // A call the host took ends the request; one it refused is printed.
+    if let Err(refused) = sent {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        rewrite::respond(200, &plain, format!("{refused:?}").as_bytes()).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 /// `ext_ctx=types`: the conditional tags and links of the shop's types,
@@ -3818,6 +3890,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
         &auth::map_meta_cap("ext_edit", &["read"; 64]),
         &auth::map_meta_cap("ext_edit", &["read"; 65]),
         &auth::map_meta_cap("ext_edit", &["level_1"]),
+        &files::serve("ext_downloads/a.pdf", "a.pdf", None, false),
     ])
 }
 
@@ -3835,7 +3908,7 @@ fn front_routes() -> Result<(), SdkError> {
     for (regex, query, top) in rules {
         rewrite::add_rule(regex, query, top)?;
     }
-    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life"] {
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life", "ext_file"] {
         rewrite::add_query_var(name)?;
     }
     if matches!(options::get("ext_endpoints"), Ok(Some(_))) {

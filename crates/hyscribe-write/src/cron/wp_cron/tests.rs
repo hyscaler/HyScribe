@@ -458,3 +458,87 @@ async fn an_attachment_s_files_are_given_to_the_store_after_the_commit() {
             .is_none()
     );
 }
+
+/// Extensions that settle each event: the callbacks of `ext_bad` fail.
+#[derive(Default)]
+struct Settling(std::sync::Mutex<Vec<bool>>);
+
+impl crate::cron::Extensions for Settling {
+    fn answers(&self, hook: &str) -> bool {
+        hook.starts_with("ext_")
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        hook: &'a str,
+        _: Vec<Value>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::cron::Result<()>> + 'a>> {
+        let bad = hook == "ext_bad";
+        Box::pin(async move {
+            if bad {
+                Err(crate::Error::Unported("a failing callback"))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn settle(
+        &self,
+        committed: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + '_>> {
+        self.0.lock().unwrap().push(committed);
+        Box::pin(async {})
+    }
+}
+
+/// Each event's extensions are told whether its action committed, so what
+/// they kept for outside the database goes out only then.
+#[tokio::test]
+async fn extensions_are_told_whether_an_event_committed() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer =
+        saves(&["DELETE FROM wp_options WHERE option_name = '_transient_doing_cron'"]).await;
+    let now = FIRST + 100;
+    act(&writer, async |w| {
+        for (hook, at) in [("ext_good", FIRST - 3), ("ext_bad", FIRST - 2)] {
+            let none = Value::Array(Vec::new());
+            wp_schedule_single_event(w, (now, at), hook, &none)
+                .await
+                .unwrap();
+        }
+    })
+    .await;
+    let settling = Settling::default();
+    let settings = (
+        Constants::default(),
+        uploads.as_path().into(),
+        Some(&settling as &dyn crate::cron::Extensions),
+        None,
+    );
+    let ran = wp_cron(
+        &|| begun(writer.begin()),
+        settings,
+        &|| now as f64,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    let Ran::Done { events, .. } = ran else {
+        panic!("{ran:?}");
+    };
+    let hooks: Vec<_> = events
+        .iter()
+        .map(|(hook, result)| (hook.name().to_string(), result.is_ok()))
+        .collect();
+    assert_eq!(
+        hooks[..2],
+        [
+            ("ext_good".to_string(), true),
+            ("ext_bad".to_string(), false)
+        ]
+    );
+    assert_eq!(settling.0.lock().unwrap()[..2], [true, false]);
+}

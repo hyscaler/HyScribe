@@ -93,7 +93,7 @@ const STAT_TIME: std::time::Duration = std::time::Duration::from_millis(300);
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(READERS);
 
 /// The header value of `text`, which holds only digits and letters.
-fn ascii(text: String) -> HeaderValue {
+pub(super) fn ascii(text: String) -> HeaderValue {
     HeaderValue::try_from(text).unwrap_or(HeaderValue::from_static(""))
 }
 
@@ -287,7 +287,7 @@ async fn bucket(
 
 /// Where the bytes of a body are read from.
 #[derive(Clone)]
-enum Source {
+pub(super) enum Source {
     /// An object of the bucket, by its path.
     Bucket(Arc<Remote>, String),
     /// A file of the uploads folder, as it was opened.
@@ -318,7 +318,7 @@ fn read_file(mut file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>>
 
 /// A range of an object or file sent in chunks, each read as the client
 /// takes the one before, so what is held is one chunk, not the file.
-struct Streamed {
+pub(super) struct Streamed {
     source: Source,
     next: u64,
     last: u64,
@@ -339,7 +339,7 @@ impl Drop for Streamed {
 
 impl Streamed {
     /// The `length` bytes from `first` of `source`, `length` above zero.
-    fn new(source: Source, first: u64, length: u64) -> Streamed {
+    pub(super) fn new(source: Source, first: u64, length: u64) -> Streamed {
         Streamed {
             source,
             next: first,

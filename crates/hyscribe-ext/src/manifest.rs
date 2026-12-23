@@ -44,6 +44,10 @@ pub const REQUIRES: &str = "0.9";
 /// page's own status (0).
 pub const ENDPOINTS: &str = "0.9";
 
+/// The first SDK with the `files` interface and `[capabilities]
+/// serve_folders`.
+pub const FILES: &str = "0.9";
+
 /// The first SDK with the `headers` interface: cookies it sets and the
 /// request and response headers of `[headers]`; and with
 /// `block-templates` and `[capabilities] block_templates` and
@@ -226,6 +230,7 @@ impl Manifest {
                 constants: constants.names("read"),
                 upload_files: uploads.names("files"),
                 upload_folders: uploads.names("folders"),
+                serve_folders: capabilities.names("serve_folders"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
@@ -402,6 +407,11 @@ impl Manifest {
             ),
             ("[admin] bar_nodes", &self.grants.bar_nodes, HEADERS),
             ("[admin] core_settings", &self.grants.core_settings, HEADERS),
+            (
+                "[capabilities] serve_folders",
+                &self.grants.serve_folders,
+                FILES,
+            ),
         ];
         let early = keys
             .iter()

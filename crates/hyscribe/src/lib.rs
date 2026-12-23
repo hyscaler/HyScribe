@@ -1224,7 +1224,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let _ = writeln!(out, "{fetching}");
             let _ = writeln!(out, "uploads {}", storage::summary(&config));
             let _ = writeln!(out, "{mailing}");
-            let (mut lines, cron) = cron::service(&config, site_paths.home());
+            let (mut lines, cron) = cron::service(&config, site_paths.home(), site.mailer());
             let (line, check) = updates::service(&config, site_paths.home(), outbound);
             lines.extend(line);
             lines.extend(private_proxies_warning(&config));

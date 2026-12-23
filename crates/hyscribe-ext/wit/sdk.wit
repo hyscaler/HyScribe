@@ -33,6 +33,7 @@
 ///   salt it never reads (`context.get("hmac_sha256_salt")`)
 /// - `rewrite`'s endpoints and tags (`add-endpoint`, `add-tag`)
 /// - `roles`' `editable`, which needs `[roles] editable`
+/// - `files`, a file of a granted folder sent as the answer
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -808,6 +809,8 @@ world plugin {
     import plugin-templates;
     import block-templates;
     import main-query;
+
+    import files;
     export guest;
 }
 
@@ -1353,4 +1356,26 @@ interface main-query {
     /// `posts_orderby`'s `ORDER BY` in place of core's, on it or
     /// `posts_clauses`: each column ascending when its flag is set.
     set-orderby: func(columns: list<tuple<string, bool>>) -> result<_, sdk-error>;
+
+/// A file of a folder the manifest's `[capabilities] serve_folders` names,
+/// sent as the answer (0.9), as WooCommerce's download handler streams a
+/// downloadable file. The host opens the file, checks its path stays inside
+/// the folder, never through a link, answers `Range` requests and streams
+/// the body, so it never enters the extension's memory and is not held to
+/// the 8 MiB of `rewrite.respond`. Answered on `parse_request` and
+/// `template_redirect` only; the request ends, as PHP's `exit` ends it.
+interface files {
+    use types.{sdk-error};
+
+    /// `readfile()` of `path` under the uploads folder, a folder the
+    /// manifest names and a file within it, `filename` as the file is
+    /// saved under and `content-type` as it is typed (none for the type
+    /// its name gives, else `application/force-download`), `inline` to show
+    /// it in the browser, else it is downloaded. The answer is sent
+    /// `nocache_headers()` as PHP sends it, with `X-Robots-Tag: noindex`,
+    /// and is never cached. A `Range` request is answered `206` or `416` as
+    /// WooCommerce answers one. `denied` for a file outside the folders
+    /// granted, `invalid` for one that is not a plain file there or a
+    /// name or type with a line break or over 255 bytes.
+    serve: func(path: string, filename: string, content-type: option<string>, inline: bool) -> result<_, sdk-error>;
 }

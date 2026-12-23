@@ -86,7 +86,12 @@
  *   its own, and `headers` adds names to the REST API's CORS headers
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
- *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
+ *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`;
+ *   while `ext_hooks` is `mail`, it also mails two messages and keeps what
+ *   `wp_mail()` answered for each in `ext_ran` (the host's `mail-many`,
+ *   `mail-big` and `mail-fault` probe its bounds, which PHP has none of)
+ * - the query var `ext_file` sends a file of the uploads folder `ext_downloads`
+ *   as a shop's download handler does (`reference/downloads/golden.sh`)
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
  *   into the uploads folder with its attachment, marks `ext_locale`, and
  *   keeps two folders from the web, as WooCommerce's installer does
@@ -143,6 +148,13 @@ add_filter(
 add_action(
 	'ext_event',
 	function ( $ran = 'none' ) {
+		if ( 'mail' === get_option( 'ext_hooks' ) ) {
+			$sent = array();
+			for ( $n = 0; $n < 2; $n++ ) {
+				$sent[] = wp_mail( "n$n@example.test", "Event $n", "Body $n" ) ? 'Ok(true)' : 'Ok(false)';
+			}
+			$ran = implode( "\n", $sent );
+		}
 		update_option( 'ext_ran', $ran );
 	}
 );
@@ -2513,7 +2525,7 @@ add_action(
 add_filter(
 	'query_vars',
 	function ( $vars ) {
-		return array_merge( $vars, array( 'ext_map', 'ext_n', 'ext_style', 'ext_late', 'ext_early', 'ext_ctx' ) );
+		return array_merge( $vars, array( 'ext_map', 'ext_n', 'ext_style', 'ext_late', 'ext_early', 'ext_ctx', 'ext_file' ) );
 	}
 );
 
@@ -2530,6 +2542,91 @@ add_action(
 	}
 );
 
+/**
+ * A file of the uploads folder `ext_downloads` sent as WooCommerce's download
+ * handler sends it (its headers, one Range, 206 and 416), the `ext_file`
+ * cases of the host's guest: what refuses a call is printed as text.
+ *
+ * @param string $which The case.
+ */
+function hyscribe_test_download( $which ) {
+	$uploads = wp_get_upload_dir();
+	$dir     = $uploads['basedir'] . '/ext_downloads/';
+	$cases   = array(
+		'plain'  => array( 'a.pdf', 'a.pdf', '', false ),
+		'inline' => array( 'a.pdf', 'a.pdf', '', true ),
+		'typed'  => array( 'a.pdf', 'a.pdf', 'application/x-ext', false ),
+		'page'   => array( 'a.pdf', 'a.html', 'text/html', true ),
+		'quote'  => array( 'a.pdf', 'a"b\\c.pdf', '', false ),
+		'deep'   => array( '2026/12/deep.txt', 'deep.txt', '', false ),
+		'empty'  => array( 'empty.txt', 'empty.txt', '', false ),
+		'unknown' => array( 'a.unknown', 'a.unknown', '', false ),
+		'big'    => array( 'big.bin', 'big.bin', '', false ),
+		'gone'   => array( 'gone.pdf', 'gone.pdf', '', false ),
+	);
+	if ( ! isset( $cases[ $which ] ) ) {
+		return;
+	}
+	list( $path, $name, $type, $inline ) = $cases[ $which ];
+	$file = $dir . $path;
+	if ( ! is_file( $file ) ) {
+		wp_die( 'File not found', 'Error', array( 'response' => 404 ) );
+	}
+	if ( '' === $type ) {
+		$check = wp_check_filetype( $path );
+		$type  = $check['type'] ? $check['type'] : 'application/force-download';
+	}
+	if ( $inline && preg_match( '#^(text/html|application/xhtml\+xml|image/svg\+xml|text/xml|application/xml)#i', $type ) ) {
+		$inline = false;
+	}
+	$name = str_replace( array( '"', '\\' ), '_', $name );
+	nocache_headers();
+	header( 'X-Robots-Tag: noindex, nofollow' );
+	header( 'Content-Description: File Transfer' );
+	header( 'Content-Type: ' . $type );
+	header( 'Content-Disposition: ' . ( $inline ? 'inline' : 'attachment' ) . '; filename="' . $name . '";' );
+	header( 'Content-Transfer-Encoding: binary' );
+	$size  = filesize( $file );
+	$start = 0;
+	$len   = $size;
+	if ( $size > 0 && isset( $_SERVER['HTTP_RANGE'] ) ) {
+		$parts = explode( '=', $_SERVER['HTTP_RANGE'], 2 );
+		$range = isset( $parts[1] ) ? $parts[1] : '';
+		$ok    = false === strpos( $range, ',' );
+		$end   = $size - 1;
+		if ( $ok && 0 === strpos( $range, '-' ) ) {
+			$n     = (int) substr( $range, 1 );
+			$start = max( 0, $size - $n );
+			$last  = $end;
+			$ok    = is_numeric( substr( $range, 1 ) ) && $n > 0;
+		} elseif ( $ok ) {
+			$pair  = explode( '-', $range );
+			$start = isset( $pair[0] ) && is_numeric( trim( $pair[0] ) ) ? (int) $pair[0] : 0;
+			$last  = isset( $pair[1] ) && is_numeric( trim( $pair[1] ) ) ? (int) $pair[1] : $size;
+			$last  = min( $last, $end );
+			$ok    = $start <= $last && $start <= $end;
+		}
+		if ( ! $ok ) {
+			status_header( 416 );
+			header( 'Content-Range: bytes 0-' . $end . '/' . $size );
+			exit;
+		}
+		status_header( 206 );
+		$len = $last - $start + 1;
+		header( 'Accept-Ranges: 0-' . $size );
+		header( 'Content-Range: bytes ' . $start . '-' . $last . '/' . $size );
+	}
+	if ( $size > 0 ) {
+		header( 'Content-Length: ' . $len );
+	}
+	$handle = fopen( $file, 'rb' );
+	fseek( $handle, $start );
+	if ( $len > 0 ) {
+		echo fread( $handle, $len ); // phpcs:ignore WordPress.Security.EscapeOutput
+	}
+	exit;
+}
+
 // Before redirect_canonical(): the stylesheet, a map of ext_n entries, a 301
 // for page 1, a 410, a redirect off the site, core's rule's stand-in, and the
 // 404 page for any other map.
@@ -2544,6 +2641,11 @@ add_action(
 			header( 'Cache-Control: max-age=2592000' );
 			echo "body{color:#000}\n";
 			exit;
+		}
+		$file = get_query_var( 'ext_file' );
+		if ( '' !== $file ) {
+			hyscribe_test_download( $file );
+			return;
 		}
 		$map = get_query_var( 'ext_map' );
 		$n   = get_query_var( 'ext_n' );

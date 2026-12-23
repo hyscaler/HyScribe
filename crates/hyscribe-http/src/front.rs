@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyscribe_ext::Answer;
 
+use crate::uploads::download::{Served, download};
 use crate::{Site, redirect, rewrite};
 
 /// The query vars the active extensions added (`query_vars`), and those
@@ -47,9 +48,9 @@ pub(crate) fn fire(site: &Site, hook: &str, priorities: (i32, i32)) -> Option<An
 
 /// The response that ends the request on `hook`, fired in every priority,
 /// when an extension's callback ended it there.
-pub(crate) fn ended(site: &Site, hook: &str) -> Option<Response> {
+pub(crate) fn ended(site: &Site, hook: &str, headers: &HeaderMap) -> Option<Response> {
     let answer = fire(site, hook, (i32::MIN, i32::MAX))?;
-    response(site, answer, Vec::new()).map(crate::sending::answered)
+    response(site, answer, Vec::new(), headers).map(crate::sending::answered)
 }
 
 /// Whether an extension may send header `name`: those of a REST answer
@@ -66,8 +67,31 @@ pub(crate) fn response(
     site: &Site,
     answer: Answer,
     sent: Vec<(HeaderName, String)>,
+    headers: &HeaderMap,
 ) -> Option<Response> {
     let (status, own, body): (u16, Vec<(String, String)>, Vec<u8>) = match answer {
+        // Sent as WooCommerce sends a download, on `init`, before core's headers.
+        Answer::File(path, filename, kind, inline, opened) => {
+            let served = Served {
+                path: &path,
+                filename: &filename,
+                kind: kind.as_deref(),
+                inline,
+            };
+            let unfiltered = site.running.as_ref().is_some_and(|running| {
+                tokio::task::block_in_place(|| running.viewer.allows(site, "unfiltered_html"))
+            });
+            let range = crate::extensions::sent_headers(headers)
+                .into_iter()
+                .find(|(name, _)| name == "range")
+                .and_then(|(_, value)| String::from_utf8(value).ok());
+            return Some(download(
+                &served,
+                Some(opened),
+                range.as_deref(),
+                unfiltered,
+            ));
+        }
         Answer::Sent(status, own, body) => {
             let own = own.into_iter().filter(|(name, _)| sendable(name));
             (status, own.collect(), body)

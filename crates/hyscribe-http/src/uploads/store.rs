@@ -136,12 +136,35 @@ impl Local {
     }
 
     /// The plain file at the already checked path `file`, opened, `None`
-    /// unless it is inside the uploads.
+    /// when any step is a link or the resolved file leaves its granted
+    /// folder, the path's first step.
     #[cfg(not(unix))]
     pub(crate) fn open(&self, file: &str) -> Option<Opened> {
+        let file = inner(file.as_bytes())?;
+        let mut steps = file.components();
+        let first = steps.next()?;
+        let granted = Path::new(first.as_os_str());
+        let mut checked = self.dir.clone();
+        for step in file.components() {
+            checked.push(step.as_os_str());
+            let meta = std::fs::symlink_metadata(&checked).ok()?;
+            #[cfg(windows)]
+            let linked = {
+                use std::os::windows::fs::MetadataExt as _;
+                // A junction is a reparse point too, though `is_symlink()`
+                // does not name every kind of one.
+                meta.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let linked = meta.file_type().is_symlink();
+            if linked {
+                return None;
+            }
+        }
         let dir = self.dir.canonicalize().ok()?;
+        let granted = dir.join(granted).canonicalize().ok()?;
         let file = dir.join(file).canonicalize().ok();
-        let file = file.filter(|file| file.starts_with(&dir))?;
+        let file = file.filter(|file| file.starts_with(&granted))?;
         opened(std::fs::File::open(file).ok()?)
     }
 }

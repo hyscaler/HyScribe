@@ -1180,6 +1180,7 @@ fn uploads_are_checked_before_the_site() {
     let grants = crate::Grants {
         upload_files: ["a.png".to_string()].into(),
         upload_folders: ["logs".to_string()].into(),
+        serve_folders: ["downloads".to_string()].into(),
         ..crate::Grants::default()
     };
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
@@ -1237,6 +1238,17 @@ fn uploads_are_checked_before_the_site() {
     assert_eq!(protect_folder(state, "logs", "Allow from all"), htaccess);
     assert_eq!(protect_folder(state, "logs", "deny from all"), none());
     assert_eq!(protect_folder(state, "logs", "Options -Indexes"), none());
+    let bounded = |path: String| serve(state, (path, "a.pdf".into(), None, false));
+    let longest = format!("downloads/{}", "a".repeat(MAX_PATH - "downloads/".len()));
+    let deepest = format!("downloads{}", "/a".repeat(MAX_PATH_STEPS - 1));
+    let too_long = format!("downloads/{}", "a".repeat(MAX_PATH));
+    let too_deep = format!("downloads/{}a", "a/".repeat(MAX_PATH_STEPS));
+    let bounds = invalid("a path of at most 4096 bytes and 64 steps");
+    assert_eq!(bounded(longest), none());
+    assert_eq!(bounded(deepest), none());
+    assert_eq!(bounded(too_long), bounds);
+    assert_eq!(bounded(too_deep), bounds);
+    assert_eq!(bounded("downloads/a.pdf".into()), none());
 }
 
 /// A package's file is a plain file of its `public/` folder, no larger
@@ -3075,4 +3087,28 @@ fn editable_roles_need_grant_capability_and_translate_in_order() {
         editable_roles(store.data()),
         Err(SdkError::Failed("the database went away".into()))
     );
+}
+
+/// A type to send a file as is `type/subtype` of header token characters.
+#[test]
+fn a_media_type_is_two_tokens() {
+    for kind in ["text/plain", "application/x-ext", "image/svg+xml", "a/b"] {
+        assert!(media_type(kind), "{kind}");
+    }
+    for kind in [
+        "",
+        "text",
+        "text/",
+        "/plain",
+        "/",
+        "te xt/plain",
+        "text/pl ain",
+        "text/plain;x=y",
+        "text/plain/x",
+        "text\n/plain",
+        "t\u{e9}xt/plain",
+        "text/pl\u{e9}in",
+    ] {
+        assert!(!media_type(kind), "{kind:?}");
+    }
 }

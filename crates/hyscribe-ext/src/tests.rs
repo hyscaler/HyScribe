@@ -38,6 +38,8 @@ pub(crate) struct TestSite {
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
     /// An action, whose cookies and headers go nowhere.
     pub(crate) unanswered: AtomicBool,
+    /// The one open handle its download answers retain.
+    served: Mutex<Option<Opened>>,
 }
 
 fn text(s: &str) -> Value {
@@ -988,6 +990,23 @@ impl Site for TestSite {
             AttachmentCall::Image(id, size, attr) => text(&format!("{id} {size:?} {attr:?}")),
             _ => Value::Bool(false),
         })
+    }
+
+    fn open_upload(&self, path: &str) -> Option<Opened> {
+        if path.ends_with("gone.pdf") {
+            return None;
+        }
+        let mut served = held(&self.served);
+        let opened = served.get_or_insert_with(|| {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+            let file = std::fs::File::open(path).unwrap();
+            let size = file.metadata().unwrap().len();
+            Opened {
+                file: Arc::new(file),
+                size,
+            }
+        });
+        Some(opened.clone())
     }
 
     /// Each uploads call kept in the log.
@@ -2174,6 +2193,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         "ext_reads",
         "ext_ctx",
         "ext_life",
+        "ext_file",
     ];
     assert_eq!(extension.query_vars(), added);
     let size = |name: &str, width, height, crop| AddedSize {
@@ -2226,6 +2246,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         r#"Err(SdkError::Invalid("at most 64 capabilities"))"#,
         init,
+        &denied("parse_request or template_redirect"),
     ];
     assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
     let asked = |vars: &[(&str, &str)]| {
@@ -2288,6 +2309,82 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(fired(early), Some(Answer::Sent(200, Vec::new(), checked)));
     let again = r#"Err(SdkError::Invalid("the request is answered"))"#;
     assert_eq!(site.option("ext"), Some(text(again)));
+    // A file the host sends: the call's arguments are the answer, a call it
+    // refuses is printed, and a second call after the first is refused.
+    let file = |path: &str, name: &str, kind: Option<&str>, inline| {
+        let opened = site.open_upload(path).unwrap();
+        Answer::File(
+            path.into(),
+            name.into(),
+            kind.map(String::from),
+            inline,
+            opened,
+        )
+    };
+    let pdf = |name: &str, kind, inline| file("ext_downloads/a.pdf", name, kind, inline);
+    let opened = site.open_upload("ext_downloads/a.pdf").unwrap();
+    assert_eq!(opened, opened.clone());
+    let another = Opened {
+        file: Arc::new(
+            std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap(),
+        ),
+        size: opened.size,
+    };
+    assert_ne!(opened, another);
+    let resized = Opened {
+        size: opened.size + 1,
+        ..opened.clone()
+    };
+    assert_ne!(opened, resized);
+    for (which, sent) in [
+        ("plain", pdf("a.pdf", None, false)),
+        ("inline", pdf("a.pdf", None, true)),
+        ("typed", pdf("a.pdf", Some("application/x-ext"), false)),
+        ("page", pdf("a.html", Some("text/html"), true)),
+        ("quote", pdf("a\"b\\c.pdf", None, false)),
+        (
+            "deep",
+            file("ext_downloads/2026/12/deep.txt", "deep.txt", None, false),
+        ),
+        ("twice", pdf("a.pdf", None, false)),
+    ] {
+        asked(&[("ext_file", which)]);
+        assert_eq!(fired(early), Some(sent), "{which}");
+    }
+    assert_eq!(site.option("ext_ran"), Some(text(again)));
+    let refusal = |why: &str| {
+        let plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
+        Some(Answer::Sent(200, plain, why.as_bytes().to_vec()))
+    };
+    let outside = "other/a.pdf";
+    let not_granted = |path: &str| {
+        format!(
+            "SdkError::Denied(\"{path} is not in a folder the manifest's serve_folders grants\")"
+        )
+    };
+    for (which, why) in [
+        ("outside", not_granted(outside)),
+        ("hidden", not_granted("ext_downloads/.htaccess")),
+        (
+            "name",
+            r#"SdkError::Invalid("a file name of 1 to 255 bytes with no control character")"#
+                .into(),
+        ),
+        (
+            "type",
+            r#"SdkError::Invalid("a type of the form type/subtype of at most 255 bytes")"#.into(),
+        ),
+        (
+            "gone",
+            r#"SdkError::Invalid("ext_downloads/gone.pdf is not a plain file in its granted folder")"#
+                .into(),
+        ),
+    ] {
+        asked(&[("ext_file", which)]);
+        assert_eq!(fired(early), refusal(&why), "{which}");
+    }
+    asked(&[("ext_file", "unlisted")]);
+    assert_eq!(fired(early), None);
     asked(&[("ext_early", "round")]);
     request.action_between("parse_request", &[], all);
     let refused = denied("template_redirect").into_bytes();

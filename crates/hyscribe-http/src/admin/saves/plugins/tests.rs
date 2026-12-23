@@ -4702,6 +4702,7 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 
 /// The cookies and headers extensions send and read, against PHP's, and
 /// what the page cache keeps of them.
+mod downloads;
 mod headers;
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test
 /// extension, against PHP's (`reference/plugins/users-golden.sh`).

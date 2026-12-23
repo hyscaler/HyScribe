@@ -108,6 +108,7 @@ pub mod fuzzing {
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
+    pub use crate::uploads::download::fuzz as download_range;
     pub use crate::uploads::htaccess::denies_all as htaccess_denies_all;
     pub use crate::uploads::range::fuzz as upload_range;
 }
@@ -668,6 +669,11 @@ impl Site {
         let (mailer, line) = hyscribe_mail::Mailer::new(mail, self.home.as_bytes(), hooks);
         let mailer = Arc::new(mailer);
         (Site { mailer, ..self }, line)
+    }
+
+    /// The mail transport, which a cron event's extensions mail through.
+    pub fn mailer(&self) -> Arc<hyscribe_mail::Mailer> {
+        Arc::clone(&self.mailer)
     }
 
     /// The site with the writer `Writer::open` gave (none in shadow mode),
@@ -1715,15 +1721,23 @@ async fn page(
         ));
     }
     front::set_query_vars(&site, &query);
+    let viewer = viewer::current(&site, &headers, post).await;
+    // `wp-settings.php` sets the current user before `WP::parse_request()`
+    // fires its hook. The front end lists no users to anyone, but a user
+    // reads their own meta.
+    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
+        running.viewer.log_in(viewer.seen.user, false);
+        running.viewer.session(&viewer.token);
+    }
     // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
-    if let Some(answered) = front::ended(&site, "wp_loaded") {
+    if let Some(answered) = front::ended(&site, "wp_loaded", &headers) {
         return answered;
     }
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
     let parsed = index
-        .then(|| front::ended(&site, "parse_request"))
+        .then(|| front::ended(&site, "parse_request", &headers))
         .flatten();
     if let Some(answered) = parsed {
         return answered;
@@ -1733,12 +1747,6 @@ async fn page(
         .running
         .as_ref()
         .is_some_and(|r| r.request.attached("parse_request"));
-    let viewer = viewer::current(&site, &headers, post).await;
-    // The front end lists no users to anyone, but a user reads their own meta.
-    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
-        running.viewer.log_in(viewer.seen.user, false);
-        running.viewer.session(&viewer.token);
-    }
     let file = trackback::is_file(uri.path());
     let routed = if file {
         let asked = Asked {
@@ -1993,7 +2001,7 @@ async fn outcome(
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
     let early = ("template_redirect", (i32::MIN, 9));
-    let outcome = match redirected(site, outcome, early, (sent(), &asked)) {
+    let outcome = match redirected(site, outcome, early, (sent(), &asked, headers)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
@@ -2028,7 +2036,7 @@ async fn outcome(
             site,
             outcome,
             ("template_redirect", (10, last)),
-            (sent(), &asked),
+            (sent(), &asked, headers),
         ) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
@@ -2186,7 +2194,7 @@ fn redirected(
     site: &Arc<Site>,
     outcome: Outcome,
     (hook, priorities): (&str, (i32, i32)),
-    (sent, asked): (Vec<(HeaderName, String)>, &Asked<'_>),
+    (sent, asked, headers): (Vec<(HeaderName, String)>, &Asked<'_>, &HeaderMap),
 ) -> ControlFlow<Outcome, Outcome> {
     let attached = site.running.as_ref();
     let Some(running) = attached.filter(|r| r.request.attached(hook)) else {
@@ -2209,7 +2217,7 @@ fn redirected(
     if let (true, hyscribe_ext::Answer::Sent(status @ 0, ..)) = (missing, &mut answer) {
         *status = 404;
     }
-    match front::response(site, answer, sent) {
+    match front::response(site, answer, sent, headers) {
         Some(response) => ControlFlow::Break(Outcome::Answered(response)),
         None => ControlFlow::Continue(Outcome::Page(Box::new(not_found(site, false)))),
     }

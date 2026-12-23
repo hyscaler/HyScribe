@@ -294,6 +294,17 @@ impl Viewer {
         lock(&self.logged_in).unwrap_or_default()
     }
 
+    /// Whether the page's logged in user has `capability`, on a blocking
+    /// thread where a download's response is settled.
+    pub(crate) fn allows(&self, site: &Site, capability: &str) -> bool {
+        let user = self.logged_in().0;
+        user_can(
+            (site, Handle::current(), crate::now()),
+            user,
+            (capability, &[]),
+        )
+    }
+
     /// The current user's session token, once their login is read.
     pub(crate) fn session(&self, token: &[u8]) {
         *lock(&self.token) = token.to_vec();
@@ -398,9 +409,51 @@ impl Posting {
     }
 }
 
-/// The mail transport of an extension's `wp_mail()`, and the runtime that
-/// sends through it.
-struct Mailing(Arc<Mailer>, Handle);
+/// How an extension's `wp_mail()` leaves.
+enum Mailing {
+    /// In a request: through the site's transport, waiting for the relay as
+    /// PHP does, on the runtime.
+    Now(Arc<Mailer>, Handle),
+    /// In a cron event: kept in the event's outbox, which is sent once the
+    /// event's callbacks have run.
+    Later(Arc<Outbox>),
+}
+
+/// The most messages one cron event's callbacks may leave to send, within
+/// the relay's 60 a minute (ADR 0016).
+const OUTBOX_MESSAGES: usize = 50;
+
+/// The most bytes of subjects, bodies, recipients and headers one cron
+/// event's outbox holds.
+const OUTBOX_BYTES: usize = 2 << 20;
+
+/// The messages a cron event's extensions mailed, kept until the event
+/// ends, bounded in count and size so a looping callback cannot grow the
+/// work that follows it.
+#[derive(Default)]
+pub(crate) struct Outbox(std::sync::Mutex<(Vec<Mail>, usize)>);
+
+impl Outbox {
+    /// Keeps `mail` to send, unless the outbox is full.
+    fn keep(&self, mail: Mail) -> Result<(), String> {
+        let size = [&mail.to, &mail.subject, &mail.message, &mail.headers];
+        let size: usize = size.iter().map(|part| part.len()).sum();
+        let mut held = lock(&self.0);
+        if held.0.len() >= OUTBOX_MESSAGES || held.1 + size > OUTBOX_BYTES {
+            return Err("the event's mail is more than an event may send".into());
+        }
+        held.1 += size;
+        held.0.push(mail);
+        Ok(())
+    }
+
+    /// The messages kept, in the order they were mailed, the outbox empty.
+    fn take(&self) -> Vec<Mail> {
+        let mut held = lock(&self.0);
+        held.1 = 0;
+        std::mem::take(&mut held.0)
+    }
+}
 
 /// The superglobals and files of the page view or REST request being
 /// served; empty elsewhere. Whether an extension read them, which keeps
@@ -1442,14 +1495,20 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// `wp_mail()` through the site's transport, waiting for the relay as
-    /// PHP does; from an action, which sends its mail once it commits, not
-    /// served.
+    /// PHP does. A cron event keeps its mail to send when its callbacks end,
+    /// as an action sends its mail once it commits, and answers it sent; the
+    /// other actions' mail is not served.
     fn mail(&self, message: &Message) -> Result<bool, String> {
-        let (Some(Mailing(mailer, handle)), Some(mail)) = (&self.5, wp_mail_args(message)) else {
+        let (Some(mailing), Some(mail)) = (&self.5, wp_mail_args(message)) else {
             return Err(UNSERVED.into());
         };
-        let sent = mailer.wp_mail(mail, "extension", true);
-        Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
+        match mailing {
+            Mailing::Now(mailer, handle) => {
+                let sent = mailer.wp_mail(mail, "extension", true);
+                Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
+            }
+            Mailing::Later(outbox) => outbox.keep(mail).map(|()| true),
+        }
     }
 
     /// The REST route's user, an action's acting user, else the hs-admin
@@ -2073,6 +2132,10 @@ impl hyscribe_ext::Site for Live {
         self.2.attachment(call)
     }
 
+    fn open_upload(&self, path: &str) -> Option<hyscribe_ext::Opened> {
+        self.2.site()?.uploads.as_ref()?.open_served(path)
+    }
+
     /// Served where `insert_post` is, with an uploads folder.
     fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
         self.uploads()?.copy_new(target, bytes).map_err(failed)
@@ -2309,7 +2372,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             theme.clone(),
             fields.clone(),
             viewer.clone(),
-            Some(Mailing(site.mailer.clone(), Handle::current())),
+            Some(Mailing::Now(site.mailer.clone(), Handle::current())),
             None,
             superglobals.clone(),
             site.secret_key(),
@@ -2520,14 +2583,20 @@ pub struct Cron {
     active: Vec<String>,
     hooks: hyscribe_ext::CronHooks,
     posting: Posting,
+    /// The transport their mail leaves by once an event's callbacks have
+    /// run; none, their mail is not served.
+    mailer: Option<Arc<Mailer>>,
+    /// The mail of the event that ran, kept until its action has committed.
+    pending: std::sync::Mutex<Vec<Mail>>,
 }
 
 /// The extensions `active_plugins` names in `write`, as the cron runs them,
-/// with the configured `constants` and `SECRET_KEY`.
+/// with the configured `constants` and `SECRET_KEY`, and the transport their
+/// mail leaves by.
 pub async fn cron_extensions(
     write: &mut Write<'_>,
     runtime: Arc<hyscribe_ext::Runtime>,
-    (constants, secret): (Constants, Option<Secret>),
+    (constants, secret, mailer): (Constants, Option<Secret>, Option<Arc<Mailer>>),
 ) -> Result<Cron, DbError> {
     let stored = write.option_value("active_plugins").await?;
     let listed = hyscribe_admin::plugins::option_array(stored.as_deref()).unwrap_or_default();
@@ -2549,7 +2618,27 @@ pub async fn cron_extensions(
         runtime,
         active,
         posting,
+        mailer,
+        pending: std::sync::Mutex::default(),
     })
+}
+
+/// The effective home URL for a command-line cron run's mail.
+fn command_home<'a>(stored: &'a str, configured: Option<&'a str>) -> &'a str {
+    configured.unwrap_or(stored)
+}
+
+impl Cron {
+    /// `self` with mail leaving by a transport made of `mail` and `WP_HOME`
+    /// when configured, else the stored home, for the command line's run.
+    #[must_use]
+    pub fn mailed_by(mut self, mail: &hyscribe_config::Mail, home_override: Option<&str>) -> Self {
+        let hooks = Arc::new(hyscribe_mail::NoHooks);
+        let home = command_home(&self.posting.home, home_override);
+        let (mailer, _) = Mailer::new(mail, home.as_bytes(), hooks);
+        self.mailer = Some(Arc::new(mailer));
+        self
+    }
 }
 
 impl cron::Extensions for Cron {
@@ -2560,6 +2649,18 @@ impl cron::Extensions for Cron {
     /// The hook's callbacks, each bounded by its extension's limits; one
     /// that faults is reported and the event counts as run, as a fatal
     /// error in a PHP callback leaves it unscheduled.
+    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async move {
+            let pending = {
+                let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *pending)
+            };
+            if let (true, Some(mailer)) = (committed, &self.mailer) {
+                send_all(mailer, pending).await;
+            }
+        })
+    }
+
     fn fire<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -2567,7 +2668,8 @@ impl cron::Extensions for Cron {
         args: Vec<Value>,
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
-            let made = Acted::new(
+            let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
+            let made = Acted::mailing(
                 write,
                 |live| {
                     let (request, reports) = self.runtime.request(&self.active, None, live);
@@ -2575,6 +2677,7 @@ impl cron::Extensions for Cron {
                     request.ok_or(())
                 },
                 self.posting.clone(),
+                outbox.clone(),
             );
             if let Ok(mut acted) = made.await {
                 let hook = hook.to_string();
@@ -2583,10 +2686,26 @@ impl cron::Extensions for Cron {
                     None
                 });
                 acted.run(write, run).await;
-                log(&acted.reports(), &mut std::io::stderr());
+                let reports = acted.reports();
+                log(&reports, &mut std::io::stderr());
+                // Mail a callback left before it faulted is never sent, and
+                // none leaves before the action has committed.
+                if let (Some(outbox), true) = (&outbox, reports.is_empty()) {
+                    let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    pending.extend(outbox.take());
+                }
             }
             Ok(())
         })
+    }
+}
+
+/// `wp_mail()` of each of `mails` the event's extensions left, one after
+/// another in their calls' order, as PHP's successive synchronous calls do.
+async fn send_all(mailer: &Arc<Mailer>, mails: Vec<Mail>) {
+    for mail in mails {
+        // A message the relay refuses is logged by the mailer, as in a request.
+        let _ = mailer.wp_mail(mail, "extension", true).await;
     }
 }
 
@@ -2657,11 +2776,21 @@ pub(crate) struct Acted {
 impl Acted {
     /// The request `make` gives over a site whose calls run in `write`,
     /// as the options the extensions' `init` reads do, its posts written
-    /// as `posting` says.
+    /// as `posting` says; their mail is not served.
     pub(crate) async fn new<E: Send>(
         write: &mut Write<'_>,
         make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E> + Send,
         posting: Posting,
+    ) -> Result<Acted, E> {
+        Acted::mailing(write, make, posting, None).await
+    }
+
+    /// [`Acted::new`] whose extensions' mail, with an `outbox`, is kept in it.
+    pub(crate) async fn mailing<E: Send>(
+        write: &mut Write<'_>,
+        make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E> + Send,
+        posting: Posting,
+        outbox: Option<Arc<Outbox>>,
     ) -> Result<Acted, E> {
         let (sender, mut jobs) = mpsc::channel(1);
         let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
@@ -2671,7 +2800,7 @@ impl Acted {
             Arc::new(Theme::new(true)),
             Arc::default(),
             Arc::new(Viewer::showing(posting.shown)),
-            None,
+            outbox.map(Mailing::Later),
             Some(posting),
             Arc::default(),
             secret,

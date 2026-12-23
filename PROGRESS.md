@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Current phase
+
+**Extension downloads and cron mail hardened (2026-12-23).** `files::serve` accepts at most 4096 bytes and 64 steps, opens a regular file inside its granted folder without following a link, and reports success only with that open handle retained for the response; reserved upload folder names are refused without regard to case. Downloads follow the viewer's allowed MIME types and PHP's repeated `Range` joining, numeric casts and no-cache missing-file answer. Authentication precedes `parse_request`, an event's mail goes out sequentially in submission order, and command-line cron derives its default sender from `WP_HOME` when configured.
 
 **The MVP is met (9.1, 2026-11-20, at `54a73e35`, [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).** Every criterion of GOALS.md passes, and CI ran them all on that commit (checks, coverage, package, switch-back, screenshots, fuzz). CI now runs for a release tag and by hand; the same gates run before every merge.
 

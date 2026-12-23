@@ -2642,8 +2642,15 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         ("/?error=404", error, 404),
         ("/?p=-1", error, 200),
         ("/?post_type=ext_product&p=872", single, 200),
+        // PHP sends a feed asked in another order to the link's own, as the
+        // goldens of the feeds' redirects have it.
         (
             "/?p=851&feed=rss2",
+            r#""is_feed","is_singular","is_single""#,
+            301,
+        ),
+        (
+            "/?feed=rss2&p=851",
             r#""is_feed","is_singular","is_single""#,
             200,
         ),

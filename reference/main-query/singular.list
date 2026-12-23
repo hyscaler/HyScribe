@@ -13,6 +13,7 @@ vars	/?error=404
 vars	/?p=-1
 vars	/?year=2024&monthnum=13
 vars	/?p=851&feed=rss2
+vars	/?feed=rss2&p=851
 vars	/?post_type=ext_product&p=872
 vars	/?p=99999&ext_ctx=query
 empty	/?p=851&ext_ctx=query

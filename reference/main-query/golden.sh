@@ -9,6 +9,10 @@
 #   state<TAB>url<TAB>status<TAB>post IDs listed<TAB>hex(body)<TAB>vars
 #   (`vars`: the JSON the plugin sends in X-Mq-Vars in its `vars` state: what
 #   $query->get() answers and which conditional tags hold)
+# With `singular` as its argument it records reference/main-query/singular.list
+# over content.sql and singular.sql instead (a single post, a page, an
+# attachment and an address that finds nothing) into
+# crates/hyscribe-http/tests/golden/main-query-singular.tsv, in the same columns.
 # The plugin is loaded as a must-use plugin, with cron off, for the run and
 # removed after; the content is deleted and the options table put back
 # after. Needs php.sh up over a fresh db.sh up, answering as
@@ -20,7 +24,14 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE=http://127.0.0.1:8081
 PORT="${HYSCRIBE_PHP_PORT:-8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+LIST="$ROOT/reference/main-query/requests.list"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/main-query.tsv"
+EXTRA=/dev/null
+if [ "${1:-}" = singular ]; then
+  LIST="$ROOT/reference/main-query/singular.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/main-query-singular.tsv"
+  EXTRA="$ROOT/reference/main-query/singular.sql"
+fi
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 HEADERS=$(mktemp)
@@ -29,9 +40,9 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
   sql <<'SQL'
-DELETE FROM wp_term_relationships WHERE object_id BETWEEN 851 AND 858;
-DELETE FROM wp_postmeta WHERE post_id BETWEEN 851 AND 858;
-DELETE FROM wp_posts WHERE ID BETWEEN 851 AND 858;
+DELETE FROM wp_term_relationships WHERE object_id BETWEEN 851 AND 872;
+DELETE FROM wp_postmeta WHERE post_id BETWEEN 851 AND 872;
+DELETE FROM wp_posts WHERE ID BETWEEN 851 AND 872;
 DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 861;
 DELETE FROM wp_terms WHERE term_id = 860;
 UPDATE wp_term_taxonomy SET count = 1 WHERE term_taxonomy_id = 1;
@@ -43,6 +54,7 @@ SQL
 }
 trap cleanup EXIT
 sql < "$ROOT/reference/main-query/content.sql"
+sql < "$EXTRA"
 "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-test"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
 printf '<?php\ndefine( "DISABLE_WP_CRON", true );\nrequire __DIR__ . "/hyscribe-test/hyscribe-test.php";\n' |
@@ -50,7 +62,7 @@ printf '<?php\ndefine( "DISABLE_WP_CRON", true );\nrequire __DIR__ . "/hyscribe-
 # Apache's opcache looks for a changed file every two seconds.
 sleep 3
 : > "$OUT"
-grep -v '^#' "$ROOT/reference/main-query/requests.list" | while IFS=$'\t' read -r state url; do
+grep -v '^#' "$LIST" | while IFS=$'\t' read -r state url; do
   value=$([ "$state" = - ] && echo '' || echo "$state")
   # A state `sticky-<name>` is `<name>` with post 856 sticky.
   case "$state" in sticky-*) sticky='a:1:{i:0;i:856;}' ;; *) sticky='a:0:{}' ;; esac

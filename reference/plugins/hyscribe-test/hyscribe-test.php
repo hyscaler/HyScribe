@@ -3783,7 +3783,7 @@ function hyscribe_test_catalog( $query ) {
 add_action(
 	'pre_get_posts',
 	function ( $query ) {
-		if ( 'only' === get_option( 'ext_catalog' ) ) {
+		if ( 'only' === get_option( 'ext_catalog' ) && $query->is_main_query() ) {
 			$query->set( 'post__in', array( 851 ) );
 			return;
 		}

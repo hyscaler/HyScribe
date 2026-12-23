@@ -126,7 +126,7 @@ pub(crate) async fn outcome(
                 redirect = Some(rss2_by_id(current, raw_query));
             }
             let asked = (query, raw_query);
-            single(site, (kind, lookup), asked, viewer, feed).await?
+            single(site, (kind, lookup), asked, (viewer, current), feed).await?
         }
         Asked::Archive(kind) => {
             // Without `has_archive` the type's posts are listed, as the
@@ -183,10 +183,14 @@ async fn single(
     site: &Arc<Site>,
     (kind, lookup): (&PostType, Lookup),
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
-    viewer: Option<&Arc<viewer::Viewer>>,
+    (viewer, current): (Option<&Arc<viewer::Viewer>>, &str),
     feed: bool,
 ) -> Result<Served, DbError> {
     let guessed = lookup.guessed();
+    let by_id = match &lookup {
+        Lookup::Id(id) => Some(*id),
+        _ => None,
+    };
     let key = if matches!(lookup, Lookup::Id(_)) {
         "p"
     } else {
@@ -229,6 +233,13 @@ async fn single(
                 comments,
                 false,
             ));
+        }
+        // A miss asked by ID goes to the post's own link, whatever its type,
+        // as `redirect_canonical()` sends a 404's `p`.
+        if let Some(id) = by_id {
+            let missing = not_found(site, false);
+            let outcome = crate::redirect_to(site, id, raw_query, viewer, current, missing).await;
+            return Ok(Served::Done(Box::new(outcome?)));
         }
         return Ok(Served::Done(Box::new(
             match guess(site, kind, &guessed, raw_query).await {

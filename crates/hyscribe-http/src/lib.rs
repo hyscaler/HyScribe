@@ -4056,9 +4056,10 @@ async fn id_redirect(
     missing: &mut Page,
 ) -> Option<String> {
     let post = target?;
-    if matches!(post.post_type.as_str(), "post" | "page")
-        && (post.status == "publish" || viewer::private_readable(site, viewer, post).await)
-    {
+    // `redirect_canonical()` sends a 404's `p` to any public type's post.
+    let public = matches!(post.post_type.as_str(), "post" | "page")
+        || site.rewriter.viewable(&post.post_type).is_some();
+    if public && (post.status == "publish" || viewer::private_readable(site, viewer, post).await) {
         let link = site.permalink(&viewer::linked(post)).await;
         Some(post_location(&link, post, raw_query))
     } else {

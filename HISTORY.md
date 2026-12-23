@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-24: Singular query lookups
 
 - Page paths and post slugs share the filtered lookup. Pages retain their resolved ID and drafts still require permission to preview.
+- A miss for an extension type's post asked by `p` redirects to the post's own link, as `redirect_canonical()` does for any public type. The single post, page, attachment and 404 requests of the main query hooks are recorded from PHP and replayed.
 - Regression tests cover comment feeds after a 404, paged permalink guesses and the database reads used when no main query hook runs.
 
 ## 2026-12-23: Main query filters on single posts and pages

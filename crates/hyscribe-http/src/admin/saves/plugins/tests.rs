@@ -3168,6 +3168,47 @@ fn listed(url: &str, page: &str) -> String {
     ids.join(",")
 }
 
+/// The requests of `reference/main-query/singular.list` as PHP answers
+/// them: the status, the posts listed, what the hooks saw and the page.
+async fn singular_golden(writer: &Writer, site: &Arc<crate::Site>) {
+    use crate::admin::tests::page_of;
+    let golden = include_str!("../../../../tests/golden/main-query-singular.tsv");
+    let mut seen = 0;
+    for row in golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+    {
+        let mut write = writer.begin().await.unwrap();
+        let state = Value::String(row[0].as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &state, None)
+            .await
+            .unwrap();
+        delete_option(&mut write, "ext_vars").await.unwrap();
+        write.commit().await.unwrap();
+        let response = live(site, row[1], "").await;
+        let what = format!("{} {}", row[0], row[1]);
+        assert_eq!(response.status().as_str(), row[2], "{what}");
+        let page = page_of(response).await;
+        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        if row[0] == "vars" {
+            let mut write = writer.begin().await.unwrap();
+            let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+            let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+            drop(write);
+            assert_eq!(got, row[5], "{what}");
+        }
+        let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+        let php = crate::tests::as_hyscribe(php);
+        assert!(
+            page == php,
+            "{what}: {}",
+            crate::tests::first_difference(&php, &page)
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 34);
+}
+
 async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
     use std::collections::HashMap;
 
@@ -3355,7 +3396,7 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         ("empty", "/?p=851", 404),
         ("empty", "/?page_id=2", 404),
         ("empty", "/?attachment_id=870", 404),
-        ("empty", "/?post_type=ext_product&p=872", 404),
+        ("empty", "/?post_type=ext_product&p=872", 301),
         ("empty", "/?ext_product=book", 404),
         ("only", "/?p=852", 200),
         ("only", "/?page_id=2", 200),
@@ -3591,6 +3632,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     let extra = include_str!("../../../../../../reference/main-query/singular.sql");
     raw_sql(&config, extra).await;
     hyscribe_db::cache::flush(&config);
+    singular_golden(&writer, &site).await;
     singular_reads_without_hooks(&site).await;
     singular_queries(&site, &writer, &cookies).await;
     // A var `WP_Query` reads that the site does not serve is refused.

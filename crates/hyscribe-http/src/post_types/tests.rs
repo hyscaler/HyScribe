@@ -141,10 +141,16 @@ async fn a_post_of_another_type_is_not_found_under_an_extension_s_type() {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let answered = outcome(&site, (&query, None), None, (None, None), "").await;
-        let Ok(Some(crate::Outcome::Page(page))) = answered else {
-            panic!("a page");
-        };
-        assert_eq!(page.status, axum::http::StatusCode::NOT_FOUND);
+        match (query.contains_key("p"), answered) {
+            (false, Ok(Some(crate::Outcome::Page(page)))) => {
+                assert_eq!(page.status, axum::http::StatusCode::NOT_FOUND);
+            }
+            // `redirect_canonical()` sends a 404's `p` to the post's own link.
+            (true, Ok(Some(crate::Outcome::Redirect(location)))) => {
+                assert!(location.ends_with("/?p=1"), "{location}");
+            }
+            _ => panic!("a page or a redirect"),
+        }
     }
 }
 

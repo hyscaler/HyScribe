@@ -970,7 +970,7 @@ pub fn tokens(structure: &str) -> Vec<&str> {
         let end = bytes
             .iter()
             .enumerate()
-            .skip(start + 1)
+            .skip(start)
             .take_while(|(_, b)| **b != b'\n')
             .find(|(i, b)| **b == b'%' && *i > start + 1)
             .map(|(i, _)| i);

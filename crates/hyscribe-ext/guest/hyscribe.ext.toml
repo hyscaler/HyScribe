@@ -162,7 +162,6 @@ types = ["review", "ext_review"]
 profiles = true
 logins = true
 queries = true
-
 capabilities = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]

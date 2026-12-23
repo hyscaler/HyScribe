@@ -246,8 +246,8 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
             "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
-        "users.capabilities" => "what any user may do".into(),
         }
+        "users.capabilities" => "what any user may do".into(),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();

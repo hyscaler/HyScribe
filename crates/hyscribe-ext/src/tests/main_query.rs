@@ -121,13 +121,14 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
 fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
     let loaded = load(&[], Limits::default())?;
     let site = TestSite::new();
-    let changed = loaded
-        .request(&site)
-        .main_query(BTreeMap::new(), BTreeSet::new());
+    let request = loaded.request(&site);
+    assert!(!request.has_main_query_hooks());
+    let changed = request.main_query(BTreeMap::new(), BTreeSet::new());
     assert!(changed.vars.is_empty() && changed.clauses.is_none());
     let loaded = load(&["ext"], Limits::default())?;
     site.set_option("ext_catalog", "probe");
     let request = loaded.request(&site);
+    assert!(request.has_main_query_hooks());
     request.action("pre_get_posts", &[]);
     let ran = ran(&site);
     let none = "Err(SdkError::Failed(\"no main query is running\"))";

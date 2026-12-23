@@ -403,10 +403,14 @@ fn post(row: &Record) -> Result<Post, DbError> {
 pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
+    charset: String,
     site: std::sync::Arc<cache::Site>,
     /// Where a statement past its time is killed from: `pool` itself, or an
     /// extension account's watchdog connection (ADR 0025).
     killer: sqlx::Pool<Backend>,
+    /// The `home` and `siteurl` the configuration sets (`WP_HOME`,
+    /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
+    urls: Vec<(&'static str, String)>,
 }
 
 impl Db {
@@ -419,8 +423,23 @@ impl Db {
             killer: pool.clone(),
             pool,
             prefix: config.prefix.clone(),
+            charset: config.charset.clone(),
             site: cache::Site::of(config),
+            urls: Vec::new(),
         })
+    }
+
+    /// The read connection with the configuration's `home` and `siteurl`, by
+    /// option name.
+    pub fn with_urls(self, urls: Vec<(&'static str, String)>) -> Db {
+        Db { urls, ..self }
+    }
+
+    /// The configuration's value of the option `name` (`home` or `siteurl`),
+    /// if it sets one.
+    pub fn configured(&self, name: &str) -> Option<&str> {
+        let url = self.urls.iter().find(|(option, _)| *option == name);
+        url.map(|(_, url)| url.as_str())
     }
 
     /// The rows `sql` selects, from the object cache when it holds them

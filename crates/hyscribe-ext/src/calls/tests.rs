@@ -992,6 +992,8 @@ fn calls_without_a_request_fail_at_the_site() {
     // A script object and an unknown JSON text.
     let localized = localize(state, "h".into(), "a_$".into(), "{}");
     assert_eq!(localized, Err(none()));
+    let localized = localize(state, "h".into(), "a".into(), r#"{"\u0000k":"v"}"#);
+    assert_eq!(localized, Err(none()));
     let localized = localize(state, "h".into(), "a".into(), "{");
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }

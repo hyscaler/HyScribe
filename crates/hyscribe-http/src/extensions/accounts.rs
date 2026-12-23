@@ -13,7 +13,7 @@ use hyscribe_admin::login::{Session, wp_signon};
 use hyscribe_auth::caps::User as Capabilities;
 use hyscribe_ext::{Caps, Grants, NotDone, SignedOn};
 use hyscribe_phpser::{addslashes, is_empty_string};
-use hyscribe_write::roles::get_role;
+use hyscribe_write::Read;
 use hyscribe_write::users::{UserData, create_account, wp_update_user};
 use tokio::runtime::Handle;
 
@@ -165,7 +165,7 @@ impl Live {
         // The role is read in the transaction that gives it.
         let create: Work<_, _> = Box::new(move |write| {
             Box::pin(async move {
-                let held = get_role(write, &role).await;
+                let held = Read::Action(write).role(&role).await;
                 match held.map(|held| barred(&role, held, &grants)) {
                     Ok(None) => refused(create_account(write, data, admin).await).map(Ok),
                     other => other.map(|why| Err(why.unwrap_or_default())),

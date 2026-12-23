@@ -97,11 +97,28 @@ pub async fn get_metadata(
     object: u64,
     key: &str,
 ) -> Result<Vec<Value>, DbError> {
-    let rows = write.object_meta(meta, object).await?;
-    let values = rows.into_iter().filter(|(name, _)| name == key.as_bytes());
-    Ok(values
-        .map(|(_, value)| value.map_or(Value::Null, |raw| stored(&raw)))
-        .collect())
+    crate::Read::Action(write)
+        .get_metadata(meta, object, key)
+        .await
+}
+
+impl crate::Read<'_, '_> {
+    /// All values of the exact key in row order, as in the PHP meta cache.
+    pub async fn get_metadata(
+        &mut self,
+        meta: Meta,
+        object: u64,
+        key: &str,
+    ) -> Result<Vec<Value>, DbError> {
+        let rows = match self {
+            Self::Shadow(db) => db.object_meta(meta, object).await?,
+            Self::Action(write) => write.object_meta(meta, object).await?,
+        };
+        let values = rows.into_iter().filter(|(name, _)| name == key.as_bytes());
+        Ok(values
+            .map(|(_, value)| value.map_or(Value::Null, |raw| stored(&raw)))
+            .collect())
+    }
 }
 
 /// `add_metadata( $type, $object, $key, $value, $unique )`: the new row's

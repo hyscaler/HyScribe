@@ -36,6 +36,7 @@ impl JsonError {
     const CTRL_CHAR: JsonError = JsonError(3);
     const SYNTAX: JsonError = JsonError(4);
     const UTF8: JsonError = JsonError(5);
+    const INVALID_PROPERTY_NAME: JsonError = JsonError(9);
     const UTF16: JsonError = JsonError(10);
 
     /// `json_last_error_msg()`.
@@ -45,29 +46,49 @@ impl JsonError {
             2 => "State mismatch (invalid or malformed JSON)",
             3 => "Control character error, possibly incorrectly encoded",
             5 => "Malformed UTF-8 characters, possibly incorrectly encoded",
+            9 => "The decoded property name is invalid",
             10 => "Single unpaired UTF-16 surrogate in unicode escape",
             _ => "Syntax error",
         }
     }
 }
 
+/// How JSON objects are represented while decoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Objects {
+    /// PHP associative arrays (`json_decode( $json, true )`).
+    Array,
+    /// `stdClass` objects, refusing property names that begin with a NUL byte
+    /// (`json_decode( $json, false )`).
+    StdClass,
+    /// Objects keeping every key, used internally by [`json_localize`].
+    AllKeys,
+}
+
 /// [`json_decode`], or the error PHP's scanner and parser stop at first.
 pub fn json_decode_checked(json: &[u8]) -> Result<Value, JsonError> {
-    decode_with(json, false)
+    decode_with(json, false, Objects::Array)
+}
+
+/// Decodes `json` as `json_decode($json, false)` does: JSON objects become
+/// `stdClass` objects, refusing property names starting with a NUL byte.
+pub fn json_decode_objects(json: &[u8]) -> Option<Value> {
+    decode_with(json, false, Objects::StdClass).ok()
 }
 
 /// `json_decode( $json, null, 512, JSON_OBJECT_AS_ARRAY | JSON_INVALID_UTF8_SUBSTITUTE )`:
 /// as [`json_decode_checked`], a byte of a string that is not part of a valid
 /// UTF-8 sequence becoming U+FFFD, each byte on its own.
 pub fn json_decode_substituting(json: &[u8]) -> Result<Value, JsonError> {
-    decode_with(json, true)
+    decode_with(json, true, Objects::Array)
 }
 
-fn decode_with(json: &[u8], substitute: bool) -> Result<Value, JsonError> {
+fn decode_with(json: &[u8], substitute: bool, objects: Objects) -> Result<Value, JsonError> {
     let mut parser = Parser {
         src: json,
         pos: 0,
         substitute,
+        objects,
     };
     parser.whitespace();
     let value = parser.value(0)?;
@@ -87,6 +108,7 @@ struct Parser<'a> {
     pos: usize,
     /// `JSON_INVALID_UTF8_SUBSTITUTE`.
     substitute: bool,
+    objects: Objects,
 }
 
 impl Parser<'_> {
@@ -136,7 +158,16 @@ impl Parser<'_> {
     fn value(&mut self, depth: usize) -> Parsed<Value> {
         match self.peek() {
             Some(b'{' | b'[') if depth + 1 >= JSON_MAX_DEPTH => Err(JsonError::DEPTH),
-            Some(b'{') => self.object(depth + 1),
+            Some(b'{') => {
+                let properties = self.object(depth + 1)?;
+                Ok(match self.objects {
+                    Objects::Array => Value::Array(properties),
+                    Objects::StdClass | Objects::AllKeys => Value::Object {
+                        class: b"stdClass".to_vec(),
+                        properties,
+                    },
+                })
+            }
             Some(b'[') => self.array(depth + 1),
             Some(b'"') => self.string().map(Value::String),
             Some(b't') => self.literal(b"true", Value::Bool(true)),
@@ -184,14 +215,14 @@ impl Parser<'_> {
         Ok(Value::Array(items))
     }
 
-    fn object(&mut self, depth: usize) -> Parsed<Value> {
+    fn object(&mut self, depth: usize) -> Parsed<Vec<(Key, Value)>> {
         self.pos += 1;
         self.whitespace();
         let mut entries: Vec<(Key, Value)> = Vec::new();
         // Where each key sits, so repeated keys stay linear.
         let mut index: HashMap<Key, usize> = HashMap::new();
         if self.peek() == Some(b'}') || self.peek() == Some(b']') {
-            return self.closes(b'}', b']').map(|_| Value::Array(entries));
+            return self.closes(b'}', b']').map(|_| entries);
         }
         // Every entry consumes input; the bound only rules out a hang.
         for _ in 0..self.src.len() {
@@ -199,7 +230,14 @@ impl Parser<'_> {
             if self.peek() != Some(b'"') {
                 return Err(self.unexpected());
             }
-            let key = Key::from_php_string(self.string()?);
+            let name = self.string()?;
+            if self.objects == Objects::StdClass && name.first() == Some(&0) {
+                return Err(JsonError::INVALID_PROPERTY_NAME);
+            }
+            let key = match self.objects {
+                Objects::Array => Key::from_php_string(name),
+                Objects::StdClass | Objects::AllKeys => Key::String(name),
+            };
             self.whitespace();
             if !self.eat(b':') {
                 return Err(self.unexpected());
@@ -216,7 +254,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(Value::Array(entries))
+        Ok(entries)
     }
 
     /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
@@ -396,7 +434,7 @@ pub fn json_encode(value: &Value) -> Option<Vec<u8>> {
 /// item on its own line, indented four spaces a level, and `": "` after keys.
 pub fn json_encode_pretty(value: &Value) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    encode_indented(value, Flags::Default, Some(0), &mut out)?;
+    encode_indented(value, Flags::Default, Some(0), false, &mut out)?;
     Some(out)
 }
 
@@ -435,8 +473,31 @@ pub fn json_encode_hex_amp(value: &Value) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Re-encodes a JSON object or array for `wp_localize_script()`
+/// (`JSON_HEX_TAG | JSON_UNESCAPED_SLASHES`), running `decode` on each
+/// top-level scalar's PHP string form. Keeps JSON objects as objects,
+/// including `{}` and numeric or NUL-prefixed keys, and JSON arrays as
+/// arrays. `None` for invalid JSON, a top-level scalar, or a non-finite
+/// float.
+pub fn json_localize(json: &[u8], decode: impl Fn(&[u8]) -> Vec<u8>) -> Option<Vec<u8>> {
+    let mut value = decode_with(json, false, Objects::AllKeys).ok()?;
+    let entries = match &mut value {
+        Value::Array(entries) => entries,
+        Value::Object { properties, .. } => properties,
+        _ => return None,
+    };
+    for (_, item) in entries {
+        if let Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_) = item {
+            *item = Value::String(decode(&item.to_php_string()));
+        }
+    }
+    let mut out = Vec::new();
+    encode_indented(&value, Flags::Localized, None, true, &mut out)?;
+    Some(out)
+}
+
 fn encode_value(value: &Value, flags: Flags, out: &mut Vec<u8>) -> Option<()> {
-    encode_indented(value, flags, None, out)
+    encode_indented(value, flags, None, false, out)
 }
 
 /// A new line and the indentation of `depth`, when pretty printing.
@@ -452,6 +513,7 @@ fn encode_indented(
     value: &Value,
     flags: Flags,
     depth: Option<usize>,
+    all_properties: bool,
     out: &mut Vec<u8>,
 ) -> Option<()> {
     let inner = depth.map(|depth| depth + 1);
@@ -492,7 +554,7 @@ fn encode_indented(
                     encode_string(&name, flags, out)?;
                     out.extend_from_slice(colon);
                 }
-                encode_indented(item, flags, inner, out)?;
+                encode_indented(item, flags, inner, all_properties, out)?;
             }
             if !entries.is_empty() {
                 new_line(depth, out);
@@ -501,9 +563,9 @@ fn encode_indented(
         }
         Value::Object { properties, .. } => {
             out.push(b'{');
-            let public = properties
-                .iter()
-                .filter(|(key, _)| !matches!(key, Key::String(name) if name.first() == Some(&0)));
+            let public = properties.iter().filter(|(key, _)| {
+                all_properties || !matches!(key, Key::String(name) if name.first() == Some(&0))
+            });
             let mut any = false;
             for (i, (key, item)) in public.enumerate() {
                 if i > 0 {
@@ -512,7 +574,7 @@ fn encode_indented(
                 new_line(inner, out);
                 encode_string(&key.to_php_string(), flags, out)?;
                 out.extend_from_slice(colon);
-                encode_indented(item, flags, inner, out)?;
+                encode_indented(item, flags, inner, all_properties, out)?;
                 any = true;
             }
             if any {
@@ -576,6 +638,58 @@ fn encode_string(text: &[u8], flags: Flags, out: &mut Vec<u8>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_decoding_preserves_numeric_properties_and_empty_objects() {
+        let input = br#"[{},{"0":{"0":null},"1":[],"0":{"0":1}}]"#;
+        let value = json_decode_objects(input).unwrap();
+        let expected = br#"[{},{"0":{"0":1},"1":[]}]"#;
+        assert_eq!(json_encode(&value).unwrap(), expected);
+        assert_eq!(json_decode_objects(b"{"), None);
+        assert_eq!(json_decode_objects(b"0"), Some(Value::Int(0)));
+        // Property names starting with NUL are refused, as PHP's json_decode($json, false) does.
+        for bad in [
+            &br#"{"\u0000k":"v"}"#[..],
+            br#"{"\u0000":"v"}"#,
+            br#"{"a":{"\u0000k":"v"}}"#,
+            br#"[{"\u0000k":"v"}]"#,
+        ] {
+            assert_eq!(json_decode_objects(bad), None, "{bad:?}");
+            assert!(json_decode(bad).is_some(), "{bad:?}");
+        }
+        let allowed = br#"{"a\u0000b":"v","":"e"}"#;
+        let decoded = json_decode_objects(allowed).unwrap();
+        assert_eq!(json_encode(&decoded).unwrap(), allowed);
+        assert_eq!(json_decode_objects(b"\"\xff\""), None);
+        assert_eq!(
+            JsonError::INVALID_PROPERTY_NAME.message(),
+            "The decoded property name is invalid"
+        );
+    }
+
+    #[test]
+    fn json_localize_keeps_objects_and_nul_prefixed_keys() {
+        let mark = |bytes: &[u8]| [b"[".as_slice(), bytes, b"]"].concat();
+        let object = br#"{"\u0000k":"a","n":{"\u0000x":"b"},"0":{"0":null},"e":{},"l":[]}"#;
+        assert_eq!(
+            json_localize(object, mark).unwrap(),
+            br#"{"\u0000k":"[a]","n":{"\u0000x":"b"},"0":{"0":null},"e":{},"l":[]}"#
+        );
+        let scalars = br#"{"t":true,"b":false,"i":2,"f":1.5,"z":null}"#;
+        assert_eq!(
+            json_localize(scalars, mark).unwrap(),
+            br#"{"t":"[1]","b":"[]","i":"[2]","f":"[1.5]","z":null}"#
+        );
+        let list = br#"[true,2,1.5,"<a/b>",null,{"\u0000k":"v"}]"#;
+        assert_eq!(
+            json_localize(list, mark).unwrap(),
+            br#"["[1]","[2]","[1.5]","[\u003Ca/b\u003E]",null,{"\u0000k":"v"}]"#
+        );
+        assert_eq!(json_localize(b"{", mark), None);
+        assert_eq!(json_localize(b"1", mark), None);
+        assert_eq!(json_localize(b"[\"\xff\"]", mark), None);
+        assert_eq!(json_localize(br#"{"a":[1e400]}"#, mark), None);
+    }
 
     fn decode(json: &str) -> Option<Value> {
         json_decode(json.as_bytes())

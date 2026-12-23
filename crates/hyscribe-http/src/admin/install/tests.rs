@@ -554,6 +554,27 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
     assert!(page.contains("<option value=\"term\" selected='selected'>Keyword</option>"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incompatible_upload_names_both_sdk_versions() {
+    let test = Test::new(ON).await;
+    let wasm = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let bytes = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", MANIFEST.as_bytes(), true),
+        ("extension.wasm", &wasm, true),
+    ]);
+    let signature = signed(&bytes, 7, "0.1.0");
+    let (_, page) = test
+        .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+        .await;
+    let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
+    assert!(
+        page.contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9"),
+        "{page}"
+    );
+    assert!(page.contains("Plugin installation failed."));
+    assert!(!test.home().join("plugins/hyscribe-test").exists());
+}
+
 /// A trusted upload shows what it asks for and installs once the password
 /// confirms it, on PHP's result page; a cancel removes what waits.
 #[tokio::test(flavor = "multi_thread")]

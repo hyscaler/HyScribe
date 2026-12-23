@@ -4,7 +4,8 @@
 //! the fixture database, in a transaction that is rolled back.
 
 use hyscribe_config::Mode;
-use hyscribe_db::{Connection, Write, Writer};
+use hyscribe_db::{Connection, Db, Write, Writer};
+use hyscribe_model::PostQuery;
 use hyscribe_phpser::Value;
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
@@ -119,4 +120,40 @@ pub(crate) async fn fails_at_each_step<T>(
             ),
         }
     }
+}
+
+async fn check_read(mut read: crate::Read<'_, '_>) {
+    let published = PostQuery {
+        limit: 10,
+        ..PostQuery::default()
+    };
+    let none = PostQuery {
+        post_types: vec!["none".into()],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    assert!(read.user_exists(1).await.unwrap());
+    assert!(!read.user_exists(MISSING).await.unwrap());
+    let posts = read.posts(&published).await.unwrap();
+    let mut ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2]);
+    assert!(read.posts(&none).await.unwrap().is_empty());
+    assert_eq!(read.count_posts(&published).await.unwrap(), 2);
+    assert_eq!(read.count_posts(&none).await.unwrap(), 0);
+    let collate = "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci";
+    assert_eq!(read.database(), ("wp_".to_string(), collate.to_string()));
+}
+
+/// Both `Read::Shadow` and `Read::Action` query posts, count them, check
+/// whether a user exists, and report the site's database prefix and
+/// character set clause.
+#[tokio::test]
+async fn read_session_queries_posts_users_and_database() {
+    let db = Db::connect(&fixture_database()).await.unwrap();
+    check_read(crate::Read::Shadow(&db)).await;
+    rolled_back(async |write| {
+        check_read(crate::Read::Action(write)).await;
+    })
+    .await;
 }

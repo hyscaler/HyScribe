@@ -506,7 +506,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     assert!(matches!(&times[2], Ok(Value::String(at)) if at.starts_with(local.as_bytes())));
     let year = format_unix("Y", now, Zone::Utc).into_bytes();
     assert_eq!(times[3], Ok(Value::String(year)));
-    assert_eq!(times[4], Err(READ_ONLY.into()));
+    assert!((now + 7200 - int(&times[4])).abs() <= 5, "{times:?}");
 }
 
 /// A request's extensions write posts as the request's user: the REST
@@ -939,7 +939,188 @@ async fn auth_answers_for_the_logged_in_user() {
     assert!(!can("read").await);
 }
 
-/// Without a writer, or over a database it cannot write, a call fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn extension_reads_without_a_writer() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, primary) = scratch(Theme::new(false), Some(posting())).await;
+    let viewer = Viewer::default();
+    viewer.log_in(1, true);
+    let shadow = reading(viewer, None, None).await;
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    shadow.2.read_from(&site);
+    let missing = Viewer::default();
+    missing.log_in(999999, false);
+    let unknown = reading(missing, None, None).await;
+    unknown.2.read_from(&site);
+    asked(&primary, move |live| {
+        let value = listed(&[text("a"), Value::Int(2)]);
+        let set = |name: &str, value| live.update_option(name, value, Some(false)).unwrap();
+        assert!(set("ext_option", value.clone()));
+        assert_eq!(shadow.get_option("ext_option"), Ok(Some(value.clone())));
+        assert_eq!(shadow.get_option("ext_missing"), Ok(None));
+        assert_eq!(shadow.delete_option("ext_option"), Err(READ_ONLY.into()));
+        assert_eq!(shadow.database(), live.database());
+        assert!(shadow.user_can("list_users", &[]));
+        assert_eq!(shadow.shown_users(), Ok(Readers::All));
+        let term = context_get(&shadow, "get_term", &[Value::Int(1), text("category")]).unwrap();
+        assert_eq!(term.get_str("term_id"), Some(&Value::Int(1)));
+        let terms =
+            hyscribe_phpser::json_decode(br#"{"taxonomy":"category","number":1,"fields":"ids"}"#)
+                .unwrap();
+        assert_eq!(
+            context_get(&shadow, "get_terms", &[terms]),
+            Ok(listed(&[Value::Int(1)]))
+        );
+        let user = context_get(&shadow, "get_user_by", &[text("id"), Value::Int(1)]).unwrap();
+        assert_eq!(user.get_str("ID"), Some(&Value::Int(1)));
+        assert_eq!(user.get_str("user_pass"), None);
+        let users =
+            hyscribe_phpser::json_decode(br#"{"has_published_posts":true,"number":1}"#).unwrap();
+        assert_eq!(
+            context_get(&shadow, "get_users", &[users]),
+            Ok(listed(&[user]))
+        );
+        let caps = [("read".to_string(), true)];
+        live.add_role("ext_manager", "Manager", &caps).unwrap();
+        assert_eq!(shadow.role("ext_manager"), Ok(Some(caps.to_vec())));
+        assert_eq!(shadow.role("ext_missing"), Ok(None));
+        for (site, prefix) in [(false, "_transient_"), (true, "_site_transient_")] {
+            live.set_transient("ext_cached", value.clone(), 600, site)
+                .unwrap();
+            let get = || shadow.get_transient("ext_cached", site);
+            assert_eq!(get(), Ok(Some(value.clone())));
+            let timeout = format!("{prefix}timeout_ext_cached");
+            assert!(set(&timeout, text("1")));
+            assert_eq!(get(), Ok(None));
+            let option = format!("{prefix}ext_cached");
+            assert_eq!(shadow.get_option(&option), Ok(Some(value.clone())));
+            assert_eq!(shadow.get_option(&timeout), Ok(Some(text("1"))));
+            assert_eq!(live.get_transient("ext_cached", site), Ok(None));
+            assert_eq!(live.get_option(&option), Ok(None));
+            assert_eq!(live.get_option(&timeout), Ok(None));
+        }
+        for kind in [
+            ObjectKind::Post,
+            ObjectKind::Term,
+            ObjectKind::Comment,
+            ObjectKind::User,
+        ] {
+            live.add_meta(kind, 1, "ext_key", value.clone(), false)
+                .unwrap();
+            live.add_meta(kind, 1, "ext_key", text("b"), false).unwrap();
+            let expected = vec![value.clone(), text("b")];
+            assert_eq!(shadow.get_meta(kind, 1, "ext_key"), Ok(expected));
+            assert_eq!(shadow.get_meta(kind, 1, "EXT_KEY"), Ok(Vec::new()));
+        }
+        assert_eq!(shadow.user_option("ext_key"), Ok(Some(value.clone())));
+        live.update_user_option("ext_key", text("local"), false)
+            .unwrap();
+        assert_eq!(shadow.user_option("ext_key"), Ok(Some(text("local"))));
+        assert_eq!(shadow.user_option("ext_missing"), Ok(None));
+        live.add_meta(ObjectKind::User, 999999, "ext_key", text("orphan"), false)
+            .unwrap();
+        assert_eq!(unknown.user_option("ext_key"), Ok(None));
+        assert!(!unknown.user_can("list_users", &[]));
+        assert_eq!(shadow.edits_user(1), Some(true));
+        let year = DateCall::WpDate("Y".into(), Some(1_700_000_000));
+        assert_eq!(shadow.date(&year), Ok(text("2023")));
+        assert_eq!(
+            shadow.set_transient("ext_new", text("x"), 0, false),
+            Err(READ_ONLY.into())
+        );
+        live.set_transient("ext_kept", text("ok"), 0, false)
+            .unwrap();
+        assert!(set("_transient_timeout_ext_kept", text("1")));
+        assert_eq!(
+            shadow.get_transient("ext_kept", false),
+            Ok(Some(text("ok")))
+        );
+        let args = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
+        let found = shadow.query(&args).unwrap();
+        assert_eq!((found.total, found.max_pages), (1, 1));
+        assert_eq!(found.posts[0].id, 1);
+        assert_eq!(shadow.post(1).unwrap().unwrap().id, 1);
+        assert!(shadow.post(999999).unwrap().is_none());
+        live.schedule(4_102_444_800, None, "ext_later", &[])
+            .unwrap();
+        assert_eq!(shadow.next_scheduled("ext_later", &[]), Some(4_102_444_800));
+    })
+    .await;
+}
+
+/// Shadow mode reads the configured `WP_HOME` and `WP_SITEURL` addresses
+/// instead of the database rows, matching primary mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn shadow_reads_configured_home_and_siteurl() {
+    let db = Db::connect(&fixture_database()).await.unwrap();
+    let site = Site::load(
+        db.clone(),
+        Some("http://home.test//".into()),
+        Some("http://site.test/wp\\/".into()),
+    )
+    .await
+    .unwrap()
+    .with_writer(None);
+    let live = Arc::new(Live(
+        Through::Own(
+            site.writer.clone(),
+            site.db.clone(),
+            None,
+            Handle::current(),
+        ),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    ));
+    let got = asked(&live, |live| {
+        (
+            live.get_option("home"),
+            live.get_option("siteurl"),
+            live.get_option("blogname"),
+        )
+    })
+    .await;
+    assert_eq!(got.0, Ok(Some(text("http://home.test"))));
+    assert_eq!(got.1, Ok(Some(text("http://site.test/wp"))));
+    assert_eq!(got.2, Ok(Some(text("HyScribe Default Install"))));
+    let home_only = Site::load(db, Some("http://only.test/".into()), None)
+        .await
+        .unwrap()
+        .with_writer(None);
+    let partial = Arc::new(Live(
+        Through::Own(
+            home_only.writer.clone(),
+            home_only.db.clone(),
+            None,
+            Handle::current(),
+        ),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+    ));
+    let got = asked(&partial, |live| {
+        (live.get_option("home"), live.get_option("siteurl"))
+    })
+    .await;
+    assert_eq!(got.0, Ok(Some(text("http://only.test"))));
+    assert_eq!(got.1, Ok(Some(text("http://default-install.test"))));
+}
+
+/// Without a writer, or over a database it cannot write, a write fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn calls_fail_where_nothing_can_be_written() {
     let reader = reader().await;
@@ -957,7 +1138,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
     );
-    let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
+    let answer = tokio::task::spawn_blocking(move || read_only.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
     let missing = Database {
         prefix: hyscribe_config::Prefix::new("missing_").unwrap(),
@@ -1844,7 +2025,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     let drawn = stored().await.unwrap().to_php_string();
     assert_eq!((drawn.len(), drawn == key), (64, false));
     assert_eq!(again, php(b"wpcf7_submission", &drawn));
-    // Where nothing can be written, nothing is signed.
+    // A stored key works without a writer, but drawing a missing one needs a write.
     let read_only = Live(
         Through::Own(None, reader.clone(), None, Handle::current()),
         None,
@@ -1861,7 +2042,10 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
-    assert_eq!(read_only.context(&call, &|_| false), no_writer);
+    assert_eq!(
+        read_only.context(&call, &|_| false),
+        Ok(php(b"other", &drawn))
+    );
     // A configured `SECRET_KEY` signs, the option neither read nor stored.
     let configured = Live(
         Through::Own(None, reader.clone(), None, Handle::current()),
@@ -1884,9 +2068,10 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     let core = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "nonce".into());
     assert_eq!(configured.context(&core, &|_| false), Err(UNSERVED.into()));
     let locale = context_get(&read_only, "determine_locale", &[]);
-    assert_eq!(locale, no_writer);
-    // A key that cannot be drawn fails the call, and nothing is stored.
+    assert_eq!(locale, Ok(text("en_US")));
     asked(&live, |live| live.delete_option("secret_key").unwrap()).await;
+    assert_eq!(read_only.context(&call, &|_| false), no_writer);
+    // A key that cannot be drawn fails the call, and nothing is stored.
     let undrawn = asked(&live, |live| live.wp_hash(b"data", "other", &no_entropy));
     assert!(undrawn.await.unwrap_err().contains("no entropy"));
     assert_eq!(stored().await, None);
@@ -2111,16 +2296,10 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         shows(editor, &[701, 704]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
-    // Without a writer, the reads fail.
-    let failed = reading(Viewer::showing(authors), Some(posting()), None).await;
+    let visitor = reading(Viewer::showing(authors), None, None).await;
     assert_eq!(
-        shows(failed, &[701]).await.unwrap(),
-        [Err(READ_ONLY.into())]
-    );
-    let failed = reading(Viewer::showing(authors), None, None).await;
-    assert_eq!(
-        shows(failed, &[701]).await.unwrap(),
-        [Err(READ_ONLY.into())]
+        shows(visitor, &[1, 701]).await.unwrap(),
+        [Ok(true), Ok(false)]
     );
 }
 

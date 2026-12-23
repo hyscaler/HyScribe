@@ -287,7 +287,7 @@ async fn expires_transients() {
         }
     };
     check("transient-expired", setup, async |write, ()| {
-        let mut get = async |name| get_transient(write, name).await.unwrap();
+        let mut get = async |name| Read::Action(write).transient(name, false).await.unwrap();
         assert_eq!(get("oracle_old").await, Value::Bool(false));
         assert_eq!(get("oracle_fresh").await, text("fresh"));
         assert_eq!(get("oracle_lone").await, Value::Bool(false));
@@ -311,7 +311,10 @@ async fn a_timeout_of_now_is_not_past() {
             update_option(write, "_transient_timeout_oracle_now", &timeout, off)
                 .await
                 .unwrap();
-            let value = get_transient(write, "oracle_now").await.unwrap();
+            let value = Read::Action(write)
+                .transient("oracle_now", false)
+                .await
+                .unwrap();
             if now() == at {
                 assert_eq!(value, text("v"));
                 break;
@@ -424,9 +427,15 @@ async fn deletes_and_keeps_site_transients() {
         assert!(delete_site_transient(write, "oracle_a").await.unwrap());
         assert!(delete_site_transient(write, "oracle_b").await.unwrap());
         assert!(!delete_site_transient(write, "oracle_none").await.unwrap());
-        let kept = get_site_transient(write, "update_core").await.unwrap();
+        let kept = Read::Action(write)
+            .transient("update_core", true)
+            .await
+            .unwrap();
         assert_eq!(kept, text("x"));
-        let gone = get_site_transient(write, "oracle_c").await.unwrap();
+        let gone = Read::Action(write)
+            .transient("oracle_c", true)
+            .await
+            .unwrap();
         assert_eq!(gone, Value::Bool(false));
     })
     .await;
@@ -518,9 +527,9 @@ async fn options_return_each_database_error() {
             .unwrap();
     };
     fails_at_each_step(setup, async |write, ()| {
-        get_transient(write, "oracle_c").await?;
-        get_transient(write, "oracle_a").await?;
-        get_site_transient(write, "oracle_e").await?;
+        Read::Action(write).transient("oracle_c", false).await?;
+        Read::Action(write).transient("oracle_a", false).await?;
+        Read::Action(write).transient("oracle_e", true).await?;
         update_option(write, "home", &text("http://127.0.0.1:8081"), None).await?;
         add_option(write, "oracle_new", &text("one"), None).await?;
         update_option(write, "oracle_new", &text("two"), None).await?;
@@ -535,7 +544,7 @@ async fn options_return_each_database_error() {
         set_site_transient(write, "oracle_s", &text("two"), 60).await?;
         expire_site_transient(write, "oracle_s").await?;
         set_site_transient(write, "oracle_t", &text("one"), 60).await?;
-        get_site_transient(write, "oracle_t").await?;
+        Read::Action(write).transient("oracle_t", true).await?;
         delete_site_transient(write, "oracle_t").await?;
         Ok(())
     })
@@ -622,8 +631,9 @@ async fn shown_settings_errors_are_deleted() {
 #[tokio::test]
 async fn user_options_read_the_site_s_own_first() {
     rolled_back(async |write| {
-        let got =
-            async |write: &mut Write<'_>, user| get_user_option(write, user, "ext_seen").await;
+        let got = async |write: &mut Write<'_>, user| {
+            Read::Action(write).get_user_option(user, "ext_seen").await
+        };
         assert_eq!(got(write, 1).await.unwrap(), Value::Bool(false));
         assert!(
             update_user_option(write, 1, ("ext_seen", &text("all")), true)
@@ -646,6 +656,10 @@ async fn user_options_read_the_site_s_own_first() {
             .await
             .unwrap();
         assert_eq!(prefixed, [text("site")]);
+        write
+            .add_meta(Meta::User, 999_999, "wp_ext_seen", Some(b"orphan"))
+            .await
+            .unwrap();
         assert_eq!(got(write, 999_999).await.unwrap(), Value::Bool(false));
         assert!(
             !update_user_option(write, 0, ("ext_seen", &text("x")), false)
@@ -658,7 +672,7 @@ async fn user_options_read_the_site_s_own_first() {
         async |_| (),
         async |write, ()| {
             update_user_option(write, 1, ("ext_seen", &text("a")), false).await?;
-            get_user_option(write, 1, "ext_seen").await?;
+            Read::Action(write).get_user_option(1, "ext_seen").await?;
             Ok(())
         },
     )
@@ -679,4 +693,34 @@ async fn peeking_a_transient_ends_with_the_databases_error() {
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
     let reads = hyscribe_db::Db::connect(&config).await.unwrap();
     assert!(peek_transient_in(&reads, "fresh", false).await.is_err());
+}
+
+/// Shadow mode reads the configured `home` and `siteurl` addresses instead
+/// of the database rows, matching primary mode.
+#[tokio::test]
+async fn shadow_reads_configured_addresses() {
+    let config = hyscribe_testkit::fixture_database();
+    let plain = hyscribe_db::Db::connect(&config).await.unwrap();
+    let urls = vec![
+        ("home", "http://home.test".to_string()),
+        ("siteurl", "http://site.test".to_string()),
+    ];
+    let configured = plain.clone().with_urls(urls);
+    let mut read = Read::Shadow(&configured);
+    assert_eq!(
+        read.get_option("home").await.unwrap(),
+        text("http://home.test")
+    );
+    assert_eq!(
+        read.get_option("siteurl").await.unwrap(),
+        text("http://site.test")
+    );
+    assert_eq!(
+        read.get_option("blogname").await.unwrap(),
+        text("HyScribe Default Install")
+    );
+    assert_eq!(
+        Read::Shadow(&plain).get_option("home").await.unwrap(),
+        text("http://default-install.test")
+    );
 }

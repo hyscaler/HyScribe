@@ -9,7 +9,7 @@ use hyscribe_db::{Db, DbError, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
 use crate::actions::{do_action, fired};
-use crate::{Error, now};
+use crate::{Error, Read, now};
 
 mod meta;
 mod sanitize;
@@ -72,52 +72,53 @@ fn option_name(name: &str) -> Result<Option<&str>, Error> {
 /// the site URL, the URL options lose their trailing slashes, and `home`
 /// and `siteurl` are the configuration's when it sets them (`WP_HOME`).
 pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbError> {
-    if let Some(url) = write.configured(name) {
-        return Ok(Value::String(url.as_bytes().to_vec()));
-    }
-    let raw = match write.option_value(name).await? {
-        Some(raw) if name == "home" && raw.is_empty() => write.option_value("siteurl").await?,
-        raw => raw,
-    };
-    let Some(mut raw) = raw else {
-        return Ok(Value::Bool(false));
-    };
-    if [
-        "siteurl",
-        "home",
-        "category_base",
-        "tag_base",
-        "wp_random_base",
-    ]
-    .contains(&name)
-    {
-        let end = raw
-            .iter()
-            .rposition(|b| !b"/\\".contains(b))
-            .map_or(0, |i| i + 1);
-        raw.truncate(end);
-    }
-    Ok(stored(&raw))
+    Read::Action(write).get_option(name).await
 }
 
-/// `get_user_option( $option, $user )`: the user's meta under the site's
-/// table prefix, else their meta of that name; `false` for neither, or for
-/// no such user.
-pub async fn get_user_option(
-    write: &mut Write<'_>,
-    user: u64,
-    option: &str,
-) -> Result<Value, DbError> {
-    if write.user(user).await?.is_none() {
-        return Ok(Value::Bool(false));
-    }
-    for key in [format!("{}{option}", write.prefix()), option.to_string()] {
-        let values = get_metadata(write, Meta::User, user, &key).await?;
-        if let Some(value) = values.into_iter().next() {
-            return Ok(value);
+impl Read<'_, '_> {
+    /// The option as WordPress returns it, including URL normalization.
+    pub async fn get_option(&mut self, name: &str) -> Result<Value, DbError> {
+        if let Some(url) = self.configured(name) {
+            return Ok(Value::String(url.as_bytes().to_vec()));
         }
+        let raw = match self.option_value(name).await? {
+            Some(raw) if name == "home" && raw.is_empty() => self.option_value("siteurl").await?,
+            raw => raw,
+        };
+        let Some(mut raw) = raw else {
+            return Ok(Value::Bool(false));
+        };
+        if [
+            "siteurl",
+            "home",
+            "category_base",
+            "tag_base",
+            "wp_random_base",
+        ]
+        .contains(&name)
+        {
+            let end = raw
+                .iter()
+                .rposition(|b| !b"/\\".contains(b))
+                .map_or(0, |i| i + 1);
+            raw.truncate(end);
+        }
+        Ok(stored(&raw))
     }
-    Ok(Value::Bool(false))
+
+    /// The site-specific user option, falling back to the global one.
+    pub async fn get_user_option(&mut self, user: u64, option: &str) -> Result<Value, DbError> {
+        if !self.user_exists(user).await? {
+            return Ok(Value::Bool(false));
+        }
+        for key in [format!("{}{option}", self.prefix()), option.to_string()] {
+            let values = self.get_metadata(Meta::User, user, &key).await?;
+            if let Some(value) = values.into_iter().next() {
+                return Ok(value);
+            }
+        }
+        Ok(Value::Bool(false))
+    }
 }
 
 /// `update_user_option( $user, $option, $value, $global )`: the meta under
@@ -357,26 +358,6 @@ fn lapsed(timeout: &Value) -> bool {
     *timeout != Value::Bool(false) && timeout.to_int() < now()
 }
 
-/// Whether the timeout option `timeout` holds a time already past.
-async fn expired(write: &mut Write<'_>, timeout: &str) -> Result<bool, DbError> {
-    Ok(lapsed(&get_option(write, timeout).await?))
-}
-
-/// `get_transient( $name )` without an object cache: one not autoloaded
-/// may have a timeout, and once it is past both options are deleted and
-/// it answers `false`.
-pub async fn get_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    let (option, timeout) = transient_options(name, false);
-    let autoload = write.option_autoload(&option).await?;
-    let loaded = autoload.is_some_and(|autoload| AUTOLOADED.contains(&autoload.as_str()));
-    if !loaded && expired(write, &timeout).await? {
-        delete_option(write, &option).await?;
-        delete_option(write, &timeout).await?;
-        return Ok(Value::Bool(false));
-    }
-    Ok(get_option(write, &option).await?)
-}
-
 /// What `get_transient()` or `get_site_transient()` answers from the three
 /// options it reads, with a transient past its timeout left in place for the
 /// getter that deletes it: `autoload` and `value` of the transient's option,
@@ -413,16 +394,28 @@ pub async fn peek_transient_in(db: &Db, name: &str, site: bool) -> Result<Value,
     Ok(peeked((name, site), (autoload, timeout, value)))
 }
 
-/// `get_site_transient( $name )` on a single site: past its timeout, both
-/// options are deleted and it answers `false`; WordPress's update checks
-/// never expire.
-pub async fn get_site_transient(write: &mut Write<'_>, name: &str) -> Result<Value, Error> {
-    let (option, timeout) = transient_options(name, true);
-    if !NO_TIMEOUT.contains(&name) && expired(write, &timeout).await? {
-        expire_site_transient(write, name).await?;
-        return Ok(Value::Bool(false));
+impl Read<'_, '_> {
+    /// Both forms of transient expire on a read. Only a writer can remove the rows.
+    pub async fn transient(&mut self, name: &str, site: bool) -> Result<Value, Error> {
+        let (option, timeout) = transient_options(name, site);
+        let permanent = if site {
+            NO_TIMEOUT.contains(&name)
+        } else {
+            let autoload = match self {
+                Self::Shadow(db) => db.option_autoload(&option).await?,
+                Self::Action(write) => write.option_autoload(&option).await?,
+            };
+            autoload.is_some_and(|flag| AUTOLOADED.contains(&flag.as_str()))
+        };
+        if !permanent && lapsed(&self.get_option(&timeout).await?) {
+            if let Self::Action(write) = self {
+                delete_option(write, &option).await?;
+                delete_option(write, &timeout).await?;
+            }
+            return Ok(Value::Bool(false));
+        }
+        Ok(self.get_option(&option).await?)
     }
-    Ok(get_option(write, &option).await?)
 }
 
 /// `set_site_transient( $name, $value, $expiration )` on a single site

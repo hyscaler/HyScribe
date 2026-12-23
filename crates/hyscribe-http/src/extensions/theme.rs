@@ -1719,8 +1719,7 @@ fn helper(assets: &mut Assets, call: &AssetCall) -> Result<Value, String> {
     let script = |kind: &AssetKind| *kind == AssetKind::Script;
     match call {
         AssetCall::Localize(handle, name, l10n) => {
-            let entries = l10n.as_array().unwrap_or_default();
-            Ok(Value::Bool(assets.localize_script(handle, name, entries)))
+            Ok(Value::Bool(assets.localize_script(handle, name, l10n)))
         }
         AssetCall::Dequeue(kind, handle) => {
             assets.dequeue(script(kind), handle);

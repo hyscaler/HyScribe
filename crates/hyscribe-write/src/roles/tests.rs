@@ -27,7 +27,7 @@ async fn adds_roles() {
             assert!(!add_role(write, "editor", "Again", &[]).await.unwrap());
             assert!(!add_role(write, "0", "Empty name", &[]).await.unwrap());
             assert!(add_role(write, "oracle_empty", "Empty", &[]).await.unwrap());
-            let read = get_role(write, "oracle_manager").await.unwrap();
+            let read = Read::Action(write).role("oracle_manager").await.unwrap();
             let expected = caps(&[("read", false), ("oracle_cap", true), ("edit_posts", false)]);
             assert_eq!(read, Some(expected));
         },
@@ -131,7 +131,7 @@ async fn copies_and_syncs_roles() {
             ("upload_files", true),
         ]);
         assert_eq!(
-            get_role(write, "oracle_synced").await.unwrap(),
+            Read::Action(write).role("oracle_synced").await.unwrap(),
             Some(synced)
         );
     })
@@ -163,17 +163,20 @@ async fn odd_roles() {
             editable_roles(write).await.unwrap(),
             vec![("bare".into(), "Bare".into())]
         );
-        assert_eq!(get_role(write, "bare").await.unwrap(), Some(Vec::new()));
-        assert_eq!(get_role(write, "nulled").await.unwrap(), None);
+        assert_eq!(
+            Read::Action(write).role("bare").await.unwrap(),
+            Some(Vec::new())
+        );
+        assert_eq!(Read::Action(write).role("nulled").await.unwrap(), None);
         assert!(set_cap(write, "bare", "read", Some(true)).await.unwrap());
         assert_eq!(
-            get_role(write, "bare").await.unwrap(),
+            Read::Action(write).role("bare").await.unwrap(),
             Some(caps(&[("read", true)]))
         );
         assert!(!set_cap(write, "flat", "read", Some(true)).await.unwrap());
         assert!(set_cap(write, "odd", "read", Some(true)).await.unwrap());
         assert_eq!(
-            get_role(write, "odd").await.unwrap(),
+            Read::Action(write).role("odd").await.unwrap(),
             Some(caps(&[("read", true)]))
         );
         // A removed role the default role does not name leaves it as it is.
@@ -189,13 +192,16 @@ async fn odd_roles() {
             .await
             .unwrap();
         assert_eq!(editable_roles(write).await.unwrap(), Vec::new());
-        assert_eq!(get_role(write, "bare").await.unwrap(), None);
+        assert_eq!(Read::Action(write).role("bare").await.unwrap(), None);
         assert!(add_role(write, "first", "First", &[]).await.unwrap());
         assert_eq!(
             editable_roles(write).await.unwrap(),
             vec![("first".into(), "First".into())]
         );
-        assert_eq!(get_role(write, "first").await.unwrap(), Some(Vec::new()));
+        assert_eq!(
+            Read::Action(write).role("first").await.unwrap(),
+            Some(Vec::new())
+        );
     })
     .await;
 }
@@ -209,7 +215,7 @@ async fn roles_return_each_database_error() {
             .unwrap();
     };
     fails_at_each_step(setup, async |write, ()| {
-        get_role(write, "editor").await?;
+        Read::Action(write).role("editor").await?;
         editable_roles(write).await?;
         add_role(write, "oracle_new", "New", &[]).await?;
         set_cap(write, "oracle_new", "read", Some(true)).await?;
@@ -232,7 +238,10 @@ async fn syncs_each_capability_to_its_own_value() {
         add_role(write, "source", "Source", &source).await.unwrap();
         assert!(sync_role(write, "target", "source", None).await.unwrap());
         let synced = caps(&[("a", false), ("b", true), ("c", false)]);
-        assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+        assert_eq!(
+            Read::Action(write).role("target").await.unwrap(),
+            Some(synced)
+        );
     })
     .await;
 }
@@ -256,14 +265,17 @@ async fn copies_only_the_capabilities_allowed() {
                 .await
                 .unwrap()
         );
-        assert_eq!(get_role(write, "copy").await.unwrap(), None);
+        assert_eq!(Read::Action(write).role("copy").await.unwrap(), None);
         let both = only(&["b", "a"]);
         assert!(
             add_role_from(write, "copy", "Copy", "source", Some(&both))
                 .await
                 .unwrap()
         );
-        assert_eq!(get_role(write, "copy").await.unwrap(), Some(source.clone()));
+        assert_eq!(
+            Read::Action(write).role("copy").await.unwrap(),
+            Some(source.clone())
+        );
         let target = caps(&[("a", false), ("c", true)]);
         add_role(write, "target", "Target", &target).await.unwrap();
         let none = only(&["c"]);
@@ -272,7 +284,10 @@ async fn copies_only_the_capabilities_allowed() {
                 .await
                 .unwrap()
         );
-        assert_eq!(get_role(write, "target").await.unwrap(), Some(target));
+        assert_eq!(
+            Read::Action(write).role("target").await.unwrap(),
+            Some(target)
+        );
         // `c` is not shared, so it needs no place among them.
         assert!(
             sync_role(write, "target", "source", Some(&some))
@@ -280,7 +295,10 @@ async fn copies_only_the_capabilities_allowed() {
                 .unwrap()
         );
         let synced = caps(&[("a", true), ("c", true)]);
-        assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+        assert_eq!(
+            Read::Action(write).role("target").await.unwrap(),
+            Some(synced)
+        );
         // Now the values agree, the sync changes nothing that needs a place.
         assert!(
             sync_role(write, "target", "source", Some(&[]))

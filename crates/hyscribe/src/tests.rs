@@ -1973,7 +1973,7 @@ fn plugin_install() {
         ("extension.wasm", guest::component(), true),
     ]);
     let file = home.path().join("hyscribe-test-0.1.0.hyx");
-    std::fs::write(&file, package).unwrap();
+    std::fs::write(&file, &package).unwrap();
     let path = file.to_str().unwrap();
     let unsigned = run_with(&["plugin", "install", path], &[], home.path());
     assert_eq!(unsigned.code, 1);
@@ -1981,6 +1981,20 @@ fn plugin_install() {
         "error: no signature {path}.minisig beside it; a package without a signature this site trusts installs only with --unsigned\n"
     );
     assert_eq!(unsigned.err, why);
+    let newer = hyscribe_testkit::hyx::importing("0.10.0", "unknown");
+    let incompatible = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", &newer, true),
+    ]);
+    std::fs::write(&file, incompatible).unwrap();
+    let refused = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused
+            .err
+            .contains("built for SDK 0.10.0, this HyScribe supports up to SDK 0.9")
+    );
+    std::fs::write(&file, package).unwrap();
     let output = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
     assert_eq!((output.code, output.err.as_str()), (0, ""));
     assert!(

@@ -9,6 +9,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - WordPress updates `user_count` inside `user_register` and `deleted_user`. HyScribe now runs the same callback at priority 10 before plugins at that priority.
 - Excerpts use the block names in filtered arrays regardless of their keys. Duotone SVG filters print after speculation rules and before plugins at priority 10.
 
+## 2026-12-23: Extensions in shadow mode, localized objects and newer components
+
+- In shadow mode (no writer) an extension's reads of options, transients, metadata, terms, posts and users are answered from the read connection, so a theme that reads its settings renders; writes are still refused. Grants and the redaction of secret options are unchanged
+- `assets::localize` keeps a JSON object an object when it prints, whatever its keys and nesting, `{}` included, as `wp_json_encode()` does
+- A component built with a newer SDK than this HyScribe has, or than its manifest names, is refused with a message naming the SDK it was built for, at install and at activation, instead of the linker's error
+
 ## 2026-12-22: Extensions discover taxonomies, check any user's capabilities and send the not handled page
 
 - Extensions list and describe taxonomies as WordPress does: `taxonomy_exists()`, `get_taxonomy()`, `get_taxonomies()` and `get_object_taxonomies()` answer for the taxonomies core registers that a plugin may read and those plugins registered, in the order registered, and only for taxonomies its manifest reads or registers. `get_term_by()` finds a term by slug, name or ID, and finds none for any other field, as PHP does. `get_terms()` takes `include` and lists the terms of a taxonomy a plugin registered, a hierarchical one as PHP lists a hierarchical one. A list still names its `number`, at most 1000

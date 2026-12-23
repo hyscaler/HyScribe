@@ -376,13 +376,16 @@ impl Site {
             #[cfg(test)]
             write_budget: Arc::new((usize::MAX.into(), 0.into())),
         };
+        let mut urls = Vec::new();
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
-                let url = url.trim_end_matches(['/', '\\']).as_bytes().to_vec();
-                site.urls.push((name, url));
+                let url = url.trim_end_matches(['/', '\\']);
+                urls.push((name, url.to_string()));
+                site.urls.push((name, url.as_bytes().to_vec()));
                 site.defined.push(constant);
             }
         }
+        site.db = site.db.with_urls(urls);
         site.reloaded().await
     }
 

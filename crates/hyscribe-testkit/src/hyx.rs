@@ -2,6 +2,31 @@
 
 //! `.hyx` packages for tests: zip archives as common tools write them.
 
+/// A component that imports `name`, a function of no arguments answering
+/// `result<_, sdk-error>`, from the SDK's `rewrite` of `version`.
+pub fn importing(version: &str, name: &str) -> Vec<u8> {
+    let sized = |bytes: &[u8]| [&[bytes.len() as u8], bytes].concat();
+    let text = |text: &str| sized(text.as_bytes());
+    let case = |name| [text(name), vec![1, 0x73, 0]].concat();
+    let cases = [case("denied"), case("invalid"), case("failed")].concat();
+    let instance = [
+        // An instance type of five declarations: the variant, its name, the
+        // result, the function's type and the function.
+        &[1, 0x42, 5, 1, 0x71, 3][..],
+        &cases,
+        &[4, 0],
+        &text("sdk-error"),
+        &[3, 0, 0, 1, 0x6a, 0, 1, 1, 1, 0x40, 0, 0, 2, 4, 0],
+        &text(name),
+        &[1, 3],
+    ]
+    .concat();
+    let interface = text(&format!("hyscribe:sdk/rewrite@{version}"));
+    let import = [&[1, 0][..], &interface, &[5, 0]].concat();
+    let header = b"\0asm\x0d\0\x01\0";
+    [header, &[7][..], &sized(&instance), &[10], &sized(&import)].concat()
+}
+
 /// A zip archive of `entries`, each a name, its bytes and whether it is
 /// deflated rather than stored; a name ending in `/` is a folder.
 pub fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {

@@ -5,6 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use hyscribe_write::options::get_option;
+
 use super::*;
 use crate::admin::tests::SAVES;
 
@@ -221,7 +223,7 @@ async fn a_call_waits_no_longer_than_its_transaction() {
 }
 
 /// Stands in for an extension of an action that writes in a transaction.
-struct Writing(Arc<Live>);
+struct Writing(Arc<Live>, Arc<Live>);
 
 impl Dispatch for Writing {
     fn attached(&self, hook: &str) -> bool {
@@ -239,6 +241,7 @@ impl Dispatch for Writing {
         live.commit(Begun::Savepoint).unwrap();
         live.begin(SHOP).unwrap();
         set(live, "two").unwrap();
+        assert_eq!(self.1.get_option("ext"), Ok(Some(text("two"))));
         live.rollback(Begun::Savepoint);
     }
 }
@@ -249,8 +252,9 @@ impl Dispatch for Writing {
 async fn a_transaction_in_an_action_is_a_savepoint_of_it() {
     let _saves = SAVES.lock().await;
     let (writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let reader = Arc::new(reading(Viewer::default(), None, None).await);
     for keep in [false, true] {
-        let dispatch: Arc<dyn Dispatch> = Arc::new(Writing(live.clone()));
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Writing(live.clone(), reader.clone()));
         let mut write = writer.begin().await.unwrap();
         hyscribe_model::hooks::within(Some(dispatch), async {
             hyscribe_write::actions::do_action(&mut write, "ext_probe", Vec::new());

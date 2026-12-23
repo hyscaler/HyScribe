@@ -24,7 +24,7 @@ async fn active(
     manifest: &str,
 ) -> (Arc<Site>, String, tempfile::TempDir, Database, Writer) {
     let config = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -32,7 +32,8 @@ async fn active(
         .unwrap();
     hyscribe_db::cache::flush(&config);
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
-    let (site, cookies, plugins) = served_with("wordpress_saves", writer, dir, manifest).await;
+    let (site, cookies, plugins) =
+        served_with(hyscribe_testkit::saves::name(), writer, dir, manifest).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

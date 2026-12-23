@@ -25,7 +25,7 @@ const PASSWORD: &[u8] = b"pw";
 /// default install and the protected post and page with their comments.
 async fn database() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..super::fixture_config()
     };
     hyscribe_testkit::writes::load_default_install(&db)

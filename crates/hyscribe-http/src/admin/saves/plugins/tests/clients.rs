@@ -50,7 +50,7 @@ async fn api_clients_are_answered_as_php_answers_them() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -72,8 +72,13 @@ async fn api_clients_are_answered_as_php_answers_them() {
             "own = [\"ext_log\", \"ext_lookup\", \"woocommerce_api_keys\"]",
         );
     assert!(manifest.contains("api_keys = true") && manifest.contains("woocommerce_api_keys"));
-    let (site, cookies, plugins) =
-        served_with("wordpress_saves", writer().await, dir.path(), &manifest).await;
+    let (site, cookies, plugins) = served_with(
+        hyscribe_testkit::saves::name(),
+        writer().await,
+        dir.path(),
+        &manifest,
+    )
+    .await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -81,7 +86,8 @@ async fn api_clients_are_answered_as_php_answers_them() {
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     // The same site as an HTTPS one, whose keys may come as they are.
     let url = "https://127.0.0.1:8081";
-    let (secure, _) = crate::admin::tests::logged_in_at("wordpress_saves", dir.path(), url).await;
+    let (secure, _) =
+        crate::admin::tests::logged_in_at(hyscribe_testkit::saves::name(), dir.path(), url).await;
     let secure = Arc::try_unwrap(secure).ok().unwrap();
     let secure = secure
         .with_extensions(plugins.path(), plugins.path())

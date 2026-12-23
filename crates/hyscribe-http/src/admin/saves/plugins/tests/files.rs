@@ -33,7 +33,7 @@ fn hex(bytes: &[u8]) -> String {
 async fn the_extension_s_files_are_php_s() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -45,7 +45,8 @@ async fn the_extension_s_files_are_php_s() {
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let activate = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={activate}"

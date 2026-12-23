@@ -35,7 +35,7 @@ async fn shop(change: impl FnOnce(Site) -> Site) -> Shop {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, _) = logged_in("wordpress_saves", dir.path()).await;
+    let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary);
     let writer = writer.await.unwrap();
     let mails = Arc::new(Recorder::default());

@@ -9,12 +9,12 @@
 //! extension registers ([`Registered`]).
 
 use hyscribe_db::{DbError, TermRow};
-use hyscribe_phpser::{Key, Value, encode, php_trim, stripslashes};
+use hyscribe_phpser::{Key, Value, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::kses::wp_kses_data;
 
 use crate::name_filters;
-use crate::options::autoload_value;
+use crate::options::{add_named, delete_named};
 use crate::steps::{Steps, step};
 
 mod edit;
@@ -309,10 +309,7 @@ async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy
         return;
     }
     let option = format!("{}_children", taxonomy.name());
-    if step!(steps, delete_option(&option)) > 0 {
-        let name = Value::String(option.clone().into_bytes());
-        fired::fire(steps, "deleted_option", vec![name]).await;
-    }
+    steps.run(async |w| delete_named(w, &option).await).await;
     let id = |n: u64| Value::Int(n as i64);
     let children = hierarchy(steps, taxonomy)
         .await
@@ -323,11 +320,9 @@ async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy
             (Key::Int(parent as i64), Value::Array(terms.collect()))
         });
     let children = Value::Array(children.collect());
-    let value = encode(&children);
-    let autoload = autoload_value(&value, None);
-    step!(steps, add_option(&option, &value, autoload));
-    let name = Value::String(option.into_bytes());
-    fired::fire(steps, "added_option", vec![name, children]).await;
+    steps
+        .run(async |w| add_named(w, &option, &children, None).await)
+        .await;
 }
 
 #[cfg(test)]

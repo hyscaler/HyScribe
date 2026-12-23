@@ -345,6 +345,18 @@ fn read_back(value: &mut dyn Any, answer: Value) {
     }
 }
 
+/// The option named by a save action. On `update_option_{$option}` the
+/// first argument is the old value, so use the suffix for named actions.
+pub fn saved_option<'a>(hook: &'a str, args: &'a [Value]) -> Option<&'a [u8]> {
+    match hook {
+        "add_option" | "added_option" | "update_option" | "updated_option" | "delete_option"
+        | "deleted_option" => args.first()?.as_bytes(),
+        _ => ["add_option_", "update_option_", "delete_option_"]
+            .iter()
+            .find_map(|prefix| hook.strip_prefix(prefix).map(str::as_bytes)),
+    }
+}
+
 /// `apply_filters( $hook, $value, ...$args )`.
 pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) -> T {
     let Some(dispatch) = attached(hook) else {

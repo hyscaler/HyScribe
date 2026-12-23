@@ -495,6 +495,8 @@ const SENSITIVE: &[&str] = &[
     "authenticate",
     "determine_current_user",
     "heartbeat_received",
+    "login_head",
+    "login_footer",
     "lostpassword_errors",
     "lostpassword_user_data",
     "map_meta_cap",

@@ -4,6 +4,7 @@
 //! the footer scripts, and the emoji detection script.
 
 use hyscribe_kses::esc_url_raw;
+use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_phpser::{Key, Value};
 
 use super::{
@@ -22,11 +23,14 @@ const COMMENT_REPLY: &str = "/wp-includes/js/comment-reply.min.js";
 /// What `wp_footer()` prints after the template.
 pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let siteurl = siteurl(site);
-    let mut out = playlist_templates(assets);
-    out.extend(footer_actions(site, &siteurl, assets, false));
-    out.extend(footer_scripts(site, assets));
-    out.extend(a11y_container(site, &siteurl, assets));
-    out
+    let core = vec![
+        Core::late(0, || playlist_templates(assets)),
+        Core::at(10, || speculation_rules(site, &siteurl)),
+        Core::late(10, || block_markup(site, &siteurl, assets, false)),
+        Core::at(20, || footer_scripts(site, assets)),
+        Core::late(20, || a11y_container(site, &siteurl, assets)),
+    ];
+    do_action_printing("wp_footer", &[], core)
 }
 
 /// `wp_underscore_playlist_templates()`, which `wp_playlist_scripts()` adds
@@ -76,9 +80,15 @@ pub(crate) fn footer_actions(
     assets: &Assets,
     classic: bool,
 ) -> Vec<u8> {
-    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
     let mut out = speculation_rules(site, siteurl);
-    out.extend_from_slice(&assets.footer);
+    out.extend(block_markup(site, siteurl, assets, classic));
+    out
+}
+
+/// The callbacks added after plugins load, at priority 10.
+fn block_markup(site: &dyn Site, siteurl: &str, assets: &Assets, classic: bool) -> Vec<u8> {
+    let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
+    let mut out = assets.footer.clone();
     let modules = Modules {
         registry: &registry,
         queue: &queue,

@@ -3,6 +3,7 @@
 //! The login screen, `wp-login.php`'s login action, at `/hs-login`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url, str_contains, url_query};
+use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, parse_str, urlencode};
 use hyscribe_render::formatting::sanitize_user;
 
@@ -486,13 +487,7 @@ impl Frame<'_> {
             out.push_str(&inline_script("if(\"sessionStorage\" in window){try{for(var key in sessionStorage){if(key.indexOf(\"wp-autosave-\")!=-1){sessionStorage.removeItem(key)}}}catch(e){}};"));
         }
         let robots = crate::die::robots(site.public(), true);
-        out.push_str(&format!("<meta name='robots' content='{robots}' />\n"));
         let mut bytes = out.into_bytes();
-        bytes.extend(assets.print_head_scripts(site));
-        bytes.extend(assets.print_admin_styles(site));
-        for script in self.scripts {
-            assets.enqueue_script(script);
-        }
         // The look's icon and mark (ADR 0008) after `wp_site_icon()`.
         let admin_url = |path: &str| {
             let url = site.admin_url(path);
@@ -506,10 +501,26 @@ impl Frame<'_> {
         if icons.is_empty() {
             icons = mark_icon(&admin_url);
         }
-        let mut out = format!(
-            "\t<meta name='referrer' content='strict-origin-when-cross-origin' />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\t{icons}{}\t",
-            login_style(&admin_url)
-        );
+        let head = vec![
+            Core::at(1, || {
+                format!("<meta name='robots' content='{robots}' />\n").into_bytes()
+            }),
+            Core::at(9, || {
+                let mut scripts = assets.print_head_scripts(site);
+                scripts.extend(assets.print_admin_styles(site));
+                scripts
+            }),
+            Core::late(10, || {
+                b"\t<meta name='referrer' content='strict-origin-when-cross-origin' />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\t".to_vec()
+            }),
+            Core::at(99, || icons.into_bytes()),
+            Core::at(100, || login_style(&admin_url).into_bytes()),
+        ];
+        bytes.extend(do_action_printing("login_head", &[], head));
+        for script in self.scripts {
+            assets.enqueue_script(script);
+        }
+        let mut out = String::from("\t");
         let mut classes = vec![
             format!("login-action-{}", self.action),
             "wp-core-ui".into(),
@@ -555,14 +566,21 @@ impl Frame<'_> {
             "incorrect_password",
             "retrieve_password_email_failure",
         ];
-        if self.errors.first().is_some_and(|e| shake.contains(&e.code)) {
-            out.push_str(&inline_script(
-                "document.querySelector('form').classList.add('shake');",
-            ));
-        }
         bytes.extend(out.into_bytes());
-        bytes.extend(assets.print_footer_scripts(site));
-        bytes.extend(prefetch(site, &assets, (self.requested, self.secure)));
+        let assets = std::cell::RefCell::new(assets);
+        let mut footer = Vec::new();
+        if self.errors.first().is_some_and(|e| shake.contains(&e.code)) {
+            footer.push(Core::late(12, || {
+                inline_script("document.querySelector('form').classList.add('shake');").into_bytes()
+            }));
+        }
+        footer.push(Core::at(20, || {
+            assets.borrow_mut().print_footer_scripts(site)
+        }));
+        footer.push(Core::at(21, || {
+            prefetch(site, &assets.borrow(), (self.requested, self.secure))
+        }));
+        bytes.extend(do_action_printing("login_footer", &[], footer));
         bytes.extend(b"\t</body>\n\t</html>\n\t");
         bytes
     }

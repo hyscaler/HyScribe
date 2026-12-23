@@ -15,6 +15,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
+use crate::actions::{fire, fired};
 use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
@@ -208,7 +209,10 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
         ("show_admin_bar_front", &data.show_admin_bar_front),
         ("locale", &data.locale),
     ];
-    let mut given = vec![("ID".to_string(), Value::Int(data.id.cast_signed()))];
+    let mut given = Vec::new();
+    if data.id != 0 {
+        given.push(("ID".to_string(), Value::Int(data.id.cast_signed())));
+    }
     for (key, field) in fields {
         let field = field.as_ref().map(|value| Value::String(value.clone()));
         given.extend(field.map(|value| (key.to_string(), value)));
@@ -227,28 +231,22 @@ fn given(data: &UserData) -> Vec<(String, Value)> {
 /// on it.
 const PROFILE_UPDATE: &str = "profile_update";
 
-/// Fires [`PROFILE_UPDATE`] for user `id`, `before` as `get_userdata()`
-/// read it before the update.
-async fn profile_update(
+/// The raw fields given to `wp_insert_user()`, after the ID and, for
+/// an update, the previous user.
+async fn user_saved(
     steps: &mut Steps<'_, '_, Error>,
+    hook: &str,
     id: u64,
     before: Option<Value>,
     raw: Vec<(String, Value)>,
 ) {
-    let Some(before) = before else { return };
     let raw = raw
         .into_iter()
         .map(|(key, value)| (Key::String(key.into_bytes()), value));
-    let args = vec![
-        Value::Int(id.cast_signed()),
-        before,
-        Value::Array(raw.collect()),
-    ];
-    let fire = async |w: &mut Write<'_>| {
-        crate::actions::do_action(w, PROFILE_UPDATE, args);
-        Ok::<(), Error>(())
-    };
-    steps.run(fire).await;
+    let mut args = vec![Value::Int(id.cast_signed())];
+    args.extend(before);
+    args.push(Value::Array(raw.collect()));
+    fire(steps, hook, args).await;
 }
 
 /// `get_userdata()` of the user `found` before an update, while an
@@ -452,8 +450,12 @@ async fn insert(
     }
     if old.is_none() {
         update_user_count(steps).await;
+        if fired("user_register") {
+            user_saved(steps, "user_register", id, None, raw).await;
+        }
+    } else if before.is_some() {
+        user_saved(steps, PROFILE_UPDATE, id, before, raw).await;
     }
-    profile_update(steps, id, before, raw).await;
     Ok(id)
 }
 
@@ -648,7 +650,9 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
         ("ID".to_string(), Value::Int(id.cast_signed())),
         ("user_login".to_string(), Value::String(login.to_vec())),
     ];
-    profile_update(steps, id, before, raw).await;
+    if before.is_some() {
+        user_saved(steps, PROFILE_UPDATE, id, before, raw).await;
+    }
     Ok(true)
 }
 
@@ -871,8 +875,18 @@ async fn delete(
     reassign: Option<u64>,
     request: &crate::posts::Context,
 ) -> Result<bool, Error> {
-    if step!(steps, user(id)).is_none() {
+    let Some((login, row)) = step!(steps, user(id)) else {
         return Ok(false);
+    };
+    let args = || {
+        vec![
+            Value::Int(id.cast_signed()),
+            reassign.map_or(Value::Null, |heir| Value::Int(heir.cast_signed())),
+            wp_user(id, &login, &row),
+        ]
+    };
+    if fired("delete_user") {
+        fire(steps, "delete_user", args()).await;
     }
     if let Some(heir) = reassign {
         step!(steps, reassign_posts(id, heir));
@@ -894,6 +908,9 @@ async fn delete(
         .await;
     step!(steps, delete_user(id));
     update_user_count(steps).await;
+    if fired("deleted_user") {
+        fire(steps, "deleted_user", args()).await;
+    }
     Ok(true)
 }
 

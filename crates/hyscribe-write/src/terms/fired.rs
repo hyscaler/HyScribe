@@ -3,11 +3,11 @@
 //! The term actions extensions are given (`created_term`, `edited_term`,
 //! `delete_term` and their taxonomy's), with PHP's arguments.
 
-use hyscribe_db::{DbError, TermRow, Write};
+use hyscribe_db::{DbError, TermRow};
 use hyscribe_phpser::{Key, Value};
 
 use super::TaxonomyRef;
-use crate::actions::{do_action, fired};
+use crate::actions::{fire, fired};
 use crate::steps::Steps;
 
 fn text(text: &[u8]) -> Value {
@@ -86,19 +86,6 @@ pub(super) fn updated_args(
         ("count", Value::Int(term.count)),
         ("filter", text(b"db")),
     ])
-}
-
-/// `do_action( $hook, ...$args )` as a step of a term write.
-pub(super) async fn fire<E: From<DbError>>(
-    steps: &mut Steps<'_, '_, E>,
-    hook: &str,
-    args: Vec<Value>,
-) {
-    let fire = async |w: &mut Write<'_>| {
-        do_action(w, hook, args);
-        Ok::<(), DbError>(())
-    };
-    steps.run(fire).await;
 }
 
 /// The pair of actions a term write fires, one of every taxonomy with the

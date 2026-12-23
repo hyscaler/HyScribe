@@ -3,13 +3,12 @@
 //! Options and meta: `add_option()`, `update_option()`, `delete_option()`,
 //! the transients' database side without an object cache, and the meta
 //! functions, and `sanitize_option()` for the Settings screens' options.
-//! `update_option()` takes sanitized values; the hooks on single options
-//! (as `update_option_home`) are their callers'.
+//! `update_option()` takes sanitized values.
 
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
-use crate::actions::do_action;
+use crate::actions::{do_action, fired};
 use crate::{Error, now};
 
 mod meta;
@@ -159,14 +158,31 @@ pub async fn add_option(
     let Some(name) = option_name(name)? else {
         return Ok(false);
     };
+    Ok(add_named(write, name, value, autoload).await?)
+}
+
+/// An already checked name, also used by `clean_taxonomy_cache()`.
+pub(crate) async fn add_named(
+    write: &mut Write<'_>,
+    name: &str,
+    value: &Value,
+    autoload: Option<Autoload>,
+) -> Result<bool, DbError> {
     if get_option(write, name).await? != Value::Bool(false) {
         return Ok(false);
     }
     let serialized = stored_bytes(value);
     let autoload = autoload_value(&serialized, autoload);
+    let args = || vec![Value::String(name.as_bytes().to_vec()), value.clone()];
+    if fired("add_option") {
+        do_action(write, "add_option", args());
+    }
     write.add_option(name, &serialized, autoload).await?;
-    let name = Value::String(name.as_bytes().to_vec());
-    do_action(write, "added_option", vec![name, value.clone()]);
+    for hook in [format!("add_option_{name}"), "added_option".into()] {
+        if fired(&hook) {
+            do_action(write, &hook, args());
+        }
+    }
     Ok(true)
 }
 
@@ -199,14 +215,27 @@ pub async fn update_option(
         _ => autoload_value(&serialized, autoload),
     };
     let changed = raw.as_deref() != Some(&serialized[..]) || new != current;
+    let option = || Value::String(name.as_bytes().to_vec());
+    if changed && fired("update_option") {
+        do_action(
+            write,
+            "update_option",
+            vec![option(), old.clone(), value.clone()],
+        );
+    }
     if new == current.as_str() {
         write.update_option(name, &serialized).await?;
     } else {
         write.update_option_autoload(name, &serialized, new).await?;
     }
     if changed {
-        let name = Value::String(name.as_bytes().to_vec());
-        do_action(write, "updated_option", vec![name, old, value.clone()]);
+        let hook = format!("update_option_{name}");
+        if fired(&hook) {
+            do_action(write, &hook, vec![old.clone(), value.clone(), option()]);
+        }
+        if fired("updated_option") {
+            do_action(write, "updated_option", vec![option(), old, value.clone()]);
+        }
     }
     Ok(changed)
 }
@@ -216,15 +245,21 @@ pub async fn delete_option(write: &mut Write<'_>, name: &str) -> Result<bool, Er
     let Some(name) = option_name(name)? else {
         return Ok(false);
     };
+    Ok(delete_named(write, name).await?)
+}
+
+/// Deletes an already checked name, including a taxonomy's hierarchy.
+pub(crate) async fn delete_named(write: &mut Write<'_>, name: &str) -> Result<bool, DbError> {
     if write.option_autoload(name).await?.is_none() {
         return Ok(false);
     }
-    write.delete_option(name).await?;
-    do_action(
-        write,
-        "deleted_option",
-        vec![Value::String(name.as_bytes().to_vec())],
-    );
+    let args = || vec![Value::String(name.as_bytes().to_vec())];
+    do_action(write, "delete_option", args());
+    if write.delete_option(name).await? == 0 {
+        return Ok(false);
+    }
+    do_action(write, &format!("delete_option_{name}"), args());
+    do_action(write, "deleted_option", args());
     Ok(true)
 }
 

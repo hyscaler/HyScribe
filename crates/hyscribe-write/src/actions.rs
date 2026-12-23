@@ -11,11 +11,13 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 
-use hyscribe_db::Write;
+use hyscribe_db::{DbError, Write};
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
+
+use crate::steps::Steps;
 
 /// Database work of an extension's callback, run in the firing write.
 pub type Job =
@@ -80,7 +82,7 @@ const SECRET_OPTIONS: [&str; 9] = [
 pub(crate) fn secret_option(name: &[u8]) -> bool {
     SECRET_OPTIONS
         .iter()
-        .any(|secret| name == secret.as_bytes())
+        .any(|secret| name.eq_ignore_ascii_case(secret.as_bytes()))
 }
 
 /// Fields of a post, comment or user an action never hands an extension:
@@ -125,12 +127,12 @@ fn withheld(value: Value, user: bool) -> Value {
 /// user meta key, and the arguments without the withheld fields.
 pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let text = |n: usize| args.get(n).and_then(Value::as_bytes).unwrap_or_default();
-    let option = matches!(hook, "added_option" | "updated_option" | "deleted_option");
-    if option && secret_option(text(0)) {
+    let option = hooks::saved_option(hook, &args);
+    if option.is_some_and(secret_option) {
         return None;
     }
     let key = text(2);
-    let user_meta = hook.ends_with("_user_meta");
+    let user_meta = option.is_none() && hook.ends_with("_user_meta");
     let secret_key = key == b"session_tokens"
         || key == b"_application_passwords"
         || key.ends_with(b"capabilities")
@@ -138,7 +140,10 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     if user_meta && secret_key {
         return None;
     }
-    let user = hook == "profile_update";
+    let user = matches!(
+        hook,
+        "profile_update" | "user_register" | "delete_user" | "deleted_user"
+    );
     let args = args.into_iter().map(|arg| withheld(arg, user));
     Some(args.collect())
 }
@@ -158,6 +163,19 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
         let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
         hooks::do_action(&hook, &args);
     });
+}
+
+/// `do_action( $hook, ...$args )` as a step of a write.
+pub(crate) async fn fire<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    args: Vec<Value>,
+) {
+    let fire = async |w: &mut Write<'_>| {
+        do_action(w, hook, args);
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
 }
 
 /// `apply_filters( $hook, $value, ...$args )` from within `write`, its

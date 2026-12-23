@@ -1003,7 +1003,7 @@ pub(crate) fn list(values: Vec<Value>) -> Vec<(Key, Value)> {
 }
 
 /// `array_is_list()`.
-fn is_list(entries: &[(Key, Value)]) -> bool {
+pub(crate) fn is_list(entries: &[(Key, Value)]) -> bool {
     entries
         .iter()
         .zip(0..)

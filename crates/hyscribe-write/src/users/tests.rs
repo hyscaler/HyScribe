@@ -921,6 +921,81 @@ async fn changes_a_login_as_php_does() {
     .await;
 }
 
+/// The hooks of `answers`, attached around `run`: what `illegal_user_logins`
+/// answers, and the hooks fired.
+async fn listing<T>(
+    answer: Value,
+    run: impl std::future::Future<Output = T>,
+) -> (T, Vec<(String, Value, Vec<Value>)>) {
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[("illegal_user_logins", answer)], &[]);
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let ran = hyscribe_model::hooks::within(Some(dispatch), run).await;
+    (ran, recorder.fired())
+}
+
+fn names(names: &[&str]) -> Value {
+    let list = names.iter().zip(0..);
+    let text = |name: &str| Value::String(name.as_bytes().to_vec());
+    Value::Array(list.map(|(name, n)| (Key::Int(n), text(name))).collect())
+}
+
+/// `wp_insert_user()` refuses a login `illegal_user_logins` lists, in any
+/// case, with `invalid_username`, for a new user and for an update that
+/// keeps the login; the filter is asked with an empty list, after the check
+/// for a taken login.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listed_login_is_refused_by_the_insert() {
+    rolled_back(async |write| {
+        let later = insert_ok(write, new_user("later")).await;
+        let data = new_user("Blocked");
+        let blocked = wp_insert_user(write, &data);
+        let (blocked, fired) = listing(names(&["blocked", "other"]), blocked).await;
+        assert!(refused(blocked, "invalid_username"));
+        let asked = fired
+            .iter()
+            .find(|(hook, ..)| hook == "illegal_user_logins");
+        assert_eq!(
+            asked,
+            Some(&("illegal_user_logins".into(), Value::Array(vec![]), vec![]))
+        );
+        // The list holds the other login in capitals; a number reads as its digits.
+        let upper = listing(names(&["OTHER"]), wp_insert_user(write, &new_user("other"))).await;
+        assert!(refused(upper.0, "invalid_username"));
+        let number = Value::Array(vec![(Key::Int(0), Value::Int(123))]);
+        let digits = listing(number, wp_insert_user(write, &new_user("123"))).await;
+        assert!(refused(digits.0, "invalid_username"));
+        // A string answer reads as a list of one; nothing and null list none.
+        let single = Value::String(b"single".to_vec());
+        let one = listing(single, wp_insert_user(write, &new_user("single"))).await;
+        assert!(refused(one.0, "invalid_username"));
+        let nothing = [Value::Null, names(&["unlisted"]), Value::Array(vec![])];
+        for (none, login) in nothing.into_iter().zip(["fine-a", "fine-b", "fine-c"]) {
+            let fine = listing(none, wp_insert_user(write, &new_user(login)))
+                .await
+                .0;
+            assert!(fine.is_ok(), "{login}");
+        }
+        // A taken login is refused as taken before the list is read.
+        let data = new_user("later");
+        let taken = wp_insert_user(write, &data);
+        let (taken, fired) = listing(names(&["later"]), taken).await;
+        assert!(refused(taken, "existing_user_login"));
+        assert!(fired.iter().all(|(hook, ..)| hook != "illegal_user_logins"));
+        // An update of a user whose login is listed is refused too.
+        let change = UserData {
+            id: later,
+            display_name: some("Later"),
+            ..UserData::default()
+        };
+        let updated = listing(names(&["LATER"]), wp_update_user(write, &change))
+            .await
+            .0;
+        assert!(refused(updated, "invalid_username"));
+        assert!(wp_update_user(write, &change).await.is_ok());
+    })
+    .await;
+}
+
 /// `illegal_user_logins` refuses a login it lists, its case ignored, or
 /// names alone.
 #[tokio::test(flavor = "multi_thread")]
@@ -1085,6 +1160,42 @@ async fn a_following_nicename_is_made_as_a_new_user_s() {
         let id = insert_ok(write, kept).await;
         assert!(update_login(write, id, b"@@@", NOOP).await.unwrap());
         assert_eq!(write.user(id).await.unwrap().unwrap().1.nicename, b"kept");
+    })
+    .await;
+}
+
+/// The registration form adds `invalid_username` for a listed login, as it
+/// does for none that is empty, invalid or taken; the address is still
+/// checked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listed_login_is_refused_by_the_registration() {
+    rolled_back(async |write| {
+        insert_ok(write, new_user("taken")).await;
+        let blocked = register_new_user(write, (b"Blocked", b"fine@example.test"), LOGIN_URL);
+        let (blocked, _) = listing(names(&["blocked"]), blocked).await;
+        let message = "<strong>Error:</strong> Sorry, that username is not allowed.";
+        assert_eq!(
+            blocked.unwrap().unwrap_err(),
+            [rejected_as("invalid_username", message)]
+        );
+        let both = register_new_user(write, (b"blocked", b"bad"), LOGIN_URL);
+        let both = listing(names(&["blocked"]), both)
+            .await
+            .0
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(codes(&both), ["invalid_username", "invalid_email"]);
+        // The list is read only for a login that passes the other checks.
+        for login in [&b""[..], b"a/b", b"taken"] {
+            let run = register_new_user(write, (login, b"fine@example.test"), LOGIN_URL);
+            let (_, fired) = listing(names(&["taken", "a/b"]), run).await;
+            assert!(
+                fired.iter().all(|(hook, ..)| hook != "illegal_user_logins"),
+                "{login:?}"
+            );
+        }
+        let run = register_new_user(write, (b"allowed", b"allowed@example.test"), LOGIN_URL);
+        assert!(listing(names(&["blocked"]), run).await.0.unwrap().is_ok());
     })
     .await;
 }

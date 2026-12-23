@@ -885,7 +885,7 @@ mod tests {
             assert_eq!(ours, expected, "{head}");
             setups += 1;
         }
-        assert_eq!(setups, 16);
+        assert_eq!(setups, 20);
         assert!(rules(&Settings::default()).is_empty());
         let under = rules(&Settings {
             structure: "/%postname%/",

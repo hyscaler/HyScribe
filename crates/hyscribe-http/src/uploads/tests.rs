@@ -722,6 +722,117 @@ async fn uploads_are_written_by_month_with_unique_names() {
     assert_eq!(*moves.0.lock().unwrap(), "d.jpg");
 }
 
+/// `upload_dir` (the array `wp_upload_dir()` hands its filter) and
+/// `wp_unique_filename` (the name, its extension and its folder) run for an
+/// upload, and the folder and name the filters leave are where and as the
+/// file is written; an answer of another kind leaves them.
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_dir_and_unique_filename_choose_where_and_how() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let entry =
+        |name: &str, value: &[u8]| (Key::String(name.into()), Value::String(value.to_vec()));
+    let base = dir.path().to_string_lossy().into_owned();
+    let url = b"http://127.0.0.1:8081/wp-content/uploads";
+    let given = |subdir: &[u8]| {
+        Value::Array(vec![
+            entry("path", &[base.as_bytes(), subdir].concat()),
+            entry("url", &[&url[..], subdir].concat()),
+            entry("subdir", subdir),
+            entry("basedir", base.as_bytes()),
+            entry("baseurl", url),
+            (Key::String(b"error".to_vec()), Value::Bool(false)),
+        ])
+    };
+    let moved = given(b"/wc_uploads/2026/11");
+    let answers = [
+        ("upload_dir", moved.clone()),
+        ("wp_unique_filename", Value::String(b"a-xyz.jpg".to_vec())),
+    ];
+    let file = sent("a.jpg", corpus("small.jpg"));
+    let (handled, fired) =
+        hyscribe_testkit::hooks::recorded(&answers, || uploads.handle(&site, file, time, false));
+    let handled = handled.unwrap();
+    assert_eq!(handled.file, "wc_uploads/2026/11/a-xyz.jpg");
+    assert_eq!(
+        handled.url,
+        b"http://127.0.0.1:8081/wp-content/uploads/wc_uploads/2026/11/a-xyz.jpg"
+    );
+    assert!(dir.path().join("wc_uploads/2026/11/a-xyz.jpg").exists());
+    // The filters are given the default folder and the name made for it.
+    let hooks: Vec<_> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    assert!(hooks.contains(&"upload_dir") && hooks.contains(&"wp_unique_filename"));
+    let first = fired
+        .iter()
+        .find(|(hook, ..)| hook == "upload_dir")
+        .unwrap();
+    assert_eq!(first.1, given(b"/2026/11"));
+    let renamed = fired.iter().find(|(hook, ..)| hook == "wp_unique_filename");
+    let (_, name, args) = renamed.unwrap();
+    assert_eq!(*name, Value::String(b"a.jpg".to_vec()));
+    let folder = format!("{base}/wc_uploads/2026/11");
+    let args_expected = vec![
+        Value::String(b".jpg".to_vec()),
+        Value::String(folder.into_bytes()),
+    ];
+    assert_eq!(*args, args_expected);
+    // An answer that is not an array or not a name changes nothing.
+    let odd = [
+        ("upload_dir", Value::Int(1)),
+        ("wp_unique_filename", Value::Int(1)),
+    ];
+    let file = sent("b.jpg", corpus("small.jpg"));
+    let (kept, _) =
+        hyscribe_testkit::hooks::recorded(&odd, || uploads.handle(&site, file, time, false));
+    assert_eq!(kept.unwrap().file, "2026/11/b.jpg");
+    let no_subdir = Value::Array(vec![entry("path", b"x")]);
+    let file = sent("c.jpg", corpus("small.jpg"));
+    let answers = [("upload_dir", no_subdir)];
+    let (kept, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || uploads.handle(&site, file, time, false));
+    assert_eq!(kept.unwrap().file, "2026/11/c.jpg");
+    // A name with no extension goes to the filter with none.
+    let bits = Bytes::from_static(b"x");
+    let plain = hyscribe_testkit::hooks::recorded(&[], || {
+        uploads.upload_bits(&site, ("noext", b"image/png"), &bits, time.0)
+    });
+    assert!(plain.0.is_some());
+    let named: Vec<_> = plain
+        .1
+        .iter()
+        .filter(|(hook, ..)| hook == "wp_unique_filename")
+        .collect();
+    assert_eq!(
+        named.first().map(|(_, _, args)| args[0].clone()),
+        Some(Value::String(Vec::new()))
+    );
+}
+
+/// The extension `wp_unique_filename` is given is `pathinfo()`'s: the text
+/// after the last dot, none for a name that ends in one or has none.
+#[test]
+fn the_extension_given_to_wp_unique_filename_is_pathinfo_s() {
+    for (name, ext) in [
+        ("a.jpg", ".jpg"),
+        (".jpg", ".jpg"),
+        ("a.b.png", ".png"),
+        ("a.", ""),
+        ("noext", ""),
+    ] {
+        let (_, fired) = hyscribe_testkit::hooks::recorded(
+            &[("wp_unique_filename", Value::String(name.into()))],
+            || super::relocate::unique_filename(name.into(), b"/d"),
+        );
+        let (_, _, args) = fired
+            .iter()
+            .find(|(hook, ..)| hook == "wp_unique_filename")
+            .unwrap();
+        assert_eq!(args[0], Value::String(ext.into()), "{name}");
+    }
+}
+
 /// Hooks whose `wp_handle_upload` keeps the file it is given and moves it.
 #[derive(Default)]
 struct Moves(std::sync::Mutex<String>);
@@ -1641,6 +1752,7 @@ async fn the_size_of_an_image_in_a_bucket_is_read_from_its_first_bytes() {
 /// Uploads, their sizes, a range, a condition and a delete against a real store: the MinIO container.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_bucket_keeps_serves_and_forgets_uploads() {
+    let _turn = super::serve::tests::TURNS.lock().await;
     hyscribe_storage::minio::with_minio(|| {
         tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(real_bucket()));
     });

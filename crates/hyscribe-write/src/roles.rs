@@ -104,14 +104,21 @@ pub async fn add_role(
     Ok(true)
 }
 
+/// Whether each capability of `names` is one of `only`, when given.
+fn within<'a>(mut names: impl Iterator<Item = &'a Key>, only: Option<&[String]>) -> bool {
+    only.is_none_or(|only| names.all(|name| only.iter().any(|cap| key(cap) == *name)))
+}
+
 /// `add_role( $role, $display_name, get_role( $from )->capabilities )`: the
 /// capabilities copied as stored; false, writing nothing, for an empty
-/// name, a role that exists or no role `from`.
+/// name, a role that exists, no role `from`, or one holding a capability
+/// not among `only` when it is given.
 pub async fn add_role_from(
     write: &mut Write<'_>,
     role: &str,
     display_name: &str,
     from: &str,
+    only: Option<&[String]>,
 ) -> Result<bool, Error> {
     let (option, mut roles) = load(write).await?;
     let Some(copied) = find(&mut roles, from)
@@ -120,6 +127,9 @@ pub async fn add_role_from(
     else {
         return Ok(false);
     };
+    if !within(copied.iter().map(|(cap, _)| cap), only) {
+        return Ok(false);
+    }
     if is_empty_string(role.as_bytes()) || find(&mut roles, role).is_some() {
         return Ok(false);
     }
@@ -135,8 +145,14 @@ pub async fn add_role_from(
 
 /// `$role->add_cap( $cap, $from->capabilities[ $cap ] )` for each
 /// capability `role` holds that `from` holds too, as a plugin brings its
-/// role in line with another; false, writing nothing, for either missing.
-pub async fn sync_role(write: &mut Write<'_>, role: &str, from: &str) -> Result<bool, Error> {
+/// role in line with another; false, writing nothing, for either missing or
+/// a capability it would change not among `only` when it is given.
+pub async fn sync_role(
+    write: &mut Write<'_>,
+    role: &str,
+    from: &str,
+    only: Option<&[String]>,
+) -> Result<bool, Error> {
     let (option, mut roles) = load(write).await?;
     let Some(source) = find(&mut roles, from)
         .and_then(capabilities)
@@ -147,6 +163,13 @@ pub async fn sync_role(write: &mut Write<'_>, role: &str, from: &str) -> Result<
     let Some(caps) = find(&mut roles, role).and_then(capabilities) else {
         return Ok(false);
     };
+    let changed = caps.iter().filter(|(cap, grant)| {
+        let value = source.iter().find(|(held, _)| held == cap);
+        value.is_some_and(|(_, value)| value != grant)
+    });
+    if !within(changed.map(|(cap, _)| cap), only) {
+        return Ok(false);
+    }
     for (cap, grant) in caps.iter_mut() {
         if let Some((_, value)) = source.iter().find(|(held, _)| held == cap) {
             *grant = value.clone();

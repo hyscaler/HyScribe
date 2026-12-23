@@ -220,7 +220,7 @@ pub(crate) async fn comment_notices(
     let trash = constants.empty_trash_days != 0;
     let mut notices = Vec::new();
     if row.approved == "0" && option_on(write, "moderation_notify").await? {
-        let [_, waiting, ..] = write.comment_counts(0).await?;
+        let waiting = write.comments_waiting().await?;
         let mails = notify_moderator(
             &site.site(),
             &comment,

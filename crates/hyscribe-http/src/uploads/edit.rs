@@ -217,7 +217,9 @@ impl Uploads {
                 .description
                 .clone()
                 .unwrap_or_else(|| original.content.clone()),
-            parent: edit.post.unwrap_or(0),
+            // `wp_posts.post_parent` is unsigned; under WordPress's non-strict
+            // SQL mode, MariaDB and MySQL clamp a negative `(int)` parent to 0.
+            parent: u64::try_from(edit.post.unwrap_or(0)).unwrap_or(0),
             ..PostArgs::default()
         };
         // The request's alt text, else the original's, and none where it is empty.

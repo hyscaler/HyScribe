@@ -137,15 +137,15 @@ async fn activation(
         do_action("activate_plugin", &[&file, &false]);
         request.index(&slug).map(|at| request.activate(at))
     });
-    let activated = acted.run(write, run).await;
+    // An extension missing from the request's set has no activation to run.
+    let activated = acted.run(write, run).await.unwrap_or(Err(Fault::Disabled));
     match activated {
-        Some(Ok(())) => Ok(acted),
-        refused => {
+        Ok(()) => Ok(acted),
+        Err(fault) => {
             log(&acted.reports(), &mut std::io::stderr());
-            Err(match refused {
-                Some(Err(Fault::Guest(why))) => Refusal::Died(why),
-                Some(Err(fault)) => Refusal::Failed(describe(&fault)),
-                _ => Refusal::Failed("its component has no activation to run".into()),
+            Err(match fault {
+                Fault::Guest(why) => Refusal::Died(why),
+                fault => Refusal::Failed(describe(&fault)),
             })
         }
     }

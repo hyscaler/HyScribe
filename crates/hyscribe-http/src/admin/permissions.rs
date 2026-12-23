@@ -4,7 +4,7 @@
 //! its save, which records the decisions in the plugin's folder. Approving
 //! a permission takes the user's password, checked as a login checks it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use axum::http::StatusCode;
@@ -35,6 +35,11 @@ const MISSING: &str = "Plugin file does not exist.";
 
 /// Why a save that approves is refused without the user's password.
 const NOT_YOURS: &str = "the password is not yours";
+
+/// Why a save is refused when the page an option holds is not the one the
+/// form showed.
+const PAGE_MOVED: &str =
+    "a page's option holds another page than the form showed: look at the permissions again";
 
 /// The screen, or its save when `post`, of the plugin `$_GET['plugin']`
 /// names; `client` is the request's, whose password checks the login
@@ -96,7 +101,26 @@ pub(super) fn permissions(
         .iter()
         .any(|item| states.get(item) != Some(&State::Approved));
     let sha256 = String::from_utf8_lossy(&posted("package")).into_owned();
-    let decided = if newly && !password_matches(admin, &posted("pwd"), client) {
+    // The page each option holds now: what approving binds. The save is
+    // refused when it differs from what the form showed, and an approval
+    // whose page changed since is a new one, which asks for the password.
+    let current = current_pages(admin, &found.manifest);
+    let bound = decisions::bound(&found);
+    let shown = shown_pages(asked);
+    let pages = || {
+        approve
+            .iter()
+            .filter(|item| item.starts_with(decisions::PAGES))
+    };
+    let moved = pages().any(|item| shown.get(item) != current.get(item));
+    let rebound = pages().any(|item| {
+        let option = item.strip_prefix(decisions::PAGES).unwrap_or_default();
+        bound.get(option) != current.get(item)
+    });
+    let newly = newly || rebound;
+    let decided = if moved {
+        Err(PAGE_MOVED.to_string())
+    } else if newly && !password_matches(admin, &posted("pwd"), client) {
         Err(NOT_YOURS.to_string())
     } else {
         let deciding = decisions::Asked {
@@ -106,7 +130,7 @@ pub(super) fn permissions(
             user: admin.user.id,
             at: u64::try_from(admin.reads.now).unwrap_or_default(),
         };
-        decisions::decide(runtime.plugins(), &found.manifest.id, deciding)
+        decisions::decide_pages(runtime.plugins(), &found.manifest.id, deciding, &current)
     };
     let answer = match decided {
         Err(why) => {
@@ -182,6 +206,46 @@ fn remake_account(admin: &Admin, found: &Installed, file: &str) {
     }
 }
 
+/// The page each `[templates] pages` item's option holds now, by item: `0`
+/// for none or for a value that is not exactly a page's ID.
+fn current_pages(admin: &Admin, manifest: &hyscribe_ext::Manifest) -> BTreeMap<String, u64> {
+    let all = items::of(manifest);
+    let pages = all.iter().filter_map(|item| {
+        let option = item.strip_prefix(decisions::PAGES)?;
+        let held = <Admin as PostsSite>::option(admin, option);
+        Some((item.clone(), decisions::page_of(held.as_deref())))
+    });
+    pages.collect()
+}
+
+/// The page each page item was shown holding, as the form posts it back.
+fn shown_pages(asked: &Asked) -> BTreeMap<String, u64> {
+    let Some(Value::Array(entries)) = asked.post("page") else {
+        return BTreeMap::new();
+    };
+    let shown = entries.iter().map(|(item, page)| {
+        let item = String::from_utf8_lossy(&item.to_php_string()).into_owned();
+        (item, decisions::page_of(Some(&page.to_php_string())))
+    });
+    shown.collect()
+}
+
+/// What a page item says: the page its option holds now, by title, or that
+/// none is chosen.
+fn page_words(admin: &Admin, option: &str, page: u64) -> String {
+    if page == 0 {
+        return format!("no page is chosen: the option {option} holds none");
+    }
+    let found = PostsSite::post(admin, page);
+    match found.filter(|post| post.post_type == "page" && post.status == "publish") {
+        Some(post) => format!(
+            "{} (page {page}), the page the option {option} holds now",
+            String::from_utf8_lossy(&post.title)
+        ),
+        None => format!("the option {option} holds {page}, which is not a published page"),
+    }
+}
+
 /// The screen's view of `found`: each item with where it stands.
 fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
     let manifest = &found.manifest;
@@ -196,21 +260,31 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         let held = caps.and_then(|caps| caps.get_str(cap));
         held.is_some_and(|grant| !grant.is_empty())
     };
+    let current = current_pages(admin, manifest);
+    let bound = decisions::bound(found);
     let mut shown: Vec<Permission> = states
         .iter()
         .map(|(item, state)| {
-            let (heading, words) = items::described(manifest, item).unwrap_or_default();
+            let (heading, mut words) = items::described(manifest, item).unwrap_or_default();
+            let option = item.strip_prefix(decisions::PAGES);
+            let page = current.get(item).copied();
+            if let (Some(option), Some(page)) = (option, page) {
+                words = page_words(admin, option, page);
+            }
+            let moved = option.is_some_and(|option| bound.get(option) != page.as_ref());
             Permission {
                 item: item.clone(),
                 heading,
                 words,
                 required: mandatory.contains(item),
                 standing: match state {
+                    State::Approved if moved => Standing::Changed,
                     State::Approved => Standing::Approved,
                     State::Refused => Standing::Refused,
                     State::Pending => Standing::Pending,
                 },
                 cautious: items::cautious(item, &holds),
+                page,
             }
         })
         .collect();

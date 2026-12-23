@@ -144,7 +144,7 @@ fn parse(case: &Case) -> Vec<Table> {
 
 fn config(prefix: &str) -> Database {
     Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         prefix: Prefix::new(prefix).unwrap(),
         ..hyscribe_testkit::fixture_database()
     }

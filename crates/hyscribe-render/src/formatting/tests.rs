@@ -694,3 +694,53 @@ fn uri_encoding_counts_bytes() {
     assert_eq!(utf8_uri_encode("éé".as_bytes(), 8, false), b"%c3%a9");
     assert_eq!(utf8_uri_encode("€".as_bytes(), 8, false), b"");
 }
+
+/// `illegal_user_logins` as PHP reads it: a list of names compared without
+/// regard to case, an answer that is no list as a list of itself, numbers
+/// by their digits, and an entry that is no scalar naming nothing.
+#[test]
+fn illegal_logins_read_as_php_reads_them() {
+    use hyscribe_phpser::{Float, Key};
+    let text = |name: &str| Value::String(name.as_bytes().to_vec());
+    let list = |entries: Vec<Value>| {
+        let entries = entries.into_iter().zip(0..);
+        Value::Array(entries.map(|(entry, n)| (Key::Int(n), entry)).collect())
+    };
+    let listed = |answer: Value, login: &str| {
+        let answers = [("illegal_user_logins", answer)];
+        let (listed, fired) =
+            hyscribe_testkit::hooks::recorded(&answers, || illegal_user_login(login.as_bytes()));
+        // The filter is asked with no list, no arguments.
+        assert_eq!(
+            fired,
+            [("illegal_user_logins".into(), Value::Array(vec![]), vec![])]
+        );
+        listed
+    };
+    let names = list(vec![text("Admin"), text("root")]);
+    for (login, expected) in [
+        ("admin", true),
+        ("ADMIN", true),
+        ("Root", true),
+        ("administrator", false),
+        ("", false),
+    ] {
+        assert_eq!(listed(names.clone(), login), expected, "{login}");
+    }
+    let scalars = list(vec![
+        Value::Int(123),
+        Value::Float(Float::from_f64(1.5)),
+        Value::Bool(true),
+    ]);
+    for (login, expected) in [("123", true), ("1.5", true), ("1", true), ("2", false)] {
+        assert_eq!(listed(scalars.clone(), login), expected, "{login}");
+    }
+    let nested = list(vec![list(vec![text("deep")]), Value::Null]);
+    assert!(!listed(nested.clone(), "deep") && !listed(nested.clone(), "Array"));
+    assert!(listed(nested, ""));
+    assert!(listed(text("single"), "SINGLE") && !listed(text("single"), "other"));
+    assert!(listed(Value::Int(7), "7") && !listed(Value::Bool(false), "x"));
+    assert!(!listed(Value::Null, "x") && !listed(Value::Array(vec![]), "x"));
+    // With no extension attached nothing is listed.
+    assert!(!illegal_user_login(b"admin"));
+}

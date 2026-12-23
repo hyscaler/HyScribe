@@ -109,6 +109,14 @@ impl Mask {
         ..Mask::NONE
     };
 
+    /// A random archive: one rule, without feeds, paging or an embed.
+    const RANDOM: Mask = Mask {
+        paged: false,
+        feed: false,
+        walk_dirs: false,
+        ..Mask::NONE
+    };
+
     /// An extension's permastruct.
     fn of(permastruct: &Permastruct) -> Mask {
         Mask {
@@ -295,7 +303,7 @@ pub fn rules(settings: &Settings) -> Vec<(String, String)> {
     for rules in extra {
         top = top.merge(rules);
     }
-    let random = random_rules(settings, &links, &top);
+    let random = random_rules(settings, &links, &rewrite, &top);
     if matches!(settings.home_path, "" | "/") {
         top = top.merge(Rules::from(
             [
@@ -566,7 +574,7 @@ fn archive_rules(kind: &PostType, front: &str, root: &str) -> Vec<(String, Strin
 /// post at the base, which a request makes (see [`taken`]), and
 /// `rewrite_rules()`'s steps on them: the rules `top` already has go, then
 /// the `random_rewrite_rules` filter.
-fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
+fn random_rules(settings: &Settings, links: &Permalinks, rewrite: &Rewrite, top: &Rules) -> Rules {
     let Some(slug) = settings.random_base else {
         return Rules::default();
     };
@@ -578,19 +586,13 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
         }
     };
     add(format!("{base}/?$"), format!("{INDEX}?random=1"));
-    // The author archive, then the taxonomies' in registration order, each
-    // through `generate_rewrite_rules()` with no feeds, paging or endpoints:
-    // one rule, `/?$` after the tag's regex and the query var of the tag.
-    let core = [
-        ("author_name=", "([^/]+)", "author"),
-        ("category_name=", "(.+?)", links.category_slug()),
-        ("tag=", "([^/]+)", links.tag_slug()),
-        ("post_format=", "([^/]+)", "type"),
+    // The author archive, then the taxonomies' in registration order.
+    let mut archives = vec![
+        ("author", "author"),
+        (links.category_slug(), "category"),
+        (links.tag_slug(), "post_tag"),
+        ("type", "post_format"),
     ];
-    let mut archives: Vec<(String, &str, &str)> = core
-        .into_iter()
-        .map(|(var, regex, slug)| (var.to_string(), regex, slug))
-        .collect();
     // An extension's taxonomy with a permastruct, of a randomable post type.
     let randomable: Vec<&str> = settings
         .registered
@@ -609,23 +611,19 @@ fn random_rules(settings: &Settings, links: &Permalinks, top: &Rules) -> Rules {
             .object_types
             .iter()
             .any(|t| randomable.contains(&t.as_str()));
-        if let Some(rewrite) = taxonomy
+        if let Some(permastruct) = taxonomy
             .rewrite
             .as_ref()
             .filter(|_| taxonomy.queryable && of_random)
         {
-            let var = taxonomy.query_var.as_ref().map_or_else(
-                || format!("taxonomy={}&term=", taxonomy.name),
-                |var| format!("{var}="),
-            );
-            archives.push((var, taxonomy.tag_regex(), &rewrite.slug));
+            archives.push((&permastruct.slug, &taxonomy.name));
         }
     }
-    for (var, regex, slug) in archives {
-        add(
-            format!("{base}/{slug}/{regex}/?$"),
-            format!("{INDEX}?{var}$matches[1]&random=1"),
-        );
+    for (slug, tag) in archives {
+        let archive = rewrite.generate(&format!("{base}/{slug}/%{tag}%"), Mask::RANDOM);
+        for (regex, query) in archive.entries {
+            add(regex, format!("{query}&random=1"));
+        }
     }
     for (name, slug) in settings.random_types {
         add(

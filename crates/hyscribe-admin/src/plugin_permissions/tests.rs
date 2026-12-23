@@ -13,6 +13,7 @@ fn permission(item: &str, heading: &'static str, standing: Standing) -> Permissi
         required: false,
         standing,
         cautious: false,
+        page: None,
     }
 }
 
@@ -155,4 +156,49 @@ fn the_url_and_nonce_name_the_plugin() {
         nonce_action(FILE),
         "plugin-permissions_hyscribe-test/hyscribe-test.php"
     );
+}
+
+/// A page's permission posts the page it was shown holding, and one
+/// approved for a page its option no longer holds is shown unchecked with
+/// the reason.
+#[test]
+fn a_page_permission_posts_its_page_and_says_when_it_changed() {
+    let item = "templates.pages:ext_shop_page";
+    let mut plugin = permissions(false);
+    plugin.items = vec![
+        Permission {
+            page: Some(12),
+            words: "Shop (page 12)".into(),
+            ..permission(
+                item,
+                "Pages whose template it may take over",
+                Standing::Approved,
+            )
+        },
+        Permission {
+            page: Some(0),
+            ..permission(
+                "templates.pages:other",
+                "Pages whose template it may take over",
+                Standing::Changed,
+            )
+        },
+        permission("hooks", "Hooks", Standing::Changed),
+    ];
+    let page = shown(&plugin, Said::Nothing);
+    assert!(
+        page.contains(&format!(
+            "value=\"{item}\" checked='checked' /> Shop (page 12)</label><input type=\"hidden\" name=\"page[{item}]\" value=\"12\" />"
+        )),
+        "{page}"
+    );
+    let changed = "The page changed since you approved it: approve it again";
+    assert!(
+        page.contains(&format!(
+            "name=\"page[templates.pages:other]\" value=\"0\" /> <span class=\"description\">{changed}</span>"
+        )),
+        "{page}"
+    );
+    // A permission that is no page's posts no page.
+    assert!(!page.contains("name=\"page[hooks]\""), "{page}");
 }

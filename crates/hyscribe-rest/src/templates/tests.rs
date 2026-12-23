@@ -482,6 +482,101 @@ fn registered_templates_are_answered() {
     });
 }
 
+/// The template parts of two plugins for `run`.
+fn with_parts<T>(run: impl FnOnce() -> T) -> T {
+    use hyscribe_model::block_templates::RegisteredPart;
+    let part = |plugin: &str, slug: &str, area: &str, author: &str| RegisteredPart {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: format!("{slug} title").into_bytes(),
+        description: format!("{slug} described").into_bytes(),
+        area: area.into(),
+        content: b"<!-- wp:template-part {\"slug\":\"header\"} /-->".to_vec(),
+        author: author.into(),
+    };
+    crate::tests::site::REGISTERED_PARTS.set(vec![
+        part("shop", "checkout-header", "header", "Shop"),
+        part("shop", "mini-cart", "uncategorized", "Shop"),
+        part("shop", "footer", "footer", "Shop"),
+        part("other", "other-part", "footer", ""),
+    ]);
+    let answer = run();
+    crate::tests::site::REGISTERED_PARTS.set(Vec::new());
+    answer
+}
+
+/// A plugin's parts as `WP_REST_Templates_Controller` answers them for a
+/// plugin that adds them through the template filters: of the plugin's
+/// theme, `plugin` sourced and originated, with a theme file of their own,
+/// listed after the theme's parts unless it has the slug, by area; found
+/// by their ID; the plugin's name as the author.
+#[test]
+fn registered_parts_are_answered() {
+    with_parts(|| {
+        let content = default_install();
+        let status =
+            |target: &str| ask(content, "GET", &format!("/?rest_route=/wp/v2/{target}")).status;
+        let get = |target: &str| {
+            json_of(&ask(
+                content,
+                "GET",
+                &format!("/?rest_route=/wp/v2/{target}"),
+            ))
+        };
+        let part = get("template-parts/shop/shop//checkout-header&context=edit");
+        let field = |name: &str| at(&part, &[name]).unwrap_or_default();
+        assert_eq!(field("id"), "shop/shop//checkout-header");
+        assert_eq!(field("theme"), "shop/shop");
+        assert_eq!(field("type"), "wp_template_part");
+        assert_eq!(field("source"), "plugin");
+        assert_eq!(field("origin"), "plugin");
+        assert_eq!(field("area"), "header");
+        assert_eq!(
+            at(&part, &["title", "raw"]).unwrap(),
+            "checkout-header title"
+        );
+        assert_eq!(field("description"), "checkout-header described");
+        assert_eq!(part.get_str("has_theme_file"), Some(&Value::Bool(true)));
+        assert_eq!(part.get_str("wp_id"), Some(&Value::Int(0)));
+        assert_eq!(field("original_source"), "plugin");
+        assert_eq!(field("author_text"), "Shop");
+        assert_eq!(field("status"), "publish");
+        // The theme's own part within it is the theme's.
+        assert!(
+            at(&part, &["content", "raw"])
+                .unwrap()
+                .contains(r#""theme":"twentytwentyfive""#)
+        );
+        let nameless = get("template-parts/other/other//other-part");
+        assert_eq!(at(&nameless, &["author_text"]).unwrap(), "other/other");
+        assert_eq!(at(&nameless, &["area"]).unwrap(), "footer");
+        // A part of another plugin's theme, of the bare namespace or of a
+        // slug it lacks is none, and none is a template's.
+        for missing in [
+            "template-parts/shop/shop//other-part",
+            "template-parts/shop//checkout-header",
+            "template-parts/shop/shop//none",
+            "templates/shop/shop//checkout-header",
+        ] {
+            assert_eq!(status(missing), 404, "{missing}");
+        }
+        // The list, after the theme's parts, which keep the slug `footer`.
+        let theme = hyscribe_render::theme::twentytwentyfive();
+        let files = file_slugs(&theme, Kind::Part).count();
+        let all = slugs(&get("template-parts"));
+        assert_eq!(all.len(), files + 3, "{all:?}");
+        assert_eq!(all[files..], ["checkout-header", "mini-cart", "other-part"]);
+        assert_eq!(all.iter().filter(|slug| *slug == "footer").count(), 1);
+        let footers = slugs(&get("template-parts&area=footer"));
+        assert_eq!(footers.last().unwrap(), "other-part");
+        assert!(!footers.contains(&"checkout-header".to_string()));
+        let asked = slugs(&get("template-parts&area=header"));
+        assert_eq!(asked.last().unwrap(), "checkout-header");
+        // The templates' list holds none.
+        assert!(!slugs(&get("templates")).contains(&"mini-cart".to_string()));
+    });
+}
+
 /// Saved templates of a registered slug take its title and description
 /// when they have none, and come from the extension.
 #[test]

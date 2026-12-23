@@ -182,7 +182,7 @@ fn links_match_php() {
         }
         assert_eq!(ours, expected, "{head}");
     }
-    assert_eq!(lines, 1072);
+    assert_eq!(lines, 1340);
 }
 
 /// Without pretty permalinks the comments feed of an attachment with no

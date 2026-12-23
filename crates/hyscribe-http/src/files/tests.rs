@@ -248,7 +248,7 @@ async fn installed_plugins_serve_their_public_files() {
                           i:3;s:21:\"upstream/upstream.php\";}";
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)

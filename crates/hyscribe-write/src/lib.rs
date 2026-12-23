@@ -31,6 +31,7 @@ pub mod terms;
 pub mod themes;
 pub mod upgrade;
 pub mod users;
+pub mod widgets;
 
 /// Why a write function stopped.
 #[derive(Debug)]

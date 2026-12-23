@@ -651,6 +651,7 @@ async fn a_stopped_write_is_the_text_it_refused() {
     use crate::rest::uploads::stopped;
     use crate::uploads::Refused;
     let _saves = crate::admin::tests::SAVES.lock().await;
+    reset().await;
     let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let site = site_in(sessions.path(), uploads.path()).await;
     let refused = stopped(&site, Refused::Invalid("last".into()), "x");

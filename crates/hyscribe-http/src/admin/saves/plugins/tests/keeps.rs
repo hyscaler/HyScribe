@@ -273,10 +273,12 @@ async fn a_request_keeps_at_most_so_many_bytes() {
     let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
     hooks(&writer, "keep-repeat").await;
     // Nine keeps of a file a byte under its limit: the ninth is over 16 MiB.
-    let big = vec![b'a'; (2 << 20) - 1];
-    let body = form(&[("file-1", "big.txt", "text/plain", &big)]);
+    // Text of more than 1 MiB is not recognised, a PDF of any size is.
+    let mut big = b"%PDF-1.4\n".to_vec();
+    big.resize((2 << 20) - 1, b'a');
+    let body = form(&[("file-1", "big.pdf", "application/pdf", &big)]);
     let tag = post(&site, "", (KIND, body)).await;
-    assert_eq!(tag.matches("text/plain").count(), 8, "{tag}");
+    assert_eq!(tag.matches("application/pdf").count(), 8, "{tag}");
     assert_eq!(
         tag.matches("a request keeps at most 10 files and 16 MiB of them")
             .count(),

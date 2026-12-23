@@ -346,6 +346,7 @@ fn routes_are_checked_when_registered() {
         callback: 1,
         permission: 2,
         args: args.into(),
+        allow_batch: false,
     };
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     let slashed = invalid("a namespace neither empty nor starting or ending with /");
@@ -941,6 +942,7 @@ fn a_withheld_registration_is_dropped() {
         callback: 1,
         permission: 2,
         args: "{}".into(),
+        allow_batch: false,
     };
     assert_eq!(register_route(state, route("ns/v1")), Ok(()));
     assert_eq!(add_shortcode(state, ("s".into(), 1)), Ok(()));

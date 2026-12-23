@@ -5,11 +5,14 @@
 //! first, then each answered in turn, a write through the two steps of
 //! ADR 0013's writes, so the site is written one request after the other.
 //! Every request is answered once before anything is written, so one HyScribe
-//! does not port answers the whole batch 501 then.
+//! does not port answers the whole batch 501 then; a request to an
+//! extension's route, which writes as it answers, is checked then and
+//! answered once, in its turn.
 
 use hyscribe_kses::wp_parse_url;
 use hyscribe_phpser::{Key, Value, parse_str};
 
+use crate::plugins::{self, Batched};
 use crate::posts::write::{Finish, Outcome, Writing};
 use crate::request::{Params, typed};
 use crate::response::{NOT_PORTED, Response, RestError, list, object, text};
@@ -41,6 +44,9 @@ enum Sub {
     /// `parse_path_failed` or `rest_no_route`, answered without a route.
     Failed(RestError),
     Routed(Box<Routed>),
+    /// A request to an extension's route, which a write of its own makes at
+    /// once, so a dry walk leaves it out.
+    Extension(Box<Batched>),
 }
 
 /// A request matched to a ported route, checked by its arguments.
@@ -85,6 +91,7 @@ pub(crate) fn serve(context: &Context, params: &Params) -> Result<Response, Halt
     let failed = |sub: &Sub| match sub {
         Sub::Failed(error) => Some(error.clone()),
         Sub::Routed(routed) => routed.checked.clone().err(),
+        Sub::Extension(batched) => batched.failure(),
     };
     if all && subs.iter().any(|sub| failed(sub).is_some()) {
         let responses = subs
@@ -136,9 +143,10 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
     let get = entries(query.map(|query| parse_str(&query)));
     let post = entries(request.get_str("body").cloned());
     let Some(matched) = routes::match_request(&method, &path) else {
-        // An extension's routes are not batched yet.
-        if crate::plugins::matches(context, &method, &path) {
-            return Err(Halt::NotPorted);
+        let headers = entries(request.get_str("headers").cloned());
+        let sent = (post, get, &headers[..]);
+        if let Some(batched) = plugins::batch_prepare(context, (&method, &path), sent) {
+            return batched.map(|batched| Sub::Extension(Box::new(batched)));
         }
         let message = "No route was found matching the URL and request method.";
         return Ok(Sub::Failed(RestError::status(
@@ -212,6 +220,8 @@ fn walk(context: &Context, mut batch: Batch, dry: bool) -> Result<Response, Halt
     while let Some(sub) = batch.left.pop() {
         let response = match sub {
             Sub::Failed(error) => error.into_response(),
+            Sub::Extension(_) if dry => continue,
+            Sub::Extension(batched) => extension_answer(context, &batched)?,
             Sub::Routed(routed) => match answered(context, &routed) {
                 Ok(response) => response,
                 Err(Halt::Write(_)) if dry => continue,
@@ -227,6 +237,14 @@ fn walk(context: &Context, mut batch: Batch, dry: bool) -> Result<Response, Halt
     }
     let data = object([("responses", list(batch.responses))]);
     Ok(Response::new(data, 207))
+}
+
+/// The answer of a request to an extension's route: `rest_pre_dispatch`,
+/// then the route's permission check and callback.
+fn extension_answer(context: &Context, batched: &Batched) -> Result<Response, Halt> {
+    let request_line: [&dyn std::any::Any; 2] = [&batched.method, &batched.path];
+    let early: Option<Response> = hooks::apply_filters("rest_pre_dispatch", None, &request_line);
+    early.map_or_else(|| plugins::batch_answer(context, batched), Ok)
 }
 
 /// The batch waiting on `plan`, which `finish` answers once written.

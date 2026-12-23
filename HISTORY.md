@@ -2,6 +2,19 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-22: Rewrite endpoints and tags for extensions
+
+- SDK 0.9's `rewrite` gains `add_endpoint` and `add_tag`, WordPress's `add_rewrite_endpoint()` and `add_rewrite_tag()`: an endpoint's rule goes on each structure whose `EP_*` places fit, as `WP_Rewrite::generate_rewrite_rules()` places it (core's date, search, author, comment, category and tag structures now carry their own masks, and a date archive's folders their year, month and day), and a tag replaces one of core's or of a taxonomy in its place, the random content rules included. The SDK has the `EP_*` constants
+- Decided: no grant for either, as for `add_rule`: an endpoint's name and query var are names of letters, digits, `_` and `-` between slashes, so no regex reaches the rules from them, and a tag's regex is checked as a rule's. An extension adds at most 32 endpoints and 32 tags, and its rules and query vars are bounded at 128 each, from 64, room for a store plugin's own
+- Tests: the rules each structure gets, an attachment's forms, a page on the front, a permastruct without endpoints and a replaced tag, as read from `WP_Rewrite`; the bounds and checks of both calls; the test extension's endpoints answering their query vars over plain and pretty permalinks. `reference/endpoints/golden.sh` records PHP's rules and answers for the same plugin
+- The rules of eight setups and nineteen requests recorded from PHP are replayed byte for byte; the three requests PHP answers with 404 (a year with no posts, an attachment or post that is not found) led to `respond` with status 0 (`rewrite::PAGE_STATUS`, SDK 0.9): no `status_header()` call, so the page's own status stays, 404 on a page found missing, while a deliberate 200 stays 200 and extensions of SDK 0.8 and earlier still have 0 refused
+
+## 2026-12-18: Batches of an extension's routes, and the viewer's nonce in core script data
+
+- `/batch/v1` serves requests to an extension's REST routes (SDK 0.9): a route registered with `rest::batch_route` allows batching, as `allow_batch` does in WordPress; one registered with `rest::route` answers `rest_batch_not_allowed` inside the batch. The requests are checked first and answered in order, each by its own permission callback, so a refused one answers its error and the others go on; a request's own headers reach the callback only over a JSON batch and only those the manifest lets it read. Checked against PHP for a visitor and every role (`reference/rest/batch-extension.list`), with writes of core's and the extension's mixed
+- Core's `wp-api-fetch`, `wp-api-request` and `wp-data` print the logged in viewer's own `wp_rest` nonce, `wpApiSettings` and user ID on the front end, where they printed a visitor's; checked against PHP for a visitor, the administrator and a subscriber (`reference/script-data/golden.sh`)
+- A route of an extension that is itself a batch route, such as WooCommerce's `POST /wc/store/v1/batch`, is not served yet, and refusing script data on handles an extension did not register is not done
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference
@@ -165,13 +178,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-22: The writing tests of the HTTP crate run side by side
 
 - The tests of `hyscribe-http` whose requests write each hold one of eight scratch databases (`wordpress_saves` and `wordpress_saves_2` to `_8`, made by `db.sh up`) instead of taking turns over one, so the test program no longer runs on about one processor; a server with only the first database runs them one at a time, and a test that needs the whole process asks for it and runs alone
-
-## 2026-12-22: Rewrite endpoints and tags for extensions
-
-- SDK 0.9's `rewrite` gains `add_endpoint` and `add_tag`, WordPress's `add_rewrite_endpoint()` and `add_rewrite_tag()`: an endpoint's rule goes on each structure whose `EP_*` places fit, as `WP_Rewrite::generate_rewrite_rules()` places it (core's date, search, author, comment, category and tag structures now carry their own masks, and a date archive's folders their year, month and day), and a tag replaces one of core's or of a taxonomy in its place, the random content rules included. The SDK has the `EP_*` constants
-- Decided: no grant for either, as for `add_rule`: an endpoint's name and query var are names of letters, digits, `_` and `-` between slashes, so no regex reaches the rules from them, and a tag's regex is checked as a rule's. An extension adds at most 32 endpoints and 32 tags, and its rules and query vars are bounded at 128 each, from 64, room for a store plugin's own
-- Tests: the rules each structure gets, an attachment's forms, a page on the front, a permastruct without endpoints and a replaced tag, as read from `WP_Rewrite`; the bounds and checks of both calls; the test extension's endpoints answering their query vars over plain and pretty permalinks. `reference/endpoints/golden.sh` records PHP's rules and answers for the same plugin
-- The rules of eight setups and nineteen requests recorded from PHP are replayed byte for byte; the three requests PHP answers with 404 (a year with no posts, an attachment or post that is not found) led to `respond` with status 0 (`rewrite::PAGE_STATUS`, SDK 0.9): no `status_header()` call, so the page's own status stays, 404 on a page found missing, while a deliberate 200 stays 200 and extensions of SDK 0.8 and earlier still have 0 refused
 
 ## 2026-12-22: The SDK's test host refuses what the running host does not serve
 

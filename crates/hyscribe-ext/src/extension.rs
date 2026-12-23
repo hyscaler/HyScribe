@@ -118,6 +118,8 @@ pub struct Route {
     /// `args`, decoded: each argument's schema by its name, a
     /// `validate_callback` or `sanitize_callback` by number.
     pub args: Value,
+    /// `allow_batch` of `array( 'v1' => true )`.
+    pub allow_batch: bool,
 }
 
 impl Route {

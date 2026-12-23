@@ -304,6 +304,9 @@ struct State {
     image_sizes: Vec<AddedSize>,
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
+    /// Whose nonce and user core's script data carries: the page's viewer,
+    /// a block theme's page included.
+    printed_for: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
     /// The site the request's links and reads come from, which holds this
     /// state itself.
@@ -572,6 +575,13 @@ impl Theme {
     /// The page's tags check `viewer`'s capabilities.
     pub(crate) fn view_as(&self, viewer: Option<Arc<Viewer>>) {
         lock(&self.0).viewer = viewer;
+    }
+
+    /// The scripts print core's data for `viewer`, the nonce and user of
+    /// the logged in user, as on a block theme's page, whose reads stay a
+    /// visitor's.
+    pub(crate) fn print_as(&self, viewer: Option<Arc<Viewer>>) {
+        lock(&self.0).printed_for = viewer;
     }
 
     /// `register_nav_menus( $locations )`: a location registered again
@@ -1181,9 +1191,20 @@ impl Theme {
         let Some(page) = lock(&self.0).page.clone() else {
             return Vec::new();
         };
-        let urls = LoginReads::new(&page.site, page.handle.clone(), crate::now());
+        // The viewer's own nonce and user in core's script data, as PHP
+        // prints them for the current user: a visitor's are user 0's.
+        let mut urls = LoginReads::new(&page.site, page.handle.clone(), crate::now());
+        let viewer = page
+            .viewer
+            .clone()
+            .or_else(|| lock(&self.0).printed_for.clone());
+        let user = viewer.as_ref().map_or(0, |viewer| viewer.seen.user);
+        if let Some(viewer) = &viewer {
+            urls.act_as(user, viewer.token.clone());
+        }
         let mut state = lock(&self.0);
         let scripts = &mut state.scripts;
+        scripts.set_current_user(user);
         scripts.scripts_done(printed);
         if footer {
             scripts.print_footer_scripts(&urls)

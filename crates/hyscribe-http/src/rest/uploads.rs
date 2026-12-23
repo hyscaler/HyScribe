@@ -7,6 +7,8 @@
 //! and the answer the attachments controller prepares. A `Content-MD5`
 //! answers 501, and so does an image type no editor here is known to take.
 
+use std::sync::Arc;
+
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::Response;
@@ -89,7 +91,7 @@ pub(super) fn file(
 /// The answer to the upload `pending` plans, `upload` its fields, of a
 /// request with `headers`, `body` and `files`, refused without a writer.
 pub(super) fn answer(
-    site: &Site,
+    site: &Arc<Site>,
     request: &Request,
     (pending, upload): (Pending, &Upload),
     asker: Asker,
@@ -157,7 +159,7 @@ pub(super) fn stopped(
 /// without a writer: the image edited and written, then the attachment
 /// made of it.
 pub(super) fn edit_answer(
-    site: &Site,
+    site: &Arc<Site>,
     request: &Request,
     (pending, edit): (Pending, &Edit),
     asker: Asker,
@@ -194,7 +196,7 @@ pub(super) fn edit_answer(
 /// The answer to a write that came to `outcome`, its new attachment named
 /// in `X-WP-Upload-Attachment-ID` so a client can resume its sizes.
 fn attached(
-    site: &Site,
+    site: &Arc<Site>,
     writer: &hyscribe_db::Writer,
     request: &Request,
     pending: Pending,

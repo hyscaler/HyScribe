@@ -343,13 +343,52 @@ pub mod rest {
         permission: impl Into<u32>,
         args: &str,
     ) -> Result<(), SdkError> {
+        register(
+            namespace,
+            path,
+            methods,
+            (callback.into(), permission.into()),
+            (args, false),
+        )
+    }
+
+    /// [`route`] with `'allow_batch' => array( 'v1' => true )`: the route
+    /// `/batch/v1` serves, each of its requests checked by the route's own
+    /// permission callback, as for any other request. The request a
+    /// callback gets then has `headers` too, a request's own as the batch
+    /// gave it, those the manifest's `[headers] read` names, lower case.
+    pub fn batch_route(
+        namespace: &str,
+        path: &str,
+        methods: &[&str],
+        callback: impl Into<u32>,
+        permission: impl Into<u32>,
+        args: &str,
+    ) -> Result<(), SdkError> {
+        register(
+            namespace,
+            path,
+            methods,
+            (callback.into(), permission.into()),
+            (args, true),
+        )
+    }
+
+    fn register(
+        namespace: &str,
+        path: &str,
+        methods: &[&str],
+        (callback, permission): (u32, u32),
+        (args, allow_batch): (&str, bool),
+    ) -> Result<(), SdkError> {
         wit::register(&Route {
             namespace: namespace.into(),
             path: path.into(),
             methods: methods.iter().map(|method| String::from(*method)).collect(),
-            callback: callback.into(),
-            permission: permission.into(),
+            callback,
+            permission,
             args: args.into(),
+            allow_batch,
         })
     }
 

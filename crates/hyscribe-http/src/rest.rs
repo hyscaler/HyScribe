@@ -84,6 +84,24 @@ struct Routes<'a> {
     token: Vec<u8>,
 }
 
+/// `args`, a callback's, with the headers of a batch's request cut to those
+/// its extension `reads` (`[headers] read`): the request is the one argument
+/// of a route's permission and main callbacks, and the second of an
+/// argument's `validate_callback` and `sanitize_callback`, whose first is
+/// the value, left as it is whatever its keys.
+fn with_read_headers(args: &[Value], reads: &dyn Fn(&str) -> bool) -> Vec<Value> {
+    let mut args = args.to_vec();
+    let request = usize::from(args.len() > 1);
+    if let Some(Value::Array(entries)) = args.get_mut(request) {
+        for (key, headers) in entries.iter_mut() {
+            if let (true, Value::Array(sent)) = (key.to_php_string() == b"headers", headers) {
+                sent.retain(|(name, _)| reads(&String::from_utf8_lossy(&name.to_php_string())));
+            }
+        }
+    }
+    args
+}
+
 impl hyscribe_rest::Plugins for Routes<'_> {
     fn routes(&self) -> Vec<hyscribe_rest::PluginRoute> {
         let routes = self.running.request.routes().into_iter();
@@ -100,6 +118,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
                 permission: route.permission,
                 callback: route.callback,
                 args: route.args,
+                allow_batch: route.allow_batch,
                 headers: headers.unwrap_or_default(),
                 nonce: own.and_then(|grants| grants.nonce_action.clone()),
             }
@@ -121,7 +140,11 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         self.running.viewer.set(user, Arc::new(can));
         let token = if user == 0 { &[][..] } else { &self.token[..] };
         self.running.viewer.session(token);
-        self.running.request.route(route.place, callback, args)
+        let grants = self.running.request.grants(route.place.0);
+        let args = with_read_headers(args, &|name| {
+            grants.is_some_and(|grants| grants.reads(name))
+        });
+        self.running.request.route(route.place, callback, &args)
     }
 
     fn cors(&self, hook: &str, core: &[&str]) -> Vec<String> {
@@ -452,7 +475,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
                 let incoming = (&asked.headers, &asked.body, &files[..]);
                 let asker = (user, token, now, handle);
                 uploads::answer(
-                    site,
+                    shared,
                     &request,
                     (*pending, &upload),
                     asker,
@@ -463,9 +486,9 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
             hyscribe_rest::Write::Edit(edit) => {
                 let edit = edit.as_ref().clone();
                 let asker = (user, token, now, handle);
-                uploads::edit_answer(site, &request, (*pending, &edit), asker)
+                uploads::edit_answer(shared, &request, (*pending, &edit), asker)
             }
-            _ => writes::answer(site, &request, *pending, (user, token, now, handle)),
+            _ => writes::answer(shared, &request, *pending, (user, token, now, handle)),
         },
     }
 }

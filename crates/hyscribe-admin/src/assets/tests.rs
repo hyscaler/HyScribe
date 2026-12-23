@@ -543,3 +543,27 @@ fn a_long_chain_of_scripts_is_bounded() {
         assert_eq!(printed.matches("<script").count(), served, "{length}");
     }
 }
+
+/// `wp-data` keeps a user's preferences by their ID: the registry's is a
+/// visitor's, and the viewer's replaces it once, leaving any inline script
+/// added after it as it is.
+#[test]
+fn wp_data_persists_for_the_viewer() {
+    let after = |assets: &Assets| -> Vec<String> {
+        let list = assets.scripts.data("wp-data", "after").unwrap();
+        let list = list.as_array().unwrap();
+        list.iter()
+            .map(|(_, script)| String::from_utf8_lossy(&script.to_php_string()).into_owned())
+            .collect()
+    };
+    let mut assets = Assets::new();
+    assets.set_current_user(0);
+    assert!(after(&assets)[0].contains("var userId = 0;"));
+    assets.add_inline_script("wp-data", "after", "extra();");
+    assets.set_current_user(7);
+    let scripts = after(&assets);
+    assert!(scripts[0].contains("var userId = 7;\n\tvar storageKey"));
+    assert_eq!(scripts[1], "extra();");
+    assets.set_current_user(9);
+    assert!(after(&assets)[0].contains("var userId = 7;"));
+}

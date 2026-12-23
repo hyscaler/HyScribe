@@ -450,6 +450,7 @@ pub mod rest {
         pub callback: u32,
         pub permission: u32,
         pub args: String,
+        pub allow_batch: bool,
     }
 
     pub fn register(route: &Route) -> Result<(), SdkError> {

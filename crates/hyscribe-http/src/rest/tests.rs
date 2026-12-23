@@ -788,3 +788,32 @@ async fn the_editor_s_preloads_are_answered() {
     .await
     .unwrap();
 }
+
+/// Every callback given a batch's request, a route's own or an argument's,
+/// reads the headers of the manifest and no other; an argument's value keeps
+/// its keys.
+#[test]
+fn callbacks_read_the_headers_of_the_manifest_only() {
+    use hyscribe_phpser::{Key, Value};
+    let text = |text: &str| Value::String(text.into());
+    let array = |entries: &[(&str, Value)]| {
+        let entries = entries.iter().cloned();
+        Value::Array(
+            entries
+                .map(|(key, value)| (Key::String(key.into()), value))
+                .collect(),
+        )
+    };
+    let nonce = ("nonce", text("n"));
+    let request = |headers: &[(&str, Value)]| {
+        array(&[("headers", array(headers)), ("route", text("/ext/v1/x"))])
+    };
+    let sent = request(&[nonce.clone(), ("cookie", text("c"))]);
+    let read = request(&[nonce]);
+    let cut = |args: &[Value]| with_read_headers(args, &|name| name == "nonce");
+    let cut_sent = cut(std::slice::from_ref(&sent));
+    assert_eq!(cut_sent.as_slice(), std::slice::from_ref(&read));
+    let given = [sent.clone(), sent.clone(), text("name")];
+    assert_eq!(cut(&given), [sent, read, text("name")]);
+    assert_eq!(cut(&[]), []);
+}

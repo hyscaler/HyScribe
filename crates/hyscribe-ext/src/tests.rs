@@ -1390,6 +1390,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/store/whoami",
             "/ext/store/tokens",
             "/ext/store/nonce",
+            "/ext-batch/v1/items",
+            "/ext-batch/v1/items/(?P<id>\\d+)",
+            "/ext-batch/v1/closed",
+            "/ext-batch/v1/count",
+            "/ext-batch/v1/plain",
         ]
     );
     assert_eq!(
@@ -1922,7 +1927,10 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         request.block(1, 0, [Value::Null, Value::Null, Value::Null]),
         None
     );
-    // Its REST routes, each callback within its own route.
+    // Its REST routes, each callback by number within its own route.
+    let routes = request.routes();
+    assert_eq!(routes.len(), 24);
+    assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
     let ask = std::slice::from_ref(&asking);

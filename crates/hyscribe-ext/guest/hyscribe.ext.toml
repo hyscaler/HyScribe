@@ -103,7 +103,7 @@ read = ["category", "post_tag"]
 write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd"]
 
 [rest]
-namespaces = ["ext/v1", "ext/store"]
+namespaces = ["ext/v1", "ext/store", "ext-batch/v1"]
 own_nonce = ["ext/store"]
 nonce_action = "ext_store"
 

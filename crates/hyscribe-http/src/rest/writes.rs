@@ -42,7 +42,7 @@ use tokio::runtime::Handle;
 
 use axum::response::Response;
 
-use super::{Rest, sent};
+use super::{Rest, Routes, sent};
 use crate::Site;
 use crate::login::LoginReads;
 use crate::mail::{Outbox, queue_changes};
@@ -56,7 +56,7 @@ pub(super) type Asker = (u64, Vec<u8>, i64, Handle);
 /// from the site reloaded; 501 for what `hyscribe-write` does not port,
 /// and the database error page for an error, the write rolled back.
 pub(super) fn answer(
-    site: &Site,
+    site: &Arc<Site>,
     request: &Request,
     pending: Pending,
     (user, token, now, handle): Asker,
@@ -108,7 +108,7 @@ fn made(
 /// error page for an error, the write rolled back. A batch's next write is
 /// made with `writer` in its own action, one after the other.
 pub(super) fn finished(
-    site: &Site,
+    site: &Arc<Site>,
     writer: &hyscribe_db::Writer,
     request: &Request,
     pending: Pending,
@@ -126,12 +126,20 @@ pub(super) fn finished(
                 let fresh = reloaded.as_ref().unwrap_or(site);
                 let mut reads = LoginReads::new(fresh, handle.clone(), now);
                 reads.act_as(user, token.clone());
+                // A batch goes on to the extensions' routes it has left.
+                let plugins = site.running.as_ref().map(|running| Routes {
+                    running,
+                    site: Arc::clone(site),
+                    handle: handle.clone(),
+                    now,
+                    token: token.clone(),
+                });
                 let mut rest = Rest {
                     reads,
                     site: fresh,
                     user,
                     caps: OnceCell::new(),
-                    plugins: None,
+                    plugins,
                 };
                 let viewer = request.user(&rest);
                 rest.reads.render_as(viewer);

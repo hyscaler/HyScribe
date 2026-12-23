@@ -28,6 +28,8 @@ const CONTEXT: u32 = 92;
 const USER_META: u32 = 93;
 const BASICS: u32 = 97;
 const TRAP: u32 = 1;
+const BATCH_ECHO: u32 = 120;
+const BATCH_COUNT: u32 = 121;
 
 /// An endpoint of `namespace`'s route `route`.
 fn route(
@@ -46,6 +48,7 @@ fn route(
         args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
         headers: Vec::new(),
         nonce: None,
+        allow_batch: false,
     }
 }
 
@@ -144,6 +147,48 @@ impl Plugins for Guest {
     }
 }
 
+thread_local! {
+    /// The option `ext` as the batch's count route keeps it.
+    static COUNT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// The `params` the last echo of a batch's request saw.
+    static SEEN: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An endpoint of `ext-batch/v1` allowing batching or not.
+fn batch_route(path: &str, methods: &[&str], callbacks: (u32, u32), allow: bool) -> PluginRoute {
+    let count = r#"{"name":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10,"default":3}}"#;
+    let args = if path == "/items" { count } else { "{}" };
+    let mut route = route(
+        ("ext-batch/v1", &format!("/ext-batch/v1{path}")),
+        methods,
+        callbacks,
+        args,
+    );
+    route.allow_batch = allow;
+    route
+}
+
+/// The routes of the test extension's namespace `ext-batch/v1`.
+fn batch_registered() -> Vec<PluginRoute> {
+    vec![
+        batch_route("/items", &["POST"], (OPEN, BATCH_ECHO), true),
+        batch_route(
+            "/items/(?P<id>\\d+)",
+            &["DELETE"],
+            (EDITOR, BATCH_ECHO),
+            true,
+        ),
+        batch_route("/closed", &["GET", "POST"], (CLOSED, BATCH_ECHO), true),
+        batch_route("/count", &["POST"], (EDITOR, BATCH_COUNT), true),
+        batch_route("/plain", &["POST"], (OPEN, BATCH_ECHO), false),
+    ]
+}
+
+fn batch_guest() -> &'static Guest {
+    static GUEST: std::sync::OnceLock<Guest> = std::sync::OnceLock::new();
+    GUEST.get_or_init(|| Guest(batch_registered(), test_extension))
+}
+
 /// What the test extension's callbacks answer.
 fn test_extension(callback: u32, args: &[Value], user: u64) -> Option<Value> {
     let first = args.first().cloned().unwrap_or_default();
@@ -161,6 +206,26 @@ fn test_extension(callback: u32, args: &[Value], user: u64) -> Option<Value> {
             b"no" => Value::Bool(false),
             _ => error("ext_code", "The code is not ok.", 400),
         },
+        BATCH_ECHO => {
+            SEEN.with(|seen| *seen.borrow_mut() = first.get_path(&["params"]).cloned());
+            let name = first.get_path(&["params", "name"]);
+            let nonce = first.get_path(&["headers", "nonce"]);
+            let kind = first.get_path(&["content_type"]);
+            let text_of = |value: Option<&Value>| match value {
+                Some(Value::String(text)) => text.clone(),
+                _ => Vec::new(),
+            };
+            object([
+                ("name", text(text_of(name))),
+                ("nonce", text(text_of(nonce))),
+                ("content_type", text(text_of(kind))),
+            ])
+        }
+        BATCH_COUNT => {
+            let count = COUNT.get() + 1;
+            COUNT.set(count);
+            object([("count", Value::Int(count))])
+        }
         MADE => {
             let saved = first.get_path(&["params", "value"]).cloned();
             let headers = object([
@@ -356,17 +421,19 @@ fn core_routes_come_first() {
         "",
     );
     assert_eq!(none.status, 404);
-    // A batch of an extension's route is not ported.
+    // A batch of a route that does not allow batching says so, in its slot.
     let batch = r#"{"requests":[{"path":"/e.t/v1/x"}]}"#;
-    assert_eq!(
-        asked(
-            &site,
-            ("administrator", "POST"),
-            "/?rest_route=/batch/v1",
-            batch
-        )
-        .status,
-        501
+    let refused = asked(
+        &site,
+        ("administrator", "POST"),
+        "/?rest_route=/batch/v1",
+        batch,
+    );
+    assert_eq!(refused.status, 207);
+    assert!(
+        body(&refused).contains("rest_batch_not_allowed"),
+        "{}",
+        body(&refused)
     );
 }
 
@@ -954,4 +1021,90 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
     let site = store();
     assert_eq!(request.user(&site), 0);
     assert_eq!(serve(&site, &request).status, 501);
+}
+
+/// Every batch of `batch-extension.tsv` that writes nothing of core's is
+/// answered as PHP answers it, for a visitor and each role, the count route
+/// answered once a request, in order; core's writes are replayed by
+/// `hyscribe-http`.
+#[test]
+fn batches_of_the_extension_s_routes_answer_as_php() {
+    let cases = rest_cases(include_str!("../../tests/golden/batch-extension.tsv"));
+    assert_eq!(cases.len(), 6 * 19);
+    let mut served_cases = 0;
+    for case in &cases {
+        if String::from_utf8_lossy(&case.sent).contains("/wp/v2/posts") {
+            continue;
+        }
+        COUNT.set(0);
+        let served = serve_with(&with(batch_guest(), false), case);
+        let what = format!("{} {}", case.who, String::from_utf8_lossy(&case.sent));
+        assert_eq!(served.status, case.status, "{what}");
+        let mut php = case.headers.clone();
+        php.sort();
+        assert_eq!(rest_headers(&served.headers), php, "{what}");
+        assert_eq!(body(&served), String::from_utf8_lossy(&case.body), "{what}");
+        served_cases += 1;
+    }
+    assert_eq!(served_cases, 6 * 17);
+}
+
+/// The URL's parameters and the batch request's body reach the callback.
+#[test]
+fn a_batched_request_reaches_the_extension_with_its_url_parameters() {
+    let site = with(batch_guest(), false);
+    let batch = r#"{"requests":[{"method":"DELETE","path":"/ext-batch/v1/items/7"}]}"#;
+    let sent = asked(
+        &site,
+        ("administrator", "POST"),
+        "/?rest_route=/batch/v1",
+        batch,
+    );
+    assert_eq!(sent.status, 207, "{}", body(&sent));
+    let seen = SEEN.with(|seen| seen.borrow().clone()).unwrap();
+    assert_eq!(
+        seen.get_path(&["id"]).map(Value::to_php_string),
+        Some(b"7".to_vec())
+    );
+}
+
+/// A batch's own headers reach a route of an extension only when the batch
+/// is JSON, which a page of another origin cannot send; a form's are left
+/// out, and a header's name is lower case, its values joined by commas, the
+/// last of one name kept.
+#[test]
+fn a_batch_s_headers_reach_the_extension_only_over_json() {
+    let site = with(batch_guest(), false);
+    let headers = r#""headers":{"Nonce":["a","b"],"Content-Type":"text/x"}"#;
+    let json = format!(r#"{{"requests":[{{"path":"/ext-batch/v1/items",{headers}}}]}}"#);
+    let sent = asked(&site, ("visitor", "POST"), "/?rest_route=/batch/v1", &json);
+    assert!(
+        body(&sent).contains(r#""nonce":"a,b","content_type":"text\/x""#),
+        "{}",
+        body(&sent)
+    );
+    let form = "requests[0][path]=/ext-batch/v1/items&requests[0][headers][Nonce]=zz";
+    let case = RestCase {
+        who: "visitor".into(),
+        method: "POST".into(),
+        target: "/?rest_route=/batch/v1".into(),
+        flags: "form".into(),
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        sent: form.as_bytes().to_vec(),
+    };
+    let dropped = serve_with(&site, &case);
+    assert!(
+        body(&dropped).contains(r#""nonce":"","content_type":"""#),
+        "{}",
+        body(&dropped)
+    );
+    let sent = [
+        (Key::String(b"X_Other".to_vec()), text("1")),
+        (Key::String(b"x-other".to_vec()), text("2")),
+        (Key::String(b"X-Number".to_vec()), Value::Int(3)),
+    ];
+    let named = crate::plugins::named_headers(&sent);
+    assert_eq!(named, vec![("x-other".to_string(), b"2".to_vec())]);
 }

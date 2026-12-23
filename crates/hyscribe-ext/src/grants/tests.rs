@@ -805,7 +805,7 @@ fn lists_what_it_asks_for() {
             "WordPress capabilities its roles hold",
             "Capabilities of its roles that reach past content",
             "Roles it copies",
-            "WordPress posts it creates on activation and upgrade",
+            "WordPress posts it creates, or restores from the trash, on activation and upgrade",
             "Requests it writes its posts in",
             "Sends requests to",
             "Reads of the request",
@@ -937,7 +937,7 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(
             &listed,
-            "WordPress posts it creates on activation and upgrade"
+            "WordPress posts it creates, or restores from the trash, on activation and upgrade"
         ),
         ["page"]
     );

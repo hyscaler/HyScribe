@@ -156,7 +156,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("roles.copy_from", "Roles it copies"),
     (
         "capabilities.core_posts",
-        "WordPress posts it creates on activation and upgrade",
+        "WordPress posts it creates, or restores from the trash, on activation and upgrade",
     ),
     (
         "capabilities.post_writes",

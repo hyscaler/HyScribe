@@ -876,7 +876,7 @@ impl Grants {
             ),
             ("Roles it copies", self.copy_from.iter().cloned().collect()),
             (
-                "WordPress posts it creates on activation and upgrade",
+                "WordPress posts it creates, or restores from the trash, on activation and upgrade",
                 self.core_posts.iter().cloned().collect(),
             ),
             (

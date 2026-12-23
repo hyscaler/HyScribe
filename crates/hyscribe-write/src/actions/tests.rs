@@ -772,6 +772,12 @@ fn secrets_never_reach_an_extension() {
         assert_eq!(meta("updated_user_meta", key), None);
     }
     assert!(meta("added_post_meta", "session_tokens").is_some());
+    for hook in ["added_post_meta", "updated_post_meta", "deleted_post_meta"] {
+        assert_eq!(meta(hook, "_export_data_raw"), None);
+        assert_eq!(meta(hook, "_export_file_name"), None);
+    }
+    assert!(meta("added_post_meta", "_export_file").is_some());
+    assert!(meta("added_term_meta", "_export_file_name").is_some());
     assert!(redacted("updated_option", vec![text("blogname")]).is_some());
     let field = |name: &str| (Key::String(name.as_bytes().to_vec()), text("secret"));
     let names = ["user_pass", "user_activation_key", "post_password"];

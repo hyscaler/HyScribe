@@ -1891,3 +1891,38 @@ fn admin_grants_are_ids_and_screens() {
         Err("settings screen general is not in the manifest's [admin] core_settings".into())
     );
 }
+
+/// The personal data requests, their posts and what an export keeps in
+/// their meta, are in no grant, by name or by a prefix that reaches them.
+#[test]
+fn no_grant_reaches_the_personal_data_requests() {
+    let checked = |grants: Grants| grants.check();
+    let types = |name: &str| Grants {
+        post_types: set(&[name]),
+        ..Grants::default()
+    };
+    assert!(checked(types("user_requests")).is_ok());
+    let refused = checked(types("user_request")).unwrap_err();
+    assert!(refused.starts_with("user_request holds personal data"));
+    for (key, open) in [
+        ("_export_file_name", false),
+        ("_export_data_raw", false),
+        ("_wp_user_request_completed_timestamp", false),
+        ("_exp*", false),
+        ("_export_file_name*", false),
+        ("_wp_user_notified", false),
+        ("_export_file", true),
+        ("_export_files*", true),
+        ("_exporter*", true),
+        ("_wp_attached_file", true),
+    ] {
+        for (meta, read_meta) in [(set(&[key]), set(&[])), (set(&[]), set(&[key]))] {
+            let ours = checked(Grants {
+                meta,
+                read_meta,
+                ..Grants::default()
+            });
+            assert_eq!(ours.is_ok(), open, "{key}: {ours:?}");
+        }
+    }
+}

@@ -50,7 +50,7 @@ fn id_strings(ids: &[u64]) -> Value {
 
 /// `wp_unslash()`: `stripslashes()` on every string, in arrays and in an
 /// object's public properties too.
-pub(super) fn unslash(value: &Value) -> Value {
+pub fn unslash(value: &Value) -> Value {
     let entries = |entries: &[(Key, Value)]| {
         let entries = entries.iter().map(|(key, value)| {
             let private = matches!(key, Key::String(name) if name.first() == Some(&0));

@@ -141,6 +141,12 @@ impl Sessions {
         self.sessions(user, now).len()
     }
 
+    /// `user`'s unexpired sessions as WordPress keeps them: the hash of each
+    /// token, and what the session records.
+    pub fn all(&self, user: u64, now: i64) -> Vec<(Key, Value)> {
+        self.sessions(user, now)
+    }
+
     /// `WP_Session_Tokens::create()`: a new session for `user` until
     /// `expiration`, and its token.
     pub fn create(&self, user: u64, expiration: i64, origin: &Origin) -> io::Result<String> {

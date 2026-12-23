@@ -67,6 +67,7 @@ pub(crate) mod export;
 mod install;
 mod media;
 mod permissions;
+mod privacy;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod upgrade;
@@ -2723,6 +2724,12 @@ fn ajax_answer(
                     let path = asking.request_uri.rsplit_once("admin-ajax");
                     let base = path.map_or("", |(base, _)| base);
                     return install::live_search(&admin, &asked, (&origin, base));
+                }
+                Ok(()) if action == b"wp-privacy-export-personal-data" => {
+                    return privacy::export(&admin, &asked);
+                }
+                Ok(()) if action == b"wp-privacy-erase-personal-data" => {
+                    return privacy::erase(&admin, &asked);
                 }
                 Ok(()) if action == b"generate-password" => {
                     return generated_password();

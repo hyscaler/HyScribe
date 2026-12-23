@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Personal data requests carried out (`wp-admin/includes/ajax-actions.php`
+//! and `privacy-tools.php`): the Ajax actions the Export and Erase Personal
+//! Data screens send, one page of one exporter or eraser a request. The
+//! last page of an export writes its file, then gives its URL or mails it
+//! to the person; the last page of an erasure completes the request and
+//! tells them. `hyscribe_admin::actions` checks the capabilities and the
+//! nonce before. A read or write that fails stops the page before the file
+//! is written or the request is completed.
+
+use axum::http::StatusCode;
+use axum::response::Response;
+use hyscribe_admin::actions::Asked;
+use hyscribe_admin::tools::personal_data::{About, datum, grouped, list, pair, report};
+use hyscribe_db::{DbError, Write};
+use hyscribe_kses::{esc_html, esc_url};
+use hyscribe_model::UserField;
+use hyscribe_model::hooks::do_action;
+use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, OrderBy, PostQuery};
+use hyscribe_phpser::{Key, Maybe, Value, json_encode, maybe_unserialize, php_trim};
+use hyscribe_render::attachment::{attachment_url, upload_baseurl};
+use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_render::formatting::is_email;
+use hyscribe_write::posts::Context;
+use hyscribe_write::privacy;
+
+use super::saves::Acting;
+use super::{Admin, HTML, JSON, READ_ONLY, ajax_text, failed, object, text};
+
+/// The comments a page of core's exporter and eraser takes.
+const COMMENTS: u64 = 500;
+
+/// The attachments a page of core's exporter takes.
+const ATTACHMENTS: u32 = 50;
+
+/// How long an export file is kept, in seconds (`DAY_IN_SECONDS` thrice).
+const KEPT: i64 = 3 * 86_400;
+
+/// Why a page stops.
+enum Stop {
+    /// `wp_send_json_error()`'s message.
+    Error(String),
+    /// A read or write that failed.
+    Failed(hyscribe_write::Error),
+}
+
+impl From<&str> for Stop {
+    fn from(message: &str) -> Stop {
+        Stop::Error(message.into())
+    }
+}
+
+impl From<DbError> for Stop {
+    fn from(err: DbError) -> Stop {
+        Stop::Failed(err.into())
+    }
+}
+
+/// A page of an exporter: its items, and whether it was the last.
+struct Exported {
+    data: Vec<Value>,
+    done: bool,
+}
+
+/// A page of an eraser, as it answers.
+struct Erased {
+    removed: bool,
+    retained: bool,
+    messages: Vec<Value>,
+    done: bool,
+}
+
+/// What the action asks for once checked: the request, its address, the
+/// exporter or eraser by its place from 1, and the page.
+struct Turn {
+    request: u64,
+    email: Vec<u8>,
+    index: usize,
+    page: u64,
+}
+
+/// `wp_send_json_success( $data )`, or `wp_send_json_error( $data )`.
+fn json(success: bool, data: Value) -> Response {
+    let answer = object(vec![("success", Value::Bool(success)), ("data", data)]);
+    let answer = json_encode(&answer).unwrap_or_default();
+    ajax_text(StatusCode::OK, JSON, answer)
+}
+
+/// `outcome` as the action answers it.
+fn answered(admin: &Admin, outcome: Result<Value, Stop>) -> Response {
+    match outcome {
+        Ok(data) => json(true, data),
+        Err(Stop::Error(message)) => json(false, text(message)),
+        Err(Stop::Failed(err)) => failed(admin, err),
+    }
+}
+
+/// `wp_ajax_wp_privacy_export_personal_data()` past its nonce.
+pub(super) fn export(admin: &Admin, asked: &Asked) -> Response {
+    match admin.site.writer {
+        Some(_) => answered(admin, export_page(admin, asked)),
+        None => ajax_text(StatusCode::FORBIDDEN, HTML, READ_ONLY.into()),
+    }
+}
+
+/// `wp_ajax_wp_privacy_erase_personal_data()` past its nonce.
+pub(super) fn erase(admin: &Admin, asked: &Asked) -> Response {
+    match admin.site.writer {
+        Some(_) => answered(admin, erase_page(admin, asked)),
+        None => ajax_text(StatusCode::FORBIDDEN, HTML, READ_ONLY.into()),
+    }
+}
+
+/// The checks of both actions after the nonce: a request of `action` whose
+/// address is one, then the places `field` and `page` name, the first of
+/// `count` exporters or erasers.
+fn turn(
+    admin: &Admin,
+    asked: &Asked,
+    (action, field, count): (&str, &str, usize),
+) -> Result<Turn, Stop> {
+    let export = field == "exporter";
+    let id = asked.post("id").map_or(0, Value::to_int).unsigned_abs();
+    let reads = &admin.reads.reads;
+    let request = reads.block_on(admin.site.db.post(id))?;
+    let request = request
+        .filter(|post| post.post_type == "user_request" && post.name == action.as_bytes())
+        .ok_or("Invalid request type.")?;
+    let email = request.title;
+    if !is_email(&email) {
+        return Err(Stop::from(match export {
+            true => "A valid email address must be given.",
+            false => "Invalid email address in request.",
+        }));
+    }
+    let index = asked.post(field).ok_or(match export {
+        true => "Missing exporter index.",
+        false => "Missing eraser index.",
+    })?;
+    let page = asked.post("page").ok_or("Missing page index.")?;
+    let (index, page) = (index.to_int(), page.to_int());
+    let index = usize::try_from(index).unwrap_or_default();
+    if index < 1 {
+        return Err(Stop::from(match export {
+            true => "Exporter index cannot be negative.",
+            false => "Eraser index cannot be less than one.",
+        }));
+    }
+    if index > count {
+        return Err(Stop::from(match export {
+            true => "Exporter index is out of range.",
+            false => "Eraser index is out of range.",
+        }));
+    }
+    let page = u64::try_from(page).unwrap_or_default();
+    if page < 1 {
+        return Err(Stop::from("Page index cannot be less than one."));
+    }
+    Ok(Turn {
+        request: id,
+        email,
+        index,
+        page,
+    })
+}
+
+/// The exporters, in the order `wp_privacy_personal_data_exporters` gives
+/// them.
+const EXPORTERS: usize = 3;
+
+/// The erasers, as `wp_privacy_personal_data_erasers` gives them.
+const ERASERS: usize = 1;
+
+/// The page `turn` asks of its exporter.
+fn exported(admin: &Admin, turn: &Turn) -> Result<Exported, Stop> {
+    match turn.index {
+        1 => user(admin, &turn.email),
+        2 => comments(admin, turn),
+        _ => media(admin, turn),
+    }
+}
+
+fn export_page(admin: &Admin, asked: &Asked) -> Result<Value, Stop> {
+    let turn = turn(
+        admin,
+        asked,
+        ("export_personal_data", "exporter", EXPORTERS),
+    )?;
+    let page = exported(admin, &turn)?;
+    read(admin)?;
+    let mail = asked.post("sendAsEmail").and_then(Value::as_bytes) == Some(b"true");
+    let data = list(page.data);
+    let mut response = vec![("data", data.clone()), ("done", Value::Bool(page.done))];
+    let first = turn.index == 1 && turn.page == 1;
+    let last = turn.index == EXPORTERS && page.done;
+    let given = data.as_array().unwrap_or_default().to_vec();
+    let id = turn.request;
+    let kept = written(admin, async |write| {
+        let raw = privacy::add_export_page(write, id, (first, last), given).await?;
+        Ok(match raw {
+            None => None,
+            Some(raw) => Some((raw, privacy::export_file_name(write, id, fresh_name).await?)),
+        })
+    })?;
+    let Some((raw, name)) = kept else {
+        return Ok(object(response));
+    };
+    write_file(admin, &turn, &raw, &name)?;
+    let url = export_url(admin, &name);
+    if mail {
+        send_export(admin, &turn, &url)?;
+    } else {
+        response.push(("url", text(url)));
+    }
+    Ok(object(response))
+}
+
+/// Whether every read of the page so far was answered.
+fn read(admin: &Admin) -> Result<(), Stop> {
+    match admin.reads.reads.met_error() {
+        true => Err(Stop::from("Unable to read the personal data.")),
+        false => Ok(()),
+    }
+}
+
+/// What `act` writes, committed when it answers.
+fn written<T>(
+    admin: &Admin,
+    act: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, hyscribe_write::Error>,
+) -> Result<T, Stop> {
+    let writer = admin.site.writer.as_ref().ok_or(READ_ONLY)?;
+    let done = admin.reads.reads.block_on(async {
+        let mut write = writer.begin().await?;
+        let kept = act(&mut write).await?;
+        write.commit().await?;
+        Ok::<_, hyscribe_write::Error>(kept)
+    });
+    done.map_err(Stop::Failed)
+}
+
+/// A new export file's name, its key drawn from the kernel.
+fn fresh_name() -> std::io::Result<String> {
+    let key = hyscribe_auth::generate_password(32, false);
+    key.map(|key| format!("wp-personal-data-file-{key}.zip"))
+}
+
+/// `wp_privacy_exports_url() . $name`.
+fn export_url(admin: &Admin, name: &str) -> Vec<u8> {
+    let base = upload_baseurl(&|option: &str| admin.site.raw_option(option).to_vec());
+    [
+        &base,
+        format!("/{}/{name}", crate::uploads::EXPORTS).as_bytes(),
+    ]
+    .concat()
+}
+
+/// `wp_privacy_generate_personal_data_export_file()`: the report of the
+/// `raw` data as `name`, over the file the request had.
+fn write_file(admin: &Admin, turn: &Turn, raw: &Value, name: &str) -> Result<(), Stop> {
+    let groups = hyscribe_write::options::unslash(&grouped(raw));
+    do_action("wp_privacy_personal_data_export_file", &[&turn.request]);
+    let site = admin.site;
+    let about = About {
+        email: &turn.email,
+        name: site.raw_option("blogname"),
+        url: site.home.as_bytes(),
+        time: &format_unix("Y-m-d H:i:s", admin.reads.now, site.zone()),
+    };
+    let report = report(&about, &groups).ok_or("Unable to encode the personal data for export.")?;
+    let files = [
+        ("export.json", &report.json[..]),
+        ("index.html", report.html.as_bytes()),
+    ];
+    let uploads = site.uploads.as_ref();
+    let uploads = uploads.ok_or("Unable to create personal data export folder.")?;
+    uploads.keep_export(name, &zip(&files)).map_err(Stop::from)
+}
+
+/// `wp_privacy_send_personal_data_export_email()`, then the request
+/// completed once the mail is sent.
+fn send_export(admin: &Admin, turn: &Turn, url: &[u8]) -> Result<(), Stop> {
+    let id = turn.request;
+    let request = admin.reads.reads.block_on(admin.site.db.post(id))?;
+    let status = request.map(|post| post.status).unwrap_or_default();
+    if status != "request-confirmed" && status != "request-completed" {
+        return Err(Stop::from(
+            "Invalid request status when sending personal data export email.",
+        ));
+    }
+    let until = admin.reads.now + KEPT;
+    let format = admin.site.option("date_format");
+    let until = format_unix(&format, until, Zone::Utc);
+    let kind = "wp_privacy_send_personal_data_export_email";
+    let mail = |site: &hyscribe_mail::Site<'_>| {
+        hyscribe_mail::export_ready(site, &turn.email, until.as_bytes(), url)
+    };
+    if !sent(admin, kind, mail) {
+        return Err(Stop::from("Unable to send personal data export email."));
+    }
+    let ctx = context(admin);
+    written(admin, async |write| {
+        privacy::completed_request(write, &ctx, id).await
+    })
+}
+
+/// `wp_mail()` of what `mail` writes for the site: whether it was sent.
+fn sent(
+    admin: &Admin,
+    kind: &'static str,
+    mail: impl FnOnce(&hyscribe_mail::Site<'_>) -> hyscribe_mail::Mail,
+) -> bool {
+    let site = admin.site;
+    let mail = mail(&hyscribe_mail::Site {
+        name: site.raw_option("blogname"),
+        home: site.home.as_bytes(),
+        site: site.raw_option("siteurl"),
+        admin: Acting::admin_url(admin, "").as_bytes(),
+        admin_email: site.raw_option("admin_email"),
+    });
+    let reads = &admin.reads.reads;
+    reads.block_on(site.mailer.wp_mail(mail, kind, true))
+}
+
+/// The context of the request's update, by the administrator at work.
+fn context(admin: &Admin) -> Context {
+    let site = Acting::admin_url(admin, "");
+    let made = super::saves::dashboard::context;
+    Context {
+        now: admin.reads.now,
+        ..made(admin.user.id, &admin.site.home, &site, admin.site.constants)
+    }
+}
+
+/// `$name => $value` pairs without the empty values.
+fn pairs(values: Vec<(&str, Value)>) -> Vec<Value> {
+    let given = values.into_iter().filter(|(_, value)| !value.is_empty());
+    given.map(|(name, value)| pair(name, value)).collect()
+}
+
+/// Whether two addresses are the same but for the case of their letters.
+/// The database's collation says more of them are, such as `é` and `e`,
+/// and another person's data must not enter the export.
+fn same(address: &[u8], asked: &[u8]) -> bool {
+    php_trim(address).eq_ignore_ascii_case(php_trim(asked))
+}
+
+/// The user of `get_user_by( 'email', $email )`, the address compared as
+/// [`same`] does.
+fn user_of(admin: &Admin, email: &[u8]) -> Result<Option<hyscribe_model::User>, Stop> {
+    let (db, reads) = (&admin.site.db, &admin.reads.reads);
+    let field = UserField::Email;
+    let Some(found) = reads.block_on(db.credentials(field, php_trim(email)))? else {
+        return Ok(None);
+    };
+    let user = reads.block_on(db.user(found.id))?;
+    Ok(user.filter(|user| same(&user.email, email)))
+}
+
+/// `wp_user_personal_data_exporter()`: the profile, the location kept for
+/// the events widget and the sessions, WordPress's in the user's meta and
+/// HyScribe's own.
+fn user(admin: &Admin, email: &[u8]) -> Result<Exported, Stop> {
+    let mut data = Vec::new();
+    let Some(user) = user_of(admin, email)? else {
+        return Ok(Exported { data, done: true });
+    };
+    let (db, reads) = (&admin.site.db, &admin.reads.reads);
+    let meta = |key: &str| reads.block_on(db.user_meta(user.id, key));
+    let registered = reads.block_on(db.user_registered(user.id))?;
+    let profile = pairs(vec![
+        ("User ID", text(user.id.to_string())),
+        ("User Login Name", text(user.login)),
+        ("User Nice Name", text(user.nicename)),
+        ("User Email", text(user.email)),
+        ("User URL", text(user.url)),
+        ("User Registration Date", text(registered)),
+        ("User Display Name", text(user.display_name)),
+        ("User Nickname", text(meta("nickname")?.unwrap_or_default())),
+        ("User First Name", text(user.first_name)),
+        ("User Last Name", text(user.last_name)),
+        ("User Description", text(user.description)),
+    ]);
+    let group = ["user", "User", "User&#8217;s profile data."];
+    data.push(datum(group, &format!("user-{}", user.id), profile));
+    let stored = |raw: Option<Vec<u8>>| match maybe_unserialize(&raw.unwrap_or_default()) {
+        Maybe::Value(value) => value,
+        _ => Value::Null,
+    };
+    if let Some(location) = meta("community-events-location")? {
+        let location = stored(Some(location));
+        let part = |name: &str| location.get_str(name).cloned().unwrap_or_default();
+        let parts = pairs(vec![
+            ("City", part("description")),
+            ("Country", part("country")),
+            ("Latitude", part("latitude")),
+            ("Longitude", part("longitude")),
+            ("IP", part("ip")),
+        ]);
+        let group = [
+            "community-events-location",
+            "Community Events Location",
+            "User&#8217;s location data used for the Community Events in the WordPress Events and News dashboard widget.",
+        ];
+        let item = format!("community-events-location-{}", user.id);
+        data.push(datum(group, &item, parts));
+    }
+    let kept = stored(meta("session_tokens")?);
+    let own = admin.site.sessions.as_ref();
+    let own = own.map(|own| own.all(user.id, admin.reads.now));
+    let kept = kept.as_array().unwrap_or_default().iter().cloned();
+    for (key, session) in kept.chain(own.unwrap_or_default()) {
+        data.push(session_token(user.id, &key, &session));
+    }
+    Ok(Exported { data, done: true })
+}
+
+/// A session of the user `id` as the exporter gives it.
+fn session_token(id: u64, key: &Key, session: &Value) -> Value {
+    let part = |name: &str| session.get_str(name).cloned().unwrap_or_default();
+    let date = |name: &str| match part(name) {
+        time if time.is_empty() => Value::Null,
+        // `date_i18n()` reads the time as one of the site's zone already.
+        time => text(format_unix("F d, Y H:i A", time.to_int(), Zone::Utc)),
+    };
+    let parts = pairs(vec![
+        ("Expiration", date("expiration")),
+        ("IP", part("ip")),
+        ("User Agent", part("ua")),
+        ("Last Login", date("login")),
+    ]);
+    let key = key.to_php_string();
+    let item = format!("session-tokens-{id}-{}", String::from_utf8_lossy(&key));
+    let group = [
+        "session-tokens",
+        "Session Tokens",
+        "User&#8217;s Session Tokens data.",
+    ];
+    datum(group, &item, parts)
+}
+
+/// `get_comments()` of the address, held and approved, [`COMMENTS`] from
+/// `offset` in the order of their IDs: those of the person, and whether
+/// these were the last.
+fn comments_of(admin: &Admin, email: &[u8], offset: u64) -> Result<(Vec<CommentRow>, bool), Stop> {
+    let query = CommentQuery {
+        approved: Some(vec!["0".into(), "1".into()]),
+        excluded_types: vec!["note".into(), "reaction".into()],
+        author_email: Some(email.to_vec()),
+        order: vec![(CommentOrder::Id, false)],
+        limit: Some(COMMENTS),
+        offset,
+        ..CommentQuery::default()
+    };
+    let reads = &admin.reads.reads;
+    let mut found = reads.block_on(admin.site.db.comment_query(&query))?;
+    let last = (found.len() as u64) < COMMENTS;
+    found.retain(|row| same(&row.comment.author_email, email));
+    Ok((found, last))
+}
+
+/// `wp_comments_personal_data_exporter()`.
+fn comments(admin: &Admin, turn: &Turn) -> Result<Exported, Stop> {
+    let offset = (turn.page - 1).saturating_mul(COMMENTS);
+    let (rows, done) = comments_of(admin, &turn.email, offset)?;
+    let data = rows.into_iter().map(|row| {
+        let comment = row.comment;
+        let link = admin.comment_url(comment.id);
+        let url = String::from_utf8_lossy(&esc_url(link.as_bytes())).into_owned();
+        let shown = esc_html(link.as_bytes());
+        let link = format!("<a href=\"{url}\" target=\"_blank\">{shown}</a>");
+        let parts = pairs(vec![
+            ("Comment Author", text(comment.author)),
+            ("Comment Author Email", text(comment.author_email)),
+            ("Comment Author URL", text(comment.author_url)),
+            ("Comment Author IP", text(comment.author_ip)),
+            ("Comment Author User Agent", text(row.agent)),
+            ("Comment Date", text(comment.date)),
+            ("Comment Content", text(comment.content)),
+            ("Comment URL", text(link)),
+        ]);
+        let group = ["comments", "Comments", "User&#8217;s comment data."];
+        datum(group, &format!("comment-{}", comment.id), parts)
+    });
+    let data = data.collect();
+    Ok(Exported { data, done })
+}
+
+/// `wp_media_personal_data_exporter()`.
+fn media(admin: &Admin, turn: &Turn) -> Result<Exported, Stop> {
+    let Some(user) = user_of(admin, &turn.email)? else {
+        return Ok(Exported {
+            data: Vec::new(),
+            done: true,
+        });
+    };
+    let skipped = (turn.page - 1).saturating_mul(ATTACHMENTS.into());
+    let query = PostQuery {
+        post_types: vec!["attachment".into()],
+        statuses_out: Some(vec!["trash".into(), "auto-draft".into()]),
+        authors: vec![user.id],
+        order: vec![(OrderBy::Id, true)],
+        limit: ATTACHMENTS,
+        offset: u32::try_from(skipped).unwrap_or(u32::MAX),
+        ..PostQuery::default()
+    };
+    let reads = &admin.reads.reads;
+    let posts = reads.block_on(admin.site.db.posts(&query))?;
+    let found = reads.block_on(admin.site.db.count_posts(&query))?;
+    let data = posts.iter().filter_map(|post| {
+        let url = attachment_url(reads, post.id)?;
+        let group = ["media", "Media", "User&#8217;s media data."];
+        let parts = vec![pair("URL", text(url))];
+        Some(datum(group, &format!("post-{}", post.id), parts))
+    });
+    let data = data.collect();
+    let done = found.div_ceil(ATTACHMENTS.into()) <= turn.page;
+    Ok(Exported { data, done })
+}
+
+/// The page `turn` asks of its eraser, its writes in an action of its own.
+fn erased(admin: &Admin, turn: &Turn) -> Result<Erased, Stop> {
+    // From the first comment on every page: the ones the page before erased
+    // no longer have the address. PHP skips as many again, and so leaves
+    // the person's comments past the first page as they are.
+    let (rows, last) = comments_of(admin, &turn.email, 0)?;
+    let rows = rows.into_iter().map(|row| row.comment);
+    let rows: Vec<_> = rows
+        .map(|comment| (comment.id, comment.author_ip))
+        .collect();
+    let count = rows.len() as u64;
+    let changed = written(admin, async |write| {
+        privacy::erase_comments(write, &rows).await
+    })?;
+    Ok(Erased {
+        removed: changed > 0,
+        retained: changed != count,
+        messages: Vec::new(),
+        // A page of nothing but addresses the collation takes for this one
+        // would come again.
+        done: last || count == 0,
+    })
+}
+
+fn erase_page(admin: &Admin, asked: &Asked) -> Result<Value, Stop> {
+    let turn = turn(admin, asked, ("remove_personal_data", "eraser", ERASERS))?;
+    let page = erased(admin, &turn)?;
+    if turn.index == ERASERS && page.done {
+        complete_erasure(admin, &turn)?;
+    }
+    Ok(object(vec![
+        ("items_removed", Value::Bool(page.removed)),
+        ("items_retained", Value::Bool(page.retained)),
+        ("messages", list(page.messages)),
+        ("done", Value::Bool(page.done)),
+    ]))
+}
+
+/// The request completed, then `wp_privacy_personal_data_erased`: the
+/// person told once, as `_wp_privacy_send_erasure_fulfillment_notification()`
+/// does.
+fn complete_erasure(admin: &Admin, turn: &Turn) -> Result<(), Stop> {
+    let (id, ctx) = (turn.request, context(admin));
+    let told = written(admin, async |write| {
+        privacy::completed_request(write, &ctx, id).await?;
+        privacy::was_user_notified(write, id).await
+    })?;
+    do_action("wp_privacy_personal_data_erased", &[&id]);
+    if told {
+        return Ok(());
+    }
+    let policy = hyscribe_render::privacy_policy_url(&admin.reads.reads);
+    let kind = "wp_privacy_send_erasure_fulfillment_notification";
+    let mail = |site: &hyscribe_mail::Site<'_>| {
+        hyscribe_mail::erasure_fulfilled(site, &turn.email, &policy)
+    };
+    if sent(admin, kind, mail) {
+        written(admin, async |write| privacy::user_notified(write, id).await)?;
+    }
+    Ok(())
+}
+
+/// A ZIP archive of `files`, each a name and its bytes, deflated.
+fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let size = |bytes: usize| u32::try_from(bytes).unwrap_or(u32::MAX).to_le_bytes();
+    let (mut archive, mut central) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let packed = miniz_oxide::deflate::compress_to_vec(bytes, 6);
+        // Version 2.0 to read, no flags, deflated, at midnight of 1980-01-01,
+        // the checksum and sizes, a name and no extra field.
+        let shared = [
+            &[20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0][..],
+            &crc32fast::hash(bytes).to_le_bytes(),
+            &size(packed.len()),
+            &size(bytes.len()),
+            &[u8::try_from(name.len()).unwrap_or_default(), 0, 0, 0],
+        ]
+        .concat();
+        // Made by version 2.0 on Unix; no comment, on the first disk, the
+        // mode of a plain file 0644, and where its data starts.
+        central.extend([b"PK\x01\x02\x14\x03", &shared[..]].concat());
+        central.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xa4, 0x81]);
+        central.extend(size(archive.len()));
+        central.extend(name.as_bytes());
+        archive.extend([b"PK\x03\x04", &shared[..], name.as_bytes(), &packed].concat());
+    }
+    let count = u8::try_from(files.len()).unwrap_or_default();
+    let end = [
+        &b"PK\x05\x06\0\0\0\0"[..],
+        &[count, 0, count, 0],
+        &size(central.len()),
+        &size(archive.len()),
+        &[0, 0],
+    ];
+    [archive, central, end.concat()].concat()
+}
+
+#[cfg(test)]
+mod tests;

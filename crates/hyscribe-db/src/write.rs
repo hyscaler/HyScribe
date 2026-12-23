@@ -869,6 +869,23 @@ impl<'w> Write<'w> {
         self.change(Table::Comments, query.bind(id)).await
     }
 
+    /// `wp_comments_personal_data_eraser()`'s `UPDATE`: the comment `id`
+    /// by `author`, from `ip`, with nothing else of who wrote it.
+    pub async fn anonymize_comment(
+        &mut self,
+        id: u64,
+        author: &str,
+        ip: &[u8],
+    ) -> Result<u64, DbError> {
+        let query = self.sql(
+            "UPDATE {prefix}comments SET comment_agent = '', comment_author = ?, \
+             comment_author_email = '', comment_author_IP = ?, comment_author_url = '', \
+             user_id = 0 WHERE comment_ID = ?",
+        );
+        self.change(Table::Comments, query.bind(author).bind(ip).bind(id))
+            .await
+    }
+
     /// `wp_set_comment_status()`'s `UPDATE`.
     pub async fn set_comment_status(&mut self, id: u64, status: &str) -> Result<u64, DbError> {
         let query =

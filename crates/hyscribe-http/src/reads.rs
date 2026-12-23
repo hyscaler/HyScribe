@@ -109,6 +109,12 @@ impl<'a> Reads<'a> {
         self.viewer = viewer;
     }
 
+    /// Whether a read met a database error, its answer then only its
+    /// type's default: what must not be written on is checked with this.
+    pub(crate) fn met_error(&self) -> bool {
+        self.error.borrow().is_some()
+    }
+
     /// The first database error a read met, if any.
     pub(crate) fn finish(self) -> Result<(), DbError> {
         self.error.into_inner().map_or(Ok(()), Err)

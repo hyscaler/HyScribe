@@ -590,3 +590,10 @@ path = "fuzz_targets/download_range.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "personal_data"
+path = "fuzz_targets/personal_data.rs"
+test = false
+doc = false
+bench = false

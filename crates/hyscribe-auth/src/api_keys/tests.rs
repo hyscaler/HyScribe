@@ -195,6 +195,14 @@ fn oauth_headers_are_read() {
 /// empty or `0` quoted value as none.
 #[test]
 fn header_parameters_as_the_pattern_finds_them() {
+    assert_eq!(
+        oauth_pair(b"oauth_a=:\"x%20y\",next"),
+        Some((
+            b"oauth_a".as_slice(),
+            b"x%20y".as_slice(),
+            b",next".as_slice(),
+        )),
+    );
     let header = b"OAuth oauth_a=:\"x%20y\",oauth_b=\"open, oauth_c=\"\",oauth_d=\"0\",oauth_e x,oauth_f=1,oauth_f=2,oauth_g-h=:3";
     let expected = [
         ("oauth_a", "x y"),

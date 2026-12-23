@@ -123,10 +123,7 @@ pub trait Extensions {
     /// asked of the world outside the database (mail) goes out only when it
     /// committed, so a rolled back event, which is due again, sends nothing
     /// twice.
-    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
-        let _ = committed;
-        Box::pin(async {})
-    }
+    fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>>;
 }
 
 /// The host's Site Health checks, which read the machine HyScribe runs on

@@ -228,6 +228,24 @@ fn each_run_is_logged() {
     });
 }
 
+/// Extensions are read from the active plugins option: where it cannot be
+/// read none are had, and the run reports the database error.
+#[test]
+fn a_run_without_the_options_table_has_no_extensions() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let gone = ["RENAME TABLE wp_options TO wp_options_gone"];
+    with_saves(&gone, async |writer, settings| {
+        assert!(active(writer, settings).await.is_none());
+        let log = logged(writer, settings, PHP_LOCK + 61.0).await;
+        assert!(
+            log.starts_with("cron: stopped by a database error: Db("),
+            "{log}"
+        );
+    });
+}
+
 #[test]
 fn the_task_runs_until_it_is_stopped() {
     let _saves = SAVES

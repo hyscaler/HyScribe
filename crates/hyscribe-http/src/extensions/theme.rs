@@ -410,6 +410,11 @@ impl std::fmt::Display for Failed {
     }
 }
 
+/// How a script module imports a dependency, as the import map names it.
+fn import_kind(dynamic: bool) -> &'static str {
+    if dynamic { "dynamic" } else { "static" }
+}
+
 impl Theme {
     /// The state of a request, to the admin when `admin`.
     pub(crate) fn new(admin: bool) -> Theme {
@@ -1164,13 +1169,12 @@ impl Theme {
                 Some(version) if version.is_empty() => Value::Null,
                 Some(version) => Value::String(version.clone().into_bytes()),
             };
-            let kind = |dynamic: &bool| if *dynamic { "dynamic" } else { "static" };
             hyscribe_render::site::ScriptModule {
                 id: module.id.clone(),
                 src: module.src.clone(),
                 version,
                 dependencies: (module.deps.iter())
-                    .map(|(id, dynamic)| (id.clone(), kind(dynamic).into()))
+                    .map(|(id, dynamic)| (id.clone(), import_kind(*dynamic).into()))
                     .collect(),
                 in_footer: module.in_footer,
                 fetchpriority: module.fetchpriority.clone(),
@@ -1188,18 +1192,15 @@ impl Theme {
     /// the ids queued.
     pub(crate) fn admin_modules(&self) -> (Vec<PageModule>, Vec<String>) {
         let state = lock(&self.0);
-        let own = state.modules.iter().map(|module| {
-            let kind = |dynamic: &bool| if *dynamic { "dynamic" } else { "static" };
-            PageModule {
-                id: module.id.clone(),
-                src: module.src.clone(),
-                version: module.version.clone(),
-                dependencies: (module.deps.iter())
-                    .map(|(id, dynamic)| (id.clone(), kind(dynamic).into()))
-                    .collect(),
-                data: None,
-                fetchpriority: module.fetchpriority.clone(),
-            }
+        let own = state.modules.iter().map(|module| PageModule {
+            id: module.id.clone(),
+            src: module.src.clone(),
+            version: module.version.clone(),
+            dependencies: (module.deps.iter())
+                .map(|(id, dynamic)| (id.clone(), import_kind(*dynamic).into()))
+                .collect(),
+            data: None,
+            fetchpriority: module.fetchpriority.clone(),
         });
         (own.collect(), state.module_queue.clone())
     }

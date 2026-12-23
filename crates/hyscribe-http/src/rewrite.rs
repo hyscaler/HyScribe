@@ -803,9 +803,8 @@ mod tests {
         let mut setups = 0;
         for setup in golden.split("setup\t").skip(1) {
             let (head, expected) = setup.split_once('\n').unwrap();
-            let [structure, shop, front] = head.split('\t').collect::<Vec<_>>()[..] else {
-                panic!("{head}");
-            };
+            let [structure, shop, front]: [&str; 3] =
+                head.split('\t').collect::<Vec<_>>().try_into().unwrap();
             let (mut registered, random) = match shop {
                 "1" => catalog(),
                 _ => (front_rules(), Vec::new()),
@@ -823,11 +822,7 @@ mod tests {
                 .iter()
                 .map(|(regex, query)| format!("{regex}\t{query}\n"))
                 .collect();
-            assert!(
-                ours == expected,
-                "{head}: {}",
-                crate::tests::first_difference(expected, &ours)
-            );
+            assert_eq!(ours, expected, "{head}");
             setups += 1;
         }
         assert_eq!(setups, 8);

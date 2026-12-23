@@ -697,3 +697,25 @@ fn an_extension_s_script_modules_print_in_the_footer() {
     let without = render(&site(), &page(&[], "", ""));
     assert!(!without.contains("ext/admin"));
 }
+
+/// A module the screen's file enqueued, which an extension enqueued too, is
+/// queued once, so it prints once.
+#[test]
+fn a_module_queued_by_the_screen_and_an_extension_prints_once() {
+    let with = Fake {
+        modules: true,
+        ..site()
+    };
+    let queued = [String::from("ext/admin")];
+    let extras = Extras {
+        modules: &queued,
+        ..Extras::default()
+    };
+    let html = admin_page_with(&with, &page(&[], "", ""), &Browser::default(), &extras).unwrap();
+    assert_eq!(
+        html.matches(r#"id="ext/admin-js-module""#).count(),
+        1,
+        "{html}"
+    );
+    assert!(html.contains(r#"id="ext/bare-js-module""#), "{html}");
+}

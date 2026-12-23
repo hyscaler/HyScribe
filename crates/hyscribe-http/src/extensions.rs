@@ -2755,7 +2755,7 @@ impl cron::Extensions for Cron {
     fn settle(&self, committed: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
         Box::pin(async move {
             let pending = {
-                let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                let mut pending = lock(&self.pending);
                 std::mem::take(&mut *pending)
             };
             if let (true, Some(mailer)) = (committed, &self.mailer) {
@@ -2794,7 +2794,7 @@ impl cron::Extensions for Cron {
                 // Mail a callback left before it faulted is never sent, and
                 // none leaves before the action has committed.
                 if let (Some(outbox), true) = (&outbox, reports.is_empty()) {
-                    let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut pending = lock(&self.pending);
                     pending.extend(outbox.take());
                 }
             }

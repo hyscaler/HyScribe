@@ -1344,9 +1344,8 @@ mod tests {
         let mut setups = 0;
         for setup in golden.split("setup\t").skip(1) {
             let (head, expected) = setup.split_once('\n').unwrap();
-            let [structure, shop, front] = head.split('\t').collect::<Vec<_>>()[..] else {
-                panic!("{head}");
-            };
+            let [structure, shop, front]: [&str; 3] =
+                head.split('\t').collect::<Vec<_>>().try_into().unwrap();
             let mut registered = match shop {
                 "1" => catalog(),
                 _ => front_rules(),

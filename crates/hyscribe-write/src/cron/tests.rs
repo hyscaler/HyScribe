@@ -682,6 +682,10 @@ impl Extensions for Answering {
         fired.push((hook.to_string(), args));
         Box::pin(async { Ok(()) })
     }
+
+    fn settle(&self, _: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async {})
+    }
 }
 
 /// An extension's due events are those of hooks it answers; running one

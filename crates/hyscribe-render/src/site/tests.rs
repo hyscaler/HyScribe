@@ -21,3 +21,11 @@ fn the_queried_term_of_each_archive() {
     assert!(none.queried_term().is_none());
     assert!(Archive::Year.queried_term().is_none());
 }
+
+/// A site that does not name a page by its path finds none.
+#[test]
+fn a_site_without_pages_by_path_finds_none() {
+    use crate::fixture::NoData;
+    assert_eq!(NoData.page_id_by_path("about", "page"), None);
+    assert_eq!(NoData.page_id_by_path("", "post"), None);
+}

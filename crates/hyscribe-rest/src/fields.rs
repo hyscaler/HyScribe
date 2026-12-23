@@ -250,4 +250,25 @@ mod tests {
         }
         assert_eq!(golden.lines().count(), 17);
     }
+
+    /// A named property that is an array becomes a `stdClass`; one that is
+    /// not, or an array not named, stays as it is.
+    #[test]
+    fn named_arrays_become_objects() {
+        let list = || Value::Array(vec![(Key::Int(0), Value::Int(1))]);
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let mut data = vec![
+            (key("labels"), list()),
+            (key("capabilities"), Value::Null),
+            (key("other"), list()),
+        ];
+        as_objects(&mut data, &["labels", "capabilities"]);
+        let object = Value::Object {
+            class: b"stdClass".to_vec(),
+            properties: vec![(Key::Int(0), Value::Int(1))],
+        };
+        assert_eq!(data[0].1, object);
+        assert_eq!(data[1].1, Value::Null);
+        assert_eq!(data[2].1, list());
+    }
 }

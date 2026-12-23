@@ -1068,6 +1068,27 @@ fn a_batched_request_reaches_the_extension_with_its_url_parameters() {
     );
 }
 
+/// A batched request whose callback does not answer is a fatal error of the
+/// whole batch, as it is for a request of its own.
+#[test]
+fn a_batched_callback_that_does_not_answer_is_fatal() {
+    let silent = Guest(batch_registered(), |callback, args, user| {
+        if callback == BATCH_ECHO {
+            return None;
+        }
+        test_extension(callback, args, user)
+    });
+    let site = with(Box::leak(Box::new(silent)), false);
+    let batch = r#"{"requests":[{"path":"/ext-batch/v1/items"}]}"#;
+    let sent = asked(
+        &site,
+        ("administrator", "POST"),
+        "/?rest_route=/batch/v1",
+        batch,
+    );
+    assert_eq!((sent.status, sent.body.len()), (500, 0));
+}
+
 /// A batch's own headers reach a route of an extension only when the batch
 /// is JSON, which a page of another origin cannot send; a form's are left
 /// out, and a header's name is lower case, its values joined by commas, the
@@ -1104,7 +1125,21 @@ fn a_batch_s_headers_reach_the_extension_only_over_json() {
         (Key::String(b"X_Other".to_vec()), text("1")),
         (Key::String(b"x-other".to_vec()), text("2")),
         (Key::String(b"X-Number".to_vec()), Value::Int(3)),
+        (
+            Key::String(b"X-List".to_vec()),
+            Value::Array(vec![
+                (Key::Int(0), text("a")),
+                (Key::Int(1), Value::Int(3)),
+                (Key::Int(2), text("b")),
+            ]),
+        ),
     ];
     let named = crate::plugins::named_headers(&sent);
-    assert_eq!(named, vec![("x-other".to_string(), b"2".to_vec())]);
+    assert_eq!(
+        named,
+        vec![
+            ("x-other".to_string(), b"2".to_vec()),
+            ("x-list".to_string(), b"a,b".to_vec()),
+        ]
+    );
 }

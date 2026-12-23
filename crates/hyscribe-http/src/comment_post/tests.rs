@@ -779,11 +779,11 @@ async fn a_posted_comment_shows_to_the_next_read() {
     assert_eq!(now, was + 1);
 }
 
-/// The site over the default install in `wordpress_saves`, with the test
+/// The site over the default install in the scratch database the test holds, with the test
 /// extension running in its `reviews` state, and its writer.
 async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -800,7 +800,7 @@ async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
     crate::tests::private_views::execute(&db, &sql).await;
     crate::extensions::tests::install(dir);
     let open = async || Writer::open(&db, Mode::Primary).await.unwrap();
-    let (site, _) = logged_in("wordpress_saves", dir).await;
+    let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let site = Arc::into_inner(site).unwrap();
     let site = site.with_writer(open().await).with_extensions(dir, dir);
     (Arc::new(site), open().await.unwrap())
@@ -833,7 +833,7 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
         Ok(())
     };
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     let nothing = async |_: &mut Connection| Ok::<_, String>(());

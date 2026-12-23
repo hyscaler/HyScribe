@@ -174,7 +174,7 @@ fn quick_form(template: &str, nonce: &str) -> String {
 async fn saved_reset_and_chosen_block_templates_are_php_s() {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     let golden = include_str!("../../../../../tests/golden/block-templates-saves.tsv");
@@ -207,7 +207,8 @@ async fn saved_reset_and_chosen_block_templates_are_php_s() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     let activate = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={activate}"

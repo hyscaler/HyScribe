@@ -3176,8 +3176,8 @@ fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkErr
 }
 
 /// The request an answer goes to, when one of `hooks` is running.
-fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
-    let (_, shared, _) = state.live()?;
+fn answering<'a>(state: &'a State, hooks: &[&str]) -> Result<Live<'a>, SdkError> {
+    let (site, shared, me) = state.live()?;
     let prefix = |hook: &&str| [AJAX, LOAD].contains(hook);
     let on = shared.current().is_some_and(|current| {
         hooks
@@ -3185,7 +3185,7 @@ fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
             .any(|hook| *hook == current || prefix(hook) && current.starts_with(hook))
     });
     if on {
-        Ok(shared)
+        Ok((site, shared, me))
     } else {
         let named: Vec<String> = hooks
             .iter()
@@ -3224,7 +3224,7 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     if headers.len() > MAX_HEADERS || headers.iter().any(long) || body.len() > MAX_BODY {
         return invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
     }
-    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX])?;
+    let (_, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX])?;
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
@@ -3272,8 +3272,8 @@ fn serve(
     {
         return invalid("a type of the form type/subtype of at most 255 bytes");
     }
-    let shared = answering(state, &ANSWERED_ON)?;
-    let opened = state.site()?.open_upload(&path).ok_or_else(|| {
+    let (site, shared, _) = answering(state, &ANSWERED_ON)?;
+    let opened = site.open_upload(&path).ok_or_else(|| {
         SdkError::Invalid(format!("{path} is not a plain file in its granted folder"))
     })?;
     answer_request(&shared, Reply::File(path, filename, kind, inline, opened))
@@ -3291,7 +3291,7 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         ANSWERED_ON[1],
         LOAD,
     ];
-    let shared = answering(state, &hooks)?;
+    let (_, shared, _) = answering(state, &hooks)?;
     answer_request(&shared, Reply::Redirect(location, status, by))
 }
 
@@ -3301,7 +3301,7 @@ fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Res
     if !(100..600).contains(&status) {
         return Err(SdkError::Invalid("a status from 100 to 599".into()));
     }
-    let shared = answering(state, &[LOAD])?;
+    let (_, shared, _) = answering(state, &[LOAD])?;
     answer_request(&shared, Reply::Died(message, title, status))
 }
 
@@ -3360,7 +3360,7 @@ fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
-    let shared = answering(state, &["template_redirect"])?;
+    let (_, shared, _) = answering(state, &["template_redirect"])?;
     answer_request(&shared, Reply::NotFound)
 }
 

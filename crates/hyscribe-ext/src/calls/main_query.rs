@@ -21,7 +21,6 @@ use super::{
 use crate::main_query::{
     FLAGS, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
-use crate::request::Shared;
 use crate::value::Lifted;
 
 /// Every hook `get` and `is` are served on.
@@ -50,8 +49,7 @@ fn on(
     hooks: &[&str],
     run: &mut dyn FnMut(&mut MainQuery, usize) -> Result<(), SdkError>,
 ) -> Result<(), SdkError> {
-    let (_, _, me) = state.live()?;
-    let shared: Arc<Shared> = answering(state, hooks)?;
+    let (_, shared, me) = answering(state, hooks)?;
     let mut main = shared
         .main_query
         .lock()

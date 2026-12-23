@@ -178,6 +178,10 @@ fn registers_in_init_only() {
         ),
         Ok(())
     );
+    assert_eq!(
+        rest::batch_route("demo/v1", "/y", &["POST"], Cb::Count, Cb::Append, "{}"),
+        Ok(())
+    );
     assert_eq!(shortcodes::register("demo", Cb::Append), Ok(()));
     assert_eq!(blocks::register("blocks/a", Some(3)), Ok(()));
     host.state(|state| state.fails.insert("blocks.register"));
@@ -198,8 +202,13 @@ fn registers_in_init_only() {
         assert_eq!(state.meta_keys, [(ObjectKind::User, key)]);
         let route = state.routes.first().cloned();
         assert_eq!(
-            route.map(|r| (r.namespace, r.methods.len(), r.permission)),
-            Some(("demo/v1".into(), 2, 1))
+            route.map(|r| (r.namespace, r.methods.len(), r.permission, r.allow_batch)),
+            Some(("demo/v1".into(), 2, 1, false))
+        );
+        let batched = state.routes.get(1).cloned();
+        assert_eq!(
+            batched.map(|r| (r.path, r.callback, r.permission, r.allow_batch)),
+            Some(("/y".into(), Cb::Count as u32, Cb::Append as u32, true))
         );
         assert_eq!(state.blocks, [("blocks/a".into(), Some(3))]);
         assert_eq!(state.templates.len(), 6);

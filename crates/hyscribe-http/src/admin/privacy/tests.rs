@@ -20,10 +20,10 @@ use crate::{Site, Uploads};
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
-/// `wordpress_saves` as the golden script leaves the oracle's database.
+/// The scratch database the test holds, as the golden script leaves the oracle's database.
 async fn database() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let loaded = hyscribe_testkit::writes::load_default_install(&db);

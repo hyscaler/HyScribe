@@ -3208,3 +3208,17 @@ fn a_media_type_is_two_tokens() {
 fn lifted_context(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, SdkError> {
     lifted_all(args).and_then(|args| context_get(state, name, args))
 }
+
+/// A store's data is merged on the site of a request: in `init` a call that
+/// passed every check says it runs in a request.
+#[test]
+fn a_store_is_merged_in_a_request_only() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    for kind in [Store::State, Store::Config] {
+        assert_eq!(
+            interactivity(state, kind, ("ext/cart".into(), Some("[1]".into()))),
+            Err(SdkError::Failed(IN_REQUEST.into()))
+        );
+    }
+}

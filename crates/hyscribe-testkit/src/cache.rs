@@ -19,7 +19,9 @@ pub fn settings(stamp: Option<PathBuf>) -> Settings {
         bytes: 64 << 20,
         ttl: Duration::from_secs(3600),
         stamp,
+        track_commits: true,
         clock: Instant::now,
+        wall: std::time::SystemTime::now,
     }
 }
 

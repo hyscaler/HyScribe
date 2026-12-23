@@ -1084,7 +1084,7 @@ async fn another_process_s_stamp_purges_at_once() {
     };
     let db = hyscribe_db::Db::connect(&config).await.unwrap();
     let stamp = dir.path().join("object-cache.stamp");
-    std::fs::write(&stamp, "1").unwrap();
+    std::fs::write(&stamp, "").unwrap();
     db.configure_cache(Some(hyscribe_testkit::cache::settings(Some(stamp.clone()))));
     let opened = PageCache::open(dir.path(), "http://site.test", 600, 1 << 20).unwrap();
     let cache = Arc::new(opened.hearing(db.clone()));
@@ -1100,7 +1100,7 @@ async fn another_process_s_stamp_purges_at_once() {
     get(&app, "GET", "/", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 1);
     let replaced = dir.path().join("stamp.new");
-    std::fs::write(&replaced, "22").unwrap();
+    std::fs::write(&replaced, "").unwrap();
     std::fs::rename(&replaced, &stamp).unwrap();
     get(&app, "GET", "/", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 2, "purged by the stamp");
@@ -1466,6 +1466,11 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
         !cache.root.join("tmp").exists(),
         "nothing written meanwhile"
     );
+    let bypassed = get(&app, "GET", "/?p=9", &[]).await;
+    assert!(
+        bypassed.headers.get(header::VARY).is_none() && cache.lock().filling.is_empty(),
+        "a miss goes straight to the route meanwhile"
+    );
     let mut left = 10_000;
     while db.unsettled() && left > 0 {
         left -= 1;
@@ -1477,7 +1482,7 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
     );
     get(&app, "GET", "/", &[]).await;
     get(&app, "GET", "/", &[]).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    assert_eq!(renders.load(Ordering::SeqCst), 3);
     let mut write = writer.begin().await.unwrap();
     write.delete_option(name).await.unwrap();
     write.commit().await.unwrap();

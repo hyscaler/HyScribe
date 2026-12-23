@@ -487,8 +487,8 @@ impl Db {
         self.site.stats()
     }
 
-    /// Whether a commit of this process whose end was not seen may still
-    /// land, while which no cache keeps what it reads (ADR 0026).
+    /// Whether a commit may still land here or in another process, so
+    /// the page cache must wait (ADR 0026).
     pub fn unsettled(&self) -> bool {
         self.site.unsettled()
     }

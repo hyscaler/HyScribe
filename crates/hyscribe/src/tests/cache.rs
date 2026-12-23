@@ -112,6 +112,8 @@ fn a_command_of_another_process_counts_as_a_write_with_the_cache_off() {
         ttl: std::time::Duration::from_secs(60),
         stamp: Some(home.join("cache/object-cache.stamp")),
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
+        track_commits: false,
     }));
     let before = db.outside_writes();
     assert_eq!(db.outside_writes(), before);

@@ -23,7 +23,9 @@ fn on(bytes: usize) -> Settings {
         bytes,
         ttl: Duration::from_secs(60),
         stamp: None,
+        track_commits: true,
         clock: Instant::now,
+        wall: std::time::SystemTime::now,
     }
 }
 

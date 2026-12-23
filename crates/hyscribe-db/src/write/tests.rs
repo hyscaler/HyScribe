@@ -2187,7 +2187,9 @@ fn told_site() -> (Arc<crate::cache::Site>, Arc<std::sync::Mutex<usize>>) {
         bytes: 1 << 20,
         ttl: std::time::Duration::from_secs(600),
         stamp: None,
+        track_commits: true,
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
     }));
     let told = Arc::new(std::sync::Mutex::new(0));
     let heard = Arc::clone(&told);
@@ -2328,6 +2330,168 @@ async fn a_server_s_answer_settles_a_commit() {
     land.send(refused().await.map(drop)).unwrap();
     settles(&site).await;
     assert_eq!(*told.lock().unwrap(), 3);
+}
+
+/// A service that was already running and one starting during the commit
+/// both see the mark before the first poll, even if the writer disappears.
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_leaves_its_tables_marked_across_processes() {
+    use crate::cache::{Key, Settings, Site, Tables};
+
+    static AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000_000);
+    fn wall() -> std::time::SystemTime {
+        let millis = AT.load(std::sync::atomic::Ordering::SeqCst);
+        std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        stamp: Some(dir.path().join("object-cache.stamp")),
+        on: true,
+        track_commits: true,
+        bytes: 1 << 20,
+        ttl: Duration::from_secs(600),
+        clock: std::time::Instant::now,
+        wall,
+    };
+    let service = Arc::new(Site::new(settings.clone()));
+    let writer = Arc::new(Site::new(settings.clone()));
+    let posts = Tables::NONE.with(Table::Posts);
+    assert!(kept(&service, 1, service.before(posts)));
+    let reader = Arc::clone(&service);
+    let lost = async move {
+        let key = Key::new("SELECT", &[crate::Bind::Int(1)]);
+        assert!(reader.lookup(&key, posts).is_none());
+        assert!(reader.unsettled());
+        Err(sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into()))
+    };
+    let result = carried(Box::pin(lost), Arc::clone(&writer), posts_changed()).await;
+    assert!(result.is_err());
+    tokio::time::sleep(UNANSWERED - Duration::from_secs(1)).await;
+    assert!(!kept(&writer, 2, writer.before(posts)));
+    drop(writer);
+    service.changed(&Changes::everything());
+    let restarted = Site::new(settings);
+    for site in [&*service, &restarted] {
+        assert!(site.unsettled());
+        assert!(!kept(site, 3, site.before(posts)));
+        let options = Tables::NONE.with(Table::Options);
+        let key = || Key::new("SELECT", &[]);
+        site.store(key(), options, site.before(options), Arc::from([]));
+        assert!(site.lookup(&key(), options).is_some());
+    }
+    // The hold is bounded: the mark is cleared, and every process forgets.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    AT.store(1_000_000_000 + 61_000, std::sync::atomic::Ordering::SeqCst);
+    for site in [&*service, &restarted] {
+        site.refresh();
+        assert!(!site.unsettled());
+        assert!(kept(site, 4, site.before(posts)));
+    }
+}
+
+/// A commit whose mark could not be made was never sent: nothing is told.
+#[tokio::test]
+async fn a_mark_that_fails_announces_nothing() {
+    use crate::cache::{Settings, Site};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "blocked").unwrap();
+    let site = Arc::new(Site::new(Settings {
+        stamp: Some(file.join("stamp")),
+        on: true,
+        track_commits: true,
+        ..Settings::environment()
+    }));
+    let told = Arc::new(std::sync::Mutex::new(0));
+    let heard = Arc::clone(&told);
+    site.listen(Box::new(move |_: &crate::cache::Changes| {
+        *heard.lock().unwrap() += 1;
+    }));
+    let result = carried(
+        Box::pin(async { Ok(()) }),
+        Arc::clone(&site),
+        posts_changed(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(*told.lock().unwrap(), 0);
+}
+
+/// An exit leaves no task to announce the end. Another writer finishing
+/// on the same table must not clear that commit's mark.
+#[tokio::test(start_paused = true)]
+async fn another_commit_cannot_settle_a_writer_that_exited() {
+    use crate::cache::{Settings, Site, Tables};
+
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        stamp: Some(dir.path().join("object-cache.stamp")),
+        ..Settings::environment()
+    };
+    let writer = Arc::new(Site::new(Settings {
+        on: false,
+        track_commits: true,
+        ..settings.clone()
+    }));
+    let service = Arc::new(Site::new(Settings {
+        on: true,
+        track_commits: true,
+        ..settings
+    }));
+    let posts = Tables::NONE.with(Table::Posts);
+    let (land, landing) = tokio::sync::oneshot::channel();
+    let commit = async move { landing.await.unwrap() };
+    left(carried(
+        Box::pin(commit),
+        Arc::clone(&writer),
+        posts_changed(),
+    ))
+    .await;
+    tokio::time::sleep(UNANSWERED * 2).await;
+    service.refresh();
+    assert!(service.unsettled());
+    let early = service.before(posts);
+    let other = carried(
+        Box::pin(async { Ok(()) }),
+        Arc::clone(&service),
+        posts_changed(),
+    );
+    other.await.unwrap();
+    assert!(!kept(&service, 1, service.before(posts)));
+    land.send(Ok(())).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    service.refresh();
+    assert!(!service.unsettled());
+    assert!(!kept(&service, 2, early));
+    assert!(kept(&service, 3, service.before(posts)));
+}
+
+/// A stamp that cannot be published must stop a cached writer before
+/// sending COMMIT. With both caches off the same writer needs no mark.
+#[tokio::test]
+async fn only_a_cached_installation_needs_a_mark_before_commit() {
+    use crate::cache::{Settings, Site};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "blocked").unwrap();
+    for track_commits in [true, false] {
+        let site = Arc::new(Site::new(Settings {
+            stamp: Some(file.join("stamp")),
+            on: false,
+            track_commits,
+            ..Settings::environment()
+        }));
+        let (sent, received) = tokio::sync::oneshot::channel();
+        let commit = async move {
+            sent.send(()).unwrap();
+            Ok(())
+        };
+        let result = carried(Box::pin(commit), site, posts_changed()).await;
+        assert_eq!(result.is_ok(), !track_commits);
+        assert_eq!(received.await.is_ok(), !track_commits);
+    }
 }
 
 /// A commit that lost its connection may still land, so answers wait for

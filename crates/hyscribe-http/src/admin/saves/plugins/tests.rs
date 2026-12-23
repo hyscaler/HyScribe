@@ -5337,6 +5337,8 @@ async fn init_taxonomies_follow_what_the_extension_stored_as_php_s() {
         ttl: std::time::Duration::from_secs(60),
         stamp: Some(stamp.clone()),
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
+        track_commits: false,
     }));
     let touch = |state: &str| {
         let made = dir.path().join("stamp.new");

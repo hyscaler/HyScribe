@@ -582,9 +582,17 @@ impl PageCache {
         }
     }
 
+    /// Whether a commit whose end was not seen may still land.
+    fn unsettled(&self) -> bool {
+        self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled)
+    }
+
     /// The stored entry of `key`, if it is still fresh.
     async fn lookup(&self, key: Key) -> Option<Entry> {
         self.refresh();
+        if self.unsettled() {
+            return None;
+        }
         let path = {
             let mut index = self.lock();
             self.follow(&mut index);
@@ -662,7 +670,8 @@ impl PageCache {
     /// Whether it was stored.
     fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
         // Checked before anything is written: no file for an entry refused.
-        if self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled) {
+        self.refresh();
+        if self.unsettled() {
             return false;
         }
         let bytes = entry.encode();
@@ -690,6 +699,7 @@ impl PageCache {
         let path = self.root.join(key.relative_path());
         let placed = written.is_ok()
             && allowed
+            && !self.unsettled()
             && index.generation == generation
             && path.parent().is_some_and(|dir| private_dir(dir).is_ok())
             && std::fs::rename(&name, &path).is_ok();
@@ -778,6 +788,9 @@ pub(crate) async fn serve(
         return entry.response(gzip);
     }
     if request.method() == Method::HEAD {
+        return next.run(request).await;
+    }
+    if cache.unsettled() {
         return next.run(request).await;
     }
     let filling = match cache.begin(key) {

@@ -167,6 +167,32 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
 }
 
+/// A command that keeps no answers itself marks each commit for the
+/// service first: with the rows or the pages cached, one it cannot mark is
+/// not sent, and with neither it needs no mark.
+#[test]
+fn a_command_writes_nothing_it_cannot_mark_for_the_service() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("cache"), "no folder").unwrap();
+    for (rows, pages) in [("on", "off"), ("off", "on"), ("off", "off")] {
+        saves_with(&[]);
+        let config = primary(&[("OBJECT_CACHE", rows), ("PAGE_CACHE", pages)]);
+        crate::object_cache(&config, home.path(), false);
+        let db = runtime.block_on(hyscribe_db::Db::connect(&config.database));
+        let db = db.unwrap();
+        let before = runtime.block_on(db.option("cron")).unwrap();
+        run(&config, home.path(), &mut Vec::new()).unwrap();
+        let after = runtime.block_on(db.option("cron")).unwrap();
+        let cached = (rows, pages) != ("off", "off");
+        assert_eq!(before == after, cached, "{rows} {pages}");
+    }
+    hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
+}
+
 #[test]
 fn each_run_is_logged() {
     let _saves = SAVES

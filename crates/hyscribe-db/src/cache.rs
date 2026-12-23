@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
@@ -196,6 +197,9 @@ pub type Heard = dyn Fn(&Changes) + Send + Sync;
 pub struct Settings {
     /// Whether reads are cached at all.
     pub on: bool,
+    /// Whether the installation caches rows or pages, even when this
+    /// process is a command that keeps neither.
+    pub track_commits: bool,
     /// The most the cache holds, in bytes.
     pub bytes: usize,
     /// How long an entry is answered.
@@ -205,6 +209,9 @@ pub struct Settings {
     pub stamp: Option<PathBuf>,
     /// The time, which tests set.
     pub clock: fn() -> Instant,
+    /// The wall clock, which the marks of the stamp file are dated by and
+    /// tests set.
+    pub wall: fn() -> SystemTime,
 }
 
 impl Settings {
@@ -213,10 +220,12 @@ impl Settings {
         let mib = usize::try_from(config.size_mib).unwrap_or(usize::MAX);
         Settings {
             on: config.on_in(mode),
+            track_commits: config.on_in(mode),
             bytes: mib.saturating_mul(1 << 20),
             ttl: Duration::from_secs(config.ttl_seconds.into()),
             stamp,
             clock: Instant::now,
+            wall: SystemTime::now,
         }
     }
 
@@ -471,14 +480,20 @@ impl Store {
 /// What tells one version of the stamp file from another.
 type Stamp = Option<(Option<SystemTime>, u64, u64)>;
 
-/// The stamp file's version, `None` while there is none.
-fn stamp_of(path: &Path) -> Stamp {
-    let metadata = fs::metadata(path).ok()?;
+/// A missing stamp is idle. An unreadable one may be marked.
+type Observed = Result<Stamp, std::io::ErrorKind>;
+
+fn stamp_of(path: &Path) -> Observed {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.kind()),
+    };
     #[cfg(unix)]
     let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
     #[cfg(not(unix))]
     let inode = 0;
-    Some((metadata.modified().ok(), metadata.len(), inode))
+    Ok(Some((metadata.modified().ok(), metadata.len(), inode)))
 }
 
 /// `cache/`, the stamp file's folder, made mode 0700 whatever the umask.
@@ -522,9 +537,108 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
     file.lock().ok().map(|()| file)
 }
 
+/// One entry per core table, in table order: a little-endian count of the
+/// commits marked and not answered, then the time in milliseconds since the
+/// epoch their hold ends. The idle stamp is empty.
+type Pending = [[u8; 12]; Table::ALL.len()];
+
+/// How long a mark holds its table, in milliseconds.
+const HOLD: u64 = crate::write::UNANSWERED.as_millis() as u64;
+
+enum Mark {
+    Sending,
+    Answered,
+    Keep,
+    /// Forgets the counts: no commit is outstanding any more.
+    Clear,
+}
+
+fn count_of(entry: &[u8; 12]) -> u32 {
+    u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]])
+}
+
+fn end_of(entry: &[u8; 12]) -> u64 {
+    let mut end = [0; 8];
+    end.copy_from_slice(&entry[4..]);
+    u64::from_le_bytes(end)
+}
+
+fn entry(count: u32, end: u64) -> [u8; 12] {
+    let mut entry = [0; 12];
+    entry[..4].copy_from_slice(&count.to_le_bytes());
+    entry[4..].copy_from_slice(&end.to_le_bytes());
+    entry
+}
+
+/// `time` in milliseconds since the epoch.
+fn millis(time: SystemTime) -> u64 {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    })
+}
+
+/// The counts of the stamp: none when it cannot be read or is of a length
+/// that is neither empty nor [`Pending`]'s.
+fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
+    let mut counts = Pending::default();
+    match stamp {
+        Some((_, 0, _)) | None => {}
+        Some((_, len, _)) if len != size_of::<Pending>() as u64 => return None,
+        Some(_) => {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, no_follow());
+            let mut file = options.open(path).ok()?;
+            file.read_exact(counts.as_flattened_mut()).ok()?;
+        }
+    }
+    Some(counts)
+}
+
+/// When each table's hold ends, in milliseconds, none for a table not held
+/// (see [`observe`]).
+type Until = [u64; Table::ALL.len()];
+
+/// The stamp of `path` and what it holds at `now`: a table is held while
+/// its count is over 0 and its end is ahead, and never for longer than
+/// [`HOLD`] from now, whatever the clock was when it was marked. On a race
+/// with replacement, a read error or a stamp of an unknown length, every
+/// table is held for [`HOLD`]; a stamp of the right length that could not
+/// be read is not taken as seen, so the next look reads it again.
+fn observe(path: &Path, now: u64) -> (Observed, Until) {
+    let stamp = stamp_of(path);
+    let counts = stamp.ok().and_then(|stamp| pending(path, stamp));
+    let unread = stamp
+        .ok()
+        .flatten()
+        .is_some_and(|(_, len, _)| len == size_of::<Pending>() as u64);
+    let seen = if counts.is_none() && unread {
+        Err(std::io::ErrorKind::Other)
+    } else {
+        stamp
+    };
+    let until = counts.map_or([now + HOLD; Table::ALL.len()], |counts| {
+        until_of(&counts, now)
+    });
+    (seen, until)
+}
+
+fn until_of(counts: &Pending, now: u64) -> Until {
+    counts.map(|held| match count_of(&held) > 0 && end_of(&held) > now {
+        true => end_of(&held).min(now + HOLD),
+        false => 0,
+    })
+}
+
+fn initial(path: Option<&Path>, now: u64) -> (Observed, Until) {
+    path.map_or((Ok(None), Until::default()), |path| observe(path, now))
+}
+
 /// Replaces the stamp file, written beside it and renamed: the version it
 /// wrote, which the rename keeps.
-fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
+fn write_stamp(path: &Path, last: &Stamp, counts: &Pending) -> Stamp {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let dir = stamp_folder(path);
     // Dated past the last version to the nanosecond, as the file system's
@@ -537,10 +651,15 @@ fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     // making it fails.
     let _ = fs::remove_file(&temp);
     let made = dir.and_then(|()| stamp_options().create_new(true).open(&temp));
-    let dated = made.and_then(|file| file.set_modified(modified));
-    let version = dated.ok().and_then(|()| stamp_of(&temp));
-    let renamed = fs::rename(&temp, path).ok();
-    renamed.and(version)
+    let mut file = made.ok()?;
+    if *counts != Pending::default() {
+        file.write_all(counts.as_flattened()).ok()?;
+    }
+    file.set_modified(modified).ok()?;
+    drop(file);
+    let version = stamp_of(&temp).ok()??;
+    fs::rename(&temp, path).ok()?;
+    Some(version)
 }
 
 /// The cache state of one site.
@@ -552,7 +671,10 @@ pub(crate) struct Site {
     listeners: Mutex<Vec<Arc<Heard>>>,
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
-    stamp: Mutex<Stamp>,
+    stamp: Mutex<Observed>,
+    /// Until when each table is held by commits with no answer in the
+    /// shared stamp, in milliseconds, 0 for none.
+    until: [AtomicU64; Table::ALL.len()],
     /// How many times another process's stamp was seen, whether the cache is
     /// on or not.
     outside: AtomicU64,
@@ -597,13 +719,14 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Site {
     pub(crate) fn new(settings: Settings) -> Site {
-        let stamp = settings.stamp.as_deref().and_then(stamp_of);
+        let (stamp, until) = initial(settings.stamp.as_deref(), millis((settings.wall)()));
         Site {
             settings: RwLock::new(settings),
             generations: Default::default(),
             listeners: Mutex::default(),
             store: Mutex::default(),
             stamp: Mutex::new(stamp),
+            until: until.map(AtomicU64::new),
             outside: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -691,25 +814,108 @@ impl Site {
         counters.filter_map(move |(table, counter)| tables.contains(table).then_some(counter))
     }
 
-    /// Records what a commit or a flush of this process changed: the
-    /// generations move, the stamp file tells the other processes.
-    pub(crate) fn changed(&self, changes: &Changes) {
-        let path = self.settings().stamp.clone();
-        let other = path.is_some_and(|path| {
-            let mut seen = lock(&self.stamp);
-            // Writers take turns, so another process's stamp is never replaced unseen.
-            let _turn = writers_turn(&path);
-            let last = stamp_of(&path);
-            let other = last != *seen;
-            *seen = write_stamp(&path, &last);
-            other
-        });
+    /// Publishes the mark before the first poll of COMMIT. A command
+    /// that keeps no answers itself still marks for the service.
+    pub(crate) fn sending(&self, changes: &Changes) -> Result<Option<PathBuf>, crate::DbError> {
+        let settings = self.settings();
+        if !settings.track_commits {
+            return Ok(None);
+        }
+        let path = settings.stamp.clone();
+        drop(settings);
+        if let Some(path) = &path {
+            self.publish(path, changes, Mark::Sending).ok_or_else(|| {
+                crate::DbError("cannot mark the commit in the object cache stamp".into())
+            })?;
+        }
+        Ok(path)
+    }
+
+    /// Writers take turns, so neither an intervening write nor another
+    /// commit's outstanding counts can be overwritten unseen.
+    fn publish(&self, path: &Path, changes: &Changes, mark: Mark) -> Option<()> {
+        let mut seen = lock(&self.stamp);
+        let turn = writers_turn(path)?;
+        let last = stamp_of(path).ok()?;
+        let now = millis((self.settings().wall)());
+        // A stamp that cannot be told is replaced by one that holds every
+        // table for a while, so the site heals by itself.
+        let healed = [entry(1, now + HOLD); Table::ALL.len()];
+        let mut counts = match (pending(path, last), &mark) {
+            (Some(counts), _) => counts,
+            (None, Mark::Clear) => Pending::default(),
+            (None, _) => healed,
+        };
+        for (table, held) in Table::ALL.into_iter().zip(&mut counts) {
+            if changes.tables.contains(table) {
+                let n = count_of(held);
+                *held = match mark {
+                    // A hold that has run out starts again at 1.
+                    Mark::Sending => match end_of(held) > now {
+                        true => entry(n.checked_add(1)?, now + HOLD),
+                        false => entry(1, now + HOLD),
+                    },
+                    // Zero when the stamp was deleted meanwhile: the new
+                    // stamp still tells the other processes.
+                    Mark::Answered => match n.saturating_sub(1) {
+                        0 => entry(0, 0),
+                        n => entry(n, end_of(held)),
+                    },
+                    Mark::Keep => *held,
+                    Mark::Clear => entry(0, 0),
+                };
+            }
+        }
+        let other = Ok(last) != *seen;
+        let version = write_stamp(path, &last, &counts)?;
+        // A second reader may see this version before the listeners have
+        // purged their entries. Keep it out of both caches until they have.
+        self.hold();
+        *seen = Ok(Some(version));
+        self.hold_until(until_of(&counts, now));
+        drop(turn);
+        drop(seen);
         if other {
             self.outside.fetch_add(1, Ordering::SeqCst);
+            self.forget(&Changes::everything());
+        } else if !matches!(mark, Mark::Sending) {
+            self.forget(changes);
         }
-        match other {
-            true => self.forget(&Changes::everything()),
-            false => self.forget(changes),
+        self.settle();
+        Some(())
+    }
+
+    /// Only a server answer can retire the mark. A failed replacement
+    /// leaves the old mark in place, just as a lost connection does.
+    pub(crate) fn answered(&self, changes: &Changes, path: &Path) {
+        if self.publish(path, changes, Mark::Answered).is_none() {
+            self.forget(&Changes::everything());
+        }
+    }
+
+    /// A flush or an announcement alone settles no commit.
+    pub(crate) fn changed(&self, changes: &Changes) {
+        let path = self.settings().stamp.clone();
+        match path {
+            Some(path) => {
+                if self.publish(&path, changes, Mark::Keep).is_none() {
+                    self.forget(&Changes::everything());
+                }
+            }
+            None => self.forget(changes),
+        }
+    }
+
+    /// Forgets everything here and in the other processes, and clears the
+    /// marks of commits that never got an answer.
+    pub(crate) fn flushed(&self) {
+        let path = self.settings().stamp.clone();
+        match path {
+            Some(path)
+                if self
+                    .publish(&path, &Changes::everything(), Mark::Clear)
+                    .is_some() => {}
+            _ => self.forget(&Changes::everything()),
         }
     }
 
@@ -728,7 +934,21 @@ impl Site {
 
     /// Whether a commit whose end was not seen may still land.
     pub(crate) fn unsettled(&self) -> bool {
-        self.unsettled.load(Ordering::SeqCst) > 0
+        self.waiting(Tables::ALL)
+    }
+
+    fn waiting(&self, tables: Tables) -> bool {
+        let now = millis((self.settings().wall)());
+        let mut held = self.until.iter().zip(Table::ALL);
+        let held =
+            held.any(|(until, table)| tables.contains(table) && until.load(Ordering::SeqCst) > now);
+        self.unsettled.load(Ordering::SeqCst) > 0 || held
+    }
+
+    fn hold_until(&self, until: Until) {
+        for (slot, until) in self.until.iter().zip(until) {
+            slot.store(until, Ordering::SeqCst);
+        }
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -759,7 +979,9 @@ impl Site {
 
     /// Runs with `settings` from now on, holding nothing kept before.
     fn reset(&self, settings: Settings) {
-        *lock(&self.stamp) = settings.stamp.as_deref().and_then(stamp_of);
+        let (stamp, until) = initial(settings.stamp.as_deref(), millis((settings.wall)()));
+        *lock(&self.stamp) = stamp;
+        self.hold_until(until);
         *self
             .settings
             .write()
@@ -777,11 +999,32 @@ impl Site {
         let Some(path) = self.settings().stamp.clone() else {
             return;
         };
-        let now = stamp_of(&path);
+        let now = millis((self.settings().wall)());
         let mut seen = lock(&self.stamp);
-        if *seen != now {
-            *seen = now;
+        let (stamp, until) = observe(&path, now);
+        if *seen != stamp {
+            self.hold();
+            *seen = stamp;
+            self.hold_until(until);
             drop(seen);
+            self.outside.fetch_add(1, Ordering::SeqCst);
+            self.forget(&Changes::everything());
+            self.settle();
+            return;
+        }
+        drop(seen);
+        // A hold that ran out leaves what was cached before its commit,
+        // which may have landed: forgotten here, once.
+        let mut ran_out = false;
+        for slot in &self.until {
+            let end = slot.load(Ordering::SeqCst);
+            ran_out |= end != 0
+                && end <= now
+                && slot
+                    .compare_exchange(end, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok();
+        }
+        if ran_out {
             self.outside.fetch_add(1, Ordering::SeqCst);
             self.forget(&Changes::everything());
         }
@@ -810,6 +1053,10 @@ impl Site {
     /// The answer kept for `key`, if it is still the database's.
     pub(crate) fn lookup(&self, key: &Key, tables: Tables) -> Option<Arc<[Record]>> {
         self.refresh();
+        if self.waiting(tables) {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         let (clock, ttl) = {
             let settings = self.settings();
             (settings.clock, settings.ttl)
@@ -845,7 +1092,7 @@ impl Site {
         let Before { generation, born } = before;
         let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
-        if weight > size / 16 || holds_secret(&records) || self.unsettled() {
+        if weight > size / 16 || holds_secret(&records) || self.waiting(tables) {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -930,7 +1177,7 @@ impl Site {
 /// without HyScribe's writer: the listeners and the other HyScribe
 /// processes hear of every table.
 pub fn flush(config: &Database) {
-    Site::of(config).changed(&Changes::everything());
+    Site::of(config).flushed();
 }
 
 #[cfg(test)]

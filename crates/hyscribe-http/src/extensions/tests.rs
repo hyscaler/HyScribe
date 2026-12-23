@@ -2370,6 +2370,8 @@ async fn the_writes_of_another_process_are_counted() {
         ttl: std::time::Duration::from_secs(60),
         stamp: Some(stamp.clone()),
         clock: std::time::Instant::now,
+        wall: std::time::SystemTime::now,
+        track_commits: false,
     };
     db.configure_cache(Some(settings));
     let live = Live(

@@ -53,6 +53,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Checked against PHP through the plugin the test extension stands in for: each menu item's arguments over the menus' golden, the avatars and the menus of three pages and the block editor's assets, each recorded twice from a fresh database
 - Not served: a callback on `nav_menu_item_args` that changes the shared arguments in place and returns them changes only its own item, where PHP's change reaches the items after it
 
+## 2026-12-22: The classic Widgets screen saves
+
+- The Widgets screen of a classic theme now takes every save PHP's does: a widget saved, added, moved or deleted with the form without JavaScript, Clear Inactive Widgets, and the Ajax actions `save-widget`, `widgets-order` and `delete-inactive-widgets`, each past PHP's nonce and `edit_theme_options`. Every core widget class has its `update()` rules (text, Custom HTML and blocks through kses for a user without `unfiltered_html`, the media widgets by their schemas), and `widget_<id_base>` and `sidebars_widgets` are stored byte for byte as PHP stores them, so switching back to WordPress shows the same widgets
+- The screen's view stores what `retrieve_widgets()` changes when a theme or plugin changed the sidebars, where it answered 501 before; without a writer it still does
+- An RSS widget whose address changed fetches its feed as the RSS block does, only from the hosts of `RSS_ALLOWED_HOSTS`; for any other the widget keeps the error PHP gives for an address it cannot reach
+- `sidebar_admin_setup`, `delete_widget` and `widget_update_callback` fire to extensions with PHP's arguments, but the widget object, which crosses as its `id_base`
+- Not done: accessibility mode, the Customizer's widget saves, the Links widget, and settings from before WordPress 2.8, which answer 501
+- Tests: 101 requests recorded from PHP with the options each leaves (`reference/widgets/saves-golden.sh`), 67 cases of the `update()` rules, every statement of a save failing with nothing kept, and the hooks
+
 ## 2026-12-22: Extensions reach the admin body class, menu order and heartbeat
 
 - hs-admin passes the body's classes through `admin_body_class`, the admin menu through `custom_menu_order` and `menu_order` (the order applies only when the first answers true, and numbers the items from 0 as `usort()` does), and a heartbeat that sent data through `heartbeat_received` with the response, the data and the screen

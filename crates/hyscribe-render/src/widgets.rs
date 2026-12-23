@@ -1087,6 +1087,7 @@ fn titled(args: &Args, title: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) mod media;
+pub use media::{IMAGE_SIZES, media_schema};
 
 #[cfg(test)]
 mod tests;

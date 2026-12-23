@@ -261,6 +261,8 @@ pub(crate) struct Admin<'a> {
     edited: Option<(u64, u64, String)>,
     /// The theme's global styles post the site editor's view wrote or found.
     styles: Option<u64>,
+    /// The sidebars this view of the Widgets screen stored.
+    widgets: Option<Vec<(Key, Value)>>,
     /// `show_welcome_panel` as this view's `?welcome=` saves it.
     welcome: Option<Vec<u8>>,
     /// The mails of the action, sent once it commits (ADR 0016).
@@ -314,6 +316,7 @@ impl<'a> Admin<'a> {
             draft: None,
             edited: None,
             styles: None,
+            widgets: None,
             welcome: None,
             grace: false,
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
@@ -484,6 +487,9 @@ impl ActionSite for Admin<'_> {
     }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         PageSite::user_option(self, name)
+    }
+    fn classic_widgets_screen(&self) -> bool {
+        classic_screen(self)
     }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
@@ -1291,6 +1297,9 @@ impl TermsSite for Admin<'_> {
 impl WidgetsSite for Admin<'_> {
     fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         saves::Acting::registered_sidebars(self)
+    }
+    fn retrieved(&self) -> Option<Vec<(Key, Value)>> {
+        self.widgets.clone()
     }
     /// An extension theme's features or those its setup added; an embedded
     /// theme's as exported, core's own among them.

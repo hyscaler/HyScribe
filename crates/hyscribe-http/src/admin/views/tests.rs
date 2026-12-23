@@ -21,7 +21,24 @@ fn view(settings: bool, rules: bool) -> View {
         editor: None,
         site_editor: false,
         lock: None,
+        widgets: false,
     }
+}
+
+/// The Widgets screen's view fails at the statement that fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_widgets_view_fails_with_its_statement() {
+    use crate::admin::saves::tests::unread::Unread;
+    let writer = writer().await;
+    let settled = settled(async |budget| {
+        let mut write = writer.begin().await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        widgets_retrieved(write, &Unread::default()).await
+    });
+    // The fixture's sidebars, each unregistered but the inactive widgets'.
+    assert_eq!(settled.await.unwrap().len(), 3);
 }
 
 /// A Settings screen's view fails at the statement that fails while it

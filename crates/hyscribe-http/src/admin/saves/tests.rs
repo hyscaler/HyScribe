@@ -18,7 +18,7 @@ use crate::tests::oracle_site;
 
 mod comments;
 pub(super) mod unfiltered;
-pub(super) mod unread;
+pub(in crate::admin) mod unread;
 
 /// User 1's hs-admin on the fixture, as the handlers read it.
 pub(super) fn admin<'a>(site: &'a crate::Site, reads: &'a LoginReads<'a>) -> Admin<'a> {

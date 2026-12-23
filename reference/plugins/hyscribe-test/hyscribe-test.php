@@ -148,7 +148,7 @@ add_action(
 			register_post_type( $stored );
 		}
 		if ( get_option( 'ext_catalog' ) ) {
-			hyscribe_test_catalog();
+			hyscribe_test_catalog_types();
 		}
 		if ( 'taxonomies' === get_option( 'ext_init' ) ) {
 			hyscribe_test_init_taxonomies();
@@ -249,7 +249,7 @@ if ( get_option( 'ext_admin' ) ) {
 }
 
 // A shop's types: taxonomies first, as WooCommerce registers them.
-function hyscribe_test_catalog() {
+function hyscribe_test_catalog_types() {
 	register_taxonomy(
 		'ext_product_cat',
 		array( 'ext_product' ),
@@ -3795,6 +3795,11 @@ add_action(
 				$got   = array();
 				foreach ( $names as $name ) {
 					$got[ $name ] = $query->get( $name );
+				}
+				foreach ( array( 'ext_product', 'ext_product_tag', 'ext_ctx' ) as $name ) {
+					if ( '' !== $query->get( $name ) ) {
+						$got[ $name ] = $query->get( $name );
+					}
 				}
 				$tags = array( 'is_home', 'is_front_page', 'is_archive', 'is_search', 'is_feed', 'is_paged', 'is_category', 'is_tag', 'is_tax', 'is_author', 'is_date', 'is_year', 'is_month', 'is_day', 'is_post_type_archive', 'is_singular', 'is_single', 'is_page', 'is_attachment', 'is_404' );
 				$held  = array();

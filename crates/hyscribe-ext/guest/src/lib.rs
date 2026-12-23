@@ -5583,6 +5583,13 @@ fn answer_vars() -> Answer {
         };
         vars.push(format!("{}:{value}", quoted(name)));
     }
+    for name in ["ext_product", "ext_product_tag", "ext_ctx"] {
+        if let Value::Text(text) = main_query::get(name).map_err(why)?
+            && !text.is_empty()
+        {
+            vars.push(format!("{}:{}", quoted(name), quoted(&text)));
+        }
+    }
     let mut held = Vec::new();
     for tag in TAGS {
         if main_query::is(tag).map_err(why)? {

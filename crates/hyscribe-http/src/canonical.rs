@@ -28,6 +28,15 @@ pub(crate) async fn pretty(
     outcome: Outcome,
 ) -> Outcome {
     let raw = original.query().unwrap_or_default();
+    let origin = site.origin();
+    let requested = crate::with_query(&format!("{origin}{}", original.path()), raw);
+    let canonical = |location: String, page: Option<Box<crate::Page>>| {
+        if location == requested {
+            Outcome::Page(page.unwrap_or_else(|| Box::new(crate::not_found(site, false))))
+        } else {
+            Outcome::Redirect(location)
+        }
+    };
     let get = parse_str(raw.as_bytes());
     // `! empty( $_GET[ $name ] )`.
     let given = |name: &str| get.get_str(name).is_some_and(|v| !v.is_empty());
@@ -44,7 +53,8 @@ pub(crate) async fn pretty(
             return Outcome::Feed(page, feed);
         }
         Outcome::Redirect(location) => {
-            return Outcome::Redirect(lossy(&remove_query_arg(&parsed, location.as_bytes())));
+            let location = lossy(&remove_query_arg(&parsed, location.as_bytes()));
+            return canonical(location, None);
         }
         // Searches go as asked, and so do comment pages, which PHP's guard
         // against a chain of redirects turns down.
@@ -227,7 +237,6 @@ pub(crate) async fn pretty(
         lossy(&remove_query_arg(&strip, raw.as_bytes()))
     };
     let home_path = crate::home_path(&site.home);
-    let origin = site.origin();
     let location = match target {
         Some(target) => {
             let args = rawurlencode_deep(parse_str(query.as_bytes()));
@@ -260,12 +269,7 @@ pub(crate) async fn pretty(
             crate::with_query(&format!("{origin}{path}"), &clean_query(&query))
         }
     };
-    let requested = crate::with_query(&format!("{origin}{}", original.path()), raw);
-    if location == requested {
-        Outcome::Page(page)
-    } else {
-        Outcome::Redirect(location)
-    }
+    canonical(location, Some(page))
 }
 
 /// Whether `post_id` is in the category of `path`, slugs from the top as

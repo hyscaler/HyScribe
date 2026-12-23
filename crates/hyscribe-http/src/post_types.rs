@@ -53,22 +53,34 @@ impl Lookup {
     }
 }
 
+/// The post type and name that `WP::parse_request()` takes from a type's query var.
+pub(crate) fn named_type<'a, 'q>(
+    site: &'a Site,
+    query: &'q HashMap<String, String>,
+) -> Option<(&'a PostType, &'q str)> {
+    let mut types = site
+        .rewriter
+        .post_types
+        .iter()
+        .filter(|kind| kind.viewable());
+    types.find_map(|kind| {
+        let slug = query.get(kind.query_var.as_ref()?)?;
+        (!hyscribe_phpser::is_empty_string(slug.as_bytes())).then_some((kind, slug.as_str()))
+    })
+}
+
 /// The request's ask: a viewable type's query var, its `post_type` with
 /// `p`, `name` or alone, a taxonomy's query var, or `taxonomy` and `term`.
 fn asked<'a>(site: &'a Site, query: &HashMap<String, String>) -> Option<Asked<'a>> {
     let rewriter = &site.rewriter;
     let value = |name: &str| query.get(name).filter(|value| !value.is_empty());
-    let viewable = rewriter.post_types.iter().filter(|kind| kind.viewable());
-    for kind in viewable {
-        if let Some(slug) = kind.query_var.as_deref().and_then(value) {
-            let slug = slug.clone();
-            let lookup = if kind.hierarchical {
-                Lookup::Path(slug)
-            } else {
-                Lookup::Name(slug)
-            };
-            return Some(Asked::Post(kind, lookup));
-        }
+    if let Some((kind, slug)) = named_type(site, query) {
+        let lookup = if kind.hierarchical {
+            Lookup::Path(slug.to_owned())
+        } else {
+            Lookup::Name(slug.to_owned())
+        };
+        return Some(Asked::Post(kind, lookup));
     }
     if let Some(kind) = value("post_type").and_then(|name| rewriter.viewable(name)) {
         if let Some(id) = value("p") {

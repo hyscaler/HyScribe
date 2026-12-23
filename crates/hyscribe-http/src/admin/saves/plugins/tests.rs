@@ -3172,19 +3172,35 @@ fn listed(url: &str, page: &str) -> String {
 /// the filters of `reference/main-query/singular.list`.
 async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &str) {
     use crate::admin::tests::page_of;
-    let state = async |name: &str| {
+    let options = async |pairs: &[(&str, &str)]| {
         let mut write = writer.begin().await.unwrap();
-        let value = Value::String(name.as_bytes().to_vec());
-        update_option(&mut write, "ext_catalog", &value, None)
-            .await
-            .unwrap();
+        for &(name, value) in pairs {
+            let value = Value::String(value.as_bytes().to_vec());
+            update_option(&mut write, name, &value, None).await.unwrap();
+        }
         write.commit().await.unwrap();
     };
+    let state = async |name: &str| options(&[("ext_catalog", name)]).await;
     state("vars").await;
     let single = r#""is_singular","is_single""#;
     let page = r#""is_singular","is_page""#;
     let attachment = r#""is_singular","is_single","is_attachment""#;
     let error = r#""is_404""#;
+    let recorded = async |uri: &str, flags: &str| {
+        let mut write = writer.begin().await.unwrap();
+        delete_option(&mut write, "ext_vars").await.unwrap();
+        write.commit().await.unwrap();
+        let response = live(site, uri, "").await;
+        assert!(!response.status().is_server_error(), "{uri}");
+        let mut write = writer.begin().await.unwrap();
+        let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
+        let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
+        assert!(
+            got.ends_with(&format!(r#""flags":[{flags}]}}"#)),
+            "{uri} {got}"
+        );
+        (got, response.status())
+    };
     for (uri, flags, status) in [
         ("/?p=851", single, 200),
         ("/?name=item-a", single, 200),
@@ -3212,18 +3228,8 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             200,
         ),
     ] {
-        let mut write = writer.begin().await.unwrap();
-        delete_option(&mut write, "ext_vars").await.unwrap();
-        write.commit().await.unwrap();
-        let response = live(site, uri, "").await;
-        assert_eq!(response.status(), status, "{uri}");
-        let mut write = writer.begin().await.unwrap();
-        let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
-        let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
-        assert!(
-            got.ends_with(&format!(r#""flags":[{flags}]}}"#)),
-            "{uri} {got}"
-        );
+        let (got, actual) = recorded(uri, flags).await;
+        assert_eq!(actual, status, "{uri}");
         if uri == "/?subpost_id=870" {
             assert!(got.contains(r#""attachment_id":870"#), "{got}");
         }
@@ -3231,6 +3237,54 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             assert!(got.contains(r#""p":0"#) && got.contains(r#""error":"404""#));
         }
     }
+    let feed_error = r#""is_feed","is_404""#;
+    recorded("/?name=item-a&error=404&feed=rss2", feed_error).await;
+    for uri in [
+        "/?p=-1&feed=rss2",
+        "/?p%5B%5D=1&feed=rss2",
+        "/?p=-1&name=item-a&feed=rss2",
+        "/?p=-1&page_id=2&feed=rss2",
+        "/?p%5B%5D=1&name=item-a&feed=rss2",
+    ] {
+        let (got, _) = recorded(uri, feed_error).await;
+        assert!(got.contains(r#""p":0"#) && got.contains(r#""error":"404""#));
+    }
+    for uri in [
+        "/?attachment_id=870&p=851",
+        "/?attachment_id=870&page_id=2",
+        "/?attachment=catalogue-photo&name=item-a",
+        "/?subpost=catalogue-photo&page_id=2",
+    ] {
+        recorded(uri, attachment).await;
+    }
+    recorded("/?page_id=2&name=item-a", single).await;
+    recorded("/?page_id=2&p=851", single).await;
+    for uri in [
+        "/?post_type=ext_product&p=-1",
+        "/?post_type=ext_product&error=404",
+    ] {
+        let (got, _) = recorded(uri, error).await;
+        assert!(got.contains(r#""post_type":"ext_product""#), "{got}");
+    }
+    for (uri, flags) in [
+        ("/?ext_product=book", single),
+        ("/?ext_product=book&error=404", error),
+        ("/?ext_product=book&error=404&feed=rss2", feed_error),
+    ] {
+        let (got, _) = recorded(uri, flags).await;
+        for field in [
+            r#""post_type":"ext_product""#,
+            r#""name":"book""#,
+            r#""ext_product":"book""#,
+        ] {
+            assert!(got.contains(field), "{uri} {got}");
+        }
+    }
+    let (got, _) = recorded("/?p=851&ext_ctx=query&unset_var=no", single).await;
+    assert!(got.contains(r#""ext_ctx":"query""#), "{got}");
+    assert!(got.contains(r#""unset_var":"""#), "{got}");
+    let (got, _) = recorded("/?ext_product=book&ext_product_tag=red", single).await;
+    assert!(got.contains(r#""ext_product_tag":"red""#), "{got}");
     for (mode, uri) in [
         ("vars", "/?p=99999&ext_ctx=query"),
         ("empty", "/?p=851&ext_ctx=query"),
@@ -3267,6 +3321,45 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             assert!(!body.contains("Staff copy") && !body.contains("Item A words"));
         }
     }
+    for (mode, id, expected) in [
+        ("filter", 851, ""),
+        ("filter", 852, "852"),
+        ("dangling", 851, ""),
+        ("hide", 852, ""),
+        ("terms", 858, ""),
+        ("only", 852, "852"),
+        ("empty", 851, "851"),
+    ] {
+        state(mode).await;
+        let uri = format!("/?p={id}&feed=rss2&error=404");
+        let response = live(site, &uri, "").await;
+        assert_eq!(response.status(), 404, "{mode} {uri}");
+        let body = page_of(response).await;
+        assert!(body.contains("<rss"), "{mode} {uri}");
+        assert_eq!(listed(&uri, &body), expected, "{mode} {uri}");
+        if expected.is_empty() {
+            assert!(!body.contains("<item>") && !body.contains("Item A"));
+        }
+    }
+    state("filter").await;
+    let moved = live(site, "/?feed=rss2&p=851&error=404", "").await;
+    assert_eq!(moved.status(), 301);
+    assert_eq!(
+        moved.headers()["location"],
+        "http://127.0.0.1:8081/?p=851&feed=rss2&error=404"
+    );
+    state("empty").await;
+    for (uri, to) in [("/?p=2", "/?page_id=2"), ("/?page_id=851", "/?p=851")] {
+        let moved = live(site, uri, "").await;
+        assert_eq!(moved.status(), 301, "{uri}");
+        assert_eq!(
+            moved.headers()["location"],
+            format!("http://127.0.0.1:8081{to}")
+        );
+    }
+    let hidden = live(site, "/?p=871&cat=", "").await;
+    assert_eq!(hidden.status(), 404);
+    assert!(!hidden.headers().contains_key("location"));
     state("only").await;
     let private = live(site, "/?p=871", cookies).await;
     assert_eq!(private.status(), 200);
@@ -3282,6 +3375,41 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         let cacheable = response.extensions().get::<crate::page_cache::Cacheable>();
         assert!(cacheable.is_none(), "{uri}");
     }
+    state("vars").await;
+    options(&[("show_on_front", "page"), ("page_for_posts", "2")]).await;
+    let (got, _) = recorded("/?page_id=2&year=2020", r#""is_home""#).await;
+    assert!(got.contains(r#""page_id":2"#), "{got}");
+    recorded("/?pagename=sample-page&year=2020", r#""is_home""#).await;
+    recorded("/?pagename=sample-page&error=404&feed=rss2", feed_error).await;
+    options(&[
+        ("show_on_front", "posts"),
+        ("page_for_posts", "0"),
+        ("permalink_structure", "/%postname%/"),
+    ])
+    .await;
+    state("empty").await;
+    for uri in [
+        "/item-a/",
+        "/sample-page/",
+        "/ext-product/book/",
+        "/item-a/?x=1",
+    ] {
+        let response = live(site, uri, "").await;
+        assert_eq!(response.status(), 404, "{uri}");
+        assert!(!response.headers().contains_key("location"), "{uri}");
+    }
+    for uri in ["/?p=851", "/item-a", "/item-a/?p=851"] {
+        let moved = live(site, uri, "").await;
+        assert_eq!(moved.status(), 301, "{uri}");
+        assert_eq!(moved.headers()["location"], "http://127.0.0.1:8081/item-a/");
+    }
+    let private = live(site, "/?p=871", cookies).await;
+    assert_eq!(private.status(), 301);
+    assert_eq!(
+        private.headers()["location"],
+        "http://127.0.0.1:8081/staff-notes/"
+    );
+    options(&[("permalink_structure", "")]).await;
 }
 
 /// The test extension changes the main query through typed calls as the
@@ -3411,6 +3539,28 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     .await;
     assert!(listed.is_err());
     raw_sql(&config, "RENAME TABLE wp_terms_gone TO wp_terms").await;
+    // The terms state also adds a meta query. A regular lookup needs that
+    // table, but a 404 feed only needs the slug for its canonical guess.
+    let site = Arc::new(per_request);
+    let slug = async |key: &str, value: &str, error: bool| {
+        let mut vars = std::collections::HashMap::from([(key.to_owned(), value.to_owned())]);
+        if error {
+            vars.insert("error".into(), "404".into());
+            vars.insert("feed".into(), "rss2".into());
+        }
+        let hooks = crate::extensions::main_query::hooks(&site);
+        crate::by_slug(&site, None, &vars, None, hooks).await
+    };
+    raw_sql(&config, "RENAME TABLE wp_postmeta TO wp_postmeta_gone").await;
+    site.db.flush();
+    let regular = slug("name", "item-a", false).await;
+    let post = slug("name", "item-a", true).await;
+    let page = slug("pagename", "sample-page", true).await;
+    raw_sql(&config, "RENAME TABLE wp_postmeta_gone TO wp_postmeta").await;
+    assert!(regular.is_err());
+    for result in [post, page] {
+        assert!(matches!(result, Ok(Some(crate::Slug::Moved(_)))));
+    }
     let dropped = "DROP TABLE wp_ext_lookup".to_string();
     hyscribe_testkit::writes::run_sql(&config, dropped)
         .await

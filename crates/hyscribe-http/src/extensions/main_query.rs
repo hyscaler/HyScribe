@@ -275,24 +275,33 @@ impl Flags {
     }
 }
 
-/// The post types the front end serves that are publicly queryable.
-const QUERYABLE: [&str; 2] = ["post", "attachment"];
-
 /// Without a callback, keep the ordinary post lookups.
 pub(crate) fn hooks(site: &Site) -> Option<&Request> {
     let request = site.running.as_ref()?.request.as_ref();
     request.has_main_query_hooks().then_some(request)
 }
 
-fn vars(asked: &HashMap<String, String>) -> BTreeMap<String, Value> {
+fn vars(site: &Site, asked: &HashMap<String, String>) -> BTreeMap<String, Value> {
+    let added = crate::front::query_vars(site);
     let mut vars: BTreeMap<String, Value> = asked
         .iter()
-        .filter(|(name, _)| crate::rewrite::is_query_var(name))
+        .filter(|(name, _)| crate::rewrite::is_query_var(name) || added.contains(name))
         // `WP::parse_request()` drops a `post_type` that is not publicly
         // queryable, as `page` is not.
-        .filter(|(name, value)| name.as_str() != "post_type" || QUERYABLE.contains(&value.as_str()))
+        .filter(|(name, value)| {
+            name.as_str() != "post_type"
+                || crate::queryable_post_type(asked).is_some()
+                || site.rewriter.viewable(value).is_some()
+        })
         .map(|(name, value)| (name.clone(), Value::String(value.as_bytes().to_vec())))
         .collect();
+    if let Some((kind, slug)) = crate::post_types::named_type(site, asked) {
+        vars.insert(
+            "post_type".into(),
+            Value::String(kind.name.as_bytes().to_vec()),
+        );
+        vars.insert("name".into(), Value::String(slug.as_bytes().to_vec()));
+    }
     for (old, name) in [("subpost", "attachment"), ("subpost_id", "attachment_id")] {
         if let Some(value) = asked.get(old).filter(|v| !v.is_empty()) {
             vars.insert(name.into(), Value::String(value.as_bytes().to_vec()));
@@ -303,11 +312,8 @@ fn vars(asked: &HashMap<String, String>) -> BTreeMap<String, Value> {
 
 /// `parse_query()` already called `set_404()`. Only the feed flag survives.
 /// A lookup that merely finds nothing becomes a 404 later, in `handle_404()`.
-fn error(request: &Request, asked: &HashMap<String, String>, feed: bool) -> Changed {
-    let mut vars = vars(asked);
-    if vars.get("p").is_some_and(|p| p.to_int() < 0) {
-        vars.remove("p");
-    }
+fn error(site: &Site, request: &Request, asked: &HashMap<String, String>, feed: bool) -> Changed {
+    let mut vars = vars(site, asked);
     vars.insert("error".into(), Value::String(b"404".to_vec()));
     let mut flags = BTreeSet::from(["is_main_query".into(), "is_404".into()]);
     if feed {
@@ -319,7 +325,7 @@ fn error(request: &Request, asked: &HashMap<String, String>, feed: bool) -> Chan
 pub(crate) fn missing(site: &Site, asked: &HashMap<String, String>) {
     if let Some(request) = hooks(site) {
         let feed = asked.get("feed").is_some_and(|v| !v.is_empty());
-        error(request, asked, feed);
+        error(site, request, asked, feed);
     }
 }
 
@@ -353,45 +359,37 @@ pub(crate) async fn one(
     mut query: PostQuery,
 ) -> Result<Option<Post>, DbError> {
     let feed = asked.get("feed").is_some_and(|v| !v.is_empty());
-    let page = matches!(key, "page_id" | "pagename");
-    let attachment = matches!(key, "attachment_id" | "attachment");
-    // Only a page looked up by path has a queried object before the query.
-    let front = key == "pagename"
-        && site
-            .front_page()
-            .is_some_and(|id| query.include.as_ref().is_some_and(|ids| ids.contains(&id)));
-    let held = [
-        ("is_main_query", true),
-        ("is_singular", true),
-        ("is_single", !page),
-        ("is_page", page),
-        ("is_attachment", attachment),
-        ("is_front_page", front),
-        ("is_feed", feed),
-        ("is_paged", crate::Paging::of(asked).is_paged()),
-    ];
-    let flags = held
-        .into_iter()
-        .filter(|(_, on)| *on)
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    let mut vars = vars(asked);
-    if let Some(kind) = query
-        .post_types
-        .first()
-        .and_then(|name| site.rewriter.viewable(name))
-    {
-        vars.insert(
-            "post_type".into(),
-            Value::String(kind.name.as_bytes().to_vec()),
-        );
-        if let Some(slug) = kind.query_var.as_ref().and_then(|name| asked.get(name)) {
-            vars.insert("name".into(), Value::String(slug.as_bytes().to_vec()));
-        }
-    }
     let changed = if crate::asks_404(asked) {
-        error(request, asked, feed)
+        let changed = error(site, request, asked, feed);
+        apply_tax(site, &changed, &mut query).await?;
+        changed
     } else {
+        let vars = vars(site, asked);
+        let named = |key| matches!(vars.get(key), Some(Value::String(name)) if !name.is_empty());
+        let id = |key| vars.get(key).is_some_and(|value| absint(value) != 0);
+        let attachment = named("attachment") || id("attachment_id");
+        let page = !attachment && !named("name") && !id("p");
+        // Only a page looked up by path has a queried object before the query.
+        let front = page
+            && key == "pagename"
+            && site
+                .front_page()
+                .is_some_and(|id| query.include.as_ref().is_some_and(|ids| ids.contains(&id)));
+        let held = [
+            ("is_main_query", true),
+            ("is_singular", true),
+            ("is_single", !page),
+            ("is_page", page),
+            ("is_attachment", attachment),
+            ("is_front_page", front),
+            ("is_feed", feed),
+            ("is_paged", crate::Paging::of(asked).is_paged()),
+        ];
+        let flags = held
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(name, _)| name.to_owned())
+            .collect();
         request.main_query(vars, flags)
     };
     let by_id = matches!(key, "p" | "page_id" | "attachment_id");
@@ -413,9 +411,9 @@ pub(crate) async fn change(
         return Ok(None);
     };
     let changed = if crate::asks_404(asked) || crate::date_query(asked).invalid {
-        error(request, asked, flags.feed)
+        error(site, request, asked, flags.feed)
     } else {
-        request.main_query(vars(asked), flags.names())
+        request.main_query(vars(site, asked), flags.names())
     };
     let get = |name: &str| changed.vars.get(name);
     // A feed lists `posts_per_rss` posts whatever the page size.
@@ -429,14 +427,21 @@ pub(crate) async fn change(
         query.limit = per_page;
         query.offset = u32::try_from(crate::offset(paged, per_page.into())).unwrap_or(u32::MAX);
     }
-    for clause in get("tax_query")
+    apply_tax(site, &changed, query).await?;
+    apply(&changed, query, false);
+    Ok(changed.clauses)
+}
+
+async fn apply_tax(site: &Site, changed: &Changed, query: &mut PostQuery) -> Result<(), DbError> {
+    for clause in changed
+        .vars
+        .get("tax_query")
         .and_then(|value| tax_query(value).ok())
         .unwrap_or_default()
     {
         terms(site, clause, query).await?;
     }
-    apply(&changed, query, false);
-    Ok(changed.clauses)
+    Ok(())
 }
 
 /// The changes shared by lists and singular queries. A path already

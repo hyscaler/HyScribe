@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-23: Main query filters on single posts and pages
+
+- A 404 feed honours taxonomy, metadata and clause filters. A post excluded from the feed can supply a canonical link only if the reader may see it.
+- A guessed permalink that matches the original request leaves the 404 in place, including for custom post types.
+- Main query hooks receive registered public variables, the 404 flags for invalid post IDs and WordPress's precedence for attachment, post and page flags. Date filters on the page for posts apply to its posts.
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

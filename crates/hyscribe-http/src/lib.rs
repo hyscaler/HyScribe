@@ -2946,44 +2946,49 @@ async fn route(
             _ => feed::Format::Invalid,
         }
     });
+    // `parse_query()` sets the error on the query. Only the original error
+    // var sets the HTTP status of a feed in `WP::send_headers()`.
+    let explicit = asks_404(query);
     let bad = bad_p(query, raw_query);
-    // A feed of the 404 page, with no var naming a post but a bad `p`, is
-    // the posts feed of the query without that `p`, under the 404 page's
-    // title; only `error=404` sends a 404.
-    let named = ["page_id", "name", "pagename", "attachment_id", "subpost_id"]
-        .iter()
-        .chain((!bad).then_some(&"p"))
-        .any(|name| query.get(*name).is_some_and(|v| !v.is_empty()));
-    let feed_404 = (bad || asks_404(query)) && format.is_some() && !named;
-    let without_p;
-    let query = if feed_404 {
-        let mut query = query.clone();
-        query.remove("p");
-        without_p = query;
-        &without_p
+    let normalized;
+    let query = if bad {
+        let mut vars = query.clone();
+        vars.remove("p");
+        vars.insert("error".into(), "404".into());
+        normalized = vars;
+        &normalized
     } else {
         query
     };
+    let error = bad || explicit;
     let id = |name| query.get(name).map_or(0, |v| absint(v));
-    let p = if bad { 0 } else { id("p") };
     // The post `p`, `page_id` or `attachment_id` names; ID 0 is no post's.
-    let target = p.max(id("page_id")).max(attachment);
-    if let Some(format) = format.filter(|_| asks_404(query) && target > 0) {
-        extensions::main_query::missing(site, query);
-        let post = site.db.post(target).await?;
-        return error_404_feed(site, post, raw_query, &current, format).await;
+    let target = id("p").max(id("page_id")).max(attachment);
+    if let Some(format) = format.filter(|_| error && target > 0) {
+        let post = extensions::main_query::by_id(site, query, "p", target).await?;
+        // Only the redirect may use a post the main query excluded.
+        let excluded = if post.is_none() && extensions::main_query::hooks(site).is_some() {
+            site.db.post(target).await?
+        } else {
+            None
+        };
+        if let Some(target) = post.as_ref().or(excluded.as_ref())
+            && viewable(target, &["post", "page"])
+        {
+            let location = post_location(&site.permalink(target).await, target, raw_query);
+            if location != current {
+                return Ok(Outcome::Redirect(location));
+            }
+        }
+        return error_404_feed(site, post, format, explicit).await;
     }
-    if (bad || asks_404(query)) && !query.contains_key("feed") {
+    if error && !query.contains_key("feed") {
         extensions::main_query::missing(site, query);
         if let Some(location) = date_redirect(site, raw_query, query) {
             return Ok(Outcome::Redirect(location));
         }
-        let outcome = match redirect_to(site, target, raw_query, error_404(site, false)).await? {
-            Outcome::Redirect(location) if location == current => {
-                Outcome::Page(Box::new(error_404(site, false)))
-            }
-            outcome => outcome,
-        };
+        let missing = error_404(site, false);
+        let outcome = redirect_to(site, target, raw_query, viewer, &current, missing).await?;
         // `get_search_query()` reads `s` on the 404 page too.
         return Ok(match outcome {
             Outcome::Page(mut page) => {
@@ -3004,7 +3009,8 @@ async fn route(
         if let Some(post) = post.filter(|p| p.post_type == "attachment") {
             return attachment_page::outcome(site, post, raw_query, true).await;
         }
-        return redirect_to(site, attachment, raw_query, not_found(site, false)).await;
+        let missing = not_found(site, false);
+        return redirect_to(site, attachment, raw_query, viewer, &current, missing).await;
     }
     let feeds = (format, redirect.clone());
     if let Some(outcome) =
@@ -3032,25 +3038,15 @@ async fn route(
         },
     };
     // A slug's `error=404` feed that the guess found nothing for.
-    if let Some(format) = format.filter(|_| asks_404(query) && single.is_some()) {
-        return error_404_feed(site, None, raw_query, &current, format).await;
+    if let Some(format) = format.filter(|_| error && single.is_some()) {
+        return error_404_feed(site, None, format, explicit).await;
     }
     // `is_posts_page`: the page for posts, by `page_id` or `pagename`, is
     // the posts listed under its title.
     let posts_page = single
         .filter(|&(name, id, _)| name != "p" && site.posts_page() == Some(id))
         .map(|(name, id, _)| (name, id));
-    let listed;
-    let (single, query) = match posts_page {
-        Some(_) => {
-            let mut query = query.clone();
-            query.remove("page_id");
-            query.remove("pagename");
-            listed = query;
-            (None, &listed)
-        }
-        None => (single, query),
-    };
+    let single = single.filter(|_| posts_page.is_none());
     let single_requested = single.is_some();
     let with_comments =
         query.get("feed").is_some_and(|f| f.contains("comments-")) || flag("withcomments");
@@ -3075,24 +3071,34 @@ async fn route(
         let ids = posts_page.map(|(_, id)| id);
         let (page, found) = list(site, query, true, (post_query, terms), ids).await?;
         let mut page = posts_page_titled(site, page, posts_page, found.as_ref(), Paging::of(query));
-        if feed_404 {
+        if error {
             page.title = not_found(site, false).title;
         }
         // A paged query with nothing in it is a 404: a feed of no posts,
         // never of comments, titled as the 404 page.
         let missing = page.request.not_found && Paging::of(query).is_paged();
-        let comments = comments.filter(|_| !missing && !feed_404);
-        let missing = missing || feed_404 && asks_404(query);
+        let comments = comments.filter(|_| !missing && !error);
+        let missing = missing || explicit;
         let page = std::future::ready(Ok(page));
         return feed::outcome(site, page, comments, format, redirect, missing).await;
     }
     match single {
         Some((name, id, post_type)) => {
             // Slug lookups ran the hooks before deciding whether to guess a redirect.
-            let post = match name {
-                "p" | "page_id" => extensions::main_query::by_id(site, query, name, id).await?,
-                _ => site.db.post(id).await?,
+            let by_id = matches!(name, "p" | "page_id");
+            let post = if by_id {
+                extensions::main_query::by_id(site, query, name, id).await?
+            } else {
+                site.db.post(id).await?
             };
+            if by_id
+                && post.is_none()
+                && format.is_none()
+                && extensions::main_query::hooks(site).is_some()
+            {
+                let missing = not_found(site, false);
+                return redirect_to(site, target, raw_query, viewer, &current, missing).await;
+            }
             // `redirect_canonical()` keeps a redirect to a post the user can
             // see: published, or private and theirs to read.
             let readable = match &post {
@@ -3134,7 +3140,6 @@ async fn route(
                         .map(|_| past_pages_location(query, &link, raw_query, name));
                     // A `page` past the last that is no number.
                     let garbled = matches!(past, Some(None));
-                    let by_id = name == "p" || name == "page_id";
                     let redirect = found
                         .as_ref()
                         .and_then(elsewhere)
@@ -4003,51 +4008,52 @@ fn hides(post: &Post, feed: bool) -> bool {
             || matches!(post.post_type.as_str(), "post" | "page") && post.status != "auto-draft")
 }
 
-/// `error=404` on a feed of the post asked for by ID: a published post or
-/// page goes to its link, the other arguments kept and `feed=rss` as
-/// `feed=rss2`; at that link, or with no post, the 404 posts feed, which
-/// lists the post if it is a post.
+/// A 404 posts feed lists only a published post the main query returned.
 async fn error_404_feed(
-    site: &Arc<Site>,
+    site: &Site,
     found: Option<Post>,
-    raw_query: Option<&str>,
-    current: &str,
     format: feed::Format,
+    explicit: bool,
 ) -> Result<Outcome, DbError> {
-    let found = found.filter(|post| viewable(post, &["post", "page"]));
-    if let Some(post) = &found {
-        let query = rss2_query(raw_query);
-        let location = post_location(&site.permalink(post).await, post, Some(&query));
-        if location != current {
-            return Ok(Outcome::Redirect(location));
-        }
-    }
-    let mut page = match found.filter(|post| post.post_type == "post") {
+    let mut page = match found.filter(|post| viewable(post, &["post"])) {
         Some(post) => single_page(site, post, Paging::default()),
         None => missing_single(site),
     };
     page.title = not_found(site, false).title;
-    feed::outcome(site, std::future::ready(Ok(page)), None, format, None, true).await
+    feed::outcome(
+        site,
+        std::future::ready(Ok(page)),
+        None,
+        format,
+        None,
+        explicit,
+    )
+    .await
 }
 
-/// A redirect to the published post or page with `id`'s link, else `missing`.
+/// On a 404, `redirect_canonical()` reads the post by ID outside the main query.
 async fn redirect_to(
     site: &Arc<Site>,
     id: u64,
     raw_query: Option<&str>,
-    missing: Page,
+    viewer: Option<&Arc<viewer::Viewer>>,
+    current: &str,
+    mut missing: Page,
 ) -> Result<Outcome, DbError> {
-    let post = site.db.post(id).await?;
-    Ok(match post {
-        Some(post) if viewable(&post, &["post", "page"]) => {
-            let link = site.permalink(&post).await;
-            Outcome::Redirect(post_location(&link, &post, raw_query))
+    if let Some(post) = site.db.post(id).await? {
+        if matches!(post.post_type.as_str(), "post" | "page")
+            && (post.status == "publish" || viewer::private_readable(site, viewer, &post).await)
+        {
+            let link = site.permalink(&viewer::linked(&post)).await;
+            let location = post_location(&link, &post, raw_query);
+            if location != current {
+                return Ok(Outcome::Redirect(location));
+            }
+        } else {
+            missing.hidden = hides(&post, false);
         }
-        post => Outcome::Page(Box::new(Page {
-            hidden: post.is_some_and(|p| hides(&p, false)),
-            ..missing
-        })),
-    })
+    }
+    Ok(Outcome::Page(Box::new(missing)))
 }
 
 /// The `post_type` `WP::parse_request()` keeps: a publicly queryable one.
@@ -4081,15 +4087,69 @@ async fn by_slug(
 ) -> Result<Option<Slug>, DbError> {
     let var = |name| query.get(name).map(|v| v.trim()).filter(|v| !v.is_empty());
     let queryable = queryable_post_type(query);
+    let feed = query.get("feed").is_some_and(|f| !f.is_empty());
+    let feed_404 = feed && asks_404(query);
     // A post the user may not see is not found, as for a visitor.
     let visible = async |post: Option<Post>| match post {
         Some(post) if viewer::seen(site, viewer, &post).await != viewer::Seen::Hidden => Some(post),
         _ => None,
     };
-    let named = async |key: &str, name: &[u8], kind: &str| {
-        let name = String::from_utf8_lossy(name);
+    let (key, post_type, path) = if let Some(name) = var("name") {
+        ("name", "post", name)
+    } else if let Some(path) = var("pagename") {
+        ("pagename", "page", path)
+    } else if let Some(attachment) = ["subpost", "attachment"]
+        .iter()
+        .find_map(|k| query.get(*k).filter(|v| !v.is_empty()))
+    {
+        ("attachment", "attachment", attachment.as_str())
+    } else {
+        return Ok(None);
+    };
+    let name = if key == "name" {
+        sanitize_title_for_query(path.as_bytes())
+    } else {
+        sanitize_title_for_query(&hyscribe_phpser::wp_basename(path.as_bytes()))
+    };
+    let found = if feed_404 {
+        // The guess uses the slug even if the main query would find a row.
+        extensions::main_query::missing(site, query);
+        None
+    } else if key == "pagename" {
+        let parts = page_path(path);
+        // A queryable post type is not hierarchical: no page is found.
+        let pages = match queryable {
+            Some(_) => Vec::new(),
+            None => site.db.named_pages(&parts).await?,
+        };
+        let page = page_by_path(&parts, &pages);
+        // Search and date conditions filter the posts, not the page for posts.
+        if let Some(page) = page.filter(|p| site.posts_page() == Some(p.id)) {
+            return Ok(Some(Slug::Post((key, page.id, post_type))));
+        }
+        let post = match hooks {
+            Some(request) => {
+                let lookup = PostQuery {
+                    include: Some(vec![page.map_or(0, |p| p.id)]),
+                    post_types: vec!["page".into()],
+                    statuses_out: Some(Vec::new()),
+                    limit: 1,
+                    ..PostQuery::default()
+                };
+                extensions::main_query::one(site, request, query, key, lookup).await?
+            }
+            None => page.filter(|p| p.post_type == "page").cloned(),
+        };
+        narrowed(site, query, visible(post).await, viewer).await?
+    } else {
+        let name = String::from_utf8_lossy(&name);
+        let kind = if key == "attachment" {
+            "attachment"
+        } else {
+            queryable.unwrap_or("post")
+        };
         let attachment = kind == "attachment";
-        let found = match hooks {
+        let post = match hooks {
             Some(request) => {
                 let lookup = PostQuery {
                     names: vec![name.into_owned()],
@@ -4104,65 +4164,12 @@ async fn by_slug(
             None => site.db.post_by_name(&name).await?,
         };
         if attachment {
-            narrowed(site, query, found, None).await
+            narrowed(site, query, post, None).await?
         } else {
-            narrowed(site, query, visible(found).await, viewer).await
+            narrowed(site, query, visible(post).await, viewer).await?
         }
     };
-    let (key, post_type, found, name) = if let Some(name) = var("name") {
-        let name = sanitize_title_for_query(name.as_bytes());
-        let kind = queryable.unwrap_or("post");
-        let post = named("name", &name, kind).await?;
-        ("name", "post", post, name)
-    } else if let Some(path) = var("pagename") {
-        let parts = page_path(path);
-        let post = async {
-            // A queryable post type is not hierarchical: no page is found.
-            let pages = match queryable {
-                Some(_) => Vec::new(),
-                None => site.db.named_pages(&parts).await?,
-            };
-            // The page for posts lists the posts whatever its status; an
-            // attachment at the path is no page, whatever its status.
-            let page = page_by_path(&parts, &pages);
-            let post = match (page, hooks) {
-                (Some(p), _) if site.posts_page() == Some(p.id) => Some(p.clone()),
-                (page, Some(request)) => {
-                    let lookup = PostQuery {
-                        include: Some(vec![page.map_or(0, |p| p.id)]),
-                        post_types: vec!["page".into()],
-                        statuses_out: Some(Vec::new()),
-                        limit: 1,
-                        ..PostQuery::default()
-                    };
-                    let found =
-                        extensions::main_query::one(site, request, query, "pagename", lookup)
-                            .await?;
-                    visible(found).await
-                }
-                (page, None) => visible(page.filter(|p| p.post_type == "page").cloned()).await,
-            };
-            narrowed(site, query, post, viewer).await
-        };
-        let post = post.await?;
-        let name = sanitize_title_for_query(&hyscribe_phpser::wp_basename(path.as_bytes()));
-        ("pagename", "page", post, name)
-    } else if let Some(attachment) = ["subpost", "attachment"]
-        .iter()
-        .find_map(|k| query.get(*k).filter(|v| !v.is_empty()))
-    {
-        // get_posts() names the query after the attachment.
-        let name = sanitize_title_for_query(&hyscribe_phpser::wp_basename(attachment.as_bytes()));
-        let post = named("attachment", &name, "attachment").await?;
-        ("attachment", "attachment", post, name)
-    } else {
-        return Ok(None);
-    };
-    // A feed is a 404 only by `error=404`, which guesses even for a post
-    // found, and goes to the guess's feed.
-    let feed = query.get("feed").is_some_and(|f| !f.is_empty());
-    let feed_404 = feed && asks_404(query);
-    if let Some(post) = found.filter(|_| !feed_404) {
+    if let Some(post) = found {
         if post.post_type == "attachment" {
             return Ok(Some(Slug::Attachment(Box::new(post), key == "attachment")));
         }
@@ -4184,32 +4191,28 @@ async fn by_slug(
     let links = site.permalinks();
     let paged = date("page").filter(|&page| page > 1);
     let guess = if feed && !feed_404 || name.is_empty() || paged.is_some() && !links.pretty() {
-        Ok(None)
+        None
     } else {
         let name = String::from_utf8_lossy(&name);
         let parts = (date("year"), date("monthnum"), date("day"));
-        site.db.guess_post(&name, &post_types, parts).await
+        site.db.guess_post(&name, &post_types, parts).await?
     };
-    let link = match (&guess, paged) {
-        // `redirect_guess_404_permalink()` keeps the page asked for.
-        (Ok(Some(post)), Some(page)) => links.under(&site.permalink(post).await, &page.to_string()),
-        (Ok(Some(post)), None) => site.permalink(post).await,
-        _ => String::new(),
+    let Some(post) = guess else {
+        return Ok(Some(Slug::Post((key, 0, post_type))));
     };
-    guess.map(|guess| {
-        Some(match guess {
-            Some(post) if feed_404 => {
-                Slug::Moved(single_feed_location(site, raw_query, &post, true))
-            }
-            Some(post) => {
-                // `page` and `feed` go first, as `redirect_canonical()` drops them.
-                let mut drop = vec!["page", "feed"];
-                drop.extend(singular_args_but(id_var(&post)));
-                Slug::Moved(tack(&link, raw_query, &drop))
-            }
-            None => Slug::Post((key, 0, post_type)),
-        })
-    })
+    if feed_404 {
+        return Ok(Some(Slug::Moved(single_feed_location(
+            site, raw_query, &post, true,
+        ))));
+    }
+    // `redirect_guess_404_permalink()` keeps the page asked for.
+    let mut link = site.permalink(&post).await;
+    if let Some(page) = paged {
+        link = links.under(&link, &page.to_string());
+    }
+    let mut drop = vec!["page", "feed"];
+    drop.extend(singular_args_but(id_var(&post)));
+    Ok(Some(Slug::Moved(tack(&link, raw_query, &drop))))
 }
 
 /// `wp_old_slug_redirect()` for a 404 of the post `name`: where the post
@@ -4360,9 +4363,9 @@ fn single_feed_location(
 
 /// A post's link, where `redirect_canonical()` sends a request for it.
 fn post_location(link: &str, post: &Post, raw_query: Option<&str>) -> String {
-    // An extension's type's link names its post by slug, so no ID stays.
+    // Only a plain link that names its post by ID keeps that argument.
     let kept = match post.post_type.as_str() {
-        "post" | "page" | "attachment" => id_var(post),
+        "post" | "page" | "attachment" if link.contains('?') => id_var(post),
         _ => "",
     };
     tack(link, raw_query, &singular_args_but(kept))

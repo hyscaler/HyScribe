@@ -2609,18 +2609,20 @@ async fn an_outside_write_reloads_init_once_across_actions_and_views() {
         let acted = Acted::new(&mut write, |live| Ok::<_, ()>(make(live)), posting());
         stored(&acted.await.unwrap().request)
     };
+    let row = "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')";
     assert!(!page().await);
-    execute(
-        &config,
-        "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')",
-    )
-    .await;
+    execute(&config, row).await;
     std::fs::write(&stamp, "outside").unwrap();
-    assert!(action().await);
+    assert!(page().await);
     execute(&config, "DELETE FROM wp_ext_log").await;
     assert!(page().await);
     assert!(action().await);
-    assert!(page().await);
+    // The action's end counts as a write, so the next view loads again.
+    assert!(!page().await);
+    execute(&config, row).await;
+    assert!(!page().await);
+    std::fs::write(&stamp, "outside again").unwrap();
+    assert!(action().await);
     db.configure_cache(None);
 }
 

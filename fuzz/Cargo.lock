@@ -1329,6 +1329,7 @@ dependencies = [
  "hyscribe-model",
  "hyscribe-phpser",
  "hyscribe-render",
+ "hyscribe-sqlcheck",
  "tokio",
 ]
 

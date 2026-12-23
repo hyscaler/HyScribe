@@ -64,27 +64,6 @@ pub fn fired(hook: &str) -> bool {
     hooks::has_action(hook)
 }
 
-/// Options whose values are secrets: core's keys and salts, and the key
-/// `wp_salt()` keeps for a plugin's scheme.
-const SECRET_OPTIONS: [&str; 9] = [
-    "auth_key",
-    "secure_auth_key",
-    "logged_in_key",
-    "nonce_key",
-    "auth_salt",
-    "secure_auth_salt",
-    "logged_in_salt",
-    "nonce_salt",
-    "secret_key",
-];
-
-/// Whether the option `name` holds a secret, which no extension is handed.
-pub(crate) fn secret_option(name: &[u8]) -> bool {
-    SECRET_OPTIONS
-        .iter()
-        .any(|secret| name.eq_ignore_ascii_case(secret.as_bytes()))
-}
-
 /// Fields of a post, comment or user an action never hands an extension:
 /// secrets, and the commenter's and the user's address and the commenter's
 /// IP, which are personal.
@@ -128,7 +107,9 @@ fn withheld(value: Value, user: bool) -> Value {
 pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let text = |n: usize| args.get(n).and_then(Value::as_bytes).unwrap_or_default();
     let option = hooks::saved_option(hook, &args);
-    if option.is_some_and(secret_option) {
+    if let Some(name) = option
+        && hyscribe_sqlcheck::secret_option(std::str::from_utf8(name).ok()?)
+    {
         return None;
     }
     let key = text(2);
@@ -173,6 +154,22 @@ pub(crate) async fn fire<E: From<DbError>>(
 ) {
     let fire = async |w: &mut Write<'_>| {
         do_action(w, hook, args);
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
+}
+
+/// Runs the extension callbacks around a core user count update.
+pub(crate) async fn fire_between<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &'static str,
+    args: Vec<Value>,
+    priorities: (i32, i32),
+) {
+    let fire = async |w: &mut Write<'_>| {
+        in_write(w, move || {
+            hooks::do_action_between(hook, &args, priorities);
+        });
         Ok::<(), DbError>(())
     };
     steps.run(fire).await;

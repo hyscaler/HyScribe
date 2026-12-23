@@ -1112,3 +1112,85 @@ async fn a_listed_login_is_refused_by_the_registration() {
     })
     .await;
 }
+
+#[derive(Default)]
+struct CountHooks {
+    seen: std::sync::Mutex<Vec<String>>,
+    only_options: bool,
+}
+
+impl hyscribe_model::hooks::Dispatch for CountHooks {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "update_option_user_count"
+            || !self.only_options && matches!(hook, "user_register" | "deleted_user")
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        assert_eq!(hook, "update_option_user_count");
+        assert_eq!(args[2], text("user_count"));
+        self.seen.lock().unwrap().push(hook.into());
+    }
+
+    fn action_between(&self, hook: &str, args: &[Value], range: (i32, i32)) {
+        use crate::actions::{Job, run_in_firing_write};
+
+        assert!(matches!(hook, "user_register" | "deleted_user"));
+        if self.only_options {
+            assert!(args.is_empty());
+        } else {
+            assert!(args[0].to_int() > 1);
+            if hook == "user_register" {
+                assert_eq!(args[1].get_str("user_login"), Some(&text("oracle-count")));
+                assert!(args[1].get_str("user_pass").is_none());
+            }
+        }
+        let (send, recv) = std::sync::mpsc::channel();
+        let job: Job = Box::new(move |w| {
+            Box::pin(async move {
+                let count = get_option(w, "user_count").await.unwrap();
+                send.send(count.to_int()).unwrap();
+            })
+        });
+        assert!(run_in_firing_write(job).is_ok());
+        let count = recv.recv().unwrap();
+        let mut seen = self.seen.lock().unwrap();
+        seen.push(format!("{hook} {range:?} {count}"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_counts_run_at_ten_before_plugins_of_the_same_priority() {
+    use hyscribe_model::hooks::within;
+    use std::sync::Arc;
+
+    for only_options in [false, true] {
+        let hooks = Arc::new(CountHooks {
+            only_options,
+            ..CountHooks::default()
+        });
+        rolled_back(async |write| {
+            write.update_option("user_count", b"1").await.unwrap();
+            within(Some(hooks.clone()), async {
+                let id = insert_ok(write, new_user("oracle-count")).await;
+                assert!(wp_delete_user(write, id, None, &admin()).await.unwrap());
+            })
+            .await;
+        })
+        .await;
+        assert_eq!(
+            *hooks.seen.lock().unwrap(),
+            [
+                "user_register (-2147483648, 9) 1",
+                "update_option_user_count",
+                "user_register (10, 2147483647) 2",
+                "deleted_user (-2147483648, 9) 2",
+                "update_option_user_count",
+                "deleted_user (10, 2147483647) 1",
+            ]
+        );
+    }
+}

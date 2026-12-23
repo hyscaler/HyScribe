@@ -15,7 +15,7 @@ use crate::content::{get_the_content, replace_insecure_home_url};
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::{prepared, render};
 use crate::formatting::{contains, convert_chars, wptexturize};
-use crate::interactivity::{is_list, list};
+use crate::interactivity::list;
 use crate::shortcode::strip_shortcodes;
 use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
@@ -160,7 +160,7 @@ impl Renderer<'_> {
     }
 }
 
-/// A PHP list of block names, with `null` for free text. Keep the
+/// A PHP array of block names, with `null` for free text. Keep the
 /// original list if the answer is malformed or too large.
 fn filtered(hook: &str, names: Vec<Option<String>>) -> Vec<Option<String>> {
     if !has_filter(hook) {
@@ -176,7 +176,7 @@ fn filtered(hook: &str, names: Vec<Option<String>>) -> Vec<Option<String>> {
 
 fn block_names(answer: &Value) -> Option<Vec<Option<String>>> {
     let entries = answer.as_array()?;
-    if entries.len() > 256 || !is_list(entries) {
+    if entries.len() > 256 {
         return None;
     }
     let name = |(_, value): &(_, Value)| match value {

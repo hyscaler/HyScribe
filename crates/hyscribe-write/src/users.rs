@@ -15,7 +15,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_render::kses::{wp_kses_data, wp_kses_user_description};
 
-use crate::actions::{fire, fired};
+use crate::actions::{fire, fire_between, fired, redacted};
 use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
@@ -233,20 +233,14 @@ const PROFILE_UPDATE: &str = "profile_update";
 
 /// The raw fields given to `wp_insert_user()`, after the ID and, for
 /// an update, the previous user.
-async fn user_saved(
-    steps: &mut Steps<'_, '_, Error>,
-    hook: &str,
-    id: u64,
-    before: Option<Value>,
-    raw: Vec<(String, Value)>,
-) {
+fn saved_args(id: u64, before: Option<Value>, raw: Vec<(String, Value)>) -> Vec<Value> {
     let raw = raw
         .into_iter()
         .map(|(key, value)| (Key::String(key.into_bytes()), value));
     let mut args = vec![Value::Int(id.cast_signed())];
     args.extend(before);
     args.push(Value::Array(raw.collect()));
-    fire(steps, hook, args).await;
+    args
 }
 
 /// `get_userdata()` of the user `found` before an update, while an
@@ -449,12 +443,9 @@ async fn insert(
         steps.run(async |w| set_role(w, id, &role).await).await;
     }
     if old.is_none() {
-        update_user_count(steps).await;
-        if fired("user_register") {
-            user_saved(steps, "user_register", id, None, raw).await;
-        }
+        counted(steps, "user_register", || saved_args(id, None, raw)).await;
     } else if before.is_some() {
-        user_saved(steps, PROFILE_UPDATE, id, before, raw).await;
+        fire(steps, PROFILE_UPDATE, saved_args(id, before, raw)).await;
     }
     Ok(id)
 }
@@ -469,6 +460,25 @@ fn merge(mut meta: Vec<(String, Value)>, more: &[(String, Value)]) -> Vec<(Strin
         }
     }
     meta
+}
+
+/// Core registers `wp_maybe_update_user_counts` at 10 before plugins load.
+async fn counted(
+    steps: &mut Steps<'_, '_, Error>,
+    hook: &'static str,
+    args: impl FnOnce() -> Vec<Value>,
+) {
+    if !hyscribe_model::hooks::has_dispatch() {
+        return update_user_count(steps).await;
+    }
+    let args = if fired(hook) {
+        redacted(hook, args()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    fire_between(steps, hook, args.clone(), (i32::MIN, 9)).await;
+    update_user_count(steps).await;
+    fire_between(steps, hook, args, (10, i32::MAX)).await;
 }
 
 /// `wp_maybe_update_user_counts()` after a user is added or deleted: the
@@ -651,7 +661,7 @@ async fn rename(steps: &mut Steps<'_, '_, Error>, id: u64, login: &[u8]) -> Resu
         ("user_login".to_string(), Value::String(login.to_vec())),
     ];
     if before.is_some() {
-        user_saved(steps, PROFILE_UPDATE, id, before, raw).await;
+        fire(steps, PROFILE_UPDATE, saved_args(id, before, raw)).await;
     }
     Ok(true)
 }
@@ -907,10 +917,7 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
         .await;
     step!(steps, delete_user(id));
-    update_user_count(steps).await;
-    if fired("deleted_user") {
-        fire(steps, "deleted_user", args()).await;
-    }
+    counted(steps, "deleted_user", args).await;
     Ok(true)
 }
 

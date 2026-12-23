@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-23 Option access and save action order
+
+- Option save callbacks and `did_action()` use the same read grants. Secret options follow the database grant rules.
+- `update_option` fires before the row comparison. Adds and updates compare the row left by callbacks, including its autoload setting.
+- WordPress updates `user_count` inside `user_register` and `deleted_user`. HyScribe now runs the same callback at priority 10 before plugins at that priority.
+- Excerpts use the block names in filtered arrays regardless of their keys. Duotone SVG filters print after speculation rules and before plugins at priority 10.
+
 ## 2026-12-22: Extensions write a user only for a person who may edit them
 
 - `users::wp_update_user` and `users::update_login` answer `denied` unless the person acting may edit that user, themselves or any user with `edit_users`; a visitor never. The host checks it before it reads the user, so the answer does not tell whether they exist. PHP leaves this check to the plugin: a deliberate difference

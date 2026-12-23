@@ -2220,7 +2220,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(fired(early), None);
     assert_eq!(fired(all), None);
     // Each part from the first priority, and only those.
-    assert_eq!(request.0.did_action("template_redirect"), 4);
+    assert_eq!(request.0.did_action(0, "template_redirect"), 4);
     asked(&[("ext_map", "nope"), ("ext_late", "1")]);
     assert_eq!(fired(early), Some(Answer::NotFound));
     asked(&[("ext_map", "nope"), ("ext_late", "1")]);

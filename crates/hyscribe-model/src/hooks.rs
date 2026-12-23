@@ -33,6 +33,13 @@ pub trait Dispatch: Send + Sync {
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value;
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
     fn action(&self, hook: &str, args: &[Value]);
+    /// The inclusive priority range of an action split around a core callback.
+    /// Dispatchers without priorities run their callbacks at the default 10.
+    fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
+        if (from..=to).contains(&10) && self.attached(hook) {
+            self.action(hook, args);
+        }
+    }
     /// [`Dispatch::action`] of an action that prints: before the callbacks
     /// of each priority, `core( Some( $priority ) )` prints core's up to it,
     /// and `core( None )` the rest after the last; what all print, in order.
@@ -494,6 +501,14 @@ pub fn do_action(hook: &str, args: &[&dyn Any]) {
         .collect::<Option<Vec<_>>>();
     if let (Some(dispatch), Some(given)) = (attached(hook), given) {
         dispatch.action(hook, &given);
+    }
+}
+
+/// One part of an action with a core callback. The first part counts the
+/// action even when only the nested hooks have listeners.
+pub fn do_action_between(hook: &str, args: &[Value], priorities: (i32, i32)) {
+    if let Some(dispatch) = current() {
+        dispatch.action_between(hook, args, priorities);
     }
 }
 

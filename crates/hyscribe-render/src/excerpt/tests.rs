@@ -219,7 +219,7 @@ fn a_cut_off_footnote_marker_is_kept() {
 
 /// `excerpt_allowed_blocks` and its wrapper twin: the list an extension
 /// answers is taken, and the original kept when the answer is no list of
-/// names, is past 256 entries, is keyed or is not UTF-8.
+/// names, is past 256 entries or is not UTF-8.
 #[test]
 fn an_extension_filters_the_block_names() {
     use hyscribe_phpser::{Key, Value};
@@ -247,8 +247,33 @@ fn an_extension_filters_the_block_names() {
     assert_eq!(answered(items(vec![Value::Int(1)])), names);
     assert_eq!(answered(items(vec![string(&[0xff])])), names);
     let keyed = Value::Array(vec![(Key::Int(1), string(b"core/b"))]);
-    assert_eq!(answered(keyed), names);
+    assert_eq!(answered(keyed), [Some("core/b".to_string())]);
+    let malformed = Value::Array(vec![(Key::Int(1), Value::Int(1))]);
+    assert_eq!(answered(malformed), names);
     let many = |count: usize| items(vec![Value::Null; count]);
     assert_eq!(answered(many(256)).len(), 256);
     assert_eq!(answered(many(257)), names);
+}
+
+#[test]
+fn excerpt_filters_use_the_values_of_sparse_and_associative_arrays() {
+    use hyscribe_phpser::{Key, Value};
+
+    for hook in ["excerpt_allowed_wrapper_blocks", "excerpt_allowed_blocks"] {
+        let answer = Value::Array(vec![
+            (Key::Int(0), Value::Null),
+            (Key::Int(2), Value::String(b"core/group".to_vec())),
+            (
+                Key::String(b"keep".to_vec()),
+                Value::String(b"core/list".to_vec()),
+            ),
+        ]);
+        let (kept, _) = hyscribe_testkit::hooks::recorded(&[(hook, answer)], || {
+            super::filtered(hook, vec![Some("core/column".into())])
+        });
+        assert_eq!(
+            kept,
+            [None, Some("core/group".into()), Some("core/list".into())]
+        );
+    }
 }

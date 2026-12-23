@@ -26,6 +26,7 @@ pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let core = vec![
         Core::late(0, || playlist_templates(assets)),
         Core::at(10, || speculation_rules(site, &siteurl)),
+        Core::at(10, || assets.footer.clone()),
         Core::late(10, || block_markup(site, &siteurl, assets, false)),
         Core::at(20, || footer_scripts(site, assets)),
         Core::late(20, || a11y_container(site, &siteurl, assets)),
@@ -81,6 +82,7 @@ pub(crate) fn footer_actions(
     classic: bool,
 ) -> Vec<u8> {
     let mut out = speculation_rules(site, siteurl);
+    out.extend_from_slice(&assets.footer);
     out.extend(block_markup(site, siteurl, assets, classic));
     out
 }
@@ -88,17 +90,16 @@ pub(crate) fn footer_actions(
 /// The callbacks added after plugins load, at priority 10.
 fn block_markup(site: &dyn Site, siteurl: &str, assets: &Assets, classic: bool) -> Vec<u8> {
     let (registry, queue, imports) = page_modules(site, siteurl, &assets.modules);
-    let mut out = assets.footer.clone();
     let modules = Modules {
         registry: &registry,
         queue: &queue,
         imports: &imports,
     };
-    out.extend(if classic {
+    let mut out = if classic {
         modules.all()
     } else {
         modules.footer()
-    });
+    };
     out.extend(modules.data(&assets.config, &assets.state));
     let overlay = assets.overlay.as_deref().unwrap_or_default();
     if assets.overlay_first {
@@ -441,6 +442,51 @@ mod tests {
         assert!(scripts.contains("/wp-playlist.min.js"), "{scripts}");
         let ajax = r#"{"ajax":{"url":"/wp/hs-admin/admin-ajax.php"}}"#;
         assert!(scripts.contains(ajax), "{scripts}");
+    }
+
+    struct Plugin;
+
+    impl hyscribe_model::hooks::Dispatch for Plugin {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "wp_footer"
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn printing(
+            &self,
+            _: &str,
+            _: &[Value],
+            core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+        ) -> Vec<u8> {
+            assert!(core(Some(9)).is_empty());
+            let mut out = core(Some(10));
+            out.extend_from_slice(b"[plugin]");
+            out.extend(core(None));
+            out
+        }
+    }
+
+    #[test]
+    fn duotone_prints_before_plugins_at_ten_and_the_overlay_after() {
+        use hyscribe_model::hooks::{Dispatch, scoped};
+        use std::sync::Arc;
+
+        let plugin: Arc<dyn Dispatch> = Arc::new(Plugin);
+        let assets = Assets {
+            footer: b"<svg/>".to_vec(),
+            overlay: Some(b"[overlay]".to_vec()),
+            ..Assets::default()
+        };
+        let actual = scoped(&plugin, || wp_footer(&Child, &assets));
+        let mut expected = speculation_rules(&Child, &siteurl(&Child));
+        expected.extend_from_slice(b"<svg/>[plugin][overlay]");
+        expected.extend(footer_scripts(&Child, &assets));
+        assert_eq!(actual, expected);
     }
 
     #[test]

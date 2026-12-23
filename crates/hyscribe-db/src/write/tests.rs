@@ -1046,6 +1046,14 @@ async fn writes_options() {
         json(&mut write, OPTION, id).await,
         r#"["hyscribe_test", "a ✓", "off"]"#
     );
+    assert_eq!(
+        write.option_for_update("HYSCRIBE_TEST").await.unwrap(),
+        Some((name.into(), "a ✓".as_bytes().to_vec(), "off".into()))
+    );
+    assert_eq!(
+        write.option_for_update("hyscribe_none").await.unwrap(),
+        None
+    );
     // Adding it again replaces it, in the same row.
     assert_eq!(write.add_option(name, b"b", "on").await.unwrap(), 2);
     assert_eq!(

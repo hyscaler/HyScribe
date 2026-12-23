@@ -193,6 +193,13 @@ pub(crate) enum Fired {
     Step,
 }
 
+/// Option actions count only for readers, even on a hook shared by all options.
+#[derive(Default)]
+struct ActionCount {
+    shared: u32,
+    readers: BTreeMap<usize, u32>,
+}
+
 /// The request's state, which the stores reach through a weak reference.
 pub(crate) struct Shared {
     engine: wasmtime::Engine,
@@ -205,7 +212,7 @@ pub(crate) struct Shared {
     renders: Vec<Mutex<Instance>>,
     ledgers: Vec<Mutex<Ledger>>,
     current: Mutex<Vec<String>>,
-    did: Mutex<BTreeMap<String, u32>>,
+    did: Mutex<BTreeMap<String, ActionCount>>,
     reports: Mutex<Vec<Report>>,
     /// `wp_unique_id()`'s count.
     unique: Mutex<u64>,
@@ -369,7 +376,7 @@ impl Request {
 
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
     pub fn action(&self, hook: &str, args: &[Value]) {
-        *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+        self.0.count_action(hook, args);
         self.0
             .fire(hook, self.0.chain(hook), &mut args.to_vec(), Fired::Action);
     }
@@ -384,7 +391,7 @@ impl Request {
         args: &[Value],
         core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
     ) -> Vec<u8> {
-        *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+        self.0.count_action(hook, args);
         let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
         let mut printed = Vec::new();
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
@@ -538,7 +545,7 @@ impl Request {
     /// from `i32::MIN` counts it as done.
     pub fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
         if from == i32::MIN {
-            *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+            self.0.count_action(hook, args);
         }
         let within = |entry: &&(usize, usize)| {
             let priority = self.0.extensions.hook(**entry).map(|h| h.priority);
@@ -821,6 +828,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn action(&self, hook: &str, args: &[Value]) {
         Request::action(self, hook, args);
+    }
+
+    fn action_between(&self, hook: &str, args: &[Value], priorities: (i32, i32)) {
+        Request::action_between(self, hook, args, priorities);
     }
 
     fn filtering(
@@ -1205,8 +1216,26 @@ impl Shared {
     }
 
     /// `did_action( $hook )`.
-    pub(crate) fn did_action(&self, hook: &str) -> u32 {
-        lock(&self.did).get(hook).copied().unwrap_or_default()
+    pub(crate) fn did_action(&self, ext: usize, hook: &str) -> u32 {
+        let did = lock(&self.did);
+        let Some(count) = did.get(hook) else {
+            return 0;
+        };
+        count.readers.get(&ext).copied().unwrap_or(count.shared)
+    }
+
+    fn count_action(&self, hook: &str, args: &[Value]) {
+        let mut did = lock(&self.did);
+        let count = did.entry(hook.to_string()).or_default();
+        if hyscribe_model::hooks::saved_option(hook, args).is_none() {
+            count.shared += 1;
+            return;
+        }
+        for (ext, extension) in self.extensions.list.iter().enumerate() {
+            if told(&extension.grants, hook, args).is_some() {
+                *count.readers.entry(ext).or_default() += 1;
+            }
+        }
     }
 
     /// The extension's ledger, as it stands.

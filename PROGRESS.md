@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Current phase
 
@@ -306,6 +306,8 @@ The releases and what works today: [docs/ROADMAP.md](docs/ROADMAP.md).
 Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 caught, 21 unviable, none missed. `hyscribe-service` and `hyscribe` after the service commands: 90 mutants, none missed.
 
 ## Recently done
+
+Extensions see option save actions and their counts only for options they can read. A callback can change the row before a save, and only a write that changes it fires the final actions. Registration and deletion update the user count at priority 10. Excerpt filters accept sparse and associative arrays, and duotone filters print before plugins at priority 10.
 
 Active plugins' `[comments] private_types` apply inside a write to admin comment counts, the replies checked when moving a comment and the page of a new comment. As in WordPress 7.2, the moderation email includes all held comments in its count.
 

@@ -792,3 +792,19 @@ fn a_save_action_names_its_option() {
         assert_eq!(saved_option(hook, &args), None, "{hook}");
     }
 }
+
+#[test]
+fn ordinary_callbacks_run_once_at_ten_when_an_action_is_split() {
+    let (log, dispatch) = fixed(Value::Null);
+    do_action_between("user_register", &[], (i32::MIN, i32::MAX));
+    scoped(&dispatch, || {
+        do_action_between("user_register", &[], (i32::MIN, 9));
+        do_action_between("user_register", &[Value::Int(2)], (10, 10));
+        do_action_between("user_register", &[], (11, i32::MAX));
+        do_action_between("unattached", &[], (10, 10));
+    });
+    assert_eq!(
+        seen(&log),
+        [("user_register".into(), Value::Null, vec![Value::Int(2)])]
+    );
+}

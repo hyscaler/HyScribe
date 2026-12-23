@@ -4236,7 +4236,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.current()),))
             },
             func_wrap "did-action" => |cx: Cx<'_>, (hook,): (String,)| {
-                Ok((cx.data().live().map_or(0, |(_, shared, _)| shared.did_action(&hook)),))
+                Ok((cx.data().live().map_or(0, |(_, shared, me)| shared.did_action(me, &hook)),))
             },
         }),
         interface!(linker, "options", 0, {

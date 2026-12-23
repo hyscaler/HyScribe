@@ -177,7 +177,11 @@ pub(crate) async fn add_named(
     if fired("add_option") {
         do_action(write, "add_option", args());
     }
+    let row = write.option_for_update(name).await?;
     write.add_option(name, &serialized, autoload).await?;
+    if row.is_some_and(|(key, raw, load)| key == name && raw == serialized && load == autoload) {
+        return Ok(false);
+    }
     for hook in [format!("add_option_{name}"), "added_option".into()] {
         if fired(&hook) {
             do_action(write, &hook, args());
@@ -208,36 +212,35 @@ pub async fn update_option(
         return add_option(write, name, value, autoload).await;
     }
     let serialized = stored_bytes(value);
-    let raw = write.option_value(name).await?;
-    let current = write.option_autoload(name).await?.unwrap_or_default();
-    let new = match autoload {
-        None if !AUTOMATIC.contains(&current.as_str()) => current.as_str(),
-        _ => autoload_value(&serialized, autoload),
-    };
-    let changed = raw.as_deref() != Some(&serialized[..]) || new != current;
     let option = || Value::String(name.as_bytes().to_vec());
-    if changed && fired("update_option") {
+    if fired("update_option") {
         do_action(
             write,
             "update_option",
             vec![option(), old.clone(), value.clone()],
         );
     }
-    if new == current.as_str() {
-        write.update_option(name, &serialized).await?;
+    let (_, raw, current) = write.option_for_update(name).await?.unwrap_or_default();
+    let new = match autoload {
+        None if !AUTOMATIC.contains(&current.as_str()) => current.as_str(),
+        _ => autoload_value(&serialized, autoload),
+    };
+    let matched = if new == current {
+        write.update_option(name, &serialized).await?
     } else {
-        write.update_option_autoload(name, &serialized, new).await?;
+        write.update_option_autoload(name, &serialized, new).await?
+    };
+    if matched == 0 || raw == serialized && new == current {
+        return Ok(false);
     }
-    if changed {
-        let hook = format!("update_option_{name}");
-        if fired(&hook) {
-            do_action(write, &hook, vec![old.clone(), value.clone(), option()]);
-        }
-        if fired("updated_option") {
-            do_action(write, "updated_option", vec![option(), old, value.clone()]);
-        }
+    let hook = format!("update_option_{name}");
+    if fired(&hook) {
+        do_action(write, &hook, vec![old.clone(), value.clone(), option()]);
     }
-    Ok(changed)
+    if fired("updated_option") {
+        do_action(write, "updated_option", vec![option(), old, value.clone()]);
+    }
+    Ok(true)
 }
 
 /// `delete_option( $name )`: false for a missing option.

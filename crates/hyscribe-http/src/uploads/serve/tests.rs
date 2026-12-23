@@ -157,10 +157,8 @@ async fn uploads_are_served_never_run() {
 use crate::uploads::store::Store;
 use hyscribe_storage::memory::{Call, Memory};
 
-/// The bucket tests share the reading permits, so they take turns.
-pub(in crate::uploads) static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// The tests that serve uploads share the reading permits, so they take turns.
+/// The tests that serve uploads or a bucket share the reading permits, so they
+/// take turns.
 pub(crate) static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A site serving a bucket of `store`, its files public at `public`.

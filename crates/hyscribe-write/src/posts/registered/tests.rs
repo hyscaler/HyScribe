@@ -482,6 +482,7 @@ async fn a_publish_counts_the_terms_of_each_taxonomy_of_the_type() {
         hierarchical: false,
         object_types: vec!["ext_item".into()],
         counter: counter.map(Into::into),
+        default_term: false,
     };
     let (first, second, empty) = (
         kind("ext_first", Some("count_first")),

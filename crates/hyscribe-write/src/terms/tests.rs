@@ -679,6 +679,7 @@ async fn deletes_a_registered_terms_for_its_default_term() {
                 hierarchical: false,
                 object_types: vec!["post".into()],
                 default_term: configured,
+                counter: None,
             };
             let args = TermArgs::default();
             let acme = wp_insert_term(write, &own, b"Acme", &args).await.unwrap();
@@ -757,6 +758,7 @@ async fn a_count_callback_that_faults_fails_the_write() {
                 hierarchical: false,
                 object_types: vec!["post".into()],
                 counter: Some("ext_faults".into()),
+                default_term: false,
             };
             let red = [TermRef::Text(b"Red")];
             let set = wp_set_object_terms(write, 1, &red, &faulty, false).await;
@@ -781,6 +783,7 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
                 hierarchical: false,
                 object_types: vec!["post".into()],
                 counter: counter.map(Into::into),
+                default_term: false,
             };
             let told = |seen: &Counts| seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let red = [TermRef::Text(b"Red")];

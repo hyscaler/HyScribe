@@ -98,14 +98,22 @@ impl Pattern {
     /// The captures of a match at the start of `input`, the whole match
     /// first.
     pub fn captures(&self, input: &[u8]) -> Option<Captures> {
+        self.captures_within(input, MAX_STEPS).0
+    }
+
+    /// [`Pattern::captures`] giving up past `limit` steps (at most the
+    /// pattern's own limit), and the steps it took, so a caller can bound
+    /// the work of many patterns together.
+    pub fn captures_within(&self, input: &[u8], limit: usize) -> (Option<Captures>, usize) {
         let mut run = Run {
             input,
             captures: vec![None; self.groups + 1],
             depth: 0,
             steps: 0,
+            limit: limit.min(MAX_STEPS),
         };
-        run.sequence(&self.items, 0, &mut |_, _| true)
-            .then_some(run.captures)
+        let found = run.sequence(&self.items, 0, &mut |_, _| true);
+        (found.then_some(run.captures), run.steps)
     }
 }
 
@@ -312,13 +320,14 @@ struct Run<'a> {
     captures: Captures,
     depth: usize,
     steps: usize,
+    limit: usize,
 }
 
 impl<'a> Run<'a> {
     /// `step` one level deeper, or no match past the limits.
     fn deeper(&mut self, step: impl FnOnce(&mut Self) -> bool) -> bool {
         self.steps += 1;
-        if self.depth >= MAX_DEPTH || self.steps > MAX_STEPS {
+        if self.depth >= MAX_DEPTH || self.steps > self.limit {
             return false;
         }
         self.depth += 1;
@@ -591,6 +600,20 @@ mod tests {
         let last = (MAX_STEPS - 6) / 2;
         assert!(pattern.captures(input(last).as_bytes()).is_some());
         assert_eq!(pattern.captures(input(last + 1).as_bytes()), None);
+    }
+
+    #[test]
+    fn matching_reports_its_steps_and_stops_at_a_given_limit() {
+        let pattern = Pattern::new("x?.*?(?:b)").unwrap();
+        let input = format!("{}b", "a".repeat(10));
+        let (found, steps) = pattern.captures_within(input.as_bytes(), MAX_STEPS);
+        assert!(found.is_some());
+        assert_eq!(steps, 26);
+        let (found, steps) = pattern.captures_within(input.as_bytes(), 25);
+        assert!(found.is_none());
+        assert!(steps > 25);
+        let (found, _) = pattern.captures_within(input.as_bytes(), usize::MAX);
+        assert!(found.is_some());
     }
 
     /// PCRE gives up past its limits, and `preg_match()` returns false.

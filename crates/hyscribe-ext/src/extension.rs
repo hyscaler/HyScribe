@@ -601,6 +601,7 @@ impl Prepared {
             exports,
             registered: Registrations {
                 block_templates,
+                query_var_names: HashSet::new(),
                 ..state.registered
             },
             block_types,

@@ -1703,13 +1703,14 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 write.savepoint().await?;
-                let changed = refused(update_login(write, id, &login).await)?;
-                if changed == Ok(true)
-                    && let Err(err) = sessions.destroy_all(id)
-                {
-                    write.rollback_to().await?;
-                    return Ok(Err(err));
-                }
+                let end = || sessions.destroy_all(id);
+                let changed = match update_login(write, id, &login, end).await {
+                    Err(hyscribe_write::Error::Sessions(err)) => {
+                        write.rollback_to().await?;
+                        return Ok(Err(err));
+                    }
+                    done => refused(done)?,
+                };
                 write.release().await?;
                 Ok::<_, hyscribe_write::Error>(Ok(changed.map(|_| id)))
             })

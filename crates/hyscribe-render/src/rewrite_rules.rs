@@ -356,6 +356,37 @@ fn preg_index(n: usize) -> String {
 }
 
 impl Rewrite<'_> {
+    /// `str_replace( $this->rewritecode, $replacements, $subject )` in one
+    /// pass: each `%tag%` the rewrite knows is replaced wherever it sits,
+    /// after a stray `%` or a multi-byte character too.
+    fn replace(&self, subject: &str, query: bool) -> String {
+        let mut out = String::with_capacity(subject.len());
+        let mut at = 0;
+        while let Some(start) = subject.get(at..).and_then(|s| s.find('%')) {
+            let start = at + start;
+            out.push_str(subject.get(at..start).unwrap_or_default());
+            let close = subject
+                .get(start + 1..)
+                .and_then(|s| s.find('%'))
+                .map(|i| start + 1 + i);
+            let known = close
+                .and_then(|end| subject.get(start..=end))
+                .and_then(|tag| self.tags.get(tag));
+            match (close, known) {
+                (Some(end), Some((regex, var))) => {
+                    out.push_str(if query { var } else { regex });
+                    at = end + 1;
+                }
+                _ => {
+                    out.push('%');
+                    at = start + 1;
+                }
+            }
+        }
+        out.push_str(subject.get(at..).unwrap_or_default());
+        out
+    }
+
     /// `generate_rewrite_rules()`, without endpoints (none are registered).
     fn generate(&self, structure: &str, mask: Mask) -> Rules {
         let (paged, for_comments, walk_dirs) = (mask.paged, mask.forcomments, mask.walk_dirs);
@@ -366,8 +397,11 @@ impl Rewrite<'_> {
         let mut queries: Vec<String> = Vec::new();
         for (i, token) in tokens(structure).into_iter().enumerate() {
             let previous = queries.last().map(|q| format!("{q}&")).unwrap_or_default();
-            let var = self.tags.get(token).map_or(token, |(_, var)| var.as_str());
-            queries.push(format!("{previous}{var}{}", preg_index(i + 1)));
+            queries.push(format!(
+                "{previous}{}{}",
+                self.replace(token, true),
+                preg_index(i + 1)
+            ));
         }
         let rest = if front == "/" || front.is_empty() {
             structure.to_string()
@@ -384,16 +418,8 @@ impl Rewrite<'_> {
         let mut path = front.trim_start_matches('/').to_string();
         for dir in dirs {
             path = format!("{path}{dir}/").trim_start_matches('/').to_string();
-            // Look up only the tags in this path. A shop can have a
-            // thousand other tags, one for each product attribute.
-            let tags = tokens(&path);
-            let num_toks = tags.len();
-            let mut regex = path.clone();
-            for tag in tags {
-                if let Some((pattern, _)) = self.tags.get(tag) {
-                    regex = regex.replace(tag, pattern);
-                }
-            }
+            let mut regex = self.replace(&path, false);
+            let num_toks = tokens(&path).len();
             let query = num_toks
                 .checked_sub(1)
                 .and_then(|i| queries.get(i))
@@ -776,6 +802,58 @@ mod tests {
             status: status.into(),
             ..Post::default()
         }
+    }
+
+    /// Expected values read from `WP_Rewrite::generate_rewrite_rules()`:
+    /// `str_replace` over the whole path and over each `%.+?%` token.
+    #[test]
+    fn stray_percent_signs_leave_tags_replaced() {
+        let post = |structure: &str, regex: &str, want: &str| {
+            let made = rules(&Settings {
+                structure,
+                ..Settings::default()
+            });
+            assert_eq!(query(&made, regex), Some(want), "{structure}");
+        };
+        post(
+            "/50%/%postname%/",
+            "50%/([^/]+)(?:/([0-9]+))?/?$",
+            "index.php?%/%$matches[1]&page=$matches[2]",
+        );
+        post(
+            "/%%postname%/",
+            "%([^/]+)(?:/([0-9]+))?/?$",
+            "index.php?%name=$matches[1]&page=$matches[2]",
+        );
+        post(
+            "/%\u{e9}/%postname%/",
+            "%\u{e9}/([^/]+)(?:/([0-9]+))?/?$",
+            "index.php?%\u{e9}/%$matches[1]&page=$matches[2]",
+        );
+        let made = rules(&Settings {
+            structure: "/%postname%/",
+            category_base: "%e3%82%ab",
+            ..Settings::default()
+        });
+        assert_eq!(
+            query(&made, "%e3%82%ab/(.+?)/?$"),
+            Some("index.php?%e3%$matches[1]&%ab/%$matches[2]")
+        );
+    }
+
+    #[test]
+    fn replacing_tags_keeps_a_lone_percent_and_the_text_after_it() {
+        let made = Rewrite {
+            tags: HashMap::from([("%a%".to_string(), ("(A)".to_string(), "a=".to_string()))]),
+            page_on_front: "",
+            types: Vec::new(),
+        };
+        assert_eq!(made.replace("%a%x%a%", false), "(A)x(A)");
+        assert_eq!(made.replace("%a%x%a%", true), "a=xa=");
+        assert_eq!(made.replace("x%%a%y%", false), "x%(A)y%");
+        assert_eq!(made.replace("%\u{e9}%a%", false), "%\u{e9}(A)");
+        assert_eq!(made.replace("%", false), "%");
+        assert_eq!(made.replace("%%", false), "%%");
     }
 
     #[test]

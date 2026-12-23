@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::{Site, lossy, page_exists};
 use hyscribe_db::DbError;
 use hyscribe_ext::Rewritten;
-use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
+use hyscribe_phpser::{Captures, Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::Permalinks;
 pub(crate) use hyscribe_render::rewrite_rules::{
     AddedRule, Registered, Settings, page_by_path, page_by_path_of, page_path, rules,
@@ -70,6 +70,37 @@ pub(crate) struct Rewriter {
     pub(crate) post_types: Vec<PostType>,
     pub(crate) taxonomies: Vec<Taxonomy>,
     taxonomy_positions: HashMap<String, usize>,
+    /// The regexes the extensions wrote themselves, whose matching shares
+    /// one budget of steps in a request.
+    added: HashSet<String>,
+}
+
+/// The steps the extensions' own rules may take together matching one
+/// request: past it they match nothing, as a pattern past its own limit
+/// matches nothing, and core's rules go on.
+const ADDED_RULE_STEPS: usize = 1_000_000;
+
+/// The captures of the first of `raw` and `decoded` that `pattern` matches,
+/// each with the subject it matched. A pattern the extensions wrote spends
+/// from `budget`.
+fn first_match<'a>(
+    pattern: &Pattern,
+    own: bool,
+    budget: &mut usize,
+    subjects: [&'a [u8]; 2],
+) -> Option<(&'a [u8], Captures)> {
+    if own && *budget == 0 {
+        return None;
+    }
+    subjects.into_iter().find_map(|subject| {
+        let (found, steps) = if own {
+            pattern.captures_within(subject, *budget)
+        } else {
+            (pattern.captures(subject), 0)
+        };
+        *budget = budget.saturating_sub(steps);
+        found.map(|captures| (subject, captures))
+    })
 }
 
 /// The rule of the random base (`random/?$`), which `random_rewrite_rules()`
@@ -97,7 +128,9 @@ impl Rewriter {
             match registered {
                 Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
                 Registered::Taxonomy(taxonomy) => rewriter.add_taxonomy(taxonomy.clone()),
-                Registered::Rule(_) => {}
+                Registered::Rule(rule) => {
+                    rewriter.added.insert(rule.regex.clone());
+                }
             }
         }
         rewriter
@@ -288,6 +321,7 @@ pub(crate) async fn parse_request(
     let empty = |s: &str| s.is_empty() || s == "0";
     if !empty(&requested_path) {
         let mut request_match = requested_path.clone();
+        let mut budget = ADDED_RULE_STEPS;
         for (regex, pattern, query) in &rewriter.rules {
             if !requested_file.is_empty()
                 && regex.starts_with(&requested_file)
@@ -297,10 +331,8 @@ pub(crate) async fn parse_request(
             }
             let raw = request_match.as_bytes();
             let decoded = urldecode(raw);
-            let Some((subject, captures)) = pattern
-                .captures(raw)
-                .map(|c| (raw, c))
-                .or_else(|| pattern.captures(&decoded).map(|c| (&decoded[..], c)))
+            let own = rewriter.added.contains(regex);
+            let Some((subject, captures)) = first_match(pattern, own, &mut budget, [raw, &decoded])
             else {
                 continue;
             };
@@ -754,6 +786,30 @@ mod tests {
             setups += 1;
         }
         assert_eq!(setups, 2);
+    }
+
+    #[test]
+    fn the_extensions_rules_share_one_budget_of_steps() {
+        let subject = "a".repeat(28);
+        let subjects = [subject.as_bytes(); 2];
+        let ordinary = Pattern::new("a+$").unwrap();
+        let mut budget = ADDED_RULE_STEPS;
+        let (matched, captures) = first_match(&ordinary, true, &mut budget, subjects).unwrap();
+        assert_eq!((matched, captures[0]), (subject.as_bytes(), Some((0, 28))));
+        assert!(budget > ADDED_RULE_STEPS - 1000);
+        // A thousand patterns that backtrack to their limits take it all.
+        let mut spent = Vec::new();
+        for n in 0..1024 {
+            let pattern = Pattern::new(&format!("(a+)+b{n}")).unwrap();
+            assert!(first_match(&pattern, true, &mut budget, subjects).is_none());
+            spent.push(budget);
+        }
+        assert_eq!(spent[1023], 0);
+        assert!(spent[0] < ADDED_RULE_STEPS - 1000);
+        // Past it their rules match nothing, even a plain one; core's go on.
+        assert!(first_match(&ordinary, true, &mut budget, subjects).is_none());
+        assert!(first_match(&ordinary, false, &mut budget, subjects).is_some());
+        assert_eq!(budget, 0);
     }
 
     #[test]

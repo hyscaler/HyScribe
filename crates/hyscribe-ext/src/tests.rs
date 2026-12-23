@@ -2016,6 +2016,8 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         "ext_life",
     ];
     assert_eq!(extension.query_vars(), added);
+    // The names that kept them apart while `init` ran are not kept.
+    assert!(extension.registered.query_var_names.is_empty());
     let size = |name: &str, width, height, crop| AddedSize {
         name: name.into(),
         width,

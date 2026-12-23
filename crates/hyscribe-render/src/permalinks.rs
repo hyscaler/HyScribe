@@ -956,8 +956,10 @@ fn strip_paging(request: &str) -> &str {
         .unwrap_or(request)
 }
 
-/// `preg_match_all( '/%.+?%/' )`: the tags of a structure.
+/// `preg_match_all( '/%.+?%/' )`: the tags of a structure. PCRE reads
+/// bytes and its `.` is any byte but a newline.
 pub fn tokens(structure: &str) -> Vec<&str> {
+    let bytes = structure.as_bytes();
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(start) = structure
@@ -965,15 +967,20 @@ pub fn tokens(structure: &str) -> Vec<&str> {
         .and_then(|s| s.find('%'))
         .map(|i| i + at)
     {
-        let Some(end) = structure
-            .get(start + 2..)
-            .and_then(|s| s.find('%'))
-            .map(|i| i + start + 3)
-        else {
-            break;
-        };
-        found.extend(structure.get(start..end));
-        at = end;
+        let end = bytes
+            .iter()
+            .enumerate()
+            .skip(start + 1)
+            .take_while(|(_, b)| **b != b'\n')
+            .find(|(i, b)| **b == b'%' && *i > start + 1)
+            .map(|(i, _)| i);
+        match end {
+            Some(end) => {
+                found.extend(structure.get(start..=end));
+                at = end + 1;
+            }
+            None => at = start + 1,
+        }
     }
     found
 }

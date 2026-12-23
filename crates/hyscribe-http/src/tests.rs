@@ -2883,6 +2883,34 @@ async fn sitemaps_and_robots_follow_blog_public() {
     );
 }
 
+/// An extension's `robots_txt` answer is what the file says, followed by
+/// the sitemap line core adds at priority one; an answer past 64 KiB leaves
+/// core's file.
+#[tokio::test(flavor = "multi_thread")]
+async fn robots_txt_takes_the_filtered_answer() {
+    let site = oracle_site().await;
+    let plain = sitemaps::robots(&site);
+    let tail = "\nSitemap: ";
+    let line = String::from_utf8(plain.clone())
+        .unwrap()
+        .split_once(tail)
+        .map(|(_, rest)| format!("{tail}{rest}"))
+        .unwrap();
+    let (answered, _) = hyscribe_testkit::hooks::recorded(
+        &[("robots_txt", Value::String(b"Custom\n".to_vec()))],
+        || sitemaps::robots(&site),
+    );
+    assert_eq!(
+        String::from_utf8(answered).unwrap(),
+        format!("Custom\n{line}")
+    );
+    let (oversized, _) = hyscribe_testkit::hooks::recorded(
+        &[("robots_txt", Value::String(vec![b'x'; 64 * 1024 + 1]))],
+        || sitemaps::robots(&site),
+    );
+    assert_eq!(oversized, plain);
+}
+
 /// With `AUTHOR_ARCHIVES` on the index lists the users sitemap last and its
 /// file lists the authors of published posts, linked as
 /// `get_author_posts_url()` links them and with no `lastmod`; a page past

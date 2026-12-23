@@ -14,6 +14,7 @@ The HyScribe dashboard. It emulates `wp-admin` as closely as possible ([ADR 0008
 - `/wp-content/...` and `/wp-includes/...` URLs are never redirected or rewritten
 - Same HTML structure, IDs and CSS classes, so WordPress admin CSS, scripts and plugin admin pages work unchanged
 - Capabilities checked on the server for every screen and action, exactly as WordPress does
+- A plugin's post list and menu use its registered `edit_posts`. Its Add New links use `create_posts`, and its private rows and counts use `read_private_posts`. See [Extensions](EXTENSIONS.md) for the actions hs-admin refuses.
 - Every state-changing action needs a valid nonce
 
 ## URLs

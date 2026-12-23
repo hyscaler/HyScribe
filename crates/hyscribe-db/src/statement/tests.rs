@@ -304,7 +304,7 @@ async fn a_truncate_runs_outside_the_action() {
     assert_eq!(counted.rows, [[field("0")]]);
     // MySQL has no such limit to lift.
     let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await;
     assert!(limit.map_or(hyscribe_testkit::mysql(), |limit: f64| limit == 0.0));
     drop(write);
@@ -433,7 +433,7 @@ async fn failures_before_the_statement() {
     drop(write);
     let mut write = writer.begin().await.unwrap();
     let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await
         .unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")))
@@ -609,7 +609,7 @@ async fn the_commerce_corpus_gives_php_s_rows() {
     }
     let mut write = writer.begin().await.unwrap();
     for line in state.lines().filter(|l| l.starts_with("INSERT ")) {
-        sqlx::raw_sql(line).execute(&mut *write.tx).await.unwrap();
+        sqlx::raw_sql(line).execute(write.tx.conn()).await.unwrap();
     }
     let list = include_str!("../../../../reference/db/commerce.list");
     let mut ran = 0;
@@ -742,7 +742,7 @@ async fn a_number_against_text_stays_outside_the_scope() {
          INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
          VALUES (1000002, '_hss_n', '7'), (1000002, '_hss_hidden', 'abc')",
     )
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await
     .unwrap();
     let sql =
@@ -759,7 +759,7 @@ async fn a_number_against_text_stays_outside_the_scope() {
     let every = sqlx::raw_sql(
         "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = 1000002 AND meta_value = 7",
     )
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await;
     let scoped = write.extension(&statement, BOUNDS).await;
     assert!(
@@ -801,7 +801,7 @@ async fn scope_costs() {
         ", (SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 \
          UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) t"
     ))
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await
     .unwrap();
     let runs = 20;
@@ -822,7 +822,7 @@ async fn scope_costs() {
         let started = std::time::Instant::now();
         for _ in 0..runs {
             sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-                .execute(&mut *write.tx)
+                .execute(write.tx.conn())
                 .await
                 .unwrap();
         }
@@ -864,7 +864,7 @@ async fn statement_costs() {
         let query = sqlx::query(sqlx::AssertSqlSafe(statement.sql().to_owned()))
             .bind("publish")
             .bind("post");
-        query.fetch_all(&mut *write.tx).await.unwrap();
+        query.fetch_all(write.tx.conn()).await.unwrap();
     }
     println!("plain prepared statement: {:?}", started.elapsed() / runs);
     drop(write);
@@ -943,6 +943,66 @@ async fn a_table_s_columns_as_show_full_columns_lists_them() {
     let closed = db.columns("wp_hss_log").await.unwrap_err();
     assert!(!closed.0.contains("doesn't exist"), "{closed}");
     drop_log_table(&writer).await;
+}
+
+/// Whether a table is there and its indexes as `SHOW INDEX` lists them,
+/// from the read session and from the writer: the primary key first, a
+/// composite index with its columns in order, and a unique one told apart;
+/// a table not there answers the server's message, a name that is not plain
+/// the same without reaching the server, and a closed pool its error.
+#[tokio::test]
+async fn a_table_s_existence_and_indexes_as_show_index_lists_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS wp_hss_idx; CREATE TABLE wp_hss_idx (a int NOT NULL, \
+         b int NOT NULL, c int NOT NULL, PRIMARY KEY (a, b), KEY c_a (c, a), \
+         UNIQUE KEY b_c (b, c)) ENGINE=InnoDB",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let key = |name: &str, columns: &[&str], unique: bool| {
+        let columns = columns.iter().map(|column| column.to_string()).collect();
+        (name.to_string(), columns, unique)
+    };
+    let shown = vec![
+        key("PRIMARY", &["a", "b"], true),
+        key("b_c", &["b", "c"], true),
+        key("c_a", &["c", "a"], false),
+    ];
+    assert!(shown.is_sorted());
+    // The engines list unique keys before the others or in the order they
+    // were made; each key's columns are in order whichever they do.
+    let sorted = |mut listed: Vec<Index>| {
+        listed.sort();
+        listed
+    };
+    let listed = writer.indexes("wp_hss_idx").await.unwrap();
+    assert_eq!(
+        listed.first().map(|index| index.0.as_str()),
+        Some("PRIMARY")
+    );
+    assert_eq!(sorted(listed), shown);
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    assert_eq!(sorted(db.indexes("wp_hss_idx").await.unwrap()), shown);
+    assert!(writer.has_table("wp_hss_idx").await.unwrap());
+    assert!(!writer.has_table("wp_hss_nope").await.unwrap());
+    assert!(db.has_table("wp_hss_idx").await.unwrap());
+    assert!(!db.has_table("wp_hss_nope").await.unwrap());
+    let missing = db.indexes("wp_hss_nope").await.unwrap_err();
+    assert_eq!(missing.0, "Table 'wordpress.wp_hss_nope' doesn't exist");
+    for name in ["", "wp_hss_idx`; DROP TABLE wp_hss_idx; --", "wp posts"] {
+        let refused = db.indexes(name).await.unwrap_err();
+        assert_eq!(refused.0, format!("Table '{name}' doesn't exist"));
+    }
+    db.pool.close().await;
+    assert!(db.has_table("wp_hss_idx").await.is_err());
+    assert!(!db.indexes("wp_hss_idx").await.unwrap_err().0.is_empty());
+    sqlx::raw_sql("DROP TABLE wp_hss_idx")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
 }
 
 /// A kill the server cannot be sent is logged, and the call goes on.

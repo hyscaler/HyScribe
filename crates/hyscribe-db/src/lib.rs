@@ -23,6 +23,8 @@ use hyscribe_model::{
     OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition,
     USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
+use hyscribe_sqlcheck::CheckedStatement;
+use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scalar};
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
@@ -429,7 +431,8 @@ impl Db {
 
     /// The rows `sql` selects, without those holding a secret when
     /// `unsecret`, from the object cache when it holds them.
-    async fn read(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+    async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        self.site.expand(&mut sql);
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
             return self.fetch(sql, unsecret).await;
         };
@@ -465,15 +468,42 @@ impl Db {
         first.ok_or(sqlx::Error::RowNotFound).map_err(db_error)
     }
 
+    /// Keeps the comment types `types` out of this site's comment lists,
+    /// feeds, counts and queries, as WordPress's own `note` and `reaction`
+    /// are: the types the active extensions declare private. A name that
+    /// is not lower case letters, digits and `_`, at most 20 bytes, is
+    /// ignored.
+    pub fn set_private_comment_types(&self, types: &[String]) {
+        self.site.set_private(types);
+    }
+
+    /// The comment types [`Db::set_private_comment_types`] kept.
+    pub fn private_comment_types(&self) -> Vec<String> {
+        self.site.private()
+    }
+
     /// What the object cache holds and has answered for this site.
     pub fn cache_stats(&self) -> cache::Stats {
         self.site.stats()
+    }
+
+    /// Whether a commit of this process whose end was not seen may still
+    /// land, while which no cache keeps what it reads (ADR 0026).
+    pub fn unsettled(&self) -> bool {
+        self.site.unsettled()
     }
 
     /// Empties the object cache when another HyScribe process has written
     /// since, as each lookup does: for layers that read no rows.
     pub fn refresh(&self) {
         self.site.refresh();
+    }
+
+    /// How many writes of other HyScribe processes of the installation this
+    /// one has seen through the stamp file (ADR 0026), looking at it first;
+    /// it counts with the object cache off as well.
+    pub fn outside_writes(&self) -> u64 {
+        self.site.outside()
     }
 
     /// Calls `listener` with what each committed action of any [`Writer`]
@@ -651,10 +681,20 @@ impl Db {
     /// (home, search, category or date archive) selects them, sticky posts
     /// first.
     pub async fn posts(&self, query: &PostQuery) -> Result<Vec<Post>, DbError> {
-        let found = self.select(posts_sql(query)).await?;
+        self.main_posts(query, None).await
+    }
+
+    /// [`Db::posts`] with the clauses extensions added (ADR 0033); the
+    /// sticky posts not found are read without them.
+    pub async fn main_posts(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&Clauses>,
+    ) -> Result<Vec<Post>, DbError> {
+        let found = self.select(posts_sql(query, clauses)).await?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
-            Some(missing) => self.select(posts_sql(&missing)).await,
+            Some(missing) => self.select(posts_sql(&missing, None)).await,
             None => Ok(Vec::new()),
         };
         stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
@@ -668,7 +708,16 @@ impl Db {
 
     /// `found_posts`: how many posts `query` matches on every page.
     pub async fn count_posts(&self, query: &PostQuery) -> Result<u64, DbError> {
-        let row = count_sql(query).one(self).await?;
+        self.count_main_posts(query, None).await
+    }
+
+    /// [`Db::count_posts`] with the clauses extensions added.
+    pub async fn count_main_posts(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&Clauses>,
+    ) -> Result<u64, DbError> {
+        let row = count_sql(query, clauses).one(self).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -1130,7 +1179,7 @@ impl Db {
     pub async fn comments(&self, post_id: u64) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt ASC, comment_ID ASC",
         );
         sql.bind(Bind::Int(post_id));
@@ -1149,7 +1198,7 @@ impl Db {
     ) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ('note', 'reaction') \
+             WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ({hidden}) \
              AND comment_author_email = ?",
         );
         sql.bind(Bind::Int(post_id));
@@ -1187,7 +1236,7 @@ impl Db {
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE (? IS NULL AND (post_status = 'publish' \
              OR (post_status = 'inherit' AND post_type = 'attachment')) OR comment_post_ID = ?) \
-             AND comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+             AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt DESC LIMIT ?",
         );
         sql.bind(Bind::Maybe(post));
@@ -1203,7 +1252,7 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE post_status = 'publish' AND comment_approved = '1' \
-             AND comment_type NOT IN ('note', 'reaction') \
+             AND comment_type NOT IN ({hidden}) \
              ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?",
         );
         sql.bind(Bind::Int(limit));
@@ -1219,7 +1268,7 @@ impl Db {
         limit: u64,
     ) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
-            " FROM {prefix}comments WHERE comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+            " FROM {prefix}comments WHERE comment_approved = '1' AND comment_type NOT IN ({hidden}) \
              AND comment_post_ID IN (SELECT ID FROM {prefix}posts WHERE ",
         );
         post_criteria(&mut sql, query);
@@ -1431,7 +1480,7 @@ impl Db {
              COUNT(CASE WHEN comment_approved = 'spam' THEN 1 END) AS spam, \
              COUNT(CASE WHEN comment_approved = 'trash' THEN 1 END) AS trash, \
              COUNT(CASE WHEN user_id = ? AND comment_approved IN ('0', '1') THEN 1 END) AS mine \
-             FROM {prefix}comments WHERE comment_type NOT IN ('note', 'reaction')",
+             FROM {prefix}comments WHERE comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Int(user));
         post_filter(&mut sql, post);
@@ -2273,10 +2322,83 @@ fn sticky(query: &PostQuery, found: Vec<Post>) -> (Vec<Post>, Option<PostQuery>,
 }
 
 /// The statement [`Db::count_posts`] runs for `query`.
-fn count_sql(query: &PostQuery) -> Sql {
-    let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}posts WHERE ");
+fn count_sql(query: &PostQuery, clauses: Option<&Clauses>) -> Sql {
+    let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}posts");
+    joins(&mut sql, clauses);
+    sql.push(" WHERE ");
     post_criteria(&mut sql, query);
+    conditions(&mut sql, clauses);
     sql
+}
+
+/// The derived table of each join, `hs_j<n>`, its key `hs_k` on the
+/// post's ID.
+fn joins(sql: &mut Sql, clauses: Option<&Clauses>) {
+    let joins = clauses.map_or(&[][..], Clauses::joins);
+    for (at, (kind, derived)) in joins.iter().enumerate() {
+        sql.push(match kind {
+            JoinKind::Inner => " INNER JOIN (",
+            JoinKind::Left => " LEFT JOIN (",
+        });
+        sql.checked(derived);
+        sql.push(") AS hs_j");
+        sql.number(at);
+        sql.push(" ON hs_j");
+        sql.number(at);
+        sql.push(".hs_k = {prefix}posts.ID");
+    }
+}
+
+/// A column the clauses name.
+fn reference(sql: &mut Sql, column: Ref) {
+    match column {
+        Ref::Post(name) => {
+            sql.push("{prefix}posts.");
+            sql.push(name);
+        }
+        Ref::Joined(at, n) => {
+            sql.push("hs_j");
+            sql.number(at);
+            sql.push(".hs_c");
+            sql.number(n);
+        }
+    }
+}
+
+/// The clauses' conditions, each joined by `AND`.
+fn conditions(sql: &mut Sql, clauses: Option<&Clauses>) {
+    for (column, compare, operand) in clauses.map_or(&[][..], Clauses::conditions) {
+        sql.push(" AND ");
+        reference(sql, *column);
+        sql.push(match compare {
+            Compare::Equal => " = ?",
+            Compare::NotEqual => " != ?",
+            Compare::Less => " < ?",
+            Compare::LessOrEqual => " <= ?",
+            Compare::Greater => " > ?",
+            Compare::GreaterOrEqual => " >= ?",
+            Compare::In => " IN (",
+            Compare::NotIn => " NOT IN (",
+            Compare::Like => " LIKE ?",
+            Compare::NotLike => " NOT LIKE ?",
+            Compare::IsNull => " IS NULL",
+            Compare::IsNotNull => " IS NOT NULL",
+        });
+        match operand {
+            Operand::Nothing => {}
+            Operand::One(value) => sql.bind(scalar(value)),
+            Operand::List(items) => list(sql, items.iter().map(scalar)),
+        }
+    }
+}
+
+/// A condition's value as a parameter.
+fn scalar(value: &Scalar) -> Bind {
+    match value {
+        Scalar::Int(n) => Bind::Signed(*n),
+        Scalar::Float(f) => Bind::Float(f.to_bits()),
+        Scalar::Text(text) => Bind::Text(text.clone()),
+    }
 }
 
 /// `WP_Meta_Query`'s condition: each clause a meta row of the post, as
@@ -2317,10 +2439,33 @@ fn bound(sql: &mut Sql, fragment: &'static str, value: String) {
 }
 
 /// The statement [`Db::posts`] runs for `query`.
-fn posts_sql(query: &PostQuery) -> Sql {
-    let mut sql = select_posts(" FROM {prefix}posts WHERE ");
+fn posts_sql(query: &PostQuery, clauses: Option<&Clauses>) -> Sql {
+    let mut sql = select_posts(" FROM {prefix}posts");
+    joins(&mut sql, clauses);
+    sql.push(" WHERE ");
     post_criteria(&mut sql, query);
+    conditions(&mut sql, clauses);
     sql.push(" ORDER BY ");
+    match clauses.and_then(Clauses::order) {
+        Some(order) => {
+            for (i, &(column, ascending)) in order.iter().enumerate() {
+                if i > 0 {
+                    sql.push(", ");
+                }
+                reference(&mut sql, column);
+                sql.push(if ascending { " ASC" } else { " DESC" });
+            }
+        }
+        None => core_order(&mut sql, query),
+    }
+    sql.push(" LIMIT ? OFFSET ?");
+    sql.bind(Bind::Int(query.limit.into()));
+    sql.bind(Bind::Int(query.offset.into()));
+    sql
+}
+
+/// `WP_Query`'s `ORDER BY` of `query`.
+fn core_order(sql: &mut Sql, query: &PostQuery) {
     let ranked = ranked(query);
     // `parse_orderby()` leaves out the order of an empty list.
     let kept = |column: OrderBy| match column {
@@ -2351,34 +2496,30 @@ fn posts_sql(query: &PostQuery) -> Sql {
         }
         match column {
             OrderBy::Relevance => {
-                relevance(&mut sql, query);
+                relevance(sql, query);
                 continue;
             }
-            OrderBy::Seeded(seed) => Engine::seeded_random(&mut sql, seed),
+            OrderBy::Seeded(seed) => Engine::seeded_random(sql, seed),
             OrderBy::Included => Engine::list_order(
-                &mut sql,
+                sql,
                 "ID",
                 people::ints(query.include.as_deref().unwrap_or_default()),
             ),
             OrderBy::Parents => {
-                Engine::list_order(&mut sql, "post_parent", people::ints(&query.parents));
+                Engine::list_order(sql, "post_parent", people::ints(&query.parents));
             }
             OrderBy::Names => Engine::list_order(
-                &mut sql,
+                sql,
                 "post_name",
                 query.names.iter().map(|name| Bind::Text(name.clone())),
             ),
             column => match order_column(column) {
                 Some(column) => sql.push(column),
-                None => Engine::random(&mut sql),
+                None => Engine::random(sql),
             },
         }
         sql.push(if ascending { " ASC" } else { " DESC" });
     }
-    sql.push(" LIMIT ? OFFSET ?");
-    sql.bind(Bind::Int(query.limit.into()));
-    sql.bind(Bind::Int(query.offset.into()));
-    sql
 }
 
 /// The terms of `query`'s search not left out.
@@ -2530,6 +2671,19 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
         );
         sql.bind(Bind::Text(filter.taxonomy.clone()));
         list(sql, ids_or_none(&filter.terms));
+        sql.push(")");
+    }
+    for (ids, exclude) in &query.term_taxonomy_ids {
+        sql.push(if *exclude {
+            " AND ID NOT IN ("
+        } else {
+            " AND ID IN ("
+        });
+        sql.push(
+            "SELECT tr.object_id FROM {prefix}term_relationships tr \
+             WHERE tr.term_taxonomy_id IN (",
+        );
+        list(sql, ids_or_none(ids));
         sql.push(")");
     }
     if let Some(formats) = &query.formats {
@@ -2811,6 +2965,8 @@ enum Bind {
     Int(u64),
     Maybe(Option<u64>),
     Signed(i64),
+    /// A float's bits, so the cache keys statements by it.
+    Float(u64),
     Bytes(Vec<u8>),
 }
 
@@ -2914,7 +3070,7 @@ fn post_filter(sql: &mut Sql, post: u64) {
 
 /// The `WHERE` of `filter`.
 fn comment_filter(sql: &mut Sql, filter: &CommentFilter<'_>) {
-    sql.push("comment_type NOT IN ('note', 'reaction')");
+    sql.push("comment_type NOT IN ({hidden})");
     post_filter(sql, filter.post);
     sql.push(" AND comment_approved IN (");
     list(sql, filter.approved.iter().map(|v| Bind::Text((*v).into())));
@@ -2961,6 +3117,7 @@ pub enum StatusOrder {
 }
 
 /// SQL assembled only from fixed fragments, with bound values.
+#[derive(Clone)]
 struct Sql {
     text: String,
     binds: Vec<Bind>,
@@ -2989,6 +3146,23 @@ impl Sql {
 
     fn bind(&mut self, value: Bind) {
         self.binds.push(value);
+    }
+
+    /// Appends a statement the extension SQL checker passed (ADR 0025's
+    /// printer, the reviewed exception to fixed fragments). A join's derived
+    /// table holds no value, so none is bound.
+    fn checked(&mut self, statement: &CheckedStatement) {
+        self.text.push_str(statement.sql());
+        #[cfg(test)]
+        self.portable.push_str("/* checked */");
+    }
+
+    /// Appends `n` in decimal: digits only.
+    fn number(&mut self, n: usize) {
+        let digits = n.to_string();
+        self.text.push_str(&digits);
+        #[cfg(test)]
+        self.portable.push_str(&digits);
     }
 
     /// The statement with `value` bound next.
@@ -3022,6 +3196,7 @@ impl Sql {
                 Bind::Int(n) => query.bind(n),
                 Bind::Maybe(n) => query.bind(n),
                 Bind::Signed(n) => query.bind(n),
+                Bind::Float(bits) => query.bind(f64::from_bits(bits)),
                 Bind::Bytes(bytes) => query.bind(bytes),
             };
         }

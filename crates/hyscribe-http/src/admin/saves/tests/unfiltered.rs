@@ -70,12 +70,21 @@ impl ActionSite for Unfiltered {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         unreachable!()
     }
+    fn classic_widgets_screen(&self) -> bool {
+        unreachable!()
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         unreachable!()
     }
 }
 
 impl Acting for Unfiltered {
+    fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
+    fn feed_link(&self, _: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+        unreachable!()
+    }
     fn admin_url(&self, path: &str) -> String {
         format!("{}/hs-admin/{path}", super::SITE)
     }
@@ -89,6 +98,9 @@ impl Acting for Unfiltered {
         NONCE.into()
     }
     fn added_image_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn own_post_types(&self) -> Vec<String> {
         Vec::new()
     }
     fn constants(&self) -> hyscribe_config::Constants {
@@ -116,6 +128,9 @@ impl Acting for Unfiltered {
         unreachable!()
     }
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
+        unreachable!()
+    }
+    fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {
         unreachable!()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {

@@ -1492,6 +1492,25 @@ async fn the_plugins_screen_is_php_s() {
     assert_eq!(with_values(&php, &page), page);
     assert!(page.contains("<code>hyscribe plugin install</code>"));
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
+    // An activation error's reason shows with the nonce made for it, and
+    // not under another's.
+    let (file, why) = ("a/b.php", "it trapped: <boom>");
+    let action = hyscribe_admin::plugins::reason_action(file, why);
+    let nonce = session_nonce(&site, &cookies, &action).await;
+    let other = session_nonce(&site, &cookies, "another").await;
+    let enc = |text: &str| String::from_utf8(hyscribe_phpser::urlencode(text.as_bytes())).unwrap();
+    let uri = |nonce: &str| {
+        format!(
+            "/hs-admin/plugins?error=true&plugin={}&_error_nonce=x&reason={}&_reason_nonce={nonce}",
+            enc(file),
+            enc(why)
+        )
+    };
+    let shown = page_of(get(&site, &uri(&nonce), "127.0.0.1:8081", &cookies).await).await;
+    assert!(shown.contains("fatal error</strong>. Reason: it trapped: &lt;boom&gt;"));
+    let hidden = page_of(get(&site, &uri(&other), "127.0.0.1:8081", &cookies).await).await;
+    assert!(hidden.contains("fatal error</strong>."));
+    assert!(!hidden.contains("Reason:"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();
     Arc::make_mut(&mut odd.options).insert("active_plugins".into(), b"abc".to_vec());
@@ -3015,7 +3034,7 @@ fn set_cookies(response: &Response) -> String {
 async fn page_views_and_screen_state_write_as_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3104,8 +3123,9 @@ async fn page_views_and_screen_state_write_as_php() {
     assert_eq!(golden.lines().count(), 17);
 }
 
-/// One test at a time over `wordpress_saves`, which each reloads.
-pub(crate) static SAVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The scratch databases, `wordpress_saves` and the copies beside it, which
+/// each test that takes one reloads: tests run side by side, one to a copy.
+pub(crate) static SAVES: hyscribe_testkit::saves::Saves = hyscribe_testkit::saves::Saves::new();
 
 /// One test at a time writing comments on the fixture database, whose rows
 /// two transactions inserting at once can deadlock on.
@@ -3117,7 +3137,7 @@ pub(crate) static COMMENT_ROWS: tokio::sync::Mutex<()> = tokio::sync::Mutex::con
 async fn a_saved_notice_shows_once() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3149,6 +3169,34 @@ async fn a_saved_notice_shows_once() {
     assert!(!again.contains(notice));
 }
 
+/// A list sent back by its own form is redirected before it reads the
+/// mode, so its `mode` is not saved; the list asked for it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_sent_back_saves_no_mode() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_writer(writer.unwrap()));
+    let sent = "/hs-admin/edit?mode=excerpt&_wp_http_referer=%2Fhs-admin%2Fedit";
+    let back = send(&site, "GET", sent, &cookies, None).await;
+    assert_eq!(back.status(), StatusCode::FOUND);
+    let list = page_of(send(&site, "GET", "/hs-admin/edit", &cookies, None).await).await;
+    assert!(list.contains("table-view-list"), "{list}");
+    let asked = send(&site, "GET", "/hs-admin/edit?mode=excerpt", &cookies, None).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    let list = page_of(send(&site, "GET", "/hs-admin/edit", &cookies, None).await).await;
+    assert!(list.contains("table-view-excerpt"), "{list}");
+}
+
 /// In primary mode a view of the Permalinks screen refreshes the rewrite
 /// rules a structure change left stale; other screens' writes and
 /// shadow mode leave them.
@@ -3156,7 +3204,7 @@ async fn a_saved_notice_shows_once() {
 async fn the_permalinks_screen_refreshes_the_rules() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3406,7 +3454,7 @@ async fn an_attachment_edit_screen_takes_the_lock() {
     use sqlx::{Connection as _, Executor as _};
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3492,7 +3540,7 @@ async fn an_attachment_edit_screen_takes_the_lock() {
 async fn a_draft_s_comments_are_listed() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3522,7 +3570,7 @@ async fn a_draft_s_comments_are_listed() {
 async fn the_site_health_checks_answer_over_ajax() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3705,6 +3753,18 @@ fn only_a_screen_asked_with_a_page_takes_a_form() {
         let uri: Uri = uri.parse().unwrap();
         assert_eq!(takes_page_form(&uri), takes, "{uri}");
     }
+}
+
+/// The media settings' `featuredImageId`: the thumbnail, `-1` for none.
+#[test]
+fn the_featured_image_of_the_media_settings_is_the_thumbnail_or_minus_one() {
+    assert_eq!(featured_image(None), Value::Int(-1));
+    assert_eq!(featured_image(Some(Vec::new())), Value::Int(-1));
+    assert_eq!(featured_image(Some(b"0".to_vec())), Value::Int(-1));
+    assert_eq!(
+        featured_image(Some(b"5".to_vec())),
+        Value::String(b"5".to_vec())
+    );
 }
 
 /// The export screen's download as the administrator: the headers
@@ -3911,7 +3971,7 @@ async fn export_download_ends() {
 async fn export_language_matches_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let golden = include_str!("../../tests/golden/export.tsv");
@@ -3963,7 +4023,7 @@ async fn export_language_matches_php() {
 async fn export_stops_at_a_failed_read() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -3994,7 +4054,7 @@ async fn export_cut_short_by_a_failed_read() {
     use hyper::body::Body as _;
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4054,7 +4114,7 @@ async fn export_download_needs_the_shared_site() {
 async fn export_holds_term_and_comment_meta() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -4109,10 +4169,13 @@ fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
         .unwrap()
         .with_extensions(&plugins, &plugins);
     let running = crate::extensions::request(&extended, false).unwrap();
-    Arc::new(Site {
+    // A request builds its rewrite rules with the extensions' own.
+    let mut site = Site {
         running: Some(running),
         ..extended
-    })
+    };
+    site.build_rewriter();
+    Arc::new(site)
 }
 
 /// An export file as `reference/export/golden.php` records it: the
@@ -4145,7 +4208,7 @@ fn export_parts(file: &[u8]) -> (String, Vec<String>) {
 async fn export_files_match_php() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     let golden = include_str!("../../tests/golden/export.tsv");
@@ -4183,7 +4246,7 @@ async fn export_files_match_php() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    assert_eq!(seen, 3);
+    assert_eq!(seen, 4);
 }
 
 /// The post types a running extension registers are exported with core's:
@@ -4192,7 +4255,7 @@ async fn export_files_match_php() {
 async fn export_holds_an_extension_s_post_types() {
     let _saves = SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

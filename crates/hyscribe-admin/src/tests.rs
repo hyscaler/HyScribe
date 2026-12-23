@@ -491,6 +491,7 @@ impl Role {
             ("h9iconpdf", "site_icon") => b"953",
             ("h9iconnone", "site_icon") => b"954",
             ("h9iconbig", "site_icon") => b"955",
+            ("h9iconpage", "site_icon") => b"956",
             ("c1on", "active_plugins") => b"a:1:{i:0;s:19:\"akismet/akismet.php\";}",
             ("c1on", "wordpress_api_key") => b"abc123",
             ("o36bad", "active_plugins") => b"s:3:\"abc\";",
@@ -759,6 +760,29 @@ impl Role {
 
     /// The posts and pages of the variant.
     fn posts(&self) -> Vec<hyscribe_model::Post> {
+        if self.variant() == "rawcaps" {
+            return vec![hyscribe_model::Post {
+                id: 951,
+                author: 1,
+                title: b"Raw record".to_vec(),
+                password: b"s3cret".to_vec(),
+                post_type: "ext_raw".into(),
+                status: "publish".into(),
+                ..crate::posts::tests::hello()
+            }];
+        }
+        if self.variant() == "records" {
+            return [(901, 1, "My record"), (902, 2, "Their record")]
+                .map(|(id, author, title)| hyscribe_model::Post {
+                    id,
+                    author,
+                    title: title.as_bytes().to_vec(),
+                    post_type: "ext_record".into(),
+                    status: "private".into(),
+                    ..crate::posts::tests::hello()
+                })
+                .to_vec();
+        }
         if self.ttd() {
             return crate::media::content::posts();
         }
@@ -878,6 +902,32 @@ impl CapabilityData for Role {
             return self.other_option(id, "capabilities");
         }
         let role = self.role();
+        if self.variant() == "records" {
+            let grants = match role {
+                "limited" => r#"{"list_records":true}"#,
+                "clerk" => r#"{"list_records":true,"start_records":true}"#,
+                "manager" => {
+                    r#"{"list_records":true,"start_records":true,"see_records":true,"change_others":true,"change_hidden":true,"remove_records":true}"#
+                }
+                "creator" => r#"{"start_records":true}"#,
+                "reviewer" => r#"{"editor":true,"list_records":true}"#,
+                "owner" => {
+                    r#"{"administrator":true,"list_records":true,"start_records":true,"see_records":true}"#
+                }
+                _ => return Some(format!("a:1:{{s:{}:\"{role}\";b:1;}}", role.len()).into_bytes()),
+            };
+            let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
+            return Some(hyscribe_phpser::encode(&caps));
+        }
+        if self.variant() == "rawcaps" {
+            let grants = match role {
+                "lister" => r#"{"list_raw":true}"#,
+                "full" => r#"{"list_raw":true,"change_raw":true,"see_raw":true,"drop_raw":true}"#,
+                _ => r#"{"read":true}"#,
+            };
+            let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
+            return Some(hyscribe_phpser::encode(&caps));
+        }
         let denied = match self.variant() {
             "u3nocreate" => "create_users",
             "u3nopromote" => "promote_users",
@@ -963,6 +1013,75 @@ impl MenuUser for Role {
     }
     /// The `own` variant's post types: public, private and off the toolbar.
     fn own_types(&self) -> Vec<crate::own_types::OwnType> {
+        if self.variant() == "records" {
+            let args = hyscribe_phpser::json_decode(
+                br#"{"public":true,"map_meta_cap":true,"capabilities":{
+                    "edit_posts":"list_records","create_posts":"start_records",
+                    "read_private_posts":"see_records","edit_others_posts":"change_others",
+                    "edit_private_posts":"change_hidden","delete_posts":"remove_records",
+                    "delete_others_posts":"remove_others",
+                    "publish_posts":"publish_records"
+                }}"#,
+            )
+            .unwrap();
+            return vec![crate::own_types::OwnType::registered(
+                "ext_record",
+                &args,
+                Vec::new(),
+            )];
+        }
+        if self.variant() == "evil" {
+            let label = "<script>alert(1)</script>";
+            let names = [
+                "name",
+                "singular_name",
+                "menu_name",
+                "all_items",
+                "name_admin_bar",
+                "view_items",
+                "add_new_item",
+                "search_items",
+                "not_found",
+                "not_found_in_trash",
+                "filter_items_list",
+                "items_list_navigation",
+                "items_list",
+                "filter_by_date",
+                "edit_item",
+            ];
+            let labels: Vec<String> = names
+                .iter()
+                .map(|n| format!("\"{n}\":\"{label}\""))
+                .collect();
+            let args = format!(r#"{{"public":true,"labels":{{{}}}}}"#, labels.join(","));
+            let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+            let tags = hyscribe_phpser::json_decode(
+                format!(r#"{{"show_admin_column":true,"labels":{{"name":"{label}"}}}}"#).as_bytes(),
+            )
+            .unwrap();
+            let tags = crate::own_types::OwnTaxonomy::registered("ext_tag", &tags);
+            return vec![crate::own_types::OwnType::registered(
+                "ext_evil",
+                &args,
+                vec![tags],
+            )];
+        }
+        if self.variant() == "rawcaps" {
+            // `capabilities` without `map_meta_cap`: the meta capabilities
+            // are the registered names themselves.
+            let args = hyscribe_phpser::json_decode(
+                br#"{"public":true,"capabilities":{
+                    "edit_posts":"list_raw","edit_post":"change_raw",
+                    "read_post":"see_raw","delete_post":"drop_raw"
+                }}"#,
+            )
+            .unwrap();
+            return vec![crate::own_types::OwnType::registered(
+                "ext_raw",
+                &args,
+                Vec::new(),
+            )];
+        }
         if self.variant() != "own" {
             return Vec::new();
         }
@@ -1564,6 +1683,18 @@ impl crate::media::MediaSite for Role {
 }
 
 impl crate::settings::SettingsSite for Role {
+    fn extension_fields(&self, page: &str, section: &str) -> String {
+        match (self.variant(), page, section) {
+            ("x48perm", "permalink", "optional") => "\t<tr><th>Ext base</th></tr>\n".into(),
+            _ => String::new(),
+        }
+    }
+    fn extension_sections(&self, page: &str) -> String {
+        match (self.variant(), page) {
+            ("x48perm", "permalink") => "<h2>Ext section</h2>\n".into(),
+            _ => String::new(),
+        }
+    }
     /// The fixture's `wp-config.php` sets both addresses.
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
@@ -1857,6 +1988,26 @@ impl crate::comments::CommentsSite for Role {
 }
 
 impl crate::dashboard::DashboardSite for Role {
+    fn extension_widgets(&self) -> Vec<crate::dashboard::ExtWidget> {
+        if self.variant() != "x48ext" {
+            return Vec::new();
+        }
+        let widget = |id: &str, context: &str, priority: &str| crate::dashboard::ExtWidget {
+            id: id.into(),
+            title: format!("T {id}"),
+            context: context.into(),
+            priority: priority.into(),
+            inside: format!("<p>In {id}</p>"),
+        };
+        vec![
+            widget("w_core", "normal", "core"),
+            widget("w_low", "normal", "low"),
+            widget("w_normal_default", "normal", "default"),
+            widget("w_default", "side", "default"),
+            widget("w_high", "normal", "high"),
+            widget("w_side", "side", "core"),
+        ]
+    }
     fn show_welcome_panel(&self) -> Option<Vec<u8>> {
         let shown: &[u8] = match self.variant() {
             "layout" => b"0",
@@ -2057,7 +2208,11 @@ impl crate::posts::PostsSite for Role {
             },
         );
         let id = hyscribe_phpser::Value::Int(i64::try_from(post.id).unwrap());
-        Capabilities::load(self, "wp_", 1).has_cap(&known, cap, &[id])
+        let mut caps = Capabilities::load(self, "wp_", 1);
+        for kind in self.own_types() {
+            caps.register_post_type(&kind.name, kind.caps);
+        }
+        caps.has_cap(&known, cap, &[id])
     }
     fn permalink(&self, post: &hyscribe_model::Post) -> String {
         if self.variant() == "front" && post.id == 316 {
@@ -2340,6 +2495,13 @@ impl crate::posts::PostsSite for Role {
                     "application/pdf"
                 }
                 .into(),
+                ..hyscribe_model::Post::default()
+            });
+        }
+        if self.variant() == "h9iconpage" && id == 956 {
+            return Some(hyscribe_model::Post {
+                id,
+                post_type: "page".into(),
                 ..hyscribe_model::Post::default()
             });
         }

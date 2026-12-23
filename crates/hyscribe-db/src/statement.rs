@@ -289,6 +289,54 @@ async fn columns(pool: &sqlx::Pool<Backend>, table: &str) -> Result<Vec<Column>,
     }
 }
 
+/// An index as `SHOW INDEX` lists it: its name, its columns in order and
+/// whether it is unique.
+pub type Index = (String, Vec<String>, bool);
+
+/// Whether the database's tables include `table`, its name bound.
+const TABLE: &str = "SELECT COUNT(*) FROM information_schema.TABLES \
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?";
+
+async fn has_table(pool: &sqlx::Pool<Backend>, table: &str) -> Result<bool, DbError> {
+    let counted = sqlx::query_scalar::<_, i64>(TABLE)
+        .bind(table)
+        .fetch_one(pool)
+        .await;
+    counted
+        .map(|count| count > 0)
+        .map_err(|err| DbError(err.to_string()))
+}
+
+/// `SHOW INDEX FROM table`, each index once, its columns in the order of
+/// the rows; the server's message for a table that is not there. The name
+/// is checked to be plain, as it sits in the statement's text.
+async fn indexes(pool: &sqlx::Pool<Backend>, table: &str) -> Result<Vec<Index>, DbError> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    if table.is_empty() || !table.bytes().all(plain) {
+        return Err(DbError(format!("Table '{table}' doesn't exist")));
+    }
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SHOW INDEX FROM `{table}`")))
+        .fetch_all(pool)
+        .await
+        .map_err(|err| {
+            let server = err.as_database_error();
+            DbError(server.map_or_else(|| err.to_string(), |e| e.message().to_owned()))
+        })?;
+    let mut found: Vec<Index> = Vec::new();
+    for row in &rows {
+        let name = crate::delta::text(row, "Key_name").unwrap_or_default();
+        let column = crate::delta::text(row, "Column_name").unwrap_or_default();
+        match found.last_mut() {
+            Some((last, columns, _)) if *last == name => columns.push(column),
+            _ => {
+                let unique = crate::delta::text(row, "Non_unique").as_deref() == Some("0");
+                found.push((name, vec![column], unique));
+            }
+        }
+    }
+    Ok(found)
+}
+
 impl Write<'_> {
     /// An extension's statement in this action, whose rollback undoes it;
     /// a `TRUNCATE` runs on a connection of its own, as DDL commits. The
@@ -313,7 +361,7 @@ impl Write<'_> {
             return self.writer.truncate(statement, bounds).await;
         }
         let pool = &self.writer.pool;
-        match run(&mut self.tx, pool, parts(statement), bounds).await {
+        match run(self.tx.conn(), pool, parts(statement), bounds).await {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
                 Err(Unanswered::Server(message))
@@ -327,6 +375,16 @@ impl Writer {
     /// The columns of `table`, as an action's extension reads them.
     pub async fn columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
         columns(&self.pool, table).await
+    }
+
+    /// Whether `table` is there, for an action's extension.
+    pub async fn has_table(&self, table: &str) -> Result<bool, DbError> {
+        has_table(&self.pool, table).await
+    }
+
+    /// The indexes of `table`, for an action's extension.
+    pub async fn indexes(&self, table: &str) -> Result<Vec<Index>, DbError> {
+        indexes(&self.pool, table).await
     }
 
     /// An extension's `TRUNCATE`, on a connection of its own.
@@ -347,6 +405,16 @@ impl Db {
     /// The columns of `table`, on the read session.
     pub async fn columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
         columns(&self.pool, table).await
+    }
+
+    /// Whether `table` is there, on the read session.
+    pub async fn has_table(&self, table: &str) -> Result<bool, DbError> {
+        has_table(&self.pool, table).await
+    }
+
+    /// The indexes of `table`, on the read session.
+    pub async fn indexes(&self, table: &str) -> Result<Vec<Index>, DbError> {
+        indexes(&self.pool, table).await
     }
 
     /// An extension's read on the read only session, or its statement on

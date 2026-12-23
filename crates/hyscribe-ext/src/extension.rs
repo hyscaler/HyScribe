@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
@@ -171,6 +172,37 @@ pub(crate) enum Registered {
     Taxonomy,
 }
 
+/// The most widgets an extension registers.
+pub const MAX_WIDGETS: usize = 16;
+
+/// The most page templates an extension adds.
+pub const MAX_PAGE_TEMPLATES: usize = 128;
+
+/// `register_widget()`: a widget class of an extension (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    /// `$id_base`.
+    pub id_base: String,
+    /// `$name`.
+    pub name: String,
+    /// `$widget_options['classname']`.
+    pub class_name: String,
+    /// `$widget_options['description']`.
+    pub description: String,
+    /// The callback that prints `widget( $args, $instance )`.
+    pub render: u32,
+}
+
+/// A template file of a plugin's package and the callback that prints it
+/// (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageTemplate {
+    /// Its path in the package.
+    pub file: String,
+    /// The callback that prints it.
+    pub render: u32,
+}
+
 /// `register_block_type()` from the package's `block.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -273,6 +305,44 @@ pub struct AdminPage {
     pub position: Option<i32>,
 }
 
+/// `wp_add_dashboard_widget()` (SDK 0.9), shown on the Dashboard to the users
+/// who hold its capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DashboardWidget {
+    /// `$widget_id`, which the manifest grants.
+    pub id: String,
+    /// `$widget_name`, markup.
+    pub title: String,
+    /// `$callback`, whose answer the widget prints.
+    pub callback: u32,
+    /// The capability a user needs to see it, checked by the host.
+    pub capability: String,
+    /// `$context`: `normal`, `side`, `column3` or `column4`.
+    pub context: String,
+    /// `$priority`: `high`, `core`, `default` or `low`.
+    pub priority: String,
+}
+
+/// `WP_Admin_Bar::add_node()` of an extension's item (SDK 0.9), added where
+/// `admin_bar_menu` runs at `priority`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarNode {
+    /// `id`, which the manifest grants.
+    pub id: String,
+    /// `parent`: the node it goes under, empty for the top.
+    pub parent: String,
+    /// `title`, markup.
+    pub title: String,
+    /// `href`.
+    pub href: String,
+    /// The capability a user needs to see it, checked by the host.
+    pub capability: String,
+    /// Where it shows: `front`, `admin` or `both`.
+    pub screens: String,
+    /// The priority of the `admin_bar_menu` callback that adds it.
+    pub priority: i32,
+}
+
 /// `register_setting()`: its sanitize callback is a filter on
 /// `sanitize_option_{$option}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +380,8 @@ pub(crate) struct Field {
 #[derive(Debug, Default)]
 pub(crate) struct Registrations {
     pub(crate) pages: Vec<AdminPage>,
+    pub(crate) dashboard_widgets: Vec<DashboardWidget>,
+    pub(crate) bar_nodes: Vec<BarNode>,
     pub(crate) settings: Vec<Setting>,
     pub(crate) sections: Vec<Section>,
     pub(crate) fields: Vec<Field>,
@@ -321,14 +393,24 @@ pub(crate) struct Registrations {
     pub(crate) shortcodes: Vec<(String, u32)>,
     pub(crate) blocks: Vec<Block>,
     pub(crate) templates: Vec<TemplateFile>,
+    /// The widgets it registered (SDK 0.9).
+    pub(crate) widgets: Vec<Widget>,
+    /// The page templates it added (SDK 0.9).
+    pub(crate) page_templates: Vec<PageTemplate>,
     pub(crate) rules: Vec<Rule>,
     /// The order rules, post types and taxonomies were registered in.
     pub(crate) order: Vec<Registered>,
     pub(crate) query_vars: Vec<String>,
     /// The image sizes it added (SDK 0.8).
     pub(crate) image_sizes: Vec<AddedSize>,
+    /// The block templates it registered (SDK 0.9).
+    pub(crate) block_templates: Vec<RegisteredTemplate>,
+    /// The block template parts it registered (SDK 0.9).
+    pub(crate) block_template_parts: Vec<RegisteredPart>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
+    /// A registration list reached its cap, and the log says so.
+    pub(crate) capped: bool,
 }
 
 /// The guest's exports beside `init`, SDK 0.7's `upgrade` and
@@ -357,6 +439,8 @@ pub(crate) struct Prepared {
     init: ComponentExportIndex,
     exports: Exports,
     pub(crate) record: Record,
+    /// The manifest's `name`, which its block templates are shown by.
+    pub(crate) name: String,
 }
 
 /// A loaded extension.
@@ -374,7 +458,7 @@ pub struct Extension {
     /// Its blocks with a `block.json`.
     pub(crate) block_types: Vec<BlockType>,
     /// The options its `init` read and what each was.
-    pub(crate) init_reads: Vec<(String, Option<Value>)>,
+    pub(crate) init_reads: Vec<crate::host::InitRead>,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
     pub(crate) disabled: AtomicBool,
@@ -475,6 +559,7 @@ impl Host {
             init,
             exports,
             record,
+            name: String::new(),
         })
     }
 }
@@ -541,6 +626,15 @@ impl Prepared {
         }
         let state = store.into_data();
         let block_types = block_types(&self.folder, &state.registered.blocks);
+        // Shown by the plugin's name, as `get_plugin_data()` reads it.
+        let mut block_templates = state.registered.block_templates;
+        for template in &mut block_templates {
+            template.author = self.name.clone().into_bytes();
+        }
+        let mut block_template_parts = state.registered.block_template_parts;
+        for part in &mut block_template_parts {
+            part.author = self.name.clone().into_bytes();
+        }
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -551,7 +645,11 @@ impl Prepared {
             folder: self.folder.clone(),
             pre: self.pre.clone(),
             exports,
-            registered: state.registered,
+            registered: Registrations {
+                block_templates,
+                block_template_parts,
+                ..state.registered
+            },
             block_types,
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
@@ -643,9 +741,45 @@ impl Extension {
         &self.registered.image_sizes
     }
 
+    /// The block templates it registered, in the order registered.
+    pub fn block_templates(&self) -> &[RegisteredTemplate] {
+        &self.registered.block_templates
+    }
+
+    /// The block template parts it registered, in the order registered.
+    pub fn block_template_parts(&self) -> &[RegisteredPart] {
+        &self.registered.block_template_parts
+    }
+
     /// The query vars it added.
     pub fn query_vars(&self) -> &[String] {
         &self.registered.query_vars
+    }
+
+    /// Whether the request `queried` is of a post type or taxonomy this
+    /// extension registered, or of the page the administrator approved for
+    /// one of its `[templates] pages` options.
+    pub(crate) fn owns(&self, queried: &crate::request::Queried) -> bool {
+        let post_type = queried.post_type.as_ref();
+        let taxonomy = queried.taxonomy.as_ref();
+        post_type.is_some_and(|name| {
+            self.registered
+                .post_types
+                .iter()
+                .any(|(own, _)| own == name)
+        }) || taxonomy
+            .is_some_and(|name| self.registered.taxonomies.iter().any(|t| &t.name == name))
+            || self.grants.takes_page(queried)
+    }
+
+    /// The widgets it registered, in the order registered.
+    pub fn widgets(&self) -> &[Widget] {
+        &self.registered.widgets
+    }
+
+    /// The page templates it added, in the order added.
+    pub fn page_templates(&self) -> &[PageTemplate] {
+        &self.registered.page_templates
     }
 
     /// Its shortcodes and their callbacks.
@@ -661,6 +795,16 @@ impl Extension {
     /// Its admin pages, in the order added.
     pub fn pages(&self) -> &[AdminPage] {
         &self.registered.pages
+    }
+
+    /// Its dashboard widgets, in the order added.
+    pub fn dashboard_widgets(&self) -> &[DashboardWidget] {
+        &self.registered.dashboard_widgets
+    }
+
+    /// Its admin bar items, in the order added.
+    pub fn bar_nodes(&self) -> &[BarNode] {
+        &self.registered.bar_nodes
     }
 
     /// Its settings, in the order registered.
@@ -741,6 +885,9 @@ pub struct Extensions {
     /// `block_hooks` of the blocks: anchor, position, hooked block, in the
     /// order the blocks were registered.
     pub(crate) block_hooks: Vec<(String, String, String)>,
+    /// Each widget's place: the extension, then its `registered.widgets`,
+    /// the first registered of an `id_base`.
+    pub(crate) widget_names: BTreeMap<String, (usize, usize)>,
     /// The tables of the active plugins, whose indexes one that is
     /// uninstalled leaves.
     pub(crate) others: Vec<Tables>,
@@ -800,11 +947,20 @@ impl Extensions {
                 }
             }
         }
+        let mut widget_names = BTreeMap::new();
+        for (ext, extension) in list.iter().enumerate() {
+            for (n, widget) in extension.registered.widgets.iter().enumerate() {
+                widget_names
+                    .entry(widget.id_base.clone())
+                    .or_insert((ext, n));
+            }
+        }
         Extensions {
             list,
             chains,
             block_names,
             block_hooks,
+            widget_names,
             others: Vec::new(),
         }
     }

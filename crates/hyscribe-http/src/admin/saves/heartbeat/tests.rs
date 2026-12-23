@@ -20,7 +20,7 @@ const GOLDEN: &str = include_str!("../../../../tests/golden/heartbeat.tsv");
 /// `wordpress_saves` with the fixture, the revisions' content and `sql`.
 async fn loaded(sql: &str) -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
@@ -43,7 +43,7 @@ async fn loaded(sql: &str) -> hyscribe_config::Database {
 
 /// The site on `db` with a writer, and its login cookies.
 async fn writing(db: &hyscribe_config::Database, dir: &std::path::Path) -> (Arc<Site>, String) {
-    let (site, cookies) = logged_in("wordpress_saves", dir).await;
+    let (site, cookies) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let writer = Writer::open(db, Mode::Primary).await.unwrap();
     (
         Arc::new(Arc::try_unwrap(site).ok().unwrap().with_writer(writer)),
@@ -225,4 +225,144 @@ async fn heartbeats_past_database_errors() {
     }
     let string = beat("_nonce=bad&data[wp-refresh-metabox-loader-nonces]=2").await;
     assert!(matches!(string, Err(hyscribe_write::Error::Unported(_))));
+}
+
+/// `heartbeat_received` gets the response so far, the data sent and the
+/// screen, answers that are arrays are taken, and no one else's.
+#[test]
+fn extensions_filter_the_response() {
+    use hyscribe_phpser::{Key, Value};
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let response = vec![(key("a"), Value::Int(1))];
+    let data = vec![(key("wc-refresh-order-lock"), Value::Int(5))];
+    let ask = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            super::received(response.clone(), &data, b"edit-post")
+        })
+    };
+    let (kept, fired) = ask(&[]);
+    assert_eq!(kept, response);
+    let given = vec![
+        Value::Array(data.clone()),
+        Value::String(b"edit-post".to_vec()),
+    ];
+    let hook = "heartbeat_received".to_string();
+    assert_eq!(fired, [(hook, Value::Array(response.clone()), given)]);
+    let answer = vec![(key("a"), Value::Int(2)), (key("b"), Value::Bool(true))];
+    let (taken, _) = ask(&[("heartbeat_received", Value::Array(answer.clone()))]);
+    assert_eq!(taken, answer);
+    let (refused, _) = ask(&[("heartbeat_received", Value::Int(3))]);
+    assert_eq!(refused, response);
+}
+
+/// `$screen_id` is the key of the screen sent, `front` when none was.
+#[test]
+fn the_screen_is_a_key_or_front() {
+    use hyscribe_phpser::{Key, Value};
+    let post = |screen: Option<&[u8]>| -> Vec<(Key, Value)> {
+        screen
+            .map(|screen| {
+                (
+                    Key::String(b"screen_id".to_vec()),
+                    Value::String(screen.to_vec()),
+                )
+            })
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(super::screen_id(&post(None)), b"front");
+    assert_eq!(super::screen_id(&post(Some(b""))), b"front");
+    assert_eq!(super::screen_id(&post(Some(b"0"))), b"front");
+    assert_eq!(
+        super::screen_id(&post(Some(b"Edit-Post<b>"))),
+        b"edit-postb"
+    );
+}
+
+/// The nonces `refresh_nonces` made are not given to extensions, and the
+/// answer an extension sends keeps them as they were: it neither replaces
+/// them, nor adds one of its own, nor leaves one out.
+#[test]
+fn extensions_do_not_see_or_change_the_fresh_nonces() {
+    use hyscribe_phpser::{Key, Value};
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let replace = Value::Array(vec![(key("_wpnonce"), text("fresh"))]);
+    let response = vec![
+        (key("wp-refresh-post-nonces"), replace.clone()),
+        (
+            key("wp-refresh-metabox-loader-nonces"),
+            Value::Array(vec![(key("replace"), replace)]),
+        ),
+        (key("rest_nonce"), text("rest")),
+        (key("heartbeat_nonce"), text("beat")),
+        (key("a"), Value::Int(1)),
+    ];
+    let data = vec![(key("wc-refresh-order-lock"), Value::Int(5))];
+    let ask = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            super::received(response.clone(), &data, b"edit-post")
+        })
+    };
+    let (kept, fired) = ask(&[]);
+    assert_eq!(kept, response);
+    let shown = vec![(key("a"), Value::Int(1))];
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].1, Value::Array(shown));
+    // An answer that forges them, or holds none, changes none.
+    let forged = vec![
+        (key("rest_nonce"), text("forged")),
+        (key("wp-refresh-post-nonces"), text("forged")),
+        (key("b"), Value::Bool(true)),
+    ];
+    let (taken, _) = ask(&[("heartbeat_received", Value::Array(forged))]);
+    let mut expected = response[..4].to_vec();
+    expected.push((key("b"), Value::Bool(true)));
+    assert_eq!(taken, expected);
+    let (emptied, _) = ask(&[("heartbeat_received", Value::Array(Vec::new()))]);
+    assert_eq!(emptied, response[..4].to_vec());
+}
+
+/// Extensions get at most 64 KiB, 64 keys and 3 levels of the data the page
+/// sent, and what they send back is taken only within the same bounds.
+#[test]
+fn what_extensions_get_and_send_is_bounded() {
+    use hyscribe_phpser::{Key, Value};
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |len: usize| Value::String(vec![b'x'; len]);
+    let response = vec![(key("a"), Value::Int(1))];
+    let run = |data: Vec<(Key, Value)>, answer: Value| {
+        let answers = [("heartbeat_received", answer)];
+        let ran = hyscribe_testkit::hooks::recorded(&answers, || {
+            super::received(response.clone(), &data, b"front")
+        });
+        (ran.0, ran.1.len())
+    };
+    let one = |value: Value| vec![(key("d"), value)];
+    let small = Value::Array(vec![(key("b"), Value::Int(2))]);
+    let taken = vec![(key("b"), Value::Int(2))];
+    // The data at its bounds is given, past them it is not.
+    let deep = |levels: usize| {
+        (1..levels).fold(Value::Int(1), |inner, _| {
+            Value::Array(vec![(key("k"), inner)])
+        })
+    };
+    let many = |n: usize| -> Vec<(Key, Value)> {
+        (0..n)
+            .map(|n| (Key::Int(n as i64), Value::Int(1)))
+            .collect()
+    };
+    let fits = [one(text(65_528)), one(deep(3)), many(64)];
+    for data in fits {
+        assert_eq!(run(data, small.clone()), (taken.clone(), 1));
+    }
+    let past = [one(text(65_529)), one(deep(4)), many(65)];
+    for data in past {
+        assert_eq!(run(data, small.clone()), (response.clone(), 0));
+    }
+    // An answer past the bounds is not taken.
+    let big = Value::Array(vec![(key("b"), text(65_529))]);
+    assert_eq!(run(one(Value::Int(1)), big), (response.clone(), 1));
+    let nested = Value::Array(vec![(key("b"), deep(4))]);
+    assert_eq!(run(one(Value::Int(1)), nested), (response, 1));
 }

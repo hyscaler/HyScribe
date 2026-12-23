@@ -1,0 +1,76 @@
+# Fields a widget's form sends and the instance stored before, for
+# reference/widgets/update-golden.php: id_base, whether the user has
+# unfiltered_html (1 or 0), the fields as a query (`fields[title]=...`, or
+# `fields=...` for fields that are no array), the old instance as JSON, and
+# the feed fetched (`ok`, whose link is http://pages.test/, `fail`, or `-`).
+archives	0	fields[title]=+Old+%3Cb%3Eposts%3C%2Fb%3E&fields[count]=on&fields[dropdown]=on	{}	-
+archives	0	fields[title]=New&fields[count]=0	{"title":"x","dropdown":1,"count":1,"extra":"kept"}	-
+archives	0	fields=x	{"title":"x","extra":"kept"}	-
+archives	0	fields[title][]=x	{}	-
+calendar	0	fields[title]=Cal+%26+Co%0Aline	{}	-
+calendar	0	fields[other]=x	{"title":"old"}	-
+calendar	0	fields=x	{}	-
+categories	0	fields[title]=Cats&fields[count]=on&fields[hierarchical]=on	{"dropdown":1}	-
+categories	0	fields[dropdown]=on&fields[count]=0	{"title":"x","count":1,"hierarchical":1}	-
+meta	0	fields[title]=%3Cscript%3Ealert(1)%3C%2Fscript%3EMeta	{}	-
+search	0	fields[title]=Find	{"title":"x"}	-
+search	0	fields=x	{"title":"x"}	-
+search	0		{}	-
+pages	0	fields[title]=Pages&fields[sortby]=ID&fields[exclude]=1,+%3Cb%3E2%3C%2Fb%3E	{}	-
+pages	0	fields[title]=Pages&fields[sortby]=post_title&fields[exclude]=	{}	-
+pages	0	fields[sortby]=nope	{"sortby":"ID","exclude":"3"}	-
+pages	0	fields[sortby][]=ID&fields[exclude][]=1	{}	-
+recent-comments	0	fields[title]=RC&fields[number]=-7	{}	-
+recent-comments	0	fields[title]=RC	{"number":3}	-
+recent-posts	0	fields[title]=RP&fields[number]=-3abc&fields[show_date]=on	{}	-
+recent-posts	0	fields[number]=5&fields[show_date]=0	{"title":"x","show_date":true}	-
+recent-posts	0	fields[title]=RP	{}	-
+tag_cloud	0	fields[title]=Tags&fields[count]=on&fields[taxonomy]=post%5C_tag	{"title":"x","extra":"gone"}	-
+tag_cloud	0	fields[title]=Tags	{}	-
+tag_cloud	0	fields[taxonomy][]=x	{}	-
+nav_menu	0	fields[title]=Menu&fields[nav_menu]=7	{"extra":"gone"}	-
+nav_menu	0	fields[title]=&fields[nav_menu]=0	{"title":"x","nav_menu":3}	-
+nav_menu	0	fields[title]=0&fields[nav_menu]=8x	{}	-
+nav_menu	0	fields=x	{"title":"x"}	-
+block	0	fields[content]=%3C!--+wp:paragraph+--%3E%3Cp+onclick=x%3EA+%22b%22+it's+%5C+%3C%2Fp%3E%3C!--+%2Fwp:paragraph+--%3E%3Cscript%3Ex%3C%2Fscript%3E	{}	-
+block	1	fields[content]=%3Cp+onclick=x%3EA%3C%2Fp%3E%3Cscript%3Ex%3C%2Fscript%3E	{"extra":1,"content":"old"}	-
+block	0	fields[other]=x	{"content":"old"}	-
+block	1	fields[other]=x	{"content":"old"}	-
+block	1	fields[content][]=x	{}	-
+block	1	fields=x	{}	-
+custom_html	0	fields[title]=HTML&fields[content]=%3Ciframe+src=x%3E%3C%2Fiframe%3E%3Cb%3Ey%3C%2Fb%3E	{}	-
+custom_html	1	fields[title]=HTML&fields[content]=%3Ciframe+src=x%3E%3C%2Fiframe%3E	{"content":"old","extra":1}	-
+text	0	fields[title]=Txt&fields[text]=%3Cp+onclick=x%3EA%3C%2Fp%3E&fields[filter]=on&fields[visual]=on	{}	-
+text	1	fields[title]=Txt&fields[text]=%3Cp+onclick=x%3EA%3C%2Fp%3E	{"title":"x","visual":true,"filter":true}	-
+text	0	fields[title]=Txt&fields[text]=a&fields[visual]=	{"visual":true,"filter":"content"}	-
+text	0	fields[title]=Txt&fields[text]=a	{"filter":"content","text":"b"}	-
+text	0	fields[title]=Txt&fields[text]=a&fields[filter]=content	{}	-
+text	0	fields[title]=Txt&fields[text]=a&fields[filter]=on	{"visual":false}	-
+text	0	fields[title]=Txt	{"text":"old","filter":true}	-
+text	1	fields[title]=Txt	{"text":"old"}	-
+text	1	fields[text][]=x	{}	-
+rss	0	fields[title]=+Feed+%3Cb%3E1%3C%2Fb%3E+&fields[url]=http%3A%2F%2Fpages.test%2Ffeed%3Fa=1%26b=2&fields[items]=5&fields[show_summary]=1&fields[show_date]=1	{}	ok
+rss	0	fields[url]=http%3A%2F%2Fpages.test%2F%3Cb%3Efeed&fields[items]=21	{"title":"x","url":"http://pages.test/other","extra":1}	fail
+rss	0	fields[title]=Feed&fields[url]=http%3A%2F%2Fpages.test%2Ffeed&fields[items]=20	{"url":"http://pages.test/feed","link":"http://pages.test/","error":"x"}	-
+rss	0	fields[title]=Feed&fields[items]=0&fields[show_author]=1	{}	-
+rss	0	fields[title][]=x&fields[url]=http%3A%2F%2Fpages.test%2Ffeed	{"url":"http://pages.test/feed"}	-
+rss	0	fields[url]=javascript%3Aalert(1)&fields[items]=1	{"url":"javascript:alert(1)"}	-
+media_audio	0	fields[preload]=auto&fields[loop]=1&fields[mp3]=http%3A%2F%2Fpages.test%2Fa.mp3%3Fa=1%26b=2&fields[ogg]=javascript%3Ax&fields[attachment_id]=5&fields[url]=http%3A%2F%2Fpages.test%2Fa.mp3&fields[title]=%3Ci%3ESong%3C%2Fi%3E	{}	-
+media_audio	0	fields[preload]=nope&fields[loop]=&fields[attachment_id]=-1&fields[title][]=x&fields[extra]=x	{"preload":"none","loop":true,"attachment_id":4,"title":"kept"}	-
+media_audio	0	fields[loop]=maybe&fields[attachment_id]=	{"loop":true,"attachment_id":4}	-
+media_audio	0	fields[loop]=false&fields[attachment_id]=7.0	{}	-
+media_image	0	fields[size]=full&fields[width]=100&fields[height]=50&fields[caption]=Cap+%3Ci%3Ex%3C%2Fi%3E%3Cscript%3Ey%3C%2Fscript%3E&fields[alt]=Alt+%22x%22+%3Cb%3Ey%3C%2Fb%3E&fields[link_type]=custom&fields[link_url]=pages.test%2Fa+b&fields[image_classes]=+a%26b++c%0Ad+0+!&fields[link_classes]=x&fields[link_rel]=no%2541opener&fields[link_target_blank]=true&fields[image_title]=T%3Cb%3E&fields[attachment_id]=9&fields[url]=http%3A%2F%2Fpages.test%2Fi.png&fields[title]=Img	{"extra":"kept","size":"medium"}	-
+media_image	0	fields[size]=1536x1536&fields[link_type]=post&fields[width]=abc	{"width":3}	-
+media_image	0	fields[size]=custom&fields[link_type]=nope&fields[link_target_blank]=0	{"link_type":"file"}	-
+media_image	0	fields[size]=wide	{"size":"large"}	-
+media_gallery	0	fields[title]=Gal&fields[ids]=3,4,3,+5&fields[columns]=2&fields[size]=medium&fields[link_type]=file&fields[orderby_random]=1	{}	-
+media_gallery	0	fields[ids]=&fields[columns]=10&fields[link_type]=custom&fields[orderby_random]=	{"ids":[1],"columns":4,"link_type":"none"}	-
+media_gallery	0	fields[ids]=3,x&fields[columns]=9	{"ids":[1]}	-
+media_gallery	0	fields[ids][]=8&fields[ids][]=-8&fields[ids][]=9&fields[columns]=0&fields[link_type]=none	{}	-
+media_gallery	0	fields[ids][a]=8	{"ids":[1]}	-
+media_video	0	fields[content]=%3Ctrack+src=x%3E%3Cb%3Et%3C%2Fb%3E&fields[mp4]=http%3A%2F%2Fpages.test%2Fv.mp4&fields[preload]=metadata&fields[loop]=1&fields[url]=&fields[title]=Vid	{}	-
+media_video	0	fields=x	{}	-
+# A feed's link as wp_widget_rss_process() keeps it.
+link	http://pages.test/?a=1&amp;b=2
+link	HTTPS://pages.test/x
+link	feed:http://pages.test/x

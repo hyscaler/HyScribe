@@ -281,6 +281,16 @@ async fn what_is_not_saved() {
     let users = "wp_screen_options[option]=users-per-page&wp_screen_options[value]=7";
     let to = run(&mut write, options, users).await;
     assert!(matches!(to, Ok(Answer::Redirect(to)) if to == "/hs-admin/edit"));
+    // The post types extensions registered are saved as core's are.
+    let product = "wp_screen_options[option]=edit_ext_product_per_page&wp_screen_options[value]=50";
+    let to = run(&mut write, options, product).await;
+    assert!(matches!(to, Ok(Answer::Redirect(to)) if to == "/hs-admin/edit"));
+    assert_eq!(
+        meta(&mut write, "edit_ext_product_per_page").await,
+        Some(b"50".to_vec())
+    );
+    let other = "wp_screen_options[option]=edit_ext_other_per_page&wp_screen_options[value]=50";
+    assert!(unported(run(&mut write, options, other).await));
     let seven = Some(b"7".to_vec());
     assert_eq!(meta(&mut write, "edit_category_per_page").await, seven);
     assert_eq!(meta(&mut write, "users_per_page").await, seven);

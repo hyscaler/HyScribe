@@ -33,6 +33,7 @@ pub(crate) struct Content {
     /// `(post_id, meta_key, meta_value)`.
     pub(super) postmeta: Vec<(u64, String, Vec<u8>)>,
     pub(super) comments: Vec<CommentRow>,
+    pub(super) private_comment_types: Vec<String>,
     /// Each user and its `user_registered`.
     pub(super) users: Vec<(User, String)>,
     /// The Theme Test Data fixture's.
@@ -194,6 +195,7 @@ fn load(dump: &Dump) -> Content {
         posts,
         usermeta,
         comments,
+        private_comment_types: Vec::new(),
         postmeta,
         users,
         ttd: false,

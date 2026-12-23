@@ -55,7 +55,7 @@ impl Net for Pages {
 
 fn saves() -> Database {
     Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     }
 }

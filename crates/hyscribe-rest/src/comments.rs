@@ -312,6 +312,7 @@ fn readable(context: &Context, post: &Post) -> bool {
 fn find(context: &Context, id: u64) -> Option<CommentRow> {
     let query = CommentQuery {
         include: vec![id],
+        by_id: true,
         ..CommentQuery::default()
     };
     context.site.comments(&query).into_iter().next()

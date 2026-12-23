@@ -3,13 +3,14 @@
 //! `WP_REST_Templates_Controller` for `wp_template` and `wp_template_part`:
 //! `/wp/v2/templates` and `/wp/v2/template-parts`, their `/lookup` and
 //! their templates by `theme//slug`, read from the active theme's files and
-//! the site's template posts.
+//! the site's template posts and the templates extensions registered.
 
 pub(crate) mod content;
 pub(super) mod query;
 mod write;
 
 use hyscribe_model::Post;
+use hyscribe_model::block_templates::by_slug;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::date::{Zone, format};
 use hyscribe_render::post::admin_title;
@@ -299,14 +300,17 @@ fn rfc3339(date: Option<&String>) -> Value {
         })
 }
 
-/// `get_wp_templates_original_source_field()` of a template no plugin
-/// added.
+/// `get_wp_templates_original_source_field()`.
 pub(crate) fn original_source(template: &Template) -> &'static str {
     let origin = template.origin.as_deref();
-    // Every template's source is `theme` or `custom`.
+    // Without an origin, a template's source is `theme` or `custom` unless
+    // an extension registered it, which gives it one.
     let theme = origin.is_none_or(|origin| origin == b"theme");
     if template.has_theme_file && theme {
         return "theme";
+    }
+    if origin == Some(b"plugin") {
+        return "plugin";
     }
     if !template.has_theme_file && template.source == "custom" && template.author == 0 {
         return "site";
@@ -319,6 +323,24 @@ pub(crate) fn author_text(context: &Context, template: &Template) -> Vec<u8> {
     match original_source(template) {
         "theme" => context.site.theme().name().into_bytes(),
         "site" => context.option("blogname").unwrap_or_default(),
+        // The name of the extension of the template's namespace, else the
+        // namespace, or the theme without one.
+        "plugin" if template.kind == Kind::Part => {
+            let parts = context.site.reads().registered_parts();
+            let named = parts
+                .into_iter()
+                .find(|part| part.theme().as_bytes() == template.theme && !part.author.is_empty());
+            named.map_or_else(|| template.theme.clone(), |part| part.author)
+        }
+        "plugin" => {
+            let registered = context.site.reads().registered_templates();
+            let plugin = template.plugin.as_deref();
+            let named = registered.into_iter().find(|registered| {
+                Some(registered.plugin.as_bytes()) == plugin && !registered.author.is_empty()
+            });
+            let fallback = || plugin.unwrap_or(&template.theme).to_vec();
+            named.map_or_else(fallback, |registered| registered.author)
+        }
         _ => context
             .site
             .user(template.author)
@@ -425,6 +447,16 @@ fn prepare_resolved(
         text(author_text(context, template))
     });
     add("original_source", true, &|| text(original_source(template)));
+    // The namespace of the extension's template of the slug.
+    let registered = context.site.reads().registered_templates();
+    let plugin = by_slug(&registered, &template.slug).filter(|_| template.kind == Kind::Template);
+    add("plugin", plugin.is_some(), &|| {
+        text(
+            plugin
+                .map(|registered| registered.plugin.clone())
+                .unwrap_or_default(),
+        )
+    });
     let shown = params.context();
     let shown = if Value::String(shown.clone()).is_empty() {
         b"view".to_vec()

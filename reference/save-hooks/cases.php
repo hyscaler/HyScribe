@@ -168,6 +168,20 @@ return array(
 			delete_user_meta( 1, '_ext' );
 		},
 	),
+	'user-update'           => array(
+		'action' => fn() => wp_update_user(
+			array(
+				'ID'           => 1,
+				'display_name' => 'Ann <b>Admin</b>',
+				'first_name'   => 'Ann',
+				'user_url'     => 'example.test/ann',
+				'description'  => 'Bio',
+			)
+		),
+	),
+	'user-login'            => array(
+		'action' => fn() => hyscribe_test_update_login( 1, 'oracle-admin' ),
+	),
 	'comment-meta'          => array(
 		'action' => function () {
 			update_comment_meta( 1, '_ext', 'a' );

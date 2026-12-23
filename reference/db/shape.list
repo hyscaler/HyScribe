@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The cases of a table's shape (ADR 0025): a name, the table without its
+# prefix and a column. A case named `gone` runs before reference/db/shape.sql
+# makes the table. reference/db/shape-golden.sh runs them under PHP's `$wpdb`
+# and the test extension's `db::table_exists`, `column_exists` and `indexes`.
+gone	ext_fields	v5
+there	ext_fields	v5
+case	ext_fields	V5
+last	ext_fields	c3
+no-column	ext_fields	nope

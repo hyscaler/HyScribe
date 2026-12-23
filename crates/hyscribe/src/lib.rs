@@ -635,7 +635,24 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
         .filter(|(_, state)| **state == State::Pending)
         .map(|(item, _)| item.clone())
         .collect();
-    let mut approve = expanded(&asked.approve, &all);
+    // `templates.pages:<option>=<page ID>` approves the option for that
+    // page: the operator names it, as the Permissions screen shows it.
+    let mut pages = BTreeMap::new();
+    let mut named = Vec::new();
+    for name in &asked.approve {
+        match name.split_once('=') {
+            Some((item, page)) if item.starts_with(decisions::PAGES) => {
+                let id = decisions::page_of(Some(page.as_bytes()));
+                if id == 0 {
+                    return Err(format!("{page} is not a page ID"));
+                }
+                pages.insert(item.to_owned(), id);
+                named.push(item.to_owned());
+            }
+            _ => named.push(name.clone()),
+        }
+    }
+    let mut approve = expanded(&named, &all);
     let mut refuse = expanded(&asked.refuse, &all);
     let open = &(&pending - &approve) - &refuse;
     if asked.approve_all {
@@ -654,7 +671,7 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
             user: 0,
             at: decisions::now(),
         };
-        decisions::decide(plugins, id, deciding)?;
+        decisions::decide_pages(plugins, id, deciding, &pages)?;
         text.push_str(&format!(
             "Decided {} permission(s) of {id}; a running site uses them from its next request, and its database tables from its next start or activation.\n",
             approve.len() + refuse.len()
@@ -665,11 +682,16 @@ fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, S
     if let Some(why) = unread {
         text.push_str(&format!("{why}: every permission counts as refused.\n"));
     }
+    let bound = decisions::bound(&found);
     for (item, state) in &states {
-        let state = match state {
-            State::Approved => "approved",
-            State::Refused => "refused",
-            State::Pending => "pending",
+        let page = item
+            .strip_prefix(decisions::PAGES)
+            .and_then(|option| bound.get(option));
+        let state = match (state, page) {
+            (State::Approved, Some(page)) => format!("approved for page {page}"),
+            (State::Approved, None) => "approved".to_string(),
+            (State::Refused, _) => "refused".to_string(),
+            (State::Pending, _) => "pending".to_string(),
         };
         let (heading, words) =
             hyscribe_ext::items::described(&found.manifest, item).unwrap_or_default();
@@ -755,11 +777,9 @@ fn delete_plugin(
         }
         drop_account(&config, id)?;
     }
+    let had = folders.0.join(id).symlink_metadata().is_ok();
     let deleted = hyscribe_ext::installed::delete((&folders.0, &folders.1), id, &active)?;
-    Ok(format!(
-        "Deleted plugins/{id}/ and {} kept package(s).\n",
-        deleted.len()
-    ))
+    Ok(deletion("plugins", id, had, deleted.len()))
 }
 
 /// `hyscribe theme delete <id>`: `themes/<id>/` and the theme's kept
@@ -769,11 +789,18 @@ fn delete_plugin(
 fn delete_theme(home: &Path, env: &HashMap<String, String>, id: &str) -> Result<String, String> {
     let folders = (home.join("themes"), home.join("packages"));
     let active = || configured(home, env).and_then(|config| active_theme(&config));
+    let had = folders.0.join(id).symlink_metadata().is_ok();
     let deleted = hyscribe_ext::installed::delete_theme((&folders.0, &folders.1), id, &active)?;
-    Ok(format!(
-        "Deleted themes/{id}/ and {} kept package(s).\n",
-        deleted.len()
-    ))
+    Ok(deletion("themes", id, had, deleted.len()))
+}
+
+/// What a delete answers: the folder `<kind>/<id>/` only where it was there,
+/// else the leftovers of an interrupted install and the kept packages.
+fn deletion(kind: &str, id: &str, had_folder: bool, packages: usize) -> String {
+    match had_folder {
+        true => format!("Deleted {kind}/{id}/ and {packages} kept package(s).\n"),
+        false => format!("There was no {kind}/{id}/; removed {packages} kept package(s).\n"),
+    }
 }
 
 /// The extension's `uninstall` export, in an action as the main user, with

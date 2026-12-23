@@ -36,6 +36,8 @@ pub trait ActionSite: CapabilityData {
     /// The settings the extensions registered (`register_setting()`), as
     /// `(group, option)`, in the order registered.
     fn registered_settings(&self) -> Vec<(String, String)>;
+    /// Whether the Widgets screen is the classic one, which takes the form.
+    fn classic_widgets_screen(&self) -> bool;
 }
 
 /// The request an action is read from.
@@ -328,6 +330,7 @@ pub fn admin(site: &dyn ActionSite, screen: &str, asked: &Asked, post: bool) -> 
         "plugins" => plugins(site, asked)?,
         "revision" => restore(site, asked)?,
         "upload" => media_list(site, asked)?,
+        "widgets" => widgets(site, asked)?,
         _ => return None,
     };
     Some(checked)
@@ -825,6 +828,7 @@ pub fn action(screen: &str, asked: &Asked) -> Vec<u8> {
         "options" if [&b"adminhash"[..], b"dismiss"].contains(&&asked.action()[..]) => Vec::new(),
         "options-privacy" => privacy_action(asked).unwrap_or_default(),
         "plugins" => plugins_action(asked).unwrap_or_default(),
+        "widgets" => widgets_action(asked).unwrap_or_default().to_vec(),
         "edit-tags" => terms_action(asked).unwrap_or_default(),
         "post" if asked.post("deletepost").is_some() => b"delete".to_vec(),
         _ => asked.action(),
@@ -1128,6 +1132,31 @@ fn plugins(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         )),
         _ => Ok(()),
     })
+}
+
+/// The action `widgets-form.php` takes from its form without JavaScript.
+fn widgets_action(asked: &Asked) -> Option<&'static [u8]> {
+    let sent = |name| asked.post(name).is_some();
+    if sent("savewidget") || sent("removewidget") {
+        return Some(b"savewidget");
+    }
+    sent("removeinactivewidgets").then_some(b"removeinactivewidgets")
+}
+
+/// `widgets.php`'s form without JavaScript; a block theme's screen, the block
+/// widgets editor, takes none.
+fn widgets(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
+    let action = widgets_action(asked).filter(|_| site.classic_widgets_screen())?;
+    if !site.current_user_can("edit_theme_options", &[]) {
+        return Some(Err(no_access()));
+    }
+    if action == b"savewidget" {
+        let id = asked.post("widget-id").map(Value::to_php_string);
+        let id = crate::text(&id.unwrap_or_default());
+        return Some(referer(site, asked, &format!("save-delete-widget-{id}")));
+    }
+    let field = "_wpnonce_remove_inactive_widgets";
+    Some(admin_referer(site, asked, "remove-inactive-widgets", field))
 }
 
 /// The Ajax actions `admin-ajax.php` answers for a user logged in, by the
@@ -1534,6 +1563,16 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             };
             ajax_referer(site, asked, nonce, None)?;
             Err(site_health_error())
+        }
+        "widgets-order" | "save-widget" => {
+            ajax_referer(site, asked, "save-sidebar-widgets", Some("savewidgets"))?;
+            let named = action == "widgets-order" || asked.post("id_base").is_some();
+            allowed(named && site.current_user_can("edit_theme_options", &[]))
+        }
+        "delete-inactive-widgets" => {
+            let field = Some("removeinactivewidgets");
+            ajax_referer(site, asked, "remove-inactive-widgets", field)?;
+            allowed(site.current_user_can("edit_theme_options", &[]))
         }
         // `wp_ajax_get_community_events()` checks only `community_events`.
         "get-community-events" => ajax_referer(site, asked, "community_events", None),

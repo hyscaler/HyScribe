@@ -510,6 +510,7 @@ HyScribe's own ports hold 100% line coverage and no surviving mutants (`cargo ll
 hyscribe.ext.toml      the manifest
 extension.wasm         the component
 LICENSE
+NOTICE                 notices of what the component bundles (optional)
 public/                css, js and images (optional)
 languages/  blocks/  templates/    (optional)
 ```

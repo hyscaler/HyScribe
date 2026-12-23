@@ -107,14 +107,15 @@ async fn uploaded_in(
 async fn an_upload_shows_to_the_next_read() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let db = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, _) = crate::admin::tests::logged_in("wordpress_saves", dir.path()).await;
+    let (site, _) =
+        crate::admin::tests::logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let writer = hyscribe_db::Writer::open(&db, Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());

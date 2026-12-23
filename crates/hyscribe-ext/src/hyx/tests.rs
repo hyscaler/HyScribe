@@ -44,6 +44,7 @@ fn reads_a_package() {
         ("public/", b"", false),
         ("public/css/a.css", &css, true),
         ("LICENSE", b"Apache-2.0 OR MIT", false),
+        ("NOTICE", b"QuickJS: MIT", false),
         ("languages/", b"", false),
     ]);
     let hyx = Hyx::read(&bytes).unwrap();
@@ -51,7 +52,13 @@ fn reads_a_package() {
     let names: Vec<&str> = hyx.files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         names,
-        [manifest::FILE, COMPONENT, "public/css/a.css", "LICENSE"]
+        [
+            manifest::FILE,
+            COMPONENT,
+            "public/css/a.css",
+            "LICENSE",
+            "NOTICE"
+        ]
     );
     assert_eq!(hyx.files[2].1, css);
     let theme =

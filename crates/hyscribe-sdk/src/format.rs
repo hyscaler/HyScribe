@@ -169,6 +169,25 @@ pub fn wp_hash_scheme(data: &str, scheme: &str) -> Result<String, SdkError> {
     text(context::get("wp_hash", &args))
 }
 
+/// `hash_hmac( 'sha256', $data, '@' . wp_salt(), true )` (SDK 0.9), under
+/// the manifest's `[capabilities] salt_hmac`: the 32 bytes a token is
+/// signed with, as WooCommerce signs its cart tokens, the salt never read.
+/// At most 8 KiB of `data`, in any request.
+pub fn hmac_sha256_salt(data: &str) -> Result<Vec<u8>, SdkError> {
+    let hex = text(context::get("hmac_sha256_salt", &[Value::from(data)]))?;
+    let digit = |b: &u8| char::from(*b).to_digit(16);
+    let byte = |pair: &[u8]| match pair {
+        [high, low] => Some(digit(high)? * 16 + digit(low)?),
+        _ => None,
+    };
+    let bytes: Option<Vec<u8>> = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| byte(pair).and_then(|b| u8::try_from(b).ok()))
+        .collect();
+    bytes.ok_or_else(|| SdkError::Failed(format!("{hex} is not hex")))
+}
+
 /// `get_avatar_url( $id_or_email, array( 'size' => $size ) )` of a user id
 /// (`Value::Int`) or an email (`Value::Text`), on a page view.
 pub fn get_avatar_url(id_or_email: &Value, size: Option<u32>) -> Result<String, SdkError> {

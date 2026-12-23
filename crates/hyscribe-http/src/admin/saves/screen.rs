@@ -343,7 +343,7 @@ pub(super) fn options<'a>(
         let kind = name.replace("edit_", "").replace("_per_page", "");
         let (key, mapped) = if taxonomy_cap_of(acting, &kind, "edit_terms").is_some() {
             (name.clone(), "edit_tags_per_page".to_string())
-        } else if post_type_exists(&kind) {
+        } else if post_type_exists(&kind) || acting.own_post_types().contains(&kind) {
             (name.clone(), "edit_per_page".to_string())
         } else {
             (name.replace('-', "_"), name.replace('-', "_"))

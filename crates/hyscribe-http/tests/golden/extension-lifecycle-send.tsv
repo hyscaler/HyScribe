@@ -1,0 +1,38 @@
+plain	/?ext_life=send-loaded	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+plain	/?ext_life=send-loaded-cookie	200	set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax
+plain	/?ext_life=send-loaded-nocache	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT
+plain	/?ext_life=send-loaded-redirect	302	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: /ext-life-moved | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+plain	/?ext_life=send-loaded-cookie-redirect	302	location: /ext-life-moved | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax
+plain	/?ext_life=send-loaded&p=1	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+plain	/?ext_life=send-loaded&p=99999	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+plain	/?ext_life=send-wp	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-wp-cookie	200	set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax
+plain	/?ext_life=send-wp-nocache	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT
+plain	/?ext_life=send-wp-redirect	302	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: /ext-life-moved | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-wp-cookie-redirect	302	location: /ext-life-moved | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax
+plain	/?ext_life=send-wp&p=1	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-wp&p=99999	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-wp&feed=rss2	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-wp&s=hello	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+plain	/?ext_life=send-shutdown	200	
+plain	/?ext_life=send-shutdown0	200	
+plain	/?ext_life=send-shutdown&p=99999	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT
+plain	/?ext_life=send-shutdown0&p=99999	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT
+plain	/?ext_life=send-shutdown&robots=1	200	
+plain	/?ext_life=send-shutdown0&robots=1	200	
+plain	/?ext_life=send-shutdown0-cookie	200	
+plain	/?ext_life=send-shutdown-redirect	200	
+plain	/?ext_life=send-shutdown0-redirect	200	
+pretty	/hello-world/?ext_life=send-loaded	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+pretty	/hello-world/?ext_life=send-wp	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+pretty	/?p=1&ext_life=send-loaded	301	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: http://127.0.0.1:8081/hello-world/?ext_life=send-loaded | set-cookie: ext_pref=loaded; path=/; HttpOnly; SameSite=Lax | x-ext-sent: loaded
+pretty	/?p=1&ext_life=send-wp	301	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: http://127.0.0.1:8081/hello-world/?ext_life=send-wp | set-cookie: ext_pref=wp; path=/; HttpOnly; SameSite=Lax | x-ext-sent: wp
+pretty	/?p=1&ext_life=send-shutdown	301	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: http://127.0.0.1:8081/hello-world/?ext_life=send-shutdown | set-cookie: ext_pref=shutdown; path=/; HttpOnly; SameSite=Lax | x-ext-sent: shutdown
+pretty	/?p=1&ext_life=send-shutdown0	301	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: http://127.0.0.1:8081/hello-world/?ext_life=send-shutdown0 | set-cookie: ext_pref=shutdown0; path=/; HttpOnly; SameSite=Lax | x-ext-sent: shutdown0
+pretty	/hello-world/?ext_life=send-shutdown0	200	
+buffered	/?ext_life=send-shutdown	200	
+buffered	/?ext_life=send-shutdown0	200	
+buffered	/?ext_life=send-shutdown&robots=1	200	
+buffered	/?ext_life=send-shutdown0&robots=1	200	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | set-cookie: ext_pref=shutdown0; path=/; HttpOnly; SameSite=Lax | x-ext-sent: shutdown0
+buffered	/?ext_life=send-shutdown0&p=99999	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT
+buffered	/?ext_life=send-shutdown0-redirect	200	

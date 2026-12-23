@@ -33,13 +33,15 @@ mod namespaces;
 /// `feed-rss2.php` for the main query's posts. `title` is
 /// `wp_get_document_title()`; `last_modified` is
 /// `get_lastpostmodified( 'GMT' )`, the build date of a feed without
-/// posts.
+/// posts; `icon` is `get_site_icon_url( 32 )`, which `rss2_site_icon()`
+/// prints as the channel's image.
 pub fn rss2(
     theme: &Theme,
     site: &dyn Site,
     request: &Request,
     title: &[u8],
     last_modified: Option<&str>,
+    icon: Option<&[u8]>,
 ) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
     let charset = option("blog_charset");
@@ -66,6 +68,9 @@ pub fn rss2(
         b"\n",
     ]
     .concat();
+    if let Some(icon) = icon {
+        out.extend(site_icon(site, title, icon));
+    }
     let request = &in_feed(request);
     let mut renderer = Renderer::new(theme, site, request);
     for post in &request.posts {
@@ -74,6 +79,23 @@ pub fn rss2(
     }
     out.extend_from_slice(b"</channel>\n</rss>\n");
     out
+}
+
+/// `rss2_site_icon()`'s `<image>` for the icon at `url`, titled with the
+/// feed's title, else the site's name.
+fn site_icon(site: &dyn Site, title: &[u8], url: &[u8]) -> Vec<u8> {
+    let name = bloginfo(&site.option("blogname").unwrap_or_default());
+    let title = if is_empty_string(title) { &name } else { title };
+    [
+        b"\n<image>\n\t<url>".as_slice(),
+        &convert_chars(url),
+        b"</url>\n\t<title>",
+        title,
+        b"</title>\n\t<link>",
+        &bloginfo(&site.home_url()),
+        b"</link>\n\t<width>32</width>\n\t<height>32</height>\n</image> \n",
+    ]
+    .concat()
 }
 
 /// The request as `is_feed()`, in which posts show in full.
@@ -626,13 +648,15 @@ const MIME_TYPES: &[u8] = include_bytes!("../../../wordpress/wp-includes/mime-ty
 /// `feed-atom.php` for the main query's posts. `title` is
 /// `wp_get_document_title()`; `last_modified` is
 /// `get_lastpostmodified( 'GMT' )`, the update time of a feed without
-/// posts.
+/// posts; `icon` is `get_site_icon_url( 32 )`, which `atom_site_icon()`
+/// prints.
 pub fn atom(
     theme: &Theme,
     site: &dyn Site,
     request: &Request,
     title: &[u8],
     last_modified: Option<&str>,
+    icon: Option<&[u8]>,
 ) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
     let updated = build_date(request, &[], last_modified, ATOM_DATE);
@@ -660,6 +684,9 @@ pub fn atom(
         b"\n",
     ]
     .concat();
+    if let Some(icon) = icon {
+        out.extend([b"<icon>", &convert_chars(icon)[..], b"</icon>\n"].concat());
+    }
     let request = &in_feed(request);
     let mut renderer = Renderer::new(theme, site, request);
     for post in &request.posts {

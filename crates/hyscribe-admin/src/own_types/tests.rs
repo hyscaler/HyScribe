@@ -9,6 +9,54 @@ fn args(json: &str) -> Value {
 }
 
 #[test]
+fn post_type_capabilities_follow_the_registered_bases_and_overrides() {
+    let register = |json| OwnType::registered("ext_index", &args(json), Vec::new());
+    let mapped = register(
+        r#"{"capability_type":["index","indices"],"map_meta_cap":true,
+        "capabilities":{"edit_posts":"maintain","delete_private_posts":"purge","other":"extra"}}"#,
+    );
+    for (key, expected) in [
+        ("edit_post", "edit_index"),
+        ("read_post", "read_index"),
+        ("delete_post", "delete_index"),
+        ("edit_posts", "maintain"),
+        ("create_posts", "maintain"),
+        ("edit_others_posts", "edit_others_indices"),
+        ("delete_posts", "delete_indices"),
+        ("publish_posts", "publish_indices"),
+        ("read_private_posts", "read_private_indices"),
+        ("read", "read"),
+        ("delete_private_posts", "purge"),
+        ("delete_published_posts", "delete_published_indices"),
+        ("delete_others_posts", "delete_others_indices"),
+        ("edit_private_posts", "edit_private_indices"),
+        ("edit_published_posts", "edit_published_indices"),
+        ("other", "extra"),
+    ] {
+        assert_eq!(mapped.cap(key), expected, "{key}");
+    }
+    let plain = register(r#"{"capability_type":"book"}"#);
+    assert_eq!(plain.cap("edit_post"), "edit_book");
+    assert_eq!(plain.cap("create_posts"), "edit_books");
+    assert_eq!(plain.cap("read"), "");
+    let page = register(r#"{"capability_type":"page","capabilities":{}}"#);
+    assert_eq!(page.cap("edit_private_posts"), "edit_private_pages");
+    assert_eq!(register("{}").cap("read"), "read");
+    assert_eq!(register(r#"{"map_meta_cap":false}"#).cap("read"), "");
+    let pair = register(r#"{"capability_type":["post","posts"]}"#);
+    assert_eq!(pair.cap("read"), "");
+    let custom = register(
+        r#"{"capabilities":{"edit_post":"change_one","create_posts":"start","edit_private_posts":"change_hidden"}}"#,
+    );
+    assert_eq!(custom.cap("edit_post"), "change_one");
+    assert_eq!(custom.cap("create_posts"), "start");
+    assert_eq!(custom.cap("edit_private_posts"), "change_hidden");
+    assert_eq!(custom.cap("delete_private_posts"), "");
+    let unset = register(r#"{"capabilities":{"edit_posts":"write","create_posts":null}}"#);
+    assert_eq!(unset.cap("create_posts"), "write");
+}
+
+#[test]
 fn a_type_takes_wordpress_s_defaults() {
     let plain = OwnType::registered("ext_gadget", &args("{}"), Vec::new());
     assert!(!plain.show_ui && !plain.viewable && !plain.hierarchical);
@@ -108,7 +156,9 @@ fn a_type_reads_its_own_arguments() {
     assert_eq!(named.labels.name, "Racks");
     // Only `true` itself gives a menu; what is true shows in the toolbar.
     assert!(!odd.own_menu && odd.in_admin_bar);
-    assert_eq!(odd.caps, "posts");
+    // PHP's list() gets two missing bases, never the capabilities of posts.
+    assert_eq!(odd.cap("edit_post"), "edit_");
+    assert_eq!(odd.cap("edit_posts"), "edit_");
 }
 
 #[test]
@@ -153,4 +203,22 @@ fn a_taxonomy_takes_wordpress_s_defaults() {
         ("Categories", "No categories")
     );
     assert!(hidden.show_in_quick_edit);
+}
+
+#[test]
+fn core_taxonomies_a_type_names_come_first() {
+    let own = OwnTaxonomy::registered("ext_tag", &args(r#"{"show_admin_column":true}"#));
+    let kind = OwnType::registered(
+        "ext_item",
+        &args(r#"{"taxonomies":["post_tag","category","post_tag","ext_tag","nothing"]}"#),
+        vec![own.clone()],
+    );
+    let names: Vec<&str> = kind.taxonomies.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["post_tag", "category", "ext_tag"]);
+    assert_eq!(kind.taxonomies[0].query_var.as_deref(), Some("tag"));
+    assert!(kind.taxonomies[1].hierarchical && kind.taxonomies[1].show_admin_column);
+    assert_eq!(kind.taxonomies[2], own);
+    assert_eq!(OwnTaxonomy::core("nav_menu"), None);
+    let plain = OwnType::registered("ext_item", &args("{}"), Vec::new());
+    assert!(plain.taxonomies.is_empty());
 }

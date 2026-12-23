@@ -182,7 +182,7 @@ async fn an_extension_s_own_types_are_linked() {
 
 fn saves() -> hyscribe_config::Database {
     hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     }
 }

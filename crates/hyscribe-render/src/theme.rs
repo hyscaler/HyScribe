@@ -160,6 +160,21 @@ const CORE_THEME_JSON: &[u8] = include_bytes!("../../../wordpress/wp-includes/th
 const REGISTERED_BLOCKS: &[u8] =
     include_bytes!("../../../wordpress/wp-includes/blocks/registered.json");
 
+/// The style handles of the core blocks in the order the registry holds
+/// them (dynamic blocks first), as a classic theme's late block styles are
+/// printed, with no `-theme` handles.
+pub(crate) fn core_style_handles() -> &'static [String] {
+    static HANDLES: OnceLock<Vec<String>> = OnceLock::new();
+    HANDLES.get_or_init(|| {
+        let blocks = registered_blocks(REGISTERED_BLOCKS);
+        let core = blocks
+            .iter()
+            .filter(|block| block.name.starts_with("core/"));
+        let handles = core.flat_map(|block| style_handles(&block.name, &block.metadata, false));
+        handles.collect()
+    })
+}
+
 /// A stylesheet of the theme's own files that it enqueues.
 #[derive(Debug)]
 pub(crate) struct OwnStyle {
@@ -248,9 +263,11 @@ pub fn load(slug: &str, user: Option<&[u8]>) -> Theme {
 }
 
 /// A classic theme's global styles from its `theme.json`, if it has one,
-/// the site's own (`user`) and its theme supports (ADR 0023).
+/// its parent's (`parent_json`), the site's own (`user`) and its theme
+/// supports (ADR 0023). A child without a `theme.json` of its own has its
+/// parent's, and one with its own has it merged over its parent's.
 pub fn classic_global_styles(
-    theme_json: Option<&[u8]>,
+    (theme_json, parent_json): (Option<&[u8]>, Option<&[u8]>),
     user: Option<&[u8]>,
     support: ThemeSupport<'_>,
 ) -> GlobalStyles {
@@ -259,8 +276,8 @@ pub fn classic_global_styles(
         core: CORE_THEME_JSON,
         blocks: &blocks,
         block_styles: &[],
-        theme: theme_json,
-        parent_theme: None,
+        theme: theme_json.or(parent_json),
+        parent_theme: theme_json.and(parent_json),
         theme_styles: &[],
         user,
     };

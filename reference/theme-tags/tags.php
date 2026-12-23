@@ -195,6 +195,25 @@ add_filter(
 			}
 		}
 		wp_set_current_user( 0 );
+		// The theme's mods and its custom logo's markup, after the loops.
+		$put( 'get_theme_mods', serialize( get_theme_mods() ) );
+		$mods = array(
+			array( 'custom_logo', false ),
+			array( 'background_color', 'D1E4DD' ),
+			array( 'display_title_and_tagline', true ),
+			array( 'nav_menu_locations', false ),
+			array( 'oracle_null', 'kept' ),
+			array( 'oracle_missing', false ),
+			array( 'oracle_missing', '%s/a.png' ),
+			array( 'oracle_missing', "%2\$s/b%" ),
+			array( 'oracle_missing', "%1\$s|%2\$s%%" ),
+			array( 'oracle_missing', "50%\n" ),
+			array( 'oracle_missing', '50%' ),
+		);
+		foreach ( $mods as $at => list( $name, $default ) ) {
+			$put( "get_theme_mod:$at", serialize( get_theme_mod( $name, $default ) ) );
+		}
+		$put( 'get_custom_logo', get_custom_logo() );
 		echo implode( "\n", $out ), "\n";
 		exit;
 	},

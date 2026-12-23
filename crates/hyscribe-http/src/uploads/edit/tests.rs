@@ -260,6 +260,14 @@ async fn an_edit_writes_its_file_and_takes_its_fields() {
         (&b"T"[..], &b""[..], &b"D"[..], 9)
     );
     assert_eq!(prepared.alt, b"A");
+    // A negative `post` clamps to 0 as `wp_posts.post_parent` is unsigned,
+    // never its absolute value.
+    let negative = Edit {
+        post: Some(-5),
+        ..edit()
+    };
+    let prepared = uploads.edited(&site, &negative, (&time, WHO)).unwrap();
+    assert_eq!(prepared.args.parent, 0);
     for alt in [&b"0"[..], b"", b" "] {
         let empty = Edit {
             alt_text: Some(alt.to_vec()),
@@ -366,7 +374,7 @@ async fn rows(outer: &mut Connection, id: u64) -> Vec<(String, Vec<u8>)> {
 
 /// The edit's two actions write the rows PHP writes in its order, the edit
 /// root the attachment's own or its chain's, and each stops whole at any
-/// statement that fails, the file deleted where the insert does.
+/// statement that fails, the file left where the insert does, as PHP leaves it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
     use sqlx::Connection as _;
@@ -434,6 +442,23 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
             let left = dir.path().join(&prepared.handled.file).exists();
             assert!(left, "{action} {statements}");
         }
+    }
+    // An insert refused for invalid UTF-8 leaves the `-edited` file too.
+    {
+        let (dir, uploads) = kept("photo.jpg");
+        let bad = Edit {
+            title: Some(b"bad\xff".to_vec()),
+            ..edit()
+        };
+        let prepared = uploads.edited(&site, &bad, (&time, WHO)).unwrap();
+        let mut conn = Connection::connect_with(&options).await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        let actions = Actions::On(&writer, &mut outer, None);
+        let done = uploads
+            .complete_edit(&site, actions, &ctx, (&prepared, &bad))
+            .await;
+        assert!(matches!(done, Err(Refused::Invalid(_))), "{done:?}");
+        assert!(dir.path().join(&prepared.handled.file).exists());
     }
     // The sizes of an attachment cannot be written where the folder locks.
     #[cfg(unix)]

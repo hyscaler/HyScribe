@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use hyscribe_phpser::Key;
 
 fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).into()).collect()
@@ -28,13 +29,24 @@ fn grants() -> Grants {
         core_capabilities: set(&["edit_pages", "level_9"]),
         copy_from: set(&["editor"]),
         core_posts: set(&["page"]),
+        post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         client: true,
+        init_reads: false,
         profiles: true,
         logins: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
+        user_writes: set(&["nickname", "description"]),
+        login_write: true,
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
+        widgets: set(&["wpcf7_widget"]),
+        templates: set(&["templates/form.php"]),
+        template_pages: set(&["wpcf7"]),
+        page_ids: BTreeMap::new(),
+        theme_part: true,
+        block_templates: set(&["single-wpcf7_form"]),
+        block_template_parts: set(&["wpcf7-header"]),
         database: Tables {
             own: set(&["cf7_log"]),
             read: set(&["posts", "other_log"]),
@@ -50,7 +62,14 @@ fn grants() -> Grants {
         script_cookies: set(&["wpcf7_seen"]),
         read_headers: set(&["Nonce"]),
         send_headers: set(&["X-Robots-Tag", "Cart-Token"]),
+        dashboard_widgets: set(&["wpcf7_dashboard"]),
+        bar_nodes: set(&["wpcf7-bar"]),
+        core_settings: set(&["permalink"]),
         read_options: set(&["blog_public"]),
+        own_nonce: set(&[]),
+        nonce_action: None,
+        guest_nonces: set(&[]),
+        salt_hmac: false,
         plugin_file: None,
     }
 }
@@ -102,6 +121,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "user_request_key_expiration",
         "post_password_required",
         "wp_handle_upload",
+        // It hands the extension what each page sends on a timer.
+        "heartbeat_received",
     ];
     for hook in around {
         let mut named = grants();
@@ -532,11 +553,17 @@ fn names_by_grant() {
         grants.copy_from("administrator"),
         Err("role administrator is not one it copies from in the manifest".into())
     );
-    assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(grants.core_post("page"), Ok(()));
     assert_eq!(
         grants.core_post("post"),
         Err("post type post is not in the manifest's [capabilities] core_posts".into())
+    );
+    assert_eq!(grants.post_write("rest"), Ok(()));
+    let mut narrow = grants.clone();
+    narrow.post_writes = set(&["rest"]);
+    assert_eq!(
+        narrow.post_write("page"),
+        Err("posts are not written in a page request: not in the manifest's [capabilities] post_writes".into())
     );
     assert!(grants.host("WWW.google.com"));
     assert!(!grants.host("google.com"));
@@ -684,6 +711,22 @@ fn core_posts_name_pages_alone() {
     }
 }
 
+/// `[capabilities] post_writes` names the kinds of request a post is
+/// written in.
+#[test]
+fn post_writes_name_requests() {
+    let mut grants = grants();
+    for name in ["cron", "Rest", "", "plugins"] {
+        grants.post_writes = set(&["rest", name]);
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{name} is not a request [capabilities] post_writes names: rest, page and admin"
+            ))
+        );
+    }
+}
+
 #[test]
 fn mail_and_its_attachments() {
     let grants = grants();
@@ -728,6 +771,12 @@ fn relative_paths() {
     }
 }
 
+/// The names `listed` gives under `heading`.
+fn named<'a>(listed: &'a [(&str, Vec<String>)], heading: &str) -> &'a [String] {
+    let found = listed.iter().find(|(label, _)| *label == heading);
+    &found.unwrap_or_else(|| panic!("no heading {heading}")).1
+}
+
 #[test]
 fn lists_what_it_asks_for() {
     let listed = grants().listed();
@@ -756,6 +805,7 @@ fn lists_what_it_asks_for() {
             "Capabilities of its roles that reach past content",
             "Roles it copies",
             "WordPress posts it creates on activation and upgrade",
+            "Requests it writes its posts in",
             "Sends requests to",
             "Reads of the request",
             "Constants it reads",
@@ -765,8 +815,19 @@ fn lists_what_it_asks_for() {
             "Response headers it sends",
             "Reads of users",
             "User meta it reads",
+            "User fields it writes",
+            "Sign in names it changes",
             "Signs with its schemes",
             "Image sizes it adds",
+            "Widgets it registers",
+            "Page templates it may take over",
+            "Pages whose template it may take over",
+            "Page templates with the theme's header and footer",
+            "Block templates it adds",
+            "Block template parts it adds",
+            "Dashboard widgets it adds",
+            "Admin bar items it adds",
+            "Core settings screens it adds to",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -774,51 +835,117 @@ fn lists_what_it_asks_for() {
             "Indexes it adds to WordPress's tables",
         ]
     );
-    assert_eq!(listed[1].1, ["blog_public"]);
-    assert_eq!(listed[2].1, ["wpcf7_contact_form"]);
+    assert_eq!(named(&listed, "Options it only reads"), ["blog_public"]);
+    assert_eq!(named(&listed, "Post types"), ["wpcf7_contact_form"]);
     // A key it also writes is listed once, under the keys it writes.
-    assert_eq!(listed[4].1, ["_thumbnail_id"]);
-    assert_eq!(listed[11].1, ["wp_mail()"]);
-    assert_eq!(listed[19].1, ["editor"]);
+    assert_eq!(named(&listed, "Meta keys it only reads"), ["_thumbnail_id"]);
+    assert_eq!(named(&listed, "Mail"), ["wp_mail()"]);
+    assert_eq!(named(&listed, "Roles it copies"), ["editor"]);
     assert_eq!(
-        listed[22].1,
+        named(&listed, "Reads of the request"),
         ["the client's address, user agent and referer"]
     );
-    assert_eq!(listed[23].1, ["WC_REMOVE_ALL_DATA"]);
-    assert_eq!(listed[24].1, ["wpcf7_*"]);
-    assert_eq!(listed[25].1, ["wpcf7_seen"]);
-    assert_eq!(listed[26].1, ["Nonce"]);
-    assert_eq!(listed[27].1, ["Cart-Token", "X-Robots-Tag"]);
+    assert_eq!(named(&listed, "Constants it reads"), ["WC_REMOVE_ALL_DATA"]);
+    assert_eq!(named(&listed, "Cookies it sets"), ["wpcf7_*"]);
     assert_eq!(
-        listed[28].1,
+        named(&listed, "Cookies it lets scripts read"),
+        ["wpcf7_seen"]
+    );
+    assert_eq!(named(&listed, "Request headers it reads"), ["Nonce"]);
+    assert_eq!(
+        named(&listed, "Response headers it sends"),
+        ["Cart-Token", "X-Robots-Tag"]
+    );
+    assert_eq!(
+        named(&listed, "Reads of users"),
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[29].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[30].1, ["wpcf7_submission"]);
-    assert_eq!(listed[31].1, ["wpcf7_thumb"]);
-    assert_eq!(listed[32].1, ["cf7_log"]);
     assert_eq!(
-        listed[33].1,
+        named(&listed, "User meta it reads"),
+        ["_yoast_wpseo_*", "wpseo_title"]
+    );
+    assert_eq!(
+        named(&listed, "User fields it writes"),
+        ["description", "nickname"]
+    );
+    assert_eq!(
+        named(&listed, "Sign in names it changes"),
+        [crate::grants::LOGIN_WRITE]
+    );
+    assert_eq!(
+        named(&listed, "Signs with its schemes"),
+        ["wpcf7_submission"]
+    );
+    assert_eq!(named(&listed, "Image sizes it adds"), ["wpcf7_thumb"]);
+    assert_eq!(named(&listed, "Widgets it registers"), ["wpcf7_widget"]);
+    assert_eq!(
+        named(&listed, "Page templates it may take over"),
+        ["templates/form.php"]
+    );
+    assert_eq!(
+        named(&listed, "Pages whose template it may take over"),
+        ["wpcf7"]
+    );
+    assert_eq!(
+        named(&listed, "Page templates with the theme's header and footer"),
+        ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
+    );
+    assert_eq!(
+        named(&listed, "Block templates it adds"),
+        ["single-wpcf7_form"]
+    );
+    assert_eq!(
+        named(&listed, "Block template parts it adds"),
+        ["wpcf7-header"]
+    );
+    assert_eq!(
+        named(&listed, "Dashboard widgets it adds"),
+        ["wpcf7_dashboard"]
+    );
+    assert_eq!(named(&listed, "Admin bar items it adds"), ["wpcf7-bar"]);
+    assert_eq!(
+        named(&listed, "Core settings screens it adds to"),
+        ["permalink"]
+    );
+    assert_eq!(named(&listed, "Database tables it creates"), ["cf7_log"]);
+    assert_eq!(
+        named(&listed, "Database tables it reads"),
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[34].1, ["shared_log"]);
+    assert_eq!(named(&listed, "Database tables it writes"), ["shared_log"]);
     assert_eq!(
-        listed[35].1,
+        named(&listed, "Personal data in the database"),
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
-    assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
     assert_eq!(
-        listed[18].1,
+        named(&listed, "WordPress capabilities its roles hold"),
+        ["edit_pages", "level_9"]
+    );
+    assert_eq!(
+        named(&listed, "Capabilities of its roles that reach past content"),
         ["level_9: ranks the role above an editor for plugins that test user levels"]
     );
-    assert_eq!(listed[20].1, ["page"]);
-    assert_eq!(listed[36].1, ["posts.cf7_type(post_type)"]);
+    assert_eq!(
+        named(
+            &listed,
+            "WordPress posts it creates on activation and upgrade"
+        ),
+        ["page"]
+    );
+    assert_eq!(
+        named(&listed, "Requests it writes its posts in"),
+        ["admin", "page", "rest"]
+    );
+    assert_eq!(
+        named(&listed, "Indexes it adds to WordPress's tables"),
+        ["posts.cf7_type(post_type)"]
+    );
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -934,6 +1061,54 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
     );
 }
 
+/// `[users] write` names profile fields only, never what signs a user in,
+/// reaches them or decides their role; each field and a login change is
+/// written only as granted.
+#[test]
+fn users_are_written_as_granted() {
+    let grants = Grants {
+        user_writes: set(&["nickname", "user_url"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.user_write("nickname"), Ok(()));
+    assert_eq!(
+        grants.user_write("first_name"),
+        Err("first_name is not under [users] write in the manifest".into())
+    );
+    assert_eq!(
+        grants.login_write(),
+        Err("[users] login_write is not in the manifest".into())
+    );
+    let login = Grants {
+        login_write: true,
+        ..Grants::default()
+    };
+    assert_eq!(login.login_write(), Ok(()));
+    let every = Grants {
+        user_writes: USER_FIELDS.iter().map(|field| field.to_string()).collect(),
+        ..Grants::default()
+    };
+    assert_eq!(every.check(), Ok(()));
+    for field in ["user_email", "user_pass", "user_login", "role", "roles"] {
+        let named = Grants {
+            user_writes: set(&["nickname", field]),
+            ..Grants::default()
+        };
+        let why = format!(
+            "{field} is a user field no extension writes: [users] login_write changes the login"
+        );
+        assert_eq!(named.check(), Err(why), "{field}");
+    }
+    let other = Grants {
+        user_writes: set(&["user_registered"]),
+        ..Grants::default()
+    };
+    let why = "user_registered is not a field [users] write names: display_name, \
+               user_nicename, user_url, first_name, last_name, nickname, description";
+    assert_eq!(other.check(), Err(why.into()));
+}
+
 /// A constant is read only where the manifest names it.
 #[test]
 fn constants_are_read_as_granted() {
@@ -954,6 +1129,126 @@ fn constants_are_read_as_granted() {
             Err(format!("{name} is a secret: no extension reads it"))
         );
     }
+}
+
+/// What an `upload_dir` filter may answer: the same array with `subdir` in or
+/// below a folder it is granted, `path` and `url` following, the base and
+/// everything else as given.
+#[test]
+fn upload_dir_answers_stay_in_granted_folders() {
+    let grants = Grants {
+        upload_folders: set(&["logs", "a/b"]),
+        ..Grants::default()
+    };
+    let entry = |name: &str, value: Value| (Key::String(name.into()), value);
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let array = |subdir: &str, base: &str, error: bool| {
+        Value::Array(vec![
+            entry("path", text(&format!("/up{subdir}"))),
+            entry("url", text(&format!("http://x/up{subdir}"))),
+            entry("subdir", text(subdir)),
+            entry("basedir", text(base)),
+            entry("baseurl", text("http://x/up")),
+            entry("error", Value::Bool(error)),
+        ])
+    };
+    let given = array("/2026/12", "/up", false);
+    let longest = format!("/logs/{}", "x".repeat(507));
+    for subdir in ["/logs", "/logs/2026/12", "/a/b/c.d_e-f", longest.as_str()] {
+        assert!(
+            grants.upload_dir(&given, &array(subdir, "/up", false)),
+            "{subdir}"
+        );
+    }
+    for subdir in [
+        "",
+        "/",
+        "/2026/12",
+        "/logsx",
+        "/logs/",
+        "/logs//x",
+        "/logs/../x",
+        "/logs/.x",
+        "/logs/a b",
+        "/a",
+        "logs",
+        &format!("/logs/{}", "x".repeat(508)),
+    ] {
+        assert!(
+            !grants.upload_dir(&given, &array(subdir, "/up", false)),
+            "{subdir}"
+        );
+    }
+    // The base moved, the error set, a field gone or the path not following.
+    assert!(!grants.upload_dir(&given, &array("/logs", "/other", false)));
+    assert!(!grants.upload_dir(&given, &array("/logs", "/up", true)));
+    assert!(!grants.upload_dir(&text("x"), &array("/logs", "/up", false)));
+    assert!(!grants.upload_dir(&given, &text("x")));
+    let mut mismatch = array("/logs", "/up", false);
+    if let Value::Array(items) = &mut mismatch {
+        items[0] = entry("path", text("/elsewhere/logs"));
+    }
+    assert!(!grants.upload_dir(&given, &mismatch));
+    if let Value::Array(items) = &mut mismatch {
+        items[0] = entry("path", text("/up/logs"));
+        items[1] = entry("url", text("http://evil/logs"));
+    }
+    assert!(!grants.upload_dir(&given, &mismatch));
+    assert!(!Grants::default().upload_dir(&given, &array("/logs", "/up", false)));
+    // A non UTF-8 subdir.
+    let mut bytes = array("/logs", "/up", false);
+    if let Value::Array(items) = &mut bytes {
+        items[2] = entry("subdir", Value::String(vec![b'/', 0xff]));
+        items[0] = entry(
+            "path",
+            Value::String([b"/up/".as_slice(), &[0xff]].concat()),
+        );
+        items[1] = entry(
+            "url",
+            Value::String([b"http://x/up/".as_slice(), &[0xff]].concat()),
+        );
+    }
+    assert!(!grants.upload_dir(&given, &bytes));
+}
+
+/// What a `wp_unique_filename` filter may answer: in a folder it is granted,
+/// a plain name that keeps the extension.
+#[test]
+fn unique_filenames_stay_plain_in_granted_folders() {
+    let grants = Grants {
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let ask = |dir: &str, ext: &str, name: &str| {
+        grants.unique_filename(&text(ext), &text(dir), &text(name))
+    };
+    assert!(ask("/up/logs", ".pdf", "a-1.pdf"));
+    assert!(ask("/up/logs/2026/12", ".pdf", "a-1.pdf"));
+    assert!(ask("/up/logs", "", "a-1"));
+    assert!(!ask("/up/2026/12", ".pdf", "a-1.pdf"));
+    assert!(!ask("/up/logsx", ".pdf", "a-1.pdf"));
+    for name in [
+        "",
+        ".htaccess.pdf",
+        "a/b.pdf",
+        "a\\b.pdf",
+        "a\0b.pdf",
+        "a\nb.pdf",
+        "a-1.png",
+    ] {
+        assert!(!ask("/up/logs", ".pdf", name), "{name:?}");
+    }
+    assert!(!ask(
+        "/up/logs",
+        ".pdf",
+        &format!("{}.pdf", "x".repeat(252))
+    ));
+    assert!(ask("/up/logs", ".pdf", &format!("{}.pdf", "x".repeat(251))));
+    assert!(!grants.unique_filename(&Value::Null, &text("/up/logs"), &text("a")));
+    let bad = Value::String(vec![0xff]);
+    assert!(!grants.unique_filename(&text(""), &bad, &text("a")));
+    assert!(!grants.unique_filename(&text(""), &text("/up/logs"), &bad));
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one
@@ -1165,6 +1460,136 @@ fn image_sizes_are_named() {
     );
 }
 
+/// A plugin registers the widgets and takes over the page templates its
+/// manifest names, and names them as relative PHP files.
+#[test]
+fn widgets_and_page_templates_are_named() {
+    let grants = grants();
+    assert_eq!(grants.widget("wpcf7_widget"), Ok(()));
+    assert_eq!(
+        grants.widget("other"),
+        Err("widget other is not in the manifest".into())
+    );
+    assert_eq!(grants.template("templates/form.php"), Ok(()));
+    assert_eq!(
+        grants.template("single.php"),
+        Err("template single.php is not in the manifest".into())
+    );
+    assert_eq!(grants.theme_part(), Ok(()));
+    let without = Grants::default();
+    assert_eq!(
+        without.theme_part(),
+        Err("the theme's header and footer need [templates] theme_part".into())
+    );
+    for (base, ok) in [
+        ("wpcf7", true),
+        ("a_b-c1", true),
+        ("", false),
+        ("Upper", false),
+        ("a b", false),
+        ("1a", true),
+        (&"a".repeat(MAX_WIDGET_BASE), true),
+        (&"a".repeat(MAX_WIDGET_BASE + 1), false),
+    ] {
+        let mut named = Grants::default();
+        named.widgets.insert(base.to_string());
+        assert_eq!(named.check().is_ok(), ok, "{base}");
+    }
+    for (file, ok) in [
+        ("templates/form.php", true),
+        ("form.php", true),
+        ("", false),
+        ("form.html", false),
+        ("/etc/x.php", false),
+        ("../x.php", false),
+        ("a/../x.php", false),
+        ("a//x.php", false),
+        ("a\\x.php", false),
+    ] {
+        let mut named = Grants::default();
+        named.templates.insert(file.to_string());
+        assert_eq!(named.check().is_ok(), ok, "{file}");
+    }
+}
+
+/// A plugin registers the block templates its manifest names, by slug.
+#[test]
+fn block_templates_are_named() {
+    let grants = grants();
+    assert_eq!(grants.block_template("single-wpcf7_form"), Ok(()));
+    assert_eq!(
+        grants.block_template("single"),
+        Err("block template single is not in the manifest".into())
+    );
+}
+
+/// A plugin registers the template parts its manifest names, by slug.
+#[test]
+fn block_template_parts_are_named() {
+    let grants = grants();
+    assert_eq!(grants.block_template_part("wpcf7-header"), Ok(()));
+    assert_eq!(
+        grants.block_template_part("header"),
+        Err("block template part header is not in the manifest".into())
+    );
+}
+
+/// A page's option is one the extension owns, and the template of a page is
+/// taken only for the page approved for the option, while the option, read
+/// as the request stands, holds exactly that page's ID.
+#[test]
+fn a_page_s_template_is_taken_only_for_the_approved_page() {
+    use crate::request::Queried;
+    let mut grants = grants();
+    grants.page_ids.insert("wpcf7".into(), 12);
+    let asked = |page: Option<u64>, held: Option<&str>| Queried {
+        page,
+        options: held
+            .map(|held| ("wpcf7".to_string(), held.as_bytes().to_vec()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    assert!(grants.takes_page(&asked(Some(12), Some("12"))));
+    // The option now holds another page, or the request is of another.
+    assert!(!grants.takes_page(&asked(Some(12), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(13), Some("13"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("012"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some(" 12"))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12 "))));
+    assert!(!grants.takes_page(&asked(Some(12), Some("12.0"))));
+    assert!(!grants.takes_page(&asked(Some(12), None)));
+    assert!(!grants.takes_page(&asked(None, Some("12"))));
+    // An approval that named no page takes none, even of page 0.
+    let mut none = grants.clone();
+    none.page_ids.insert("wpcf7".into(), 0);
+    assert!(!none.takes_page(&asked(Some(0), Some("0"))));
+    assert!(!none.takes_page(&asked(Some(12), Some("12"))));
+    // An option the extension does not own takes nothing.
+    let mut foreign = grants.clone();
+    foreign.options.clear();
+    assert!(!foreign.takes_page(&asked(Some(12), Some("12"))));
+    // Nothing is approved, nothing is bound.
+    let mut unbound = grants.clone();
+    unbound.page_ids.clear();
+    assert!(!unbound.takes_page(&asked(Some(12), Some("12"))));
+    assert_eq!(grants.page_options().collect::<Vec<_>>(), ["wpcf7"]);
+    assert_eq!(none.page_options().count(), 0);
+    assert_eq!(foreign.page_options().count(), 0);
+    assert_eq!(unbound.page_options().count(), 0);
+    // The manifest names an option of its own.
+    let mut stray = Grants::default();
+    stray.template_pages.insert("other".into());
+    assert!(
+        stray
+            .check()
+            .unwrap_err()
+            .contains("[templates] pages other")
+    );
+    stray.options.insert("other".into());
+    assert_eq!(stray.check(), Ok(()));
+}
+
 /// Every option core's installer writes and every one the manifest needs no
 /// grant to read is an option of WordPress's own, so no prefix reaches one.
 #[test]
@@ -1191,4 +1616,187 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
         count += 1;
     }
     assert!(count > 100, "{count}");
+}
+
+/// `[init] reads` is listed before activation and is the one grant that
+/// lets `init` read its own data.
+#[test]
+fn init_reads_are_listed_and_granted() {
+    let none = Grants::default();
+    assert_eq!(
+        none.init_read(),
+        Err("[init] reads is not in the manifest".into())
+    );
+    assert!(none.listed().is_empty());
+    let grants = Grants {
+        init_reads: true,
+        ..Grants::default()
+    };
+    assert_eq!(grants.init_read(), Ok(()));
+    assert_eq!(
+        grants.listed(),
+        vec![(
+            "Reads at load",
+            vec!["its own transients and tables, as it loads".to_string()]
+        )]
+    );
+}
+
+/// `[rest] own_nonce` names its own namespaces with a nonce action of its
+/// own, never core's; `[capabilities] guest_nonces` prefixes of its own, a
+/// visitor's session used for the actions they begin only.
+#[test]
+fn own_and_guest_nonces_are_its_own() {
+    let with = |own: &[&str], action: Option<&str>, guests: &[&str]| Grants {
+        rest: set(&["x/v1"]),
+        own_nonce: set(own),
+        nonce_action: action.map(String::from),
+        guest_nonces: set(guests),
+        ..Grants::default()
+    };
+    assert_eq!(
+        with(&["x/v1"], Some("x_store"), &["x_guest"]).check(),
+        Ok(())
+    );
+    assert_eq!(with(&[], None, &[]).check(), Ok(()));
+    let refused = |grants: Grants| grants.check().unwrap_err();
+    assert_eq!(
+        refused(with(&["y/v1"], Some("x"), &[])),
+        "[rest] own_nonce y/v1 is not under [rest] namespaces"
+    );
+    assert_eq!(
+        refused(with(&["x/v1"], None, &[])),
+        "[rest] own_nonce needs [rest] nonce_action"
+    );
+    assert_eq!(
+        refused(with(&[], Some("x"), &[])),
+        "[rest] nonce_action needs [rest] own_nonce"
+    );
+    for core in [
+        "wp/v2",
+        "WP/v2",
+        "wp/x",
+        "oembed/1.0",
+        "wp-abilities/v1",
+        "wp-block-editor/v1",
+        "wp-site-health/v1",
+    ] {
+        let grants = Grants {
+            rest: set(&[core]),
+            ..with(&[core], Some("x_store"), &[])
+        };
+        assert_eq!(
+            refused(grants),
+            format!("[rest] own_nonce {core} is under WordPress's own namespace")
+        );
+    }
+    let near = Grants {
+        rest: set(&["wpx/v1"]),
+        ..with(&["wpx/v1"], Some("x_store"), &[])
+    };
+    assert_eq!(near.check(), Ok(()));
+    for core in ["wp_rest", "-1"] {
+        assert_eq!(
+            refused(with(&["x/v1"], Some(core), &[])),
+            format!("[rest] nonce_action {core} is WordPress's own nonce")
+        );
+    }
+    for prefix in [
+        "abc",
+        "a b c",
+        "wp_guest",
+        "WPguest",
+        "hyscribe_x",
+        "HyScribeX",
+    ] {
+        assert_eq!(
+            refused(with(&[], None, &[prefix])),
+            format!(
+                "[capabilities] guest_nonces {prefix} is under 4 bytes, not letters, digits, _ and -, or begins as WordPress's or HyScribe's own"
+            ),
+            "{prefix}"
+        );
+    }
+    assert_eq!(with(&[], None, &["abcd"]).check(), Ok(()));
+    let grants = with(&[], None, &["x_guest", "y_cart"]);
+    assert!(grants.guest_nonce("x_guest"));
+    assert!(grants.guest_nonce("y_cart_1"));
+    assert!(!grants.guest_nonce("x_gues"));
+    assert!(!grants.guest_nonce("a_x_guest"));
+    let grants = Grants {
+        salt_hmac: true,
+        ..with(&["x/v1"], Some("x_store"), &["x_guest"])
+    };
+    let listed = grants.listed();
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed[1..],
+        [
+            (OWN_NONCE, names(&["x/v1"])),
+            (GUEST_NONCES, names(&["x_guest"])),
+            ("Signs tokens", names(&[SALT_HMAC])),
+        ]
+    );
+}
+
+/// `[admin]` names plain ids, never WordPress's own widget or item, and only
+/// the screens core's list allows; each is used only where named.
+#[test]
+fn admin_grants_are_ids_and_screens() {
+    let named = |widget: &str, node: &str, screen: &str| Grants {
+        dashboard_widgets: set(&[widget]),
+        bar_nodes: set(&[node]),
+        core_settings: set(&[screen]),
+        ..Grants::default()
+    };
+    assert_eq!(named("a_b-1", "view-store", "permalink").check(), Ok(()));
+    assert_eq!(Grants::default().check(), Ok(()));
+    let long = "x".repeat(65);
+    for bad in ["", "A", "a b", "a.b", long.as_str()] {
+        assert_eq!(
+            named(bad, "n", "permalink").check(),
+            Err(format!("[admin] dashboard_widgets {bad} is not an id"))
+        );
+        assert_eq!(
+            named("w", bad, "permalink").check(),
+            Err(format!("[admin] bar_nodes {bad} is not an id"))
+        );
+    }
+    assert_eq!(named(&"x".repeat(64), "n", "permalink").check(), Ok(()));
+    assert_eq!(
+        named("dashboard_activity", "n", "permalink").check(),
+        Err(
+            "dashboard_activity is of WordPress's own: [admin] dashboard_widgets names its own"
+                .into()
+        )
+    );
+    assert_eq!(
+        named("w", "site-name", "permalink").check(),
+        Err("site-name is of WordPress's own: [admin] bar_nodes names its own".into())
+    );
+    assert_eq!(
+        named("w", "n", "general").check(),
+        Err("[admin] core_settings general is not a screen extensions add to".into())
+    );
+    let grants = named("w", "n", "permalink");
+    assert_eq!(grants.dashboard_widget("w"), Ok(()));
+    assert_eq!(grants.bar_node("n"), Ok(()));
+    assert_eq!(grants.core_setting("permalink"), Ok(()));
+    assert_eq!(
+        grants.dashboard_widget("x"),
+        Err("dashboard widget x is not in the manifest's [admin] dashboard_widgets".into())
+    );
+    assert_eq!(
+        grants.bar_node("x"),
+        Err("admin bar item x is not in the manifest's [admin] bar_nodes".into())
+    );
+    assert_eq!(
+        grants.core_setting("general"),
+        Err("settings screen general is not in the manifest's [admin] core_settings".into())
+    );
 }

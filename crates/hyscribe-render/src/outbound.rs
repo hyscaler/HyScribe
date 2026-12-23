@@ -64,8 +64,10 @@ impl Get {
 /// `wp_get_nav_menu_items` filter gets them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NavMenuItem {
-    /// `ID`, also `db_id`.
+    /// `ID`.
     pub id: u64,
+    /// `db_id`, which `Walker_Nav_Menu` keys the items' children by.
+    pub db_id: u64,
     /// `menu_item_parent`, as stored.
     pub menu_item_parent: Vec<u8>,
     /// `type`: `post_type`, `post_type_archive`, `taxonomy` or `custom`.
@@ -101,6 +103,9 @@ pub struct NavMenuItem {
     /// The `nav_menu_item` post, its `menu_order` counted from 1 as
     /// `wp_get_nav_menu_items()` counts it.
     pub post: Post,
+    /// The properties a `wp_nav_menu_objects` callback added, which later
+    /// hooks are handed after the rest.
+    pub extra: Vec<(hyscribe_phpser::Key, hyscribe_phpser::Value)>,
 }
 
 /// Where embeds may fetch from (`EMBED_ALLOWED_HOSTS`): the

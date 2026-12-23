@@ -15,9 +15,22 @@
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
 /// (`transactions`), declared indexes on core tables (`core-indexes`) and
-/// the plugin's own image sizes (`image-sizes`), and 0.9 `headers` and its
-/// manifest's grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// the plugin's own image sizes (`image-sizes`), and 0.9:
+/// - `headers`
+/// - the manifest's grant items it cannot run without, `[extension]
+///   requires` (ADR 0032)
+/// - `rewrite`'s `set-not-found`, which 0.8 and earlier name `set-404`
+///   (still linked for them)
+/// - `users`: the profile fields and sign in names it writes
+/// - `widgets.register` and `plugin-templates`: the widgets and page
+///   templates a plugin supplies
+/// - `block-templates`: the block templates a plugin registers
+/// - `admin`'s settings errors
+/// - `assets`' script modules
+/// - its own nonces and tokens: the logged in user kept on its own nonce
+///   (`[rest] own_nonce`), a visitor's session its nonces are made for
+///   (`auth.set-guest-nonce-subject`) and tokens signed with the site's
+///   salt it never reads (`context.get("hmac_sha256_salt")`)
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -250,6 +263,17 @@ interface assets {
     /// `wp_script_is( $handle, $status )` or `wp_style_is()` (0.8):
     /// `registered`, `enqueued`, `to_do` or `done`.
     is: func(kind: asset-kind, handle: string, status: string) -> result<bool, sdk-error>;
+    /// `wp_register_script_module( $id, $src, $deps, $version, $args )` (0.9):
+    /// `src` a path inside `public/` (empty for a module with no file), each
+    /// dependency's id and whether it is a dynamic import, `version` none for
+    /// WordPress's (PHP's `false`) and empty for none (`null`), `fetchpriority`
+    /// `auto`, `low` or `high`. A module already registered, core's included,
+    /// is left as it is; an id under `@wordpress/` is refused.
+    register-module: func(id: string, src: string, deps: list<tuple<string, bool>>, version: option<string>, in-footer: bool, fetchpriority: string) -> result<_, sdk-error>;
+    /// `wp_enqueue_script_module( $id )` (0.9) of a module an extension or
+    /// core registered. A script's `module_dependencies` are `add-data` of
+    /// that key, its value the JSON list `wp_script_add_data()` takes.
+    enqueue-module: func(id: string) -> result<_, sdk-error>;
 }
 
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.
@@ -292,6 +316,14 @@ interface auth {
     /// In `init` only. A callback on `map_meta_cap` runs for its own
     /// capabilities only, and its answer counts only as core capabilities.
     map-meta-cap: func(capability: string, caps: list<string>) -> result<_, sdk-error>;
+    /// A `nonce_user_logged_out` filter (0.9): for the rest of the request,
+    /// a visitor's nonces of the actions `[capabilities] guest_nonces`
+    /// begins are made and checked for `subject`, the visitor's session, in
+    /// place of user 0, as WooCommerce answers its customer's ID. One to 64
+    /// letters, digits, `_` and `-`, not digits alone; a logged in user's
+    /// nonces stay their own, and core's and other extensions' are not
+    /// touched.
+    set-guest-nonce-subject: func(subject: string) -> result<_, sdk-error>;
 }
 
 /// `__()`, `_x()`, `_n()` in the extension's own text domain, from its
@@ -398,7 +430,10 @@ interface admin {
     /// `sanitize` its `sanitize_callback`.
     register-setting: func(group: string, name: string, args: string, sanitize: option<u32>) -> result<_, sdk-error>;
 
-    /// `add_settings_section( $id, $title, $callback, $page )`.
+    /// `add_settings_section( $id, $title, $callback, $page )`; since 0.9 `page`
+    /// may also be `permalink`, the Permalinks screen, where the manifest's
+    /// `[admin] core_settings` names it: its sections print after its table,
+    /// and the fields of a section `optional` in its Optional table.
     add-section: func(id: string, title: string, callback: option<u32>, page: string) -> result<_, sdk-error>;
 
     /// `add_settings_field( $id, $title, $callback, $page, $section, $args )`:
@@ -420,6 +455,25 @@ interface admin {
     /// for the current user among them.
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
 
+    /// `wp_add_dashboard_widget( $id, $name, $callback, null, null, $context,
+    /// $priority )` (0.9): a widget on the Dashboard of the users who hold
+    /// `capability`, which the host checks. `id` is one the manifest's
+    /// `[admin] dashboard_widgets` names and no widget of core's; `context`
+    /// `normal`, `side`, `column3` or `column4`, `priority` `high`, `core`,
+    /// `default` or `low`, each empty for core's default. The callback
+    /// prints what it answers, as an admin page's does, at most 256 KiB. At
+    /// most 16 widgets an extension; the widget's control callback is not served.
+    add-dashboard-widget: func(id: string, name: string, callback: u32, capability: string, context: string, priority: string) -> result<_, sdk-error>;
+
+    /// `$wp_admin_bar->add_node( array( 'id', 'parent', 'title', 'href' ) )` in
+    /// an `admin_bar_menu` callback of `priority` (0.9), for the users who
+    /// hold `capability` (empty for any), on `screens`: `front`, `admin` or
+    /// `both`. `id` is one the manifest's `[admin] bar_nodes` names and none
+    /// of core's; `parent` the id of a node of core's or of its own, empty
+    /// for the top, an item whose parent does not exist is not shown. At most
+    /// 32 items an extension.
+    add-bar-node: func(id: string, parent: string, title: string, href: string, capability: string, screens: string, priority: s32) -> result<_, sdk-error>;
+
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
     /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
     /// with core's error page, `message` markup and `title` core's when empty.
@@ -439,6 +493,17 @@ interface admin {
     /// What `settings_errors( $setting )` prints (0.9): a notice for each
     /// entry `get-settings-errors` gives, as core prints it.
     settings-errors: func(setting: string) -> list<u8>;
+
+    /// `wp_enqueue_media( array( 'post' => $post ) )` (0.9) in an
+    /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
+    /// own pages: the media modal's scripts, styles, settings and templates,
+    /// as hs-admin prints them for its own screens, so the page's scripts can
+    /// call `wp.media()`. Once a request, as PHP's `did_action()` guard: a
+    /// second call fails. With a post the user may edit, its ID, `update-post_`
+    /// nonce and featured image go in the settings; a post that is missing or
+    /// the user may not edit is left out. Needs no grant: it prints host
+    /// markup on a page the extension already owns.
+    enqueue-media: func(post: option<u64>) -> result<_, sdk-error>;
 }
 
 /// What an extension reads of the page a request renders, and the
@@ -631,12 +696,13 @@ interface rewrite {
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
     /// `exit`: a location off the site's host goes to the admin. Since 0.8
-    /// also in a `load-{$page_hook}` action of one of its admin pages.
+    /// also in a `load-{$page_hook}` action of one of its admin pages, and
+    /// since 0.9 on `wp_loaded` and `wp`, where a form handler redirects.
     redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
 
     /// `$wp_query->set_404()` and `status_header( 404 )` on
     /// `template_redirect`: the request carries on to the 404 page.
-    set-404: func() -> result<_, sdk-error>;
+    set-not-found: func() -> result<_, sdk-error>;
 }
 
 /// The request being served as PHP's superglobals hold it, read only; no
@@ -709,6 +775,10 @@ world plugin {
     import transactions;
     import core-indexes;
     import image-sizes;
+    import users;
+    import plugin-templates;
+    import block-templates;
+    import main-query;
     export guest;
 }
 
@@ -723,7 +793,9 @@ world theme {
 }
 
 /// `wp_insert_post()` of a new post of a type the extension registered (0.6),
-/// writing and firing hooks as PHP does; served in the Plugins screen's actions.
+/// writing and firing hooks as PHP does; served in the Plugins screen's actions
+/// and the cron's, and (0.9) in the REST routes, page views and hs-admin
+/// screens the manifest's `[capabilities] post_writes` names.
 interface posts {
     use types.{sdk-error};
 
@@ -785,6 +857,17 @@ interface db {
     /// column's name, type and collation, which the helpers check their
     /// values against as `process_fields()` does.
     columns: func(table: string) -> result<list<tuple<string, string, option<string>>>, sdk-error>;
+
+    /// `SHOW TABLES LIKE $table` (0.9): whether the table is there, for a
+    /// table `[database]` grants, as an upgrade asks before it changes one.
+    table-exists: func(table: string) -> result<bool, sdk-error>;
+    /// `SHOW COLUMNS FROM $table LIKE $column` (0.9) of a table `[database]`
+    /// grants: whether the table has the column, false for no table.
+    column-exists: func(table: string, column: string) -> result<bool, sdk-error>;
+    /// `SHOW INDEX FROM $table` (0.9) of a table `[database]` grants: each
+    /// index's name (`PRIMARY` for the primary key), its columns in order
+    /// and whether it is unique.
+    indexes: func(table: string) -> result<list<tuple<string, list<string>, bool>>, sdk-error>;
 }
 
 /// `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
@@ -907,6 +990,48 @@ interface widgets {
     /// by its ID, with its name, ID, class and wrappers, in the order
     /// registered; `[]` for none, as a block theme registers none.
     registered-sidebars: func() -> result<string, sdk-error>;
+
+    /// `register_widget( $class )` of a `WP_Widget` subclass (0.9), in
+    /// `init`: the widget's `id_base`, its name, its `classname` and its
+    /// description, and the callback (`guest.invoke`) that prints its
+    /// `widget( $args, $instance )`. The callback is handed `$args` as JSON
+    /// (`before_widget` with the widget's ID and class filled in,
+    /// `after_widget`, `before_title`, `after_title`, `widget_id` and
+    /// `widget_name`) and the stored instance as JSON, and answers the
+    /// bytes the widget prints. The `id_base` must be one of the manifest's
+    /// `[widgets] registers`, at most 64 of `a-z`, `0-9`, `_` and `-`, and
+    /// not one of core's; at most 16 widgets an extension. Widgets are saved
+    /// and edited by the Widgets screen, which this does not serve.
+    register: func(id-base: string, name: string, class-name: string, description: string, render: u32) -> result<_, sdk-error>;
+}
+
+/// A plugin's own page templates (0.9): the files of its package that the
+/// template loader may include in place of the theme's, for the requests
+/// of its own post types and taxonomies, and the theme's `header.php` and
+/// `footer.php` for them to include.
+interface plugin-templates {
+    use types.{sdk-error};
+
+    /// A part of the theme's page.
+    enum theme-part-kind {
+        header,
+        footer,
+    }
+
+    /// `template_include`'s candidates, in `init`: a template file of the
+    /// package (`templates/archive-product.php`), package-relative, and the
+    /// callback (`guest.invoke`) that prints it, as the file would print
+    /// when included. It is included only when a `template_include`
+    /// callback of the extension answers its name for a request of a post
+    /// type or taxonomy the extension registers; the name must be one of
+    /// the manifest's `[templates] own`, at most 128 files.
+    add: func(file: string, render: u32) -> result<_, sdk-error>;
+
+    /// `get_header( $name )` and `get_footer( $name )` as the theme prints
+    /// them, from a plugin's template (needs `[templates] theme_part`):
+    /// the bytes, which include the theme's `wp_head()` and `wp_footer()`.
+    /// A part of the theme cannot be asked for while one is printing.
+    theme-part: func(kind: theme-part-kind, name: option<string>) -> result<list<u8>, sdk-error>;
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in
@@ -1087,4 +1212,116 @@ interface image-sizes {
     /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
     /// or a list of two positions. In `init` only.
     add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
+}
+
+/// A user's profile fields and sign in name (0.9), written as PHP writes
+/// them. A person acting (a request's user, the Plugins screen's
+/// administrator) writes the users they may edit alone, themselves or any
+/// with `edit_users`: `denied` for another and for a visitor, where PHP
+/// leaves the check to the plugin. Where nobody acts (the cron, `upgrade`,
+/// `uninstall`) the fields of any user are written and a sign in name is
+/// `denied`. A request makes at most 20 of these writes. An
+/// update or a change PHP refuses answers its `WP_Error` code.
+interface users {
+    use types.{sdk-error};
+
+    /// `wp_update_user( $userdata )` of the user `id` with `fields`, each a
+    /// field `[users] write` names (`display_name`, `user_nicename`,
+    /// `user_url`, `first_name`, `last_name`, `nickname` or `description`)
+    /// and its value slashed, as PHP takes it: sanitized, the nicename made
+    /// unique, `profile_update` fired. The user's ID.
+    update-user: func(id: u64, fields: list<tuple<string, string>>) -> result<result<u64, string>, sdk-error>;
+    /// The user `id`'s sign in name changed to `login` under `[users]
+    /// login_write`, as the Change Username plugin changes it: between 3 and
+    /// 60 characters, as `sanitize_user( $login, true )` keeps it, allowed by
+    /// `illegal_user_logins` and no user's yet; the display name and,
+    /// made as `wp_insert_user()` makes one of a login, the nicename follow
+    /// where they were the old login, `profile_update` fires and every
+    /// session of the user ends. The user's ID.
+    update-login: func(id: u64, login: string) -> result<result<u64, string>, sdk-error>;
+}
+
+/// The block templates a plugin registers (0.9), as
+/// `register_block_template()` adds them to `WP_Block_Templates_Registry`:
+/// a block theme serves one where its hierarchy names its slug and neither
+/// the theme nor the site's own saved templates have that slug. Named
+/// `namespace//slug`, the namespace the extension's id or the folder of the
+/// plugin it stands in for, and the slug one of the manifest's
+/// `[capabilities] block_templates`; at most 64 templates an extension,
+/// each at most 256 KiB.
+interface block-templates {
+    use types.{sdk-error};
+
+    /// `register_block_template( $template_name, $args )`'s `$args`.
+    record template-args {
+        /// `title`: the template's name when none.
+        title: option<string>,
+        description: option<string>,
+        /// `content`: block markup.
+        content: list<u8>,
+        /// `post_types`: those a custom template is offered for.
+        post-types: list<string>,
+    }
+
+    /// `register_block_template( $template_name, $args )`, in `init` only:
+    /// `invalid` for a name PHP refuses (uppercase, no namespace, already
+    /// registered) or past the bounds.
+    register: func(name: string, args: template-args) -> result<_, sdk-error>;
+    /// `unregister_block_template( $template_name )` of one it registered,
+    /// in `init` only.
+    unregister: func(name: string) -> result<_, sdk-error>;
+
+    /// A template part a plugin adds: what a store plugin gives
+    /// `get_block_templates` and `pre_get_block_file_template`.
+    record part-args {
+        /// The part's name; its slug when none.
+        title: option<string>,
+        description: option<string>,
+        /// `uncategorized` (when none), `header`, `footer` or
+        /// `navigation-overlay`.
+        area: option<string>,
+        /// Block markup.
+        content: list<u8>,
+    }
+
+    /// A template part of `namespace//slug`, in `init` only, for a slug the
+    /// manifest lists under `[capabilities] block_template_parts`, in the
+    /// extension's own namespace as templates are; at most 64 parts, each at
+    /// most 256 KiB. A `core/template-part` block whose `theme` is
+    /// `namespace/namespace` and whose `slug` is the part's shows it, after
+    /// the site's saved part of that theme, and the template parts routes
+    /// list and answer it as `plugin` sourced.
+    register-part: func(name: string, args: part-args) -> result<_, sdk-error>;
+}
+
+/// The main query of a list page or a feed as `pre_get_posts` and the
+/// clause filters see it (ADR 0033): `WP_Query`'s methods on the query
+/// they are handed, served while one of them runs. The clauses are typed,
+/// never SQL text: a join reads a table the `[database]` grant covers, and
+/// a column is a posts column (`ID`, `post_title`, `menu_order` and the
+/// others but the password and the content) or `alias.column` of the
+/// extension's own join. `denied` off those hooks.
+interface main-query {
+    use types.{value, sdk-error};
+
+    /// `$query->get( $name )`: '' for a var not set.
+    get: func(name: string) -> result<value, sdk-error>;
+    /// `$query->set( $name, $value )` on `pre_get_posts`: `invalid` for a
+    /// var the main query cannot run as PHP does, `denied` for a meta key
+    /// or taxonomy not granted; at most 64 vars.
+    set: func(name: string, value: value) -> result<_, sdk-error>;
+    /// `$query->is_home()` and the other conditional tags by name
+    /// (`is_main_query`, `is_search`, `is_tax`...).
+    is: func(name: string) -> result<bool, sdk-error>;
+    /// `posts_join`'s `JOIN`, on it or `posts_clauses`: `table` without the
+    /// prefix, its column `on` holding post IDs, read as `alias` with the
+    /// columns `columns` (1 to 16); `LEFT JOIN` when `left`. At most 8.
+    add-join: func(table: string, alias: string, on: string, columns: list<string>, left: bool) -> result<_, sdk-error>;
+    /// `posts_where`'s `AND {column} {compare} {value}`, on it or
+    /// `posts_clauses`: `=`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`,
+    /// `IN` and `NOT IN` of a list, `IS NULL` and `IS NOT NULL` of null.
+    add-where: func(column: string, compare: string, value: value) -> result<_, sdk-error>;
+    /// `posts_orderby`'s `ORDER BY` in place of core's, on it or
+    /// `posts_clauses`: each column ascending when its flag is set.
+    set-orderby: func(columns: list<tuple<string, bool>>) -> result<_, sdk-error>;
 }

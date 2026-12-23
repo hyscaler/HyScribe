@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use hyscribe_admin::about::{Tab, about};
 use hyscribe_admin::actions::{ActionSite, Asked, Body, Refusal, admin_ajax};
-use hyscribe_admin::admin_bar::{BarSite, Browser};
+use hyscribe_admin::admin_bar::{BarSite, Browser, ExtNode};
 use hyscribe_admin::appearance::{Notice as ThemesNotice, themes};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::boot::Boot;
@@ -20,7 +20,7 @@ use hyscribe_admin::comments::{
     comment_order, edit_comments,
 };
 use hyscribe_admin::dashboard::{
-    CommentCounts, DashboardSite, RecentComment, comment_status, dashboard,
+    CommentCounts, DashboardSite, ExtWidget, RecentComment, comment_status, dashboard,
 };
 use hyscribe_admin::login::{READ_ONLY, Site as LoginSite};
 use hyscribe_admin::media::{
@@ -263,6 +263,8 @@ pub(crate) struct Admin<'a> {
     edited: Option<(u64, u64, String)>,
     /// The theme's global styles post the site editor's view wrote or found.
     styles: Option<u64>,
+    /// The sidebars this view of the Widgets screen stored.
+    widgets: Option<Vec<(Key, Value)>>,
     /// `show_welcome_panel` as this view's `?welcome=` saves it.
     welcome: Option<Vec<u8>>,
     /// The mails of the action, sent once it commits (ADR 0016).
@@ -301,7 +303,7 @@ impl<'a> Admin<'a> {
     /// logging them in for the extensions.
     fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
         let caps = Capabilities::load(reads, site.db.prefix(), user.id);
-        Admin {
+        let mut admin = Admin {
             caps,
             reads,
             site,
@@ -316,13 +318,18 @@ impl<'a> Admin<'a> {
             draft: None,
             edited: None,
             styles: None,
+            widgets: None,
             welcome: None,
             grace: false,
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
             files: RefCell::default(),
             made: RefCell::default(),
             shared: None,
+        };
+        for kind in admin.own_types() {
+            admin.caps.register_post_type(&kind.name, kind.caps);
         }
+        admin
     }
 
     /// Each user's `{prefix}capabilities`, by user ID.
@@ -498,6 +505,9 @@ impl ActionSite for Admin<'_> {
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         PageSite::user_option(self, name)
     }
+    fn classic_widgets_screen(&self) -> bool {
+        classic_screen(self)
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         let settings = running.map(|running| running.request.settings());
@@ -563,6 +573,14 @@ impl MenuUser for Admin<'_> {
             .map(|(_, page)| plugin_page(page))
             .collect()
     }
+}
+
+/// The `featuredImageId` of the media settings: the post's thumbnail, `-1`
+/// for none (PHP's empty: no meta, `""` or `"0"`).
+fn featured_image(thumbnail: Option<Vec<u8>>) -> Value {
+    thumbnail
+        .filter(|id| !Value::String(id.clone()).is_empty())
+        .map_or(Value::Int(-1), Value::String)
 }
 
 /// The `page` an extension's admin page is asked with, beside any other
@@ -689,6 +707,29 @@ fn plugin_page(page: hyscribe_ext::AdminPage) -> hyscribe_admin::menu::PluginPag
 }
 
 impl BarSite for Admin<'_> {
+    /// The items for this side of the site whose capability the user has,
+    /// by the priority of the callback that adds them, then as added.
+    fn extension_nodes(&self, front: bool) -> Vec<ExtNode> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let side = if front { "admin" } else { "front" };
+        let nodes = running.request.bar_nodes();
+        let mut shown: Vec<ExtNode> = nodes
+            .into_iter()
+            .map(|(_, node)| node)
+            .filter(|node| node.screens != side && self.may(&node.capability))
+            .map(|node| ExtNode {
+                id: node.id,
+                parent: node.parent,
+                title: node.title,
+                href: node.href,
+                priority: node.priority,
+            })
+            .collect();
+        shown.sort_by_key(|node| node.priority);
+        shown
+    }
     fn home_url(&self) -> String {
         LoginSite::home_url(self.reads)
     }
@@ -746,6 +787,31 @@ impl PageSite for Admin<'_> {
             running.theme.admin_assets(assets, styles);
         }
     }
+    fn extension_media(
+        &self,
+        assets: &mut hyscribe_admin::assets::Assets,
+        browser: &Browser,
+    ) -> String {
+        let Some(asked) = self.site.running.as_ref().and_then(|r| r.theme.media()) else {
+            return String::new();
+        };
+        // The post's ID, nonce and featured image only for a post the user may edit.
+        let post = asked
+            .and_then(|id| PostsSite::post(self, id))
+            .filter(|post| PostsSite::can_post(self, "edit_post", post))
+            .map(|post| {
+                let thumbnail = PostsSite::meta(self, &post, "_thumbnail_id");
+                (post.id, featured_image(thumbnail))
+            });
+        let (templates, data) = hyscribe_admin::media::enqueue_media(self, browser, post);
+        for (handle, data) in &data {
+            assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
+        }
+        if browser.isolated {
+            assets.enqueue_script("media-frame-upload");
+        }
+        templates
+    }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         self.reads.user_option(self.user.id, name)
     }
@@ -786,7 +852,33 @@ impl PageSite for Admin<'_> {
     }
 }
 
+impl Admin<'_> {
+    /// An extension's capability for what it adds: none asked of anyone
+    /// logged in.
+    fn may(&self, capability: &str) -> bool {
+        capability.is_empty() || MenuUser::can(self, capability)
+    }
+}
+
 impl DashboardSite for Admin<'_> {
+    /// The widgets whose capability the user has, each printed here.
+    fn extension_widgets(&self) -> Vec<ExtWidget> {
+        let Some(running) = self.site.running.as_ref() else {
+            return Vec::new();
+        };
+        let widgets = running.request.dashboard_widgets();
+        let shown = widgets.into_iter().filter(|(_, w)| self.may(&w.capability));
+        shown
+            .map(|(ext, widget)| ExtWidget {
+                inside: String::from_utf8_lossy(&running.request.widget(ext, &widget.id))
+                    .into_owned(),
+                id: widget.id,
+                title: widget.title,
+                context: widget.context,
+                priority: widget.priority,
+            })
+            .collect()
+    }
     fn show_welcome_panel(&self) -> Option<Vec<u8>> {
         let stored = || self.reads.user_meta(self.user.id, "show_welcome_panel");
         self.welcome.clone().or_else(stored)
@@ -1286,6 +1378,16 @@ impl SettingsSite for Admin<'_> {
             .as_ref()
             .and_then(|uploads| uploads.note())
     }
+    fn extension_fields(&self, page: &str, section: &str) -> String {
+        let running = self.site.running.as_ref();
+        let printed = running.map(|running| running.request.settings_fields(page, section));
+        String::from_utf8_lossy(&printed.unwrap_or_default()).into_owned()
+    }
+    fn extension_sections(&self, page: &str) -> String {
+        let running = self.site.running.as_ref();
+        let printed = running.map(|running| running.request.settings_sections(page));
+        String::from_utf8_lossy(&printed.unwrap_or_default()).into_owned()
+    }
 }
 
 impl TermsSite for Admin<'_> {
@@ -1305,6 +1407,9 @@ impl TermsSite for Admin<'_> {
 impl WidgetsSite for Admin<'_> {
     fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         saves::Acting::registered_sidebars(self)
+    }
+    fn retrieved(&self) -> Option<Vec<(Key, Value)>> {
+        self.widgets.clone()
     }
     /// An extension theme's features or those its setup added; an embedded
     /// theme's as exported, core's own among them.
@@ -1720,6 +1825,14 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut named = 0;
     let mut alone = false;
     let mut vars = HashMap::new();
+    // The extensions' taxonomies, which `WP_Query` filters by through their
+    // query variable, or `taxonomy` with `term`.
+    let own: Vec<OwnTaxonomy> = admin
+        .own_types()
+        .into_iter()
+        .flat_map(|kind| kind.taxonomies)
+        .collect();
+    let mut chosen: Vec<(String, String)> = Vec::new();
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
@@ -1760,6 +1873,29 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                         }
                         vars.insert(name, value);
                     }
+                }
+            }
+            // `taxonomy` with `term`, which `WP_Query` filters by.
+            (Key::String(key), Value::String(value)) if key == b"taxonomy" || key == b"term" => {
+                let value = String::from_utf8(value.clone()).ok()?;
+                vars.insert(String::from_utf8_lossy(key).into_owned(), value);
+            }
+            // An extension taxonomy's query variable: one slug; lists and
+            // paths of terms are not ported.
+            (Key::String(key), Value::String(value))
+                if own
+                    .iter()
+                    .any(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key)) =>
+            {
+                let value = String::from_utf8(value.clone()).ok()?;
+                if value.contains(['+', ',', '/']) {
+                    return None;
+                }
+                if !is_empty_string(value.as_bytes()) {
+                    let taxonomy = own
+                        .iter()
+                        .find(|t| t.query_var.as_deref().map(str::as_bytes) == Some(key))?;
+                    chosen.push((taxonomy.name.clone(), value));
                 }
             }
             (Key::String(key), Value::String(value)) if key == b"orderby" || key == b"order" => {
@@ -1812,6 +1948,19 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         }
     }
     list.base = named == 0 || named == 1 && alone;
+    // `taxonomy` with `term` of an extension's taxonomy filters as its query
+    // variable does.
+    let own_taxonomy = vars
+        .get("taxonomy")
+        .cloned()
+        .filter(|taxonomy| own.iter().any(|t| t.name == *taxonomy));
+    if let Some(taxonomy) = own_taxonomy {
+        vars.remove("taxonomy");
+        let term = vars.remove("term").unwrap_or_default();
+        if !is_empty_string(term.as_bytes()) {
+            chosen.push((taxonomy, term));
+        }
+    }
     if !vars.is_empty() {
         let (query, resolved) = admin
             .reads
@@ -1836,6 +1985,30 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         {
             list.cat = term.id.to_string();
         }
+    }
+    for (taxonomy, slug) in chosen {
+        let terms = admin.reads.reads.wait(admin.site.db.find_terms(
+            &[(
+                taxonomy.clone(),
+                hyscribe_render::formatting::sanitize_title(slug.as_bytes()),
+            )],
+            &[],
+        ));
+        let found = terms.into_iter().map(|(_, term)| term.id).collect();
+        // `include_children` of a hierarchical taxonomy.
+        let found = match own.iter().find(|t| t.name == taxonomy) {
+            Some(own) if own.hierarchical => {
+                let tree = admin.site.options.get(&format!("{taxonomy}_children"));
+                let tree = tree.and_then(|tree| hyscribe_phpser::decode(tree).ok());
+                crate::query::with_children(&tree.unwrap_or(Value::Null), found)
+            }
+            _ => found,
+        };
+        list.filters.terms.push(hyscribe_model::TermFilter {
+            taxonomy,
+            terms: found,
+            exclude: false,
+        });
     }
     Some(list)
 }
@@ -2122,6 +2295,12 @@ fn screen(
                 "/hs-admin/options-permalink" => settings_more::permalink,
                 _ => settings_more::privacy,
             };
+            if let (true, Some(running)) =
+                (path == "/hs-admin/options-permalink", &admin.site.running)
+            {
+                let hook = "load-options-permalink.php";
+                tokio::task::block_in_place(|| running.request.action(hook, &[]));
+            }
             screen(admin, &request)
         }
         "/hs-admin/about" => Answer::from_page(about(admin, Tab::About, &request)),
@@ -2210,7 +2389,8 @@ fn screen(
                 admin,
                 &request,
                 (&installed, stale),
-                &PluginArgs::parse(query)?,
+                &PluginArgs::parse(query)?
+                    .vouched(|nonce, action| ActionSite::verify_nonce(admin, nonce, action)),
             )?
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),

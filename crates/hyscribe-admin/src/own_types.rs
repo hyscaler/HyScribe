@@ -4,6 +4,7 @@
 //! reads them: `WP_Post_Type::set_props()`'s and `WP_Taxonomy::set_props()`'s
 //! screens, menus, labels, supports and capabilities.
 
+use hyscribe_auth::caps::TypeCaps;
 use hyscribe_phpser::{Key, Value, lookup};
 
 use crate::text;
@@ -137,6 +138,43 @@ pub struct OwnTaxonomy {
 }
 
 impl OwnTaxonomy {
+    /// The taxonomy core registers under `name`: categories and tags.
+    pub fn core(name: &str) -> Option<OwnTaxonomy> {
+        let hierarchical = match name {
+            "category" => true,
+            "post_tag" => false,
+            _ => return None,
+        };
+        let (label, no_terms, separate, assign_terms, query_var) = if hierarchical {
+            (
+                "Categories",
+                "No categories",
+                "",
+                "edit_posts",
+                "category_name",
+            )
+        } else {
+            (
+                "Tags",
+                "No tags",
+                "Separate tags with commas",
+                "assign_post_tags",
+                "tag",
+            )
+        };
+        Some(OwnTaxonomy {
+            name: name.into(),
+            hierarchical,
+            show_admin_column: true,
+            show_in_quick_edit: true,
+            query_var: Some(query_var.into()),
+            label: label.into(),
+            no_terms: no_terms.into(),
+            separate: separate.into(),
+            assign_terms: assign_terms.into(),
+        })
+    }
+
     /// `register_taxonomy( $name, $object_type, $args )` in the admin.
     pub fn registered(name: &str, args: &Value) -> OwnTaxonomy {
         let args = args.as_array().unwrap_or_default();
@@ -202,8 +240,8 @@ pub struct OwnType {
     pub labels: Labels,
     /// `supports`.
     pub supports: Vec<String>,
-    /// The plural of `capability_type`, which names its capabilities.
-    pub caps: String,
+    /// The capabilities of this registration, by their WordPress keys.
+    pub caps: TypeCaps,
     /// Its taxonomies, in the order registered.
     pub taxonomies: Vec<OwnTaxonomy>,
 }
@@ -212,7 +250,21 @@ impl OwnType {
     /// `register_post_type( $name, $args )` in the admin, with
     /// `taxonomies`, those registered over it.
     pub fn registered(name: &str, args: &Value, taxonomies: Vec<OwnTaxonomy>) -> OwnType {
+        let caps = TypeCaps::registered(args);
         let args = args.as_array().unwrap_or_default();
+        // `taxonomies` names core's categories and tags, which come first.
+        let mut named: Vec<OwnTaxonomy> = Vec::new();
+        for (_, listed) in given(args, "taxonomies")
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+        {
+            let listed = text(&listed.to_php_string());
+            if named.iter().all(|taxonomy| taxonomy.name != listed) {
+                named.extend(OwnTaxonomy::core(&listed));
+            }
+        }
+        named.extend(taxonomies);
+        let taxonomies = named;
         let public = truthy(args, "public", false);
         let hierarchical = truthy(args, "hierarchical", false);
         let show_ui = truthy(args, "show_ui", public);
@@ -230,13 +282,6 @@ impl OwnType {
                 })
                 .collect(),
             _ => vec!["title".into(), "editor".into()],
-        };
-        let caps = match given(args, "capability_type") {
-            Some(Value::Array(pair)) => {
-                pair.get(1).map(|(_, plural)| text(&plural.to_php_string()))
-            }
-            Some(single) => Some(format!("{}s", text(&single.to_php_string()))),
-            None => None,
         };
         OwnType {
             name: name.into(),
@@ -256,14 +301,14 @@ impl OwnType {
             viewable: truthy(args, "publicly_queryable", public),
             labels: Labels::of(name, args, hierarchical),
             supports,
-            caps: caps.unwrap_or_else(|| "posts".into()),
+            caps,
             taxonomies,
         }
     }
 
-    /// Its `cap->{$cap}` of a `*_posts` capability.
+    /// The registered name of a capability by its WordPress key.
     pub fn cap(&self, cap: &str) -> String {
-        cap.replacen("posts", &self.caps, 1)
+        self.caps.name(cap)
     }
 
     /// `post_type_supports( $name, $feature )`.

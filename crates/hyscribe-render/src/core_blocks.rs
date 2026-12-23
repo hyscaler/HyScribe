@@ -1874,8 +1874,10 @@ fn footnotes(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 
 mod author;
 mod avatar;
+mod avatar_hooks;
 pub use avatar::{
-    avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_name,
+    avatar_url, comment_avatar, default_avatar, forced_avatar_url, user_avatar, user_avatar_url,
+    user_name,
 };
 mod breadcrumbs;
 mod button;

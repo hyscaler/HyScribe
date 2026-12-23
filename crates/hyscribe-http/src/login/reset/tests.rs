@@ -29,7 +29,7 @@ const RESET_KEY: &[u8] = b"4102444800:$generic$2OXFKFqn5zqNAyOyU3N8wD1O8ES-1FwtF
 /// `reference/lost-password/content.sql` and `sql`.
 async fn loaded(sql: &str) -> Database {
     let db = Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&db)

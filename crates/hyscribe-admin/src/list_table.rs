@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_phpser::{
-    Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
+    Key, Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
 };
 use hyscribe_render::date::MONTHS;
 use hyscribe_render::number_format;
@@ -64,7 +64,8 @@ pub fn view_items(heading: &str, links: &[(String, String)]) -> String {
         return String::new();
     }
     format!(
-        "<h2 class='screen-reader-text'>{heading}</h2>{}",
+        "<h2 class='screen-reader-text'>{}</h2>{}",
+        esc_html(heading.as_bytes()),
         view_ul(links)
     )
 }
@@ -84,6 +85,52 @@ fn view_ul(links: &[(String, String)]) -> String {
         "<ul class='subsubsub'>\n{}</li>\n</ul>",
         items.join(" |</li>\n")
     )
+}
+
+/// The string entries of a filter's answer that is a list, each key as the
+/// text PHP prints for it; none when the answer is no list, which leaves
+/// what core made as it was. A key goes into an attribute as an extension
+/// gave it, so it is escaped.
+pub(crate) fn listed_strings(answer: Value) -> Option<Vec<(String, String)>> {
+    let Value::Array(entries) = answer else {
+        return None;
+    };
+    Some(
+        entries
+            .into_iter()
+            .filter_map(|(key, value)| match value {
+                Value::String(link) => Some((
+                    esc_attr(&key.to_php_string()),
+                    String::from_utf8_lossy(&link).into_owned(),
+                )),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// `views()` of the screen `screen`, its links passed through
+/// `views_{$screen}` as markup keyed by class, as `get_views_links()` gives
+/// them: nothing when the filter leaves none.
+pub fn filtered_views(screen: &str, heading: &str, views: &[View]) -> String {
+    let links = Value::Array(
+        view_links(views)
+            .into_iter()
+            .map(|(class, link)| {
+                let class = Key::String(class.into_bytes());
+                (class, Value::String(link.into_bytes()))
+            })
+            .collect(),
+    );
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(
+        &format!("views_{screen}"),
+        links,
+        Vec::new,
+    );
+    match listed_strings(answer) {
+        None => self::views(heading, views),
+        Some(links) => view_items(heading, &links),
+    }
 }
 
 /// `addslashes()` of a request argument, empty when it is missing.
@@ -152,7 +199,8 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
     }
     let id = esc_attr(format!("{input_id}-search-input").as_bytes());
     out.push_str(&format!(
-        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{label}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        "<p class=\"search-box\">\n\t<label class=\"screen-reader-text\" for=\"{id}\">{}:</label>\n\t<input type=\"search\" id=\"{id}\" name=\"s\" value=\"{}\" />\n\t\t<input type=\"submit\" id=\"search-submit\" class=\"button button-compact\" value=\"{}\"  /></p>\n\t\t",
+        esc_html(label.as_bytes()),
         esc_attr(query.as_bytes()),
         esc_attr(label.as_bytes())
     ));
@@ -162,23 +210,57 @@ pub fn search_box(label: &str, input_id: &str, query: &str, order: &[(&str, &str
 /// `bulk_actions( $which )`: `actions` are values and labels; the bottom
 /// copy names its fields with a `2`.
 pub fn bulk_actions(which: &str, actions: &[(&str, &str)]) -> String {
+    let items: Vec<Bulk> = actions
+        .iter()
+        .map(|(value, label)| Bulk::Item((*value).into(), (*label).into()))
+        .collect();
+    bulk_menu(which, &items)
+}
+
+/// An entry of a bulk actions menu: an action, or a group of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bulk {
+    /// A value and its label.
+    Item(String, String),
+    /// An `optgroup`: its label and the actions in it.
+    Group(String, Vec<(String, String)>),
+}
+
+/// [`bulk_actions`] of entries that may be grouped, as `bulk_actions()` of
+/// `WP_List_Table` prints them.
+pub fn bulk_menu(which: &str, actions: &[Bulk]) -> String {
     if actions.is_empty() {
         return String::new();
     }
     let two = if which == "bottom" { "2" } else { "" };
-    let mut out = format!(
-        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
-    );
-    for (value, label) in actions {
-        let class = if *value == "edit" {
+    let option = |value: &str, label: &str| {
+        let class = if value == "edit" {
             " class=\"hide-if-no-js\""
         } else {
             ""
         };
-        out.push_str(&format!(
+        format!(
             "\t<option value=\"{}\"{class}>{label}</option>\n",
             esc_attr(value.as_bytes())
-        ));
+        )
+    };
+    let mut out = format!(
+        "<label for=\"bulk-action-selector-{which}\" class=\"screen-reader-text\">Select bulk action</label><select name=\"action{two}\" id=\"bulk-action-selector-{which}\">\n<option value=\"-1\">Bulk actions</option>\n"
+    );
+    for action in actions {
+        match action {
+            Bulk::Item(value, label) => out.push_str(&option(value, label)),
+            Bulk::Group(label, items) => {
+                out.push_str(&format!(
+                    "\t<optgroup label=\"{}\">\n",
+                    esc_attr(label.as_bytes())
+                ));
+                for (value, label) in items {
+                    out.push_str(&option(value, label));
+                }
+                out.push_str("\t</optgroup>\n");
+            }
+        }
     }
     out.push_str(&format!(
         "</select>\n<input type=\"submit\" name=\"bulk_action\" id=\"doaction{two}\" class=\"button action button-compact\" value=\"Apply\"  />\n"
@@ -284,7 +366,8 @@ pub fn months_dropdown(months: &[(u32, u32)], m: &str, filter_label: &str) -> St
         return String::new();
     }
     let mut out = format!(
-        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{filter_label}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        "\t\t<label for=\"filter-by-date\" class=\"screen-reader-text\">{}</label>\n\t\t<select name=\"m\" id=\"filter-by-date\">\n\t\t\t<option{} value=\"0\">All dates</option>\n\t\t",
+        esc_html(filter_label.as_bytes()),
         selected("0" == m)
     );
     for (year, month) in months {
@@ -335,7 +418,10 @@ pub fn pagination(
     let more = pages > 1;
     let mut out = String::new();
     if which == "top" && more {
-        out.push_str(&format!("<h2 class='screen-reader-text'>{heading}</h2>"));
+        out.push_str(&format!(
+            "<h2 class='screen-reader-text'>{}</h2>",
+            esc_html(heading.as_bytes())
+        ));
     }
     let items = if total == 1 { "item" } else { "items" };
     let page_url = |page: Option<u64>| {

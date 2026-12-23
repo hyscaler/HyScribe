@@ -5,6 +5,57 @@ use hyscribe_testkit::unhex;
 
 use super::*;
 
+#[test]
+fn registered_meta_caps_follow_the_posts_author_and_status() {
+    let args = json_decode(
+        br#"{"capability_type":"book","map_meta_cap":true,"capabilities":{
+            "edit_post":"change_one","read_post":"see_one","delete_post":"remove_one",
+            "edit_others_posts":"change_others","read_private_posts":"see_hidden",
+            "publish_posts":"release"
+        }}"#,
+    )
+    .unwrap();
+    let caps = json_decode(
+        br#"{"change_others":true,"edit_private_books":true,"see_hidden":true,
+        "delete_books":true,"release":true,"change_one":true}"#,
+    )
+    .unwrap();
+    let data = Fixture {
+        users: vec![(1, hyscribe_phpser::encode(&caps))],
+        posts: [(1, 1), (2, 2)]
+            .map(|(id, author)| CapPost {
+                id,
+                author,
+                status: "private".into(),
+                post_type: "book".into(),
+                parent: 0,
+            })
+            .to_vec(),
+        ..Fixture::default()
+    };
+    let mut user = User::load(&data, "wp_", 1);
+    user.register_post_type("book", TypeCaps::registered(&args));
+    for (cap, mine, theirs) in [
+        ("edit_post", false, true),
+        ("change_one", false, true),
+        ("read_post", false, true),
+        ("see_one", false, true),
+        ("delete_post", true, false),
+        ("remove_one", true, false),
+        ("publish_post", true, true),
+    ] {
+        assert_eq!(user.has_cap(&data, cap, &[Value::Int(1)]), mine, "{cap}");
+        assert_eq!(user.has_cap(&data, cap, &[Value::Int(2)]), theirs, "{cap}");
+    }
+    assert!(!user.has_cap(&data, "change_one", &[]));
+    let mut direct = User::load(&data, "wp_", 1);
+    let args = json_decode(br#"{"capabilities":{"edit_post":"change_one"}}"#).unwrap();
+    direct.register_post_type("book", TypeCaps::registered(&args));
+    assert!(direct.has_cap(&data, "change_one", &[]));
+    assert!(direct.has_cap(&data, "edit_post", &[Value::Int(1)]));
+    assert!(!direct.has_cap(&data, "delete_post", &[Value::Int(1)]));
+}
+
 /// The data `reference/capabilities/golden.sh` inserted and rolled back.
 #[derive(Default)]
 struct Fixture {
@@ -397,4 +448,24 @@ fn an_extension_s_taxonomy_maps_its_term_capabilities() {
         data.own = Some(("ext_brand".into(), own(cap, "manage_categories")));
         assert!(!admin.has_cap(&data, "edit_term", &term(5000)));
     }
+}
+
+#[test]
+fn a_type_names_its_capabilities_from_a_pair_and_creates_with_its_own() {
+    let name = |json: &[u8], key: &str| TypeCaps::registered(&json_decode(json).unwrap()).name(key);
+    // A pair gives the singular and the plural of the names.
+    let pair = br#"{"capability_type":["story","stories"]}"#;
+    assert_eq!(name(pair, "edit_post"), "edit_story");
+    assert_eq!(name(pair, "edit_posts"), "edit_stories");
+    assert_eq!(name(pair, "publish_posts"), "publish_stories");
+    // A name alone takes an s for the plural.
+    assert_eq!(
+        name(br#"{"capability_type":"book"}"#, "edit_posts"),
+        "edit_books"
+    );
+    // create_posts is the edit capability unless the type gives its own.
+    assert_eq!(name(pair, "create_posts"), "edit_stories");
+    let given = br#"{"capability_type":"book","capabilities":{"create_posts":"write_books"}}"#;
+    assert_eq!(name(given, "create_posts"), "write_books");
+    assert_eq!(name(given, "edit_posts"), "edit_books");
 }

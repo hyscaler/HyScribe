@@ -14,7 +14,7 @@ use super::UNSERVED;
 use crate::Site;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 17] = [
+pub(super) const NAMES: &[&str] = &[
     "site_url",
     "network_site_url",
     "home_url",

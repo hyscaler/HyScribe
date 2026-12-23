@@ -214,7 +214,7 @@ fn matches_php() {
         let request = Request::default();
         let mut renderer = Renderer::new(&theme, &site, &request);
         let ours = renderer.render(&markup);
-        let printed = footer_actions(&site, "http://127.0.0.1:8081", &renderer.assets);
+        let printed = footer_actions(&site, "http://127.0.0.1:8081", &renderer.assets, false);
         let masked = mask(&[&ours, &printed]);
         if masked[0] != html || masked[1] != footer {
             failures.push(format!(
@@ -289,7 +289,7 @@ fn a_width_without_a_height_is_no_size() {
         let request = Request::default();
         let mut renderer = Renderer::new(&theme, &site, &request);
         let html = renderer.render(markup.as_bytes());
-        let printed = footer_actions(&site, "http://127.0.0.1:8081", &renderer.assets);
+        let printed = footer_actions(&site, "http://127.0.0.1:8081", &renderer.assets, false);
         let masked = mask(&[&html, &printed]);
         String::from_utf8(masked.concat())
             .unwrap()

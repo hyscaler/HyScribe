@@ -108,6 +108,9 @@ fn menus_print_as_php_prints_them() {
     let mut cases = 0;
     for line in GOLDEN.lines().filter(|line| line.starts_with("case\t")) {
         let fields: Vec<&str> = line.split('\t').collect();
+        if !fields[4].is_empty() {
+            continue;
+        }
         let expected = match fields[3] {
             "false" => NavMenu::False,
             markup => NavMenu::Printed(hex(markup)),
@@ -489,4 +492,424 @@ fn menu_chain_deeper_than_the_cut() {
         crate::pages::MAX_TREE_DEPTH
     );
     assert_eq!(html.matches("<li id=").count(), 300);
+}
+
+/// What a callback on `wp_nav_menu_objects` does in the golden's variants
+/// (`reference/nav-menu/golden.php`'s `$objects`), as PHP's closures do it
+/// to the objects, and the `ext_own` property that `nav_menu_item_title`
+/// then reads.
+struct Objects(&'static str);
+
+fn property(item: &Value, name: &str) -> Value {
+    match item {
+        Value::Object { properties, .. } | Value::Array(properties) => properties
+            .iter()
+            .find(|(key, _)| key.to_php_string() == name.as_bytes())
+            .map_or(Value::Null, |(_, value)| value.clone()),
+        _ => Value::Null,
+    }
+}
+
+fn set(item: &mut Value, name: &str, value: Value) {
+    let (Value::Object { properties, .. } | Value::Array(properties)) = item else {
+        panic!("{item:?}");
+    };
+    let key = Key::String(name.as_bytes().to_vec());
+    match properties.iter_mut().find(|(known, _)| *known == key) {
+        Some((_, known)) => *known = value,
+        None => properties.push((key, value)),
+    }
+}
+
+fn items_of(items: &Value) -> Vec<(Key, Value)> {
+    items.as_array().unwrap().to_vec()
+}
+
+impl hyscribe_model::hooks::Dispatch for Objects {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let string = |text: &str| Value::String(text.as_bytes().to_vec());
+        match hook {
+            "nav_menu_item_title" => match property(&args[0], "ext_own") {
+                Value::Null => value,
+                own => string(&format!("{} [{}]", text(&value), text(&own))),
+            },
+            "wp_nav_menu_objects" if !self.0.starts_with("args-") => self.objects(value, &args[0]),
+            "nav_menu_item_args" => self.item_args(value, &args[0], &args[1]),
+            _ => value,
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn printing(
+        &self,
+        _: &str,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        core(None)
+    }
+}
+
+impl Objects {
+    /// What the golden's `$item_args` callbacks do to the arguments.
+    fn item_args(&self, mut object: Value, item: &Value, depth: &Value) -> Value {
+        let string = |text: &str| Value::String(text.as_bytes().to_vec());
+        match self.0 {
+            "args-marks" => {
+                let after = format!("<u>{}</u>", text(&property(&object, "menu_class")));
+                set(
+                    &mut object,
+                    "before",
+                    string(&format!("<i>{}</i>", text(depth))),
+                );
+                set(&mut object, "link_before", string("<b>"));
+                let id = text(&property(item, "ID"));
+                set(&mut object, "link_after", string(&format!("[{id}]</b>")));
+                set(&mut object, "after", string(&after));
+            }
+            "args-depth" => set(&mut object, "depth", Value::Int(1)),
+            _ => {}
+        }
+        object
+    }
+
+    fn objects(&self, items: Value, args: &Value) -> Value {
+        let string = |text: &str| Value::String(text.as_bytes().to_vec());
+        let mut all = items_of(&items);
+        match self.0 {
+            "drop" => {
+                all.retain(|(_, item)| {
+                    !["Home", "B"].contains(&text(&property(item, "title")).as_str())
+                });
+            }
+            "reverse" => {
+                all.reverse();
+                all = all
+                    .into_iter()
+                    .zip(0..)
+                    .map(|((_, item), at)| (Key::Int(at), item))
+                    .collect();
+            }
+            "edit" => {
+                for (_, item) in &mut all {
+                    let id = text(&property(item, "ID"));
+                    let title = format!("{} *", text(&property(item, "title")));
+                    let mut classes = items_of(&property(item, "classes"));
+                    let next = i64::try_from(classes.len()).unwrap();
+                    classes.push((Key::Int(next), string("ext-class")));
+                    let xfn = format!(
+                        "args:{}:{}:{}",
+                        text(&property(args, "theme_location")),
+                        text(&property(args, "depth")),
+                        text(&property(args, "menu_class")),
+                    );
+                    set(item, "classes", Value::Array(classes));
+                    set(item, "target", string("_blank"));
+                    set(item, "attr_title", string(&format!("x {id}")));
+                    set(item, "xfn", string(&xfn));
+                    set(item, "ext_own", string(&format!("own-{id}")));
+                    if title.trim_matches([' ', '*']) == "Grandchild" {
+                        set(item, "url", Value::Bool(false));
+                    }
+                    set(item, "title", string(&title));
+                }
+            }
+            "add" => {
+                let mut top = all[0].1.clone();
+                let first = property(&top, "db_id");
+                for (name, value) in [
+                    ("ID", Value::Int(90001)),
+                    ("db_id", Value::Int(90001)),
+                    ("title", string("Added")),
+                    ("url", string("https://example.test/added")),
+                    ("menu_item_parent", Value::Int(0)),
+                    (
+                        "classes",
+                        Value::Array(vec![(Key::Int(0), string("added"))]),
+                    ),
+                    ("type", string("custom")),
+                    ("object", string("custom")),
+                    ("object_id", Value::Int(90001)),
+                    ("menu_order", Value::Int(90)),
+                ] {
+                    set(&mut top, name, value);
+                }
+                let mut kid = top.clone();
+                for (name, value) in [
+                    ("ID", Value::Int(90002)),
+                    ("db_id", Value::Int(90002)),
+                    ("title", string("Added kid")),
+                    ("url", string("https://example.test/added-kid")),
+                    ("menu_item_parent", first),
+                    ("menu_order", Value::Int(91)),
+                ] {
+                    set(&mut kid, name, value);
+                }
+                all.push((Key::Int(90), top));
+                all.push((Key::Int(91), kid));
+            }
+            _ => all.clear(),
+        }
+        Value::Array(all)
+    }
+}
+
+/// Each case of the golden prints what PHP printed with a callback on
+/// `wp_nav_menu_objects` for the ones that name one: items taken out, put in the other order, edited with a
+/// property of the callback's own, and added.
+#[test]
+fn objects_filtered_by_extensions_print_as_php_prints_them() {
+    let site = golden_site();
+    let mut printed = Printed::default();
+    let mut cases = 0;
+    // The IDs printed before are kept from case to case, the cases with no
+    // callback among them.
+    for line in GOLDEN.lines().filter(|line| line.starts_with("case\t")) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let expected = match fields[3] {
+            "false" => NavMenu::False,
+            markup => NavMenu::Printed(hex(markup)),
+        };
+        let mut run = || {
+            wp_nav_menu(
+                &site,
+                &request_of(fields[2]),
+                &args_of(fields[1]),
+                &mut printed,
+            )
+        };
+        let menu = if fields[4].is_empty() {
+            run()
+        } else {
+            let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+                std::sync::Arc::new(Objects(fields[4].to_string().leak()));
+            hyscribe_model::hooks::scoped(&dispatch, run)
+        };
+        let shown = |menu: &NavMenu| match menu {
+            NavMenu::Printed(markup) => String::from_utf8_lossy(markup).into_owned(),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(
+            shown(&menu),
+            shown(&expected),
+            "{} {}",
+            fields[1],
+            fields[4]
+        );
+        cases += usize::from(!fields[4].is_empty());
+    }
+    assert_eq!(cases, 13);
+}
+
+/// The filter gets the items as `wp_nav_menu()` sorted them, keyed by their
+/// menu order, and the arguments, after `wp_nav_menu_args` and before the
+/// walker's filters.
+#[test]
+fn objects_are_handed_the_sorted_items_and_the_arguments() {
+    let site = golden_site();
+    let (_, fired) = hooked(
+        &site,
+        r#"{"theme_location":"menu-1","fallback_cb":false}"#,
+        &[],
+    );
+    let at = |name: &str| fired.iter().position(|(hook, ..)| hook == name).unwrap();
+    assert!(at("wp_nav_menu_args") < at("wp_nav_menu_objects"));
+    assert!(at("wp_nav_menu_objects") < at("nav_menu_css_class"));
+    let (_, items, given) = &fired[at("wp_nav_menu_objects")];
+    let [args] = &given[..] else {
+        panic!("{given:?}");
+    };
+    assert_eq!(
+        property(args, "theme_location"),
+        Value::String(b"menu-1".to_vec())
+    );
+    let items = items_of(items);
+    assert_eq!(items.len(), 11);
+    let keys: Vec<Key> = items.iter().map(|(key, _)| key.clone()).collect();
+    assert_eq!(keys[..3], [Key::Int(1), Key::Int(2), Key::Int(3)]);
+    assert_eq!(keys[10], Key::Int(11));
+    // The item the children name has its class before the filter runs.
+    let parent = text(&property(&items[1].1, "ID"));
+    assert_eq!(text(&property(&items[2].1, "menu_item_parent")), parent);
+    let classes = |item: &Value| -> Vec<String> {
+        items_of(&property(item, "classes"))
+            .iter()
+            .map(|(_, class)| text(class))
+            .collect()
+    };
+    let has_children = "menu-item-has-children".to_string();
+    assert!(classes(&items[1].1).contains(&has_children));
+    assert!(!classes(&items[0].1).contains(&has_children));
+}
+
+/// An answer that is not an array keeps the items; an element that is no
+/// object is left out; an answer too long for a menu is not taken.
+#[test]
+fn objects_answers_of_the_wrong_type_are_not_taken() {
+    let site = golden_site();
+    let args = r#"{"theme_location":"menu-1","fallback_cb":false}"#;
+    let plain = printed(hooked(&site, args, &[]).0);
+    let wrong = [("wp_nav_menu_objects", Value::String(b"x".to_vec()))];
+    assert_eq!(printed(hooked(&site, args, &wrong).0), plain);
+    let kept = [(
+        "wp_nav_menu_objects",
+        Value::Array(vec![(Key::Int(1), Value::Int(1))]),
+    )];
+    assert_eq!(printed(hooked(&site, args, &kept).0), "False");
+    let many = Value::Array((0..5000).map(|at| (Key::Int(at), Value::Int(at))).collect());
+    let long = [("wp_nav_menu_objects", many)];
+    assert_eq!(printed(hooked(&site, args, &long).0), plain);
+}
+
+const MENU_ARGS: &str = r#"{"theme_location":"menu-1","fallback_cb":false}"#;
+
+/// The items `wp_nav_menu_objects` is handed, as the walker would print them.
+fn handed(site: &Menus) -> Vec<(Key, Value)> {
+    let (_, fired) = hooked(site, MENU_ARGS, &[]);
+    let at = fired
+        .iter()
+        .position(|(hook, ..)| hook == "wp_nav_menu_objects")
+        .unwrap();
+    items_of(&fired[at].1)
+}
+
+/// The items `nav_menu_item_title` was handed, in the order they print.
+fn shown(site: &Menus, answer: Vec<(Key, Value)>) -> Vec<Value> {
+    let answers = [("wp_nav_menu_objects", Value::Array(answer))];
+    let (_, fired) = hooked(site, MENU_ARGS, &answers);
+    fired
+        .iter()
+        .filter(|(hook, ..)| hook == "nav_menu_item_title")
+        .map(|(_, _, args)| args[0].clone())
+        .collect()
+}
+
+fn named(item: &Value) -> Vec<Vec<u8>> {
+    let Value::Object { properties, .. } = item else {
+        panic!("{item:?}");
+    };
+    properties
+        .iter()
+        .map(|(key, _)| key.to_php_string())
+        .collect()
+}
+
+/// An item with the classes a callback sets as a string, one given as an
+/// array of its properties and one added are read back as such; none of
+/// the properties core reads is kept twice.
+#[test]
+fn objects_answers_are_read_back_as_items() {
+    let site = golden_site();
+    let mut answer = handed(&site);
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let ids: Vec<String> = answer
+        .iter()
+        .map(|(_, item)| text(&property(item, "ID")))
+        .collect();
+    set(&mut answer[0].1, "classes", string("solo"));
+    set(&mut answer[1].1, "classes", string(""));
+    let Value::Object { properties, .. } = answer[2].1.clone() else {
+        panic!();
+    };
+    answer[2].1 = Value::Array(properties);
+    let mut added = answer[0].1.clone();
+    for (name, value) in [
+        ("ID", Value::Int(90001)),
+        ("db_id", Value::Int(90001)),
+        ("menu_item_parent", Value::Int(0)),
+        ("menu_order", Value::Int(90)),
+        ("ext_own", string("mine")),
+    ] {
+        set(&mut added, name, value);
+    }
+    answer.push((Key::Int(90), added));
+    let seen = shown(&site, answer);
+    assert_eq!(seen.len(), 12);
+    for item in &seen {
+        let mut names = named(item);
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "{item:?}");
+    }
+    let by = |id: &str| {
+        seen.iter()
+            .find(|item| text(&property(item, "ID")) == id)
+            .unwrap()
+    };
+    let classes = |item: &Value| items_of(&property(item, "classes")).len();
+    assert_eq!(classes(by(&ids[0])), 1);
+    assert_eq!(
+        text(&items_of(&property(by(&ids[0]), "classes"))[0].1),
+        "solo"
+    );
+    assert_eq!(classes(by(&ids[1])), 0);
+    assert!(!property(by(&ids[2]), "title").is_empty());
+    let new = by("90001");
+    assert_eq!(text(&property(new, "post_type")), "nav_menu_item");
+    assert_eq!(text(&property(new, "ext_own")), "mine");
+}
+
+/// An answer may hold as many items as were handed and 4096 more.
+#[test]
+fn objects_answers_may_add_a_bounded_number_of_items() {
+    let site = golden_site();
+    let base = handed(&site);
+    let with = |extra: usize| {
+        let mut answer = base.clone();
+        for at in 0..extra {
+            let mut item = base[0].1.clone();
+            let id = i64::try_from(100_000 + at).unwrap();
+            set(&mut item, "ID", Value::Int(id));
+            set(&mut item, "db_id", Value::Int(id));
+            set(&mut item, "menu_item_parent", Value::Int(0));
+            answer.push((Key::Int(id), item));
+        }
+        shown(&site, answer).len()
+    };
+    assert_eq!(with(4096), base.len() + 4096);
+    assert_eq!(with(4097), base.len());
+}
+
+/// `nav_menu_item_args` is handed the menu's arguments, the item and its
+/// depth, before the filters of the item's own markup.
+#[test]
+fn item_args_are_handed_the_arguments_the_item_and_its_depth() {
+    let site = golden_site();
+    let (_, fired) = hooked(&site, MENU_ARGS, &[]);
+    let at = |name: &str| fired.iter().position(|(hook, ..)| hook == name).unwrap();
+    assert!(at("nav_menu_item_args") < at("nav_menu_css_class"));
+    let (_, object, given) = &fired[at("nav_menu_item_args")];
+    assert_eq!(
+        property(object, "theme_location"),
+        Value::String(b"menu-1".to_vec())
+    );
+    let [item, Value::Int(0)] = &given[..] else {
+        panic!("{given:?}");
+    };
+    assert_eq!(property(item, "menu_order"), Value::Int(1));
+}
+
+/// What an extension answers is what the item prints with, and the answer
+/// that is no array is not taken.
+#[test]
+fn item_args_answers_are_read_back_for_the_item() {
+    let site = golden_site();
+    let plain = printed(hooked(&site, MENU_ARGS, &[]).0);
+    assert!(!plain.contains("<b>Home</b></a>"));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let string = |text: &str| Value::String(text.as_bytes().to_vec());
+    let answer = Value::Array(vec![
+        (key("link_before"), string("<b>")),
+        (key("link_after"), string("</b>")),
+    ]);
+    let marked = printed(hooked(&site, MENU_ARGS, &[("nav_menu_item_args", answer)]).0);
+    assert!(marked.contains("<b>Home</b></a>"), "{marked}");
+    let wrong = [("nav_menu_item_args", string("x"))];
+    assert_eq!(printed(hooked(&site, MENU_ARGS, &wrong).0), plain);
 }

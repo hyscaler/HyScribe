@@ -10,8 +10,8 @@ use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url};
 use hyscribe_model::hooks;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, User};
 use hyscribe_phpser::{
-    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, lookup,
-    maybe_unserialize, remove_query_arg, urldecode,
+    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, maybe_unserialize,
+    remove_query_arg, urldecode,
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{convert_chars, ent2ncr, sanitize_text_field, wptexturize};
@@ -25,7 +25,7 @@ use hyscribe_render::{
 use crate::admin_bar::{About, BarSite, BarView, Browser};
 use crate::assets::Urls;
 use crate::list_table::{
-    Column, Order, Sort, View, bulk_actions, column_headers, fill, months_dropdown,
+    Bulk, Column, Order, Sort, View, bulk_menu, column_headers, fill, months_dropdown,
     ordered_search_box, pagination, query_subtitle, row_actions,
     screen_options as list_screen_options, selected as selected_if, table_description, view_items,
     view_links, without_referer, wp_nonce_field,
@@ -34,7 +34,7 @@ use crate::login::set_url_scheme;
 use crate::menu::Screen;
 use crate::menu::esc_link;
 use crate::own_types::{Labels, OwnTaxonomy, OwnType};
-use crate::page::{HelpTab, Page, admin_page, wp_admin_notice};
+use crate::page::{Extras, HelpTab, Page, PageMenu, page_menu, page_with_menu, wp_admin_notice};
 use crate::page::{PageSite, user_setting};
 use crate::text;
 
@@ -195,34 +195,9 @@ impl PostType {
         match &self.own {
             Some(own) => own.taxonomies.clone(),
             None if *self == PAGE => Vec::new(),
-            None => [("category", true), ("post_tag", false)]
+            None => ["category", "post_tag"]
                 .into_iter()
-                .map(|(name, hierarchical)| OwnTaxonomy {
-                    name: name.into(),
-                    hierarchical,
-                    show_admin_column: true,
-                    show_in_quick_edit: true,
-                    query_var: Some(if hierarchical { "category_name" } else { "tag" }.into()),
-                    label: if hierarchical { "Categories" } else { "Tags" }.into(),
-                    no_terms: if hierarchical {
-                        "No categories"
-                    } else {
-                        "No tags"
-                    }
-                    .into(),
-                    separate: if hierarchical {
-                        ""
-                    } else {
-                        "Separate tags with commas"
-                    }
-                    .into(),
-                    assign_terms: if hierarchical {
-                        "edit_posts"
-                    } else {
-                        "assign_post_tags"
-                    }
-                    .into(),
-                })
+                .filter_map(OwnTaxonomy::core)
                 .collect(),
         }
     }
@@ -232,12 +207,11 @@ impl PostType {
         self.own.as_ref().is_none_or(|own| own.viewable)
     }
 
-    /// The type's own `*_posts` capability.
+    /// The registered capability, including core's defaults for posts and pages.
     fn cap(&self, cap: &str) -> String {
         match &self.own {
             Some(own) => own.cap(cap),
-            None if *self == PAGE => cap.replacen("posts", "pages", 1),
-            None => cap.to_string(),
+            None => hyscribe_auth::caps::post_type_cap(&self.name, cap).unwrap_or_default(),
         }
     }
 
@@ -698,7 +672,14 @@ fn post_row_actions(site: &dyn PostsSite, kind: &PostType, post: &Post, excerpt:
     } else {
         "post_row_actions"
     };
-    let actions = filtered_entries(hook, actions, || vec![wp_post(post)]);
+    // The password of a post is a secret no extension is handed.
+    let actions = filtered_entries(hook, actions, || {
+        let open = Post {
+            password: Vec::new(),
+            ..post.clone()
+        };
+        vec![wp_post(&open)]
+    });
     let actions: Vec<(&str, String)> = actions
         .iter()
         .map(|(action, link)| (action.as_str(), link.clone()))
@@ -771,7 +752,8 @@ fn list_link(args: &[(&[u8], Option<&[u8]>)], label: &str) -> String {
 /// The dash of an empty cell, with its screen reader text.
 fn none(label: &str) -> String {
     format!(
-        "<span aria-hidden=\"true\">&#8212;</span><span class=\"screen-reader-text\">{label}</span>"
+        "<span aria-hidden=\"true\">&#8212;</span><span class=\"screen-reader-text\">{}</span>",
+        esc_html(label.as_bytes())
     )
 }
 
@@ -1153,9 +1135,14 @@ fn walker_selected(chosen: bool) -> &'static str {
     if chosen { " selected=\"selected\"" } else { "" }
 }
 
-/// The published posts of `kind` by order and title, as `wp_dropdown_pages()` asks.
-pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
-    let query = PostQuery {
+/// The most pages a parent selector lists, and the deepest level it indents.
+const MAX_PARENT_OPTIONS: u32 = 1000;
+const MAX_PARENT_INDENT: usize = 20;
+
+/// What `wp_dropdown_pages()` asks: the published posts of `kind` by order
+/// and title, up to `limit`.
+fn published_query(kind: &PostType, limit: u32) -> PostQuery {
+    PostQuery {
         post_types: vec![kind.name.to_string()],
         statuses: vec![StatusFilter {
             status: "publish".into(),
@@ -1163,10 +1150,14 @@ pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
             post_type: None,
         }],
         order: vec![(OrderBy::MenuOrder, true), (OrderBy::Title, true)],
-        limit: u32::MAX,
+        limit,
         ..PostQuery::default()
-    };
-    site.list_posts(&query).0
+    }
+}
+
+/// The published posts of `kind` by order and title, as `wp_dropdown_pages()` asks.
+pub(crate) fn published(site: &dyn PostsSite, kind: &PostType) -> Vec<Post> {
+    site.list_posts(&published_query(kind, u32::MAX)).0
 }
 
 /// `wp_dropdown_pages()`'s options for `pages` as a tree, without pages
@@ -1192,12 +1183,18 @@ pub(crate) fn page_options(pages: &[Post], selected: &str) -> String {
             "\t<option class=\"level-{depth}\" value=\"{}\"{}>{}{}</option>\n",
             page.id,
             walker_selected(page.id.to_string() == selected),
-            "&nbsp;".repeat(depth * 3),
+            "&nbsp;".repeat(depth.min(MAX_PARENT_INDENT) * 3),
             esc_html(title.as_bytes())
         ));
         stack.extend(below(page.id, depth + 1));
     }
     out
+}
+
+/// Whether the inline editors offer a parent: a hierarchical type that
+/// supports page attributes.
+fn has_parent_selector(kind: &PostType) -> bool {
+    kind.hierarchical() && kind.supports("page-attributes")
 }
 
 /// The parent select of an inline editor over `options`, with the bulk
@@ -1294,8 +1291,13 @@ fn inline_edit(
             )
         })
         .collect();
-    let options = if kind.hierarchical() {
-        page_options(&published(site, kind), "0")
+    let options = if has_parent_selector(kind) {
+        page_options(
+            &site
+                .list_posts(&published_query(kind, MAX_PARENT_OPTIONS))
+                .0,
+            "0",
+        )
     } else {
         String::new()
     };
@@ -1646,6 +1648,11 @@ fn sortable_columns(kind: &PostType, ordered: bool) -> Value {
     )
 }
 
+/// The most columns, and the most sortable columns, an extension's answer
+/// keeps, and the longest label of a column: one longer is dropped.
+const MAX_COLUMNS: usize = 50;
+const MAX_COLUMN_LABEL: usize = 1000;
+
 /// The columns of a list of `kind` in the view of `filter`, without
 /// comments before publishing, as `get_column_info()` answers them after
 /// the extensions' filters; a page title's caption says if `ordered`.
@@ -1666,7 +1673,7 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
             "post_tag" => "tags".to_string(),
             name => format!("taxonomy-{name}"),
         };
-        pairs.push((key, taxonomy.label));
+        pairs.push((key, esc_html(taxonomy.label.as_bytes())));
     }
     if kind.supports("comments") && !["pending", "draft", "future"].contains(&filter) {
         pairs.push((
@@ -1687,7 +1694,9 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
         Vec::new,
     );
     let screen = format!("edit-{}", kind.name);
-    let pairs = filtered_entries(&format!("manage_{screen}_columns"), pairs, Vec::new);
+    let mut pairs = filtered_entries(&format!("manage_{screen}_columns"), pairs, Vec::new);
+    pairs.retain(|(_, label)| label.len() <= MAX_COLUMN_LABEL);
+    pairs.truncate(MAX_COLUMNS);
     let has = |key: &str| pairs.iter().any(|(name, _)| name == key);
     let default = if has("title") {
         "title".to_string()
@@ -1717,11 +1726,17 @@ pub fn columns(kind: &PostType, filter: &str, ordered: bool) -> Vec<Column> {
     let sortable_hook = format!("manage_{screen}_sortable_columns");
     let sortables =
         hooks::apply_filters_taking_any(&sortable_hook, sortable_columns(kind, ordered), Vec::new);
-    let sortables = sortables.as_array().unwrap_or_default();
+    let sortables: HashMap<Vec<u8>, &Value> = sortables
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .take(MAX_COLUMNS)
+        .map(|(key, value)| (key.to_php_string(), value))
+        .collect();
     pairs
         .into_iter()
         .map(|(key, label)| Column {
-            sort: lookup(sortables, &key).and_then(sortable),
+            sort: sortables.get(key.as_bytes()).copied().and_then(sortable),
             primary: key == primary,
             key,
             label,
@@ -1940,59 +1955,106 @@ fn formats_dropdown(site: &dyn PostsSite, chosen_format: &str) -> String {
     )
 }
 
+/// What both tablenavs of a list print, asked of the extensions once.
+struct Nav {
+    /// The months of the date filter, none when it is disabled.
+    months: Option<Vec<(u32, u32)>>,
+    /// The bulk actions, as `bulk_actions-{$screen}` leaves them.
+    bulk: Vec<Bulk>,
+}
+
+impl Nav {
+    /// `disable_months_dropdown` is asked before the months are read, and
+    /// `bulk_actions-edit-{$post_type}` once.
+    fn new(site: &dyn PostsSite, listing: &Listing) -> Nav {
+        let kind = &listing.kind;
+        let type_name = Value::String(kind.name.as_bytes().to_vec());
+        let disabled =
+            hooks::apply_filters_taking_any("disable_months_dropdown", Value::Bool(false), || {
+                vec![type_name]
+            });
+        let months = disabled
+            .is_empty()
+            .then(|| site.months(&kind.name, listing.trash()));
+        let mut actions: Vec<(String, String)> = vec![if listing.trash() {
+            ("untrash".into(), "Restore".into())
+        } else {
+            ("edit".into(), "Bulk edit".into())
+        }];
+        if site.can(&kind.cap("delete_posts")) {
+            actions.push(if listing.trash() || !site.uses_trash() {
+                ("delete".into(), "Delete permanently".into())
+            } else {
+                ("trash".into(), "Move to Trash".into())
+            });
+        }
+        let hook = format!("bulk_actions-edit-{}", kind.name);
+        let bulk = if hooks::has_filter(&hook) {
+            let answer = hooks::apply_filters_taking_any(&hook, php_array(&actions), Vec::new);
+            bulk_entries(&answer)
+        } else {
+            None
+        };
+        let bulk = bulk.unwrap_or_else(|| {
+            actions
+                .into_iter()
+                .map(|(value, label)| Bulk::Item(value, label))
+                .collect()
+        });
+        Nav { months, bulk }
+    }
+}
+
+/// The bulk actions an extension answered: an action by its value, a group
+/// of them under its label; `None` for an answer that is not an array.
+fn bulk_entries(answer: &Value) -> Option<Vec<Bulk>> {
+    let fits = |(key, value): (&Key, &Value)| {
+        let key = text(&key.to_php_string());
+        (fit_key(&key) && value.as_array().is_none()).then(|| (key, text(&value.to_php_string())))
+    };
+    Some(
+        answer
+            .as_array()?
+            .iter()
+            .filter_map(|(key, value)| match value.as_array() {
+                Some(group) => Some(Bulk::Group(
+                    text(&key.to_php_string()),
+                    group.iter().map(|(k, v)| (k, v)).filter_map(fits).collect(),
+                )),
+                None => fits((key, value)).map(|(key, label)| Bulk::Item(key, label)),
+            })
+            .collect(),
+    )
+}
+
 /// `display_tablenav( $which )` of `listing`, its bulk actions hidden when
 /// it is empty.
 fn tablenav(
     site: &dyn PostsSite,
     listing: &Listing,
     which: &str,
-    months: &[(u32, u32)],
+    nav: &Nav,
     pages: String,
 ) -> String {
     let kind = &listing.kind;
-    let mut actions: Vec<(String, String)> = vec![if listing.trash() {
-        ("untrash".into(), "Restore".into())
-    } else {
-        ("edit".into(), "Bulk edit".into())
-    }];
-    if site.can(&kind.cap("delete_posts")) {
-        actions.push(if listing.trash() || !site.uses_trash() {
-            ("delete".into(), "Delete permanently".into())
-        } else {
-            ("trash".into(), "Move to Trash".into())
-        });
-    }
-    let actions = filtered_entries(
-        &format!("bulk_actions-edit-{}", kind.name),
-        actions,
-        Vec::new,
-    );
-    let actions: Vec<(&str, &str)> = actions
-        .iter()
-        .map(|(value, label)| (value.as_str(), label.as_str()))
-        .collect();
     let empty = listing.posts.is_empty();
     let hidden = if empty { " hidden" } else { "" };
     let type_name = Value::String(kind.name.as_bytes().to_vec());
     let which_value = Value::String(which.as_bytes().to_vec());
     let mut extra = String::new();
     if which == "top" {
-        let disabled =
-            hooks::apply_filters_taking_any("disable_months_dropdown", Value::Bool(false), || {
-                vec![type_name.clone()]
-            });
-        if disabled.is_empty() {
+        if let Some(months) = &nav.months {
             extra.push_str(&months_dropdown(
                 months,
                 &listing.m,
                 &kind.labels().filter_by_date,
             ));
         }
-        if *kind == POST {
+        if kind.taxonomies().iter().any(|t| t.name == "category") {
             extra.push_str(&categories_dropdown(site, &listing.cat));
-            if !listing.trash() {
-                extra.push_str(&formats_dropdown(site, &listing.post_format));
-            }
+        }
+        if *kind == POST && !listing.trash() {
+            extra.push_str(&formats_dropdown(site, &listing.post_format));
         }
         extra.push_str(&printed(
             "restrict_manage_posts",
@@ -2008,7 +2070,7 @@ fn tablenav(
     let after = printed("manage_posts_extra_tablenav", &[which_value]);
     format!(
         "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{hidden}\">\n\t\t\t{}\t\t</div>\n\t\t\t\t<div class=\"alignleft actions\">\n\t\t{extra}\t\t</div>\n\t\t{after}{pages}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
-        bulk_actions(which, &actions)
+        bulk_menu(which, &nav.bulk)
     )
 }
 
@@ -2028,7 +2090,8 @@ fn post_rows(
             labels.not_found
         };
         return format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{none}</td></tr>"
+            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{}</td></tr>",
+            esc_html(none.as_bytes())
         );
     }
     let extended = listing.mode == "excerpt";
@@ -2068,7 +2131,7 @@ fn list_content(
 ) -> String {
     let kind = &listing.kind;
     let labels = kind.labels();
-    let months = site.months(&kind.name, listing.trash());
+    let nav = Nav::new(site, listing);
     let extended = listing.mode == "excerpt";
     let visible = columns
         .iter()
@@ -2082,14 +2145,21 @@ fn list_content(
     // `edit.php` removes its notices' arguments from the request first.
     let request_uri = text(&remove_query_arg(&NOTICE_ARGS, request_uri.as_bytes()));
     let unpaged = crate::list_table::columns_url(origin, &request_uri);
-    let new_post = kind.file("post-new.php");
+    let add_new = if site.can(&kind.cap("create_posts")) {
+        let new_post = kind.file("post-new.php");
+        format!(
+            " <a href=\"{}\" class=\"page-title-action\">{}</a>",
+            text(&esc_url(BarSite::admin_url(site, &new_post).as_bytes())),
+            esc_html(labels.add_new_item.as_bytes()),
+        )
+    } else {
+        String::new()
+    };
     let links: Vec<(String, String)> = view_links(&links);
     let links = filtered_entries(&format!("views_edit-{}", kind.name), links, Vec::new);
     let mut out = format!(
-        "<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n <a href=\"{}\" class=\"page-title-action\">{}</a>{}\n<hr class=\"wp-header-end\">\n\n{}\n{}\n<form id=\"posts-filter\" method=\"get\">\n\n{}\n<input type=\"hidden\" name=\"post_status\" class=\"post_status_page\" value=\"{}\" />\n<input type=\"hidden\" name=\"post_type\" class=\"post_type_page\" value=\"{}\" />\n\n{}\n{}\n",
+        "<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n{add_new}{}\n<hr class=\"wp-header-end\">\n\n{}\n{}\n<form id=\"posts-filter\" method=\"get\">\n\n{}\n<input type=\"hidden\" name=\"post_status\" class=\"post_status_page\" value=\"{}\" />\n<input type=\"hidden\" name=\"post_type\" class=\"post_type_page\" value=\"{}\" />\n\n{}\n{}\n",
         esc_html(labels.name.as_bytes()),
-        text(&esc_url(BarSite::admin_url(site, &new_post).as_bytes())),
-        esc_html(labels.add_new_item.as_bytes()),
         query_subtitle(listing.search.as_deref().unwrap_or_default()),
         listing.notice,
         view_items(&labels.filter_items_list, &links),
@@ -2137,11 +2207,11 @@ fn list_content(
             url,
         )
     };
-    out.push_str(&tablenav(site, listing, "top", &months, pages("top")));
+    out.push_str(&tablenav(site, listing, "top", &nav, pages("top")));
     let rows = post_rows(site, listing, (columns, hidden), visible);
     out.push_str(&format!(
         "<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped {} {}\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
-        labels.items_list,
+        esc_html(labels.items_list.as_bytes()),
         esc_attr(format!("table-view-{}", listing.mode).as_bytes()),
         if kind.hierarchical() { "pages" } else { "posts" },
         table_description(columns, &order),
@@ -2149,7 +2219,7 @@ fn list_content(
         column_headers(columns, hidden, &order, &unpaged, 2, false)
     ));
     if !empty {
-        out.push_str(&tablenav(site, listing, "bottom", &months, pages("bottom")));
+        out.push_str(&tablenav(site, listing, "bottom", &nav, pages("bottom")));
     }
     out.push_str("\n</form>\n\n");
     if let Some(first) = listing.posts.first() {
@@ -2756,13 +2826,12 @@ fn list_query(
 fn edit_page(
     site: &dyn PostsSite,
     kind: &PostType,
+    (screen, menu): (Screen, PageMenu),
     (canonical, origin): (&str, &str),
     browser: &Browser,
-    content: &str,
-    screen_options: &str,
-) -> Option<String> {
+    late: &dyn Fn() -> (String, String),
+) -> String {
     let (help, sidebar) = help(kind);
-    let file = kind.file("edit.php");
     let id = format!("edit-{}", kind.name);
     let labels = kind.labels();
     let title = labels.name;
@@ -2774,19 +2843,12 @@ fn edit_page(
         .and_then(|own| site.archive_link(&own.name));
     let view_items = esc_html(labels.view_items.as_bytes());
     let page = Page {
-        screen: Screen {
-            pagenow: "edit.php",
-            typenow: &kind.name,
-            taxonomy: "",
-            parent_file: Some(&file),
-            submenu_file: Some(&file),
-            plugin_page: None,
-        },
+        screen,
         id: &id,
         title: &title,
         help: &help,
         sidebar,
-        screen_options,
+        screen_options: "",
         styles: &[],
         scripts: &["inline-edit-post", "heartbeat"],
         late_scripts: &[],
@@ -2796,7 +2858,7 @@ fn edit_page(
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content,
+        content: "",
         canonical,
         origin,
         view: archive.as_deref().map(|href| BarView {
@@ -2805,7 +2867,11 @@ fn edit_page(
             about: About::Archive,
         }),
     };
-    admin_page(site, &page, browser)
+    let extras = Extras {
+        late: Some(late),
+        ..Extras::default()
+    };
+    page_with_menu(site, &page, browser, &extras, menu)
 }
 
 /// `edit.php` for `args`: the list, a redirect from a page past the last or
@@ -2819,11 +2885,18 @@ pub fn edit(
     browser: &Browser,
 ) -> Option<Answer> {
     let kind = &args.post_type;
-    // The menu has the Posts list for who may edit posts; of another
-    // type's, the screen refuses.
-    if !site.can("edit_posts") {
+    let file = kind.file("edit.php");
+    let screen = Screen {
+        pagenow: "edit.php",
+        typenow: &kind.name,
+        taxonomy: "",
+        parent_file: Some(&file),
+        submenu_file: Some(&file),
+        plugin_page: None,
+    };
+    let Some(menu) = page_menu(site, &screen) else {
         return Some(Answer::from_page(None));
-    }
+    };
     if !site.can(&kind.cap("edit_posts")) {
         return Some(Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit posts in this post type.</p>",
@@ -2900,26 +2973,30 @@ pub fn edit(
         mode: view_mode(site, args.mode.as_deref(), args.settings.as_deref()),
         notice,
     };
-    let hidden = hidden_columns(site, &format!("edit-{}", kind.name));
-    let hidden_keys: Vec<&str> = hidden.iter().map(String::as_str).collect();
-    let columns = columns(kind, filter, args.orderby.is_some());
-    let content = list_content(
-        site,
-        &listing,
-        (&columns, &hidden_keys),
-        (canonical, origin),
-        request_uri,
-    );
-    let screen_options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
-    edit_page(
+    // The columns, views and filters of the extensions run after the header's
+    // hooks, as `edit.php` builds the list after `admin-header.php`.
+    let late = || {
+        let hidden = hidden_columns(site, &format!("edit-{}", kind.name));
+        let hidden_keys: Vec<&str> = hidden.iter().map(String::as_str).collect();
+        let columns = columns(kind, filter, args.orderby.is_some());
+        let content = list_content(
+            site,
+            &listing,
+            (&columns, &hidden_keys),
+            (canonical, origin),
+            request_uri,
+        );
+        let options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
+        (options, content)
+    };
+    Some(Answer::Page(edit_page(
         site,
         kind,
+        (screen, menu),
         (canonical, origin),
         browser,
-        &content,
-        &screen_options,
-    )
-    .map(Answer::Page)
+        &late,
+    )))
 }
 
 #[cfg(test)]

@@ -1035,3 +1035,155 @@ fn registered_widgets_are_php_s() {
     }
     assert!(crate::registered_widgets(&|_| None).is_none());
 }
+
+/// An extension whose `ext_widget` prints what `$args` and the instance
+/// hold, and whose `ext_mute` prints nothing a callback can answer.
+struct Classes;
+
+impl hyscribe_model::hooks::Dispatch for Classes {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+    fn widget_type(&self, id_base: &str) -> Option<hyscribe_model::hooks::ExtWidget> {
+        matches!(id_base, "ext_widget" | "ext_mute").then(|| hyscribe_model::hooks::ExtWidget {
+            id_base: id_base.into(),
+            name: "Ext Widget".into(),
+            class_name: "widget_ext".into(),
+        })
+    }
+    fn render_widget(&self, id_base: &str, args: [hyscribe_phpser::Value; 2]) -> Option<Vec<u8>> {
+        let [wrappers, instance] = args;
+        let field = |value: &hyscribe_phpser::Value, name: &str| {
+            value
+                .get(&hyscribe_phpser::Key::String(name.into()))
+                .map(|v| v.to_php_string())
+        };
+        (id_base == "ext_widget").then(|| {
+            let mut out = field(&wrappers, "before_widget").unwrap_or_default();
+            for name in ["widget_id", "widget_name", "before_title", "after_title"] {
+                out.extend(field(&wrappers, name).unwrap_or_default());
+                out.push(b'|');
+            }
+            out.extend(field(&instance, "title").unwrap_or_default());
+            out.extend(field(&wrappers, "after_widget").unwrap_or_default());
+            out
+        })
+    }
+}
+
+/// `display_callback()` of a widget class an extension registered: its id
+/// is `{id_base}-{number}`, its `before_widget` takes the id and the class,
+/// and what is not registered, stored or printed is skipped.
+#[test]
+fn extension_widgets_print_in_a_sidebar() {
+    use crate::widgets::{Args, Placed};
+    let stored = br#"a:3:{i:2;a:1:{s:5:"title";s:3:"Hey";}i:3;b:0;s:12:"_multiwidget";i:1;}"#;
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![
+            ("widget_ext_widget".into(), stored.to_vec()),
+            ("widget_ext_mute".into(), stored.to_vec()),
+        ],
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let args = |before: &[u8]| Args {
+        before_widget: before.to_vec(),
+        after_widget: b"</section>".to_vec(),
+        before_title: b"<h2>".to_vec(),
+        after_title: b"</h2>".to_vec(),
+    };
+    let wrapped = args(b"<section id=\"%1$s\" class=\"widget %2$s\">");
+    let shown = |placed: Placed| match placed {
+        Placed::Shown(printed) => String::from_utf8_lossy(&printed).into_owned(),
+        Placed::Unregistered => "unregistered".into(),
+        Placed::NotPorted => "not ported".into(),
+    };
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    // No extension is running: a widget of a plugin that is not active.
+    assert_eq!(
+        shown(renderer.sidebar_widget(b"ext_widget-2", &wrapped)),
+        "unregistered"
+    );
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Classes);
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        let mut run = |id: &[u8], args: &Args| shown(renderer.sidebar_widget(id, args));
+        let expected = "<section id=\"ext_widget-2\" class=\"widget widget_ext\">\
+            ext_widget-2|Ext Widget|<h2>|</h2>|Hey</section>";
+        assert_eq!(run(b"ext_widget-2", &wrapped), expected);
+        // A stored instance that is `false` prints nothing.
+        assert_eq!(run(b"ext_widget-3", &wrapped), "");
+        // No stored instance, no class, no number, not a name.
+        assert_eq!(run(b"ext_widget-9", &wrapped), "unregistered");
+        assert_eq!(run(b"other-2", &wrapped), "unregistered");
+        assert_eq!(run(b"ext_widget", &wrapped), "unregistered");
+        assert_eq!(run(b"\xff-2", &wrapped), "unregistered");
+        // A callback that prints no text is skipped.
+        assert_eq!(run(b"ext_mute-2", &wrapped), "unregistered");
+        // A `before_widget` PHP's `sprintf()` refuses.
+        assert_eq!(run(b"ext_widget-2", &args(b"%d")), "not ported");
+        // The class alone, through a positional argument.
+        assert_eq!(
+            run(b"ext_widget-2", &args(b"%2$s")),
+            "widget_extext_widget-2|Ext Widget|<h2>|</h2>|Hey</section>"
+        );
+    });
+}
+
+/// The media widgets' fields and defaults are those of the schemas PHP
+/// exports to the Widgets screen's scripts, in their order.
+#[test]
+fn media_schemas_are_php_s() {
+    for (base, script) in [
+        (
+            "media_audio",
+            include_str!("../../../hyscribe-admin/src/widgets/media-audio.js"),
+        ),
+        (
+            "media_image",
+            include_str!("../../../hyscribe-admin/src/widgets/media-image.js"),
+        ),
+        (
+            "media_gallery",
+            include_str!("../../../hyscribe-admin/src/widgets/media-gallery.js"),
+        ),
+        (
+            "media_video",
+            include_str!("../../../hyscribe-admin/src/widgets/media-video.js"),
+        ),
+    ] {
+        let (_, schema) = script.split_once(".prototype.schema = ").unwrap();
+        let (schema, _) = schema.split_once(';').unwrap();
+        let schema = hyscribe_phpser::json_decode(schema.as_bytes()).unwrap();
+        let fields = schema.as_array().unwrap().iter().map(|(name, field)| {
+            // An array's default, `[]`, is the form's empty value.
+            let default = field.get_str("default").unwrap();
+            let default = match default {
+                hyscribe_phpser::Value::Array(_) => Vec::new(),
+                default => default.to_php_string(),
+            };
+            (name.to_php_string(), default)
+        });
+        let ours = super::media_schema(base).iter();
+        let ours =
+            ours.map(|(name, default)| (name.as_bytes().to_vec(), default.as_bytes().to_vec()));
+        assert_eq!(
+            ours.collect::<Vec<_>>(),
+            fields.collect::<Vec<_>>(),
+            "{base}"
+        );
+    }
+}

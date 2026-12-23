@@ -10,7 +10,7 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim};
 use hyscribe_render::formatting::{is_email, sanitize_user, sanitize_user_strict};
 
-use super::{ResetKey, UserData, get_password_reset_key, wp_insert_user};
+use super::{ResetKey, UserData, get_password_reset_key, illegal, wp_insert_user};
 use crate::Error;
 use crate::options::{get_option, update_metadata};
 use crate::steps::{Steps, step};
@@ -46,7 +46,7 @@ pub fn registration_failed(admin_email: &[u8]) -> Rejected {
 
 /// `validate_username()` of a login as given: it keeps every character
 /// `sanitize_user( $login, true )` keeps, and is not `empty()`.
-fn validate_username(login: &[u8]) -> bool {
+pub(super) fn validate_username(login: &[u8]) -> bool {
     let strict = sanitize_user_strict(login);
     strict == login && !is_empty_string(&strict)
 }
@@ -78,6 +78,11 @@ async fn check(
         errors.push(rejected(
             "username_exists",
             "<strong>Error:</strong> This username is already registered. Please choose another one.",
+        ));
+    } else if illegal(steps, &sanitized).await {
+        errors.push(rejected(
+            "invalid_username",
+            "<strong>Error:</strong> Sorry, that username is not allowed.",
         ));
     }
     let mut email = email;

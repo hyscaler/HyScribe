@@ -3,7 +3,7 @@
 //! The legacy widget block and the classic core widgets it renders.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_model::hooks::apply_filters_among;
+use hyscribe_model::hooks::{self, apply_filters_among};
 use hyscribe_model::{PostQuery, Term};
 use hyscribe_phpser::{
     Key, Maybe, Value, base64_decode, hash_equals, is_empty_string, isset, maybe_unserialize,
@@ -313,7 +313,7 @@ impl Renderer<'_> {
             .iter()
             .find_map(|widget| Some((widget, instance(site, widget, id)?)));
         let Some((widget, instance)) = found else {
-            return Placed::Unregistered;
+            return self.extension_widget(id, args);
         };
         let unported = ["media_audio", "media_video", "rss", "nav_menu"];
         let id_attr = replace(id, b"\\", b"_");
@@ -335,6 +335,48 @@ impl Renderer<'_> {
         };
         let number = id.get(widget.id_base.len() + 1..).unwrap_or_default();
         Placed::Shown(self.widget(widget, number, &args, &instance))
+    }
+
+    /// `display_callback()` of a widget an extension registered with
+    /// `register_widget()`, `id` its `{id_base}-{number}`: what its callback
+    /// prints for the stored instance. A widget no extension registered, one
+    /// with no stored instance and one whose callback did not print text are
+    /// skipped, as PHP skips a widget of a plugin that is not active.
+    fn extension_widget(&mut self, id: &[u8], args: &Args) -> Placed {
+        let split = id.iter().rposition(|&b| b == b'-');
+        let base = split.and_then(|at| std::str::from_utf8(id.split_at(at).0).ok());
+        let widget = base.and_then(hooks::widget_type);
+        let (Some(base), Some(widget)) = (base, widget) else {
+            return Placed::Unregistered;
+        };
+        let Some(instance) = instance_of(self.context.site, base, id) else {
+            return Placed::Unregistered;
+        };
+        let id_attr = replace(id, b"\\", b"_");
+        let wrapped = sprintf(
+            &args.before_widget,
+            &[&id_attr, widget.class_name.as_bytes()],
+        );
+        let Some(before_widget) = wrapped else {
+            return Placed::NotPorted;
+        };
+        if matches!(instance, Value::Null | Value::Bool(false)) {
+            return Placed::Shown(Vec::new());
+        }
+        let text =
+            |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
+        let wrappers = Value::Array(vec![
+            text("before_widget", &before_widget),
+            text("after_widget", &args.after_widget),
+            text("before_title", &args.before_title),
+            text("after_title", &args.after_title),
+            text("widget_id", id),
+            text("widget_name", widget.name.as_bytes()),
+        ]);
+        match hooks::render_widget(base, [wrappers, parse_args(instance)]) {
+            Some(printed) => Placed::Shown(printed),
+            None => Placed::Unregistered,
+        }
     }
 
     /// The widget's `widget()` output, for the instance `number`.
@@ -964,7 +1006,12 @@ fn full_width(tag: &[u8]) -> Vec<u8> {
 
 /// The stored instance `id` names, from `get_settings()`, if it is registered.
 fn instance(site: &dyn crate::site::Site, widget: &Widget, id: &[u8]) -> Option<Value> {
-    let settings = option_value(site, &format!("widget_{}", widget.id_base));
+    instance_of(site, widget.id_base, id)
+}
+
+/// The stored instance of the widget `id` of class `id_base`.
+fn instance_of(site: &dyn crate::site::Site, id_base: &str, id: &[u8]) -> Option<Value> {
+    let settings = option_value(site, &format!("widget_{id_base}"));
     let numbered = |key: &Key| match key {
         Key::Int(_) => true,
         Key::String(number) => Value::String(number.clone()).is_numeric(),
@@ -974,7 +1021,7 @@ fn instance(site: &dyn crate::site::Site, widget: &Widget, id: &[u8]) -> Option<
         .unwrap_or_default()
         .iter()
         .find(|(key, _)| {
-            numbered(key) && [widget.id_base.as_bytes(), b"-", &key.to_php_string()].concat() == id
+            numbered(key) && [id_base.as_bytes(), b"-", &key.to_php_string()].concat() == id
         })
         .map(|(_, instance)| instance.clone())
 }
@@ -1040,6 +1087,7 @@ fn titled(args: &Args, title: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) mod media;
+pub use media::{IMAGE_SIZES, media_schema};
 
 #[cfg(test)]
 mod tests;

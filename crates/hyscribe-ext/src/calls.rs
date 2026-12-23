@@ -10,31 +10,33 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
 use hyscribe_sqlcheck::{
-    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+    Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
 };
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Taxonomy,
-    TemplateFile,
+    BarNode, Block, DashboardWidget, Field, Hook, MAX_PAGE_TEMPLATES, MAX_WIDGETS, MetaKey,
+    PageTemplate, Registered, Registrations, Route, Rule, Section, Taxonomy, TemplateFile, Widget,
 };
-use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
+use crate::grants::{CORE_SETTINGS_SCREENS, relative, secret_user_meta};
+use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
+use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Message, NewPost, ObjectKind, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, Setting, Site, TermCall, Termed, ThemeCall, Unmade,
-    Unread,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Message, NewPost, ObjectKind,
+    Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, ScriptModule, Setting, Site, TermCall,
+    Termed, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -327,6 +329,24 @@ impl State {
         self.live().map(|(site, _, _)| site)
     }
 
+    /// The site a read of the extension's own data runs on: the request's,
+    /// or in `init`, with `[init] reads` approved, the site it loads on.
+    /// Where `init` has no such grant the call answers as every call that
+    /// runs in a request does.
+    fn reading_site(&self) -> Result<&Arc<dyn Site>, SdkError> {
+        match &self.phase {
+            Phase::Live { site, .. } => Ok(site),
+            Phase::Init => {
+                self.grants
+                    .init_read()
+                    .map_err(|_| SdkError::Failed(IN_REQUEST.into()))?;
+                self.init_site
+                    .as_ref()
+                    .ok_or(SdkError::Failed("init loads on no site".into()))
+            }
+        }
+    }
+
     fn registering(&mut self) -> Result<&mut Registrations, SdkError> {
         match self.phase {
             Phase::Init => Ok(&mut self.registered),
@@ -385,16 +405,19 @@ fn add(
     (hook, kind, callback, priority, accepted_args): (String, HookKind, u32, i32, u32),
 ) -> Result<(), SdkError> {
     let action = kind == HookKind::Action;
+    within(MAX_NAME, "a hook name", &[&hook])?;
     if !state.admit(|grants| grants.hook(&hook, action))? {
         return state.dropped();
     }
-    state.registering()?.hooks.push(Hook {
-        hook,
-        action,
-        callback,
-        priority,
-        accepted_args,
-    });
+    room(state, &always, |r| r.hooks.len(), MAX_HOOKS, "hooks")?
+        .hooks
+        .push(Hook {
+            hook,
+            action,
+            callback,
+            priority,
+            accepted_args,
+        });
     Ok(())
 }
 
@@ -517,7 +540,8 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             let site = state.init_site.as_ref();
             let value = site.map(|site| site.get_option(name)).transpose();
             let value = value.map_err(failed)?.flatten();
-            state.init_reads.push((name.to_string(), value.clone()));
+            let read = InitRead::Option(name.to_string(), value.clone());
+            state.init_reads.push(read);
             value
         }
     };
@@ -620,9 +644,21 @@ fn transient(state: &State, name: &str, site: bool) -> Result<(), SdkError> {
     Ok(())
 }
 
-fn get_transient(state: &State, (name, site): (String, bool)) -> Result<Option<Lifted>, SdkError> {
+/// `get_transient( $name )`; in `init`, with `[init] reads`, the read kept so
+/// a change to the transient loads the extension again.
+fn get_transient(
+    state: &mut State,
+    (name, site): (String, bool),
+) -> Result<Option<Lifted>, SdkError> {
     transient(state, &name, site)?;
-    let value = state.site()?.get_transient(&name, site).map_err(failed)?;
+    let value = state
+        .reading_site()?
+        .get_transient(&name, site)
+        .map_err(failed)?;
+    if matches!(state.phase, Phase::Init) {
+        let read = InitRead::Transient(name, site, value.clone());
+        state.init_reads.push(read);
+    }
     value.as_ref().map(crossed).transpose()
 }
 
@@ -670,8 +706,9 @@ fn add_role(
 /// at all while `role`'s item or a declared source's is withheld (the call
 /// answers false); outright from a source declared under `[roles]
 /// copy_from` and approved, the copy the owner consented to; and from any
-/// other source only when each capability that would change is one the
-/// manifest names. A role the manifest does not declare is denied.
+/// other source only when each capability it would copy or change is one
+/// `roles.add` may give `role`. A role the manifest does not declare is
+/// denied.
 enum Source {
     Withheld,
     Consented,
@@ -691,56 +728,76 @@ fn copies(state: &State, role: &str, from: &str) -> Result<Source, SdkError> {
     })
 }
 
+/// The capabilities `caps`, each one `roles.add` may give `role`: none
+/// while one of them is withheld, denied when one is not declared. The
+/// site copies only these, so a capability the source gains meanwhile
+/// stops the copy instead of riding along.
+fn checked(
+    state: &State,
+    role: &str,
+    caps: impl Iterator<Item = String>,
+) -> Result<Option<Vec<String>>, SdkError> {
+    let mut names = Vec::new();
+    for cap in caps {
+        if !state.admit(|grants| grants.role_capability(role, &cap))? {
+            return Ok(None);
+        }
+        names.push(cap);
+    }
+    Ok(Some(names))
+}
+
 /// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
 /// role it adds (SDK 0.8): the capabilities copied as stored from a role
 /// `[roles] copy_from` names and the owner approved (SDK 0.9, ADR 0032),
-/// else each of them one the manifest names.
+/// else each of them one `roles.add` may give it.
 fn add_role_from(
     state: &State,
     (role, display_name, from): (String, String, String),
 ) -> Result<bool, SdkError> {
-    let copy = copies(state, &role, &from)?;
-    if let Source::Withheld = copy {
-        return Ok(false);
-    }
-    let site = state.site()?;
-    if let Source::Checked = copy
-        && let Some(caps) = site.role(&from).map_err(failed)?
-    {
-        for (cap, _) in &caps {
-            state.grants.capability(cap).map_err(denied)?;
+    let only = match copies(state, &role, &from)? {
+        Source::Withheld => return Ok(false),
+        Source::Consented => None,
+        Source::Checked => {
+            let caps = state.site()?.role(&from).map_err(failed)?;
+            let caps = caps.unwrap_or_default().into_iter().map(|(cap, _)| cap);
+            match checked(state, &role, caps)? {
+                None => return Ok(false),
+                only => only,
+            }
         }
-    }
-    site.add_role_from(&role, &display_name, &from)
+    };
+    let site = state.site()?;
+    site.add_role_from(&role, &display_name, &from, only.as_deref())
         .map_err(failed)
 }
 
 /// A role it adds brought in line with `from` (SDK 0.8): each capability
 /// they share takes `from`'s value, from a role `[roles] copy_from` names
-/// and the owner approved (SDK 0.9), else each one that would change is one
-/// the manifest names.
+/// and the owner approved (SDK 0.9), else each one that would change is
+/// one `roles.add` may give it.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
-    let copy = copies(state, &role, &from)?;
-    if let Source::Withheld = copy {
-        return Ok(false);
-    }
-    let site = state.site()?;
-    if let Source::Checked = copy
-        && let (Some(held), Some(source)) = (
-            site.role(&role).map_err(failed)?,
-            site.role(&from).map_err(failed)?,
-        )
-    {
-        for (cap, grant) in &held {
-            let changes = source
-                .iter()
-                .any(|(name, value)| name == cap && value != grant);
-            if changes {
-                state.grants.capability(cap).map_err(denied)?;
+    let only = match copies(state, &role, &from)? {
+        Source::Withheld => return Ok(false),
+        Source::Consented => None,
+        Source::Checked => {
+            let site = state.site()?;
+            let held = site.role(&role).map_err(failed)?.unwrap_or_default();
+            let source = site.role(&from).map_err(failed)?.unwrap_or_default();
+            let changes = held.into_iter().filter(|(cap, grant)| {
+                let value = source.iter().find(|(name, _)| name == cap);
+                value.is_some_and(|(_, value)| value != grant)
+            });
+            match checked(state, &role, changes.map(|(cap, _)| cap))? {
+                None => return Ok(false),
+                only => only,
             }
         }
-    }
-    site.sync_role(&role, &from).map_err(failed)
+    };
+    state
+        .site()?
+        .sync_role(&role, &from, only.as_deref())
+        .map_err(failed)
 }
 
 /// `remove_role()`: in `uninstall`, of any role the manifest declares,
@@ -905,17 +962,21 @@ fn register_meta(
     state: &mut State,
     (kind, subtype, key, args): (ObjectKind, String, String, String),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a meta key and its subtype", &[&key, &subtype])?;
+    within(MAX_ARGS, "a meta key's arguments", &[&args])?;
     if !state.admit(|grants| grants.meta(&key))? {
         return state.dropped();
     }
     meta_grant(state, kind, &key, true)?;
     let args = json(&args)?;
-    state.registering()?.meta.push(MetaKey {
-        kind,
-        subtype,
-        key,
-        args,
-    });
+    room(state, &always, |r| r.meta.len(), MAX_META, "meta keys")?
+        .meta
+        .push(MetaKey {
+            kind,
+            subtype,
+            key,
+            args,
+        });
     Ok(())
 }
 
@@ -931,8 +992,27 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
-/// The taxonomies core registers: a name is one taxonomy everywhere, so an
-/// extension's is lower case and none of these in any case.
+/// The post types WordPress core registers, which an extension cannot take.
+const CORE_POST_TYPES: [&str; 16] = [
+    "post",
+    "page",
+    "attachment",
+    "revision",
+    "nav_menu_item",
+    "custom_css",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+    "wp_block",
+    "wp_template",
+    "wp_template_part",
+    "wp_global_styles",
+    "wp_navigation",
+    "wp_font_family",
+    "wp_font_face",
+];
+
+/// The taxonomies WordPress core registers.
 const CORE_TAXONOMIES: [&str; 8] = [
     "category",
     "post_tag",
@@ -944,16 +1024,17 @@ const CORE_TAXONOMIES: [&str; 8] = [
     "wp_pattern_category",
 ];
 
-/// A taxonomy name that is lower case and no core taxonomy's.
-fn taxonomy_name_free(name: &str) -> Result<(), SdkError> {
-    let lower = name.to_lowercase();
-    if lower == name && !CORE_TAXONOMIES.contains(&lower.as_str()) {
-        Ok(())
-    } else {
-        Err(SdkError::Invalid(
-            "a taxonomy name is lower case and not a core taxonomy's".into(),
-        ))
+/// A name as `sanitize_key()` leaves it, that no core name matches in any
+/// case: rows of a core type would meet an extension's under a database
+/// collation that ignores case.
+fn own_name(name: &str, what: &str, core: &[&str]) -> Result<(), SdkError> {
+    let canonical = hyscribe_kses::sanitize_key(name.as_bytes()) == name;
+    if !canonical || core.iter().any(|core| core.eq_ignore_ascii_case(name)) {
+        return Err(SdkError::Invalid(format!(
+            "{what} names are lower case letters, digits, _ and -, and none is a core name."
+        )));
     }
+    Ok(())
 }
 
 /// The most post types, and the most taxonomies, an extension registers.
@@ -1028,6 +1109,8 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
         return state.dropped();
     }
     named(&name, "Post type", 20)?;
+    within(MAX_ARGS, "a post type's arguments", &[&args])?;
+    own_name(&name, "Post type", &CORE_POST_TYPES)?;
     let args = json(&args)?;
     slugs_checked(&args)?;
     let registered = state.registering()?;
@@ -1056,6 +1139,7 @@ fn register_taxonomy(
     if !state.admit(|grants| grants.taxonomy(&name))? {
         return state.dropped();
     }
+    listed(object_types.len(), "a taxonomy's post types")?;
     // A post type withheld is dropped, so the taxonomy is not for it.
     let mut kept = Vec::new();
     for object_type in object_types {
@@ -1065,7 +1149,8 @@ fn register_taxonomy(
     }
     object_types = kept;
     named(&name, "Taxonomy", 32)?;
-    taxonomy_name_free(&name)?;
+    within(MAX_ARGS, "a taxonomy's arguments", &[&args])?;
+    own_name(&name, "Taxonomy", &CORE_TAXONOMIES)?;
     let args = json(&args)?;
     slugs_checked(&args)?;
     let registered = state.registering()?;
@@ -1329,6 +1414,121 @@ fn dynamic_sidebar(state: &State, index: Lifted) -> Result<Vec<u8>, SdkError> {
     }
 }
 
+/// The longest name of a theme's part (`header-{name}.php`).
+const MAX_PART_NAME: usize = 255;
+
+/// The longest name, class name and description of a widget.
+const MAX_WIDGET_TEXT: usize = 1_000;
+
+/// `widgets.register`: a widget of a base the manifest names, at most
+/// [`MAX_WIDGETS`] to an extension, each base once.
+fn register_widget(
+    state: &mut State,
+    (id_base, name, class_name, description, render): (String, String, String, String, u32),
+) -> Result<(), SdkError> {
+    if !crate::grants::widget_base(&id_base) {
+        return Err(SdkError::Invalid(format!(
+            "{id_base} is not an id_base: at most 64 of a-z, 0-9, _ and -"
+        )));
+    }
+    if [&name, &class_name, &description]
+        .iter()
+        .any(|text| text.len() > MAX_WIDGET_TEXT)
+    {
+        return Err(SdkError::Invalid(
+            "a widget's texts are at most 1000 bytes".into(),
+        ));
+    }
+    if !state.admit(|grants| grants.widget(&id_base))? {
+        return state.dropped();
+    }
+    let registered = state.registering()?;
+    if registered.widgets.iter().any(|w| w.id_base == id_base) {
+        return Err(SdkError::Invalid(format!(
+            "{id_base} is registered already"
+        )));
+    }
+    if registered.widgets.len() >= MAX_WIDGETS {
+        return Err(SdkError::Invalid(format!(
+            "at most {MAX_WIDGETS} widgets an extension"
+        )));
+    }
+    registered.widgets.push(Widget {
+        id_base,
+        name,
+        class_name,
+        description,
+        render,
+    });
+    Ok(())
+}
+
+/// `plugin-templates.add`: a template file of the manifest's `[templates]
+/// own`, at most [`MAX_PAGE_TEMPLATES`], each once.
+fn add_page_template(state: &mut State, (file, render): (String, u32)) -> Result<(), SdkError> {
+    if !crate::grants::template_file(&file) {
+        return Err(SdkError::Invalid(format!(
+            "{file} is not a PHP file inside the package"
+        )));
+    }
+    if !state.admit(|grants| grants.template(&file))? {
+        return state.dropped();
+    }
+    let registered = state.registering()?;
+    if registered.page_templates.iter().any(|t| t.file == file) {
+        return Err(SdkError::Invalid(format!("{file} is added already")));
+    }
+    if registered.page_templates.len() >= MAX_PAGE_TEMPLATES {
+        return Err(SdkError::Invalid(format!(
+            "at most {MAX_PAGE_TEMPLATES} page templates an extension"
+        )));
+    }
+    registered
+        .page_templates
+        .push(PageTemplate { file, render });
+    Ok(())
+}
+
+/// `plugin-templates.theme-part-kind`.
+#[derive(ComponentType, Lift, Clone, Copy)]
+#[component(enum)]
+#[repr(u8)]
+#[allow(dead_code, reason = "the guest constructs them; the host lifts them")]
+enum ThemePart {
+    #[component(name = "header")]
+    Header,
+    #[component(name = "footer")]
+    Footer,
+}
+
+/// `plugin-templates.theme-part`: `get_header( $name )` or `get_footer(
+/// $name )` as the active theme prints it, from a plugin's template.
+fn theme_part(
+    state: &State,
+    (kind, name): (ThemePart, Option<String>),
+) -> Result<Vec<u8>, SdkError> {
+    let (_, shared, _) = state.live()?;
+    state.grants.theme_part().map_err(denied)?;
+    let (kind, slug) = match kind {
+        ThemePart::Header => (Part::Header, "header"),
+        ThemePart::Footer => (Part::Footer, "footer"),
+    };
+    if name.as_ref().is_some_and(|name| name.len() > MAX_PART_NAME) {
+        return Err(SdkError::Invalid(format!(
+            "a part's name is at most {MAX_PART_NAME} bytes"
+        )));
+    }
+    let call = ThemeCall::Part(kind, slug.into(), name, Vec::new());
+    let file = match theme_call(state, call)? {
+        Value::String(file) => String::from_utf8(file).map_err(|_| failed("a file name".into()))?,
+        _ => return Ok(Vec::new()),
+    };
+    // The theme's instance bounds what it prints, as in a page.
+    shared
+        .render(&file)
+        .map_err(|fault| failed(format!("{fault:?}")))
+}
+
 /// `widgets.registered-sidebars`, as JSON.
 fn registered_sidebars(state: &State) -> Result<String, SdkError> {
     let call = ThemeCall::Get("wp_registered_sidebars".into(), Vec::new());
@@ -1568,6 +1768,14 @@ fn wrote(state: &State) {
     state.wrote.store(true, Ordering::Relaxed);
 }
 
+/// Whether the post write is served in the request `site` answers: an
+/// action is the Plugins screen's or the cron's and takes no grant, any
+/// other request the kind `[capabilities] post_writes` names.
+fn served(state: &State, site: &dyn Site) -> Result<(), SdkError> {
+    site.serving()
+        .map_or(Ok(()), |kind| state.grants.post_write(kind).map_err(denied))
+}
+
 fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let postarr = json(postarr)?;
     let post_type = match lookup(postarr.as_array().unwrap_or_default(), "post_type") {
@@ -1580,6 +1788,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         let postarr = self::postarr(postarr, &["tax_input"])?;
         let entries = postarr.as_array().unwrap_or_default();
         let own = own_type(state, (&shared, me), &post_type)?;
+        served(state, site.as_ref())?;
         meta_input(state, entries)?;
         let terms = tax_input(state, (site.as_ref(), &shared, me), entries)?;
         let new = NewPost::Own(own.args, terms);
@@ -1646,6 +1855,7 @@ fn write_terms(
 ) -> Result<Termed, SdkError> {
     let (site, shared, me) = state.live()?;
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    served(state, site.as_ref())?;
     wrote(state);
     site.write_terms(&call(own)).map_err(failed)
 }
@@ -1761,6 +1971,7 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     if given.is_some_and(|given| given != post.post_type.as_bytes()) {
         return Err(SdkError::Invalid("post_type is the post's own".into()));
     }
+    served(state, site.as_ref())?;
     meta_input(state, entries)?;
     wrote(state);
     site.update_post(&postarr, &own).map_err(failed)
@@ -1774,8 +1985,49 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
         return Ok(false);
     };
     let own = own_type(state, (&shared, me), &post.post_type)?;
+    served(state, site.as_ref())?;
     wrote(state);
     site.remove_post(id, &own, removal).map_err(failed)
+}
+
+/// What a user write answers the guest: the user's ID, or PHP's `WP_Error`
+/// code.
+type UserAnswer = Result<u64, String>;
+
+/// Refuses a write of the user `id` to a person who may not edit them, in
+/// the same words whether or not the user exists; where nobody acts,
+/// `alone` says whether the grant is enough.
+fn may_edit_user(site: &dyn Site, id: u64, alone: bool) -> Result<(), SdkError> {
+    match site.edits_user(id).unwrap_or(alone) {
+        true => Ok(()),
+        false => Err(denied("the person acting may not edit this user".into())),
+    }
+}
+
+/// `wp_update_user()` of the user `id` (SDK 0.9), each field one `[users]
+/// write` grants, for a person who may edit the user, or where nobody acts.
+fn update_user(
+    state: &State,
+    (id, fields): (u64, Vec<(String, String)>),
+) -> Result<UserAnswer, SdkError> {
+    for (field, _) in &fields {
+        state.grants.user_write(field).map_err(denied)?;
+    }
+    let site = state.site()?;
+    may_edit_user(site.as_ref(), id, true)?;
+    wrote(state);
+    site.update_user(id, &fields).map_err(failed)
+}
+
+/// The user `id`'s sign in name changed to `login`, under `[users]
+/// login_write` (SDK 0.9), for a person who may edit the user, and never
+/// where nobody acts.
+fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer, SdkError> {
+    let site = state.site()?;
+    state.grants.login_write().map_err(denied)?;
+    may_edit_user(site.as_ref(), id, false)?;
+    wrote(state);
+    site.update_login(id, &login).map_err(failed)
 }
 
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
@@ -1913,7 +2165,7 @@ pub(crate) fn constant_value(text: String) -> Value {
 /// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
 fn database(state: &State) -> Result<(String, String), SdkError> {
     state
-        .site()
+        .reading_site()
         .and_then(|site| site.database().map_err(failed))
 }
 
@@ -2128,7 +2380,13 @@ fn table_prefix(state: &mut State) -> Result<String, SdkError> {
 /// `SHOW FULL COLUMNS` of a table the `[database]` grant names, which the
 /// helpers check their values against.
 fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
-    let granted = table_prefix(state).and_then(|prefix| {
+    shaped(state, table).and_then(|site| site.columns(table).map_err(failed))
+}
+
+/// The site of a call that reads the shape of a table `[database]` grants,
+/// by its name with the prefix.
+fn shaped(state: &mut State, table: &str) -> Result<Arc<dyn Site>, SdkError> {
+    table_prefix(state).and_then(|prefix| {
         let tables = &state.grants.database;
         let name = table.strip_prefix(prefix.as_str()).unwrap_or_default();
         let lists = [&tables.own, &tables.read, &tables.write];
@@ -2136,8 +2394,30 @@ fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
             true => state.site().cloned(),
             false => Err(denied(format!("{table} is not a table [database] grants"))),
         }
-    });
-    granted.and_then(|site| site.columns(table).map_err(failed))
+    })
+}
+
+/// `SHOW TABLES LIKE $table`: whether a granted table is there.
+fn table_exists(state: &mut State, table: &str) -> Result<bool, SdkError> {
+    shaped(state, table).and_then(|site| site.has_table(table).map_err(failed))
+}
+
+/// `SHOW COLUMNS FROM $table LIKE $column`: whether a granted table has the
+/// column, as the server matches its names, false for no table.
+fn column_exists(state: &mut State, table: &str, column: &str) -> Result<bool, SdkError> {
+    let site = shaped(state, table)?;
+    if !site.has_table(table).map_err(failed)? {
+        return Ok(false);
+    }
+    let columns = site.columns(table).map_err(failed)?;
+    Ok(columns
+        .iter()
+        .any(|(name, ..)| name.eq_ignore_ascii_case(column)))
+}
+
+/// `SHOW INDEX FROM $table` of a granted table.
+fn table_indexes(state: &mut State, table: &str) -> Result<Vec<Index>, SdkError> {
+    shaped(state, table).and_then(|site| site.indexes(table).map_err(failed))
 }
 
 /// The users who asks may see, for the row scopes of `users` and
@@ -2158,6 +2438,37 @@ fn readers(state: &mut State, site: &Arc<dyn Site>) -> Result<Shown, SdkError> {
     Ok(readers)
 }
 
+/// The statement `made` makes, checked against the `[database]` grant
+/// (ADR 0025), and the site to run it on.
+fn granted(
+    state: &mut State,
+    made: impl FnOnce() -> Result<Prepared, SdkError>,
+) -> Result<(CheckedStatement, Arc<dyn Site>), SdkError> {
+    let site = table_prefix(state)
+        .and_then(|prefix| state.reading_site().cloned().map(|site| (prefix, site)));
+    let loading = matches!(state.phase, Phase::Init);
+    site.and_then(|(prefix, site)| {
+        // In `init` only the extension's own tables are read, no user rows.
+        let readers = match loading {
+            true => Shown::Me(0),
+            false => readers(state, &site)?,
+        };
+        let scopes = state.grants.scopes(readers);
+        let tables = &state.grants.database;
+        let none = std::collections::BTreeSet::new();
+        let policy = Policy {
+            prefix: &prefix,
+            own: &tables.own,
+            read: if loading { &none } else { &tables.read },
+            write: if loading { &none } else { &tables.write },
+            personal: tables.personal,
+            scopes: &scopes,
+        };
+        let checked = made().and_then(|statement| check(policy, &statement).map_err(refused));
+        checked.map(|checked| (checked, site))
+    })
+}
+
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
 /// `[database]` grant and run within what is left of the call's time, that
 /// time counted as the call's; one cut at its limit, or one that takes the
@@ -2166,27 +2477,16 @@ fn query_db(
     state: &mut State,
     pieces: Vec<Fragment>,
 ) -> wasmtime::Result<Result<Answered, SdkError>> {
-    let site =
-        table_prefix(state).and_then(|prefix| state.site().cloned().map(|site| (prefix, site)));
-    let ready = site.and_then(|(prefix, site)| {
-        let readers = readers(state, &site)?;
-        let scopes = state.grants.scopes(readers);
-        let tables = &state.grants.database;
-        let policy = Policy {
-            prefix: &prefix,
-            own: &tables.own,
-            read: &tables.read,
-            write: &tables.write,
-            personal: tables.personal,
-            scopes: &scopes,
-        };
-        let checked =
-            statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        let checked = checked?;
-        if checked.kind() == Kind::Truncate {
+    let loading = matches!(state.phase, Phase::Init);
+    let ready = granted(state, || statement(pieces)).and_then(|ready| {
+        if ready.0.kind() == Kind::Truncate {
             no_transaction(state)?;
         }
-        Ok((checked, site))
+        if loading && (ready.0.kind() != Kind::Select || ready.0.locking()) {
+            let why = "init reads its own tables with a SELECT that locks nothing";
+            return Err(SdkError::Invalid(why.into()));
+        }
+        Ok(ready)
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -2200,6 +2500,16 @@ fn query_db(
         bytes,
     };
     state.queried = true;
+    // Kept before the statement runs, so a write after it loads `init` again.
+    if loading
+        && !state
+            .init_reads
+            .iter()
+            .any(|read| matches!(read, InitRead::Writes(..)))
+    {
+        let writes = InitRead::Writes(state.slug.to_string(), site.writes(&state.slug));
+        state.init_reads.push(writes);
+    }
     let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
@@ -2222,6 +2532,13 @@ fn query_db(
 }
 
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
+    within(
+        MAX_NAME,
+        "a route's namespace and path",
+        &[&route.namespace, &route.path],
+    )?;
+    within(MAX_ARGS, "a route's arguments", &[&route.args])?;
+    listed(route.methods.len(), "a route's methods")?;
     if !state.admit(|grants| grants.rest(&route.namespace))? {
         return state.dropped();
     }
@@ -2260,6 +2577,115 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     }
     registered.routes.push(route);
     Ok(())
+}
+
+/// What one extension may register in `init`, past which a call is refused
+/// (and the first refusal logged): far above what the largest plugins
+/// register (WooCommerce adds about 2,700 hooks), far below what would slow
+/// every request that walks the lists.
+pub(crate) const MAX_HOOKS: usize = 16384;
+const MAX_SHORTCODES: usize = 1024;
+const MAX_META: usize = 1024;
+const MAX_META_CAPS: usize = 1024;
+const MAX_SETTINGS: usize = 1024;
+const MAX_SECTIONS: usize = 256;
+const MAX_FIELDS: usize = 4096;
+const MAX_PAGES: usize = 256;
+const MAX_BLOCKS: usize = 512;
+const MAX_TEMPLATES: usize = 1024;
+/// The registrations of a theme's setup and of assets, which the site holds,
+/// an extension makes in one call of its own.
+const MAX_SITED: usize = 4096;
+
+/// The longest name an extension registers: a hook, a shortcode tag, a key,
+/// an option, an id, a handle, a route or a path.
+const MAX_NAME: usize = 256;
+/// The longest JSON arguments of one registration.
+const MAX_ARGS: usize = 256 << 10;
+/// The most entries of a list one registration carries.
+const MAX_LIST: usize = 256;
+
+/// Whether each of `texts` is at most `max` bytes, the refusal naming `what`.
+fn within(max: usize, what: &str, texts: &[&str]) -> Result<(), SdkError> {
+    if texts.iter().all(|text| text.len() <= max) {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid(format!("{what} is at most {max} bytes")))
+    }
+}
+
+/// A list of one registration of at most [`MAX_LIST`] entries.
+fn listed(len: usize, what: &str) -> Result<(), SdkError> {
+    if len <= MAX_LIST {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid(format!(
+            "{what} holds at most {MAX_LIST} entries"
+        )))
+    }
+}
+
+/// One more registration the site holds (an asset, a sidebar, a theme's
+/// support, menus, styles, patterns or customizer entries), refused past
+/// [`MAX_SITED`] and the first refusal logged, as [`room`] does.
+fn sited(state: &State) -> Result<(), SdkError> {
+    let made = state.sited.fetch_add(1, Ordering::Relaxed);
+    if made < MAX_SITED {
+        return Ok(());
+    }
+    if first_past(made, MAX_SITED) {
+        eprintln!(
+            "extension {}: it registers more than {MAX_SITED} assets and theme settings, and the rest are refused",
+            state.slug
+        );
+    }
+    Err(SdkError::Invalid(format!(
+        "an extension makes at most {MAX_SITED} such registrations"
+    )))
+}
+
+/// Whether the refusal of a list is the first, which the log says once.
+fn first_refusal(capped: &mut bool) -> bool {
+    !std::mem::replace(capped, true)
+}
+
+/// Whether the call that is `made`th is the first past `max`.
+fn first_past(made: usize, max: usize) -> bool {
+    made == max
+}
+
+fn always(_: &Registrations) -> bool {
+    true
+}
+
+/// The extension's registrations, once a registration of a list already at
+/// its cap is refused (`new` tells whether the call adds to the list rather
+/// than replacing an entry), answering as the other capped calls do and
+/// logging the reason once for the extension.
+fn room<'a>(
+    state: &'a mut State,
+    new: &dyn Fn(&Registrations) -> bool,
+    count: impl Fn(&Registrations) -> usize,
+    max: usize,
+    what: &str,
+) -> Result<&'a mut Registrations, SdkError> {
+    let slug = state.slug.clone();
+    let registered = state.registering()?;
+    if !new(registered) || count(registered) < max {
+        return Ok(registered);
+    }
+    Err(full(&slug, &mut registered.capped, max, what))
+}
+
+/// The refusal of a registration to a full list, its reason logged at the
+/// extension's first.
+fn full(slug: &str, capped: &mut bool, max: usize, what: &str) -> SdkError {
+    if first_refusal(capped) {
+        eprintln!(
+            "extension {slug}: it registers more than {max} {what}, and the rest are refused"
+        );
+    }
+    SdkError::Invalid(format!("an extension registers at most {max} {what}"))
 }
 
 /// The REST routes an extension may register, each tried against a
@@ -2315,6 +2741,11 @@ const MAX_BODY: usize = 8 << 20;
 /// The hooks a front end request is answered on.
 const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 
+/// The hooks before and after them on which a request may only be
+/// redirected, as a form handler does (`wp_loaded` and `wp`): none answers
+/// with a body, and `shutdown` answers nothing, as the response is sent.
+const REDIRECTED_ON: [&str; 2] = ["wp_loaded", "wp"];
+
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
 const AJAX: &str = "wp_ajax_";
@@ -2322,6 +2753,9 @@ const AJAX: &str = "wp_ajax_";
 /// The beginning of the action an admin page's `load-{$page_hook}` fires,
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
 const LOAD: &str = "load-";
+
+/// The action an admin screen enqueues its scripts on.
+const ENQUEUE: &str = "admin_enqueue_scripts";
 
 fn add_rule(
     state: &mut State,
@@ -2369,6 +2803,7 @@ fn add_image_size(
     state: &mut State,
     (name, width, height, crop): (String, u32, u32, Lifted),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "an image size's name", &[&name])?;
     if !state.admit(|grants| grants.image_size(&name))? {
         return state.dropped();
     }
@@ -2381,6 +2816,136 @@ fn add_image_size(
         crop,
     };
     image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
+/// `block-templates.template-args`.
+struct TemplateArgs {
+    title: Option<String>,
+    description: Option<String>,
+    content: Vec<u8>,
+    post_types: Vec<String>,
+}
+
+/// The text of an `option<string>` field, when it has one.
+fn optional_text(value: Option<&Val>) -> Option<String> {
+    match value {
+        Some(Val::Option(Some(inner))) => Some(text(Some(&**inner))),
+        _ => None,
+    }
+}
+
+/// The bytes of a `list<u8>` field.
+fn bytes(value: Option<&Val>) -> Vec<u8> {
+    let byte = |item: &Val| match item {
+        Val::U8(byte) => *byte,
+        _ => 0,
+    };
+    items(value).iter().map(byte).collect()
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn template_args(value: Option<&Val>) -> TemplateArgs {
+    let fields = fields(value);
+    TemplateArgs {
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        content: bytes(field(fields, 2)),
+        post_types: texts(field(fields, 3)),
+    }
+}
+
+/// The namespace and slug of `name`, as PHP's registry checks it, in a
+/// namespace of the extension's own: its id, or the folder of the plugin
+/// it stands in for.
+fn own_template<'a>(state: &State, name: &'a str) -> Result<(&'a str, &'a str), SdkError> {
+    let refused = |why: block_templates::Refused| SdkError::Invalid(why.why().into());
+    let (namespace, slug) = block_templates::split(name).map_err(refused)?;
+    let replaced = state
+        .grants
+        .plugin_file
+        .as_deref()
+        .and_then(replaced_folder);
+    if namespace != &*state.slug && Some(namespace) != replaced {
+        return Err(denied(format!(
+            "{namespace} is not the extension's own namespace"
+        )));
+    }
+    Ok((namespace, slug))
+}
+
+/// `register_block_template( $template_name, $args )` in `init`: a name of
+/// its own namespace whose slug the manifest names, at most 64 of them.
+fn register_block_template(
+    state: &mut State,
+    (name, args): (String, TemplateArgs),
+) -> Result<(), SdkError> {
+    let (plugin, slug) = own_template(state, &name)?;
+    if !state.admit(|grants| grants.block_template(slug))? {
+        return state.dropped();
+    }
+    let template = RegisteredTemplate {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: args.title.unwrap_or_else(|| name.clone()).into_bytes(),
+        description: args.description.unwrap_or_default().into_bytes(),
+        content: args.content,
+        post_types: args.post_types,
+        author: Vec::new(),
+    };
+    let registered = state.registering()?;
+    block_templates::register(&mut registered.block_templates, template)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
+/// `block-templates.part-args`.
+struct PartArgs {
+    title: Option<String>,
+    description: Option<String>,
+    area: Option<String>,
+    content: Vec<u8>,
+}
+
+/// The record's fields, each as it is when the host's call is given it.
+fn part_args(value: Option<&Val>) -> PartArgs {
+    let fields = fields(value);
+    PartArgs {
+        title: optional_text(field(fields, 0)),
+        description: optional_text(field(fields, 1)),
+        area: optional_text(field(fields, 2)),
+        content: bytes(field(fields, 3)),
+    }
+}
+
+/// A template part of `namespace//slug` in `init`: a name of its own
+/// namespace whose slug the manifest names, at most 64 of them.
+fn register_block_template_part(
+    state: &mut State,
+    (name, args): (String, PartArgs),
+) -> Result<(), SdkError> {
+    let (plugin, slug) = own_template(state, &name)?;
+    if !state.admit(|grants| grants.block_template_part(slug))? {
+        return state.dropped();
+    }
+    let part = RegisteredPart {
+        plugin: plugin.into(),
+        slug: slug.into(),
+        title: args.title.unwrap_or_else(|| slug.into()).into_bytes(),
+        description: args.description.unwrap_or_default().into_bytes(),
+        area: args.area.unwrap_or_else(|| "uncategorized".into()),
+        content: args.content,
+        author: Vec::new(),
+    };
+    let registered = state.registering()?;
+    block_templates::register_part(&mut registered.block_template_parts, part)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
+/// `unregister_block_template( $template_name )` of one it registered.
+fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkError> {
+    own_template(state, name)?;
+    let registered = state.registering()?;
+    block_templates::unregister(&mut registered.block_templates, name)
         .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
@@ -2437,7 +3002,14 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "a redirection status, and a location and name of at most 1024 bytes";
         return Err(SdkError::Invalid(why.into()));
     }
-    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
+    let hooks = [
+        REDIRECTED_ON[0],
+        ANSWERED_ON[0],
+        REDIRECTED_ON[1],
+        ANSWERED_ON[1],
+        LOAD,
+    ];
+    let shared = answering(state, &hooks)?;
     answer_request(&shared, Reply::Redirect(location, status, by))
 }
 
@@ -2449,6 +3021,12 @@ fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Res
     }
     let shared = answering(state, &[LOAD])?;
     answer_request(&shared, Reply::Died(message, title, status))
+}
+
+/// `rewrite.set-not-found` (SDK 0.9), also linked under 0.8's and earlier
+/// name, `set-404`, which current WIT tools refuse.
+fn not_found(cx: Cx<'_>, (): ()) -> Answer<()> {
+    answer(set_404(cx.data()))
 }
 
 /// `add_settings_error()` (SDK 0.9): a setting of its own, an option the
@@ -2491,16 +3069,33 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
     }
 }
 
+/// `wp_enqueue_media()` on an hs-admin screen (SDK 0.9), in
+/// `admin_enqueue_scripts` or a page's `load-{$page_hook}`.
+fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
+    answering(state, &[ENQUEUE, LOAD])?;
+    let site = state.site();
+    site.and_then(|site| site.enqueue_media(post).map_err(failed))
+}
+
 fn set_404(state: &State) -> Result<(), SdkError> {
     let shared = answering(state, &["template_redirect"])?;
     answer_request(&shared, Reply::NotFound)
 }
 
 fn add_shortcode(state: &mut State, (tag, callback): (String, u32)) -> Result<(), SdkError> {
+    within(MAX_NAME, "a shortcode tag", &[&tag])?;
     if !state.admit(|grants| grants.shortcode(&tag))? {
         return state.dropped();
     }
-    state.registering()?.shortcodes.push((tag, callback));
+    room(
+        state,
+        &always,
+        |r| r.shortcodes.len(),
+        MAX_SHORTCODES,
+        "shortcodes",
+    )?
+    .shortcodes
+    .push((tag, callback));
     Ok(())
 }
 
@@ -2532,7 +3127,10 @@ fn register_block(
             "{path} is not a folder inside the package"
         )));
     }
-    state.registering()?.blocks.push(Block { path, render });
+    within(MAX_NAME, "a block's folder", &[&path])?;
+    room(state, &always, |r| r.blocks.len(), MAX_BLOCKS, "blocks")?
+        .blocks
+        .push(Block { path, render });
     Ok(())
 }
 
@@ -2540,6 +3138,15 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     if asset.handle.is_empty() {
         return Err(SdkError::Invalid("an asset has a handle".into()));
     }
+    let given = [&asset.handle, &asset.src, &asset.placement];
+    let given = given.into_iter().chain(&asset.deps).chain(&asset.version);
+    within(
+        MAX_NAME,
+        "an asset's handle, source and dependencies",
+        &given.map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    listed(asset.deps.len(), "an asset's dependencies")?;
+    sited(state)?;
     if !asset.src.is_empty() && !relative(&asset.src) {
         return Err(SdkError::Invalid(format!(
             "{} is not a file inside public/",
@@ -2549,6 +3156,59 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     state
         .site()?
         .register_asset(&state.slug, &asset)
+        .map_err(failed)
+}
+
+/// The most modules one script module imports.
+const MODULE_DEPENDENCIES: usize = 128;
+
+/// `register-module`'s arguments: id, source, dependencies, version,
+/// `in_footer` and `fetchpriority`.
+type ModuleArgs = (
+    String,
+    String,
+    Vec<(String, bool)>,
+    Option<String>,
+    bool,
+    String,
+);
+
+/// `wp_register_script_module()` (SDK 0.9): the id outside core's
+/// `@wordpress/` names, the source a file of `public/`, the dependencies
+/// named, the fetch priority one of PHP's (`auto` for any other, as PHP
+/// falls back to it).
+fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
+    let (id, src, deps, version, in_footer, fetchpriority) = args;
+    if id.is_empty() || id.starts_with("@wordpress/") {
+        return Err(SdkError::Invalid(format!(
+            "{id} is not an id an extension registers a script module under"
+        )));
+    }
+    if !src.is_empty() && !relative(&src) {
+        return Err(SdkError::Invalid(format!(
+            "{src} is not a file inside public/"
+        )));
+    }
+    if deps.len() > MODULE_DEPENDENCIES || deps.iter().any(|(dep, _)| dep.is_empty()) {
+        return Err(SdkError::Invalid(
+            "a dependency names a script module".into(),
+        ));
+    }
+    let fetchpriority = match fetchpriority.as_str() {
+        "low" | "high" => fetchpriority,
+        _ => "auto".into(),
+    };
+    let module = ScriptModule {
+        id,
+        src,
+        deps,
+        version,
+        in_footer,
+        fetchpriority,
+    };
+    state
+        .site()?
+        .script_module(&state.slug, &module)
         .map_err(failed)
 }
 
@@ -2579,6 +3239,44 @@ fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
     state.site()?.mail(message).map_err(failed)
 }
 
+/// The session a visitor's nonce of `action` is made for: the one the
+/// extension named in this request, for an action its `[capabilities]
+/// guest_nonces` begins; none for any other.
+fn guest<'a>(state: &'a State, action: &str) -> Option<&'a str> {
+    state
+        .guest
+        .as_deref()
+        .filter(|_| state.grants.guest_nonce(action))
+}
+
+/// The longest session a visitor's nonces are made for.
+const GUEST_SUBJECT: usize = 64;
+
+/// `add_filter( 'nonce_user_logged_out' )` answering a session for the
+/// actions of its `[capabilities] guest_nonces` (SDK 0.9), as WooCommerce
+/// answers its customer's ID: in a request, letters, digits, `_` and `-`,
+/// never digits alone, which a user's ID is. A logged in user's nonces stay
+/// their own.
+fn set_guest_nonce_subject(state: &mut State, subject: String) -> Result<(), SdkError> {
+    if state.grants.guest_nonces.is_empty() {
+        return Err(denied(
+            "[capabilities] guest_nonces is not in the manifest".into(),
+        ));
+    }
+    state.live()?;
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let named = (1..=GUEST_SUBJECT).contains(&subject.len())
+        && subject.bytes().all(known)
+        && !subject.bytes().all(|b| b.is_ascii_digit());
+    if !named {
+        return Err(SdkError::Invalid(format!(
+            "a visitor's nonce session is 1 to {GUEST_SUBJECT} letters, digits, _ and -, not digits alone"
+        )));
+    }
+    state.guest = Some(subject);
+    Ok(())
+}
+
 /// `map_meta_cap` for one of the extension's own capabilities (SDK 0.8):
 /// wherever core checks it, the core capabilities it maps to are asked instead.
 fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result<(), SdkError> {
@@ -2594,12 +3292,22 @@ fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result
     if caps.len() > MAX_HEADERS {
         return Err(SdkError::Invalid("at most 64 capabilities".into()));
     }
+    let named: Vec<&str> = caps.iter().chain([&cap]).map(String::as_str).collect();
+    within(MAX_NAME, "a capability", &named)?;
     if let Some(other) = caps.iter().find(|cap| !crate::grants::core_capability(cap)) {
         return Err(denied(format!(
             "{other} is not one of WordPress's capabilities"
         )));
     }
-    let registered = state.registering()?;
+    // A capability mapped again takes its place; only a new one counts.
+    let new = |r: &Registrations| !r.meta_caps.iter().any(|(mapped, _)| *mapped == cap);
+    let registered = room(
+        state,
+        &new,
+        |r| r.meta_caps.len(),
+        MAX_META_CAPS,
+        "mapped capabilities",
+    )?;
     registered.meta_caps.retain(|(mapped, _)| *mapped != cap);
     registered.meta_caps.push((cap, caps));
     Ok(())
@@ -2641,7 +3349,29 @@ fn templates(state: &mut State, files: Vec<TemplateFile>) -> Result<(), SdkError
             file.file
         )));
     }
-    state.registering()?.templates.extend(files);
+    listed(files.len(), "a call's template files")?;
+    let names = files.iter().flat_map(|file| {
+        let types = file.post_types.iter();
+        [&file.file]
+            .into_iter()
+            .chain(file.name.iter())
+            .chain(types)
+    });
+    within(
+        MAX_NAME,
+        "a template's file, name and post types",
+        &names.map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    let added = files.len();
+    room(
+        state,
+        &always,
+        |r| (r.templates.len() + added).saturating_sub(1),
+        MAX_TEMPLATES,
+        "template files",
+    )?
+    .templates
+    .extend(files);
     Ok(())
 }
 
@@ -2676,12 +3406,50 @@ fn part(
     }
 }
 
+/// A theme registration with a name: both checked, and counted.
+fn sited_name(state: &State, name: &str) -> Result<(), SdkError> {
+    within(MAX_NAME, "a name", &[name])?;
+    sited(state)
+}
+
+/// A theme registration with a name and JSON arguments.
+fn sited_args(state: &State, name: &str, args: &str) -> Result<(), SdkError> {
+    within(MAX_ARGS, "arguments", &[args])?;
+    sited_name(state, name)
+}
+
+fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
+    listed(args.len(), "a theme support's arguments")?;
+    sited_name(state, &feature)?;
+    with_args(state, args, |args| ThemeCall::AddSupport(feature, args)).map(drop)
+}
+
+fn nav_menus(state: &State, locations: Vec<(String, String)>) -> Result<(), SdkError> {
+    listed(locations.len(), "a call's menu locations")?;
+    let texts = locations
+        .iter()
+        .flat_map(|(slug, name)| [slug.as_str(), name.as_str()]);
+    within(
+        MAX_TEXT,
+        "a menu location's slug and name",
+        &texts.collect::<Vec<_>>(),
+    )?;
+    sited(state)?;
+    theme_call(state, ThemeCall::NavMenus(locations)).map(drop)
+}
+
 fn register_sidebar(state: &State, args: &str) -> Result<String, SdkError> {
+    within(MAX_ARGS, "a sidebar's arguments", &[args])?;
+    sited(state)?;
     let id = theme_call(state, ThemeCall::Sidebar(json(args)?))?;
     Ok(String::from_utf8_lossy(&id.to_php_string()).into_owned())
 }
 
 fn editor_style(state: &State, files: Vec<String>) -> Result<(), SdkError> {
+    let named: Vec<&str> = files.iter().map(String::as_str).collect();
+    within(MAX_NAME, "an editor style's file", &named)?;
+    listed(files.len(), "an editor style's files")?;
+    sited(state)?;
     if let Some(file) = files.iter().find(|file| !relative(file)) {
         return Err(SdkError::Invalid(format!(
             "{file} is not a file inside public/"
@@ -2707,6 +3475,18 @@ fn customize(
     state: &State,
     (kind, id, args, callbacks): (CustomizeKind, String, String, Vec<(String, u32)>),
 ) -> Result<(), SdkError> {
+    let given = callbacks
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain([id.as_str()]);
+    within(
+        MAX_NAME,
+        "a customizer entry's id and callbacks",
+        &given.collect::<Vec<_>>(),
+    )?;
+    within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
+    listed(callbacks.len(), "a customizer entry's callbacks")?;
+    sited(state)?;
     let call = ThemeCall::Customize(kind, id, json(&args)?, callbacks);
     theme_call(state, call).map(drop)
 }
@@ -2756,6 +3536,23 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
             let call = ContextCall::Hash(text(data)?, scheme);
             site.context(&call, &no_posts).map_err(failed)
         }
+        // A token signed with the `auth` salt behind an `@` (SDK 0.9), as
+        // WooCommerce signs its cart tokens; the salt never crosses.
+        ("hmac_sha256_salt", [data]) => {
+            if !state.grants.salt_hmac {
+                return Err(denied(
+                    "[capabilities] salt_hmac is not in the manifest".into(),
+                ));
+            }
+            let data = text(data)?;
+            if data.len() > SIGNED {
+                return Err(SdkError::Invalid(format!(
+                    "hmac_sha256_salt signs at most {SIGNED} bytes"
+                )));
+            }
+            let call = ContextCall::Get(name, vec![Value::String(data)]);
+            state.site()?.context(&call, &no_posts).map_err(failed)
+        }
         // The current user's own profile with `[users] profiles`, their sign
         // in name with `logins` too.
         ("wp_get_current_user", []) => {
@@ -2801,7 +3598,8 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .map(Value::to_php_string)
                 .unwrap_or_default();
             let action = String::from_utf8_lossy(&text(action)?).into_owned();
-            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action) {
+            let guest = guest(state, &action);
+            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action, guest) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -2820,7 +3618,8 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
                 .or_else(|| named(b"_wpnonce"));
             let nonce = nonce.map(|nonce| nonce.to_php_string()).unwrap_or_default();
             let (nonce, action) = (String::from_utf8_lossy(&nonce), text(action)?);
-            match site.verify_nonce(&nonce, &String::from_utf8_lossy(&action)) {
+            let action = String::from_utf8_lossy(&action);
+            match site.verify_nonce(&nonce, &action, guest(state, &action)) {
                 0 => Ok(Value::Bool(false)),
                 tick => Ok(Value::Int(i64::from(tick))),
             }
@@ -2958,10 +3757,14 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     }
 }
 
+/// The most bytes `hmac_sha256_salt` signs: a token's header and payload
+/// are a few hundred.
+const SIGNED: usize = 8 << 10;
+
 /// The context reads that need no grant of their own: the site's addresses,
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
-const UNGRANTED: [&str; 41] = [
+const UNGRANTED: &[&str] = &[
     "get_permalink",
     "get_post_type_archive_link",
     "the_title_attribute",
@@ -3087,7 +3890,15 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
             "an icon is a dashicons class, or none".into(),
         ));
     }
-    let registered = state.registering()?;
+    let parent = page.parent.as_deref().unwrap_or_default();
+    let texts = [&page.page_title, &page.menu_title, &page.slug, &page.icon];
+    let texts: Vec<&str> = texts
+        .into_iter()
+        .map(String::as_str)
+        .chain([parent])
+        .collect();
+    within(MAX_TEXT, "a page's titles, slug, icon and parent", &texts)?;
+    let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
     let own = |parent: &str| {
         let pages = registered.pages.iter();
         pages
@@ -3108,6 +3919,138 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The most dashboard widgets and admin bar items an extension adds.
+const MAX_DASHBOARD_WIDGETS: usize = 16;
+const MAX_BAR_NODES: usize = 32;
+
+/// The longest title, in bytes of markup, a widget or an item has, and the
+/// longest link.
+const MAX_TITLE: usize = 1024;
+const MAX_HREF: usize = 2048;
+
+/// An id of a widget or an admin bar item: letters, digits, `_` and `-`.
+fn plain_id(id: &str) -> bool {
+    let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+    (1..=64).contains(&id.len()) && id.bytes().all(known)
+}
+
+/// `wp_add_dashboard_widget()` (SDK 0.9) of a widget the manifest grants; a
+/// widget its site withheld is dropped, and `init` goes on.
+fn add_dashboard_widget(
+    state: &mut State,
+    (id, title, callback, capability, context, priority): (
+        String,
+        String,
+        u32,
+        String,
+        String,
+        String,
+    ),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.dashboard_widget(&id))? {
+        return state.dropped();
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || title.is_empty() || title.len() > MAX_TITLE || capability.is_empty() {
+        return invalid("a widget has an id, a title of at most 1024 bytes and a capability");
+    }
+    // `wp_add_dashboard_widget()`: an empty context is `normal`, an empty priority `core`.
+    let context = if context.is_empty() {
+        "normal".into()
+    } else {
+        context
+    };
+    let priority = if priority.is_empty() {
+        "core".into()
+    } else {
+        priority
+    };
+    if !["normal", "side", "column3", "column4"].contains(&context.as_str()) {
+        return invalid("a widget's context is normal, side, column3 or column4");
+    }
+    if !["high", "core", "default", "low"].contains(&priority.as_str()) {
+        return invalid("a widget's priority is high, core, default or low");
+    }
+    let registered = state.registering()?;
+    if registered
+        .dashboard_widgets
+        .iter()
+        .any(|added| added.id == id)
+    {
+        return Err(SdkError::Invalid(format!("widget {id} is added")));
+    }
+    if registered.dashboard_widgets.len() >= MAX_DASHBOARD_WIDGETS {
+        return invalid("an extension adds at most 16 dashboard widgets");
+    }
+    registered.dashboard_widgets.push(DashboardWidget {
+        id,
+        title,
+        callback,
+        capability,
+        context,
+        priority,
+    });
+    Ok(())
+}
+
+/// `WP_Admin_Bar::add_node()` (SDK 0.9) of an item the manifest grants.
+fn add_bar_node(
+    state: &mut State,
+    (id, parent, title, href, capability, screens, priority): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i32,
+    ),
+) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.bar_node(&id))? {
+        return state.dropped();
+    }
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !plain_id(&id) || !(parent.is_empty() || plain_id(&parent)) {
+        return invalid("an item's id and parent are letters, digits, _ and -");
+    }
+    if title.len() > MAX_TITLE || href.len() > MAX_HREF {
+        return invalid("an item's title is at most 1024 bytes and its link 2048");
+    }
+    if !["front", "admin", "both"].contains(&screens.as_str()) {
+        return invalid("an item shows on front, admin or both");
+    }
+    if !(0..=10_000).contains(&priority) {
+        return invalid("an item's priority is 0 to 10000");
+    }
+    let registered = state.registering()?;
+    if registered.bar_nodes.iter().any(|added| added.id == id) {
+        return Err(SdkError::Invalid(format!("item {id} is added")));
+    }
+    if registered.bar_nodes.len() >= MAX_BAR_NODES {
+        return invalid("an extension adds at most 32 admin bar items");
+    }
+    registered.bar_nodes.push(BarNode {
+        id,
+        parent,
+        title,
+        href,
+        capability,
+        screens,
+        priority,
+    });
+    Ok(())
+}
+
+/// The Settings page of the extension's own settings, or a core screen of
+/// `[admin] core_settings`, where the section or field is dropped quietly
+/// when the site withheld it: `true` when it is the extension's to add.
+fn settings_page(state: &State, page: &str) -> Result<bool, SdkError> {
+    if CORE_SETTINGS_SCREENS.contains(&page) {
+        return state.admit(|grants| grants.core_setting(page));
+    }
+    own_settings(page, "settings page").map(|()| true)
+}
+
 /// A name of the extension's own settings: not empty, and none of core's.
 fn own_settings(name: &str, what: &str) -> Result<(), SdkError> {
     if name.is_empty() || CORE_SETTINGS.contains(&name) {
@@ -3123,6 +4066,8 @@ fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
 ) -> Result<(), SdkError> {
+    within(MAX_NAME, "a setting's group and option", &[&group, &option])?;
+    within(MAX_ARGS, "a setting's arguments", &[&args])?;
     if !state.admit(|grants| grants.option(&option))? {
         return state.dropped();
     }
@@ -3134,7 +4079,15 @@ fn register_setting(
             "a setting's arguments are its type, label and description".into(),
         ));
     }
-    let registered = state.registering()?;
+    room(
+        state,
+        &always,
+        |r| r.settings.len(),
+        MAX_SETTINGS,
+        "settings",
+    )?;
+    let hooked = |_: &Registrations| sanitize.is_some();
+    let registered = room(state, &hooked, |r| r.hooks.len(), MAX_HOOKS, "hooks")?;
     let hook = format!("sanitize_option_{option}");
     registered.hooks.extend(sanitize.map(|callback| Hook {
         hook,
@@ -3151,14 +4104,30 @@ fn add_section(
     state: &mut State,
     (id, title, callback, page): (String, String, Option<u32>, String),
 ) -> Result<(), SdkError> {
-    own_settings(&page, "settings page")?;
+    within(MAX_NAME, "a section's id and page", &[&id, &page])?;
+    within(MAX_TEXT, "a section's title", &[&title])?;
+    if !settings_page(state, &page)? {
+        return state.dropped();
+    }
     let section = Section {
         id,
         title,
         callback,
         page,
     };
-    let sections = &mut state.registering()?.sections;
+    let new = |r: &Registrations| {
+        !r.sections
+            .iter()
+            .any(|added| added.page == section.page && added.id == section.id)
+    };
+    let sections = &mut room(
+        state,
+        &new,
+        |r| r.sections.len(),
+        MAX_SECTIONS,
+        "settings sections",
+    )?
+    .sections;
     // Added again, it takes its first place, as PHP's array key does.
     match sections
         .iter_mut()
@@ -3174,7 +4143,16 @@ fn add_field(
     state: &mut State,
     (id, title, callback, page, section, args): (String, String, u32, String, String, String),
 ) -> Result<(), SdkError> {
-    own_settings(&page, "settings page")?;
+    within(
+        MAX_NAME,
+        "a field's id, page and section",
+        &[&id, &page, &section],
+    )?;
+    within(MAX_TEXT, "a field's title", &[&title])?;
+    within(MAX_ARGS, "a field's arguments", &[&args])?;
+    if !settings_page(state, &page)? {
+        return state.dropped();
+    }
     let decoded = json(&args)?;
     let entries = decoded.as_array().ok_or(SdkError::Invalid(
         "a field's arguments are an object".into(),
@@ -3195,7 +4173,19 @@ fn add_field(
         section,
         args,
     };
-    let fields = &mut state.registering()?.fields;
+    let new = |r: &Registrations| {
+        !r.fields.iter().any(|added| {
+            (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
+        })
+    };
+    let fields = &mut room(
+        state,
+        &new,
+        |r| r.fields.len(),
+        MAX_FIELDS,
+        "settings fields",
+    )?
+    .fields;
     match fields.iter_mut().find(|added| {
         (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
     }) {
@@ -3226,9 +4216,18 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
         let extension = shared.extensions.list.get(*me);
         extension.map(|extension| (shared, &extension.registered))
     });
-    let Some((shared, registered)) = found else {
-        return Vec::new();
-    };
+    match found {
+        Some((shared, registered)) => section_pieces(shared, registered, page),
+        None => Vec::new(),
+    }
+}
+
+/// `do_settings_sections( $page )` over what `registered` holds.
+pub(crate) fn section_pieces(
+    shared: &Shared,
+    registered: &Registrations,
+    page: &str,
+) -> Vec<Piece> {
     let mut pieces = Vec::new();
     for section in registered
         .sections
@@ -3257,32 +4256,38 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
                 String::from_utf8_lossy(&json).into_owned(),
             )));
         }
-        let fields = registered.fields.iter();
-        let mut table = fields
-            .filter(|field| field.page == page && field.section == section.id)
-            .peekable();
-        if table.peek().is_none() {
+        let rows = field_rows(registered, page, &section.id);
+        if rows.is_empty() {
             continue;
         }
         pieces.push(Piece::Markup(
             b"<table class=\"form-table\" role=\"presentation\">".to_vec(),
         ));
-        for field in table {
-            let class = field.class.as_deref().map_or_else(String::new, |class| {
-                format!(" class=\"{}\"", esc_attr(class))
-            });
-            let title = match &field.label_for {
-                Some(label) => {
-                    format!("<label for=\"{}\">{}</label>", esc_attr(label), field.title)
-                }
-                None => field.title.clone(),
-            };
-            let row = format!("<tr{class}><th scope=\"row\">{title}</th><td>");
-            pieces.push(Piece::Markup(row.into_bytes()));
-            pieces.push(Piece::Call((field.callback, field.args.clone())));
-            pieces.push(Piece::Markup(b"</td></tr>".to_vec()));
-        }
+        pieces.extend(rows);
         pieces.push(Piece::Markup(b"</table>".to_vec()));
+    }
+    pieces
+}
+
+/// `do_settings_fields( $page, $section )` over what `registered` holds: a
+/// row for each field, in the order added.
+pub(crate) fn field_rows(registered: &Registrations, page: &str, section: &str) -> Vec<Piece> {
+    let fields = registered.fields.iter();
+    let mut pieces = Vec::new();
+    for field in fields.filter(|field| field.page == page && field.section == section) {
+        let class = field.class.as_deref().map_or_else(String::new, |class| {
+            format!(" class=\"{}\"", esc_attr(class))
+        });
+        let title = match &field.label_for {
+            Some(label) => {
+                format!("<label for=\"{}\">{}</label>", esc_attr(label), field.title)
+            }
+            None => field.title.clone(),
+        };
+        let row = format!("<tr{class}><th scope=\"row\">{title}</th><td>");
+        pieces.push(Piece::Markup(row.into_bytes()));
+        pieces.push(Piece::Call((field.callback, field.args.clone())));
+        pieces.push(Piece::Markup(b"</td></tr>".to_vec()));
     }
     pieces
 }
@@ -3568,6 +4573,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(asset_call(cx.data(), AssetCall::Is(kind, handle, status)).map(|is| is == Value::Bool(true)))
             },
         }),
+        interface!(linker, "assets", 8, {
+            func_wrap "register-module" => |cx: Cx<'_>, args| answer(register_module(cx.data(), args)),
+            func_wrap "enqueue-module" => |cx: Cx<'_>, (id,): (String,)| {
+                let site = cx.data().site();
+                answer(site.and_then(|site| site.enqueue_script_module(&id).map_err(failed)))
+            },
+        }),
         interface!(linker, "cron", 0, {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
             func_wrap "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),
@@ -3582,21 +4594,28 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "current-user" => |cx: Cx<'_>, (): ()| Ok((cx.data().site().map_or(0, |site| site.current_user()),)),
             func_wrap "user-can" => |cx: Cx<'_>, args| Ok((user_can(cx.data(), args),)),
             func_wrap "create-nonce" => |cx: Cx<'_>, (action,): (String,)| {
-                Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action)),))
+                let guest = guest(cx.data(), &action);
+                Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action, guest)),))
             },
             func_wrap "verify-nonce" => |cx: Cx<'_>, (nonce, action): (String, String)| {
-                Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action)),))
+                let guest = guest(cx.data(), &action);
+                Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action, guest)),))
             },
         }),
         interface!(linker, "auth", 7, {
             func_wrap "map-meta-cap" => |mut cx: Cx<'_>, args| answer(map_meta_cap(cx.data_mut(), args)),
+        }),
+        interface!(linker, "auth", 8, {
+            func_wrap "set-guest-nonce-subject" => |mut cx: Cx<'_>, (subject,): (String,)| {
+                answer(set_guest_nonce_subject(cx.data_mut(), subject))
+            },
         }),
         interface!(linker, "i18n", 0, {
             func_wrap "translate" => |cx: Cx<'_>, args| Ok((translate(cx.data(), args),)),
             func_wrap "translate-plural" => |cx: Cx<'_>, args| Ok((translate_plural(cx.data(), args),)),
         }),
         interface!(linker, "transients", 1, {
-            func_wrap "get" => |cx: Cx<'_>, args| answer(get_transient(cx.data(), args)),
+            func_wrap "get" => |mut cx: Cx<'_>, args| answer(get_transient(cx.data_mut(), args)),
             func_wrap "set" => |cx: Cx<'_>, args| answer(set_transient(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_transient(cx.data(), args)),
         }),
@@ -3628,6 +4647,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
         }),
+        interface!(linker, "admin", 8, {
+            func_wrap "add-dashboard-widget" => |mut cx: Cx<'_>, args| answer(add_dashboard_widget(cx.data_mut(), args)),
+            func_wrap "add-bar-node" => |mut cx: Cx<'_>, args| answer(add_bar_node(cx.data_mut(), args)),
+        }),
         interface!(linker, "admin", 7, {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
@@ -3635,6 +4658,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-settings-error" => |cx: Cx<'_>, args| answer(add_settings_error(cx.data(), args)),
             func_wrap "get-settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((get_settings_errors(cx.data(), &setting),)),
             func_wrap "settings-errors" => |cx: Cx<'_>, (setting,): (String,)| Ok((settings_errors(cx.data(), &setting),)),
+            func_wrap "enqueue-media" => |cx: Cx<'_>, (post,): (Option<u64>,)| answer(enqueue_media(cx.data(), post)),
         }),
         interface!(linker, "rewrite", 5, {
             func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),
@@ -3644,7 +4668,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "respond" => |cx: Cx<'_>, args| answer(respond(cx.data(), args)),
             func_wrap "redirect" => |cx: Cx<'_>, args| answer(redirect(cx.data(), args)),
-            func_wrap "set-404" => |cx: Cx<'_>, (): ()| answer(set_404(cx.data())),
+            func_wrap "set-404" => not_found,
+            func_wrap "set-not-found" => not_found,
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),
@@ -3683,17 +4708,17 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 result_val(templates(state, template_files(params)).map(|()| None))
             }),
             func_wrap "add-support" => |cx: Cx<'_>, (feature, args): (String, Vec<Lifted>)| {
-                answer(with_args(cx.data(), args, |args| ThemeCall::AddSupport(feature, args)).map(drop))
+                answer(supported(cx.data(), feature, args))
             },
             func_wrap "remove-support" => |cx: Cx<'_>, (feature,): (String,)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::RemoveSupport(feature))),))
             },
             func_wrap "register-nav-menus" => |cx: Cx<'_>, (locations,): (Vec<(String, String)>,)| {
-                answer(theme_call(cx.data(), ThemeCall::NavMenus(locations)).map(drop))
+                answer(nav_menus(cx.data(), locations))
             },
             func_wrap "register-sidebar" => |cx: Cx<'_>, (args,): (String,)| answer(register_sidebar(cx.data(), &args)),
             func_wrap "add-image-size" => |cx: Cx<'_>, (name, width, height, crop): (String, u32, u32, Lifted)| {
-                let call = lifted(crop).and_then(|crop| theme_call(cx.data(), ThemeCall::ImageSize(name, width, height, crop)));
+                let call = sited_name(cx.data(), &name).and_then(|()| lifted(crop)).and_then(|crop| theme_call(cx.data(), ThemeCall::ImageSize(name, width, height, crop)));
                 answer(call.map(drop))
             },
             func_wrap "set-post-thumbnail-size" => |cx: Cx<'_>, (width, height, crop): (u32, u32, Lifted)| {
@@ -3705,11 +4730,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(theme_call(cx.data(), ThemeCall::ContentWidth(width)).map(drop))
             },
             func_wrap "register-block-style" => |cx: Cx<'_>, (block, args): (String, String)| {
-                let call = json(&args).and_then(|args| theme_call(cx.data(), ThemeCall::BlockStyle(block, args)));
+                let call = sited_args(cx.data(), &block, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockStyle(block, args)));
                 answer(call.map(drop))
             },
             func_wrap "register-block-pattern" => |cx: Cx<'_>, (name, args): (String, String)| {
-                let call = json(&args).and_then(|args| theme_call(cx.data(), ThemeCall::BlockPattern(name, args)));
+                let call = sited_args(cx.data(), &name, &args).and_then(|()| json(&args)).and_then(|args| theme_call(cx.data(), ThemeCall::BlockPattern(name, args)));
                 answer(call.map(drop))
             },
             func_wrap "get-mod" => |cx: Cx<'_>, args| answer(get_mod(cx.data(), args)),
@@ -3774,6 +4799,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
             func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),
         }),
+        interface!(linker, "db", 8, {
+            func_wrap "table-exists" => |mut cx: Cx<'_>, (table,): (String,)| answer(table_exists(cx.data_mut(), &table)),
+            func_wrap "column-exists" => |mut cx: Cx<'_>, (table, column): (String, String)| answer(column_exists(cx.data_mut(), &table, &column)),
+            func_wrap "indexes" => |mut cx: Cx<'_>, (table,): (String,)| answer(table_indexes(cx.data_mut(), &table)),
+        }),
         interface!(linker, "superglobals", 7, {
             func_wrap "get" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Get)),
             func_wrap "request" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Request)),
@@ -3793,9 +4823,30 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
             func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
         }),
+        interface!(linker, "main-query", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::get(cx.data(), &name)),
+            func_wrap "set" => |cx: Cx<'_>, (name, value): (String, Lifted)| answer(main_query::set(cx.data(), &name, value)),
+            func_wrap "is" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::is(cx.data(), &name)),
+            func_wrap "add-join" => |mut cx: Cx<'_>, (table, alias, on, columns, left): (String, String, String, Vec<String>, bool)| {
+                answer(main_query::add_join(cx.data_mut(), (&table, &alias, &on), &columns, left))
+            },
+            func_wrap "add-where" => |mut cx: Cx<'_>, (column, compare, value): (String, String, Lifted)| {
+                answer(main_query::add_where(cx.data_mut(), &column, &compare, value))
+            },
+            func_wrap "set-orderby" => |mut cx: Cx<'_>, (columns,): (Vec<(String, bool)>,)| {
+                answer(main_query::set_orderby(cx.data_mut(), columns))
+            },
+        }),
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "widgets", 8, {
+            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_widget(cx.data_mut(), args)),
+        }),
+        interface!(linker, "plugin-templates", 8, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),
+            func_wrap "theme-part" => |cx: Cx<'_>, args| answer(theme_part(cx.data(), args)),
         }),
         interface!(linker, "random", 7, {
             func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),
@@ -3845,8 +4896,23 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
             func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
         }),
+        interface!(linker, "block-templates", 8, {
+            func_new "register" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template(state, (name, template_args(params.get(1)))).map(|()| None))
+            }),
+            func_wrap "unregister" => |mut cx: Cx<'_>, (name,): (String,)| answer(unregister_block_template(cx.data_mut(), &name)),
+            func_new "register-part" => dynamic(|state, params| {
+                let name = text(params.first());
+                result_val(register_block_template_part(state, (name, part_args(params.get(1)))).map(|()| None))
+            }),
+        }),
         interface!(linker, "image-sizes", 7, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
+        }),
+        interface!(linker, "users", 8, {
+            func_wrap "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
+            func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),
@@ -3859,6 +4925,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     ];
     defined.into_iter().collect()
 }
+
+mod main_query;
 
 #[cfg(test)]
 mod tests;

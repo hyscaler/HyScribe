@@ -64,9 +64,9 @@ require go.bytecodealliance.org/cm v0.3.0
 
 Run `go mod tidy` once. It adds the indirect requirements of the generator and writes `go.sum`. Only `cm`, the small component model runtime for Go (lists, options, results, variants), ends up in the component.
 
-### The WIT, and one rename
+### The WIT
 
-`build.sh` copies `sdk.wit` from the checkout into `wit/`. It changes one name on the way, `set-404` to `set-not-found`, in the `rewrite` interface: wasm-tools 1.264 refuses `set-404` (`invalid character in identifier '4'`), as a segment of a name may not start with a digit. A component that does not import `rewrite`, as this one does not, is unaffected, since the imports in a component are the functions it calls. A Go plugin that needed to set a 404 would have to import it under its real name, so that is a finding for the SDK (section 16).
+`build.sh` copies `sdk.wit` from the checkout into `wit/` as it is. Up to SDK 0.8 the `rewrite` interface named a function `set-404`, which wasm-tools 1.264 refuses (`invalid character in identifier '4'`, as a segment of a name may not start with a digit); SDK 0.9 names it `set-not-found`, and the host links both names.
 
 ### Bindings
 
@@ -215,7 +215,7 @@ For WordPress's own text functions, `hs.Get(name, args...)` reaches the host by 
 
 ### Page context on `template_redirect`
 
-The page context answers on `template_redirect` as well, before any template renders, and in a REST request, over the request's main query as PHP answers there. On `template_redirect` the conditional tags (`is_embed()`, `is_singular()`, `is_404()` and the rest), the request URI, the locale and `is_user_logged_in()` are what PHP's are at that point, `get_the_ID()` is the main query's first post and `in_the_loop()` is false. In a REST request, which PHP serves before its main query runs, the conditional tags are false. Nothing enqueues or prints on `template_redirect`, and a database read that fails there fails its call, not the request. The hook goes in the manifest's `[hooks] actions`. Not wrapped as a call of its own: `hs.Is("is_embed")` is `context::conditional`, and `hs.Get("REQUEST_URI")` or `hs.Get("get_locale")` is `context::get`, in the generated `internal/hyscribe/sdk/context` package. Ending the request is `rewrite.Respond` from the generated `internal/hyscribe/sdk/rewrite` package, which `hs` does not wrap and which needs the `set-404` rename of section 3.
+The page context answers on `template_redirect` as well, before any template renders, and in a REST request, over the request's main query as PHP answers there. On `template_redirect` the conditional tags (`is_embed()`, `is_singular()`, `is_404()` and the rest), the request URI, the locale and `is_user_logged_in()` are what PHP's are at that point, `get_the_ID()` is the main query's first post and `in_the_loop()` is false. In a REST request, which PHP serves before its main query runs, the conditional tags are false. Nothing enqueues or prints on `template_redirect`, and a database read that fails there fails its call, not the request. The hook goes in the manifest's `[hooks] actions`. Not wrapped as a call of its own: `hs.Is("is_embed")` is `context::conditional`, and `hs.Get("REQUEST_URI")` or `hs.Get("get_locale")` is `context::get`, in the generated `internal/hyscribe/sdk/context` package. Ending the request is `rewrite.Respond` from the generated `internal/hyscribe/sdk/rewrite` package, which `hs` does not wrap.
 
 ## 7. A shortcode
 
@@ -432,7 +432,7 @@ There is no Go counterpart of the Rust SDK's in-memory test host, so everything 
 HYSCRIBE_SRC=/path/to/hyscribe ./build.sh out
 ```
 
-1. Copies the SDK's WIT into `wit/` with the one rename (section 3), and generates the bindings into `internal/`, both once
+1. Copies the SDK's WIT into `wit/` (section 3), and generates the bindings into `internal/`, both once
 2. Compiles the core module, with no WASI:
 
    ```
@@ -538,7 +538,6 @@ With a post containing `[hello name="Ada <b>"] and [hello]` on a default install
 
 These would make Go, and every other language, easier:
 
-- `sdk.wit` does not parse with current wasm-tools because of `set-404` in `rewrite`. Renaming it to a name that starts with a letter, with the host's linker following, would let a Go plugin use `rewrite` and drop the rename in `build.sh`
 - A host that offered a small WASI subset (clocks, random, a discarded stdout and stderr) would let `-target=wasip2` and other toolchains work without a virtualization step. Go does not need it, because `wasm-unknown` exists, but most of the other languages do
 - A published `cabi_realloc` recipe, or a build mode in the SDK's docs for "no WASI at all", would save every language the discovery that `wasm-tools component new` wants it
 - The `options.php` save of an extension's settings group is not in every build, as noted in the Rust guide
@@ -548,7 +547,7 @@ These would make Go, and every other language, easier:
 | Symptom | Cause and fix |
 | --- | --- |
 | `module does not export a function named cabi_realloc` | The module has no allocator export. `hs/realloc.go` must be compiled in, and every `main` package of the module imports `hs` |
-| `invalid character in identifier '4'` | wasm-tools refuses `set-404` in the SDK's WIT. `build.sh` renames it; do the same if you build by hand |
+| `invalid character in identifier '4'` | The WIT is SDK 0.8's or earlier, whose `set-404` wasm-tools refuses. Copy `sdk.wit` from a checkout with SDK 0.9 |
 | `failed to decode world from module` or `module requires an import interface named wasi:...` | The core module was built for a WASI target. Use `-target=wasm-unknown` |
 | `go tool wit-bindgen-go` is not found | Add the `tool` line to `go.mod` and run `go mod tidy` |
 | `error: ... .env has mode 664; it holds secrets and must be readable by its owner only` | `chmod 600 .env` |
@@ -1630,13 +1629,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$here"
 
-# 1. The SDK's WIT, from a HyScribe checkout (HYSCRIBE_SRC). One name is changed: current
-#    wasm-tools refuse `set-404` in the `rewrite` interface, since a segment of a name cannot
-#    start with a digit. A component that does not import `rewrite` is unaffected.
+# 1. The SDK's WIT, from a HyScribe checkout (HYSCRIBE_SRC).
 if [ ! -f wit/sdk.wit ]; then
   : "${HYSCRIBE_SRC:?set HYSCRIBE_SRC to a HyScribe checkout}"
   mkdir -p wit
-  sed 's/set-404/set-not-found/' "$HYSCRIBE_SRC/crates/hyscribe-ext/wit/sdk.wit" > wit/sdk.wit
+  cp "$HYSCRIBE_SRC/crates/hyscribe-ext/wit/sdk.wit" wit/sdk.wit
 fi
 
 # 2. Go bindings from the WIT, once. The theme world includes the plugin's.

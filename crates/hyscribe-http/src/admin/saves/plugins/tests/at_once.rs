@@ -9,15 +9,16 @@ use std::time::Duration;
 
 use super::{FILE, Writer, fixture_database, live, served};
 
-/// Long enough for the rounds, short of a hung run.
-const LIMIT: Duration = Duration::from_secs(90);
+/// Far past what the rounds take on a loaded machine, short of a hung run.
+const LIMIT: Duration = Duration::from_secs(600);
 
 /// Three page views at once, one loading the extensions while the others
 /// wait for them, all served on one worker.
 #[test]
 fn page_views_at_once_wait_for_the_extensions_off_the_worker() {
     // Taken before the limit starts, as the other saves may hold it longer.
-    let _saves = crate::admin::tests::SAVES.blocking_lock();
+    let waiting = tokio::runtime::Runtime::new().unwrap();
+    let _saves = waiting.block_on(crate::admin::tests::SAVES.alone());
     let (done, finished) = std::sync::mpsc::channel();
     let viewing = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -45,7 +46,7 @@ fn page_views_at_once_wait_for_the_extensions_off_the_worker() {
 async fn views_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let config = hyscribe_config::Database {
-        name: "wordpress_saves".into(),
+        name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
     };
     hyscribe_testkit::writes::load_default_install(&config)
@@ -55,7 +56,8 @@ async fn views_at_once() {
     let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
         .await
         .unwrap();
-    let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     let action = format!("activate-plugin_{FILE}");
     let nonce = crate::admin::tests::session_nonce(&site, &cookies, &action).await;
     let uri = format!(

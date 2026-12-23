@@ -69,4 +69,77 @@ async fn the_extension_s_lists_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 10);
+
+    // The list still prints PHP's controls for actions hs-admin refuses.
+    let nonce = session_nonce(&site, &cookies, "inlineeditnonce").await;
+    let body = format!(
+        "action=inline-save&screen=edit-ext_product&post_type=ext_product&post_ID=970&_inline_edit={nonce}"
+    );
+    let quick = posted(&site, "/hs-admin/admin-ajax", &cookies, body).await;
+    assert_eq!(quick.status(), 501);
+    let nonce = session_nonce(&site, &cookies, "bulk-posts").await;
+    for action in [
+        "action=edit&bulk_edit=Update",
+        "action=trash",
+        "action=untrash",
+        "action=delete",
+        "delete_all=Empty+Trash&post_status=trash",
+    ] {
+        let uri =
+            format!("/hs-admin/edit?post_type=ext_product&{action}&post[]=970&_wpnonce={nonce}");
+        assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{action}");
+    }
+    for action in ["trash", "untrash", "delete"] {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-post_970")).await;
+        let uri = format!("/hs-admin/post?post=970&action={action}&_wpnonce={nonce}");
+        assert_eq!(live(&site, &uri, &cookies).await.status(), 400, "{action}");
+    }
+    for (uri, status) in [
+        ("/hs-admin/post?post=970&action=edit", 501),
+        ("/hs-admin/post-new?post_type=ext_product", 500),
+    ] {
+        assert_eq!(live(&site, uri, &cookies).await.status(), status, "{uri}");
+    }
+    // A taxonomy's query variable, and `taxonomy` with `term`, filter the list.
+    for (query, shown) in [
+        ("ext_product_cat=shirts", true),
+        ("taxonomy=ext_product_cat&term=shirts", true),
+        ("ext_product_cat=summer", false),
+        ("taxonomy=ext_product_cat&term=nothing", false),
+        (
+            "ext_product_cat=shirts&taxonomy=ext_product_tag&term=summer",
+            true,
+        ),
+        (
+            "ext_product_cat=shirts&taxonomy=ext_product_tag&term=shirts",
+            false,
+        ),
+    ] {
+        let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
+        let response = live(&site, &uri, &cookies).await;
+        assert_eq!(response.status(), 200, "{query}");
+        let page = page_of(response).await;
+        assert_eq!(page.contains("Blue Shirt"), shown, "{query}");
+        assert!(!page.contains("Red Hat"), "{query}");
+    }
+    for query in ["ext_product_cat=shirts,summer", "ext_product_cat=a%2Fb"] {
+        let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
+        assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
+    }
+    // Its per page option is saved as core's are, another type's is not.
+    let nonce = session_nonce(&site, &cookies, "screen-options-nonce").await;
+    for (name, status) in [("ext_product", 302), ("ext_other", 501)] {
+        let body = format!(
+            "wp_screen_options%5Boption%5D=edit_{name}_per_page&wp_screen_options%5Bvalue%5D=50&screenoptionnonce={nonce}"
+        );
+        let uri = format!("/hs-admin/edit?post_type={name}");
+        let response = posted(&site, &uri, &cookies, body).await;
+        assert_eq!(response.status(), status, "{name}");
+    }
+    // An author may edit their own product without edit_others_posts.
+    crate::admin::media::tests::as_role(&config, "author").await;
+    let uri = "/hs-admin/edit?post_type=ext_product";
+    let page = page_of(live(&site, uri, &cookies).await).await;
+    assert!(page.contains("post?post=970&amp;action=edit"));
+    crate::admin::media::tests::as_role(&config, "administrator").await;
 }

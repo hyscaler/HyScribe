@@ -9,15 +9,15 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use hashlink::LinkedHashMap;
 use hyscribe_config::{Database, Mode, ObjectCache};
 
-use crate::Bind;
 use crate::record::Record;
+use crate::{Bind, Sql};
 
 /// A WordPress core table, by its name without the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,7 +301,7 @@ impl Key {
                 + match bind {
                     Bind::Text(text) => text.len(),
                     Bind::Bytes(bytes) => bytes.len(),
-                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => 0,
+                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => 0,
                 }
         });
         self.text.len() + bound.sum::<usize>()
@@ -330,9 +330,6 @@ const VOLATILE: [&str; 17] = [
     "MYSQL.",
 ];
 
-/// How long after a commit whose end was not seen no answer is kept.
-const UNSETTLED: Duration = Duration::from_secs(10);
-
 /// Columns and meta keys that hold secrets or a user's role, never cached,
 /// as stems: the server compares names and keys without case and trailing
 /// spaces. A role changed outside HyScribe must count at once.
@@ -360,7 +357,7 @@ fn secret(sql: &str, binds: &[Bind]) -> bool {
     let bound = binds.iter().any(|bind| match bind {
         Bind::Text(text) => named(text.as_bytes()),
         Bind::Bytes(bytes) => named(bytes),
-        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => false,
+        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) | Bind::Float(_) => false,
     });
     let upper = sql.to_ascii_uppercase();
     named(sql.as_bytes()) || bound || (upper.contains("USERMETA") && upper.contains("LIKE"))
@@ -556,11 +553,17 @@ pub(crate) struct Site {
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
     stamp: Mutex<Stamp>,
-    /// Until when no answer is kept, after a commit whose end was not seen.
-    unsettled: Mutex<Option<Instant>>,
+    /// How many times another process's stamp was seen, whether the cache is
+    /// on or not.
+    outside: AtomicU64,
+    /// The commits whose end was not seen, any of which may still land:
+    /// while one is, no answer is kept.
+    unsettled: AtomicUsize,
     /// The autoloaded options decoded from an answer the store holds, gone
     /// with it.
     alloptions: Mutex<Option<Decoded>>,
+    /// The comment types the active extensions keep private.
+    private: RwLock<Vec<String>>,
     hits: AtomicU64,
     misses: AtomicU64,
     refused: AtomicU64,
@@ -588,7 +591,7 @@ fn key(config: &Database) -> String {
     )
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -601,13 +604,59 @@ impl Site {
             listeners: Mutex::default(),
             store: Mutex::default(),
             stamp: Mutex::new(stamp),
+            outside: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
-            unsettled: Mutex::new(None),
+            unsettled: AtomicUsize::new(0),
             alloptions: Mutex::new(None),
+            private: RwLock::default(),
         }
+    }
+
+    /// Keeps `types` out of the lists and counts that leave out notes and
+    /// reactions, and out of the comment queries: each a name of lower case
+    /// letters, digits and `_` of at most 20 bytes, which a quoted SQL
+    /// string holds as it is; any other is dropped.
+    pub(crate) fn set_private(&self, types: &[String]) {
+        let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        let fit = |kind: &&String| (1..=20).contains(&kind.len()) && kind.bytes().all(named);
+        let kept: Vec<String> = types.iter().filter(fit).cloned().collect();
+        *self.private.write().unwrap_or_else(PoisonError::into_inner) = kept;
+    }
+
+    /// The types [`Site::set_private`] kept.
+    pub(crate) fn private(&self) -> Vec<String> {
+        self.private
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Expand `{hidden}` (notes, reactions and private types) and `{private}`
+    /// (extensions alone) from the names checked by [`Site::set_private`].
+    /// `{private}` of none is a name no type can have.
+    pub(crate) fn expand(&self, sql: &mut Sql) {
+        if !sql.text.contains("{hidden}") && !sql.text.contains("{private}") {
+            return;
+        }
+        let held = self.private();
+        let quoted: Vec<String> = held.iter().map(|kind| format!("'{kind}'")).collect();
+        let private = if quoted.is_empty() {
+            "'-'".to_owned()
+        } else {
+            quoted.join(", ")
+        };
+        let hidden = quoted
+            .iter()
+            .fold("'note', 'reaction'".to_owned(), |all, kind| {
+                format!("{all}, {kind}")
+            });
+        sql.text = sql
+            .text
+            .replace("{hidden}", &hidden)
+            .replace("{private}", &private);
     }
 
     /// The state of `config`'s site, made on first use with the settings
@@ -655,6 +704,9 @@ impl Site {
             *seen = write_stamp(&path, &last);
             other
         });
+        if other {
+            self.outside.fetch_add(1, Ordering::SeqCst);
+        }
         match other {
             true => self.forget(&Changes::everything()),
             false => self.forget(changes),
@@ -662,11 +714,21 @@ impl Site {
     }
 
     /// Records a commit whose end was not seen, as when its caller stopped
-    /// waiting: it may reach the server after its announcement, so answers
-    /// read until [`UNSETTLED`] has passed are not kept.
-    pub(crate) fn unsettled(&self) {
-        let until = (self.settings().clock)() + UNSETTLED;
-        *lock(&self.unsettled) = Some(until);
+    /// waiting: it may land after its announcement, so no answer is kept
+    /// until [`Site::settle`].
+    pub(crate) fn hold(&self) {
+        self.unsettled.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Ends what [`Site::hold`] began, once the commit can no longer land
+    /// and has been announced again.
+    pub(crate) fn settle(&self) {
+        self.unsettled.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Whether a commit whose end was not seen may still land.
+    pub(crate) fn unsettled(&self) -> bool {
+        self.unsettled.load(Ordering::SeqCst) > 0
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -720,8 +782,17 @@ impl Site {
         if *seen != now {
             *seen = now;
             drop(seen);
+            self.outside.fetch_add(1, Ordering::SeqCst);
             self.forget(&Changes::everything());
         }
+    }
+
+    /// How many times the stamp file showed a write of another process, its
+    /// look made first. The stamp is written and read whether the cache is
+    /// on or off, so this counts either way.
+    pub(crate) fn outside(&self) -> u64 {
+        self.refresh();
+        self.outside.load(Ordering::SeqCst)
     }
 
     /// The tables `sql` reads when its answer may be cached here.
@@ -774,8 +845,7 @@ impl Site {
         let Before { generation, born } = before;
         let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
-        let unsettled = lock(&self.unsettled).is_some_and(|until| born < until);
-        if weight > size / 16 || holds_secret(&records) || unsettled {
+        if weight > size / 16 || holds_secret(&records) || self.unsettled() {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }

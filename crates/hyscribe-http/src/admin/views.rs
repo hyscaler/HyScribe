@@ -4,7 +4,8 @@
 //! their cookie and a list's `?mode=`, the welcome panel's
 //! `?welcome=`, the Quick Draft form's auto-draft, the Settings
 //! saves' notices, deleted once a screen shows them, and the Permalinks
-//! screen's rewrite rules. They are kept with the page, and
+//! screen's rewrite rules, and the sidebars the Widgets screen maps after a
+//! theme or plugin changed them. They are kept with the page, and
 //! `?mode=`'s with the redirect past a list's last page.
 
 use axum::http::StatusCode;
@@ -16,9 +17,10 @@ use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
+use hyscribe_admin::widgets::to_retrieve;
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
@@ -28,7 +30,7 @@ use tokio::runtime::Handle;
 use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
-use super::saves::update_post_meta;
+use super::saves::{Acting, update_post_meta};
 use super::{Admin, Preloads, failed, with_cookies};
 use crate::Site;
 use crate::login::{Names, cookie, is_ssl, php_cookie};
@@ -44,15 +46,19 @@ pub(super) struct View {
     settings: bool,
     /// Whether the view is the Permalinks screen's, which refreshes the rules.
     rules: bool,
-    /// Whether the view is the Plugins screen's, which keeps the plugins
-    /// recently active.
-    recent: bool,
+    /// The plugin files installed, where the view is the Plugins screen's,
+    /// which keeps the plugins recently active and deactivates the active
+    /// ones no plugin stands in for.
+    plugins: Option<Vec<String>>,
     /// The block editor's post, for a page whose preloads are all answered.
     editor: Option<Target>,
     /// Whether the view is the site editor's page, its preloads answered.
     site_editor: bool,
     /// The attachment whose edit screen takes the user's edit lock.
     lock: Option<u64>,
+    /// Whether the view is the Widgets screen's, whose sidebars
+    /// `retrieve_widgets()` stores.
+    widgets: bool,
 }
 
 /// The Settings screens, whose `options-head.php` shows a save's notices.
@@ -86,7 +92,15 @@ pub(super) fn plan(
     };
     // The lists read the settings before the header syncs them.
     let list = matches!(path, "/hs-admin/edit" | "/hs-admin/edit-comments");
-    let mode = get.get_str("mode").filter(|mode| list && !mode.is_empty());
+    // `edit.php` sends its own form back to the list before the list reads
+    // the mode.
+    let sent_back = path == "/hs-admin/edit"
+        && get
+            .get_str("_wp_http_referer")
+            .is_some_and(|referer| !referer.is_empty());
+    let mode = get
+        .get_str("mode")
+        .filter(|mode| list && !sent_back && !mode.is_empty());
     let synced = sync(&found, mode.map(Value::to_php_string).as_deref(), now);
     let read = synced
         .mode
@@ -117,12 +131,16 @@ pub(super) fn plan(
         draft: dashboard && needs_draft(admin),
         settings: updated && SETTINGS.contains(&path),
         rules: path == "/hs-admin/options-permalink",
-        recent: path == "/hs-admin/plugins",
+        plugins: (path == "/hs-admin/plugins").then(|| {
+            let (installed, _) = admin.site.installed_plugins(admin.reads.now);
+            installed.into_iter().map(|plugin| plugin.file).collect()
+        }),
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
         lock: (path == "/hs-admin/post")
             .then(|| free_attachment(admin, query))
             .flatten(),
+        widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
 }
 
@@ -204,10 +222,11 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         draft: needs_draft(admin),
         settings: false,
         rules: false,
-        recent: false,
+        plugins: None,
         editor: None,
         site_editor: false,
         lock: None,
+        widgets: false,
     }
 }
 
@@ -226,7 +245,7 @@ pub(super) async fn written<'w>(
         flush_rewrite_rules(&mut write).await?;
     }
     // `prepare_items()` runs before the header.
-    if view.recent && page {
+    if view.plugins.is_some() && page {
         super::saves::plugins::keep_recent(&mut write, ctx.now).await?;
     }
     // `post.php` takes the lock before its screen's header syncs the settings.
@@ -235,6 +254,10 @@ pub(super) async fn written<'w>(
         update_post_meta(&mut write, id, "_edit_lock", lock).await?;
     }
     save_settings(&mut write, ctx.user, &view.synced, (ctx.now, page)).await?;
+    // `plugins.php` validates once its header is printed.
+    if let Some(present) = view.plugins.as_deref().filter(|_| page) {
+        super::saves::plugins::validate_active(&mut write, present).await?;
+    }
     if let Some(shown) = view.welcome.filter(|_| page) {
         welcome(&mut write, ctx.user, shown).await?;
     }
@@ -305,6 +328,17 @@ async fn site_editor_written(
     write.commit().await.map(|()| styles).map_err(Error::from)
 }
 
+/// The Widgets screen's `retrieve_widgets()`, written from `write` and
+/// committed: the sidebars it leaves.
+async fn widgets_retrieved(
+    write: Result<Write<'_>, DbError>,
+    site: &dyn Acting,
+) -> Result<Vec<(Key, Value)>, Error> {
+    let mut write = write?;
+    let sidebars = super::saves::widgets::retrieve(&mut write, site).await?;
+    write.commit().await.map(|()| sidebars).map_err(Error::from)
+}
+
 /// The page `render` answers with the view's writes: the dashboard's
 /// first, as the page shows its auto-draft, the others' after it.
 pub(super) fn viewed(
@@ -351,6 +385,14 @@ pub(super) fn viewed(
             Err(err) => return failed(admin, err),
         }
     }
+    if view.widgets {
+        let viewed =
+            handle.block_on(async { widgets_retrieved(writer.begin().await, &*admin).await });
+        match viewed {
+            Ok(sidebars) => admin.widgets = Some(sidebars),
+            Err(err) => return failed(admin, err),
+        }
+    }
     let first = view
         .draft
         .then(|| handle.block_on(async { written(writer.begin().await, &ctx, &view, true).await }));
@@ -368,7 +410,7 @@ pub(super) fn viewed(
         || view.welcome.is_some()
         || view.settings
         || view.rules
-        || view.recent
+        || view.plugins.is_some()
         || view.lock.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.

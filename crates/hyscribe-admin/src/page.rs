@@ -148,6 +148,12 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
+    /// the media scripts it enqueued, set on `assets`, and the media
+    /// templates the footer prints; empty when none called it.
+    fn extension_media(&self, _assets: &mut Assets, _browser: &Browser) -> String {
+        String::new()
+    }
     /// The script modules of the entity actions and fields the user may use
     /// (`wp_get_all_registered_entity_action_modules()` and the fields'), in
     /// the order the editor script declares them.
@@ -444,6 +450,10 @@ pub struct Extras<'a> {
     /// What the screen prints after the footer scripts, in place of the
     /// emoji detection script it removes.
     pub footer: Option<&'a str>,
+    /// The screen's options and markup, made after the header's hooks have
+    /// run, as the screen's own file builds them after `admin-header.php`,
+    /// in place of the page's.
+    pub late: Option<&'a dyn Fn() -> (String, String)>,
 }
 
 /// [`admin_page`] with what `extras` adds.
@@ -453,6 +463,17 @@ pub fn admin_page_with(
     browser: &Browser,
     extras: &Extras,
 ) -> Option<String> {
+    let menu = page_menu(site, &page.screen)?;
+    Some(page_with_menu(site, page, browser, extras, menu))
+}
+
+/// The menu that admitted this screen, kept so its hooks run only once.
+pub(crate) struct PageMenu {
+    look: Look,
+    html: String,
+}
+
+pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu> {
     // A missing child of an embedded theme has its parent's `theme.json`.
     let parent = site.template() == site.active_theme().slug();
     let look = if has_block_theme(site) {
@@ -460,7 +481,17 @@ pub fn admin_page_with(
     } else {
         Look::Classic(parent)
     };
-    let menu = admin_menu(site, &page.screen, look)?;
+    let html = admin_menu(site, screen, look)?;
+    Some(PageMenu { look, html })
+}
+
+pub(crate) fn page_with_menu(
+    site: &dyn PageSite,
+    page: &Page,
+    browser: &Browser,
+    extras: &Extras,
+    PageMenu { look, html: menu }: PageMenu,
+) -> String {
     let urls: &dyn Urls = site;
     let scheme = scheme(&site.admin_color().unwrap_or_default());
     let mut assets = Assets::new();
@@ -479,6 +510,7 @@ pub fn admin_page_with(
     for (handle, data) in page.script_data {
         assets.set_script_data(handle, "data", Value::String(data.as_bytes().to_vec()));
     }
+    let media = site.extension_media(&mut assets, browser);
     for (handle, script) in page.script_after {
         let after = Value::Array(vec![(Key::Int(0), text(script))]);
         assets.set_script_data(handle, "after", after);
@@ -490,18 +522,35 @@ pub fn admin_page_with(
     if assets.is(true, "wp-editor", "enqueued") == Some(true) {
         assets.add_module_dependencies("wp-editor", &site.entity_modules());
     }
+    let suffix = hook_suffix(page);
     let mut out = head(site, page);
+    // The suffixed hooks come before the plain ones, where core prints.
+    out.extend(do_action_printing(
+        &format!("admin_print_styles-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     out.extend(assets.print_admin_styles(urls));
     match look {
         Look::Block => out.extend(site.font_faces(true)),
         Look::Classic(true) => out.extend(site.font_faces(false)),
         Look::Classic(false) => {}
     }
+    out.extend(do_action_printing(
+        &format!("admin_print_scripts-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     // `wp_page_reload_on_back_button_js()`, on the editors' screens.
     if matches!(page.screen.pagenow, "post.php" | "post-new.php") {
         out.extend(RELOAD.as_bytes());
     }
     out.extend(assets.print_head_scripts(urls));
+    out.extend(do_action_printing(
+        &format!("admin_head-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     // `wp_print_view_transitions_render_blocking_link()`, as the style it
     // follows has printed.
     out.extend(EXPECT_LINK.as_bytes());
@@ -541,7 +590,13 @@ pub fn admin_page_with(
     html.push_str("<div id=\"wpcontent\">\n\n\t\t");
     html.push_str(&admin_bar(site, browser, page.view));
     html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
-    html.push_str(&screen_meta(page));
+    let late = extras.late.map(|late| late());
+    let (options, content) = late
+        .as_ref()
+        .map_or((page.screen_options, page.content), |(options, content)| {
+            (options.as_str(), content.as_str())
+        });
+    html.push_str(&screen_meta(page, options));
     for hook in ["admin_notices", "all_admin_notices"] {
         html.push_str(&String::from_utf8_lossy(&do_action_printing(
             hook,
@@ -549,9 +604,9 @@ pub fn admin_page_with(
             Vec::new(),
         )));
     }
-    html.push_str(page.content);
-    html.push_str(&footer(site, (page, extras), &mut assets));
-    Some(clean_links(&html))
+    html.push_str(content);
+    html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
+    clean_links(&html)
 }
 
 /// The styles `wp_prefetch_admin_assets()` fetches ahead for the block
@@ -616,6 +671,11 @@ fn enqueue(
         if checked || style != "wp-auth-check" {
             assets.enqueue_style(style);
         }
+    }
+    // `edit-form-blocks.php` and the site editor's file fire it before
+    // `admin-header.php` does `admin_enqueue_scripts`.
+    if block_editor {
+        do_action("enqueue_block_editor_assets", &[]);
     }
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
@@ -868,12 +928,10 @@ fn body(
     let (branch, version) = version_classes(VERSION.trim());
     let cookie = site.settings_cookie();
     let setting = |name| user_setting(site, cookie.as_deref(), name);
-    // The filter's classes come first.
-    let mut classes = format!(
-        "{} {}",
-        extras.body_class,
-        admin_page_class(hook_suffix(page))
-    );
+    // The filter's classes come first: the screen's own, then what the
+    // extensions' `admin_body_class` callbacks make of them.
+    let filtered = apply_filters("admin_body_class", extras.body_class.to_string(), &[]);
+    let mut classes = format!("{filtered} {}", admin_page_class(hook_suffix(page)));
     classes = classes.trim_start().to_string();
     // `WP_Site_Health::admin_body_class()` comes first, as a filter's class.
     if page.id == "site-health" {
@@ -933,7 +991,7 @@ fn body(
 }
 
 /// `WP_Screen::render_screen_meta()`, with the screen's own options.
-fn screen_meta(page: &Page) -> String {
+fn screen_meta(page: &Page, screen_options: &str) -> String {
     let mut out = format!(
         "\t\t<div id=\"screen-meta\" class=\"metabox-prefs\">\n\n\t\t\t<div id=\"contextual-help-wrap\" class=\"{}\" tabindex=\"-1\" aria-label=\"Contextual Help Tab\">\n\t\t\t\t<div id=\"contextual-help-back\"></div>\n\t\t\t\t<div id=\"contextual-help-columns\">\n\t\t\t\t\t<div class=\"contextual-help-tabs\">\n\t\t\t\t\t\t<ul>\n\t\t\t\t\t\t",
         if page.sidebar.is_empty() {
@@ -972,13 +1030,13 @@ fn screen_meta(page: &Page) -> String {
         classes = "help-tab-content";
     }
     out.push_str("\t\t\t\t\t</div>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t");
-    out.push_str(page.screen_options);
+    out.push_str(screen_options);
     out.push_str("\t\t</div>\n\t\t");
-    if page.help.is_empty() && page.screen_options.is_empty() {
+    if page.help.is_empty() && screen_options.is_empty() {
         return out;
     }
     out.push_str("\t\t<div id=\"screen-meta-links\">\n\t\t");
-    if !page.screen_options.is_empty() {
+    if !screen_options.is_empty() {
         out.push_str("\t\t\t<div id=\"screen-options-link-wrap\" class=\"hide-if-no-js screen-meta-toggle\">\n\t\t\t<button type=\"button\" id=\"show-settings-link\" class=\"button button-compact show-settings\" aria-controls=\"screen-options-wrap\" aria-expanded=\"false\">Screen Options</button>\n\t\t\t</div>\n\t\t\t");
     }
     if !page.help.is_empty() {
@@ -990,7 +1048,11 @@ fn screen_meta(page: &Page) -> String {
 
 /// From the end of the screen's markup to `</html>`; `update_footer` names
 /// HyScribe's version (ADR 0008).
-fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut Assets) -> String {
+fn footer(
+    site: &dyn PageSite,
+    (page, extras): (&Page, &Extras),
+    (assets, media): (&mut Assets, &str),
+) -> String {
     let urls: &dyn Urls = site;
     let thanks = format!(
         "<span id=\"footer-thankyou\">Thank you for creating with HyScribe. HyScribe is developed and supported by <a href=\"https://hyscaler.com\">HyScaler</a>. Need help porting your site or plugins? <a href=\"{}\">Contact us</a>.</span>",
@@ -1009,6 +1071,7 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
     let footer = do_action_printing("admin_footer", &[&Vec::<u8>::new()], Vec::new());
     out.push_str(&String::from_utf8_lossy(&footer));
     out.push_str(page.admin_footer);
+    out.push_str(media);
     let login = site.login_url();
     let same_domain = login.starts_with(page.origin);
     let src = String::from_utf8_lossy(&add_query_arg(
@@ -1031,6 +1094,15 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
             "%login%",
             &String::from_utf8_lossy(&esc_url(login.as_bytes())),
         );
+    // `admin_print_footer_scripts-{$hook_suffix}` comes before the plain
+    // hook's callbacks, the auth check among them; `admin_footer-{$hook_suffix}`
+    // after them.
+    let suffix = hook_suffix(page);
+    out.push_str(&String::from_utf8_lossy(&do_action_printing(
+        &format!("admin_print_footer_scripts-{suffix}"),
+        &[],
+        Vec::new(),
+    )));
     if auth_checked(page) {
         out.push_str(&check);
         out.push('\t');
@@ -1040,8 +1112,9 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
         assets.enqueue_script(script);
     }
     let imports = assets.module_dependencies();
-    let (mut tail, a11y) =
+    let (modules, a11y) =
         admin_script_modules(&siteurl, &imports, extras.modules, extras.own_modules);
+    let mut tail = modules;
     for style in page.late_styles {
         assets.enqueue_style(style);
     }
@@ -1057,6 +1130,11 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
     }
     tail.extend(extras.footer.unwrap_or("").as_bytes());
     tail.extend(page.footer_scripts.as_bytes());
+    tail.extend(do_action_printing(
+        &format!("admin_footer-{suffix}"),
+        &[],
+        Vec::new(),
+    ));
     out.push_str(&String::from_utf8_lossy(&tail));
     out.push_str("\n<div class=\"clear\"></div></div><!-- wpwrap -->\n");
     out.push_str(&inline_script(

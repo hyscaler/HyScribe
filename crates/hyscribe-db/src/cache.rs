@@ -590,8 +590,10 @@ fn pending(path: &Path, stamp: Stamp) -> Option<Pending> {
             options.read(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, no_follow());
-            let mut file = options.open(path).ok()?;
-            file.read_exact(counts.as_flattened_mut()).ok()?;
+            options
+                .open(path)
+                .and_then(|mut file| file.read_exact(counts.as_flattened_mut()))
+                .ok()?;
         }
     }
     Some(counts)
@@ -651,15 +653,15 @@ fn write_stamp(path: &Path, last: &Stamp, counts: &Pending) -> Stamp {
     // making it fails.
     let _ = fs::remove_file(&temp);
     let made = dir.and_then(|()| stamp_options().create_new(true).open(&temp));
-    let mut file = made.ok()?;
-    if *counts != Pending::default() {
-        file.write_all(counts.as_flattened()).ok()?;
-    }
-    file.set_modified(modified).ok()?;
-    drop(file);
-    let version = stamp_of(&temp).ok()??;
-    fs::rename(&temp, path).ok()?;
-    Some(version)
+    let written = made.and_then(|mut file| {
+        let wrote = match *counts == Pending::default() {
+            true => Ok(()),
+            false => file.write_all(counts.as_flattened()),
+        };
+        wrote.and_then(|()| file.set_modified(modified))
+    });
+    let version = written.ok().and_then(|()| stamp_of(&temp).ok().flatten());
+    version.filter(|_| fs::rename(&temp, path).is_ok())
 }
 
 /// The cache state of one site.
@@ -835,8 +837,8 @@ impl Site {
     /// commit's outstanding counts can be overwritten unseen.
     fn publish(&self, path: &Path, changes: &Changes, mark: Mark) -> Option<()> {
         let mut seen = lock(&self.stamp);
-        let turn = writers_turn(path)?;
-        let last = stamp_of(path).ok()?;
+        let (turn, last) =
+            writers_turn(path).and_then(|turn| stamp_of(path).ok().map(|last| (turn, last)))?;
         let now = millis((self.settings().wall)());
         // A stamp that cannot be told is replaced by one that holds every
         // table for a while, so the site heals by itself.
@@ -852,7 +854,7 @@ impl Site {
                 *held = match mark {
                     // A hold that has run out starts again at 1.
                     Mark::Sending => match end_of(held) > now {
-                        true => entry(n.checked_add(1)?, now + HOLD),
+                        true => entry(n.saturating_add(1), now + HOLD),
                         false => entry(1, now + HOLD),
                     },
                     // Zero when the stamp was deleted meanwhile: the new

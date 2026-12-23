@@ -819,3 +819,27 @@ fn bulk_actions_are_asked_once_and_may_be_grouped() {
         "{kept}"
     );
 }
+
+/// Where the primary column is another one, the title's cell has no row
+/// actions: they follow the primary column.
+#[test]
+fn the_title_without_the_primary_column_has_no_row_actions() {
+    let site = Role("administrator");
+    let kind = kind(r#"{"show_ui":true}"#, Vec::new());
+    let printed = with(&[("list_table_primary_column", r#""date""#)], || {
+        let listed = columns(&kind, "", false);
+        row(
+            &site,
+            (&kind, &item()),
+            (&listed, &[]),
+            "",
+            false,
+            Level::Flat(0),
+        )
+    });
+    assert!(printed.contains("title column-title"), "{printed}");
+    assert!(printed.contains("column-primary"), "{printed}");
+    let title = &printed[printed.find("column-title").unwrap()..];
+    let title = &title[..title.find("</th>").unwrap()];
+    assert!(!title.contains("row-actions"), "{title}");
+}

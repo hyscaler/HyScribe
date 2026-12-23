@@ -123,7 +123,12 @@ async fn the_extension_s_lists_are_php_s() {
         assert_eq!(page.contains("Blue Shirt"), shown, "{query}");
         assert!(!page.contains("Red Hat"), "{query}");
     }
-    for query in ["ext_product_cat=shirts,summer", "ext_product_cat=a%2Fb"] {
+    for query in [
+        "ext_product_cat=shirts,summer",
+        "ext_product_cat=a%2Fb",
+        "ext_product_cat=%FF",
+        "taxonomy=%FF",
+    ] {
         let uri = format!("/hs-admin/edit?post_type=ext_product&{query}");
         assert_eq!(live(&site, &uri, &cookies).await.status(), 501, "{query}");
     }

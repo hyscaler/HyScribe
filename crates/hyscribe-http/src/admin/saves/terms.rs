@@ -53,24 +53,25 @@ fn written(
     own: &[TaxonomyScreen],
     post_type: Option<&str>,
 ) -> Result<(Written, Listed), Error> {
-    let listed = Listed::for_screen(name, own, post_type)
-        .ok_or(Error::Unported("the terms of this taxonomy"))?;
     let taxonomy = match name {
-        b"category" => Written::Core(Taxonomy::Category),
-        b"post_tag" => Written::Core(Taxonomy::PostTag),
-        _ => {
-            let screen = own.iter().find(|screen| screen.name.as_bytes() == name);
-            let screen = screen.ok_or(Error::Unported("the terms of this taxonomy"))?;
-            Written::Own(Registered {
-                name: screen.name.clone(),
-                hierarchical: screen.hierarchical,
-                object_types: screen.object_types.clone(),
-                default_term: screen.default_term,
-                counter: screen.counter.clone(),
-            })
-        }
+        b"category" => Some(Written::Core(Taxonomy::Category)),
+        b"post_tag" => Some(Written::Core(Taxonomy::PostTag)),
+        _ => own
+            .iter()
+            .find(|screen| screen.name.as_bytes() == name)
+            .map(|screen| {
+                Written::Own(Registered {
+                    name: screen.name.clone(),
+                    hierarchical: screen.hierarchical,
+                    object_types: screen.object_types.clone(),
+                    default_term: screen.default_term,
+                    counter: screen.counter.clone(),
+                })
+            }),
     };
-    Ok((taxonomy, listed))
+    taxonomy
+        .zip(Listed::for_screen(name, own, post_type))
+        .ok_or(Error::Unported("the terms of this taxonomy"))
 }
 
 /// The term fields of `$_POST`, as `wp_insert_term()` and
@@ -309,8 +310,8 @@ fn posted_taxonomy(asked: &Asked) -> Result<Vec<u8>, Error> {
 
 /// The post type of the terms table whose row Ajax returns.
 fn row_type<'a>(asked: &'a Asked) -> Option<&'a str> {
-    let name = asked.request("post_type")?.as_bytes()?;
-    std::str::from_utf8(name).ok()
+    let name = asked.request("post_type").and_then(Value::as_bytes);
+    name.and_then(|name| std::str::from_utf8(name).ok())
 }
 
 /// `wp_ajax_add_tag()`: the term of the list's form added, answered with

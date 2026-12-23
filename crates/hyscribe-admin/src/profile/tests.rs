@@ -464,3 +464,81 @@ fn a_refused_add_user_shows_its_errors() {
     };
     assert_eq!(fragments(&page, &marks), php);
 }
+
+/// A refused save shows the fields only when the create button sent them;
+/// a role left empty is the default one, and the notification box follows
+/// what was posted.
+#[test]
+fn a_refused_add_user_keeps_what_the_button_sent() {
+    let role = Role("administrator");
+    let path = "/hs-admin/user-new";
+    let (site, canonical) = (role.site(), format!("{SITE}{path}"));
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let messages = ["Wrong.".to_string()];
+    let shown = |body: &str| {
+        let post = parse_str(body.as_bytes());
+        let refused = Some((&messages[..], post.as_array().unwrap()));
+        let Answer::Page(page) = crate::user_new::user_new(&role, (None, None), &request, refused)
+        else {
+            panic!("no page");
+        };
+        page
+    };
+    let notifies = |page: &str| {
+        let (_, after) = page.split_once("name=\"send_user_notification\"").unwrap();
+        after
+            .split_once("/>")
+            .unwrap()
+            .0
+            .contains("checked='checked'")
+    };
+    let other = shown("user_login=bob&role=editor");
+    assert!(other.contains("<p>Wrong.</p>"), "{other}");
+    assert!(!other.contains("value=\"bob\""), "{other}");
+    assert!(notifies(&other), "{other}");
+    let kept = shown("createuser=Add&user_login=bob&role=");
+    assert!(kept.contains("value=\"bob\""), "{kept}");
+    assert!(!notifies(&kept), "{kept}");
+}
+
+/// A refused save is shown again for the user and referer it posted, with
+/// its messages in one notice; one that posted no referer has none.
+#[test]
+fn a_refused_edit_is_shown_for_what_it_posted() {
+    let role = Role("u3x22:administrator");
+    let path = "/hs-admin/user-edit";
+    let (site, canonical) = (role.site(), format!("{SITE}{path}"));
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let shown = |refusal: Refusal, user_id: Option<&str>| {
+        let args = EditArgs {
+            user_id: user_id.map(Into::into),
+            refusal: Some(refusal),
+            ..EditArgs::default()
+        };
+        let Answer::Page(page) = user_edit(&role, &args, &request).unwrap() else {
+            panic!("no page");
+        };
+        page
+    };
+    let refusal = |user_id: Option<&str>, referer: Option<&str>| Refusal {
+        user_id: user_id.map(Into::into),
+        referer: referer.map(Into::into),
+        messages: vec!["First.".into(), "Second.".into()],
+    };
+    let page = shown(refusal(Some("601"), Some("/wp-admin/users.php")), None);
+    assert!(page.contains("<p>First.</p>\n<p>Second.</p>"), "{page}");
+    assert!(
+        page.contains("name=\"user_id\" id=\"user_id\" value=\"601\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"wp_http_referer\" value=\"/hs-admin/users\""),
+        "{page}"
+    );
+    let page = shown(refusal(Some("601"), None), Some("1"));
+    assert!(
+        page.contains("name=\"user_id\" id=\"user_id\" value=\"601\""),
+        "{page}"
+    );
+    assert!(!page.contains("name=\"wp_http_referer\""), "{page}");
+}

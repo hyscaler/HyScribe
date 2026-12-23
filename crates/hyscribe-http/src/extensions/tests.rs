@@ -1122,6 +1122,7 @@ fn what_is_not_served_yet() {
     assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
     let removed = live.remove_post(1, &own, Removal::Trash);
     assert_eq!(removed, unserved.clone().map(|()| false));
+    assert_eq!(live.untrash_page(1), unserved.clone().map(|()| false));
     let message = Message {
         to: Vec::new(),
         subject: String::new(),

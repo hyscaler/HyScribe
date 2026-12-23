@@ -2030,6 +2030,12 @@ fn registered_post_statuses_are_counted_and_named() {
         statuses(MAX_POST_STATUSES + 1),
         Err("[post_statuses] registers names at most 16 statuses".into())
     );
+    let mut bad = grants();
+    bad.post_statuses = ["Ext".to_string()].into();
+    assert_eq!(
+        bad.check(),
+        Err("[post_statuses] registers Ext is not a status name: at most 20 of a-z, 0-9, _ and -, and not one of core's".into())
+    );
     for name in ["ext-hold", "ext_hold9", "a"] {
         assert!(post_status_name(name), "{name}");
     }

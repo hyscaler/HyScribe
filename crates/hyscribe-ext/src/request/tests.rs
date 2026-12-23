@@ -419,6 +419,23 @@ fn a_name_registered_by_two_extensions_keeps_the_last() {
     );
 }
 
+/// A taxonomy object reads `hierarchical` with PHP's truthiness.
+#[test]
+fn a_taxonomy_object_reads_hierarchical_as_php_truthiness() {
+    for (given, expected) in [(Value::Bool(false), false), (Value::Bool(true), true)] {
+        let registered = Taxonomy {
+            name: "ext_kind".into(),
+            object_types: vec!["ext_item".into()],
+            args: Value::Array(vec![(Key::String(b"hierarchical".to_vec()), given)]),
+        };
+        let Value::Object { properties, .. } = wp_taxonomy(&registered) else {
+            panic!("a taxonomy object");
+        };
+        let hierarchical = hyscribe_phpser::lookup(&properties, "hierarchical");
+        assert_eq!(hierarchical, Some(&Value::Bool(expected)));
+    }
+}
+
 /// What the test extension is told of `args` on `hook`, loaded with `grants`:
 /// its `ext_echo` callback answers its first argument, none when not called.
 fn told(grants: crate::Grants, hook: &str, first: Value, rest: &[Value]) -> Option<Value> {

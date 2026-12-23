@@ -1570,6 +1570,31 @@ async fn posts_that_are_not_there_or_already_done_write_nothing() {
     assert_eq!(done.unwrap(), [false, false, false, false, true, false]);
 }
 
+/// Only a page may be untrashed through the page write, to a draft.
+#[tokio::test]
+async fn only_a_page_is_untrashed_through_the_page_write() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let answers = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            post_type: "page".into(),
+            ..oracle_post("publish")
+        };
+        let id = wp_insert_post(w, ctx, args).await?;
+        assert!(wp_trash_post(w, ctx, id).await?);
+        let wrong_type = wp_untrash_page(w, ctx, 1).await;
+        let missing = wp_untrash_page(w, ctx, MISSING).await?;
+        let restored = wp_untrash_page(w, ctx, id).await?;
+        let status = w.post(id).await?.unwrap().status;
+        Ok((wrong_type, missing, restored, status))
+    })
+    .await
+    .unwrap();
+    assert!(invalid(answers.0, "invalid_post_type"));
+    assert!(!answers.1);
+    assert!(answers.2);
+    assert_eq!(answers.3, "draft");
+}
+
 #[tokio::test]
 async fn odd_stored_values_are_read_as_php_reads_them() {
     let _one = ONE_AT_A_TIME.lock().await;

@@ -107,6 +107,9 @@ fn types_read_as_register_post_type_sets_them() {
         let refused = PostType::registered("ext_item", &args(unported));
         assert!(matches!(refused, Err(Error::Unported(_))), "{unported}");
     }
+    let held = plain.with_statuses(vec!["ext_hold".into()]);
+    assert!(held.serves("ext_hold"));
+    assert!(!held.serves("private"));
 }
 
 /// Runs `f` on the fixture as the administrator, rolled back.

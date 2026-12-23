@@ -758,11 +758,18 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
                 .await
                 .unwrap();
             assert_eq!(again, ids);
+            write.set_term_count(ids[0], 9).await.unwrap();
             wp_update_post_term_count(write, &plain, &ids)
                 .await
                 .unwrap();
             let posts = write.term_post_count(ids[0], &["publish"], &["post"]);
             assert_eq!(posts.await.unwrap(), 1);
+            let stored = write
+                .term_by_name("ext_kind", "Red")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.count, 1);
         })
         .await;
     })

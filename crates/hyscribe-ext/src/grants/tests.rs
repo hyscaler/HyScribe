@@ -1257,3 +1257,20 @@ fn the_recurrences_and_cron_hooks_of_a_grant() {
     assert!(hooks.iter().any(|hook| *hook == "map_meta_cap"));
     assert!(!hooks.iter().any(|hook| *hook == "the_content"));
 }
+
+/// A manifest adds at most `MAX_SCHEDULES` recurrences: that many pass, one
+/// more is refused.
+#[test]
+fn the_recurrences_a_manifest_adds_are_bounded() {
+    let with = |count: usize| Grants {
+        schedules: (0..count).map(|at| format!("every_{at}=60")).collect(),
+        ..Grants::default()
+    };
+    assert_eq!(with(MAX_SCHEDULES).check_cron(), Ok(()));
+    assert_eq!(
+        with(MAX_SCHEDULES + 1).check_cron(),
+        Err(format!(
+            "[hooks] schedules names more than {MAX_SCHEDULES} recurrences"
+        ))
+    );
+}

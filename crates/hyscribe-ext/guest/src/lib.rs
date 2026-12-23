@@ -284,7 +284,23 @@ fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
 
 /// `ext_tally`'s `update_count_callback`: core's count of the posts.
 fn tally(args: Vec<Value>) -> Answer {
+    i18n::translate("tallied");
     let ids = handed(&args);
+    // The taxonomy object it was handed, as JSON.
+    if switched().as_deref() == Some("object") {
+        let object = match args.get(1) {
+            Some(Value::Json(object)) => object.clone(),
+            _ => String::new(),
+        };
+        options::add("ext_locale", &Value::Text(object), None).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    // The one term it was handed, counted three times over.
+    if switched().as_deref() == Some("repeat") {
+        let first = ids.first().copied().unwrap_or_default();
+        terms::count_posts("ext_tally", &[first, first, first]).map_err(why)?;
+        return Ok(Value::Null);
+    }
     // A term it was not handed, and another taxonomy's, as its callback must not count.
     if switched().as_deref() == Some("stray") {
         let strays = [
@@ -304,6 +320,7 @@ fn tally(args: Vec<Value>) -> Answer {
 /// `ext_tally_set`'s `update_count_callback`: a count of its own, as
 /// WooCommerce writes its recounted totals.
 fn tally_set(args: Vec<Value>) -> Answer {
+    i18n::translate("set");
     let ids = handed(&args);
     for id in &ids {
         terms::set_count("ext_tally_set", *id, 7).map_err(why)?;
@@ -5169,6 +5186,10 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"meta_query":[{"key":5}]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":"x"}"#)),
         &ids(raw_query::posts(r#"{"meta_key":"_thumbnail_id"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"ext_hold"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":["publish","ext_closed"]}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"publish,ext_hold"}"#)),
+        &ids(raw_query::posts(r#"{"post_status":"publish"}"#)),
         &post(1),
         &post(3),
         &post(9),

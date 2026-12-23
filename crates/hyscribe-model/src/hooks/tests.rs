@@ -763,3 +763,54 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(answer, Value::Int(7));
     });
 }
+
+/// Runs the callback `yes` and no other, and notes what it was handed.
+struct Counting(Mutex<Vec<String>>);
+
+impl Dispatch for Counting {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
+        if let Ok(mut told) = self.0.lock() {
+            told.push(format!("{taxonomy} {callback} {tt_ids:?}"));
+        }
+        callback == "yes"
+    }
+}
+
+#[test]
+fn a_count_callback_runs_where_the_dispatcher_runs_it() {
+    let counting = Arc::new(Counting(Mutex::new(Vec::new())));
+    let dispatch: Arc<dyn Dispatch> = counting.clone();
+    assert!(!term_count("ext_kind", "yes", &[1]));
+    assert!(maybe(Some(&dispatch), || term_count(
+        "ext_kind",
+        "yes",
+        &[4, 5]
+    )));
+    assert!(!maybe(Some(&dispatch), || term_count(
+        "ext_kind",
+        "no",
+        &[6]
+    )));
+    let told = counting
+        .0
+        .lock()
+        .map(|told| told.clone())
+        .unwrap_or_default();
+    assert_eq!(told, ["ext_kind yes [4, 5]", "ext_kind no [6]"]);
+}
+
+#[test]
+fn a_dispatcher_with_no_count_callback_runs_none() {
+    let (_, dispatch) = fixed(Value::Null);
+    assert!(!dispatch.term_count("ext_kind", "yes", &[1]));
+}

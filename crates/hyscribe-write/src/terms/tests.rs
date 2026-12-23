@@ -691,8 +691,31 @@ impl hyscribe_model::hooks::Dispatch for Counts {
     fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
         let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
         seen.push(format!("{taxonomy} {callback} {}", tt_ids.len()));
-        true
+        callback != "ext_faults"
     }
+}
+
+/// A count callback that does not run to its end fails the assignment, so
+/// its relationship is not committed with a stale count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_callback_that_faults_fails_the_write() {
+    let seen = std::sync::Arc::new(Counts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen;
+    rolled_back(async |write| {
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            let faulty = Registered {
+                name: "ext_kind".into(),
+                hierarchical: false,
+                object_types: vec!["post".into()],
+                counter: Some("ext_faults".into()),
+            };
+            let red = [TermRef::Text(b"Red")];
+            let set = wp_set_object_terms(write, 1, &red, &faulty, false).await;
+            assert!(matches!(set, Err(TermError::Unported(_))), "{set:?}");
+        })
+        .await;
+    })
+    .await;
 }
 
 /// A taxonomy with a count callback of its own has it run in place of core's

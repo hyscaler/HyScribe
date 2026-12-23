@@ -2038,6 +2038,48 @@ async fn rare_values_are_kept_as_php_keeps_them() {
 }
 
 #[tokio::test]
+async fn untrash_restores_only_the_posts_own_post_trashed_comments() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let comment_of = |post_id, approved: &str| CommentFields {
+        post_id,
+        author: Vec::new(),
+        author_email: Vec::new(),
+        author_url: Vec::new(),
+        author_ip: Vec::new(),
+        date: "2026-01-01 00:00:00".into(),
+        date_gmt: "2026-01-01 00:00:00".into(),
+        content: b"A comment.".to_vec(),
+        karma: 0,
+        approved: approved.into(),
+        agent: Vec::new(),
+        comment_type: "comment".into(),
+        parent: 0,
+        user_id: 0,
+    };
+    let seen = rolled_back(async |w, ctx| {
+        let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let other = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let own = w.insert_comment(&comment_of(id, "1")).await?;
+        let foreign = w.insert_comment(&comment_of(other, "1")).await?;
+        wp_trash_post(w, ctx, id).await?;
+        // A comment moderated while the post was trashed is not post-trashed.
+        let moderated = w.insert_comment(&comment_of(id, "spam")).await?;
+        let list =
+            format!("a:3:{{i:{own};s:1:\"1\";i:{foreign};s:4:\"spam\";i:{moderated};s:1:\"1\";}}");
+        let forged = hyscribe_phpser::unserialize(list.as_bytes()).unwrap_or_default();
+        let key = "_wp_trash_meta_comments_status";
+        let none = Value::Null;
+        update_metadata(w, Meta::Post, id, key, &forged, &none).await?;
+        wp_untrash_post(w, ctx, id, false).await?;
+        let mut seen = w.post_comments(id).await?;
+        seen.extend(w.post_comments(other).await?);
+        Ok(seen.into_iter().map(|(_, s)| s).collect::<Vec<_>>())
+    })
+    .await;
+    assert_eq!(seen.unwrap(), ["1", "spam", "1"]);
+}
+
+#[tokio::test]
 async fn long_encoded_slugs_are_cut_on_a_character() {
     let _one = ONE_AT_A_TIME.lock().await;
     let encoded = |prefix: &str| PostArgs {

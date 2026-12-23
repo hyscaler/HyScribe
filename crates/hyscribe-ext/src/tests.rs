@@ -1525,6 +1525,8 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
+    let unserved =
+        r#"Err(SdkError::Failed("a query by a status an extension registered is not served"))"#;
     let expected = [
         "Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -1539,6 +1541,10 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
         r#"Err(SdkError::Invalid("a meta key is a string"))"#,
         "Ok(([1, 2], 3, 1))",
+        "Ok(([1, 2], 3, 1))",
+        unserved,
+        unserved,
+        unserved,
         "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,

@@ -49,14 +49,39 @@ pub(crate) async fn update_term_count(
     post_count(write, tt_ids, Taxonomy::counted(taxonomy)).await
 }
 
+/// Why a count failed: the database, or an `update_count_callback` that did
+/// not run to its end, which fails the write as PHP's fatal error does.
+#[derive(Debug)]
+pub(crate) enum CountError {
+    Db(DbError),
+    Callback,
+}
+
+impl From<DbError> for CountError {
+    fn from(err: DbError) -> CountError {
+        CountError::Db(err)
+    }
+}
+
+impl From<CountError> for TermError {
+    fn from(err: CountError) -> TermError {
+        match err {
+            CountError::Db(err) => TermError::Db(err),
+            CountError::Callback => TermError::Unported(CALLBACK_FAILED),
+        }
+    }
+}
+
+const CALLBACK_FAILED: &str = "an update_count_callback that did not run";
+
 /// `wp_update_term_count()` of an extension's taxonomy, for the terms a
 /// post's status change counts.
 pub(crate) async fn update_registered_term_count(
     write: &mut Write<'_>,
     tt_ids: &[u64],
     taxonomy: &Registered,
-) -> Result<(), DbError> {
-    count(write, tt_ids, TaxonomyRef::from(taxonomy)).await
+) -> Result<(), TermError> {
+    Ok(count(write, tt_ids, TaxonomyRef::from(taxonomy)).await?)
 }
 
 /// `wp_update_term_count_now( $tt_ids, $taxonomy )`: the extension's
@@ -66,7 +91,7 @@ async fn count(
     write: &mut Write<'_>,
     tt_ids: &[u64],
     taxonomy: TaxonomyRef<'_>,
-) -> Result<(), DbError> {
+) -> Result<(), CountError> {
     // `wp_update_term_count()` counts nothing for no terms.
     if tt_ids.is_empty() {
         return Ok(());
@@ -77,10 +102,12 @@ async fn count(
         ..
     }) = taxonomy
     {
-        count_callback(write, (name, callback), tt_ids);
-        return Ok(());
+        return match count_callback(write, (name, callback), tt_ids) {
+            true => Ok(()),
+            false => Err(CountError::Callback),
+        };
     }
-    post_count(write, tt_ids, &taxonomy.counted()).await
+    Ok(post_count(write, tt_ids, &taxonomy.counted()).await?)
 }
 
 /// `_update_post_term_count( $tt_ids, $taxonomy )` of an extension's

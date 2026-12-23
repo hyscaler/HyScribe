@@ -1182,35 +1182,32 @@ impl Shared {
     }
 
     /// `call_user_func( $taxonomy->update_count_callback, $terms, $taxonomy )`:
-    /// the first callback on `callback` of the extension that registered
-    /// `taxonomy`, in an instance of its own, so it runs also while the
-    /// extension is in the call that counts. Whether it ran.
+    /// the first callback on `callback` of the running extension that
+    /// registered `taxonomy` last, as PHP keeps the latest registration, in
+    /// an instance of its own, so it runs also while the extension is in the
+    /// call that counts. Whether it ran.
     pub(crate) fn count_terms(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
-        let owner = self.extensions.list.iter().enumerate();
-        let owner = owner.into_iter().find(|(_, extension)| {
-            let registered = &extension.registered;
-            registered.taxonomies.iter().any(|t| t.name == taxonomy)
+        let owner = self.extensions.list.iter().enumerate().rev();
+        let owner = owner.filter(|(_, extension)| !extension.disabled());
+        let mut owner = owner.filter_map(|(ext, extension)| {
+            let registered = extension.registered.taxonomies.iter();
+            let found = registered.into_iter().find(|t| t.name == taxonomy);
+            found.map(|found| (ext, extension, found))
         });
-        let hook = owner.and_then(|(ext, extension)| {
+        let hook = owner.next().and_then(|(ext, extension, registered)| {
             let hooks = extension.registered.hooks.iter();
             let hook = hooks.filter(|hook| hook.action && hook.hook == callback);
             hook.min_by_key(|hook| hook.priority)
-                .map(|hook| (ext, hook))
+                .map(|hook| (ext, hook, registered))
         });
-        let Some((ext, hook)) = hook else {
+        let Some((ext, hook, registered)) = hook else {
             return false;
         };
-        let text = |text: &str| Value::String(text.as_bytes().to_vec());
         let ids = tt_ids.iter().zip(0..);
         let ids = ids.map(|(id, n)| (Key::Int(n), Value::Int(id.cast_signed())));
-        let properties = [("name", text(taxonomy))];
-        let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
-        let taxonomy_object = Value::Object {
-            class: b"WP_Taxonomy".to_vec(),
-            properties: properties.into(),
-        };
+        let taxonomy_object = wp_taxonomy(registered);
         let args = [Value::Array(ids.collect()), taxonomy_object];
-        *lock(&self.counting) = Some((ext, taxonomy.to_string(), tt_ids.to_vec()));
+        let outer = lock(&self.counting).replace((ext, taxonomy.to_string(), tt_ids.to_vec()));
         let answer = self.call_in(
             &self.counters,
             (ext, hook.callback),
@@ -1218,7 +1215,7 @@ impl Shared {
             &args,
             Registered::Other,
         );
-        *lock(&self.counting) = None;
+        *lock(&self.counting) = outer;
         answer.is_some()
     }
 
@@ -1493,3 +1490,36 @@ fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
 
 #[cfg(test)]
 mod tests;
+
+/// The `WP_Taxonomy` a count callback is handed: the arguments the taxonomy
+/// was registered with, and its `name`, `object_type` and `hierarchical`.
+fn wp_taxonomy(registered: &Taxonomy) -> Value {
+    let given = registered.args.as_array().unwrap_or_default();
+    let named = |key: &Key| matches!(key, Key::String(key) if [&b"name"[..], b"object_type", b"hierarchical"].contains(&key.as_slice()));
+    let mut properties: Vec<(Key, Value)> = given
+        .iter()
+        .filter(|(key, _)| !named(key))
+        .cloned()
+        .collect();
+    let hierarchical = given.iter().any(|(key, value)| {
+        matches!(key, Key::String(key) if key == b"hierarchical") && !value.is_empty()
+    });
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let types = registered.object_types.iter().zip(0..);
+    let types = types.map(|(name, n)| (Key::Int(n), text(name)));
+    properties.extend([
+        (Key::String("name".into()), text(&registered.name)),
+        (
+            Key::String("object_type".into()),
+            Value::Array(types.collect()),
+        ),
+        (
+            Key::String("hierarchical".into()),
+            Value::Bool(hierarchical),
+        ),
+    ]);
+    Value::Object {
+        class: b"WP_Taxonomy".to_vec(),
+        properties,
+    }
+}

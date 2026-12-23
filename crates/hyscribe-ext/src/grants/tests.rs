@@ -1400,3 +1400,25 @@ fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
     }
     assert!(count > 100, "{count}");
 }
+
+#[test]
+fn registered_post_statuses_are_counted_and_named() {
+    let statuses = |count: usize| {
+        let mut named = grants();
+        named.post_statuses = (0..count).map(|n| format!("ext_s{n}")).collect();
+        named.check()
+    };
+    assert_eq!(statuses(MAX_POST_STATUSES), Ok(()));
+    assert_eq!(
+        statuses(MAX_POST_STATUSES + 1),
+        Err("[post_statuses] registers names at most 16 statuses".into())
+    );
+    for name in ["ext-hold", "ext_hold9", "a"] {
+        assert!(post_status_name(name), "{name}");
+    }
+    for name in [
+        "", "Ext", "ext hold", "ext.hold", "ext?hold", "ext+hold", "publish",
+    ] {
+        assert!(!post_status_name(name), "{name}");
+    }
+}

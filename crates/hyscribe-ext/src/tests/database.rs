@@ -617,6 +617,65 @@ fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
     assert!(!request.term_count("ext_tally", "ext_other", &[5]));
     assert!(!request.term_count("ext_cat", "ext_tally_count", &[5]));
     assert!(!request.term_count("nothing", "ext_tally_count", &[5]));
+    // Only the two calls above entered a callback of the extension.
+    let entered = |tag: &str| site.logged().iter().filter(|line| *line == tag).count();
+    assert_eq!(entered("ext:tallied"), 1);
+    assert_eq!(entered("ext:set"), 1);
+    Ok(())
+}
+
+/// A term handed to the count callback is counted once, however often the
+/// callback passes it.
+#[test]
+fn a_count_callback_counts_a_term_once() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "repeat");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let counts: Vec<String> = site
+        .logged()
+        .into_iter()
+        .filter(|call| call.starts_with("Count"))
+        .collect();
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert!(counts[0].ends_with(", [5])"), "{counts:?}");
+    Ok(())
+}
+
+/// The callback is handed the registered taxonomy: its name, post types and
+/// whether it is hierarchical, with the arguments it was registered with.
+#[test]
+fn a_count_callback_is_handed_the_registered_taxonomy() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "object");
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let expected = r#"{"update_count_callback":"ext_tally_count","name":"ext_tally","object_type":["ext_note"],"hierarchical":false}"#;
+    assert_eq!(site.option("ext_locale"), Some(text(expected)));
+    Ok(())
+}
+
+/// The latest registration of a taxonomy owns its counts, as PHP keeps the
+/// latest, and a disabled extension owns none.
+#[test]
+fn the_latest_registration_of_a_taxonomy_counts_it() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let entered = |who: &str| site.logged().contains(&format!("{who}:tallied"));
+    assert!(entered("ext-b") && !entered("ext"));
+    let later = &loaded.extensions.list[1];
+    later
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(request.term_count("ext_tally", "ext_tally_count", &[5]));
+    assert!(entered("ext"));
     Ok(())
 }
 

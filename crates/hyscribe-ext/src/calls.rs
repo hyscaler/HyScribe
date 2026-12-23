@@ -5,6 +5,7 @@
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -1188,9 +1189,41 @@ fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// The statuses a query's `post_status` names, as `parse_query()` splits
+/// them: a list, or a comma separated text.
+fn queried_statuses(args: &Value) -> Vec<Vec<u8>> {
+    match lookup(args.as_array().unwrap_or_default(), "post_status") {
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|(_, status)| status.to_php_string())
+            .collect(),
+        Some(status) => status
+            .to_php_string()
+            .split(|byte| *byte == b',')
+            .map(<[u8]>::to_vec)
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Refuses a query by a status an extension registered, which the host
+/// would read as any status: it answers none of them yet.
+fn extension_statuses(shared: &Shared, args: &Value) -> Result<(), SdkError> {
+    let queried = queried_statuses(args);
+    let all = shared.extensions.list.iter();
+    let mut registered = all.flat_map(|extension| extension.post_statuses());
+    match registered.any(|(name, _)| queried.contains(&name.as_bytes().to_vec())) {
+        true => Err(SdkError::Failed(
+            "a query by a status an extension registered is not served".into(),
+        )),
+        false => Ok(()),
+    }
+}
+
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let site = state.site()?;
     let args = json(args)?;
+    extension_statuses(&state.live()?.1, &args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
     }
@@ -1918,15 +1951,15 @@ fn set_object_terms(
 
 /// The term taxonomy IDs `update_count_callback` of `taxonomy` was handed,
 /// while it runs: the only terms its counts may be of.
-fn counting(state: &State, taxonomy: &str, tt_ids: &[u64]) -> Result<(), SdkError> {
+fn counting(state: &State, taxonomy: &str, tt_ids: &[u64]) -> Result<OwnTaxonomy, SdkError> {
     let (_, shared, me) = state.live()?;
-    own_taxonomy(state, (&shared, me), taxonomy)?;
+    let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
     let running = shared.counting();
     let handed = running.is_some_and(|(owner, name, handed)| {
         owner == me && name == taxonomy && tt_ids.iter().all(|id| handed.contains(id))
     });
     match handed {
-        true => Ok(()),
+        true => Ok(own),
         false => Err(SdkError::Denied(
             "counts are written by the taxonomy's own update_count_callback, of the terms it was given"
                 .into(),
@@ -1940,9 +1973,8 @@ fn write_counts(
     (taxonomy, tt_ids): (&str, &[u64]),
     call: impl FnOnce(OwnTaxonomy) -> TermCall,
 ) -> Result<(), SdkError> {
-    counting(state, taxonomy, tt_ids)?;
-    let (site, shared, me) = state.live()?;
-    let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
+    let own = counting(state, taxonomy, tt_ids)?;
+    let site = state.site()?;
     wrote(state);
     let counted = site.write_terms(&call(own)).map_err(failed)?;
     termed(counted, |counted| {
@@ -1954,6 +1986,10 @@ fn write_counts(
 /// `_update_post_term_count( $terms, $taxonomy )`, which a count callback
 /// of the extension's own may run for the terms it was given.
 fn count_posts(state: &State, (taxonomy, tt_ids): (String, Vec<u64>)) -> Result<(), SdkError> {
+    // A term counted twice is counted once: the list is at most as long as
+    // the one the callback was handed.
+    let mut seen = BTreeSet::new();
+    let tt_ids: Vec<u64> = tt_ids.into_iter().filter(|id| seen.insert(*id)).collect();
     let counts = |own| TermCall::Count(own, tt_ids.clone());
     write_counts(state, (&taxonomy, &tt_ids), counts)
 }
@@ -4306,8 +4342,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
             func_wrap "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
-            func_wrap "count-posts" => |cx: Cx<'_>, args| answer(count_posts(cx.data(), args)),
-            func_wrap "set-count" => |cx: Cx<'_>, args| answer(set_count(cx.data(), args)),
+            func_wrap "count-posts" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| count_posts(state, args)).map(|counted| (counted,)),
+            func_wrap "set-count" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| set_count(state, args)).map(|counted| (counted,)),
         }),
         interface!(linker, "transactions", 7, {
             func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),

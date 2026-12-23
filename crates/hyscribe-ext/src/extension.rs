@@ -151,9 +151,32 @@ pub struct Rule {
     pub top: bool,
 }
 
+/// `add_rewrite_endpoint()` (SDK 0.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// `$name`, path text: names between single slashes.
+    pub name: String,
+    /// `$places`, the bits of the `EP_*` constants.
+    pub places: u32,
+    /// `$query_var`, `None` for `false`.
+    pub query_var: Option<String>,
+}
+
+/// `add_rewrite_tag()` (SDK 0.9), with its query as PHP makes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    /// `%name%`.
+    pub tag: String,
+    /// `$regex`.
+    pub regex: String,
+    /// `$query`, or `name=` for an empty one.
+    pub query: String,
+}
+
 /// What the rewrite rules are made of, in the order `init` registered it:
 /// a post type's archive rules go among the rules added before and after it,
-/// and the types' and taxonomies' permastructs follow in their order.
+/// and the types' and taxonomies' permastructs follow in their order, as
+/// tags replace one another and endpoints keep their first place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rewritten {
     /// `add_rewrite_rule()`.
@@ -162,6 +185,10 @@ pub enum Rewritten {
     PostType(String, Value),
     /// `register_taxonomy()`.
     Taxonomy(Taxonomy),
+    /// `add_rewrite_endpoint()`.
+    Endpoint(Endpoint),
+    /// `add_rewrite_tag()`.
+    Tag(Tag),
 }
 
 /// Which list the next of [`Rewritten`] comes from.
@@ -170,6 +197,8 @@ pub(crate) enum Registered {
     Rule,
     PostType,
     Taxonomy,
+    Endpoint,
+    Tag,
 }
 
 /// The most widgets an extension registers.
@@ -398,7 +427,10 @@ pub(crate) struct Registrations {
     /// The page templates it added (SDK 0.9).
     pub(crate) page_templates: Vec<PageTemplate>,
     pub(crate) rules: Vec<Rule>,
-    /// The order rules, post types and taxonomies were registered in.
+    pub(crate) endpoints: Vec<Endpoint>,
+    pub(crate) tags: Vec<Tag>,
+    /// The order rules, post types, taxonomies, endpoints and tags were
+    /// registered in.
     pub(crate) order: Vec<Registered>,
     pub(crate) query_vars: Vec<String>,
     /// The image sizes it added (SDK 0.8).
@@ -435,6 +467,7 @@ pub(crate) struct Prepared {
     declared: Arc<Grants>,
     limits: Limits,
     folder: PathBuf,
+    page_status: bool,
     pre: InstancePre<State>,
     init: ComponentExportIndex,
     exports: Exports,
@@ -452,6 +485,7 @@ pub struct Extension {
     clock: Arc<dyn Clock>,
     constants: Arc<BTreeMap<String, String>>,
     folder: PathBuf,
+    page_status: bool,
     pre: InstancePre<State>,
     pub(crate) exports: Exports,
     pub(crate) registered: Registrations,
@@ -555,6 +589,7 @@ impl Host {
             declared: Arc::new(declared),
             limits: package.limits,
             folder: package.folder.to_path_buf(),
+            page_status: crate::manifest::since(package.sdk, crate::manifest::ENDPOINTS),
             pre,
             init,
             exports,
@@ -585,6 +620,7 @@ impl Prepared {
         store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
+        store.data_mut().page_status = self.page_status;
         begin(&mut store, bounded(self.limits.call()));
         let answer = self
             .pre
@@ -643,6 +679,7 @@ impl Prepared {
             clock: self.clock.clone(),
             constants: self.constants.clone(),
             folder: self.folder.clone(),
+            page_status: self.page_status,
             pre: self.pre.clone(),
             exports,
             registered: Registrations {
@@ -721,17 +758,21 @@ impl Extension {
         &self.registered.routes
     }
 
-    /// Its rules, post types and taxonomies, in the order registered.
+    /// Its rules, post types, taxonomies, endpoints and tags, in the
+    /// order registered.
     pub fn rewritten(&self) -> Vec<Rewritten> {
         let registered = &self.registered;
         let (mut rules, mut types) = (registered.rules.iter(), registered.post_types.iter());
         let mut taxonomies = registered.taxonomies.iter();
+        let (mut endpoints, mut tags) = (registered.endpoints.iter(), registered.tags.iter());
         let each = registered.order.iter().filter_map(|kind| match kind {
             Registered::Rule => rules.next().cloned().map(Rewritten::Rule),
             Registered::PostType => types
                 .next()
                 .map(|(name, args)| Rewritten::PostType(name.clone(), args.clone())),
             Registered::Taxonomy => taxonomies.next().cloned().map(Rewritten::Taxonomy),
+            Registered::Endpoint => endpoints.next().cloned().map(Rewritten::Endpoint),
+            Registered::Tag => tags.next().cloned().map(Rewritten::Tag),
         });
         each.collect()
     }
@@ -835,6 +876,7 @@ impl Extension {
         store.data_mut().declared = self.declared.clone();
         store.data_mut().constants = self.constants.clone();
         store.data_mut().folder = self.folder.clone();
+        store.data_mut().page_status = self.page_status;
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

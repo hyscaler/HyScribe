@@ -3049,6 +3049,14 @@ fn int(value: &str) -> u64 {
 /// `template_redirect` at 1, before `redirect_canonical()`: each map's
 /// answer, as the plugin it stands in for gives it; the 404 page otherwise.
 fn front(_: Vec<Value>) -> Answer {
+    // The endpoints' query vars that are set, a line each.
+    let set = ENDPOINT_VARS.iter().filter_map(|name| rewrite::query_var(name).map(|value| format!("{name}={value}\n")));
+    let lines: String = set.collect();
+    if !lines.is_empty() {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        rewrite::respond(rewrite::PAGE_STATUS, &plain, lines.as_bytes()).map_err(why)?;
+        return Ok(Value::Null);
+    }
     let ctx = var("ext_ctx");
     if !ctx.is_empty() {
         request_context(&ctx).map_err(why)?;
@@ -3077,11 +3085,12 @@ fn front(_: Vec<Value>) -> Answer {
                 ("X-Robots-Tag", "noindex, follow"),
                 ("Content-Type", "text/xml; charset=UTF-8"),
             ];
-            rewrite::respond(200, &headers, xml.as_bytes())
+            rewrite::respond(rewrite::PAGE_STATUS, &headers, xml.as_bytes())
         }
         "gone" => rewrite::respond(410, &[], b""),
         "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
-        "core" => rewrite::respond(200, &[], b"core"),
+        "core" => rewrite::respond(rewrite::PAGE_STATUS, &[], b"core"),
+        "keep" => rewrite::respond(200, &[], b"keep"),
         "round" => return front_round(),
         _ => rewrite::set_404(),
     };
@@ -3783,6 +3792,45 @@ fn front_routes() -> Result<(), SdkError> {
     }
     for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads", "ext_ctx", "ext_life"] {
         rewrite::add_query_var(name)?;
+    }
+    if matches!(options::get("ext_endpoints"), Ok(Some(_))) {
+        endpoints()?;
+    }
+    Ok(())
+}
+
+/// The query vars of the endpoints and tags `endpoints` adds, which
+/// `template_redirect` answers with.
+const ENDPOINT_VARS: [&str; 7] =
+    ["ext-api", "ext/file/x", "ext-orders", "ext_pay", "ext-year", "ext_code", "ext_num"];
+
+/// Endpoints and rewrite tags, as WooCommerce adds its own (SDK 0.9): one
+/// added again keeps its first place, a tag of core's or of a taxonomy
+/// takes the new regex, and one not between `%` changes nothing.
+fn endpoints() -> Result<(), SdkError> {
+    use rewrite::{EP_ALL, EP_ATTACHMENT, EP_AUTHORS, EP_COMMENTS, EP_PAGES, EP_PERMALINK, EP_ROOT, EP_SEARCH, EP_YEAR};
+    let added = [
+        ("ext-api", EP_ALL, Some("ext-api")),
+        ("ext/file/x", EP_ALL, Some("ext/file/x")),
+        ("ext-orders", EP_PAGES, Some("ext-orders")),
+        ("ext-pay", EP_PAGES | EP_ROOT, Some("ext_pay")),
+        ("ext-none", EP_ROOT | EP_PERMALINK, None),
+        ("ext-year", EP_YEAR | EP_SEARCH | EP_AUTHORS | EP_COMMENTS, Some("ext-year")),
+        ("ext-orders", EP_PAGES | EP_ATTACHMENT, Some("ext-orders")),
+    ];
+    for (name, places, var) in added {
+        rewrite::add_endpoint(name, places, var)?;
+    }
+    let tags = [
+        ("%ext_code%", "([a-z]{2})", "ext_code="),
+        ("%ext_num%", "([0-9]+)", ""),
+        ("%post_id%", "([0-9]{1,9})", "p="),
+        ("%author%", "([a-z0-9-]+)", "author_name="),
+        ("%ext_product_tag%", "([a-z-]+)", ""),
+        ("ext_bad", ".*", ""),
+    ];
+    for (tag, regex, query) in tags {
+        rewrite::add_tag(tag, regex, query)?;
     }
     Ok(())
 }

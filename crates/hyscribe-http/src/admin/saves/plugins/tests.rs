@@ -4877,6 +4877,115 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The test extension's endpoints and tags (SDK 0.9): each request of
+/// `reference/endpoints/requests.list` is answered with PHP's status, type
+/// and body, the endpoints' query vars as it sets them
+/// (`reference/endpoints/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_endpoints_give_their_query_vars() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let on = Value::String(b"1".to_vec());
+    update_option(&mut write, "ext_endpoints", &on, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-endpoint-pages.tsv");
+    let mut failures = Vec::new();
+    let mut seen = 0;
+    for (state, structure) in [("plain", ""), ("pretty", "/%postname%/")] {
+        let mut write = writer.begin().await.unwrap();
+        let structure = Value::String(structure.into());
+        update_option(&mut write, "permalink_structure", &structure, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, row[1], "").await;
+            let status = response.status().as_str().to_string();
+            let kind = response.headers().get("content-type");
+            let kind = kind.map_or("", |value| value.to_str().unwrap()).to_string();
+            let page = page_of(response).await;
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+            if (status.as_str(), kind.as_str(), page.as_str()) != (row[2], row[3], php.as_str()) {
+                failures.push(format!("{state} {}: {status} {kind} {page:.200}", row[1]));
+            }
+            seen += 1;
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(seen, golden.lines().count());
+}
+
+/// An answer with no status of its own (SDK 0.9's `PAGE_STATUS`) keeps the
+/// status `handle_404()` set before `template_redirect`, the 404 of a page
+/// found missing, as PHP's `exit` leaves it; a `status_header( 200 )` of
+/// its own stays 200 on the same page. Worked out from `WP::main()`
+/// (`handle_404()` before `template_redirect`), `status_header()` (the last
+/// header of the name wins) and the test plugin's `core` and `keep` maps; the
+/// PHP recordings of `extension-front.tsv` hold only pages that exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_without_a_status_keeps_the_pages_own() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut got = Vec::new();
+    for uri in [
+        "/?ext_map=core",
+        "/?ext_map=core&name=missing-post",
+        "/?ext_map=keep",
+        "/?ext_map=keep&name=missing-post",
+    ] {
+        let response = live(&site, uri, "").await;
+        got.push((response.status().as_u16(), page_of(response).await));
+    }
+    let expected = [(200, "core"), (404, "core"), (200, "keep"), (200, "keep")];
+    let expected: Vec<(u16, String)> = expected.iter().map(|(n, s)| (*n, (*s).into())).collect();
+    assert_eq!(got, expected);
+}
+
 /// The `<i class="ext-bc">` spans of a page, or of the rendered content a
 /// REST answer holds, one a line, as `reference/plugins/blocks-golden.sh`
 /// keeps them.

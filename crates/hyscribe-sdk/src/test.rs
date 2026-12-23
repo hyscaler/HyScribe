@@ -347,6 +347,10 @@ pub struct State {
     pub rules: Vec<(String, String, bool)>,
     /// The query vars added.
     pub query_vars: Vec<String>,
+    /// `add_rewrite_endpoint()`: name, places and query var (SDK 0.9).
+    pub endpoints: Vec<(String, u32, Option<String>)>,
+    /// `add_rewrite_tag()`: tag, regex and query (SDK 0.9).
+    pub tags: Vec<(String, String, String)>,
     /// What `get_query_var()` answers.
     pub vars: BTreeMap<String, String>,
     /// What the plugin answered the request with, the last answer kept.

@@ -1397,13 +1397,66 @@ pub mod rewrite {
         wit::add_query_var(name)
     }
 
+    /// `EP_NONE`: no place.
+    pub const EP_NONE: u32 = 0;
+    /// `EP_PERMALINK`: a post's permalink.
+    pub const EP_PERMALINK: u32 = 1;
+    /// `EP_ATTACHMENT`: an attachment's link.
+    pub const EP_ATTACHMENT: u32 = 2;
+    /// `EP_DATE`: date archives.
+    pub const EP_DATE: u32 = 4;
+    /// `EP_YEAR`: year archives.
+    pub const EP_YEAR: u32 = 8;
+    /// `EP_MONTH`: month archives.
+    pub const EP_MONTH: u32 = 16;
+    /// `EP_DAY`: day archives.
+    pub const EP_DAY: u32 = 32;
+    /// `EP_ROOT`: the site's root.
+    pub const EP_ROOT: u32 = 64;
+    /// `EP_COMMENTS`: the comments feed.
+    pub const EP_COMMENTS: u32 = 128;
+    /// `EP_SEARCH`: searches.
+    pub const EP_SEARCH: u32 = 256;
+    /// `EP_CATEGORIES`: category archives.
+    pub const EP_CATEGORIES: u32 = 512;
+    /// `EP_TAGS`: tag archives.
+    pub const EP_TAGS: u32 = 1024;
+    /// `EP_AUTHORS`: author archives.
+    pub const EP_AUTHORS: u32 = 2048;
+    /// `EP_PAGES`: pages.
+    pub const EP_PAGES: u32 = 4096;
+    /// `EP_ALL_ARCHIVES`: every archive, the date, year, month, day,
+    /// category, tag and author bits.
+    pub const EP_ALL_ARCHIVES: u32 = 3644;
+    /// `EP_ALL`: every place, the 13 bits.
+    pub const EP_ALL: u32 = 8191;
+
+    /// `add_rewrite_endpoint( $name, $places, $query_var )` (SDK 0.9):
+    /// `places` the `EP_*` bits, `query_var` `None` for `false` and the
+    /// name for PHP's default.
+    pub fn add_endpoint(name: &str, places: u32, query_var: Option<&str>) -> Result<(), SdkError> {
+        wit::add_endpoint(name, places, query_var)
+    }
+
+    /// `add_rewrite_tag( $tag, $regex, $query )` (SDK 0.9): an empty
+    /// `query` adds the tag's name as a query var.
+    pub fn add_tag(tag: &str, regex: &str, query: &str) -> Result<(), SdkError> {
+        wit::add_tag(tag, regex, query)
+    }
+
     /// `get_query_var( $name )`: none when it is not set.
     pub fn query_var(name: &str) -> Option<String> {
         wit::query_var(name)
     }
 
+    /// `respond`'s status for no `status_header()` call (SDK 0.9): the
+    /// page's own, 404 on a page `handle_404()` found missing and 200
+    /// otherwise, as PHP's `exit` leaves it. A deliberate 200 stays 200.
+    pub const PAGE_STATUS: u16 = 0;
+
     /// `status_header( $status )`, each `header()`, the body echoed and
-    /// `exit`: the request's answer, sent once the callback returns.
+    /// `exit`: the request's answer, sent once the callback returns. A
+    /// status of [`PAGE_STATUS`] sets none (SDK 0.9; earlier SDKs refuse it).
     pub fn respond(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Result<(), SdkError> {
         let headers: Vec<(String, String)> = headers
             .iter()

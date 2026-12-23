@@ -108,6 +108,11 @@
  *   for the transient `ext_cache`'s value and one for the `level` of each row
  *   of its own table, as WooCommerce registers its attribute taxonomies from
  *   a transient and the table behind it
+
+ *   `ext_ctx=types` prints their conditional tags and links
+ * - while `ext_endpoints` is set, `init` adds rewrite endpoints and tags, as
+ *   WooCommerce adds its own, and `template_redirect` answers with the query
+ *   vars of the endpoints that are set
  * - while `ext_hooks` is `shop`, activation adds its role holding core
  *   capabilities, gives its own capability to the administrator, creates
  *   two pages as a store plugin creates its own, and writes terms, term meta
@@ -2365,7 +2370,50 @@ add_action(
 		add_rewrite_rule( 'ext-early$', 'index.php?ext_early=1', 'top' );
 		add_rewrite_rule( 'wp-sitemap\.xml$', 'index.php?ext_map=core', 'top' );
 		add_rewrite_rule( '([^/]+)-ext$', 'index.php?ext_map=$matches[1]' );
+		if ( get_option( 'ext_endpoints' ) ) {
+			hyscribe_test_endpoints();
+		}
 	}
+);
+
+// Endpoints and rewrite tags, as WooCommerce adds its own: one added again
+// keeps its first place, a tag of core's or of a taxonomy takes the new
+// regex, and one not between % changes nothing.
+function hyscribe_test_endpoints() {
+	add_rewrite_endpoint( 'ext-api', EP_ALL );
+	add_rewrite_endpoint( 'ext/file/x', EP_ALL );
+	add_rewrite_endpoint( 'ext-orders', EP_PAGES );
+	add_rewrite_endpoint( 'ext-pay', EP_PAGES | EP_ROOT, 'ext_pay' );
+	add_rewrite_endpoint( 'ext-none', EP_ROOT | EP_PERMALINK, false );
+	add_rewrite_endpoint( 'ext-year', EP_YEAR | EP_SEARCH | EP_AUTHORS | EP_COMMENTS );
+	add_rewrite_endpoint( 'ext-orders', EP_PAGES | EP_ATTACHMENT );
+	add_rewrite_tag( '%ext_code%', '([a-z]{2})', 'ext_code=' );
+	add_rewrite_tag( '%ext_num%', '([0-9]+)' );
+	add_rewrite_tag( '%post_id%', '([0-9]{1,9})', 'p=' );
+	add_rewrite_tag( '%author%', '([a-z0-9-]+)', 'author_name=' );
+	add_rewrite_tag( '%ext_product_tag%', '([a-z-]+)' );
+	add_rewrite_tag( 'ext_bad', '.*' );
+}
+
+// The endpoints' query vars that are set, a line each, before anything
+// else answers.
+add_action(
+	'template_redirect',
+	function () {
+		global $wp_query;
+		$lines = '';
+		foreach ( array( 'ext-api', 'ext/file/x', 'ext-orders', 'ext_pay', 'ext-year', 'ext_code', 'ext_num' ) as $name ) {
+			if ( isset( $wp_query->query_vars[ $name ] ) ) {
+				$lines .= $name . '=' . $wp_query->query_vars[ $name ] . "\n";
+			}
+		}
+		if ( '' !== $lines ) {
+			header( 'Content-Type: text/plain; charset=UTF-8' );
+			echo $lines;
+			exit;
+		}
+	},
+	0
 );
 
 add_filter(
@@ -2426,6 +2474,10 @@ add_action(
 				exit;
 			case 'core':
 				echo 'core';
+				exit;
+			case 'keep':
+				status_header( 200 );
+				echo 'keep';
 				exit;
 		}
 		$wp_query->set_404();

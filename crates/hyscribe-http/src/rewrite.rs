@@ -12,8 +12,8 @@ use hyscribe_ext::Rewritten;
 use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::Permalinks;
 pub(crate) use hyscribe_render::rewrite_rules::{
-    AddedRule, Registered, Settings, page_by_path, page_by_path_of, page_path, rules,
-    verbose_page_rules,
+    AddedRule, Endpoint, Registered, Settings, Tag, page_by_path, page_by_path_of, page_path,
+    rules, verbose_page_rules,
 };
 use hyscribe_render::types::{PostType, Taxonomy};
 
@@ -37,6 +37,16 @@ pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
                 &taxonomy.object_types,
                 &taxonomy.args,
             )),
+            Rewritten::Endpoint(endpoint) => Registered::Endpoint(Endpoint {
+                name: endpoint.name.clone(),
+                places: endpoint.places.into(),
+                query_var: endpoint.query_var.clone(),
+            }),
+            Rewritten::Tag(tag) => Registered::Tag(Tag {
+                tag: tag.tag.clone(),
+                regex: tag.regex.clone(),
+                query: tag.query.clone(),
+            }),
         })
         .collect()
 }
@@ -92,7 +102,7 @@ impl Rewriter {
             match registered {
                 Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
                 Registered::Taxonomy(taxonomy) => rewriter.taxonomies.push(taxonomy.clone()),
-                Registered::Rule(_) => {}
+                _ => {}
             }
         }
         rewriter
@@ -615,18 +625,7 @@ mod tests {
                 top,
             })
         };
-        let added = [
-            rule(
-                "ext-([a-z]+?)([0-9]+)?\\.xml$",
-                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
-                true,
-            ),
-            rule("ext\\.css$", "index.php?ext_style=1", true),
-            rule("ext-late/?$", "index.php?ext_late=1", true),
-            rule("ext-early$", "index.php?ext_early=1", true),
-            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
-            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
-        ];
+        let added = front_rules();
         let settings = |registered| Settings {
             structure: "/%postname%/",
             registered,
@@ -661,10 +660,33 @@ mod tests {
         assert_eq!(made.len(), 99);
     }
 
-    /// A shop's post types and taxonomies make PHP's rules under two
-    /// structures (`reference/catalog/golden.sh`).
-    #[test]
-    fn an_extension_s_types_rules_are_php_s() {
+    /// The test extension's rules, as the plugin it stands in for adds them
+    /// on `init`.
+    fn front_rules() -> Vec<Registered> {
+        let rule = |regex: &str, query: &str, top| {
+            Registered::Rule(AddedRule {
+                regex: regex.into(),
+                query: query.into(),
+                top,
+            })
+        };
+        vec![
+            rule(
+                "ext-([a-z]+?)([0-9]+)?\\.xml$",
+                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+                true,
+            ),
+            rule("ext\\.css$", "index.php?ext_style=1", true),
+            rule("ext-late/?$", "index.php?ext_late=1", true),
+            rule("ext-early$", "index.php?ext_early=1", true),
+            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+        ]
+    }
+
+    /// The shop's post types and taxonomies of the test extension's
+    /// `ext_catalog` state, then its rules, and the types' random rules.
+    fn catalog() -> (Vec<Registered>, Vec<(String, String)>) {
         let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
         let product = ["ext_product".to_string()];
         let taxonomy =
@@ -687,14 +709,7 @@ mod tests {
                 .map(|(name, args)| (name.to_string(), json(args)))
                 .collect(),
         );
-        let rule = |regex: &str, query: &str, top| {
-            Registered::Rule(AddedRule {
-                regex: regex.into(),
-                query: query.into(),
-                top,
-            })
-        };
-        let registered = [
+        let mut registered = vec![
             taxonomy(
                 "ext_product_cat",
                 r#"{"hierarchical":true,"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
@@ -715,17 +730,16 @@ mod tests {
             kind(types[0].0, types[0].1),
             kind(types[1].0, types[1].1),
             kind(types[2].0, types[2].1),
-            rule(
-                "ext-([a-z]+?)([0-9]+)?\\.xml$",
-                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
-                true,
-            ),
-            rule("ext\\.css$", "index.php?ext_style=1", true),
-            rule("ext-late/?$", "index.php?ext_late=1", true),
-            rule("ext-early$", "index.php?ext_early=1", true),
-            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
-            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
         ];
+        registered.extend(front_rules());
+        (registered, random)
+    }
+
+    /// A shop's post types and taxonomies make PHP's rules under two
+    /// structures (`reference/catalog/golden.sh`).
+    #[test]
+    fn an_extension_s_types_rules_are_php_s() {
+        let (registered, random) = catalog();
         let golden = include_str!("../tests/golden/catalog-rules.tsv");
         let mut setups = 0;
         for setup in golden.split("setup\t").skip(1) {
@@ -745,6 +759,134 @@ mod tests {
             setups += 1;
         }
         assert_eq!(setups, 2);
+    }
+
+    /// The endpoints and rewrite tags of the test extension's
+    /// `ext_endpoints` state, as the extension layer hands them over: each
+    /// endpoint's query var, `None` for PHP's `false`, and each tag's query.
+    fn endpoints() -> Vec<Registered> {
+        let endpoint = |name: &str, places, var: Option<&str>| {
+            Registered::Endpoint(Endpoint {
+                name: name.into(),
+                places,
+                query_var: var.map(String::from),
+            })
+        };
+        let tag = |tag: &str, regex: &str, query: &str| {
+            Registered::Tag(Tag {
+                tag: tag.into(),
+                regex: regex.into(),
+                query: query.into(),
+            })
+        };
+        vec![
+            endpoint("ext-api", 8191, Some("ext-api")),
+            endpoint("ext/file/x", 8191, Some("ext/file/x")),
+            endpoint("ext-orders", 4096, Some("ext-orders")),
+            endpoint("ext-pay", 4096 | 64, Some("ext_pay")),
+            endpoint("ext-none", 64 | 1, None),
+            endpoint("ext-year", 8 | 256 | 2048 | 128, Some("ext-year")),
+            endpoint("ext-orders", 4096 | 2, Some("ext-orders")),
+            tag("%ext_code%", "([a-z]{2})", "ext_code="),
+            tag("%ext_num%", "([0-9]+)", "ext_num="),
+            tag("%post_id%", "([0-9]{1,9})", "p="),
+            tag("%author%", "([a-z0-9-]+)", "author_name="),
+            tag("%ext_product_tag%", "([a-z-]+)", "ext_product_tag="),
+        ]
+    }
+
+    /// The rules of each setup of `reference/endpoints/setups.list` are
+    /// PHP's, in PHP's order, byte for byte (`reference/endpoints/golden.sh`).
+    #[test]
+    fn an_extension_s_endpoints_and_tags_make_php_s_rules() {
+        let golden = include_str!("../tests/golden/extension-endpoints.tsv");
+        let mut setups = 0;
+        for setup in golden.split("setup\t").skip(1) {
+            let (head, expected) = setup.split_once('\n').unwrap();
+            let [structure, shop, front] = head.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("{head}");
+            };
+            let (mut registered, random) = match shop {
+                "1" => catalog(),
+                _ => (front_rules(), Vec::new()),
+            };
+            registered.extend(endpoints());
+            let settings = Settings {
+                structure,
+                page_on_front: front,
+                registered: &registered,
+                random_base: Some("random"),
+                random_types: &random,
+                ..Settings::default()
+            };
+            let ours: String = rules(&settings)
+                .iter()
+                .map(|(regex, query)| format!("{regex}\t{query}\n"))
+                .collect();
+            assert!(
+                ours == expected,
+                "{head}: {}",
+                crate::tests::first_difference(expected, &ours)
+            );
+            setups += 1;
+        }
+        assert_eq!(setups, 8);
+    }
+
+    /// Two cases PHP's recording (`reference/endpoints/golden.sh`) does not
+    /// cover, worked out from `WP_Rewrite::generate_rewrite_rules()` and
+    /// `WP_Rewrite::rewrite_rules()`: a type registered with
+    /// `rewrite.endpoints` false gets no endpoint rules (its `ep_mask` is
+    /// `EP_NONE`), and the month's and the day's date folders take the
+    /// endpoints of `EP_MONTH` and `EP_DAY`, each with its own captures.
+    #[test]
+    fn endpoints_of_the_dated_folders_and_of_types_without_them() {
+        let query = |made: &[(String, String)], regex: &str| {
+            let found = made.iter().find(|(r, _)| r == regex);
+            found.map(|(_, q)| q.clone())
+        };
+        let ep = "(/(.*))?/?$";
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let (mut shop, random) = catalog();
+        let plain = r#"{"public":true,"rewrite":{"endpoints":false}}"#;
+        shop.push(Registered::PostType(PostType::registered(
+            "ext_plain",
+            &json(plain),
+        )));
+        shop.extend(endpoints());
+        let settings = Settings {
+            structure: "/%postname%/",
+            registered: &shop,
+            random_base: Some("random"),
+            random_types: &random,
+            ..Settings::default()
+        };
+        let catalog = rules(&settings);
+        assert_eq!(
+            query(&catalog, &format!("ext_plain/([^/]+)/ext-api{ep}")),
+            None
+        );
+        assert!(query(&catalog, "ext_plain/([^/]+)/embed/?$").is_some());
+        let dated = [Registered::Endpoint(Endpoint {
+            name: "ext-md".into(),
+            places: 16 | 32,
+            query_var: Some("ext-md".into()),
+        })];
+        let settings = Settings {
+            structure: "/%postname%/",
+            registered: &dated,
+            random_base: Some("random"),
+            ..Settings::default()
+        };
+        let dated = rules(&settings);
+        let month = "([0-9]{4})/([0-9]{1,2})";
+        let day = format!("{month}/([0-9]{{1,2}})");
+        assert_eq!(
+            query(&dated, &format!("{month}/ext-md{ep}")).as_deref(),
+            Some("index.php?year=$matches[1]&monthnum=$matches[2]&ext-md=$matches[4]")
+        );
+        assert!(query(&dated, &format!("{day}/ext-md{ep}")).is_some());
+        assert_eq!(query(&dated, &format!("([0-9]{{4}})/ext-md{ep}")), None);
     }
 
     /// Every setup of `reference/rewrite/golden.sh`.

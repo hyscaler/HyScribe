@@ -211,6 +211,8 @@ pub(crate) struct State {
     pub(crate) constants: Arc<BTreeMap<String, String>>,
     /// The extension's installed folder, its package's files.
     pub(crate) folder: PathBuf,
+    /// Whether `respond` takes status 0, the page's own (SDK 0.9).
+    pub(crate) page_status: bool,
     /// The options `init` read and what each was.
     pub(crate) init_reads: Vec<InitRead>,
     /// The session a visitor's nonces of its `guest_nonces` actions are
@@ -266,6 +268,7 @@ impl State {
             init_site: None,
             constants: Arc::default(),
             folder: PathBuf::new(),
+            page_status: false,
             init_reads: Vec::new(),
             guest: None,
         };

@@ -852,6 +852,56 @@ fn a_statement_in_init_reads_only_its_own_tables() {
     }
 }
 
+/// The test extension's endpoints and tags (SDK 0.9), after its rules in
+/// the order added, with their query vars: a tag PHP turns away is not
+/// among them, an empty query is the name's.
+#[test]
+fn endpoints_and_tags_follow_the_rules_in_order() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    site.update_option("ext_endpoints", text("1"), None)
+        .unwrap();
+    let on: Arc<dyn Site> = site;
+    let request = runtime.request(&files(&[FILE]), None, on).0.unwrap();
+    let rewritten = request.rewritten();
+    let endpoint = |name: &str, places, var: Option<&str>| {
+        crate::Rewritten::Endpoint(crate::Endpoint {
+            name: name.into(),
+            places,
+            query_var: var.map(String::from),
+        })
+    };
+    let tag = |tag: &str, regex: &str, query: &str| {
+        crate::Rewritten::Tag(crate::Tag {
+            tag: tag.into(),
+            regex: regex.into(),
+            query: query.into(),
+        })
+    };
+    let added = [
+        endpoint("ext-api", 8191, Some("ext-api")),
+        endpoint("ext/file/x", 8191, Some("ext/file/x")),
+        endpoint("ext-orders", 4096, Some("ext-orders")),
+        endpoint("ext-pay", 4160, Some("ext_pay")),
+        endpoint("ext-none", 65, None),
+        endpoint("ext-year", 2440, Some("ext-year")),
+        endpoint("ext-orders", 4098, Some("ext-orders")),
+        tag("%ext_code%", "([a-z]{2})", "ext_code="),
+        tag("%ext_num%", "([0-9]+)", "ext_num="),
+        tag("%post_id%", "([0-9]{1,9})", "p="),
+        tag("%author%", "([a-z0-9-]+)", "author_name="),
+        tag("%ext_product_tag%", "([a-z-]+)", "ext_product_tag="),
+    ];
+    let tail = rewritten.len().checked_sub(added.len()).unwrap();
+    assert_eq!(rewritten[tail..], added);
+    assert!(matches!(rewritten[tail - 1], crate::Rewritten::Rule(_)));
+    let vars = request.query_vars();
+    let vars: Vec<&str> = vars.iter().map(String::as_str).skip(7).collect();
+    let own = ["ext-api", "ext/file/x", "ext-orders", "ext_pay", "ext-year"];
+    assert_eq!(vars, [&own[..], &["ext_num", "ext_product_tag"]].concat());
+}
+
 /// The cron fires a hook to the approved active extensions that name it
 /// as an action, never a sensitive one they do not.
 #[test]

@@ -398,3 +398,23 @@ fn filter_grants_come_from_others_or_the_user() {
         assert!(derived.has_cap(&data, cap, &[]), "{cap}");
     }
 }
+
+#[test]
+fn a_type_names_its_capabilities_from_a_pair_and_creates_with_its_own() {
+    let name = |json: &[u8], key: &str| TypeCaps::registered(&json_decode(json).unwrap()).name(key);
+    // A pair gives the singular and the plural of the names.
+    let pair = br#"{"capability_type":["story","stories"]}"#;
+    assert_eq!(name(pair, "edit_post"), "edit_story");
+    assert_eq!(name(pair, "edit_posts"), "edit_stories");
+    assert_eq!(name(pair, "publish_posts"), "publish_stories");
+    // A name alone takes an s for the plural.
+    assert_eq!(
+        name(br#"{"capability_type":"book"}"#, "edit_posts"),
+        "edit_books"
+    );
+    // create_posts is the edit capability unless the type gives its own.
+    assert_eq!(name(pair, "create_posts"), "edit_stories");
+    let given = br#"{"capability_type":"book","capabilities":{"create_posts":"write_books"}}"#;
+    assert_eq!(name(given, "create_posts"), "write_books");
+    assert_eq!(name(given, "edit_posts"), "edit_books");
+}

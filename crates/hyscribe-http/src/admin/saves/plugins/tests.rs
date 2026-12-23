@@ -4962,7 +4962,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     hooks(Some("blocks")).await;
     let (site, _, plugins) = served_full(
         hyscribe_testkit::saves::name(),
-        Some(open().await),
+        open().await,
         dir.path(),
         (MANIFEST, true),
     )
@@ -5162,12 +5162,8 @@ async fn the_store_s_own_nonce_is_php_s() {
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let (site, admin, plugins) = served(
-        hyscribe_testkit::saves::name(),
-        Some(open().await),
-        dir.path(),
-    )
-    .await;
+    let (site, admin, plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
     let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

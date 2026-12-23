@@ -4211,6 +4211,7 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
             .block_template_parts()
             .is_empty()
     );
+    Ok(())
 }
 
 /// The store's routes of the test extension (SDK 0.9), over the test site,

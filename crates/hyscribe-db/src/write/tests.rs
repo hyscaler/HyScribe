@@ -1096,6 +1096,12 @@ async fn writes_options() {
         .await
         .unwrap();
     assert_eq!(pair, (None, Some(b"9".to_vec()), None));
+    // A row the collation matches by accent is neither of the two names.
+    let pair = write
+        .option_pair("hyscribe_t\u{e9}st", "hyscribe_none")
+        .await
+        .unwrap();
+    assert_eq!(pair, (None, None, None));
     write.delete_option("hyscribe_t").await.unwrap();
     // The options whose names start with a prefix, by name, and no other.
     write

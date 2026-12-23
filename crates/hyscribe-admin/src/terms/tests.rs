@@ -495,3 +495,29 @@ fn the_quick_edit_form_brings_its_own_line_break() {
     assert!(regions(PAGE, false).ends_with("%focus%"));
     assert!(regions(PAGE, true).contains("%focus%\n\t\t<form method=\"get\">"));
 }
+
+/// A term's count links to the posts list of the screen's post type: none
+/// without a post type, the media library for attachments, and the
+/// `taxonomy` and `term` arguments where the taxonomy has no query variable.
+#[test]
+fn the_count_links_to_the_list_of_the_screen_s_type() {
+    let saved = Role("t2saved:administrator");
+    let terms = crate::posts::PostsSite::terms(&saved, "post_tag");
+    let term = terms.into_iter().find(|term| term.id == 801).unwrap();
+    let count = |json: &str, types: &[&str], asked: Option<&str>| {
+        let screen = own_screen(json, types);
+        let taxonomy = Taxonomy::registered(&screen, asked);
+        let row = saved_row(&saved, &taxonomy, &term, "");
+        let start = row.find("column-posts").unwrap();
+        row.get(start..).unwrap().to_string()
+    };
+    assert!(!count("{}", &[], None).contains("<a href"));
+    let media = count("{}", &["attachment"], Some("attachment"));
+    assert!(media.contains("upload?ext_brand=") && media.contains("post_type=attachment"));
+    let plain = count(r#"{"query_var":false}"#, &["ext_a"], Some("ext_a"));
+    assert!(
+        plain.contains("edit?taxonomy=ext_brand&#038;term="),
+        "{plain}"
+    );
+    assert!(plain.contains("post_type=ext_a"), "{plain}");
+}

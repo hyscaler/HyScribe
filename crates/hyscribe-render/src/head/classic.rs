@@ -166,6 +166,7 @@ impl ClassicPage<'_> {
             site: self.site,
             request: self.request,
             context: &renderer.context,
+            additional: Default::default(),
         };
         let enqueue = |handle: &'static str| held(self.enqueued).style(Queued::Core(handle));
         let feeds = (self.supports)("automatic-feed-links");

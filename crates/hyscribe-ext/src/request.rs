@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{ExtBlock, ExtWidget};
+use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -231,6 +231,8 @@ pub(crate) struct Shared {
     reports: Mutex<Vec<Report>>,
     /// `wp_unique_id()`'s count.
     unique: Mutex<u64>,
+    /// What each block type enqueues, registered when first asked.
+    block_assets: Mutex<BTreeMap<String, BlockAssets>>,
     /// The query vars `get_query_var()` answers.
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
@@ -357,6 +359,7 @@ impl Request {
             did: Mutex::default(),
             reports: Mutex::default(),
             unique: Mutex::default(),
+            block_assets: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
             cookies: Mutex::default(),
@@ -1094,6 +1097,32 @@ impl hyscribe_model::hooks::Dispatch for Request {
             metadata: block.metadata.clone(),
             dynamic: render.is_some(),
         })
+    }
+
+    fn block_assets(&self, name: &str) -> Option<BlockAssets> {
+        if let Some(known) = lock(&self.0.block_assets).get(name) {
+            return Some(known.clone());
+        }
+        let &(ext, n) = self.0.extensions.block_names.get(name)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled())?;
+        let block = extension.block_types.get(n)?;
+        let registered = extension.registered.blocks.get(block.index)?;
+        let public = extension.folder().join("public");
+        let plan = crate::block_assets::plan(name, &block.metadata, &registered.path, &public);
+        let site = &self.0.site;
+        let slug = extension.slug();
+        // A refusal leaves the handle unregistered, which prints nothing.
+        for asset in &plan.assets {
+            drop(site.register_asset(slug, asset));
+        }
+        for (kind, handle, key, value) in &plan.data {
+            drop(site.add_asset_data(*kind, handle, (key, value)));
+        }
+        for module in &plan.modules {
+            drop(site.script_module(slug, module));
+        }
+        lock(&self.0.block_assets).insert(name.to_string(), plan.enqueue.clone());
+        Some(plan.enqueue)
     }
 
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {

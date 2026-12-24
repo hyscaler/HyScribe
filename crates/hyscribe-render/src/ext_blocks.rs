@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use hyscribe_model::hooks::{self, ExtBlock};
+use hyscribe_model::hooks::{self, BlockAssets, ExtBlock};
 use hyscribe_phpser::{Key, Value};
 
 use crate::blocks::Block;
@@ -22,6 +22,8 @@ pub(crate) struct ExtType {
     pub(crate) name: String,
     pub(crate) block: BlockType,
     pub(crate) dynamic: bool,
+    /// What it enqueues when it renders.
+    pub(crate) assets: BlockAssets,
 }
 
 fn context_value<'a>(context: &'a [(Key, Value)], name: &str) -> Option<&'a Value> {
@@ -58,6 +60,28 @@ fn crossing(block: &Block) -> Block {
             block.inner_blocks.clone()
         },
         ..block.clone()
+    }
+}
+
+/// A block as a parent is handed to a filter: its name and attributes,
+/// the attributes left out where the block weighs more than a block may.
+pub(crate) fn parent_entry(block: &Block) -> (String, Vec<(Key, Value)>) {
+    let attributes = block
+        .attrs
+        .clone()
+        .filter(|_| !heavy(block))
+        .unwrap_or_default();
+    (block.name.clone().unwrap_or_default(), attributes)
+}
+
+/// `$parent_block`: the entry's name and attributes, `null` for a root block.
+fn parent_value(parent: Option<&(String, Vec<(Key, Value)>)>) -> Value {
+    match parent {
+        Some((name, attributes)) => Value::Array(vec![
+            (key("name"), text(name)),
+            (key("attributes"), Value::Array(attributes.clone())),
+        ]),
+        None => Value::Null,
     }
 }
 
@@ -117,6 +141,17 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
 }
 
 impl Renderer<'_> {
+    /// `pre_render_block`: what an extension answers other than `null`
+    /// renders the block in place of it and its inner blocks.
+    pub(crate) fn pre_rendered(&self, block: &Block) -> Option<Vec<u8>> {
+        let parent = parent_value(self.pre_parents.last());
+        let parsed = || vec![crossing(block).to_php(), parent];
+        match hooks::apply_filters_taking_any("pre_render_block", Value::Null, parsed) {
+            Value::Null => None,
+            answer => Some(answer.to_php_string()),
+        }
+    }
+
     /// The block type an extension registered as `name`, found once for the
     /// render.
     pub(crate) fn ext_type(&mut self, name: &str) -> Option<Rc<ExtType>> {
@@ -133,15 +168,34 @@ impl Renderer<'_> {
                  dynamic,
              }| {
                 let block = BlockType::from_metadata(&filtered_metadata(metadata));
+                let assets = hooks::block_assets(&name).unwrap_or_default();
                 Rc::new(ExtType {
                     name,
                     block,
                     dynamic,
+                    assets,
                 })
             },
         );
         self.ext_types.insert(name.to_string(), made.clone());
         made
+    }
+
+    /// What an extension's block type enqueues once it has rendered, as
+    /// `WP_Block::render()` does it.
+    pub(crate) fn enqueue_ext_assets(&mut self, name: &str) {
+        let Some(ty) = self.ext_type(name) else {
+            return;
+        };
+        for handle in &ty.assets.scripts {
+            self.assets.enqueue_ext_script(handle);
+        }
+        for id in &ty.assets.modules {
+            self.assets.enqueue_module(id);
+        }
+        for handle in &ty.assets.styles {
+            self.assets.enqueue_style(handle);
+        }
     }
 
     /// Whether an extension has a `render_block_context` callback, asked
@@ -206,13 +260,7 @@ impl Renderer<'_> {
     /// $parent_block )` of a block, its parent given by its name and
     /// attributes.
     fn filter_context(&mut self, context: Vec<(Key, Value)>, block: &Block) -> Vec<(Key, Value)> {
-        let parent = match self.block_parents.last() {
-            Some((name, attributes)) => Value::Array(vec![
-                (key("name"), text(name)),
-                (key("attributes"), Value::Array(attributes.clone())),
-            ]),
-            None => Value::Null,
-        };
+        let parent = parent_value(self.block_parents.last());
         let parsed = crossing(block).to_php();
         let answer = hooks::apply_filters_taking_any(
             "render_block_context",
@@ -329,12 +377,7 @@ impl Renderer<'_> {
         self.filtered = Some(context);
         // The attributes go to the filters of the block's children unless the
         // block weighs more than a block may when it crosses.
-        let attributes = block
-            .attrs
-            .clone()
-            .filter(|_| !heavy(block))
-            .unwrap_or_default();
-        self.block_parents.push((name, attributes));
+        self.block_parents.push(parent_entry(block));
         let html = self.render_block(block);
         self.block_parents.pop();
         self.filtered = None;

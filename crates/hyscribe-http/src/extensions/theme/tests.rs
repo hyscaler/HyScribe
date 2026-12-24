@@ -4680,7 +4680,7 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         theme.for_site(&site);
-        theme.in_folder(folder.path());
+        theme.in_folders(folder.path(), folder.path());
         theme.begin((&site, &request), &[], (&untitled(), None));
         let style = |handle: &str, src: &str| Asset {
             kind: AssetKind::Style,
@@ -4710,6 +4710,75 @@ async fn a_child_theme_links_its_parent_s_files_under_the_parent() {
                 format!("{base}/plugins/a-plugin/css/child.css"),
             ]
         );
+    })
+    .await
+    .unwrap();
+}
+
+/// A style's `path` data makes its contents readable for inlining, within
+/// its package's `public/` and the inline limit; the styles of
+/// `enqueue_block_assets` are kept apart and `styles_of` resolves one handle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_style_s_path_data_gives_its_contents_and_block_styles_are_kept_apart() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let public = folder.path().join("a-plugin/public/css");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("small.css"), "a{}").unwrap();
+    std::fs::write(public.join("binary.css"), [0xff, 0xfe]).unwrap();
+    let big = vec![b'a'; hyscribe_render::head::INLINE_LIMIT + 1];
+    std::fs::write(public.join("big.css"), big).unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        theme.in_folders(folder.path(), folder.path());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let style = |handle: &str, src: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        let handles = ["small", "binary", "big", "missing", "plain"];
+        for handle in handles {
+            let src = format!("css/{handle}.css");
+            theme
+                .register_asset("a-plugin", &style(handle, &src))
+                .unwrap();
+        }
+        let path =
+            |handle: &str, file: &str| theme.add_data(AssetKind::Style, handle, ("path", file));
+        assert_eq!(path("nobody", "css/small.css"), Ok(false));
+        assert!(path("small", "../x.css").is_err());
+        for handle in &handles[..4] {
+            assert_eq!(path(handle, &format!("css/{handle}.css")), Ok(true));
+        }
+        theme.set_block_assets(true);
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme.enqueue(AssetKind::Style, "small").unwrap();
+        theme
+            .add_inline(AssetKind::Style, "small", ("b{}", false))
+            .unwrap();
+        theme.set_block_assets(false);
+        theme.enqueue(AssetKind::Style, "plain").unwrap();
+        let kept = theme.block_styles();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].css.as_deref(), Some("a{}"));
+        assert_eq!(kept[0].after, ["b{}"]);
+        let outside: Vec<_> = theme.styles().into_iter().map(|link| link.handle).collect();
+        assert_eq!(outside, ["plain"]);
+        for handle in &handles[1..] {
+            let links = theme.styles_of(handle);
+            assert_eq!(links.len(), 1, "{handle}");
+            assert_eq!(links[0].css, None, "{handle}");
+        }
+        theme.enqueue_all((&["big".into()], &["nobody".into()], &["nobody".into()]));
+        assert!(theme.styles_of("nobody").is_empty());
+        let links = theme.styles_of("small");
+        assert_eq!(links[0].css.as_deref(), Some("a{}"));
     })
     .await
     .unwrap();

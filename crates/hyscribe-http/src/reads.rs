@@ -333,6 +333,28 @@ impl RenderSite for Reads<'_> {
         theme.map_or_else(Vec::new, Theme::styles)
     }
 
+    fn extension_block_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, Theme::block_styles)
+    }
+
+    fn extension_styles_of(&self, handle: &str) -> Vec<hyscribe_render::head::classic::Link> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, |theme| theme.styles_of(handle))
+    }
+
+    fn block_assets_phase(&self, running: bool) {
+        if let Some(theme) = self.extension_theme() {
+            theme.set_block_assets(running);
+        }
+    }
+
+    fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
+        if let Some(theme) = self.extension_theme() {
+            theme.enqueue_all((styles, scripts, modules));
+        }
+    }
+
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {
         write(self.site, self, Write::Navigation(title, name, content));
     }

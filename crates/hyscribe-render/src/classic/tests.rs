@@ -20,9 +20,17 @@ struct Fixture {
     edit: Option<&'static [u8]>,
     /// What `get_page_by_path()` finds: path, post type and ID.
     paths: &'static [(&'static str, &'static str, u64)],
+    /// What the blocks asked the extensions to enqueue: styles, scripts and
+    /// modules, a call each.
+    enqueued: std::sync::Mutex<Vec<[Vec<String>; 3]>>,
 }
 
 impl Site for Fixture {
+    fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
+        let call = [styles.to_vec(), scripts.to_vec(), modules.to_vec()];
+        self.enqueued.lock().unwrap().push(call);
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.options.get(name).map(|value| value.to_vec())
     }
@@ -1081,6 +1089,55 @@ fn the_content_s_core_block_styles_are_kept_once() {
     assert_eq!(
         classic.block_styles(),
         ["wp-block-quote", "wp-block-paragraph"]
+    );
+}
+
+/// What an extension's blocks enqueued as the content rendered goes to the
+/// extensions, once per kept renderer, and nothing is asked for when there
+/// is none.
+#[test]
+fn the_extensions_blocks_assets_are_handed_to_the_extensions() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Fixture::default();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let mut classic = Classic::new(("t", "t"));
+    classic.kept(&renderer);
+    assert!(site.enqueued.lock().unwrap().is_empty());
+    renderer.assets.enqueue_style("wp-block-quote");
+    renderer.assets.enqueue_style("ext-style");
+    renderer.assets.enqueue_ext_script("ext-script");
+    renderer.assets.enqueue_module("@wordpress/interactivity");
+    renderer.assets.enqueue_module("ext-module");
+    classic.kept(&renderer);
+    // Any one kind of asset is enough to ask.
+    for (style, script, module, asked) in [
+        (true, false, false, 1),
+        (false, true, false, 1),
+        (false, false, true, 1),
+    ] {
+        let site = Fixture::default();
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        if style {
+            renderer.assets.enqueue_style("ext-style");
+        }
+        if script {
+            renderer.assets.enqueue_ext_script("ext-script");
+        }
+        if module {
+            renderer.assets.enqueue_module("ext-module");
+        }
+        Classic::new(("t", "t")).kept(&renderer);
+        assert_eq!(site.enqueued.lock().unwrap().len(), asked);
+    }
+    let call = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        *site.enqueued.lock().unwrap(),
+        [[
+            call(&["ext-style"]),
+            call(&["ext-script"]),
+            call(&["ext-module"])
+        ]]
     );
 }
 

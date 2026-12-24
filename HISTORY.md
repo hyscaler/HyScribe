@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: Block assets and block hooks for extensions
+
+- A block type from an extension's `block.json` registers its `file:` styles, scripts and modules under the handles PHP generates and enqueues them where the block renders, dropping them when the block prints nothing; small block styles are inlined up to 40000 bytes, smallest first. A script's `.asset.php` is code and is not read, so a file has no dependencies of its own.
+- `enqueue_block_assets` runs after the block library's styles on every front end page view and `pre_render_block` runs for each block with its parent, both recorded against PHP over six block theme pages.
+
 ## 2026-12-25: Extension reads, query variables and styles
 
 - The extension query served 14 more variables (the post, parent, author, name, mime type, category and tag lists, and a `tax_query` of term IDs), each list bounded at 256 and every value bound; one that would change the answer in a way not ported is refused as before. Clauses that only leave terms out keep the query `is_home`, as in WordPress, so sticky posts still lead.

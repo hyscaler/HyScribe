@@ -114,6 +114,8 @@ hyscribe_sdk::callbacks! {
         Superglobals => superglobals_round,
         Form => form_route,
         Scripts => scripts,
+        BlockAssets => block_assets_hook,
+        PreRender => pre_render,
         Block => block,
         CardRender => card,
         BlockContext => block_context,
@@ -1562,6 +1564,76 @@ fn interactivity_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// A stylesheet of the `blockassets` state, `version` 1.0.
+fn block_style(handle: &str, src: &str) -> Asset {
+    Asset {
+        kind: AssetKind::Style,
+        handle: handle.into(),
+        src: src.into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: String::new(),
+    }
+}
+
+/// `enqueue_block_assets` while `ext_hooks` is `blockassets`: two
+/// stylesheets, the second small enough to be inlined, and a footer script.
+fn block_assets_hook(_: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blockassets") {
+        return Ok(Value::Null);
+    }
+    let run = || -> Result<(), SdkError> {
+        let style = AssetKind::Style;
+        assets::register(&block_style("ext-ba-common", "css/ba-common.css"))?;
+        assets::enqueue(style, "ext-ba-common")?;
+        assets::register(&block_style("ext-ba-small", "css/ba-small.css"))?;
+        assets::add_data(style, "ext-ba-small", "path", "css/ba-small.css")?;
+        assets::enqueue(style, "ext-ba-small")?;
+        assets::register(&Asset {
+            kind: AssetKind::Script,
+            handle: "ext-ba".into(),
+            src: "js/ba.js".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: "true".into(),
+        })?;
+        assets::enqueue(AssetKind::Script, "ext-ba")
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `wp_enqueue_scripts` while `ext_hooks` is `blockassets`: a stylesheet
+/// that prints after the block assets'.
+fn block_late() -> Result<(), SdkError> {
+    assets::register(&block_style("ext-ba-late", "css/ba-late.css"))?;
+    assets::enqueue(AssetKind::Style, "ext-ba-late")
+}
+
+/// `pre_render_block` while `ext_hooks` is `blockassets`: the block
+/// `hyscribe-test/assets` labelled `replaced` is answered with a line
+/// naming its parent block.
+fn pre_render(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blockassets") {
+        return Ok(Value::Null);
+    }
+    let block = json_of(args.get(1));
+    let named = member(&block, "blockName").replace("\\/", "/") == "\"hyscribe-test/assets\"";
+    let replaced = member(member(&block, "attrs"), "label") == "\"replaced\"";
+    if !(named && replaced) {
+        return Ok(Value::Null);
+    }
+    let parent = json_of(args.get(2));
+    let parent = member(&parent, "name").replace("\\/", "/");
+    let parent = match parent.trim_matches('"') {
+        "" => "none",
+        name => name,
+    };
+    Ok(Value::Text(format!(
+        "<p class=\"ext-pre\">replaced in {parent}</p>"
+    )))
+}
+
 /// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
 /// scripts, a config printed before one as Elementor prints its own, and
 /// its stylesheets, an RTL one that needs another among them.
@@ -1579,6 +1651,7 @@ fn scripts(_: Vec<Value>) -> Answer {
         Some("interactivity" | "interactivity-visitor") => {
             return seeded().map(|()| Value::Null).map_err(why);
         }
+        Some("blockassets") => return block_late().map(|()| Value::Null).map_err(why),
         _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
@@ -8183,6 +8256,8 @@ impl Plugin for Guest {
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
+        hooks::on_action("enqueue_block_assets", Cb::BlockAssets, 10, 0).map_err(why)?;
+        hooks::on_filter("pre_render_block", Cb::PreRender, 10, 3).map_err(why)?;
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
             ("enqueue_block_editor_assets", Cb::EditorEnqueue),
@@ -8364,6 +8439,7 @@ impl Plugin for Guest {
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
+        blocks::register("blocks/assets", None).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";

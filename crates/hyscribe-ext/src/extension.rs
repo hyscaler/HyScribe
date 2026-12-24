@@ -754,6 +754,11 @@ pub(crate) fn of_sdk(name: &str, sdk: &str) -> bool {
 }
 
 impl Extension {
+    /// The extension's own folder.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Its slug.
     pub fn slug(&self) -> &str {
         &self.slug

@@ -18,6 +18,7 @@
 //! part of the request; three such faults within ten minutes disable it,
 //! recorded in its folder's `faults.txt`.
 
+mod block_assets;
 mod calls;
 mod clock;
 pub mod decisions;
@@ -50,7 +51,7 @@ pub use extension::{
     AdminPage, BarNode, Block, DashboardWidget, Endpoint, Extension, Extensions, Hook, MetaKey,
     Package, PageTemplate, Rewritten, Route, Rule, Setting, Tag, Taxonomy, TemplateFile, Widget,
 };
-pub use grants::{Grants, MAX_PENDING_EVENTS, ROLE_CEILING, kept_name, reserved};
+pub use grants::{Grants, MAX_PENDING_EVENTS, ROLE_CEILING, kept_name, relative, reserved};
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).
 #[doc(hidden)]

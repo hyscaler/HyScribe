@@ -2374,7 +2374,7 @@ fn kept(name: &str) -> bool {
 
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,
 /// no backslash, colon or NUL.
-pub(crate) fn relative(path: &str) -> bool {
+pub fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
 }

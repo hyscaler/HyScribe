@@ -87,6 +87,20 @@ impl Classic {
                 self.block_styles.push(handle.clone());
             }
         }
+        // The extensions' blocks enqueue their own as they render.
+        let assets = &renderer.assets;
+        let styles: Vec<String> = (assets.styles.iter())
+            .filter(|handle| !core.contains(handle))
+            .cloned()
+            .collect();
+        let modules: Vec<String> = (assets.modules.iter())
+            .filter(|id| !id.starts_with("@wordpress/"))
+            .cloned()
+            .collect();
+        if !(styles.is_empty() && assets.ext_scripts.is_empty() && modules.is_empty()) {
+            let site = renderer.context.site;
+            site.enqueue_extension_assets(&styles, &assets.ext_scripts, &modules);
+        }
     }
 
     /// The conditional tags of the global post.

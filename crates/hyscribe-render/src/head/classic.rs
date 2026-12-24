@@ -42,6 +42,9 @@ pub struct Link {
     pub media: String,
     /// `wp_add_inline_style()`'s code, printed after it.
     pub after: Vec<String>,
+    /// The file's contents, its `path` data: set for a style that may be
+    /// inlined as `wp_maybe_inline_styles()` inlines it.
+    pub css: Option<String>,
 }
 
 /// A style in the queue: core's, by handle, or an extension's file.
@@ -237,6 +240,10 @@ impl ClassicPage<'_> {
         core.extend([
             enqueue(&["wp-emoji-styles"]),
             enqueue(library),
+            // `wp_common_block_scripts_and_styles()` fires it after them.
+            Core::at(10, || {
+                do_action_printing("enqueue_block_assets", &[], Vec::new())
+            }),
             enqueue(&["wp-global-styles-placeholder"]),
         ]);
         do_action_printing("wp_enqueue_scripts", &[], core)

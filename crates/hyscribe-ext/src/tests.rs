@@ -1789,6 +1789,10 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/live".into(),
                 render: Some(callback("Live"))
             },
+            Block {
+                path: "blocks/assets".into(),
+                render: None
+            },
         ]
     );
     let request = loaded.request(&TestSite::new());
@@ -5102,7 +5106,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
-        r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+        r#"{{"name":"hyscribe-test/card","version":"2.0","style":"file:./a.css","viewScript":"shared-script","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
     let files = [
         ("blocks/card", card.as_str()),
@@ -5110,6 +5114,9 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         ("blocks/ctx", "not json"),
         ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
     ];
+    let public = folder.path().join("public/blocks/card");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("a.css"), "a{}").unwrap();
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
@@ -5141,8 +5148,28 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let extension = Arc::new(load("ext", &folder)?);
     let other = Arc::new(load("other", &second)?);
     let extensions = Arc::new(Extensions::new(vec![extension.clone(), other.clone()]));
-    let site: Arc<dyn Site> = TestSite::new();
+    let test_site = TestSite::new();
+    let site: Arc<dyn Site> = test_site.clone();
     let request = Request::new(&host, &extensions, site);
+    // What the block's `block.json` names is registered once, on the first
+    // ask, and the handles it enqueues are told again from then on.
+    let assets = request.block_assets("hyscribe-test/card").unwrap();
+    assert_eq!(assets.styles, ["hyscribe-test-card-style"]);
+    assert_eq!(assets.scripts, ["shared-script"]);
+    assert!(assets.modules.is_empty());
+    assert_eq!(request.block_assets("hyscribe-test/card"), Some(assets));
+    let logged = test_site.logged();
+    assert_eq!(
+        logged
+            .iter()
+            .filter(|line| line.starts_with("asset ext "))
+            .count(),
+        1
+    );
+    let path = "data Style hyscribe-test-card-style path blocks/card/a.css";
+    assert!(logged.iter().any(|line| line == path), "{logged:?}");
+    // A name no extension has and a disabled extension's have no assets.
+    assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
     assert_eq!(other.block_types.len(), 1);
@@ -5181,6 +5208,8 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(request.block_type("hyscribe-test/card").is_none());
     assert!(request.block_hooks().is_empty());
+    let late = Request::new(&host, &extensions, TestSite::new());
+    assert!(late.block_assets("hyscribe-test/card").is_none());
     Ok(())
 }
 

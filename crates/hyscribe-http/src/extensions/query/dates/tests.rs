@@ -83,6 +83,7 @@ fn what_is_not_served() {
         r#"{"monthnum":2}"#,
         r#"{"year":[2024,2025]}"#,
         r#"{"year":"2024a"}"#,
+        r#"{"year":"+2024"}"#,
         r#"{"year":-1}"#,
         r#"{"year":2024.5}"#,
         r#"{"year":""}"#,

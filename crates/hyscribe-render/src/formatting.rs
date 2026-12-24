@@ -449,7 +449,7 @@ fn replaced(s: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `explode()`.
-fn explode<'a>(s: &'a [u8], separator: &[u8]) -> Vec<&'a [u8]> {
+pub(crate) fn explode<'a>(s: &'a [u8], separator: &[u8]) -> Vec<&'a [u8]> {
     let mut parts = Vec::new();
     let mut from = 0;
     // Every round but the last consumes a separator.

@@ -1046,7 +1046,13 @@ fn post_navigation_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         .attribute("taxonomy")
         .filter(|v| !v.is_empty())
         .map(Value::to_php_string);
-    let content = adjacent_post_link(context, &format, &link, previous, taxonomy.as_deref());
+    let content = adjacent_post_link(
+        context,
+        &format,
+        &link,
+        previous,
+        (taxonomy.as_deref(), &[]),
+    );
     // Without an adjacent post the wrapper stays, with none of the styles.
     if !content.is_empty() {
         let (class, style) = post_navigation_link::support_styles(block);
@@ -1072,7 +1078,7 @@ pub(crate) fn adjacent_post_link(
     format: &[u8],
     link: &[u8],
     previous: bool,
-    taxonomy: Option<&[u8]>,
+    (taxonomy, excluded): (Option<&[u8]>, &[u64]),
 ) -> Vec<u8> {
     let Some(current) = context.post() else {
         return Vec::new();
@@ -1086,7 +1092,7 @@ pub(crate) fn adjacent_post_link(
             parent => context.site.post(parent),
         }
     } else {
-        adjacent_post(context, &current, previous, taxonomy)
+        adjacent_post(context, &current, previous, taxonomy, excluded)
     };
     let Some(post) = post else {
         return Vec::new();
@@ -1114,50 +1120,71 @@ pub(crate) fn adjacent_post_link(
     replace(format, b"%link", &[&anchor[..], &inlink, b"</a>"].concat())
 }
 
-/// `get_adjacent_post()`: nothing for a taxonomy that does not exist, or,
-/// within the same terms, one the post is not in.
-fn adjacent_post(
+/// The post types a core taxonomy is registered for, none for a taxonomy
+/// core does not register.
+fn core_object_types(taxonomy: &str) -> Option<&'static [&'static str]> {
+    Some(match taxonomy {
+        "category" | "post_tag" | "post_format" => &["post"],
+        "nav_menu" => &["nav_menu_item"],
+        "link_category" => &["link"],
+        "wp_template_part_area" => &["wp_template_part"],
+        "wp_pattern_category" => &["wp_block"],
+        "wp_theme" => &["wp_template", "wp_template_part", "wp_global_styles"],
+        _ => return None,
+    })
+}
+
+/// `taxonomy_exists()`: core's taxonomies and those an extension registered.
+pub(crate) fn taxonomy_exists(site: &dyn Site, taxonomy: &str) -> bool {
+    core_object_types(taxonomy).is_some() || site.registered_taxonomy(taxonomy).is_some()
+}
+
+/// `get_adjacent_post()` of `post`, in none of the terms `excluded` names:
+/// nothing for a taxonomy that does not exist, or, within the same terms,
+/// one the post is not in.
+pub(crate) fn adjacent_post(
     context: &Context<'_>,
     post: &Post,
     previous: bool,
     taxonomy: Option<&[u8]>,
+    excluded: &[u64],
 ) -> Option<Post> {
     let Some(taxonomy) = taxonomy else {
-        return context
-            .site
-            .adjacent_post(post, previous, None, &readable(context, post));
+        return context.site.adjacent_post(
+            post,
+            previous,
+            None,
+            excluded,
+            &readable(context, post),
+        );
     };
     let taxonomy = String::from_utf8_lossy(taxonomy);
     // taxonomy_exists() and is_object_in_taxonomy()
-    let object_type = match taxonomy.as_ref() {
-        "category" | "post_tag" | "post_format" => "post",
-        "nav_menu" => "nav_menu_item",
-        "link_category" => "link",
-        "wp_template_part_area" => "wp_template_part",
-        "wp_pattern_category" => "wp_block",
-        "wp_theme" => {
-            return matches!(
-                post.post_type.as_str(),
-                "wp_template" | "wp_template_part" | "wp_global_styles"
-            )
-            .then(|| same_terms(context, post, previous, &taxonomy))
-            .flatten();
-        }
-        _ => return None,
+    let registered = context.site.registered_taxonomy(&taxonomy);
+    let types = match core_object_types(&taxonomy) {
+        Some(types) => types.iter().map(ToString::to_string).collect(),
+        None => registered?.object_types.clone(),
     };
-    if post.post_type != object_type {
+    if !types.contains(&post.post_type) {
         return None;
     }
-    same_terms(context, post, previous, &taxonomy)
+    same_terms(context, post, previous, (&taxonomy, excluded))
 }
 
-/// The adjacent post sharing one of `post`'s terms in `taxonomy`.
-fn same_terms(context: &Context<'_>, post: &Post, previous: bool, taxonomy: &str) -> Option<Post> {
+/// The adjacent post sharing one of `post`'s terms in `taxonomy` that the
+/// excluded terms leave.
+fn same_terms(
+    context: &Context<'_>,
+    post: &Post,
+    previous: bool,
+    (taxonomy, excluded): (&str, &[u64]),
+) -> Option<Post> {
     let ids: Vec<u64> = context
         .site
         .post_terms(post.id, taxonomy)
         .iter()
         .map(|term| term.id)
+        .filter(|id| !excluded.contains(id))
         .collect();
     if ids.is_empty() {
         return None;
@@ -1166,6 +1193,7 @@ fn same_terms(context: &Context<'_>, post: &Post, previous: bool, taxonomy: &str
         post,
         previous,
         Some((taxonomy, &ids)),
+        excluded,
         &readable(context, post),
     )
 }

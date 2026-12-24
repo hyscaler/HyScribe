@@ -885,7 +885,509 @@ fn post_arg_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
             get("get_previous_post_link", &[])
         );
         put!(at("get_next_post_link"), get("get_next_post_link", &[]));
+        adjacent_tags(theme, &at, out);
+        data_tags(theme, &at, out);
     }
+}
+
+/// `var_export()` of a scalar, which `tags.php`'s `$shape` writes the
+/// fields of a post with.
+fn export(value: &Value) -> Vec<u8> {
+    match value {
+        Value::Null => b"NULL".to_vec(),
+        Value::Bool(flag) => flag.to_string().into_bytes(),
+        Value::Int(number) => number.to_string().into_bytes(),
+        Value::String(text) => {
+            let text = text.iter().flat_map(|&b| match b {
+                b'\'' | b'\\' => vec![b'\\', b],
+                b => vec![b],
+            });
+            [&b"'"[..], &text.collect::<Vec<u8>>(), b"'"].concat()
+        }
+        other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// A post a theme is handed, as `tags.php`'s `$shape` writes it; `null` and
+/// the empty string as `var_export()` does.
+fn shape(answer: Result<Value, String>) -> Vec<u8> {
+    let Ok(Value::Object { properties, .. }) = answer else {
+        return answer
+            .as_ref()
+            .map_or_else(|failed| format!("failed: {failed}").into_bytes(), export);
+    };
+    let order = [
+        "ID",
+        "post_author",
+        "post_date",
+        "post_date_gmt",
+        "post_title",
+        "post_status",
+        "comment_status",
+        "ping_status",
+        "post_name",
+        "post_modified",
+        "post_modified_gmt",
+        "post_parent",
+        "guid",
+        "menu_order",
+        "post_type",
+        "post_mime_type",
+        "comment_count",
+        "filter",
+        "post_password",
+        "post_content",
+        "post_excerpt",
+        "password_required",
+    ];
+    let lines: Vec<Vec<u8>> = order
+        .iter()
+        .map(|name| {
+            let found = properties.iter().find(|(key, _)| key_is(key, name));
+            let value = found.map_or(b"missing".to_vec(), |(_, value)| export(value));
+            [name.as_bytes(), b"=", &value].concat()
+        })
+        .collect();
+    // Nothing but the fields `tags.php` records.
+    assert_eq!(properties.len(), order.len());
+    lines.join(&b'\n')
+}
+
+fn key_is(key: &Key, name: &str) -> bool {
+    matches!(key, Key::String(own) if own == name.as_bytes())
+}
+
+/// The posts next to the loop's post, `get_adjacent_post()` and its kin.
+fn adjacent_tags(theme: &Theme, at: &dyn Fn(&str) -> String, out: &mut Vec<(String, Vec<u8>)>) {
+    let call = |name: &str, args: Vec<Value>| ThemeCall::Get(name.into(), args);
+    let flag = Value::Bool;
+    let ids = |ids: &[i64]| {
+        let ids = ids.iter().enumerate();
+        Value::Array(
+            ids.map(|(at, id)| (Key::Int(at as i64), Value::Int(*id)))
+                .collect(),
+        )
+    };
+    let empty = || text("");
+    let cases = [
+        ("get_adjacent_post", call("get_adjacent_post", vec![])),
+        (
+            "get_adjacent_post:next",
+            call("get_adjacent_post", vec![flag(false), empty(), flag(false)]),
+        ),
+        (
+            "get_adjacent_post:same",
+            call("get_adjacent_post", vec![flag(true)]),
+        ),
+        (
+            "get_adjacent_post:tag",
+            call(
+                "get_adjacent_post",
+                vec![flag(true), empty(), flag(false), text("post_tag")],
+            ),
+        ),
+        (
+            "get_adjacent_post:out",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("1"), flag(false)],
+            ),
+        ),
+        (
+            "get_adjacent_post:tagout",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), ids(&[963]), flag(true)],
+            ),
+        ),
+        (
+            "get_adjacent_post:two",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("963,1"), flag(false)],
+            ),
+        ),
+        (
+            "get_adjacent_post:and",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), text("1 and 963"), flag(true)],
+            ),
+        ),
+        (
+            "get_adjacent_post:sameout",
+            call("get_adjacent_post", vec![flag(true), text("1"), flag(true)]),
+        ),
+        (
+            "get_adjacent_post:nope",
+            call(
+                "get_adjacent_post",
+                vec![flag(false), empty(), flag(true), text("nope")],
+            ),
+        ),
+        ("get_previous_post", call("get_previous_post", vec![])),
+        (
+            "get_previous_post:same",
+            call("get_previous_post", vec![flag(true)]),
+        ),
+        (
+            "get_next_post:out",
+            call("get_next_post", vec![flag(false), text("963")]),
+        ),
+        (
+            "get_next_post:tag",
+            call(
+                "get_next_post",
+                vec![flag(true), ids(&[1]), text("post_tag")],
+            ),
+        ),
+    ];
+    for (name, call) in cases {
+        out.push((at(name), shape(theme.answer(&call))));
+    }
+    let links = [
+        (
+            "previous_post_link:out",
+            print_call(
+                "previous_post_link",
+                vec![text("%link"), text("%title"), flag(false), text("963")],
+            ),
+        ),
+        (
+            "next_post_link:out",
+            print_call(
+                "next_post_link",
+                vec![text("%link"), text("%title"), flag(false), ids(&[1])],
+            ),
+        ),
+        (
+            "next_post_link:nope",
+            print_call(
+                "next_post_link",
+                vec![
+                    text("%link"),
+                    text("%title"),
+                    flag(false),
+                    empty(),
+                    text("nope"),
+                ],
+            ),
+        ),
+        (
+            "the_post_navigation:out",
+            print_call(
+                "the_post_navigation",
+                vec![array(&[("excluded_terms", text("963"))])],
+            ),
+        ),
+        (
+            "the_post_navigation:sameout",
+            print_call(
+                "the_post_navigation",
+                vec![array(&[
+                    ("in_same_term", flag(true)),
+                    ("excluded_terms", ids(&[1])),
+                ])],
+            ),
+        ),
+    ];
+    for (name, call) in links {
+        out.push((at(name), told(theme, call)));
+    }
+}
+
+/// A value as `$show()` of `tags.php` writes it: a term as its fields, an
+/// array by its keys, the rest as `var_export()`.
+fn show(value: &Value) -> Vec<u8> {
+    let Value::Array(items) = value else {
+        return export(value);
+    };
+    let field = |name: &str| items.iter().find(|(key, _)| key_is(key, name));
+    if field("term_id").is_some() {
+        let names = [
+            "term_id",
+            "name",
+            "slug",
+            "taxonomy",
+            "description",
+            "parent",
+            "count",
+        ];
+        let parts: Vec<Vec<u8>> = names
+            .iter()
+            .map(|name| field(name).map_or_else(Vec::new, |(_, v)| v.to_php_string()))
+            .collect();
+        return [&b"term("[..], &parts.join(&b'|'), b")"].concat();
+    }
+    let parts: Vec<Vec<u8>> = items
+        .iter()
+        .map(|(key, item)| {
+            let key = match key {
+                Key::Int(number) => Value::Int(*number),
+                Key::String(name) => Value::String(name.clone()),
+            };
+            [export(&key), b"=>".to_vec(), show(item)].concat()
+        })
+        .collect();
+    [&b"["[..], &parts.join(&b','), b"]"].concat()
+}
+
+/// The tags that read a post's terms, content, fields, trackback address,
+/// attachment type and gallery, in the order `tags.php` records them.
+fn data_tags(theme: &Theme, at: &dyn Fn(&str) -> String, out: &mut Vec<(String, Vec<u8>)>) {
+    let id = Value::Int(
+        String::from_utf8(told(theme, get("get_the_ID", &[])))
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    let call = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+    let int = Value::Int;
+    let fields = |fields: &str| array(&[("fields", text(fields))]);
+    let shown = |out: &mut Vec<(String, Vec<u8>)>, name: &str, answer: Result<Value, String>| {
+        let shown = answer.map_or_else(
+            |failed| format!("failed: {failed}").into_bytes(),
+            |v| show(&v),
+        );
+        out.push((at(name), shown));
+    };
+    let told_as = |out: &mut Vec<(String, Vec<u8>)>, name: &str, call: ThemeCall| {
+        out.push((at(name), told(theme, call)));
+    };
+    shown(out, "get_the_category", call("get_the_category", vec![]));
+    shown(
+        out,
+        "get_the_category:1",
+        call("get_the_category", vec![int(1)]),
+    );
+    shown(
+        out,
+        "get_the_category:gone",
+        call("get_the_category", vec![int(99999)]),
+    );
+    shown(
+        out,
+        "get_the_category:private",
+        call("get_the_category", vec![int(966)]),
+    );
+    shown(
+        out,
+        "wp_get_post_terms",
+        call("wp_get_post_terms", vec![id.clone()]),
+    );
+    let terms = |post: Value, taxonomy: &str, args: Option<Value>| {
+        let mut all = vec![post, text(taxonomy)];
+        all.extend(args);
+        call("wp_get_post_terms", all)
+    };
+    shown(out, "wp_get_post_terms:1", terms(int(1), "post_tag", None));
+    shown(
+        out,
+        "wp_get_post_terms:category",
+        terms(id.clone(), "category", None),
+    );
+    shown(
+        out,
+        "wp_get_post_terms:format",
+        terms(id.clone(), "post_format", None),
+    );
+    shown(
+        out,
+        "wp_get_post_terms:zero",
+        terms(int(0), "category", None),
+    );
+    for name in [
+        "all", "ids", "names", "slugs", "id=>name", "id=>slug", "count",
+    ] {
+        shown(
+            out,
+            &format!("wp_get_post_terms:{name}"),
+            terms(int(1), "post_tag", Some(fields(name))),
+        );
+        let categories = call("wp_get_post_categories", vec![id.clone(), fields(name)]);
+        shown(out, &format!("wp_get_post_categories:{name}"), categories);
+    }
+    let ordered = array(&[("orderby", text("term_id")), ("order", text("DESC"))]);
+    shown(
+        out,
+        "wp_get_post_terms:order",
+        terms(id.clone(), "category", Some(ordered)),
+    );
+    let slugs = array(&[("orderby", text("slug")), ("order", text("asc"))]);
+    shown(
+        out,
+        "wp_get_post_terms:slug",
+        terms(int(1), "post_tag", Some(slugs)),
+    );
+    shown(
+        out,
+        "wp_get_post_categories",
+        call("wp_get_post_categories", vec![]),
+    );
+    shown(
+        out,
+        "wp_get_post_categories:1",
+        call("wp_get_post_categories", vec![int(1)]),
+    );
+    let object = |ids: Value, taxonomy: Value, args: Option<Value>| {
+        let mut all = vec![ids, taxonomy];
+        all.extend(args);
+        call("wp_get_object_terms", all)
+    };
+    let list = |ids: &[Value]| {
+        Value::Array(
+            ids.iter()
+                .cloned()
+                .enumerate()
+                .map(|(at, id)| (Key::Int(at as i64), id))
+                .collect(),
+        )
+    };
+    shown(
+        out,
+        "wp_get_object_terms",
+        object(id.clone(), text("post_tag"), None),
+    );
+    let two = object(
+        list(&[id.clone(), int(1)]),
+        text("category"),
+        Some(fields("ids")),
+    );
+    shown(out, "wp_get_object_terms:two", two);
+    let as_text = Value::String(id.to_php_string());
+    let by_string = object(as_text, list(&[text("category")]), Some(fields("names")));
+    shown(out, "wp_get_object_terms:string", by_string);
+    let private = object(
+        list(&[int(966), int(1)]),
+        text("post_tag"),
+        Some(fields("ids")),
+    );
+    shown(out, "wp_get_object_terms:private", private);
+    shown(
+        out,
+        "wp_get_object_terms:none",
+        object(list(&[]), text("post_tag"), None),
+    );
+    let content = |args: Vec<Value>| ThemeCall::Get("get_the_content".into(), args);
+    told_as(out, "get_the_content", content(vec![]));
+    told_as(
+        out,
+        "get_the_content:text",
+        content(vec![text("Read <b>more</b>")]),
+    );
+    told_as(out, "get_the_content:empty", content(vec![text("")]));
+    told_as(
+        out,
+        "get_the_content:strip",
+        content(vec![Value::Null, Value::Bool(true)]),
+    );
+    told_as(
+        out,
+        "get_the_content:post",
+        content(vec![Value::Null, Value::Bool(false), int(1)]),
+    );
+    told_as(
+        out,
+        "get_the_content:gone",
+        content(vec![Value::Null, Value::Bool(false), int(99999)]),
+    );
+    told_as(
+        out,
+        "get_the_content:private",
+        content(vec![Value::Null, Value::Bool(false), int(966)]),
+    );
+    let field = |args: Vec<Value>| ThemeCall::Get("get_post_field".into(), args);
+    told_as(
+        out,
+        "get_post_field:post_author",
+        field(vec![text("post_author")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_author:1",
+        field(vec![text("post_author"), int(1)]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt",
+        field(vec![text("post_excerpt")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:protected",
+        field(vec![text("post_excerpt"), int(965)]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:raw",
+        field(vec![text("post_excerpt"), int(1), text("raw")]),
+    );
+    told_as(
+        out,
+        "get_post_field:post_excerpt:gone",
+        field(vec![text("post_excerpt"), int(99999)]),
+    );
+    let pages = |args: Value| ThemeCall::Get("wp_link_pages".into(), vec![args]);
+    let quiet = array(&[("echo", int(0))]);
+    told_as(out, "wp_link_pages:get", pages(quiet.clone()));
+    let styled = array(&[
+        ("echo", int(0)),
+        ("before", text("<nav>")),
+        ("after", text("</nav>")),
+        ("link_before", text("<i>")),
+        ("link_after", text("</i>")),
+        ("aria_current", text("step")),
+        ("separator", text(" | ")),
+        ("pagelink", text("Page %")),
+    ]);
+    told_as(out, "wp_link_pages:args", pages(styled));
+    let next = array(&[
+        ("echo", int(0)),
+        ("next_or_number", text("next")),
+        ("nextpagelink", text("On")),
+        ("previouspagelink", text("Back")),
+    ]);
+    told_as(out, "wp_link_pages:next", pages(next));
+    told_as(
+        out,
+        "wp_link_pages:query",
+        pages(text("echo=0&before=<b>&after=</b>")),
+    );
+    told_as(
+        out,
+        "wp_link_pages:quiet",
+        print_call("wp_link_pages", vec![quiet]),
+    );
+    let shown_args = array(&[("before", text("<nav>")), ("after", text("</nav>"))]);
+    told_as(
+        out,
+        "wp_link_pages:echo",
+        print_call("wp_link_pages", vec![shown_args]),
+    );
+    told_as(out, "get_trackback_url", get("get_trackback_url", &[]));
+    let image = |args: Vec<Value>| ThemeCall::Get("wp_attachment_is_image".into(), args);
+    told_as(out, "wp_attachment_is_image", image(vec![]));
+    told_as(out, "wp_attachment_is_image:1", image(vec![int(1)]));
+    shown(out, "get_post_gallery", call("get_post_gallery", vec![]));
+    shown(
+        out,
+        "get_post_gallery:1",
+        call("get_post_gallery", vec![int(1)]),
+    );
+    shown(
+        out,
+        "get_post_gallery:gone",
+        call("get_post_gallery", vec![int(99999)]),
+    );
+    shown(
+        out,
+        "get_the_post_thumbnail_url",
+        call("get_the_post_thumbnail_url", vec![]),
+    );
+}
+
+fn print_call(name: &str, args: Vec<Value>) -> ThemeCall {
+    ThemeCall::Print(name.into(), args)
 }
 
 /// The edit links `tags.php` records as a user, for each post.
@@ -3402,21 +3904,28 @@ async fn the_description_s_tags_answer() {
         let excerpt = Ok(Value::String(request.posts[0].excerpt.clone()));
         let field = |name: &str, id: i64| vec![text(name), Value::Int(id)];
         assert_eq!(print("get_post_field", field("post_excerpt", 1)), excerpt);
-        assert_eq!(print("get_post_field", field("post_excerpt", 2)), unserved);
-        assert_eq!(print("get_post_field", field("post_title", 1)), unserved);
+        // The excerpt of another post a visitor sees, none for one gone.
         assert_eq!(
-            print("get_post_field", vec![text("post_excerpt")]),
-            unserved
+            print("get_post_field", field("post_excerpt", 2)),
+            Ok(text(""))
         );
+        let gone = field("post_excerpt", 99999);
+        assert_eq!(print("get_post_field", gone), Ok(text("")));
+        assert_eq!(print("get_post_field", field("post_title", 1)), unserved);
+        let context = vec![text("post_excerpt"), Value::Int(1), text("edit")];
+        assert_eq!(print("get_post_field", context), unserved);
+        assert_eq!(print("get_post_field", vec![text("post_excerpt")]), excerpt);
         let stripped = print("wp_strip_all_tags", vec![text(" <b>a</b>\n")]);
         assert_eq!(stripped, Ok(text("a")));
         assert_eq!(print("wp_strip_all_tags", Vec::new()), unserved);
-        // On a page that shows no post on its own, no post's field.
+        // On a page that shows no post on its own, a post's field is served
+        // by its ID, as a visitor sees the post.
         theme.begin((&home_site, &home), &[], (&untitled(), None));
         let first = home.posts[0].id as i64;
+        let excerpt = Ok(Value::String(home.posts[0].excerpt.clone()));
         assert_eq!(
             print("get_post_field", field("post_excerpt", first)),
-            unserved
+            excerpt
         );
     })
     .await
@@ -3787,10 +4296,6 @@ async fn sidebars_and_meta_follow_their_arguments() {
             vec![text("large"), Value::Array(vec![(Key::Int(0), text("x"))])],
         ),
         raw("the_post_thumbnail", vec![text("large"), Value::Int(3)]),
-        raw(
-            "the_post_navigation",
-            vec![array(&[("excluded_terms", text("3"))])],
-        ),
         raw("the_post_navigation", vec![array(&[("nope", text("3"))])]),
         raw("the_post_navigation", vec![Value::Int(1)]),
     ];

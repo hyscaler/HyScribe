@@ -5,7 +5,7 @@
 
 use hyscribe_kses::esc_attr;
 use hyscribe_model::{Term, TermOrder, TermQuery};
-use hyscribe_phpser::{Value, absint, isset};
+use hyscribe_phpser::{Key, Value, absint, isset};
 
 use crate::blocks::Block;
 use crate::categories::keep_used;
@@ -152,6 +152,25 @@ fn registered_hierarchical(site: &dyn Site, taxonomy: &str) -> bool {
 /// `is_taxonomy_hierarchical()` for the taxonomies core registers.
 fn hierarchical(taxonomy: &str) -> bool {
     taxonomy == "category"
+}
+
+/// A term as `WP_Term` holds the fields the host hands an extension or a
+/// theme: `term_id`, `name`, `slug`, `taxonomy`, `description`, `parent` and
+/// `count`.
+pub fn wp_term(taxonomy: &str, term: &Term) -> Value {
+    let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let fields = [
+        ("term_id", int(term.id)),
+        ("name", text(&term.name)),
+        ("slug", text(&term.slug)),
+        ("taxonomy", text(taxonomy.as_bytes())),
+        ("description", text(&term.description)),
+        ("parent", int(term.parent)),
+        ("count", int(term.count)),
+    ];
+    let fields = fields.map(|(key, value)| (Key::String(key.into()), value));
+    Value::Array(fields.into())
 }
 
 /// `WP_Term_Query::parse_orderby()` without meta: none for `none`; `None`

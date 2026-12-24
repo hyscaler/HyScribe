@@ -8,13 +8,12 @@
 //! extension yet.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, sanitize_html_class};
-use hyscribe_model::Post;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, add_query_values, parse_str, urlencode_deep};
 
 use super::tags::{key_name, paged};
 use super::{Classic, Scope, Unserved};
-use crate::core_blocks::{adjacent_post_link, number_format};
+use crate::core_blocks::number_format;
 use crate::formatting::{html_entity_decode, sprintf};
 use crate::permalinks::Permalinks;
 use crate::query_pagination::pagenum;
@@ -154,25 +153,22 @@ impl Classic {
         ];
         let args = parsed(labelled(given).as_ref(), &defaults)?;
         let text = |name| arg(&args, name).to_php_string();
-        if !arg(&args, "excluded_terms").is_empty() {
-            return Err(Unserved);
-        }
-        let taxonomy = text("taxonomy");
-        let same = (!arg(&args, "in_same_term").is_empty()).then_some(&taxonomy[..]);
-        let post = self
-            .post(scope.request)
-            .cloned()
-            .unwrap_or_else(Post::default);
-        let context = &self.renderer(scope, &post).context;
-        let link = |format: &[u8], name, previous| {
-            adjacent_post_link(context, format, &text(name), previous, same)
+        let link = |format: &[u8], name: &str, previous| {
+            let given = [
+                Value::String(format.to_vec()),
+                arg(&args, name).clone(),
+                arg(&args, "in_same_term").clone(),
+                arg(&args, "excluded_terms").clone(),
+                arg(&args, "taxonomy").clone(),
+            ];
+            self.adjacent_link(scope, previous, &given)
         };
         let previous = link(
             b"<div class=\"nav-previous\">%link</div>",
             "prev_text",
             true,
-        );
-        let next = link(b"<div class=\"nav-next\">%link</div>", "next_text", false);
+        )?;
+        let next = link(b"<div class=\"nav-next\">%link</div>", "next_text", false)?;
         if previous.is_empty() && next.is_empty() {
             return Ok(Vec::new());
         }

@@ -813,7 +813,7 @@ async fn every_query() -> Vec<DbError> {
         db.held_comments(1, b"e", None).await.unwrap_err(),
         db.user_held_comments(1, 1).await.unwrap_err(),
         db.comment(1).await.unwrap_err(),
-        db.adjacent_post(&Post::default(), true, None, &[])
+        db.adjacent_post(&Post::default(), true, None, &[], &[])
             .await
             .unwrap_err(),
         db.feed_comments(None, 1).await.unwrap_err(),
@@ -1070,7 +1070,7 @@ fn order_follows_the_query() {
             .text
         )
     );
-    let adjacent = adjacent_sql(&Post::default(), true, None, &[typed]);
+    let adjacent = adjacent_sql(&Post::default(), true, None, &[], &[typed]);
     assert!(adjacent.text.contains(
         "AND p.post_type = ? AND (post_type = ? AND post_author = ? AND post_status = ?) ORDER BY"
     ));
@@ -1413,59 +1413,94 @@ async fn adjacent_posts() {
     let later = at("2099-01-01 00:00:00", 999, "post");
     let earlier = at("2000-01-01 00:00:00", 999, "post");
     assert_eq!(
-        title(db.adjacent_post(&later, true, None, &[]).await.unwrap()).as_deref(),
+        title(
+            db.adjacent_post(&later, true, None, &[], &[])
+                .await
+                .unwrap()
+        )
+        .as_deref(),
         Some("Hello world!")
     );
     assert_eq!(
-        title(db.adjacent_post(&later, false, None, &[]).await.unwrap()),
+        title(
+            db.adjacent_post(&later, false, None, &[], &[])
+                .await
+                .unwrap()
+        ),
         None
     );
     assert_eq!(
-        title(db.adjacent_post(&earlier, false, None, &[]).await.unwrap()).as_deref(),
+        title(
+            db.adjacent_post(&earlier, false, None, &[], &[])
+                .await
+                .unwrap()
+        )
+        .as_deref(),
         Some("Hello world!")
     );
     assert_eq!(
-        title(db.adjacent_post(&earlier, true, None, &[]).await.unwrap()),
+        title(
+            db.adjacent_post(&earlier, true, None, &[], &[])
+                .await
+                .unwrap()
+        ),
         None
     );
     // The same date breaks ties by ID.
     let same_date = |id| at(&hello.date, id, "post");
     assert!(
-        db.adjacent_post(&same_date(2), true, None, &[])
+        db.adjacent_post(&same_date(2), true, None, &[], &[])
             .await
             .unwrap()
             .is_some()
     );
     assert!(
-        db.adjacent_post(&same_date(1), true, None, &[])
+        db.adjacent_post(&same_date(1), true, None, &[], &[])
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        db.adjacent_post(&same_date(0), false, None, &[])
+        db.adjacent_post(&same_date(0), false, None, &[], &[])
             .await
             .unwrap()
             .is_some()
     );
     // Only the post's type, published, sharing a term when asked.
     assert_eq!(
-        db.adjacent_post(&at("2099-01-01 00:00:00", 999, "page"), true, None, &[])
-            .await
-            .unwrap()
-            .map(|p| p.id),
+        db.adjacent_post(
+            &at("2099-01-01 00:00:00", 999, "page"),
+            true,
+            None,
+            &[],
+            &[]
+        )
+        .await
+        .unwrap()
+        .map(|p| p.id),
         Some(2)
     );
     let in_terms =
-        |ids: &'static [u64]| db.adjacent_post(&later, true, Some(("category", ids)), &[]);
+        |ids: &'static [u64]| db.adjacent_post(&later, true, Some(("category", ids)), &[], &[]);
     assert!(in_terms(&[1]).await.unwrap().is_some());
     assert!(in_terms(&[99]).await.unwrap().is_none());
     assert!(
-        db.adjacent_post(&later, true, Some(("post_tag", &[1])), &[])
+        db.adjacent_post(&later, true, Some(("post_tag", &[1])), &[], &[])
             .await
             .unwrap()
             .is_none()
     );
+    // A post in one of the excluded terms is passed over, in any taxonomy.
+    let without = |ids: &'static [u64]| db.adjacent_post(&later, true, None, ids, &[]);
+    assert!(without(&[1]).await.unwrap().is_none());
+    assert!(without(&[99, 98]).await.unwrap().is_some());
+    let excluded = adjacent_sql(&later, true, Some(("category", &[1])), &[2, 3], &[]);
+    assert!(excluded.text.contains(
+        "AND tt.term_id IN (?, ?) AND p.ID NOT IN ( SELECT tr.object_id FROM {prefix}term_relationships tr \
+         LEFT JOIN {prefix}term_taxonomy tt ON (tr.term_taxonomy_id = tt.term_taxonomy_id) \
+         WHERE tt.term_id IN (?, ?) ) AND post_status = 'publish'"
+    ));
+    assert_eq!(excluded.binds.len(), 9);
 }
 
 /// The terms fixture adds a post a day after the default install's.

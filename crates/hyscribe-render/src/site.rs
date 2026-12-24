@@ -249,12 +249,14 @@ pub trait Site {
     /// `get_adjacent_post()`: the post of `post`'s type in one of
     /// `statuses` (published, for none) just before (`previous`) or after
     /// it by date, then ID, sharing one of `terms` in their taxonomy when
-    /// given. Sites without other posts have none.
+    /// given, and in none of the terms `excluded` names. Sites without other
+    /// posts have none.
     fn adjacent_post(
         &self,
         _post: &Post,
         _previous: bool,
         _terms: Option<(&str, &[u64])>,
+        _excluded: &[u64],
         _statuses: &[StatusFilter],
     ) -> Option<Post> {
         None

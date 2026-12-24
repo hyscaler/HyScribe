@@ -3,16 +3,18 @@
 //! `core/post-content`: the post's content through `get_the_content()` and
 //! the `the_content` filters.
 //!
-//! Not ported yet: `wp_link_pages()`, `force_balance_tags()` on
-//! a teaser, attachments and `wp_filter_content_tags()`.
+//! `wp_link_pages()` and the content `get_the_content()` hands a template.
 
 use hyscribe_kses::{esc_attr, esc_url, url_host, url_scheme};
 use hyscribe_model::{Post, hooks};
-use hyscribe_phpser::{Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, php_trim};
+use hyscribe_phpser::{
+    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, php_trim,
+};
 
 use crate::attachment::prepend::prepend_attachment;
 use crate::autop::wpautop;
 use crate::blocks::Block;
+use crate::classic::Unserved;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
 use crate::formatting::{capital_p_dangit, contains, wptexturize};
@@ -37,14 +39,15 @@ impl Renderer<'_> {
             return Vec::new();
         };
         self.open_posts.push(id);
-        let mut content = get_the_content(self, &post, true);
+        let mut content = get_the_content(self, &post, None, false);
         // The password form's button, in a block theme.
         if self.context.password_required(&post) {
             self.assets.enqueue_style("wp-block-button");
         }
         // has_block( 'core/nextpage' ): page links for a post in pages.
         if contains(&post.content, b"<!-- wp:nextpage ") {
-            content.extend(wp_link_pages(self, &post));
+            let pages = wp_link_pages(self, &post, &Value::Null);
+            content.extend(pages.map(|(html, _)| html).unwrap_or_default());
         }
         let content = self.content_filtered(&post, &content);
         self.open_posts.pop();
@@ -83,7 +86,7 @@ impl Renderer<'_> {
     /// `apply_filters( 'the_content', get_the_content() )`, with the `]]>`
     /// escape between them.
     pub(crate) fn the_content(&mut self, post: &Post) -> Vec<u8> {
-        let content = get_the_content(self, post, true);
+        let content = get_the_content(self, post, None, false);
         self.content_filtered(post, &content)
     }
 
@@ -256,35 +259,48 @@ fn unless(removed: bool, content: Vec<u8>, run: impl FnOnce(Vec<u8>) -> Vec<u8>)
 /// `wp_filter_content_tags` at 12 and `convert_smilies` at 20.
 pub(crate) const THE_CONTENT_PRIORITIES: [i32; 6] = [8, 9, 10, 11, 12, 20];
 
-/// `get_the_content()` for the main loop's post: the password form for a
-/// protected post, else the requested page of the content, whole on a
-/// singular request or in a feed and up to its more tag elsewhere, with a
-/// more link unless `more_link` is false (an empty `$more_link_text`).
-pub(crate) fn get_the_content(renderer: &Renderer<'_>, post: &Post, more_link: bool) -> Vec<u8> {
+/// `get_the_content( $more_link_text, $strip_teaser, $post )` of `post`: the
+/// password form for a protected post, else the requested page of the
+/// content, whole where `generate_postdata()` says `$more` (the post asked
+/// for, a feed, or a page after the first) and up to its more tag elsewhere,
+/// with a more link of `more_link_text`, the default for none; an empty text
+/// gives no link.
+pub(crate) fn get_the_content(
+    renderer: &Renderer<'_>,
+    post: &Post,
+    more_link_text: Option<&[u8]>,
+    strip_teaser: bool,
+) -> Vec<u8> {
     let context = &renderer.context;
     if context.password_required(post) {
         return password_form(renderer, post);
     }
     let pages = split_pages(&post.content);
-    let page = usize::try_from(context.request.page)
-        .unwrap_or(1)
-        .clamp(1, pages.len());
+    let (page, more) = page_and_more(context.request, post, pages.len());
+    let page = usize::try_from(page).unwrap_or(usize::MAX);
+    let page = page.clamp(1, pages.len());
     let content = pages.get(page - 1).map_or(&[][..], Vec::as_slice);
     let Some((start, end)) = more_tag(content) else {
         return content.to_vec();
     };
+    let mut text = more_link_text.map_or_else(|| default_more_text(post), <[u8]>::to_vec);
     // The more tag's own text, as `<!--more Read on-->` gives it.
-    let label = hyscribe_kses::strip_tags(&hyscribe_kses::wp_kses_no_null(
-        hyscribe_phpser::php_trim(content.get(start + 8..end - 3).unwrap_or_default()),
-    ));
+    let label = content.get(start + 8..end - 3).unwrap_or_default();
+    if !is_empty_string(label) && !is_empty_string(&text) {
+        text = hyscribe_kses::strip_tags(&hyscribe_kses::wp_kses_no_null(
+            hyscribe_phpser::php_trim(label),
+        ));
+    }
     let (teaser, rest) = (
         content.get(..start).unwrap_or_default(),
         content.get(end..).unwrap_or_default(),
     );
     let without_delimiters = |part: &[u8]| remove_more_delimiters(content, part);
     let (teaser, rest) = (without_delimiters(teaser), without_delimiters(rest));
-    if shows_more(context.request, post) {
-        let teaser = if contains(&post.content, b"<!--noteaser-->") && page == 1 {
+    let multipage = pages.len() > 1;
+    let noteaser = contains(&post.content, b"<!--noteaser-->") && (!multipage || page == 1);
+    if more {
+        let teaser = if strip_teaser || noteaser {
             Vec::new()
         } else {
             teaser
@@ -296,26 +312,40 @@ pub(crate) fn get_the_content(renderer: &Renderer<'_>, post: &Post, more_link: b
         ]
         .concat();
     }
-    if !more_link {
-        return teaser;
+    let mut output = teaser;
+    if !is_empty_string(&text) {
+        let link = renderer_permalink(renderer, post);
+        let link = [
+            &b" <a href=\""[..],
+            &link,
+            format!("#more-{}\" class=\"more-link\">", post.id).as_bytes(),
+            &text,
+            b"</a>",
+        ]
+        .concat();
+        output.extend(hooks::apply_filters(
+            "the_content_more_link",
+            link,
+            &[&text],
+        ));
     }
-    let link_text = if label.is_empty() {
-        // `the_title_attribute()`.
-        let title = esc_attr(&hyscribe_kses::strip_tags(&the_title(post)));
-        format!("<span aria-label=\"Continue reading {title}\">(more&hellip;)</span>").into_bytes()
-    } else {
-        label
-    };
-    let link = renderer_permalink(renderer, post);
-    [
-        &teaser[..],
-        b" <a href=\"",
-        &link,
-        format!("#more-{}\" class=\"more-link\">", post.id).as_bytes(),
-        &link_text,
-        b"</a>",
-    ]
-    .concat()
+    crate::balance::force_balance_tags(&output)
+}
+
+/// The text of the more link where none is given: `Continue reading` the
+/// post's title attribute, `(more&hellip;)`.
+fn default_more_text(post: &Post) -> Vec<u8> {
+    // `the_title_attribute()`.
+    let title = esc_attr(&hyscribe_kses::strip_tags(&the_title(post)));
+    format!("<span aria-label=\"Continue reading {title}\">(more&hellip;)</span>").into_bytes()
+}
+
+/// `generate_postdata()`'s `$page` and `$more` for `post` of `pages` pages:
+/// the requested page, and whether the whole post shows, which a page
+/// after the first of several does too.
+fn page_and_more(request: &Request, post: &Post, pages: usize) -> (u64, bool) {
+    let page = request.page.max(1);
+    (page, shows_more(request, post) || pages > 1 && page > 1)
 }
 
 /// A part of `content` without `core/more` block delimiters, which
@@ -352,50 +382,164 @@ fn shows_more(request: &Request, post: &Post) -> bool {
     request.singular && request.queried_object_id == post.id || request.feed
 }
 
-/// `wp_link_pages()` for `post`: a link to each of its pages, the one shown
-/// marked current unless only its teaser shows.
-pub(crate) fn wp_link_pages(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
-    let count = split_pages(&post.content).len();
-    if count < 2 {
-        return Vec::new();
+/// The arguments of `wp_link_pages()`, in English.
+const LINK_PAGES_DEFAULTS: [(&str, &str); 10] = [
+    ("before", "<p class=\"post-nav-links\">Pages:"),
+    ("after", "</p>"),
+    ("link_before", ""),
+    ("link_after", ""),
+    ("aria_current", "page"),
+    ("next_or_number", "number"),
+    ("separator", " "),
+    ("nextpagelink", "Next page"),
+    ("previouspagelink", "Previous page"),
+    ("pagelink", "%"),
+];
+
+/// `wp_link_pages( $args )` for `post`, the global post: the markup, and
+/// whether it is echoed (`echo`). `given` is `$args`: an array, a query
+/// string or none; the arguments pass through `wp_link_pages_args`, each link
+/// through `wp_link_pages_link` and the markup through `wp_link_pages`.
+/// An answer of the first that is no array is not ported.
+pub(crate) fn wp_link_pages(
+    renderer: &Renderer<'_>,
+    post: &Post,
+    given: &Value,
+) -> Result<(Vec<u8>, bool), Unserved> {
+    let mut args: Vec<(Key, Value)> = LINK_PAGES_DEFAULTS
+        .iter()
+        .map(|(name, value)| (key(name), text(value)))
+        .collect();
+    args.push((key("echo"), Value::Int(1)));
+    let parsed = match given {
+        Value::Array(entries) => entries.clone(),
+        Value::String(query) => match hyscribe_phpser::parse_str(query) {
+            Value::Array(entries) => entries,
+            _ => Vec::new(),
+        },
+        Value::Null => Vec::new(),
+        _ => return Err(Unserved),
+    };
+    for (key, value) in parsed {
+        match args.iter_mut().find(|(own, _)| *own == key) {
+            Some((_, slot)) => *slot = value,
+            None => args.push((key, value)),
+        }
     }
+    let Value::Array(args) = hooks::apply_filters("wp_link_pages_args", Value::Array(args), &[])
+    else {
+        return Err(Unserved);
+    };
+    let arg = |name: &str| {
+        let found = args.iter().find(|(k, _)| *k == key(name));
+        found
+            .map(|(_, value)| value.to_php_string())
+            .unwrap_or_default()
+    };
+    let echo = args
+        .iter()
+        .find(|(k, _)| *k == key("echo"))
+        .is_some_and(|(_, echo)| !echo.is_empty());
+    let count = split_pages(&post.content).len();
     let request = renderer.context.request;
-    // The global `$page`, which only get_the_content() clamps.
-    let page = usize::try_from(request.page).unwrap_or(1).max(1);
-    let more = shows_more(request, post);
-    let permalink = renderer_permalink(renderer, post);
-    let mut out = b"<p class=\"post-nav-links\">Pages:".to_vec();
-    for i in 1..=count {
-        let number = i.to_string();
-        out.push(b' ');
-        if i != page || !more && page == 1 {
-            let url = if i == 1 {
-                permalink.clone()
+    // The global `$page`, which only get_the_content() clamps, and `$more`.
+    let (page, more) = page_and_more(request, post, count);
+    let page = usize::try_from(page).unwrap_or(usize::MAX);
+    let link_open = |i: usize| link_page_open(renderer, post, i);
+    let linked =
+        |link: Vec<u8>, i: usize| hooks::apply_filters("wp_link_pages_link", link, &[&(i as i64)]);
+    let (before, after) = (arg("before"), arg("after"));
+    let (link_before, link_after) = (arg("link_before"), arg("link_after"));
+    let mut output = Vec::new();
+    if count > 1 && arg("next_or_number") == b"number" {
+        output.extend_from_slice(&before);
+        let pagelink = arg("pagelink");
+        for i in 1..=count {
+            let number = i.to_string().into_bytes();
+            let label = [
+                &link_before[..],
+                &replace(&pagelink, b"%", &number),
+                &link_after,
+            ]
+            .concat();
+            let link = if i != page || !more && page == 1 {
+                [&link_open(i)[..], &label, b"</a>"].concat()
             } else {
-                crate::permalinks::post_page(renderer.context.site, post, &permalink, i)
+                let current = esc_attr(&arg("aria_current"));
+                let open = format!(
+                    "<span class=\"post-page-numbers current\" aria-current=\"{current}\">"
+                );
+                [open.as_bytes(), &label, b"</span>"].concat()
             };
-            // get_preview_post_link() on a preview.
-            let url = if request.preview {
-                add_query_arg(&[(b"preview", Some(b"true"))], &url)
+            output.extend(if i == 1 {
+                b" ".to_vec()
             } else {
-                url
-            };
-            out.extend_from_slice(
-                &[
-                    b"<a href=\"",
-                    &esc_url(&url)[..],
-                    b"\" class=\"post-page-numbers\">",
-                    number.as_bytes(),
+                arg("separator")
+            });
+            output.extend(linked(link, i));
+        }
+        output.extend_from_slice(&after);
+    } else if count > 1 && more {
+        output.extend_from_slice(&before);
+        let previous = page.saturating_sub(1);
+        let step = |i: usize, label: Vec<u8>| {
+            linked(
+                [
+                    &link_open(i)[..],
+                    &link_before,
+                    &label,
+                    &link_after,
                     b"</a>",
                 ]
                 .concat(),
-            );
-        } else {
-            out.extend_from_slice(format!("<span class=\"post-page-numbers current\" aria-current=\"page\">{number}</span>").as_bytes());
+                i,
+            )
+        };
+        if previous > 0 {
+            output.extend(step(previous, arg("previouspagelink")));
         }
+        let next = page + 1;
+        if next <= count {
+            if previous > 0 {
+                output.extend(arg("separator"));
+            }
+            output.extend(step(next, arg("nextpagelink")));
+        }
+        output.extend_from_slice(&after);
     }
-    out.extend_from_slice(b"</p>");
-    out
+    let html = hooks::apply_filters("wp_link_pages", output, &[given]);
+    Ok((html, echo))
+}
+
+/// `_wp_link_page( $i )`: the opening tag of the link to page `i` of `post`.
+fn link_page_open(renderer: &Renderer<'_>, post: &Post, i: usize) -> Vec<u8> {
+    let request = renderer.context.request;
+    let permalink = renderer_permalink(renderer, post);
+    let url = if i == 1 {
+        permalink
+    } else {
+        crate::permalinks::post_page(renderer.context.site, post, &permalink, i)
+    };
+    // get_preview_post_link() on a preview.
+    let url = if request.preview {
+        add_query_arg(&[(b"preview", Some(b"true"))], &url)
+    } else {
+        url
+    };
+    [
+        &b"<a href=\""[..],
+        &esc_url(&url)[..],
+        b"\" class=\"post-page-numbers\">",
+    ]
+    .concat()
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn key(name: &str) -> Key {
+    Key::String(name.as_bytes().to_vec())
 }
 
 fn renderer_permalink(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {

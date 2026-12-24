@@ -102,7 +102,7 @@ impl Renderer<'_> {
             return Vec::new();
         }
         self.making_excerpt = true;
-        let content = get_the_content(self, post, false);
+        let content = get_the_content(self, post, Some(b""), false);
         let content = strip_shortcodes(&content, &Tags::now().all());
         let content = self.excerpt_remove_blocks(&content);
         let content = excerpt_remove_footnotes(&content);

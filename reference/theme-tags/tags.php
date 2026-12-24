@@ -196,6 +196,108 @@ add_filter(
 			$print( $at . 'next_post_link:args', fn() => next_post_link( '%link', 'Next: %title', true, '', 'post_tag' ) );
 			$put( $at . 'get_previous_post_link', get_previous_post_link() );
 			$put( $at . 'get_next_post_link', get_next_post_link() );
+			// The posts next to this one, as the host hands one to a theme:
+			// the fields below, the password never, the content and the
+			// excerpt where the post asks the visitor for its password.
+			$shape = function ( $found ) {
+				if ( ! $found instanceof WP_Post ) {
+					return var_export( $found, true );
+				}
+				$asks   = post_password_required( $found );
+				$lines  = array();
+				$fields = array( 'ID', 'post_author', 'post_date', 'post_date_gmt', 'post_title', 'post_status', 'comment_status', 'ping_status', 'post_name', 'post_modified', 'post_modified_gmt', 'post_parent', 'guid', 'menu_order', 'post_type', 'post_mime_type', 'comment_count', 'filter' );
+				foreach ( $fields as $field ) {
+					$lines[] = $field . '=' . var_export( $found->$field, true );
+				}
+				$lines[] = 'post_password=' . var_export( '', true );
+				$lines[] = 'post_content=' . var_export( $asks ? '' : $found->post_content, true );
+				$lines[] = 'post_excerpt=' . var_export( $asks ? '' : $found->post_excerpt, true );
+				$lines[] = 'password_required=' . var_export( $asks, true );
+				return implode( "\n", $lines );
+			};
+			$put( $at . 'get_adjacent_post', $shape( get_adjacent_post() ) );
+			$put( $at . 'get_adjacent_post:next', $shape( get_adjacent_post( false, '', false ) ) );
+			$put( $at . 'get_adjacent_post:same', $shape( get_adjacent_post( true ) ) );
+			$put( $at . 'get_adjacent_post:tag', $shape( get_adjacent_post( true, '', false, 'post_tag' ) ) );
+			$put( $at . 'get_adjacent_post:out', $shape( get_adjacent_post( false, '1', false ) ) );
+			$put( $at . 'get_adjacent_post:tagout', $shape( get_adjacent_post( false, array( 963 ), true ) ) );
+			$put( $at . 'get_adjacent_post:two', $shape( get_adjacent_post( false, '963,1', false ) ) );
+			$put( $at . 'get_adjacent_post:and', $shape( get_adjacent_post( false, '1 and 963', true ) ) );
+			$put( $at . 'get_adjacent_post:sameout', $shape( get_adjacent_post( true, '1', true ) ) );
+			$put( $at . 'get_adjacent_post:nope', $shape( get_adjacent_post( false, '', true, 'nope' ) ) );
+			$put( $at . 'get_previous_post', $shape( get_previous_post() ) );
+			$put( $at . 'get_previous_post:same', $shape( get_previous_post( true ) ) );
+			$put( $at . 'get_next_post:out', $shape( get_next_post( false, '963' ) ) );
+			$put( $at . 'get_next_post:tag', $shape( get_next_post( true, array( 1 ), 'post_tag' ) ) );
+			$print( $at . 'previous_post_link:out', fn() => previous_post_link( '%link', '%title', false, '963' ) );
+			$print( $at . 'next_post_link:out', fn() => next_post_link( '%link', '%title', false, array( 1 ) ) );
+			$print( $at . 'next_post_link:nope', fn() => next_post_link( '%link', '%title', false, '', 'nope' ) );
+			$print( $at . 'the_post_navigation:out', fn() => the_post_navigation( array( 'excluded_terms' => '963' ) ) );
+			$print( $at . 'the_post_navigation:sameout', fn() => the_post_navigation( array( 'in_same_term' => true, 'excluded_terms' => array( 1 ) ) ) );
+			// Values as `show()` writes them: strings quoted, a term as its
+			// fields, an array by its keys.
+			$show = function ( $value ) use ( &$show ) {
+				if ( $value instanceof WP_Term ) {
+					return 'term(' . implode( '|', array( (int) $value->term_id, $value->name, $value->slug, $value->taxonomy, $value->description, (int) $value->parent, (int) $value->count ) ) . ')';
+				}
+				if ( is_array( $value ) ) {
+					$parts = array();
+					foreach ( $value as $key => $item ) {
+						$parts[] = var_export( $key, true ) . '=>' . $show( $item );
+					}
+					return '[' . implode( ',', $parts ) . ']';
+				}
+				return var_export( $value, true );
+			};
+			$id = get_the_ID();
+			$put( $at . 'get_the_category', $show( get_the_category() ) );
+			$put( $at . 'get_the_category:1', $show( get_the_category( 1 ) ) );
+			$put( $at . 'get_the_category:gone', $show( get_the_category( 99999 ) ) );
+			$put( $at . 'get_the_category:private', $show( get_the_category( 966 ) ) );
+			$put( $at . 'wp_get_post_terms', $show( wp_get_post_terms( $id ) ) );
+			$put( $at . 'wp_get_post_terms:1', $show( wp_get_post_terms( 1, 'post_tag' ) ) );
+			$put( $at . 'wp_get_post_terms:category', $show( wp_get_post_terms( $id, 'category' ) ) );
+			$put( $at . 'wp_get_post_terms:format', $show( wp_get_post_terms( $id, 'post_format' ) ) );
+			$put( $at . 'wp_get_post_terms:zero', $show( wp_get_post_terms( 0, 'category' ) ) );
+			foreach ( array( 'all', 'ids', 'names', 'slugs', 'id=>name', 'id=>slug', 'count' ) as $fields ) {
+				$put( $at . 'wp_get_post_terms:' . $fields, $show( wp_get_post_terms( 1, 'post_tag', array( 'fields' => $fields ) ) ) );
+				$put( $at . 'wp_get_post_categories:' . $fields, $show( wp_get_post_categories( $id, array( 'fields' => $fields ) ) ) );
+			}
+			$put( $at . 'wp_get_post_terms:order', $show( wp_get_post_terms( $id, 'category', array( 'orderby' => 'term_id', 'order' => 'DESC' ) ) ) );
+			$put( $at . 'wp_get_post_terms:slug', $show( wp_get_post_terms( 1, 'post_tag', array( 'orderby' => 'slug', 'order' => 'asc' ) ) ) );
+			$put( $at . 'wp_get_post_categories', $show( wp_get_post_categories() ) );
+			$put( $at . 'wp_get_post_categories:1', $show( wp_get_post_categories( 1 ) ) );
+			$put( $at . 'wp_get_object_terms', $show( wp_get_object_terms( $id, 'post_tag' ) ) );
+			$put( $at . 'wp_get_object_terms:two', $show( wp_get_object_terms( array( $id, 1 ), 'category', array( 'fields' => 'ids' ) ) ) );
+			$put( $at . 'wp_get_object_terms:string', $show( wp_get_object_terms( (string) $id, array( 'category' ), array( 'fields' => 'names' ) ) ) );
+			$put( $at . 'wp_get_object_terms:private', $show( wp_get_object_terms( array( 966, 1 ), 'post_tag', array( 'fields' => 'ids' ) ) ) );
+			$put( $at . 'wp_get_object_terms:none', $show( wp_get_object_terms( array(), 'post_tag' ) ) );
+			$put( $at . 'get_the_content', get_the_content() );
+			$put( $at . 'get_the_content:text', get_the_content( 'Read <b>more</b>' ) );
+			$put( $at . 'get_the_content:empty', get_the_content( '' ) );
+			$put( $at . 'get_the_content:strip', get_the_content( null, true ) );
+			$put( $at . 'get_the_content:post', get_the_content( null, false, 1 ) );
+			$put( $at . 'get_the_content:gone', get_the_content( null, false, 99999 ) );
+			$put( $at . 'get_the_content:private', get_the_content( null, false, 966 ) );
+			$put( $at . 'get_post_field:post_author', get_post_field( 'post_author' ) );
+			$put( $at . 'get_post_field:post_author:1', get_post_field( 'post_author', 1 ) );
+			$put( $at . 'get_post_field:post_excerpt', get_post_field( 'post_excerpt' ) );
+			$put( $at . 'get_post_field:post_excerpt:protected', get_post_field( 'post_excerpt', 965 ) );
+			$put( $at . 'get_post_field:post_excerpt:raw', get_post_field( 'post_excerpt', 1, 'raw' ) );
+			$put( $at . 'get_post_field:post_excerpt:gone', get_post_field( 'post_excerpt', 99999 ) );
+			$put( $at . 'wp_link_pages:get', wp_link_pages( array( 'echo' => 0 ) ) );
+			$put( $at . 'wp_link_pages:args', wp_link_pages( array( 'echo' => 0, 'before' => '<nav>', 'after' => '</nav>', 'link_before' => '<i>', 'link_after' => '</i>', 'aria_current' => 'step', 'separator' => ' | ', 'pagelink' => 'Page %' ) ) );
+			$put( $at . 'wp_link_pages:next', wp_link_pages( array( 'echo' => 0, 'next_or_number' => 'next', 'nextpagelink' => 'On', 'previouspagelink' => 'Back' ) ) );
+			$put( $at . 'wp_link_pages:query', wp_link_pages( 'echo=0&before=<b>&after=</b>' ) );
+			$print( $at . 'wp_link_pages:quiet', fn() => wp_link_pages( array( 'echo' => 0 ) ) );
+			$print( $at . 'wp_link_pages:echo', fn() => wp_link_pages( array( 'before' => '<nav>', 'after' => '</nav>' ) ) );
+			$put( $at . 'get_trackback_url', get_trackback_url() );
+			$put( $at . 'wp_attachment_is_image', $bool( wp_attachment_is_image() ) );
+			$put( $at . 'wp_attachment_is_image:1', $bool( wp_attachment_is_image( 1 ) ) );
+			$put( $at . 'get_post_gallery', $show( get_post_gallery() ) );
+			$put( $at . 'get_post_gallery:1', $show( get_post_gallery( 1 ) ) );
+			$put( $at . 'get_post_gallery:gone', $show( get_post_gallery( 99999 ) ) );
+			$put( $at . 'get_the_post_thumbnail_url', $show( get_the_post_thumbnail_url() ) );
 		}
 		$locations = array_keys( get_registered_nav_menus() );
 		foreach ( array_merge( $locations, array( 'nope' ) ) as $location ) {

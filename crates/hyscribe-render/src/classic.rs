@@ -21,14 +21,17 @@ use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod inline_script;
+mod media;
 mod mods;
 mod navigation;
 mod posts;
 mod search_form;
 mod sidebars;
 mod tags;
+mod terms;
 
 pub use mods::Mods;
+pub use posts::split_term_ids;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 
@@ -275,15 +278,6 @@ impl Classic {
                 let unlink = supports("custom-logo/unlink-homepage-logo");
                 custom_logo((site, request), (theme.1, unlink), &self.loading, &options)
             }
-            // The queried post's excerpt, the one field and post served.
-            "get_post_field" => match args {
-                [field, id] if field.to_php_string() == b"post_excerpt" => {
-                    let post = request.posts.first().filter(|_| request.singular);
-                    let post = post.filter(|post| id.to_int() == post.id as i64);
-                    post.ok_or(Unserved)?.excerpt.clone()
-                }
-                _ => return Err(Unserved),
-            },
             "wp_strip_all_tags" => match args {
                 [text] => hyscribe_kses::wp_strip_all_tags(&text.to_php_string(), false),
                 _ => return Err(Unserved),

@@ -15,7 +15,6 @@ use super::inline_script::inline_script_tag;
 use super::navigation::navigation_markup;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, wp_get_attachment_image};
-use crate::content::wp_link_pages;
 use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
@@ -186,9 +185,9 @@ impl Classic {
                 self.kept(&renderer);
                 excerpt
             }
-            ("wp_link_pages", 0) => {
-                let post = self.needs_post(request)?;
-                wp_link_pages(&self.renderer(scope, post), post)
+            ("wp_link_pages", 0..=1) => {
+                let (html, echo) = self.link_pages(scope, args.first())?;
+                if echo { html } else { Vec::new() }
             }
             ("the_tags", 0..=3) => {
                 let post = self.needs_post(request)?;

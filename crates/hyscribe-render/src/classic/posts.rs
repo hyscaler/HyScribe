@@ -15,10 +15,12 @@ use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, decode};
 
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{Size, image_src, post_status, post_thumbnail_id};
-use crate::core_blocks::adjacent_post_link;
+use crate::attachment::{Size, attachment_is_image, image_src, post_status, post_thumbnail_id};
+use crate::content::{get_the_content, wp_link_pages};
+use crate::core_blocks::{adjacent_post, adjacent_post_link, taxonomy_exists};
+use crate::formatting::{contains, explode};
 use crate::permalinks::permalink;
-use crate::post::{post_class, the_title};
+use crate::post::{post_class, the_title, wp_post_fields};
 use crate::site::Site;
 
 /// The date tags, which differ in the stamp and the default format.
@@ -67,7 +69,7 @@ impl Stamp {
 /// Whether a viewer sees `post` as a post of its own: of a post type that
 /// is public, published (an attachment by its parent's status) or one the
 /// viewer may read.
-fn visible(site: &dyn Site, post: &Post) -> bool {
+pub(super) fn visible(site: &dyn Site, post: &Post) -> bool {
     let kind = post.post_type.as_str();
     let public = ["post", "page", "attachment"].contains(&kind)
         || site.post_types().iter().any(|t| t.name == kind && t.public);
@@ -84,10 +86,76 @@ fn list(items: impl IntoIterator<Item = Vec<u8>>) -> Value {
     )
 }
 
+/// The most term IDs an exclusion names.
+const MOST_EXCLUDED: usize = 100;
+
+/// What `get_adjacent_post()` answers.
+enum Adjacent {
+    /// `null`: no post is the global one, or the taxonomy does not exist.
+    Unset,
+    /// The empty string: no post is adjacent.
+    Missing,
+    Found(Box<Post>),
+}
+
+/// `$excluded_terms` of `get_adjacent_post()` as the term IDs it excludes:
+/// an array's values, or a string split at ` and ` or `,`, each as
+/// `intval()` reads it, passed through `get_{$adjacent}_post_excluded_terms`.
+/// An ID that is none (0 or less) excludes no post, and an answer that
+/// names more than [`MOST_EXCLUDED`] or is not a list is not ported.
+/// `explode( ' and ' or ',', $excluded_terms )` of a string, each part as
+/// `intval()` reads it: the IDs, none checked.
+pub fn split_term_ids(list: &[u8]) -> Vec<i64> {
+    let split: &[u8] = if contains(list, b" and ") {
+        b" and "
+    } else {
+        b","
+    };
+    let parts = explode(list, split);
+    parts
+        .into_iter()
+        .map(|part| Value::String(part.to_vec()).to_int())
+        .collect()
+}
+
+fn excluded_terms(adjacent: &str, given: Option<&Value>) -> Result<Vec<u64>, Unserved> {
+    let given = given.cloned().unwrap_or(Value::String(Vec::new()));
+    let given = match given {
+        Value::Array(_) => given,
+        text if text.is_empty() => text,
+        text => {
+            let ints = split_term_ids(&text.to_php_string()).into_iter();
+            let ints = ints
+                .enumerate()
+                .map(|(at, id)| (Key::Int(at as i64), Value::Int(id)));
+            Value::Array(ints.collect())
+        }
+    };
+    let hook = format!("get_{adjacent}_post_excluded_terms");
+    let answer = apply_filters(&hook, given, &[]);
+    let items = match &answer {
+        Value::Array(items) if items.len() <= MOST_EXCLUDED => items,
+        other if other.is_empty() => return Ok(Vec::new()),
+        _ => return Err(Unserved),
+    };
+    let mut ids = Vec::new();
+    for (_, item) in items {
+        if matches!(item, Value::Array(_) | Value::Object { .. }) {
+            return Err(Unserved);
+        }
+        ids.extend(u64::try_from(item.to_int()).ok().filter(|id| *id > 0));
+    }
+    Ok(ids)
+}
+
 impl Classic {
     /// `get_post( $post )`: the global post for none given, else the post
     /// of that ID if a viewer sees it, none for any other.
-    fn named_post(&self, scope: &Scope<'_>, arg: Option<&Value>) -> Result<Option<Post>, Unserved> {
+    pub(super) fn named_post(
+        &self,
+        scope: &Scope<'_>,
+        arg: Option<&Value>,
+    ) -> Result<Option<Post>, Unserved> {
         let global = self.post(scope.request);
         let id = match arg {
             Some(Value::Array(_) | Value::Object { .. }) => return Err(Unserved),
@@ -129,12 +197,19 @@ impl Classic {
                 "pings_open",
                 "has_excerpt",
                 "is_sticky",
+                "wp_attachment_is_image",
             ]
             .contains(&name)
         {
             return Ok(None);
         }
         let site = scope.site;
+        if name == "wp_attachment_is_image" {
+            let post = self.named_post(scope, args.first())?;
+            return Ok(Some(
+                post.is_some_and(|post| attachment_is_image(site, &post)),
+            ));
+        }
         let Some(post) = self.named_post(scope, args.first())? else {
             return Ok(Some(apply_filters(name, false, &[&0i64])));
         };
@@ -206,13 +281,52 @@ impl Classic {
                 }
             }
             ("get_the_post_thumbnail_url", 0..=2) => {
-                let size = one(1).map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
+                let given = one(1)
+                    .cloned()
+                    .unwrap_or(string(b"post-thumbnail".to_vec()));
+                if matches!(given, Value::Array(_) | Value::Object { .. }) {
+                    return Err(Unserved);
+                }
+                let size = given.to_php_string();
                 let size = String::from_utf8_lossy(&size);
                 let post = self.named_post(scope, one(0))?;
-                let id = post.map_or(0, |post| self.thumbnail_id(scope, &post));
-                match image_src(site, id, Size::Named(&size)) {
-                    Some((url, ..)) => string(url),
+                let id = post
+                    .as_ref()
+                    .map_or(0, |post| self.thumbnail_id(scope, post));
+                // `wp_get_attachment_image_url()`: the filtered image's URL.
+                let image = match image_src(site, id, Size::Named(&size)) {
+                    Some((url, width, height, intermediate)) => Value::Array(
+                        [
+                            string(url),
+                            Value::Int(width),
+                            Value::Int(height),
+                            Value::Bool(intermediate),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, part)| (Key::Int(at as i64), part))
+                        .collect(),
+                    ),
                     None => Value::Bool(false),
+                };
+                let image = match id {
+                    0 => image,
+                    id => apply_filters(
+                        "wp_get_attachment_image_src",
+                        image,
+                        &[&(id as i64), &given, &false],
+                    ),
+                };
+                let url = match &image {
+                    Value::Array(parts) => parts.first().map(|(_, url)| url.clone()),
+                    _ => None,
+                };
+                let url = url.unwrap_or(Value::Bool(false));
+                // The post is handed as its ID, not as an object.
+                let post_id = Value::Int(post.map_or(0, |post| post.id as i64));
+                match id {
+                    0 => Value::Bool(false),
+                    _ => apply_filters("post_thumbnail_url", url, &[&post_id, &given]),
                 }
             }
             ("get_the_post_thumbnail_caption", 0..=1) => {
@@ -261,9 +375,58 @@ impl Classic {
                 }
                 None => Value::Bool(false),
             },
+            ("get_the_content", 0..=3) => {
+                let text = match one(0) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(_) | Value::Object { .. }) => return Err(Unserved),
+                    Some(text) => Some(text.to_php_string()),
+                };
+                let strip = one(1).is_some_and(|strip| !strip.is_empty());
+                match self.named_post(scope, one(2))? {
+                    Some(post) => {
+                        let renderer = self.renderer(scope, &post);
+                        string(get_the_content(&renderer, &post, text.as_deref(), strip))
+                    }
+                    None => string(Vec::new()),
+                }
+            }
+            ("get_post_field", 1..=3) => {
+                if one(2).is_some_and(|how| {
+                    ![&b"display"[..], b"raw"].contains(&&how.to_php_string()[..])
+                }) {
+                    return Err(Unserved);
+                }
+                let field = one(0).map(Value::to_php_string).unwrap_or_default();
+                let Some(post) = self.named_post(scope, one(1))? else {
+                    return Ok(string(Vec::new()));
+                };
+                match &field[..] {
+                    b"post_author" => string(post.author.to_string().into_bytes()),
+                    // A protected post's excerpt is not shown to the visitor.
+                    b"post_excerpt" if self.asks(scope, &post) => string(Vec::new()),
+                    b"post_excerpt" => string(post.excerpt),
+                    _ => return Err(Unserved),
+                }
+            }
+            ("wp_link_pages", 0..=1) => string(self.link_pages(scope, one(0))?.0),
+            ("get_adjacent_post", 0..=4) => {
+                let previous = one(2).is_none_or(|previous| !previous.is_empty());
+                self.adjacent_tag(scope, previous, (one(0), one(1), one(3)))?
+            }
+            ("get_previous_post", 0..=3) => {
+                self.adjacent_tag(scope, true, (one(0), one(1), one(2)))?
+            }
+            ("get_next_post", 0..=3) => {
+                self.adjacent_tag(scope, false, (one(0), one(1), one(2)))?
+            }
             ("get_previous_post_link", 0..=5) => string(self.adjacent_link(scope, true, args)?),
             ("get_next_post_link", 0..=5) => string(self.adjacent_link(scope, false, args)?),
-            _ => return Err(Unserved),
+            _ => {
+                if let Some(terms) = self.terms_tag(scope, name, args)? {
+                    return Ok(terms);
+                }
+                return self.media_tag(scope, name, args)?.ok_or(Unserved);
+            }
         })
     }
 
@@ -297,18 +460,102 @@ impl Classic {
         }))
     }
 
-    /// `get_adjacent_post_link( $format, $link, $in_same_term, $excluded_terms,
-    /// $taxonomy, $previous )` of the global post; `excluded_terms` is not
-    /// ported.
-    fn adjacent_link(
+    /// `get_adjacent_post( $in_same_term, $excluded_terms, $previous,
+    /// $taxonomy )` of the global post, `taxonomy` `category` for none.
+    fn adjacent(
+        &self,
+        scope: &Scope<'_>,
+        previous: bool,
+        (same, excluded, taxonomy): (bool, Option<&Value>, Option<&Value>),
+    ) -> Result<Adjacent, Unserved> {
+        let Some(post) = self.post(scope.request) else {
+            return Ok(Adjacent::Unset);
+        };
+        let taxonomy = match taxonomy {
+            Some(Value::Array(_) | Value::Object { .. }) => return Err(Unserved),
+            Some(taxonomy) => taxonomy.to_php_string(),
+            None => b"category".to_vec(),
+        };
+        if !taxonomy_exists(scope.site, &String::from_utf8_lossy(&taxonomy)) {
+            return Ok(Adjacent::Unset);
+        }
+        let hook = if previous { "previous" } else { "next" };
+        let excluded = excluded_terms(hook, excluded)?;
+        let context = &self.renderer(scope, post).context;
+        let taxonomy = same.then_some(&taxonomy[..]);
+        let found = adjacent_post(context, post, previous, taxonomy, &excluded);
+        Ok(match found.filter(|found| visible(scope.site, found)) {
+            Some(found) => Adjacent::Found(Box::new(found)),
+            None => Adjacent::Missing,
+        })
+    }
+
+    /// `get_adjacent_post()` and its kin as a theme is handed the answer:
+    /// `null`, the empty string, or the post as [`Classic::shown`] has it.
+    fn adjacent_tag(
+        &self,
+        scope: &Scope<'_>,
+        previous: bool,
+        (same, excluded, taxonomy): (Option<&Value>, Option<&Value>, Option<&Value>),
+    ) -> Result<Value, Unserved> {
+        let same = same.is_some_and(|same| !same.is_empty());
+        Ok(
+            match self.adjacent(scope, previous, (same, excluded, taxonomy))? {
+                Adjacent::Unset => Value::Null,
+                Adjacent::Missing => Value::String(Vec::new()),
+                Adjacent::Found(post) => self.shown(scope, &post),
+            },
+        )
+    }
+
+    /// Whether `post` asks this visitor for its password.
+    fn asks(&self, scope: &Scope<'_>, post: &Post) -> bool {
+        self.renderer(scope, post).context.password_required(post)
+    }
+
+    /// `wp_link_pages( $args )` of the global post: the markup, and whether
+    /// it is echoed.
+    pub(super) fn link_pages(
+        &self,
+        scope: &Scope<'_>,
+        given: Option<&Value>,
+    ) -> Result<(Vec<u8>, bool), Unserved> {
+        let post = self.needs_post(scope.request)?;
+        let given = given.cloned().unwrap_or(Value::Null);
+        wp_link_pages(&self.renderer(scope, post), post, &given)
+    }
+
+    /// A post as a theme is handed it, `WP_Post`'s fields as the hooks see
+    /// them, but with `post_password` always empty, and `post_content` and
+    /// `post_excerpt` empty where the post asks this visitor for its password,
+    /// which the field `password_required` says.
+    fn shown(&self, scope: &Scope<'_>, post: &Post) -> Value {
+        let asks = self.asks(scope, post);
+        let mut post = post.clone();
+        post.password.clear();
+        if asks {
+            post.content.clear();
+            post.excerpt.clear();
+        }
+        let mut fields = wp_post_fields(&post);
+        fields.push((
+            Key::String(b"password_required".to_vec()),
+            Value::Bool(asks),
+        ));
+        Value::Object {
+            class: b"WP_Post".to_vec(),
+            properties: fields,
+        }
+    }
+
+    /// `get_adjacent_post_link( $format, $link, $in_same_term,
+    /// $excluded_terms, $taxonomy, $previous )` of the global post.
+    pub(super) fn adjacent_link(
         &self,
         scope: &Scope<'_>,
         previous: bool,
         args: &[Value],
     ) -> Result<Vec<u8>, Unserved> {
-        if args.get(3).is_some_and(|excluded| !excluded.is_empty()) {
-            return Err(Unserved);
-        }
         let text =
             |at: usize, default: &[u8]| args.get(at).map_or(default.to_vec(), Value::to_php_string);
         let format = if previous {
@@ -319,11 +566,22 @@ impl Classic {
         let (format, link) = (text(0, format), text(1, b"%title"));
         let taxonomy = text(4, b"category");
         let same = args.get(2).is_some_and(|same| !same.is_empty());
+        let hook = if previous { "previous" } else { "next" };
+        let excluded = excluded_terms(hook, args.get(3))?;
         let post = self.post(scope.request).cloned().unwrap_or_default();
         let context = &self.renderer(scope, &post).context;
+        // An attachment's previous link goes to its parent, whatever the taxonomy.
+        let known = taxonomy_exists(scope.site, &String::from_utf8_lossy(&taxonomy));
+        if !known && !(previous && scope.request.attachment) {
+            return Ok(Vec::new());
+        }
         let taxonomy = same.then_some(&taxonomy[..]);
         Ok(adjacent_post_link(
-            context, &format, &link, previous, taxonomy,
+            context,
+            &format,
+            &link,
+            previous,
+            (taxonomy, &excluded),
         ))
     }
 

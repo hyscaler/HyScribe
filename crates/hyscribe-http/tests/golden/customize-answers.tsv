@@ -1,0 +1,71 @@
+customize-auto-draft	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"auto-draft"}}
+customize-auto-draft-draft	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"draft"}}
+customize-auto-draft-invalid	{"success":true,"data":{"setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Too bad.","data":null}},"blogdescription":true,"no_such_setting":{"unrecognized":{"message":"Setting does not exist or is unrecognized.","data":null}}},"changeset_status":"auto-draft"}}
+customize-auto-draft-publish	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-blogdescription	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-blogname	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-blogname-unchanged	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-customized-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-denied	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"custom_css[hyscribe-theme]":{"unauthorized":{"message":"Unauthorized to modify setting due to capability.","data":null}}}}}
+customize-css-empty-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-found-by-name-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-markup-unfiltered-html	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"custom_css[hyscribe-theme]":{"illegal_markup":{"message":"The CSS must not contain \"&lt;\/style&gt;\".","data":null}}}}}
+customize-css-quotes-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unchanged-first	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unchanged-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-update-first	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-update-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-with-others-unfiltered-html	{"success":true,"data":{"setting_validities":{"blogname":true,"custom_css[hyscribe-theme]":true,"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-customized-field	{"success":true,"data":{"setting_validities":{"blogname":true,"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-dismiss-auto-drafts	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-dismissed-by-draft	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft	{"success":true,"data":{"setting_validities":{"blogname":true,"hyscribe_text":true},"changeset_status":"draft"}}
+customize-draft-customized	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-foreign-lock	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-foreign-lock-first	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-invalid	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Too bad.","data":null}}}}}
+customize-draft-invalid-update	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Too bad.","data":null}}}}}
+customize-draft-lock-refreshed	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-lock-refreshed-first	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-no-status	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"draft"}}
+customize-draft-pending	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"pending"}}
+customize-draft-pretty	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-draft-publish	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-draft-publish-title	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-draft-remove	{"success":true,"data":{"setting_validities":[],"changeset_status":"draft"}}
+customize-draft-update	{"success":true,"data":{"setting_validities":{"blogname":true,"hyscribe_text":true},"changeset_status":"draft"}}
+customize-draft-update-params	{"success":true,"data":{"setting_validities":[],"changeset_status":"draft"}}
+customize-draft-update-unchanged	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-editor	-1
+customize-empty-data	{"success":true,"data":{"setting_validities":[],"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-empty-params	{"success":true,"data":{"setting_validities":[],"changeset_status":"draft"}}
+customize-extra-params	{"success":true,"data":{"setting_validities":{"blogname":true,"page_on_front":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-first-106	{"success":true,"data":{"setting_validities":{"blogname":true,"blogdescription":true},"changeset_status":"draft"}}
+customize-first-107	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-first-108	{"success":true,"data":{"setting_validities":{"blogname":true,"blogdescription":true},"changeset_status":"draft"}}
+customize-first-109	{"success":true,"data":{"setting_validities":{"blogname":true,"hyscribe_text":true},"changeset_status":"draft"}}
+customize-first-110	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-first-111	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"auto-draft"}}
+customize-first-112	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"auto-draft"}}
+customize-first-113	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-first-114	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-first-122	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-first-123	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
+customize-front-page	{"success":true,"data":{"setting_validities":{"show_on_front":true,"page_on_front":true,"page_for_posts":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-invalid-value	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Too bad.","data":null}},"blogname":true}}}
+customize-json-escapes	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-late-invalid	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Worse.","data":null}}}}}
+customize-null-value	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-pending	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"pending"}}
+customize-publish-pretty	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-removed-setting	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-second-publish	{"success":false,"data":{"message":"The previous set of changes has already been published. Please try saving your current set of changes again.","code":"changeset_already_published","next_changeset_uuid":"%uuid%"}}
+customize-second-publish-first	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-site-icon	{"success":true,"data":{"setting_validities":{"site_icon":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-theme-option	{"success":true,"data":{"setting_validities":{"hyscribe_plain":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-theme-setting	{"success":true,"data":{"setting_validities":{"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-titled	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-unauthorized	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"blogname":{"unauthorized":{"message":"Unauthorized to modify setting due to capability.","data":null}},"hyscribe_text":true}}}
+customize-unrecognized	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"no_such_setting":{"unrecognized":{"message":"Setting does not exist or is unrecognized.","data":null}}}}}
+customize-unsupported-setting	{"success":true,"data":{"setting_validities":{"header_textcolor":true,"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}

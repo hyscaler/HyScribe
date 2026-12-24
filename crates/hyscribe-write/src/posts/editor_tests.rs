@@ -236,17 +236,41 @@ async fn the_custom_css_lookup_is_kept_as_php_keeps_it() {
     };
     let fresh = hyscribe_phpser::unserialize(b"a:1:{s:18:\"custom_css_post_id\";i:-1;}").unwrap();
     assert_eq!(looked_up(renamed).await.unwrap(), fresh);
-    // A custom CSS post is not looked up.
-    let css = async |w: &mut Write<'_>| {
+    // A custom CSS post is found, and its ID kept.
+    let css = async |w: &mut Write<'_>, status: &str| {
         let mut post = w.post(1).await.unwrap().unwrap();
         post.post_type = "custom_css".into();
         post.name = b"twentytwentyfive".to_vec();
-        w.insert_post(&post).await.unwrap();
+        post.status = status.into();
+        w.insert_post(&post).await.unwrap()
     };
-    assert!(unported(looked_up(css).await));
+    let found = rolled_back(async |w| {
+        let id = css(w, "publish").await;
+        let post = custom_css_post_lookup(w, THEME.0, THEME.1).await?;
+        let mods = crate::options::get_option(w, "theme_mods_twentytwentyfive").await?;
+        Ok((id, post, mods))
+    })
+    .await
+    .unwrap();
+    assert_eq!(found.1, Some(found.0));
+    let id = Value::Int(found.0.cast_signed());
+    let mod_id = (crate::themes::key("custom_css_post_id"), id);
+    assert_eq!(found.2, Value::Array(vec![mod_id]));
+    // A post that is not published, or a second one, is not ported.
+    assert!(unported(
+        looked_up(async |w| {
+            css(w, "draft").await;
+        })
+        .await
+    ));
+    let twice = async |w: &mut Write<'_>| {
+        css(w, "publish").await;
+        css(w, "publish").await;
+    };
+    assert!(unported(looked_up(twice).await));
     // Unless the lookup was kept.
     let kept = async |w: &mut Write<'_>| {
-        css(w).await;
+        css(w, "publish").await;
         set(w, "theme_mods_twentytwentyfive", mods("i:-1;").as_bytes()).await;
     };
     assert_eq!(looked_up(kept).await.unwrap(), parsed("i:-1;"));

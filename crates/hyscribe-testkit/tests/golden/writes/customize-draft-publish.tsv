@@ -1,0 +1,26 @@
+# The rows PHP WordPress writes for the action customize-draft-publish (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 19:50:13 to 2026-12-24 19:50:13 UTC.
+# %wp_posts:1% is 31.
+# %wp_postmeta:1% is 46.
+# %wp_postmeta:2% is 47.
+# %wp_postmeta:3% is 48.
+# %wp_options:1% is 192.
+wp_options	blogdescription	~	option_value		Tag
+wp_options	blogname	~	option_value	HyScribe Default Install	One
+wp_options	fresh_site	~	option_value	1	0
+wp_options	theme_mods_hyscribe-theme	+	autoload	auto
+wp_options	theme_mods_hyscribe-theme	+	option_id	%wp_options:1%
+wp_options	theme_mods_hyscribe-theme	+	option_name	theme_mods_hyscribe-theme
+wp_options	theme_mods_hyscribe-theme	+	option_value	a:1:{s:13:"hyscribe_text";s:6:"x51020";}
+wp_postmeta	%wp_postmeta:2%	+	meta_id	%wp_postmeta:2%
+wp_postmeta	%wp_postmeta:2%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:2%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:2%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
+wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:3%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:3%	+	post_id	%wp_posts:1%
+wp_posts	%wp_posts:1%	~	post_content	{\n    "blogname": {\n        "value": "One",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "hyscribe-theme::hyscribe_text": {\n        "value": "x",\n        "type": "theme_mod",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}	{\n    "blogname": {\n        "value": "One",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "hyscribe-theme::hyscribe_text": {\n        "value": "x",\n        "type": "theme_mod",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "blogdescription": {\n        "value": "Tag",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:1%	~	post_date_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:1%	~	post_modified_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:1%	~	post_status	draft	trash

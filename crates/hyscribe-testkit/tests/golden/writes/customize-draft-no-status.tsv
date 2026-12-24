@@ -1,0 +1,6 @@
+# The rows PHP WordPress writes for the action customize-draft-no-status (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 19:50:14 to 2026-12-24 19:50:14 UTC.
+# %wp_posts:1% is 35.
+# %wp_postmeta:1% is 54.
+wp_posts	%wp_posts:1%	~	post_content	{\n    "blogname": {\n        "value": "One",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}	{\n    "blogname": {\n        "value": "One",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "blogdescription": {\n        "value": "Tag",\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:1%	~	post_modified_gmt	0000-00-00 00:00:00	%now%

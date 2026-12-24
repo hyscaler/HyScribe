@@ -2583,7 +2583,7 @@ async fn actions_read_the_site() {
         assert!(page_of(response).await.is_empty(), "{body}");
     }
     // The Customizer's save checks its nonce for the active theme, then
-    // finds no handler yet.
+    // writes, which a read only site refuses.
     let uuid = "customize_changeset_uuid=11111111-1111-4111-8111-111111111111";
     let body = format!("action=customize_save&{uuid}");
     let form = Some(("application/x-www-form-urlencoded", body.as_str()));
@@ -2597,7 +2597,8 @@ async fn actions_read_the_site() {
     let body = format!("action=customize_save&{uuid}&nonce={saving}");
     let form = Some(("application/x-www-form-urlencoded", body.as_str()));
     let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, form).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(page_of(response).await, READ_ONLY);
     // An action past its checks with no handler.
     let ajax = "/hs-admin/admin-ajax?action=oembed-cache";
     let response = send(&site, "GET", ajax, &cookies, None).await;

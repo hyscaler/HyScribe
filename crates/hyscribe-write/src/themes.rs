@@ -106,7 +106,7 @@ async fn get_theme_mod(
 }
 
 /// `set_theme_mod( $name, $value )` of the active theme `stylesheet`.
-async fn set_theme_mod(
+pub async fn set_theme_mod(
     write: &mut Write<'_>,
     (stylesheet, theme_name): (&str, &str),
     name: &str,

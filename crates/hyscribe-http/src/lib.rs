@@ -52,6 +52,7 @@ mod admin;
 mod attachment_page;
 mod canonical;
 mod comment_post;
+mod customize;
 mod customize_preview;
 mod extensions;
 pub use extensions::{Cron, cron_extensions, uninstall};

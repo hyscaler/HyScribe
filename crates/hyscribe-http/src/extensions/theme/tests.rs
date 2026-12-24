@@ -157,7 +157,7 @@ async fn with_content() -> Database {
 }
 
 /// The scratch database with `content` added.
-pub(in crate::extensions) async fn content_db(content: &str) -> Database {
+pub(crate) async fn content_db(content: &str) -> Database {
     let db = Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
@@ -1609,7 +1609,10 @@ async fn a_page_fails_with_its_first_database_error() {
 
 /// The site over `db` with the test theme installed in `dir` and approved,
 /// and the plugins folder `dir` has: the site and the theme's folder.
-async fn with_test_theme(db: &Database, dir: &std::path::Path) -> (Arc<Site>, std::path::PathBuf) {
+pub(crate) async fn with_test_theme(
+    db: &Database,
+    dir: &std::path::Path,
+) -> (Arc<Site>, std::path::PathBuf) {
     let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
     let folder = themes.join("hyscribe-theme");
     std::fs::create_dir_all(&folder).unwrap();

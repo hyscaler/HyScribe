@@ -2292,4 +2292,5 @@ fn a_read_stays_below_the_uploads() {
     ] {
         assert_eq!(read(escape), None, "{escape}");
     }
+    assert!(read_plain(&dir.path().join("none.txt"), 3).is_none());
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp_ajax_customize_save()` once its checks passed (ADR 0037, GitHub 48):
-//! `WP_Customize_Manager::save()` of a new changeset published at once, over
-//! the settings of core and of the active theme stored as options, theme
-//! mods and the `custom_css` post. What is not ported (a draft, a schedule,
-//! an autosave, a lock, the dynamic settings of menus and widgets) answers
-//! 501 before anything is written.
+//! `WP_Customize_Manager::save()` of a changeset saved as a draft, as a
+//! pending one or as an auto-draft, or published, over the settings of core
+//! and of the active theme stored as options, theme mods and the
+//! `custom_css` post. What is not ported (a schedule, an autosave, a changeset
+//! another user holds the lock of, the dynamic settings of menus and
+//! widgets) answers 501 before anything is written.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::Write;
@@ -83,6 +84,11 @@ fn ids(entries: &[(Key, Value)]) -> Result<Vec<(String, &Value)>, Error> {
         .collect()
 }
 
+/// Whether no key of `entries` is a number, which `array_merge()` renumbers.
+fn named_by_text(entries: &[(Key, Value)]) -> bool {
+    entries.iter().all(|(key, _)| matches!(key, Key::String(_)))
+}
+
 impl Input {
     fn read(asked: &Asked) -> Result<Input, Error> {
         let uuid = asked
@@ -106,7 +112,8 @@ impl Input {
         let data = ids(&data)?
             .into_iter()
             .map(|(id, params)| match params {
-                Value::Array(params) => Ok((id, Some(params.clone()))),
+                Value::Array(params) if named_by_text(params) => Ok((id, Some(params.clone()))),
+                Value::Array(_) => Err(Error::Unported("a setting's params named by numbers")),
                 Value::Null => Ok((id, None)),
                 _ => Err(Error::Unported("a setting's params that are not an array")),
             })
@@ -205,10 +212,17 @@ fn uuid4() -> Result<String, Error> {
     hyscribe_auth::wp_generate_uuid4().map_err(|_| Error::Unported("a random number"))
 }
 
-/// `$_POST['customize_changeset_status']` of a save, which is published.
-fn published(asked: &Asked) -> bool {
+/// `$_POST['customize_changeset_status']` of a save, none for an
+/// auto-draft. The checks refused any but `future`, which is a schedule.
+fn status(asked: &Asked) -> Result<Option<&'static str>, Error> {
     let status = asked.post("customize_changeset_status");
-    status.map(Value::to_php_string).as_deref() == Some(b"publish")
+    match status.map(Value::to_php_string).as_deref() {
+        None => Ok(None),
+        Some(b"draft") => Ok(Some("draft")),
+        Some(b"pending") => Ok(Some("pending")),
+        Some(b"publish") => Ok(Some("publish")),
+        Some(_) => Err(Error::Unported("a scheduled changeset")),
+    }
 }
 
 /// What PHP answers a save of a changeset that was already published, with
@@ -233,38 +247,51 @@ struct Named<'a> {
     saves: bool,
 }
 
-/// One setting of the request: its id, its value if it has one, and the
-/// params `customize_changeset_data` gave it.
+/// One setting of the request: its id, the value it was given if any, and
+/// the params `customize_changeset_data` gave it.
 struct Entry {
     id: String,
-    value: Value,
+    value: Option<Value>,
     params: Option<Entries>,
 }
 
 /// The entries of `input`, as `save_changeset_post()` goes through them:
 /// those of the data, in order, then the other settings that have a value.
+/// A setting with a value gets it in its params when they lack one.
 fn entries(input: &Input) -> Vec<Entry> {
     let post_values = input.post_values();
-    let value_of = |id: &str| {
+    let posted = |id: &str| {
         let found = post_values.iter().find(|(known, _)| known == id);
-        found.map_or(Value::Null, |(_, value)| value.clone())
+        found.map(|(_, value)| value.clone())
     };
     let mut entries: Vec<Entry> = input
         .data
         .iter()
-        .map(|(id, params)| Entry {
-            id: id.clone(),
-            value: value_of(id),
-            params: params.clone(),
+        .map(|(id, params)| {
+            let value = posted(id);
+            let params = match (params.clone(), &value) {
+                (params, Some(value)) => {
+                    let mut params = params.unwrap_or_default();
+                    if lookup(&params, "value").is_none_or(|kept| *kept == Value::Null) {
+                        set(&mut params, "value", value.clone());
+                    }
+                    Some(params)
+                }
+                (params, None) => params,
+            };
+            Entry {
+                id: id.clone(),
+                value,
+                params,
+            }
         })
         .collect();
     for (id, value) in &post_values {
         if !entries.iter().any(|entry| entry.id == *id) {
-            let params = Some(object(vec![("value", value.clone())]));
             entries.push(Entry {
                 id: id.clone(),
-                value: value.clone(),
-                params,
+                value: Some(value.clone()),
+                params: Some(object(vec![("value", value.clone())])),
             });
         }
     }
@@ -299,12 +326,15 @@ fn resolve<'a>(
         .collect()
 }
 
+/// A setting's id and what is wrong with its value.
+type Verdict<'a> = (&'a str, Vec<Problem>);
+
 /// `validate_setting_values()`: what is wrong with each entry, none for a
 /// valid one and no row for one with no value.
 fn validities<'a>(
     chain: &Site<'_>,
     (entries, named): (&'a [Entry], &[Named<'_>]),
-) -> Vec<(&'a str, Vec<Problem>)> {
+) -> Vec<Verdict<'a>> {
     let mut validities = Vec::new();
     for (entry, named) in entries.iter().zip(named) {
         let problems = match &named.setting {
@@ -316,46 +346,122 @@ fn validities<'a>(
                 "unauthorized".into(),
                 "Unauthorized to modify setting due to capability.".into(),
             )],
-            Some(_) if entry.value == Value::Null => continue,
-            Some(setting) => setting.problems(chain, &entry.id, &entry.value),
+            Some(setting) => match &entry.value {
+                None | Some(Value::Null) => continue,
+                Some(value) => setting.problems(chain, &entry.id, value),
+            },
         };
         validities.push((entry.id.as_str(), problems));
     }
     validities
 }
 
-/// `$data` of `save_changeset_post()`: the setting of each entry that may
-/// be saved, as the changeset keeps it.
+/// `array_merge( $kept, $params )` of arrays keyed by names.
+fn merge(kept: &[(Key, Value)], params: &[(Key, Value)]) -> Result<Entries, Error> {
+    if !named_by_text(kept) {
+        return Err(Error::Unported(
+            "a setting of the changeset named by numbers",
+        ));
+    }
+    let mut merged = kept.to_vec();
+    for (key, value) in params {
+        put(&mut merged, key.clone(), value.clone());
+    }
+    Ok(merged)
+}
+
+/// `$data` of `save_changeset_post()`: the settings `data` already holds,
+/// changed by each entry that may be saved and is valid, as the changeset
+/// keeps them.
 fn changeset_data(
-    (entries, named): (&[Entry], &[Named<'_>]),
+    (entries, named, validities): (&[Entry], &[Named<'_>], &[Verdict<'_>]),
+    mut data: Entries,
     (stylesheet, user, now): (&str, u64, &str),
-) -> Vec<(String, Entries)> {
-    let mut data = Vec::new();
+) -> Result<Entries, Error> {
     for (entry, named) in entries.iter().zip(named) {
         let Some(setting) = named.setting.as_ref().filter(|_| named.saves) else {
             continue;
         };
-        let Some(mut params) = entry.params.clone() else {
+        let invalid = validities
+            .iter()
+            .any(|(id, problems)| *id == entry.id && !problems.is_empty());
+        if invalid {
             continue;
-        };
-        if lookup(&params, "value").is_none_or(|kept| *kept == Value::Null) {
-            set(&mut params, "value", entry.value.clone());
         }
         let key = match setting.kind().as_str() {
             "theme_mod" => format!("{stylesheet}::{}", entry.id),
             _ => entry.id.clone(),
         };
+        let key = key_of(key.as_bytes());
+        let Some(params) = &entry.params else {
+            data.retain(|(name, _)| *name != key);
+            continue;
+        };
+        let at = data
+            .iter()
+            .position(|(name, _)| *name == key)
+            .unwrap_or_else(|| {
+                data.push((key.clone(), Value::Array(Vec::new())));
+                data.len() - 1
+            });
+        let Some((_, Value::Array(kept))) = data.get(at) else {
+            return Err(Error::Unported(
+                "a setting of the changeset that is no array",
+            ));
+        };
+        let mut merged = merge(kept, params)?;
+        if merged == *kept {
+            continue;
+        }
         for (name, value) in [
             ("type", value_of(&setting.kind())),
             ("user_id", Value::Int(user.cast_signed())),
             ("date_modified_gmt", value_of(now)),
         ] {
-            set(&mut params, name, value);
+            set(&mut merged, name, value);
         }
-        params.retain(|(name, _)| *name != key_of(b"starter_content"));
-        data.push((key, params));
+        merged.retain(|(name, _)| *name != key_of(b"starter_content"));
+        if let Some((_, slot)) = data.get_mut(at) {
+            *slot = Value::Array(merged);
+        }
     }
-    data
+    Ok(data)
+}
+
+/// An existing changeset a save goes on from: its ID, its status and the
+/// settings it holds.
+struct Kept {
+    id: u64,
+    status: String,
+    data: Entries,
+}
+
+/// The changeset `id` of `status` as a save finds it, or the answer of one
+/// already published, or what is left to a later port.
+async fn kept(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, status): (u64, String),
+) -> Result<Result<Kept, Ajax>, Error> {
+    if changeset::locked_by_another(write, ctx, id).await? {
+        return Err(Error::Unported("a changeset another user is editing"));
+    }
+    if ["publish", "trash"].contains(&status.as_str()) {
+        return Ok(Err(already_published(write)?));
+    }
+    if !["draft", "pending", "auto-draft"].contains(&status.as_str()) {
+        return Err(Error::Unported(
+            "a changeset that is scheduled or of another status",
+        ));
+    }
+    if changeset::has_autosaves(write, id).await? {
+        return Err(Error::Unported("a changeset with autosaves"));
+    }
+    let (_, content) = changeset::stored(write, id).await?;
+    match json_decode(&content) {
+        Some(Value::Array(data)) => Ok(Ok(Kept { id, status, data })),
+        _ => Err(Error::Unported("a changeset PHP cannot read as settings")),
+    }
 }
 
 pub(super) fn save<'a>(
@@ -365,9 +471,7 @@ pub(super) fn save<'a>(
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
         let input = Input::read(asked)?;
-        if !published(asked) {
-            return Err(Error::Unported("a changeset that is not published at once").into());
-        }
+        let status = status(asked)?;
         let (stylesheet, theme, existing) = read(|| {
             (
                 site.stylesheet(),
@@ -375,13 +479,22 @@ pub(super) fn save<'a>(
                 site.changeset(&input.uuid),
             )
         });
-        if existing.is_some() {
-            let status = existing.map_or_else(String::new, |(_, status)| status);
-            if !["publish", "trash"].contains(&status.as_str()) {
-                return Err(Error::Unported("a changeset that is a draft").into());
-            }
-            return Err(Stop::Died(already_published(write)?));
-        }
+        let ctx = Context {
+            unfiltered_html: unfiltered_html(write, asked.user, site.constants()).await?,
+            ..context(
+                asked.user,
+                asked.home,
+                &site.admin_url(""),
+                site.constants(),
+            )
+        };
+        let kept = match existing {
+            Some(existing) => match kept(write, &ctx, existing).await? {
+                Ok(kept) => Some(kept),
+                Err(answer) => return Err(Stop::Died(answer)),
+            },
+            None => None,
+        };
         if let Some(running) = site.running() {
             let calls = crate::extensions::dispatch(running);
             hooks::within(Some(calls), async {
@@ -397,9 +510,8 @@ pub(super) fn save<'a>(
         };
         let entries = entries(&input);
         let named = read(|| resolve((site, &chain), &entries))?;
-        for entry in &entries {
-            if let Some(value) = entry.params.as_ref().and_then(|p| lookup(p, "value")) {
-                let id = &entry.id;
+        for (id, params) in &input.data {
+            if let Some(value) = params.as_ref().and_then(|p| lookup(p, "value")) {
                 let args = vec![value.clone(), Value::Null];
                 do_action(write, &format!("customize_post_value_set_{id}"), args);
                 let args = vec![value_of(id), value.clone(), Value::Null];
@@ -408,7 +520,7 @@ pub(super) fn save<'a>(
         }
         do_action(write, "customize_save_validation_before", vec![Value::Null]);
         let validities = read(|| validities(&chain, (&entries, &named)));
-        let for_js = |validities: &[(&str, Vec<Problem>)]| {
+        let for_js = |validities: &[Verdict<'_>]| {
             let entries = validities
                 .iter()
                 .map(|(id, problems)| (key_of(id.as_bytes()), for_js(problems)));
@@ -418,7 +530,8 @@ pub(super) fn save<'a>(
             .iter()
             .filter(|(_, problems)| !problems.is_empty())
             .count();
-        if invalid > 0 {
+        // A save with a status is all or nothing.
+        if invalid > 0 && status.is_some() {
             let plural = if invalid == 1 { "setting" } else { "settings" };
             let message = format!("Unable to save due to {invalid} invalid {plural}.");
             let response = object(vec![
@@ -428,30 +541,27 @@ pub(super) fn save<'a>(
             ]);
             return Err(Stop::Died(send(write, false, response)));
         }
-        let ctx = Context {
-            unfiltered_html: unfiltered_html(write, asked.user, site.constants()).await?,
-            ..context(
-                asked.user,
-                asked.home,
-                &site.admin_url(""),
-                site.constants(),
-            )
-        };
         let now = changeset::gmt_now(write, &ctx).await?;
-        let data = changeset_data((&entries, &named), (&stylesheet, asked.user, &now));
-        let data = data
-            .into_iter()
-            .map(|(id, params)| (key_of(id.as_bytes()), Value::Array(params)));
-        let mut saved = Value::Array(data.collect());
+        let previous = kept.as_ref().map(|kept| kept.data.clone());
+        let previous = previous.unwrap_or_default();
+        let data = changeset_data(
+            (&entries, &named, &validities),
+            previous.clone(),
+            (&stylesheet, asked.user, &now),
+        )?;
+        let mut saved = Value::Array(data);
         if fired("customize_changeset_save_data") {
             let title = input.title.clone().map_or(Value::Null, Value::String);
+            let post_id = kept
+                .as_ref()
+                .map_or(Value::Bool(false), |kept| Value::Int(kept.id.cast_signed()));
             let context = object(vec![
                 ("uuid", value_of(&input.uuid)),
                 ("title", title),
-                ("status", value_of("publish")),
+                ("status", status.map_or(Value::Null, value_of)),
                 ("date_gmt", Value::Null),
-                ("post_id", Value::Bool(false)),
-                ("previous_data", Value::Array(Vec::new())),
+                ("post_id", post_id),
+                ("previous_data", Value::Array(previous)),
                 ("manager", Value::Null),
             ]);
             let args = vec![Value::Array(context)];
@@ -463,22 +573,45 @@ pub(super) fn save<'a>(
         }
         let title = input.title.as_deref().filter(|title| *title != b"0");
         let title = title.unwrap_or_default();
-        let id = changeset::insert_published(write, &ctx, (&input.uuid, title, &content)).await?;
-        publish(write, &ctx, (site, &chain), (&stylesheet, &theme), &content).await?;
-        changeset::trash(write, &ctx, id).await?;
-        changeset::dismiss_auto_drafts(write, asked.user).await?;
-        let response = object(vec![
+        let id = match &kept {
+            Some(kept) => {
+                changeset::update(write, &ctx, kept.id, status, (title, &content)).await?;
+                kept.id
+            }
+            None => {
+                let status = status.unwrap_or("auto-draft");
+                changeset::insert(write, &ctx, status, (&input.uuid, title, &content)).await?
+            }
+        };
+        if status == Some("publish") {
+            publish(write, &ctx, (site, &chain), (&stylesheet, &theme), &content).await?;
+            changeset::trash(write, &ctx, id).await?;
+        }
+        if kept.is_none() {
+            changeset::dismiss_auto_drafts(write, asked.user, id).await?;
+        }
+        let current = status.map(str::to_string);
+        let current = current.or_else(|| kept.map(|kept| kept.status));
+        let current = current.unwrap_or_else(|| "auto-draft".into());
+        let mut response = object(vec![
             ("setting_validities", for_js(&validities)),
-            ("changeset_status", value_of("publish")),
-            ("next_changeset_uuid", value_of(&uuid4()?)),
+            ("changeset_status", value_of(&current)),
         ]);
+        if status == Some("publish") {
+            response.push((key_of(b"next_changeset_uuid"), value_of(&uuid4()?)));
+        } else {
+            changeset::set_lock(write, &ctx, id).await?;
+        }
         Ok(send(write, true, response))
     })
 }
 
 /// `$array[ $name ] = $value`: a name kept stays where it is.
 fn set(entries: &mut Entries, name: &str, value: Value) {
-    let name = key_of(name.as_bytes());
+    put(entries, key_of(name.as_bytes()), value);
+}
+
+fn put(entries: &mut Entries, name: Key, value: Value) {
     match entries.iter_mut().find(|(known, _)| *known == name) {
         Some((_, kept)) => *kept = value,
         None => entries.push((name, value)),

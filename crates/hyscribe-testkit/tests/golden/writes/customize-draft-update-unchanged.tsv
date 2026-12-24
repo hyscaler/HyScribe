@@ -1,0 +1,5 @@
+# The rows PHP WordPress writes for the action customize-draft-update-unchanged (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-24 19:50:13 to 2026-12-24 19:50:13 UTC.
+# %wp_posts:1% is 29.
+# %wp_postmeta:1% is 44.
+wp_posts	%wp_posts:1%	~	post_modified_gmt	0000-00-00 00:00:00	%now%

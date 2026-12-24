@@ -24,7 +24,7 @@ async fn a_title_is_filtered_unless_the_user_may_not_be() {
                 ..admin()
             };
             let uuid = format!("{UUID}{unfiltered_html}");
-            let id = insert_published(w, &ctx, (&uuid, title, b"{}")).await?;
+            let id = insert(w, &ctx, "publish", (&uuid, title, b"{}")).await?;
             let post = w.post(id).await?.unwrap();
             assert_eq!(post.post_type, "customize_changeset");
             assert_eq!(post.status, "publish");
@@ -55,4 +55,225 @@ async fn publishing_ends_a_fresh_site_unless_its_callback_is_off() {
         let expected = if ends { b"0" } else { b"1" };
         assert_eq!(kept, Some(expected.to_vec()), "{off:?}");
     }
+}
+
+/// The posts and meta of changesets, as a test reads them.
+async fn row(w: &mut Write<'_>, id: u64) -> PostFields {
+    w.post(id).await.unwrap().unwrap()
+}
+
+/// A new changeset is dated now, and a published one has a GMT date while a
+/// draft, a pending one and an auto-draft float. Its link is a plain one until
+/// it is published on a site with a permalink structure.
+#[tokio::test]
+async fn a_new_changeset_is_dated_and_linked_as_a_post_is() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let rows = rolled_back(async |w, ctx| {
+        let mut rows = Vec::new();
+        for structure in ["", "/%postname%/"] {
+            let structure = Value::String(structure.as_bytes().to_vec());
+            update_option(w, "permalink_structure", &structure, None).await?;
+            for status in ["publish", "draft", "pending", "auto-draft"] {
+                let uuid = format!("{UUID}{status}{}", rows.len());
+                let id = insert(w, ctx, status, (&uuid, b"", b"{}")).await?;
+                let post = row(w, id).await;
+                rows.push((status, post, uuid));
+            }
+        }
+        Ok(rows)
+    })
+    .await
+    .unwrap();
+    for (n, (status, post, uuid)) in rows.iter().enumerate() {
+        let floats = *status != "publish";
+        assert_eq!(post.date_gmt == "0000-00-00 00:00:00", floats, "{status}");
+        assert_eq!(post.modified_gmt, post.date_gmt, "{status}");
+        assert_eq!(post.name, uuid.as_bytes());
+        let home = "http://127.0.0.1:8081";
+        let id = post.guid.rsplit(|&b| b == b'=').next().unwrap();
+        let pretty = n >= 4 && !floats;
+        let expected = if pretty {
+            format!("{home}/{uuid}/").into_bytes()
+        } else {
+            format!("{home}/?p={}", String::from_utf8_lossy(id)).into_bytes()
+        };
+        assert_eq!(post.guid, expected, "{status}");
+    }
+}
+
+/// An update keeps the date of a draft, dates an auto-draft now and leaves
+/// it floating, and dates a publish now; it keeps the title unless it is
+/// given one, and the author and the name always.
+#[tokio::test]
+async fn an_update_dates_a_changeset_as_wp_update_post_does() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let old = "2020-01-02 03:04:05";
+    let rows = rolled_back(async |w, ctx| {
+        let mut rows = Vec::new();
+        for (from, to) in [
+            ("draft", None),
+            ("auto-draft", None),
+            ("auto-draft", Some("draft")),
+            ("draft", Some("pending")),
+            ("draft", Some("publish")),
+        ] {
+            let uuid = format!("{UUID}{from}{}", rows.len());
+            let id = insert(w, ctx, from, (&uuid, b" Kept ", b"{}")).await?;
+            let mut post = row(w, id).await;
+            post.date = old.into();
+            post.author = 7;
+            w.update_post(id, &post).await?;
+            update(w, ctx, id, to, (b"0", b"[]")).await?;
+            rows.push(row(w, id).await);
+        }
+        let id = insert(w, ctx, "draft", (UUID, b"Old", b"{}")).await?;
+        update(w, ctx, id, None, (b" New <b>title</b> ", b"[]")).await?;
+        rows.push(row(w, id).await);
+        Ok(rows)
+    })
+    .await
+    .unwrap();
+    let floating = "0000-00-00 00:00:00";
+    let statuses = ["draft", "auto-draft", "draft", "pending", "publish"];
+    for (post, status) in rows.iter().zip(statuses) {
+        assert_eq!(post.status, status);
+        assert_eq!(post.title, b"Kept");
+        assert_eq!(post.content, b"[]");
+        assert_eq!(post.author, 7);
+        assert_ne!(post.modified_gmt, floating);
+    }
+    assert_eq!(rows[0].date, old);
+    assert_eq!(rows[0].date_gmt, floating);
+    assert_ne!(rows[1].date, old);
+    assert_eq!(rows[1].date_gmt, floating);
+    assert_ne!(rows[2].date, old);
+    assert_eq!(rows[2].date_gmt, floating);
+    assert_eq!(rows[3].date, old);
+    assert_ne!(rows[4].date, old);
+    assert_ne!(rows[4].date_gmt, floating);
+    assert_eq!(rows[5].title, b"New <b>title</b>");
+}
+
+/// A changeset's lock is taken when nobody has it and refreshed when it is
+/// the user's, and another user's is left as it is.
+#[tokio::test]
+async fn a_lock_is_taken_when_free_and_refreshed_when_ours() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let locks = rolled_back(async |w, ctx| {
+        let id = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
+        let key = "_edit_lock";
+        let lock = async |w: &mut Write<'_>| {
+            let meta = get_metadata(w, Meta::Post, id, key).await?;
+            Ok::<_, Error>(meta.first().map(Value::to_php_string))
+        };
+        let mut locks = vec![lock(w).await?];
+        set_lock(w, ctx, id).await?;
+        locks.push(lock(w).await?);
+        for held in ["1000:1", "1000:99", "1000"] {
+            let held = Value::String(held.as_bytes().to_vec());
+            update_metadata(w, Meta::Post, id, key, &held, &Value::Null).await?;
+            set_lock(w, ctx, id).await?;
+            locks.push(lock(w).await?);
+        }
+        Ok(locks)
+    })
+    .await
+    .unwrap();
+    let now = format!("{}:1", admin().now).into_bytes();
+    assert_eq!(locks[0], None);
+    assert_eq!(locks[1], Some(now.clone()));
+    assert_eq!(locks[2], Some(now));
+    assert_eq!(locks[3], Some(b"1000:99".to_vec()));
+    assert_eq!(locks[4], Some(b"1000".to_vec()));
+}
+
+/// What a save reads of a changeset: its status and content, its autosaves
+/// and whether another user holds it.
+#[tokio::test]
+async fn a_changeset_is_read_for_a_save() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (read, autosaves, locks) = rolled_back(async |w, ctx| {
+        let id = insert(w, ctx, "draft", (UUID, b"", b"{\"a\":1}")).await?;
+        let read = stored(w, id).await?;
+        let mut autosaves = vec![has_autosaves(w, id).await?];
+        let mut revision = row(w, id).await;
+        revision.post_type = "revision".into();
+        revision.status = "inherit".into();
+        revision.parent = id;
+        revision.name = format!("{id}-autosave-v1").into_bytes();
+        w.insert_post(&revision).await?;
+        autosaves.push(has_autosaves(w, id).await?);
+        let mut locks = vec![locked_by_another(w, ctx, id).await?];
+        let held = Value::String(format!("{}:1", ctx.now).into_bytes());
+        update_metadata(w, Meta::Post, id, "_edit_lock", &held, &Value::Null).await?;
+        locks.push(locked_by_another(w, ctx, id).await?);
+        let other = Context {
+            user: 2,
+            ..ctx.clone()
+        };
+        locks.push(locked_by_another(w, &other, id).await?);
+        Ok((read, autosaves, locks))
+    })
+    .await
+    .unwrap();
+    assert_eq!(read, ("draft".to_string(), b"{\"a\":1}".to_vec()));
+    assert_eq!(autosaves, [false, true]);
+    assert_eq!(locks, [false, false, true]);
+}
+
+/// A title PHP cannot store is refused before the row is written.
+#[tokio::test]
+async fn a_title_that_is_no_text_is_refused() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let refused = rolled_back(async |w, ctx| {
+        let ctx = Context {
+            unfiltered_html: true,
+            ..ctx.clone()
+        };
+        Ok(insert(w, &ctx, "draft", (UUID, b"\xff", b"{}")).await)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(refused, Err(Error::InvalidText(_))));
+}
+
+/// The auto-drafts of the user that were not dismissed are, the newest
+/// first and not the one just saved; another user's are left.
+#[tokio::test]
+async fn the_users_other_auto_drafts_are_dismissed_newest_first() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let key = "_customize_restore_dismissed";
+    let (ids, metas, kept) = rolled_back(async |w, ctx| {
+        let mut ids = Vec::new();
+        for (n, (author, date)) in [
+            (1, "2020-01-01 00:00:00"),
+            (1, "2021-01-01 00:00:00"),
+            (1, "2022-01-01 00:00:00"),
+            (7, "2023-01-01 00:00:00"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let uuid = format!("{UUID}{n}");
+            let id = insert(w, ctx, "auto-draft", (&uuid, b"", b"{}")).await?;
+            let mut post = row(w, id).await;
+            (post.date, post.author) = (date.into(), author);
+            w.update_post(id, &post).await?;
+            ids.push(id);
+        }
+        dismiss_auto_drafts(w, 1, ids[2]).await?;
+        let mut metas = Vec::new();
+        for id in &ids {
+            metas.push(w.object_meta_ids(Meta::Post, *id).await?);
+        }
+        let kept = get_metadata(w, Meta::Post, ids[0], key).await?;
+        Ok((ids, metas, kept))
+    })
+    .await
+    .unwrap();
+    let ours = |n: usize| metas[n].iter().copied().max();
+    assert!(ours(1) < ours(0), "{metas:?}");
+    assert!(ours(0).is_some() && ours(1).is_some());
+    assert!(metas[2].is_empty() && metas[3].is_empty(), "{ids:?}");
+    assert_eq!(kept, [Value::String(b"1".to_vec())]);
 }

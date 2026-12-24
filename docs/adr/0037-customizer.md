@@ -54,7 +54,7 @@ The decision, the stages and the preview's security rules below.
 
 ### What stays out
 
-Drafts and scheduled changesets, the changeset lock and its takeover, autosaves, previewing another theme (and `customize_stashed_theme_mods`), the Themes panel, preview links for other people, starter content, `customize_load_themes`, and Customizer controls that load external services. Each answers 501 or is absent, and is listed in docs/operators/not-supported.md when its stage ships.
+Scheduled changesets, a changeset another user holds the lock of and its takeover, autosaves and a changeset that holds them, previewing another theme (and `customize_stashed_theme_mods`), the Themes panel, preview links for other people, starter content, `customize_load_themes`, and Customizer controls that load external services. Each answers 501 or is absent, and is listed in docs/operators/not-supported.md when its stage ships.
 
 ### Size of each stage
 

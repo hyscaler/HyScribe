@@ -19,32 +19,34 @@ use super::{Context, Result, date, valid_text};
 /// The type of a changeset.
 const TYPE: &str = "customize_changeset";
 
-/// `wp_insert_post()` of a new changeset `uuid` that is published at once:
-/// its ID. Its title is trimmed and filtered as a post's is; its content, the
-/// JSON of the settings, is kept as it is, as the manager's
-/// `preserve_insert_changeset_post_content` filter keeps it.
-pub async fn insert_published(
+/// `wp_insert_post()` of a new changeset `uuid` in `status`: its ID. Its
+/// title is trimmed and filtered as a post's is; its content, the JSON of
+/// the settings, is kept as it is, as the manager's
+/// `preserve_insert_changeset_post_content` filter keeps it. A draft, a
+/// pending changeset and an auto-draft have no GMT date, as any post that
+/// is not published has none.
+pub async fn insert(
     write: &mut Write<'_>,
     ctx: &Context,
+    status: &str,
     (uuid, title, content): (&str, &[u8], &[u8]),
 ) -> Result<u64> {
     let dates = date::Dates::read(write, ctx.now).await?;
-    let title = hyscribe_phpser::php_trim(title);
-    let title = if ctx.unfiltered_html {
-        title.to_vec()
-    } else {
-        hyscribe_render::kses::wp_kses_data(title)
-    };
     let (local, gmt) = (dates.local_now(), dates.gmt_now());
+    let gmt = if status == "publish" {
+        gmt
+    } else {
+        super::ZERO_DATE.to_string()
+    };
     let fields = PostFields {
         author: ctx.user,
         date: local.clone(),
         date_gmt: gmt.clone(),
         content: content.to_vec(),
         content_filtered: Vec::new(),
-        title,
+        title: filtered(ctx, title),
         excerpt: Vec::new(),
-        status: "publish".into(),
+        status: status.into(),
         post_type: TYPE.into(),
         // The type supports neither comments nor trackbacks.
         comment_status: "closed".into(),
@@ -62,9 +64,90 @@ pub async fn insert_published(
     };
     valid_text(&fields)?;
     let id = write.insert_post(&fields).await?;
-    let guid = [&ctx.home[..], b"/?p=", id.to_string().as_bytes()].concat();
+    // A built-in type's link is a post's: pretty only once published.
+    let guid = super::link::permalink(write, ctx, id, &fields).await?;
     write.set_post_guid(id, &guid).await?;
     Ok(id)
+}
+
+/// A title trimmed and filtered as a post's is, unless the user may post
+/// unfiltered HTML.
+fn filtered(ctx: &Context, title: &[u8]) -> Vec<u8> {
+    let title = hyscribe_phpser::php_trim(title);
+    if ctx.unfiltered_html {
+        title.to_vec()
+    } else {
+        hyscribe_render::kses::wp_kses_data(title)
+    }
+}
+
+/// The status and the JSON content of the changeset `id`.
+pub async fn stored(write: &mut Write<'_>, id: u64) -> Result<(String, Vec<u8>)> {
+    let post = super::existing(write, id).await?;
+    Ok((post.status, post.content))
+}
+
+/// Whether the changeset `id` has revisions, which a save deletes or a
+/// publish turns into auto-drafts and which are not ported.
+pub async fn has_autosaves(write: &mut Write<'_>, id: u64) -> Result<bool> {
+    Ok(!write.revision_ids(id).await?.is_empty())
+}
+
+/// Whether another user holds the lock of the changeset `id`, as
+/// `wp_check_post_lock()` finds it.
+pub async fn locked_by_another(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    super::autosave::locked(write, ctx, id).await
+}
+
+/// `wp_update_post()` of the changeset `id` with `edit_date` set: the new
+/// JSON content, the title when it is not empty, and the status when given.
+/// Publishing dates it now; an auto-draft is dated now and floats, as it
+/// does until it is published; a draft or pending changeset keeps its date.
+pub async fn update(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    status: Option<&str>,
+    (title, content): (&[u8], &[u8]),
+) -> Result<()> {
+    let mut fields = super::existing(write, id).await?;
+    let dates = date::Dates::read(write, ctx.now).await?;
+    let (local, gmt) = (dates.local_now(), dates.gmt_now());
+    if status == Some("publish") {
+        fields.date = local.clone();
+        fields.date_gmt = gmt.clone();
+    } else if fields.status == "auto-draft" {
+        fields.date = local.clone();
+        fields.date_gmt = super::ZERO_DATE.to_string();
+    }
+    if let Some(status) = status {
+        fields.status = status.into();
+    }
+    if super::truthy(title) {
+        fields.title = filtered(ctx, title);
+    }
+    fields.content = content.to_vec();
+    fields.modified = local;
+    fields.modified_gmt = gmt;
+    fields.guid = hyscribe_kses::esc_url(&fields.guid);
+    valid_text(&fields)?;
+    write.update_post(id, &fields).await?;
+    Ok(())
+}
+
+/// `set_changeset_lock( $id )`: the current user's lock when the changeset
+/// has none, else the time of theirs refreshed when it is theirs.
+pub async fn set_lock(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    let key = "_edit_lock";
+    let held = get_metadata(write, Meta::Post, id, key).await?;
+    let held = held.first().map(Value::to_php_string).unwrap_or_default();
+    let free = !super::truthy(&held);
+    let mine = held.split(|&b| b == b':').nth(1) == Some(ctx.user.to_string().as_bytes());
+    if free || mine {
+        let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
+        update_metadata(write, Meta::Post, id, key, &lock, &Value::Null).await?;
+    }
+    Ok(())
 }
 
 /// `current_time( 'mysql', true )`.
@@ -124,11 +207,14 @@ pub async fn store_option(write: &mut Write<'_>, name: &str, value: Value) -> Re
 
 /// `WP_Customize_Manager::dismiss_user_auto_draft_changesets()`: the auto
 /// drafts of `user`, newest first, are marked dismissed so the Customizer
-/// does not offer to restore them.
-pub async fn dismiss_auto_drafts(write: &mut Write<'_>, user: u64) -> Result<()> {
+/// does not offer to restore them, but for the changeset `keep` just saved.
+pub async fn dismiss_auto_drafts(write: &mut Write<'_>, user: u64, keep: u64) -> Result<()> {
     let key = "_customize_restore_dismissed";
     let mut offered = Vec::new();
     for id in write.status_post_ids(TYPE, "auto-draft").await? {
+        if id == keep {
+            continue;
+        }
         let post = super::existing(write, id).await?;
         if post.author == user && get_metadata(write, Meta::Post, id, key).await?.is_empty() {
             offered.push((post.date, id));

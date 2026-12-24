@@ -766,6 +766,33 @@ async fn changed_rows<T>(
     let before = snapshot(&mut tx).await;
     action(&mut tx, state).await?;
     let after = snapshot(&mut tx).await;
+    lines_of(fresh, before, after)
+}
+
+/// As [`changed_rows`], but `setup` runs on `conn` before the transaction
+/// and its changes stay: the site a request reads over other connections
+/// sees them, and the caller takes them away.
+async fn changed_rows_after_kept<T>(
+    conn: &mut MySqlConnection,
+    setup: impl AsyncFnOnce(&mut MySqlConnection) -> Result<T, String>,
+    action: impl AsyncFnOnce(&mut MySqlConnection, T) -> Result<(), String>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let fresh = snapshot(conn).await;
+    let state = setup(conn).await?;
+    let mut tx = conn.begin().await.map_err(sql_error)?;
+    let before = snapshot(&mut tx).await;
+    action(&mut tx, state).await?;
+    let after = snapshot(&mut tx).await;
+    lines_of(fresh, before, after)
+}
+
+/// The golden lines of what changed between `before` and `after`, new IDs
+/// counted from `fresh`.
+fn lines_of(
+    fresh: Result<Snapshot, String>,
+    before: Result<Snapshot, String>,
+    after: Result<Snapshot, String>,
+) -> Result<Vec<Vec<u8>>, String> {
     fresh.and_then(|fresh| {
         before.and_then(|before| {
             after.map(|after| {
@@ -839,6 +866,28 @@ pub async fn check_writes<T>(
     setup: impl AsyncFnOnce(&mut MySqlConnection) -> Result<T, String>,
     action: impl AsyncFnOnce(&mut MySqlConnection, T) -> Result<(), String>,
 ) -> Result<(), String> {
+    check(db, golden, false, setup, action).await
+}
+
+/// As [`check_writes`], with `setup` kept in the database, which the
+/// caller cleans: for a request that reads the site over connections of its
+/// own and so cannot see what a rolled back setup wrote.
+pub async fn check_writes_after_kept<T>(
+    db: &hyscribe_config::Database,
+    golden: &str,
+    setup: impl AsyncFnOnce(&mut MySqlConnection) -> Result<T, String>,
+    action: impl AsyncFnOnce(&mut MySqlConnection, T) -> Result<(), String>,
+) -> Result<(), String> {
+    check(db, golden, true, setup, action).await
+}
+
+async fn check<T>(
+    db: &hyscribe_config::Database,
+    golden: &str,
+    kept: bool,
+    setup: impl AsyncFnOnce(&mut MySqlConnection) -> Result<T, String>,
+    action: impl AsyncFnOnce(&mut MySqlConnection, T) -> Result<(), String>,
+) -> Result<(), String> {
     let path = format!(
         "{}/tests/golden/writes/{golden}.tsv",
         env!("CARGO_MANIFEST_DIR")
@@ -853,7 +902,11 @@ pub async fn check_writes<T>(
     let asked = sqlx::query("SET @asked = ?").bind(*first);
     asked.execute(&mut conn).await.ok();
     let turn = TURN.lock().await;
-    let ours = changed_rows(&mut conn, setup, action).await?;
+    let ours = if kept {
+        changed_rows_after_kept(&mut conn, setup, action).await?
+    } else {
+        changed_rows(&mut conn, setup, action).await?
+    };
     drop(turn);
     let differences = differences(&php, &ours);
     if differences.is_empty() {

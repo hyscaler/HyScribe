@@ -12,7 +12,7 @@ use hyscribe_db::{Connection, Writer};
 use hyscribe_model::hooks::{Dispatch, within};
 use hyscribe_phpser::Key;
 use hyscribe_testkit::hooks::Recorder;
-use hyscribe_testkit::writes::check_writes;
+use hyscribe_testkit::writes::{check_writes, check_writes_after_kept};
 use sqlx::{Connection as _, Executor};
 use tokio::runtime::Handle;
 
@@ -138,6 +138,18 @@ fn publishing(n: u32, data: &str, more: &[(&str, &str)]) -> Post {
         field("customize_changeset_uuid", &uuid(n)),
         field("customize_changeset_status", "publish"),
     ];
+    if !data.is_empty() {
+        post.push(field("customize_changeset_data", data));
+    }
+    post.extend(more.iter().map(|(name, value)| field(name, value)));
+    post
+}
+
+/// The fields of a save of `data` as the changeset `n` in `status`, none
+/// for an auto-draft, with `more`.
+fn saving(n: u32, status: Option<&str>, data: &str, more: &[(&str, &str)]) -> Post {
+    let mut post = vec![field("customize_changeset_uuid", &uuid(n))];
+    post.extend(status.map(|status| field("customize_changeset_status", status)));
     if !data.is_empty() {
         post.push(field("customize_changeset_data", data));
     }
@@ -289,6 +301,236 @@ async fn every_save_is_php_s() {
     }
 }
 
+/// A save that leaves the changeset a draft, a pending one or an auto-draft,
+/// or goes on from one, leaves the rows and sends the answer PHP does.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_draft_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let one = r#"{"blogname":{"value":"One"}}"#;
+    let tag = r#"{"blogdescription":{"value":"Tag"}}"#;
+    let both = r#"{"blogname":{"value":"One"},"blogdescription":{"value":"Tag"}}"#;
+    let bad = r#"{"hyscribe_text":{"value":"bad"}}"#;
+    let draft = Some("draft");
+    let old_lock = "UPDATE wp_postmeta SET meta_value = '1000:";
+    let pretty = "UPDATE wp_options SET option_value = '/%postname%/' \
+        WHERE option_name = 'permalink_structure'";
+    // (case, what is saved before, SQL run after it, the save)
+    let cases: Vec<(&str, Vec<Post>, String, Post)> = vec![
+        (
+            "draft",
+            vec![],
+            String::new(),
+            saving(
+                101,
+                draft,
+                r#"{"blogname":{"value":"Draft name"},"hyscribe_text":{"value":"x"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "pending",
+            vec![],
+            String::new(),
+            saving(
+                102,
+                Some("pending"),
+                r#"{"blogname":{"value":"Pending name"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "auto-draft",
+            vec![],
+            String::new(),
+            saving(103, None, r#"{"blogname":{"value":"Auto name"}}"#, &[]),
+        ),
+        (
+            "auto-draft-invalid",
+            vec![],
+            String::new(),
+            saving(
+                104,
+                None,
+                r#"{"hyscribe_text":{"value":"bad"},"blogdescription":{"value":"Kept"},"no_such_setting":{"value":"x"}}"#,
+                &[],
+            ),
+        ),
+        (
+            "draft-invalid",
+            vec![],
+            String::new(),
+            saving(105, draft, bad, &[]),
+        ),
+        (
+            "draft-update",
+            vec![saving(106, draft, both, &[])],
+            String::new(),
+            saving(
+                106,
+                draft,
+                r#"{"blogname":{"value":"Two"},"hyscribe_text":{"value":"x"}}"#,
+                &[("customize_changeset_title", "A title")],
+            ),
+        ),
+        (
+            "draft-update-unchanged",
+            vec![saving(107, draft, one, &[])],
+            String::new(),
+            saving(107, draft, one, &[]),
+        ),
+        (
+            "draft-remove",
+            vec![saving(108, draft, both, &[])],
+            String::new(),
+            saving(108, draft, r#"{"blogname":null}"#, &[]),
+        ),
+        (
+            "draft-publish",
+            vec![saving(
+                109,
+                draft,
+                r#"{"blogname":{"value":"One"},"hyscribe_text":{"value":"x"}}"#,
+                &[],
+            )],
+            String::new(),
+            saving(109, Some("publish"), tag, &[]),
+        ),
+        (
+            "draft-pending",
+            vec![saving(110, draft, one, &[])],
+            String::new(),
+            saving(110, Some("pending"), r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "auto-draft-publish",
+            vec![saving(111, None, one, &[])],
+            String::new(),
+            saving(111, Some("publish"), tag, &[]),
+        ),
+        (
+            "auto-draft-draft",
+            vec![saving(112, None, one, &[])],
+            String::new(),
+            saving(112, draft, tag, &[]),
+        ),
+        (
+            "draft-no-status",
+            vec![saving(113, draft, one, &[])],
+            String::new(),
+            saving(113, None, tag, &[]),
+        ),
+        (
+            "draft-invalid-update",
+            vec![saving(114, draft, one, &[])],
+            String::new(),
+            saving(114, draft, bad, &[]),
+        ),
+        (
+            "dismissed-by-draft",
+            vec![],
+            changeset(118, "auto-draft", 1),
+            saving(119, draft, one, &[]),
+        ),
+        (
+            "draft-customized",
+            vec![],
+            String::new(),
+            saving(
+                120,
+                draft,
+                "",
+                &[("customized", r#"{"blogname":"From customized"}"#)],
+            ),
+        ),
+        (
+            "empty-params",
+            vec![],
+            String::new(),
+            saving(121, draft, r#"{"blogdescription":[]}"#, &[]),
+        ),
+        (
+            "draft-update-params",
+            vec![saving(
+                122,
+                draft,
+                r#"{"blogname":{"value":"One","note":"n"}}"#,
+                &[],
+            )],
+            String::new(),
+            saving(122, draft, r#"{"blogname":{"note":"m"}}"#, &[]),
+        ),
+        (
+            "draft-publish-title",
+            vec![saving(123, draft, one, &[])],
+            String::new(),
+            saving(
+                123,
+                Some("publish"),
+                tag,
+                &[("customize_changeset_title", "Published title")],
+            ),
+        ),
+        (
+            "draft-lock-refreshed",
+            vec![saving(124, draft, one, &[])],
+            format!("{old_lock}1' WHERE meta_key = '_edit_lock'"),
+            saving(124, draft, r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "draft-foreign-lock",
+            vec![saving(125, draft, one, &[])],
+            format!("{old_lock}99' WHERE meta_key = '_edit_lock'"),
+            saving(125, draft, r#"{"blogname":{"value":"Two"}}"#, &[]),
+        ),
+        (
+            "publish-pretty",
+            vec![],
+            pretty.into(),
+            publishing(126, r#"{"blogname":{"value":"Pretty"}}"#, &[]),
+        ),
+        (
+            "draft-pretty",
+            vec![],
+            pretty.into(),
+            saving(127, draft, r#"{"blogname":{"value":"Pretty draft"}}"#, &[]),
+        ),
+    ];
+    for (name, before, sql, post) in cases {
+        let case = format!("customize-{name}");
+        // What comes before is kept, as the site the save reads sees only that.
+        let setup = async |conn: &mut Connection| {
+            for first in &before {
+                let sent = rig.send(conn, 1, first).await;
+                sent.map_err(|err| format!("{err:?}"))?;
+            }
+            if !sql.is_empty() {
+                let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone()));
+                conn.execute(sql).await.map_err(|err| format!("{err:?}"))?;
+            }
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, 1, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        let report = check_writes_after_kept(&rig.db, &case, setup, action).await;
+        let mut conn = connect(&rig.db).await;
+        conn.execute(sqlx::raw_sql(CLEAN)).await.unwrap();
+        report.unwrap();
+    }
+}
+
+/// What a case of drafts leaves behind, taken away.
+const CLEAN: &str = "DELETE FROM wp_postmeta WHERE post_id IN \
+        (SELECT ID FROM wp_posts WHERE post_type = 'customize_changeset'); \
+    DELETE FROM wp_posts WHERE post_type = 'customize_changeset'; \
+    UPDATE wp_options SET option_value = '' WHERE option_name = 'permalink_structure';";
+
 /// A designer who may customize but not manage options is refused the
 /// settings that need it, and nothing is written.
 #[tokio::test(flavor = "multi_thread")]
@@ -394,10 +636,14 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
         fields("a[]=1").pop().unwrap().1,
     )];
     let mut not_text = publishing(52, "", &[]);
-    not_text.extend(list);
+    not_text.extend(list.clone());
+    let mut data_not_text = publishing(53, "", &[]);
+    data_not_text.push((
+        Key::String(b"customize_changeset_data".to_vec()),
+        list[0].1.clone(),
+    ));
     let cases: Vec<(&str, Post)> = vec![
-        ("a draft", status(40, "draft")),
-        ("no status", status(41, "")[..1].to_vec()),
+        ("a schedule", status(40, "future")),
         ("a menu", publishing(42, &one("nav_menu[3]"), &[])),
         ("a widget", publishing(43, &one("widget_text[2]"), &[])),
         (
@@ -412,6 +658,7 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
             publishing(48, "", &[("customized", "[1]")]),
         ),
         ("customized that is no text", not_text),
+        ("data that is no text", data_not_text),
         ("too many", publishing(49, &big, &[])),
         ("too long", publishing(50, &long, &[])),
     ];
@@ -421,18 +668,34 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
     }
 }
 
-/// A changeset already saved is refused as published, or left to a later
-/// port when it is a draft.
+/// A changeset already published is refused as such, with the UUID of the
+/// next, and one that is scheduled, locked by another user or autosaved is
+/// left to a later port.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changeset_that_exists_is_not_saved_again() {
     let _saves = SAVES.lock().await;
     let sql = format!(
-        "{}{}{}",
+        "{}{}{}{}{}{}",
         changeset(60, "publish", 1),
         changeset(61, "trash", 1),
-        changeset(62, "draft", 1),
+        changeset(62, "future", 1),
+        changeset(63, "draft", 1),
+        changeset(64, "draft", 1),
+        changeset(65, "private", 1),
     );
-    let rig = Rig::new(&sql).await;
+    let locks = "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+        SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':900') FROM wp_posts \
+        WHERE post_name = '{locked}'";
+    let revision = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, \
+        post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+        post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+        post_parent, guid, menu_order, post_type, post_mime_type, comment_count) \
+        SELECT 1, NOW(), NOW(), '{}', '', '', 'inherit', 'closed', 'closed', '', \
+        CONCAT(ID, '-autosave-v1'), '', '', NOW(), NOW(), '', ID, '', 0, 'revision', '', 0 \
+        FROM wp_posts WHERE post_name = '{revised}'";
+    let locked = locks.replace("{locked}", &uuid(63));
+    let revised = revision.replace("{revised}", &uuid(64));
+    let rig = Rig::new(&format!("{sql}{locked};{revised};")).await;
     let mut conn = connect(&rig.db).await;
     let data = r#"{"blogname":{"value":"Again"}}"#;
     let sent = |n: u32| publishing(n, data, &[]);
@@ -441,7 +704,109 @@ async fn a_changeset_that_exists_is_not_saved_again() {
     assert_eq!(masked(&answer), php_answer("customize-second-publish"));
     let answer = rig.send(&mut conn, 1, &sent(60)).await.unwrap();
     assert_eq!(masked(&answer), php_answer("customize-second-publish"));
-    assert!(unported(rig.send(&mut conn, 1, &sent(62)).await));
+    for n in [62, 63, 64, 65] {
+        assert!(unported(rig.send(&mut conn, 1, &sent(n)).await), "{n}");
+    }
+    // A lock of one's own does not stop the save.
+    let answer = rig.send(&mut conn, DESIGNER, &sent(63)).await;
+    assert!(answer.is_ok(), "{answer:?}");
+}
+
+/// A changeset that PHP cannot read as settings, or whose settings are
+/// not arrays, is left to a later port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_is_not_settings_is_left_out() {
+    let _saves = SAVES.lock().await;
+    let bodies = [
+        "not json",
+        "5",
+        r#"{"blogname":5}"#,
+        r#"{"blogname":{"0":1}}"#,
+    ];
+    let rows = bodies.iter().enumerate().map(|(n, body)| {
+        let id = u32::try_from(n).unwrap() + 90;
+        let sql = changeset(id, "draft", 1);
+        sql.replacen("'{}'", &format!("'{}'", body.replace('\'', "''")), 1)
+    });
+    let rig = Rig::new(&rows.collect::<String>()).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":{"value":"Again"}}"#;
+    for n in 90..94 {
+        let sent = rig
+            .send(&mut conn, 1, &saving(n, Some("draft"), data, &[]))
+            .await;
+        assert!(unported(sent), "{n}");
+    }
+}
+
+/// A draft left by another user is the saver's to go on from: the settings
+/// they change are theirs, the changeset stays its author's, and a lock
+/// nobody holds is taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_gone_on_from_by_another_user() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(&changeset(95, "draft", 1)).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"hyscribe_text":{"value":"x"}}"#;
+    let sent = rig
+        .send(&mut conn, DESIGNER, &saving(95, Some("draft"), data, &[]))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let row = "SELECT post_author, post_content FROM wp_posts WHERE post_name = ?";
+    let (author, content): (u64, String) = sqlx::query_as(row)
+        .bind(uuid(95))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(author, 1);
+    assert!(content.contains(r#""user_id": 900"#), "{content}");
+    let lock = "SELECT meta_value FROM wp_postmeta WHERE meta_key = '_edit_lock'";
+    let lock: String = sqlx::query_scalar(lock).fetch_one(&mut conn).await.unwrap();
+    assert!(lock.ends_with(":900"), "{lock}");
+}
+
+/// A changeset that exists is filtered with its place and what it held.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filter_of_a_draft_sees_what_it_held() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let first = saving(96, Some("draft"), r#"{"blogname":{"value":"One"}}"#, &[]);
+    rig.send(&mut conn, 1, &first).await.unwrap();
+    let recorder = Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let second = saving(96, None, r#"{"blogdescription":{"value":"Tag"}}"#, &[]);
+    within(Some(dispatch), rig.send(&mut conn, 1, &second))
+        .await
+        .unwrap();
+    let fired = recorder.fired();
+    let filter = fired
+        .iter()
+        .find(|(name, ..)| name == "customize_changeset_save_data");
+    let args = &filter.unwrap().2;
+    let Some(Value::Array(context)) = args.first() else {
+        panic!("{args:?}");
+    };
+    assert_eq!(lookup(context, "status"), Some(&Value::Null));
+    assert!(matches!(lookup(context, "post_id"), Some(Value::Int(_))));
+    let Some(Value::Array(previous)) = lookup(context, "previous_data") else {
+        panic!("{context:?}");
+    };
+    assert_eq!(previous.len(), 1);
+}
+
+/// Params of a setting named by numbers are left to a later port, as
+/// `array_merge()` renumbers them.
+#[tokio::test(flavor = "multi_thread")]
+async fn params_named_by_numbers_are_left_out() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"blogname":[1]}"#;
+    let sent = rig
+        .send(&mut conn, 1, &saving(97, Some("draft"), data, &[]))
+        .await;
+    assert!(unported(sent));
 }
 
 /// A setting that is invalid in two ways, or whose callback answers null, is
@@ -710,6 +1075,15 @@ async fn a_filtered_changeset_is_published_as_it_stands() {
     )]);
     let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(css));
     let post = publishing(85, r#"{"blogname":{"value":"Asked"}}"#, &[]);
+    let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
+    assert!(unported(sent));
+    // So does a setting the changeset names that is not ported.
+    let header = pairs(vec![(
+        "header_video",
+        pairs(vec![("value", word("x")), ("type", word("option"))]),
+    )]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(header));
+    let post = publishing(86, r#"{"blogname":{"value":"Asked"}}"#, &[]);
     let sent = within(Some(dispatch), rig.send(&mut conn, 1, &post)).await;
     assert!(unported(sent));
     // A changeset the filter made no list of is published empty.

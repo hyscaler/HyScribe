@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_ext::CustomizeKind;
+
 use super::super::settings::Attachment;
 use super::*;
 
@@ -214,4 +216,23 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     };
     let sanitized = setting.sanitize(&chain, "hyscribe_text", &text("x"));
     assert!(matches!(sanitized, Sanitized::Value(value) if value == text("x51020")));
+    // A setting that needs a feature is saved only where the theme has it.
+    let args = hyscribe_phpser::json_decode(br#"{"theme_supports":"custom-logo"}"#).unwrap();
+    let added = running.theme.customize_add(
+        "hyscribe-theme",
+        (CustomizeKind::Setting, "needs_logo", &args, &[]),
+    );
+    added.unwrap();
+    for (has, saved) in [(true, true), (false, false)] {
+        let reads = Stub(has);
+        let chain = Site {
+            reads: &reads,
+            running: Some(&running),
+            stylesheet: "hyscribe-theme",
+        };
+        let Lookup::Known(setting) = chain.find("needs_logo") else {
+            panic!("not found");
+        };
+        assert_eq!(setting.supported(&chain), saved);
+    }
 }

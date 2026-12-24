@@ -101,6 +101,12 @@ $cz_save = function ( $name, $uuid, $fields, $user = 1 ) use ( $cz_theme, $cz_ma
 	remove_filter( 'wp_die_ajax_handler', $stop );
 	remove_filter( 'wp_doing_ajax', '__return_true' );
 	unset( $GLOBALS['wp_customize'] );
+	// The settings' callbacks are attached to hooks that outlive the manager: a second save in one process would run them twice.
+	foreach ( array( 'hyscribe_text', 'hyscribe_plain' ) as $id ) {
+		foreach ( array( 'customize_validate_', 'customize_sanitize_', 'customize_sanitize_js_' ) as $hook ) {
+			remove_all_filters( $hook . $id );
+		}
+	}
 	file_put_contents( __DIR__ . '/customize-answers.tsv', $name . "\t" . $cz_mask( $out ) . "\n", FILE_APPEND );
 };
 
@@ -124,6 +130,32 @@ $cz_case = function ( $name, $n, $data, $more = array(), $user = 1, $nothing = f
 	}
 	return $case;
 };
+
+// A changeset saved first with `$first` (as `$first_status`, or none) and then with `$data` as `$status`, the second save the case.
+$cz_follow = function ( $name, $n, $first, $data, $status, $more = array(), $first_status = 'draft', $nothing = false ) use ( $cz_uuid, $cz_prepare, $cz_save ) {
+	$case = array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $n, $first, $first_status, $cz_uuid, $cz_save ) {
+			$fields = array( 'customize_changeset_data' => wp_json_encode( $first ) );
+			if ( null !== $first_status ) {
+				$fields['customize_changeset_status'] = $first_status;
+			}
+			$cz_save( "customize-first-{$n}", $cz_uuid( $n ), $fields );
+		},
+		'action'  => function () use ( $name, $n, $data, $status, $more, $cz_uuid, $cz_save ) {
+			$fields = array( 'customize_changeset_data' => wp_json_encode( $data ) ) + $more;
+			if ( null !== $status ) {
+				$fields['customize_changeset_status'] = $status;
+			}
+			$cz_save( $name, $cz_uuid( $n ), $fields );
+		},
+	);
+	if ( $nothing ) {
+		$case['nothing'] = true;
+	}
+	return $case;
+};
+
 
 $cz_editor = null;
 
@@ -199,6 +231,81 @@ return array(
 			$cz_save( 'customize-unauthorized', $cz_uuid( 21 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( $data ) ), $designer );
 		},
 		'nothing' => true,
+	),
+
+	// Drafts and auto-drafts: the post a save leaves unpublished, its lock and its updates.
+	'customize-draft'                 => $cz_case( 'customize-draft', 101, array( 'blogname' => array( 'value' => 'Draft name' ), 'hyscribe_text' => array( 'value' => 'x' ) ), array( 'customize_changeset_status' => 'draft' ) ),
+	'customize-pending'               => $cz_case( 'customize-pending', 102, array( 'blogname' => array( 'value' => 'Pending name' ) ), array( 'customize_changeset_status' => 'pending' ) ),
+	'customize-auto-draft'            => $cz_case( 'customize-auto-draft', 103, array( 'blogname' => array( 'value' => 'Auto name' ) ), array( 'customize_changeset_status' => null ) ),
+	'customize-auto-draft-invalid'    => $cz_case( 'customize-auto-draft-invalid', 104, array( 'hyscribe_text' => array( 'value' => 'bad' ), 'blogdescription' => array( 'value' => 'Kept' ), 'no_such_setting' => array( 'value' => 'x' ) ), array( 'customize_changeset_status' => null ) ),
+	'customize-draft-invalid'         => $cz_case( 'customize-draft-invalid', 105, array( 'hyscribe_text' => array( 'value' => 'bad' ) ), array( 'customize_changeset_status' => 'draft' ), 1, true ),
+	'customize-draft-update'          => $cz_follow( 'customize-draft-update', 106, array( 'blogname' => array( 'value' => 'One' ), 'blogdescription' => array( 'value' => 'Tag' ) ), array( 'blogname' => array( 'value' => 'Two' ), 'hyscribe_text' => array( 'value' => 'x' ) ), 'draft', array( 'customize_changeset_title' => 'A title' ) ),
+	'customize-draft-update-unchanged' => $cz_follow( 'customize-draft-update-unchanged', 107, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogname' => array( 'value' => 'One' ) ), 'draft' ),
+	'customize-draft-remove'          => $cz_follow( 'customize-draft-remove', 108, array( 'blogname' => array( 'value' => 'One' ), 'blogdescription' => array( 'value' => 'Tag' ) ), array( 'blogname' => null ), 'draft' ),
+	'customize-draft-publish'         => $cz_follow( 'customize-draft-publish', 109, array( 'blogname' => array( 'value' => 'One' ), 'hyscribe_text' => array( 'value' => 'x' ) ), array( 'blogdescription' => array( 'value' => 'Tag' ) ), 'publish' ),
+	'customize-draft-pending'         => $cz_follow( 'customize-draft-pending', 110, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogname' => array( 'value' => 'Two' ) ), 'pending' ),
+	'customize-auto-draft-publish'    => $cz_follow( 'customize-auto-draft-publish', 111, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogdescription' => array( 'value' => 'Tag' ) ), 'publish', array(), null ),
+	'customize-auto-draft-draft'      => $cz_follow( 'customize-auto-draft-draft', 112, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogdescription' => array( 'value' => 'Tag' ) ), 'draft', array(), null ),
+	'customize-draft-no-status'       => $cz_follow( 'customize-draft-no-status', 113, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogdescription' => array( 'value' => 'Tag' ) ), null ),
+	'customize-draft-invalid-update'  => $cz_follow( 'customize-draft-invalid-update', 114, array( 'blogname' => array( 'value' => 'One' ) ), array( 'hyscribe_text' => array( 'value' => 'bad' ) ), 'draft', array(), 'draft', true ),
+	'customize-dismissed-by-draft'    => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $cz_uuid ) {
+			$id = wp_insert_post( array( 'post_type' => 'customize_changeset', 'post_status' => 'auto-draft', 'post_name' => $cz_uuid( 118 ), 'post_content' => '{}', 'post_author' => 1 ) );
+			return $id;
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-dismissed-by-draft', $cz_uuid( 119 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'One' ) ) ) ) );
+		},
+	),
+
+	'customize-draft-customized'      => $cz_case( 'customize-draft-customized', 120, null, array( 'customize_changeset_status' => 'draft', 'customized' => wp_json_encode( array( 'blogname' => 'From customized' ) ) ) ),
+	'customize-empty-params'          => $cz_case( 'customize-empty-params', 121, array( 'blogdescription' => array() ), array( 'customize_changeset_status' => 'draft' ) ),
+	'customize-draft-update-params'   => $cz_follow( 'customize-draft-update-params', 122, array( 'blogname' => array( 'value' => 'One', 'note' => 'n' ) ), array( 'blogname' => array( 'note' => 'm' ) ), 'draft' ),
+	'customize-draft-publish-title'   => $cz_follow( 'customize-draft-publish-title', 123, array( 'blogname' => array( 'value' => 'One' ) ), array( 'blogdescription' => array( 'value' => 'Tag' ) ), 'publish', array( 'customize_changeset_title' => 'Published title' ), 'draft' ),
+	// A lock of a user who is gone, or one run out, is the user's to refresh or not: the foreign one stays.
+	'customize-draft-lock-refreshed'  => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $cz_uuid, $cz_save ) {
+			global $wpdb;
+			$cz_save( 'customize-draft-lock-refreshed-first', $cz_uuid( 124 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'One' ) ) ) ) );
+			$wpdb->query( "UPDATE {$wpdb->postmeta} SET meta_value = '1000:1' WHERE meta_key = '_edit_lock'" );
+			wp_cache_flush();
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-draft-lock-refreshed', $cz_uuid( 124 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'Two' ) ) ) ) );
+		},
+	),
+	'customize-draft-foreign-lock'    => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $cz_uuid, $cz_save ) {
+			global $wpdb;
+			$cz_save( 'customize-draft-foreign-lock-first', $cz_uuid( 125 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'One' ) ) ) ) );
+			$wpdb->query( "UPDATE {$wpdb->postmeta} SET meta_value = '1000:99' WHERE meta_key = '_edit_lock'" );
+			wp_cache_flush();
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-draft-foreign-lock', $cz_uuid( 125 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'Two' ) ) ) ) );
+		},
+	),
+	// A site with a permalink structure: a published changeset's GUID is its pretty link, a draft's is not.
+	'customize-publish-pretty'        => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () {
+			$GLOBALS['wp_rewrite']->set_permalink_structure( '/%postname%/' );
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-publish-pretty', $cz_uuid( 126 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'Pretty' ) ) ) ) );
+		},
+	),
+	'customize-draft-pretty'          => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () {
+			$GLOBALS['wp_rewrite']->set_permalink_structure( '/%postname%/' );
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-draft-pretty', $cz_uuid( 127 ), array( 'customize_changeset_status' => 'draft', 'customize_changeset_data' => wp_json_encode( array( 'blogname' => array( 'value' => 'Pretty draft' ) ) ) ) );
+		},
 	),
 
 	// Additional CSS, kept in the stylesheet's custom_css post: made on the first save,

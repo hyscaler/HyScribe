@@ -604,8 +604,7 @@ fn an_offered_update_is_made_from_the_row_where_it_may_be() {
     };
     let on = row("x30on:administrator");
     let link = "<a href=\"update?action=upgrade-plugin&amp;plugin=hyscribe-test%2Fhyscribe-test.php&amp;_wpnonce=";
-    let at = on.find(link).expect(&on);
-    let tail = &on[at..];
+    let tail = on.split_once(link).expect(&on).1;
     assert!(
         tail.contains(
             "\" class=\"update-link\" aria-label=\"Update HyScribe Test now\">update now</a>.</p>"
@@ -619,13 +618,7 @@ fn an_offered_update_is_made_from_the_row_where_it_may_be() {
         "Install it on the server with <code>hyscribe plugin update hyscribe-test</code>."
     ));
     // The nonce is the update's own, of this plugin's file.
-    let nonce = tail
-        .split("_wpnonce=")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
+    let nonce = tail.split('"').next().unwrap();
     assert_eq!(
         nonce,
         "%nonce:upgrade-plugin_hyscribe-test/hyscribe-test.php%"

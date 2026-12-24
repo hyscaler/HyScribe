@@ -143,7 +143,7 @@ pub(super) fn plugins(
         return asking(Some(WRONG_PASSWORD));
     }
     for (plugin, _) in &present {
-        let gone = Handle::current().block_on(delete_one(admin, install, &plugin.file, &active));
+        let gone = Handle::current().block_on(delete_one(admin, install, &plugin.file));
         if let Err(why) = gone {
             let why = esc_html(why.as_bytes());
             return asking(Some(&format!(
@@ -157,12 +157,7 @@ pub(super) fn plugins(
 
 /// The extension that stands in for `file` uninstalled, as the command does
 /// it, and removed with its kept packages.
-async fn delete_one(
-    admin: &Admin<'_>,
-    install: &BrowserInstall,
-    file: &str,
-    active: &[String],
-) -> Result<(), String> {
+async fn delete_one(admin: &Admin<'_>, install: &BrowserInstall, file: &str) -> Result<(), String> {
     let site = admin.site;
     let runtime = site
         .extensions
@@ -171,10 +166,16 @@ async fn delete_one(
     let found =
         hyscribe_ext::installed::find(runtime.plugins(), file).ok_or("it is not installed")?;
     let id = found.manifest.id.clone();
+    let folders = (install.home.join("plugins"), install.home.join("packages"));
+    // Read now, not when the request began: an activation since then counts.
+    let active = active_now(site).await?;
+    if hyscribe_ext::installed::names_plugin(&folders.0, &id, &active) {
+        return Err(format!("{id} is active: deactivate it first"));
+    }
     if hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE) {
         let writer = site.writer.as_deref();
         let writer = writer.ok_or("shadow mode writes nothing, so its uninstall cannot run")?;
-        crate::uninstall(writer, runtime, &found, active, site.constants)
+        crate::uninstall(writer, runtime, &found, &active, site.constants)
             .await
             .map_err(|why| format!("cannot run its uninstall: {why}"))?;
         if let Some(accounts) = site.accounts.as_deref() {
@@ -182,10 +183,30 @@ async fn delete_one(
             let _ = accounts.remove(&id).await;
         }
     }
-    let folders = (install.home.join("plugins"), install.home.join("packages"));
-    let named = || Ok(active.to_vec());
+    let named = || tokio::task::block_in_place(|| Handle::current().block_on(active_now(site)));
     hyscribe_ext::installed::delete((&folders.0, &folders.1), &id, &named)?;
     Ok(())
+}
+
+/// The files `active_plugins` names, read from the database now, as the
+/// command reads them; a value that is no list stops the deletion, as no
+/// plugin can then be told inactive.
+async fn active_now(site: &crate::Site) -> Result<Vec<String>, String> {
+    let stored = site.db.option("active_plugins").await;
+    let stored = stored.map_err(|err| format!("cannot read active_plugins: {err}"))?;
+    let Some(stored) = stored else {
+        return Ok(Vec::new());
+    };
+    match hyscribe_phpser::maybe_unserialize(&stored) {
+        hyscribe_phpser::Maybe::Value(Value::Array(listed)) => Ok(listed
+            .iter()
+            .filter_map(|(_, entry)| match entry {
+                Value::String(file) => Some(String::from_utf8_lossy(file).into()),
+                _ => None,
+            })
+            .collect()),
+        _ => Err("active_plugins is not a list, so no plugin can be told inactive".into()),
+    }
 }
 
 /// Whether the request is `plugins.php`'s deletion, which the site answers

@@ -1390,3 +1390,36 @@ async fn a_site_without_the_switch_deletes_nothing() {
     assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(test.home().join("plugins/hyscribe-test").exists());
 }
+
+/// A plugin activated after the request's own read of `active_plugins` is
+/// not deleted: the option is read again before the uninstall and the
+/// removal, as the command reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_activated_meanwhile_is_not_deleted() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, true, false).await;
+    // The first view caches the option as it stands: inactive.
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let (_, page) = test.get(&test.delete_link(one).await).await;
+    assert!(page.contains("<h1>Delete Plugin</h1>"), "{page}");
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let option = format!(
+        "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
+        FILE.len()
+    );
+    hyscribe_testkit::writes::run_sql(&db, option)
+        .await
+        .unwrap();
+    let page = page_of(test.delete_form(one, PASSWORD).await).await;
+    let why =
+        "Plugin could not be deleted due to an error: hyscribe-test is active: deactivate it first";
+    assert!(page.contains(why), "{page}");
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+}

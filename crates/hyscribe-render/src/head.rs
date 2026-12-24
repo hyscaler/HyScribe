@@ -267,6 +267,15 @@ pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
     crate::content::replace_insecure_home_url(site, &css)
 }
 
+/// The Additional CSS of a preview in the milestone comments
+/// `customize-preview.js` finds it by, which the stored CSS never keeps.
+fn milestoned(css: &str) -> String {
+    const BEGIN: &str = "/*BEGIN_CUSTOMIZER_CUSTOM_CSS*/";
+    const END: &str = "/*END_CUSTOMIZER_CUSTOM_CSS*/";
+    let css = css.replace(BEGIN, "").replace(END, "");
+    format!("{BEGIN}\n{css}\n{END}")
+}
+
 /// `wp_custom_css_cb()` of a classic theme, on `wp_head` at 101: the
 /// Additional CSS in a style tag. A block theme's goes into its global
 /// styles instead (`wp_enqueue_global_styles()` takes this callback off).
@@ -276,8 +285,8 @@ pub(crate) fn wp_custom_css_cb(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
         return Vec::new();
     }
     let css = wp_get_custom_css(site, stylesheet);
-    // PHP's `! $styles`: empty and "0" are false.
-    if css.is_empty() || css == b"0" {
+    // PHP's `! $styles`: empty and "0" are false, except in a preview.
+    if (css.is_empty() || css == b"0") && !site.customize_preview() {
         return Vec::new();
     }
     [
@@ -524,7 +533,11 @@ impl Head<'_> {
         let additional = wp_get_custom_css(self.site, self.theme.slug);
         let additional = String::from_utf8_lossy(&additional);
         let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
-        let global = self.theme.global.inline_css_with(&on_page, additional);
+        let additional = match self.site.customize_preview() {
+            true => milestoned(additional),
+            false => additional.to_string(),
+        };
+        let global = self.theme.global.inline_css_with(&on_page, &additional);
         let library = Style::file("wp-block-library", COMMON_SRC, COMMON_CSS, None);
         let mut global = Style::inline("global-styles", &global);
         if !assets.global_presets.is_empty() {

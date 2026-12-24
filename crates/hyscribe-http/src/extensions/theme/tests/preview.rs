@@ -548,10 +548,10 @@ async fn an_extension_s_option_is_previewed_for_the_page_only() {
         "{page}"
     );
     assert!(page.contains("v[\"ext_note\"] = \"opt\";"), "{page}");
-    // Not granted to the theme: `hyscribe_plain` is HyScribe's own name,
-    // `blogname` is no setting.
+    // Not granted to the theme: `hyscribe_plain` is HyScribe's own name.
     assert!(page.contains("v[\"hyscribe_plain\"] = \"\";"), "{page}");
-    assert!(!page.contains("Mine"), "{page}");
+    // `blogname` is core's setting, and the page reads it as stored.
+    assert!(page.contains("title=\"Mine &raquo; Feed\""), "{page}");
     assert!(world.stored("ext_note").await.is_empty());
     let page = page_of(world.get("/?page_id=2", "").await).await;
     assert!(!page.contains("ext-note"), "{page}");

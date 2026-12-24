@@ -356,11 +356,18 @@ impl RenderSite for Reads<'_> {
         }
     }
 
+    fn customize_preview(&self) -> bool {
+        self.site.previewed_live()
+    }
+
     /// `wp_get_custom_css_post()` of the active theme: the post its theme
     /// mod `custom_css_post_id` names while it is there, else the newest
     /// `custom_css` post of any status named for the theme, unless the mod
-    /// says there is none.
+    /// says there is none; a preview's own CSS where it carries one.
     fn custom_css_post(&self, stylesheet: &str) -> Vec<u8> {
+        if let Some(previewed) = self.site.previewed_css() {
+            return previewed.to_vec();
+        }
         let mods = self.option(&format!("theme_mods_{stylesheet}"));
         let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
         let id = mods

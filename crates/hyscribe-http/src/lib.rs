@@ -876,6 +876,11 @@ impl Site {
         self.overlay.get().and_then(|overlay| overlay.get(name))
     }
 
+    /// The Additional CSS a preview carries, once the render began.
+    pub(crate) fn previewed_css(&self) -> Option<&[u8]> {
+        self.overlay.get().and_then(customize_preview::Overlay::css)
+    }
+
     /// Whether a preview's values are laid over the options now.
     pub(crate) fn previewed_live(&self) -> bool {
         self.overlay
@@ -1808,7 +1813,10 @@ async fn page(
     let previewing = match customize_preview::wanted(&query, (&headers, &body, post), &uri) {
         Some(asked) => match customize_preview::begin(&site, asked, viewer.as_ref()).await {
             customize_preview::Begun::Refused(refused) => return refused,
-            customize_preview::Begun::Previewing => true,
+            customize_preview::Begun::Previewing => {
+                customize_preview::go_live(&site);
+                true
+            }
             customize_preview::Begun::Ordinary => false,
         },
         None => false,
@@ -1921,9 +1929,6 @@ async fn page(
             page.request.commenter = comment_post::commenter(&site, &headers);
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
-            if previewed {
-                customize_preview::go_live(&site);
-            }
             let mut rendered =
                 render(&site, requested(*page, &original, &uri), viewer.clone()).await;
             if previewed {

@@ -200,6 +200,53 @@ return array(
 		},
 		'nothing' => true,
 	),
+
+	// Additional CSS, kept in the stylesheet's custom_css post: made on the first save,
+	// found by its theme mod or its name after. Only a user who may add unfiltered HTML
+	// has edit_css, so the successes run as the owner who allows it.
+	'customize-css-unfiltered-html'   => $cz_case( 'customize-css-unfiltered-html', 51, array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: red; }' ) ) ),
+	'customize-css-denied'            => $cz_case( 'customize-css-denied', 52, array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: red; }' ) ), array(), 1, true ),
+	'customize-css-markup-unfiltered-html' => $cz_case( 'customize-css-markup-unfiltered-html', 53, array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a {} </style><script>' ) ), array(), 1, true ),
+	'customize-css-empty-unfiltered-html' => $cz_case( 'customize-css-empty-unfiltered-html', 54, array( 'custom_css[hyscribe-theme]' => array( 'value' => '0' ) ) ),
+	'customize-css-quotes-unfiltered-html' => $cz_case( 'customize-css-quotes-unfiltered-html', 55, array( 'custom_css[hyscribe-theme]' => array( 'value' => "a::before { content: \"\\201C\"; }\n/* it's */" ) ) ),
+	'customize-css-with-others-unfiltered-html' => $cz_case(
+		'customize-css-with-others-unfiltered-html',
+		56,
+		array(
+			'blogname'                  => array( 'value' => 'With CSS' ),
+			'custom_css[hyscribe-theme]' => array( 'value' => 'b { margin: 0; }' ),
+			'hyscribe_text'             => array( 'value' => 'x' ),
+		)
+	),
+	'customize-css-customized-unfiltered-html' => $cz_case( 'customize-css-customized-unfiltered-html', 57, null, array( 'customized' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => 'c { top: 0; }' ) ) ) ),
+	'customize-css-update-unfiltered-html' => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-css-update-first', $cz_uuid( 58 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: red; }' ) ) ) ) );
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-css-update-unfiltered-html', $cz_uuid( 59 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: blue; }' ) ) ) ) );
+		},
+	),
+	'customize-css-unchanged-unfiltered-html' => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-css-unchanged-first', $cz_uuid( 60 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: red; }' ) ) ) ) );
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-css-unchanged-unfiltered-html', $cz_uuid( 61 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'a { color: red; }' ) ) ) ) );
+		},
+	),
+	// A custom_css post of the stylesheet's name that no theme mod points to.
+	'customize-css-found-by-name-unfiltered-html' => array(
+		'prepare' => $cz_prepare,
+		'setup'   => function () {
+			wp_insert_post( array( 'post_type' => 'custom_css', 'post_status' => 'publish', 'post_title' => 'hyscribe-theme', 'post_name' => 'hyscribe-theme', 'post_content' => 'old {}' ) );
+		},
+		'action'  => function () use ( $cz_uuid, $cz_save ) {
+			$cz_save( 'customize-css-found-by-name-unfiltered-html', $cz_uuid( 62 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'new {}' ) ) ) ) );
+		},
+	),
 	'customize-editor'                => array(
 		'prepare' => $cz_prepare,
 		'setup'   => function () use ( $oracle_user ) {

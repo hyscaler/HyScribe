@@ -40,7 +40,8 @@ pub(super) async fn default_status(
         | Kind::Block
         | Kind::Template
         | Kind::TemplatePart
-        | Kind::MenuItem => false,
+        | Kind::MenuItem
+        | Kind::CustomCss => false,
     };
     if !supported {
         return Ok("closed".into());

@@ -51,15 +51,22 @@ struct Rig {
 
 impl Rig {
     async fn new(sql: &str) -> Rig {
+        Rig::open(sql, false).await
+    }
+
+    /// A site that allows unfiltered HTML, as an owner's `.env` may.
+    async fn open(sql: &str, unfiltered: bool) -> Rig {
         let db = content_db(&format!("{ACTIVE}{USERS}{sql}")).await;
         let dir = tempfile::tempdir().unwrap();
         let (site, _) = with_test_theme(&db, dir.path()).await;
         let site = Arc::try_unwrap(site).ok().unwrap();
         let running = crate::extensions::request(&site, true);
         let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+        let mut site = crate::Site { running, ..site };
+        site.constants.disallow_unfiltered_html = !unfiltered;
         Rig {
             db,
-            site: crate::Site { running, ..site },
+            site,
             writer,
             _dir: dir,
         }
@@ -394,8 +401,8 @@ async fn what_is_not_ported_is_refused_before_it_writes() {
         ("a menu", publishing(42, &one("nav_menu[3]"), &[])),
         ("a widget", publishing(43, &one("widget_text[2]"), &[])),
         (
-            "Additional CSS",
-            publishing(44, &one("custom_css[hyscribe-theme]"), &[]),
+            "Additional CSS of another theme",
+            publishing(44, &one("custom_css[other-theme]"), &[]),
         ),
         ("a header video", publishing(45, &one("header_video"), &[])),
         ("a number", publishing(46, r#"{"7":{"value":"x"}}"#, &[])),
@@ -696,7 +703,10 @@ async fn a_filtered_changeset_is_published_as_it_stands() {
     // A setting that is not ported stops the publish, which writes nothing.
     let css = pairs(vec![(
         "custom_css[hyscribe-theme]",
-        entry("custom_css", "a {}", Value::Null),
+        pairs(vec![
+            ("value", Value::Array(Vec::new())),
+            ("type", word("custom_css")),
+        ]),
     )]);
     let dispatch: Arc<dyn Dispatch> = Arc::new(Changing(css));
     let post = publishing(85, r#"{"blogname":{"value":"Asked"}}"#, &[]);
@@ -741,4 +751,141 @@ async fn a_site_without_extensions_saves_core_settings() {
     let post = publishing(84, r#"{"blogname":{"value":"Alone"}}"#, &[]);
     assert!(rig.send(&mut conn, 1, &post).await.is_ok());
     assert_eq!(stored(&rig.db, "blogname").await.unwrap(), "Alone");
+}
+
+/// The SQL of a published `custom_css` post of the theme.
+const CSS_POST: &str = "INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, \
+    post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, \
+    to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, \
+    menu_order, post_type, post_mime_type, comment_count) VALUES (1, NOW(), NOW(), 'old {}', \
+    'hyscribe-theme', '', 'publish', 'closed', 'closed', '', 'hyscribe-theme', '', '', NOW(), \
+    NOW(), '', 0, '', 0, 'custom_css', '', 0);";
+
+/// A save of `value` as the Additional CSS of the theme.
+fn styling(n: u32, value: &str) -> Post {
+    let data = format!(r#"{{"custom_css[hyscribe-theme]":{{"value":"{value}"}}}}"#);
+    publishing(n, &data, &[])
+}
+
+/// Additional CSS is kept in a `custom_css` post as PHP keeps it: made at
+/// the first save, found by the theme mod or its name after.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_css_save_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let quotes = r#"a::before { content: \"\\201C\"; }\n/* it's */"#;
+    let both = r#"{"blogname":{"value":"With CSS"},"custom_css[hyscribe-theme]":{"value":"b { margin: 0; }"},"hyscribe_text":{"value":"x"}}"#;
+    let customized = r#"{"custom_css[hyscribe-theme]":"c { top: 0; }"}"#;
+    let red = styling(58, "a { color: red; }");
+    let same = styling(60, "a { color: red; }");
+    // (case, what is there before, the save, its user)
+    let cases: Vec<(&str, Vec<Post>, Post, u64)> = vec![
+        (
+            "unfiltered-html",
+            vec![],
+            styling(51, "a { color: red; }"),
+            1,
+        ),
+        (
+            "markup-unfiltered-html",
+            vec![],
+            styling(53, "a {} </style><script>"),
+            1,
+        ),
+        ("empty-unfiltered-html", vec![], styling(54, "0"), 1),
+        ("quotes-unfiltered-html", vec![], styling(55, quotes), 1),
+        (
+            "with-others-unfiltered-html",
+            vec![],
+            publishing(56, both, &[]),
+            1,
+        ),
+        (
+            "customized-unfiltered-html",
+            vec![],
+            publishing(57, "", &[("customized", customized)]),
+            1,
+        ),
+        (
+            "update-unfiltered-html",
+            vec![red],
+            styling(59, "a { color: blue; }"),
+            1,
+        ),
+        (
+            "unchanged-unfiltered-html",
+            vec![same],
+            styling(61, "a { color: red; }"),
+            1,
+        ),
+    ];
+    for (name, before, post, user) in cases {
+        let case = format!("customize-css-{name}");
+        let setup = async |conn: &mut Connection| {
+            for first in &before {
+                let sent = rig.send(conn, 1, first).await;
+                sent.map_err(|err| format!("{err:?}"))?;
+            }
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, user, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        check_writes(&rig.db, &case, setup, action).await.unwrap();
+    }
+    // A post of the theme's name that no mod points to is found and updated.
+    let case = "customize-css-found-by-name-unfiltered-html";
+    let setup = async |conn: &mut Connection| {
+        let sql = sqlx::raw_sql(CSS_POST);
+        conn.execute(sql).await.map_err(|err| format!("{err:?}"))?;
+        Ok(())
+    };
+    let post = styling(62, "new {}");
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig.send(conn, 1, &post).await;
+        assert_eq!(masked(&sent.unwrap()), php_answer(case));
+        Ok(())
+    };
+    check_writes(&rig.db, case, setup, action).await.unwrap();
+}
+
+/// Without the owner's leave to add unfiltered HTML nobody has `edit_css`.
+#[tokio::test(flavor = "multi_thread")]
+async fn additional_css_is_unauthorized_where_unfiltered_html_is_not_allowed() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let case = "customize-css-denied";
+    let post = styling(52, "a { color: red; }");
+    let action = async |conn: &mut Connection, ()| {
+        let sent = rig.send(conn, 1, &post).await;
+        assert_eq!(masked(&sent.unwrap()), php_answer(case));
+        Ok(())
+    };
+    check_writes(&rig.db, case, async |_| Ok(()), action)
+        .await
+        .unwrap();
+}
+
+/// A user who may customize and add unfiltered HTML publishes the CSS as
+/// themselves, whatever the setting says of the user who saved it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_designer_publishes_css_as_themselves() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::open("", true).await;
+    let mut conn = connect(&rig.db).await;
+    let sent = rig
+        .send(&mut conn, DESIGNER, &styling(63, "d { top: 1px; }"))
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let author = "SELECT post_author FROM wp_posts WHERE post_type = 'custom_css'";
+    let author: u64 = sqlx::query_scalar(author)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(author, DESIGNER);
 }

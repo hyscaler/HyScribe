@@ -116,7 +116,7 @@ pub(crate) fn write(site: &Site, reads: &Reads<'_>, write: Write<'_>) {
                 }
                 Write::CustomCss(stylesheet, name) => {
                     let looked = custom_css_post_lookup(&mut tx, stylesheet, name).await;
-                    looked.map_err(drop)
+                    looked.map(|_| ()).map_err(drop)
                 }
             };
             let _ = tx.commit().await;

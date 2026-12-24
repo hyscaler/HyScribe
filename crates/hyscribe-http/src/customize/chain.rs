@@ -82,9 +82,6 @@ impl<'a> Site<'a> {
                 Lookup::Unported("a setting of a theme stored other than as a mod or an option")
             };
         }
-        if id.starts_with("custom_css[") {
-            return Lookup::Unported("Additional CSS");
-        }
         if let Some(core) = settings::core(id, self.stylesheet) {
             return match () {
                 () if !core.registered(self.reads) => Lookup::Missing,
@@ -93,6 +90,9 @@ impl<'a> Site<'a> {
                 }
                 () => Lookup::Known(Setting::Core(core)),
             };
+        }
+        if id.starts_with("custom_css[") {
+            return Lookup::Unported("the Additional CSS of another theme");
         }
         let hooked = [
             "customize_dynamic_setting_args",

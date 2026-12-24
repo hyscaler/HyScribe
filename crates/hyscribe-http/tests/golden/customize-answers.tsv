@@ -1,6 +1,18 @@
 customize-blogdescription	{"success":true,"data":{"setting_validities":{"blogdescription":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-blogname	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-blogname-unchanged	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-customized-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-denied	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"custom_css[hyscribe-theme]":{"unauthorized":{"message":"Unauthorized to modify setting due to capability.","data":null}}}}}
+customize-css-empty-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-found-by-name-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-markup-unfiltered-html	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"custom_css[hyscribe-theme]":{"illegal_markup":{"message":"The CSS must not contain \"&lt;\/style&gt;\".","data":null}}}}}
+customize-css-quotes-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unchanged-first	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unchanged-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-update-first	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-update-unfiltered-html	{"success":true,"data":{"setting_validities":{"custom_css[hyscribe-theme]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-css-with-others-unfiltered-html	{"success":true,"data":{"setting_validities":{"blogname":true,"custom_css[hyscribe-theme]":true,"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-customized-field	{"success":true,"data":{"setting_validities":{"blogname":true,"hyscribe_text":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-dismiss-auto-drafts	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-editor	-1

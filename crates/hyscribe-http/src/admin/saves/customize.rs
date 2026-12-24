@@ -2,10 +2,10 @@
 
 //! `wp_ajax_customize_save()` once its checks passed (ADR 0037, GitHub 48):
 //! `WP_Customize_Manager::save()` of a new changeset published at once, over
-//! the settings of core and of the active theme stored as options and theme
-//! mods. What is not ported (a draft, a schedule, an autosave, a lock,
-//! Additional CSS, the dynamic settings of menus and widgets) answers 501
-//! before anything is written.
+//! the settings of core and of the active theme stored as options, theme
+//! mods and the `custom_css` post. What is not ported (a draft, a schedule,
+//! an autosave, a lock, the dynamic settings of menus and widgets) answers
+//! 501 before anything is written.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_db::Write;
@@ -16,6 +16,7 @@ use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
 use hyscribe_write::posts::Context;
 use hyscribe_write::posts::changeset;
+use hyscribe_write::posts::custom_css::update_custom_css;
 use hyscribe_write::themes::set_theme_mod;
 
 use super::dashboard::context;
@@ -463,7 +464,7 @@ pub(super) fn save<'a>(
         let title = input.title.as_deref().filter(|title| *title != b"0");
         let title = title.unwrap_or_default();
         let id = changeset::insert_published(write, &ctx, (&input.uuid, title, &content)).await?;
-        publish(write, (site, &chain), (&stylesheet, &theme), &content).await?;
+        publish(write, &ctx, (site, &chain), (&stylesheet, &theme), &content).await?;
         changeset::trash(write, &ctx, id).await?;
         changeset::dismiss_auto_drafts(write, asked.user).await?;
         let response = object(vec![
@@ -546,8 +547,12 @@ fn to_store(
     if !setting.validate(chain, &saved.id, &saved.value).is_empty() {
         return Ok(None);
     }
+    let kind = setting.kind();
     Ok(match setting.sanitize(chain, &saved.id, &saved.value) {
-        Sanitized::Value(value) => Some((setting.kind(), value)),
+        Sanitized::Value(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
+            return Err(Error::Unported("Additional CSS that is not text"));
+        }
+        Sanitized::Value(value) => Some((kind, value)),
         _ => None,
     })
 }
@@ -556,6 +561,7 @@ fn to_store(
 /// over the JSON the changeset was written as.
 async fn publish(
     write: &mut Write<'_>,
+    ctx: &Context,
     (site, chain): (&dyn Acting, &Site<'_>),
     (stylesheet, theme): (&str, &str),
     content: &[u8],
@@ -567,9 +573,22 @@ async fn publish(
             continue;
         };
         let id = &saved.id;
-        do_action(write, &format!("customize_save_{id}"), vec![Value::Null]);
+        let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
+        do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
         match kind.as_str() {
             "option" => changeset::store_option(write, id, value).await?,
+            "custom_css" => {
+                // `edit_css` is `unfiltered_html`, which the saving user has.
+                let ctx = Context {
+                    user: saved.user.unwrap_or(ctx.user),
+                    unfiltered_html: true,
+                    ..ctx.clone()
+                };
+                // `empty( $css )`.
+                let css = value.to_php_string();
+                let css = if css == b"0" { Vec::new() } else { css };
+                update_custom_css(write, &ctx, (stylesheet, theme), &css).await?;
+            }
             _ => set_theme_mod(write, (stylesheet, theme), id, value).await?,
         }
     }

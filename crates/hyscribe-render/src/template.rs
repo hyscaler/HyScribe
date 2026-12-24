@@ -435,11 +435,15 @@ impl Renderer<'_> {
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let modules = self.assets.modules.len();
-        let html = if self.context_filtered() {
-            self.render_filtered(block)
-        } else {
-            self.render_block(block)
-        };
+        // The global post and loop an extension's callbacks read as the block
+        // renders: those of the item of a query loop its inner blocks are in.
+        let html = crate::global::publishing(self.global(), || {
+            if self.context_filtered() {
+                self.render_filtered(block)
+            } else {
+                self.render_block(block)
+            }
+        });
         // A block that renders nothing dequeues what it and its inner
         // blocks enqueued.
         if php_trim(&html).is_empty() {

@@ -2722,6 +2722,8 @@ fn card(args: Vec<Value>) -> Answer {
         ("undecl", raw(context, "hyscribe-test/undeclared")),
         ("keys", members(context).to_string()),
         ("inner", inner.to_string()),
+        ("loop", loop_flag()),
+        ("id", loop_id()),
     ];
     let fields: Vec<String> = fields
         .iter()
@@ -2732,6 +2734,22 @@ fn card(args: Vec<Value>) -> Answer {
         "<i class=\"ext-bc\">{}</i>{content}",
         fields.join(";")
     ))
+}
+
+/// `in_the_loop()` as `var_export()` writes it, or what the host said.
+fn loop_flag() -> String {
+    match context::in_the_loop() {
+        Ok(flag) => flag.to_string(),
+        Err(err) => format!("{err:?}"),
+    }
+}
+
+/// `get_the_ID()` as `var_export()` writes it, or what the host said.
+fn loop_id() -> String {
+    match context::get_the_id() {
+        Ok(id) => id.map_or("false".into(), |id| id.to_string()),
+        Err(err) => format!("{err:?}"),
+    }
 }
 
 /// The number of members of the JSON object `json`.

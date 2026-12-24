@@ -5707,6 +5707,8 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 			'undecl'   => $context['hyscribe-test/undeclared'] ?? null,
 			'keys'     => count( $context ),
 			'inner'    => $count( $block->parsed_block['innerBlocks'] ),
+			'loop'     => var_export( in_the_loop(), true ),
+			'id'       => var_export( get_the_ID(), true ),
 		);
 		// Plain `key=value;...` text: nothing for wptexturize to change.
 		$fields = array();

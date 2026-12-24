@@ -415,7 +415,7 @@ fn upgrade(
     ));
     match done {
         Ok((text, false)) => {
-            let failed = Handle::current().block_on(settle_accounts(&admin.site, &before));
+            let failed = Handle::current().block_on(settle_accounts(admin.site, &before));
             if failed.is_empty() {
                 let said = Said::Updated(&text);
                 return page(admin, request, (Came::Update, &heading), &said);

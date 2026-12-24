@@ -760,13 +760,16 @@ fn control_json(env: &dyn Env, control: &Control, stylesheet: &str, video: bool)
             let (width, height, flex_width, flex_height) = if control.kind == Kind::SiteIcon {
                 (int(512), int(512), int(0), int(0))
             } else {
-                let logo = |key| env.support("custom-logo", key);
-                let number = |value: Value| int(value.to_int().max(0));
+                // The control keeps its own 150 by 150 where the theme gives none.
+                let logo = |key, default| match env.support("custom-logo", key) {
+                    Value::Null => int(default),
+                    value => int(value.to_int().max(0)),
+                };
                 (
-                    number(logo("width")),
-                    number(logo("height")),
-                    number(logo("flex-width")),
-                    number(logo("flex-height")),
+                    logo("width", 150),
+                    logo("height", 150),
+                    logo("flex-width", 0),
+                    logo("flex-height", 0),
                 )
             };
             entries.push(("width", width));

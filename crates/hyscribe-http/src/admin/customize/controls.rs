@@ -126,41 +126,28 @@ pub(super) fn input(field: &Field) -> String {
 }
 
 pub(super) fn checkbox(field: &Field) -> String {
-    let mut out = format!(
-        "{}{}<span class=\"customize-inside-control-row\">\n{}<input\n{}id=\"{}\"\n{}{}{}type=\"checkbox\"\n{}value=\"{}\"\n{}{}{}{}/>\n{}<label for=\"{}\">{}</label>\n{}",
-        field.open(),
-        tabs(4),
-        tabs(5),
-        tabs(6),
-        field.input_id(),
-        tabs(6),
-        field.describedby(),
-        tabs(6),
-        tabs(6),
-        attr(field.value),
-        tabs(6),
-        field.link(),
-        tabs(6),
-        if field.value == "1" {
-            " checked='checked'"
-        } else {
-            ""
-        },
-        tabs(5),
-        field.input_id(),
-        html(field.label),
-        tabs(5),
-    );
-    if !field.description.is_empty() {
-        out.push_str(&format!(
-            "{}{}{}",
-            tabs(6),
-            field.description_span(),
-            tabs(5)
-        ));
-    }
-    out.push_str(&format!("{}</span>\n{}</li>", tabs(4), tabs(4)));
-    out
+    let checked = if field.value == "1" {
+        " checked='checked'"
+    } else {
+        ""
+    };
+    let described = if field.description.is_empty() {
+        String::new()
+    } else {
+        format!("{}{}{}", tabs(6), field.description_span(), tabs(5))
+    };
+    format!(
+        "{open}{t4}<span class=\"customize-inside-control-row\">\n{t5}<input\n{t6}id=\"{input}\"\n{t6}{by}{t6}type=\"checkbox\"\n{t6}value=\"{value}\"\n{t6}{link}{t6}{checked}{t5}/>\n{t5}<label for=\"{input}\">{label}</label>\n{t5}{described}{t4}</span>\n{t4}</li>",
+        open = field.open(),
+        t4 = tabs(4),
+        t5 = tabs(5),
+        t6 = tabs(6),
+        input = field.input_id(),
+        by = field.describedby(),
+        value = attr(field.value),
+        link = field.link(),
+        label = html(field.label),
+    )
 }
 
 pub(super) fn radio(field: &Field, choices: &[(&str, &str)]) -> String {

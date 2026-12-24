@@ -10,8 +10,10 @@
 # page of a 200 as "sha256:<hex>". The pages are kept in
 # target/pages/customize/<n>.html, the test compares the parts of a
 # differing one (the settings and each control's markup) when it finds the
-# page there. Masks: nonces as %nonce:<action>%, a changeset UUID PHP made
-# as %uuid%, the server's date as %date%, its millisecond clock as 0 and
+# page there. customize-panes.tsv holds, for each variant's administrator page
+# without arguments, the SHA-256 of the pane's script and of the data its
+# controls localize, which the tests of the other themes' variants compare.
+# Masks: nonces as %nonce:<action>%, a changeset UUID PHP made as %uuid%, the server's date as %date%, its millisecond clock as 0 and
 # the time of userSettings as %time%.
 # The Menus and Widgets panels are off in every variant (HyScribe does not
 # serve them yet). Run reference/themes/pin.sh twentytwentyone before
@@ -24,6 +26,7 @@ NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 PORT="${HYSCRIBE_PHP_PORT:-8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/customize.tsv"
+PANES="$ROOT/crates/hyscribe-http/tests/golden/customize-panes.tsv"
 PAGES="$ROOT/target/pages/customize"
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
@@ -45,6 +48,7 @@ actions="save-customize_twentytwentyfive preview-customize_twentytwentyfive save
 mkdir -p "$PAGES"
 rm -f "$PAGES"/*.html
 : > "$OUT"
+: > "$PANES"
 n=0
 while IFS=$'\t' read -r variant role query referer; do
   case "$variant" in '#'*|'') continue ;; esac
@@ -56,5 +60,8 @@ while IFS=$'\t' read -r variant role query referer; do
   page=$(php "$(dirname "$0")/mask.php" "$TMP" "$NONCES" "${query:-}" "$status" "$PAGES/$n.html")
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$variant" "$role" "$(printf '%s' "${query:-}" | xxd -p | tr -d '\n')" \
     "$(printf '%s' "${referer:-}" | xxd -p | tr -d '\n')" "$status" "$page" >> "$OUT"
+  if [ "$status" = 200 ] && [ -z "${query:-}" ] && [ "$role" = administrator ]; then
+    printf '%s\t%s\n' "$variant" "$(php "$(dirname "$0")/pane.php" "$PAGES/$n.html")" >> "$PANES"
+  fi
 done < "$(dirname "$0")/requests.list"
-wc -l "$OUT"
+wc -l "$OUT" "$PANES"

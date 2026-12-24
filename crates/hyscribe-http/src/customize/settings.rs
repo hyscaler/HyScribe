@@ -222,6 +222,7 @@ pub(crate) const CORE: &[Core] = &[
         sanitize: Sanitize::HexNoHash,
         hashed_for_js: true,
         supports: BACKGROUND,
+        transport: Transport::Background,
         ..base("background_color")
     },
     Core {
@@ -255,6 +256,8 @@ pub(crate) const CORE: &[Core] = &[
     background("background_image", "default-image"),
     Core {
         update: Update::RemoveMod,
+        default: Default::Empty,
+        transport: Transport::Refresh,
         ..background("background_image_thumb", "")
     },
     background("background_preset", "default-preset"),

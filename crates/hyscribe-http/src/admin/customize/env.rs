@@ -92,7 +92,7 @@ fn defaults(feature: &str) -> Vec<(&'static str, Value)> {
 /// The arguments `add_theme_support( $feature, $given )` keeps: the
 /// defaults over the keys it knows, as `wp_parse_args()` merges them, and
 /// the logo's flexible sizes where it gives neither width nor height.
-fn merged(feature: &str, given: Option<&Value>) -> Value {
+pub(super) fn merged(feature: &str, given: Option<&Value>) -> Value {
     let table = defaults(feature);
     let mut out: Vec<(Key, Value)> = table
         .iter()

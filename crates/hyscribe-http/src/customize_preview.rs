@@ -322,7 +322,6 @@ fn string_key(key: &Key) -> String {
 struct Prepared {
     id: String,
     kind: String,
-    slug: String,
     /// Core's own setting of this id, which shapes what the frame is shown.
     core: Option<&'static settings::Core>,
     /// Whether the value is laid over what the page reads: a theme mod, or
@@ -609,7 +608,6 @@ fn settings(
         prepared.push(Prepared {
             id: id.to_string(),
             kind: core.kind_name().to_string(),
-            slug: String::new(),
             core: Some(core),
             applies: true,
             value: value.filter(|value| allowed && !matches!(value, Value::Array(_))),
@@ -633,7 +631,6 @@ fn settings(
             prepared.push(Prepared {
                 id: id.clone(),
                 kind: "theme_mod".into(),
-                slug: String::new(),
                 core: None,
                 applies: true,
                 value: Some(Value::Int(i64::try_from(absint(given)).unwrap_or(i64::MAX)))
@@ -686,7 +683,6 @@ fn theme_settings(
         prepared.push(Prepared {
             id: setting.key().to_string(),
             kind,
-            slug: setting.slug().to_string(),
             core: None,
             applies,
             value: value.filter(|_| can && supported),

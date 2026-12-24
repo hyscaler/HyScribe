@@ -23,9 +23,14 @@ struct World {
 }
 
 async fn world(extra: &str) -> World {
-    let users = include_str!("../../../../../../reference/rest/users.sql");
     let theme_tags = include_str!("../../../../../../reference/theme-tags/content.sql");
-    let db = content_db(&format!("{ACTIVE}{users}{theme_tags}{extra}")).await;
+    world_over(&format!("{theme_tags}{extra}"), true).await
+}
+
+/// The world over `sql`, where the administrator may edit CSS or not.
+async fn world_over(sql: &str, unfiltered: bool) -> World {
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let db = content_db(&format!("{ACTIVE}{users}{sql}")).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, folder) = with_test_theme(&db, dir.path()).await;
     let public = folder.join("public");
@@ -33,8 +38,7 @@ async fn world(extra: &str) -> World {
     std::fs::write(public.join("theme.json"), HELLO_THEME_JSON).unwrap();
     let site = Arc::try_unwrap(site).ok().unwrap();
     let mut site = salted(site).with_install(oracle_install());
-    // The administrator may edit CSS, as on a PHP install by default.
-    site.constants.disallow_unfiltered_html = false;
+    site.constants.disallow_unfiltered_html = !unfiltered;
     let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
     let site = Arc::new(site.with_sessions(sessions));
     World {
@@ -611,6 +615,44 @@ async fn core_settings_are_previewed_for_the_page_only() {
     let nonce = world.nonce(&editor, 701).await;
     let page = page_of(world.preview(&editor, customized, &nonce).await).await;
     assert!(!page.contains("Mine &raquo;"), "{page}");
+}
+
+/// The whole path: the Customizer's screen is opened, a value is changed
+/// and shown in the preview while a visitor sees the old one, and once it is
+/// saved the visitor sees the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_seen_in_the_preview_and_by_visitors_once_saved() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world_over("", false).await;
+    let admin = world.login("admin").await;
+    let screen = page_of(world.get("/hs-admin/customize", &admin).await).await;
+    assert!(screen.contains("_wpCustomizeSettings"), "{screen}");
+    let preview = world.nonce(&admin, 1).await;
+    let save = nonce_of(&world.site, &admin, 1, "save-customize_hyscribe-theme").await;
+    // The pane carries the nonces the frame and the save are made with.
+    assert!(
+        screen.contains(&preview) && screen.contains(&save),
+        "{screen}"
+    );
+    let customized = r#"{"blogname":"Mine"}"#;
+    let shown = page_of(world.preview(&admin, customized, &preview).await).await;
+    assert!(shown.contains("title=\"Mine &raquo; Feed\""), "{shown}");
+    let seen = |visitor: String| visitor.contains("Mine &raquo;");
+    assert!(!seen(page_of(world.get("/?page_id=2", "").await).await));
+    assert!(!seen(page_of(world.get("/?page_id=2", &admin).await).await));
+    let body = format!(
+        "action=customize_save&wp_customize=on&theme=hyscribe-theme&nonce={save}\
+         &customize_changeset_uuid={UUID}&customize_changeset_status=publish\
+         &customized={}",
+        encoded(customized.as_bytes())
+    );
+    let saved = world
+        .ask(Method::POST, "/hs-admin/admin-ajax", &admin, body)
+        .await;
+    let saved = page_of(saved).await;
+    assert!(saved.contains("\"success\":true"), "{saved}");
+    assert!(seen(page_of(world.get("/?page_id=2", "").await).await));
+    assert_eq!(world.stored("blogname").await, ["Mine"]);
 }
 
 /// What PHP answers each request of `reference/customize-preview/cases.list`

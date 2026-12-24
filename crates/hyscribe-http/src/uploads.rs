@@ -19,7 +19,7 @@ use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
 use hyscribe_image::subsizes::{Generated, SubSize, Upload, wp_generate_attachment_metadata};
-use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
+use hyscribe_image::upload::wp_unique_filename;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::Site;
@@ -30,6 +30,7 @@ pub(crate) mod download;
 mod edit;
 pub(crate) mod htaccess;
 mod kept;
+pub(crate) mod mimes;
 pub(crate) mod own;
 pub(crate) use own::Put;
 pub(crate) mod picture;
@@ -923,8 +924,7 @@ impl Uploads {
             return Err(Refused::Message(EMPTY.into()));
         }
         let name = String::from_utf8_lossy(&sent.name).into_owned();
-        let checked = wp_check_filetype_and_ext(&sent.bytes, &name, who.unfiltered_html)
-            .map_err(|_| Refused::Unported)?;
+        let checked = mimes::checked(&sent.bytes, &name, who.unfiltered_html)?;
         let name = checked
             .proper_filename
             .map_or(sent.name, String::into_bytes);

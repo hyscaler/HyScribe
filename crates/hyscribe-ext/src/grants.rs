@@ -944,6 +944,7 @@ const SENSITIVE: &[&str] = &[
     "upload_mimes",
     "user_has_cap",
     "user_request_key_expiration",
+    "wp_check_filetype_and_ext",
     "wp_handle_upload",
     "wp_insert_post_data",
     "wp_kses_allowed_html",

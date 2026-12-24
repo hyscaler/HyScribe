@@ -2257,7 +2257,8 @@ pub mod uploads {
     /// or visitors `[uploads] handle` names. It is `wp_handle_upload()` with
     /// `test_form` off and checks no nonce: the extension verifies its own
     /// form's nonce before it calls, as the caller of PHP's function does. The
-    /// `upload_mimes` and `wp_handle_upload` filters of other plugins are not
+    /// `upload_mimes` and `wp_check_filetype_and_ext` filters of other plugins
+    /// narrow what is let through (SDK 0.10), and the `wp_handle_upload` filter is not
     /// applied, and a call needs the site to be writable.
     pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
         wit::handle_upload(tmp_name, folder)

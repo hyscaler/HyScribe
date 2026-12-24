@@ -1721,6 +1721,20 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     let mut again = Vec::new();
     crate::extensions::merged_image_sizes(&running, &mut again);
     assert!(again.is_empty());
+    // The render side asks `current_theme_supports()` of the running theme.
+    let added = ThemeCall::AddSupport("custom-spacing".into(), Vec::new());
+    assert_eq!(running.theme.answer(&added), Ok(Value::Null));
+    let asked = Arc::clone(&site);
+    let (yes, no) = tokio::task::spawn_blocking(move || {
+        let reads = crate::reads::Reads::new(&asked, tokio::runtime::Handle::current());
+        (
+            hyscribe_render::site::Site::theme_supports(&reads, "custom-spacing"),
+            hyscribe_render::site::Site::theme_supports(&reads, "no-such-feature"),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(yes && !no);
     // The admin's and the render side's views of the site answer the same sizes.
     let names = |sizes: Vec<hyscribe_model::image_sizes::AddedSize>| -> Vec<String> {
         sizes.into_iter().map(|size| size.name).collect()
